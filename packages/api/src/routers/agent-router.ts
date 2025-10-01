@@ -969,9 +969,9 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
   };
 
 
-  // Execute one-shot command handler
+  // Execute one-shot command handler with streaming
   const executeOneShotHandler = async (req: Request, res: Response) => {
-    console.log('🎯 [AgentRouter] executeOneShotHandler called');
+    console.log('🎯 [AgentRouter] executeOneShotHandler (streaming) called');
     console.log('🎯 [AgentRouter] Request params:', req.params);
     console.log('🎯 [AgentRouter] Request body:', req.body);
 
@@ -981,108 +981,169 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
       if (!provider || !query) {
         console.log('❌ [AgentRouter] Missing provider or query');
-        return res.status(400).json({
-          success: false,
-          error: 'Provider and query are required'
-        });
+        // Send error as SSE event
+        res.write(`data: ${JSON.stringify({ type: 'error', error: 'Provider and query are required' })}\n\n`);
+        res.end();
+        return;
       }
 
       console.log('🚀 [AgentRouter] Executing one-shot for agent:', agentId);
       console.log('🚀 [AgentRouter] Provider:', provider);
       console.log('🚀 [AgentRouter] Query:', query);
 
-      // Execute CLI and wait for completion
+      // Execute CLI with streaming output
       await new Promise<void>((resolve) => {
         const { spawn } = require('child_process');
         const nodeExecutable = PathManager.getNodeExecutablePath();
 
+        // Call provider CLI directly instead of going through aglit wrapper
         let cliPath: string;
-        try {
-          cliPath = PathManager.getAglitCliPath();
-        } catch (e) {
-          const appPath = PathManager.getAppInstallationPath();
-          cliPath = path.join(appPath, 'packages', 'cli', 'bin', 'aglit.js');
-          console.log('⚠️ [AgentRouter] Using fallback CLI path:', cliPath);
+        let args: string[];
+
+        if (provider === 'claude') {
+          cliPath = PathManager.getClaudeCliPath();
+          args = ['--dangerously-skip-permissions', query];
+        } else if (provider === 'codex') {
+          cliPath = PathManager.getCodexCliPath();
+          args = ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', query];
+        } else {
+          throw new Error(`Unknown provider: ${provider}`);
         }
 
         const appPath = PathManager.getAppInstallationPath();
+
+        // Generate session for the CLI
+        const sessionId = `session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+        const sessionPath = path.join(os.homedir(), '.aglit-ai', 'agents', agentId, 'sessions', sessionId);
+
+        // Ensure session directory exists and configure MCP server
+        const fs = require('fs');
+        if (!fs.existsSync(sessionPath)) {
+          fs.mkdirSync(sessionPath, { recursive: true });
+        }
+
+        // Configure .claude.json for this session (if using Claude)
+        if (provider === 'claude') {
+          const claudeConfigPath = path.join(os.homedir(), '.claude.json');
+          let config: any = { projects: {} };
+
+          if (fs.existsSync(claudeConfigPath)) {
+            try {
+              const configContent = fs.readFileSync(claudeConfigPath, 'utf-8');
+              config = JSON.parse(configContent);
+              if (!config.projects) {
+                config.projects = {};
+              }
+            } catch (error) {
+              console.warn('⚠️  Failed to parse existing .claude.json, creating new config');
+              config = { projects: {} };
+            }
+          }
+
+          // Add/update project config for this session
+          const serverName = `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+          const nodeExecutablePath = PathManager.getNodeExecutablePath();
+          const mcpServerPath = PathManager.getMCPStandalonePath();
+
+          config.projects[sessionPath] = {
+            ...config.projects[sessionPath],
+            mcpServers: {
+              ...(config.projects[sessionPath]?.mcpServers || {}),
+              [serverName]: {
+                type: 'stdio',
+                command: nodeExecutablePath,
+                args: [
+                  mcpServerPath,
+                  '--agent-id',
+                  agentId
+                ],
+                env: {
+                  AGLIT_AI_PATH: appPath
+                }
+              }
+            },
+            allowedTools: config.projects[sessionPath]?.allowedTools || [],
+            hasTrustDialogAccepted: config.projects[sessionPath]?.hasTrustDialogAccepted || false,
+            bypassPermissionsModeAccepted: true  // Enable bypass for one-shot mode
+          };
+
+          // Write back to file
+          fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2), 'utf-8');
+        }
+
         const startTime = Date.now();
-        let stdout = '';
-        let stderr = '';
-        let stdoutBuffer = '';
-        let stderrBuffer = '';
         let finished = false;
 
-        // Execute aglit CLI with one-shot flag
-        const args = [
-          cliPath,
-          '-p', provider,
-          '-a', agentId,
-          '--one-shot', query
-        ];
-
-        console.log('🔧 [AgentRouter] Executing:', nodeExecutable, args.join(' '));
+        console.log('🔧 [AgentRouter] Executing:', nodeExecutable, cliPath, args.join(' '));
         console.log('\n========== ONE-SHOT TERMINAL OUTPUT START ==========');
 
-        const childProcess = spawn(nodeExecutable, args, {
-          cwd: appPath,
-          env: { ...process.env },
+        // Send start event
+        res.write(`data: ${JSON.stringify({ type: 'start' })}\n\n`);
+
+        const env = {
+          ...process.env,
+          AGLIT_SESSION_PATH: sessionPath,
+          AGLIT_AI_PATH: appPath,
+          // Disable buffering for real-time output
+          PYTHONUNBUFFERED: '1',
+          NODE_NO_READLINE: '1'
+        };
+
+        const childProcess = spawn(nodeExecutable, [cliPath, ...args], {
+          cwd: sessionPath,
+          env,
           stdio: ['pipe', 'pipe', 'pipe']
         });
+
+        // Set streams to raw mode to avoid buffering
+        if (childProcess.stdout) {
+          childProcess.stdout.setEncoding('utf8');
+        }
+        if (childProcess.stderr) {
+          childProcess.stderr.setEncoding('utf8');
+        }
 
         // Close stdin so the CLI can't place the parent terminal into raw mode
         childProcess.stdin?.end();
 
-        // Collect output
-        const flushBuffer = (buffer: string, prefix: string) => {
-          if (buffer.length === 0) return;
-
-          const sanitized = buffer.endsWith('\r') ? buffer.slice(0, -1) : buffer;
-          if (sanitized.length > 0) {
-            console.log(`${prefix}${sanitized}`);
-          }
-        };
-
-        const logStreamChunk = (
-          incoming: string,
-          aggregateRef: 'stdout' | 'stderr',
-          prefix: string
-        ) => {
-          let workingBuffer = aggregateRef === 'stdout' ? stdoutBuffer : stderrBuffer;
-          workingBuffer += incoming;
-
-          let newlineIndex = workingBuffer.indexOf('\n');
-          while (newlineIndex !== -1) {
-            let line = workingBuffer.slice(0, newlineIndex);
-
-            if (line.endsWith('\r')) {
-              line = line.slice(0, -1);
-            }
-
-            console.log(`${prefix}${line}`);
-
-            workingBuffer = workingBuffer.slice(newlineIndex + 1);
-            newlineIndex = workingBuffer.indexOf('\n');
-          }
-
-          if (aggregateRef === 'stdout') {
-            stdout += incoming;
-            stdoutBuffer = workingBuffer;
-          } else {
-            stderr += incoming;
-            stderrBuffer = workingBuffer;
-          }
-        };
-
+        // Stream stdout chunks in real-time
         childProcess.stdout.on('data', (data: Buffer) => {
           const chunk = data.toString();
-          logStreamChunk(chunk, 'stdout', '📤 [One-shot/stdout] ');
+          console.log(`📤 [One-shot/stdout] ${chunk}`);
+
+          // Send chunk as SSE event
+          res.write(`data: ${JSON.stringify({ type: 'output', data: chunk })}\n\n`);
         });
 
+        // Stream stderr chunks in real-time
         childProcess.stderr.on('data', (data: Buffer) => {
           const chunk = data.toString();
-          logStreamChunk(chunk, 'stderr', '⚠️ [One-shot/stderr] ');
+          console.log(`⚠️ [One-shot/stderr] ${chunk}`);
+
+          // Send error chunk as SSE event
+          res.write(`data: ${JSON.stringify({ type: 'error_output', data: chunk })}\n\n`);
         });
+
+        // Clean up function for bypassPermissionsModeAccepted flag
+        const cleanupBypassFlag = () => {
+          if (provider === 'claude') {
+            try {
+              const claudeConfigPath = path.join(os.homedir(), '.claude.json');
+              if (fs.existsSync(claudeConfigPath)) {
+                const configContent = fs.readFileSync(claudeConfigPath, 'utf-8');
+                const config = JSON.parse(configContent);
+
+                if (config.projects?.[sessionPath]?.bypassPermissionsModeAccepted) {
+                  delete config.projects[sessionPath].bypassPermissionsModeAccepted;
+                  fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2), 'utf-8');
+                  console.log('📄 Removed bypassPermissionsModeAccepted flag from ~/.claude.json');
+                }
+              }
+            } catch (error) {
+              console.warn('⚠️  Failed to clean up bypassPermissionsModeAccepted flag:', error);
+            }
+          }
+        };
 
         // Handle completion
         childProcess.on('close', (code: number) => {
@@ -1090,30 +1151,21 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             finished = true;
             const duration = Date.now() - startTime;
 
-            flushBuffer(stdoutBuffer, '📤 [One-shot/stdout] ');
-            flushBuffer(stderrBuffer, '⚠️ [One-shot/stderr] ');
-
-            stdoutBuffer = '';
-            stderrBuffer = '';
+            // Clean up bypass permissions flag
+            cleanupBypassFlag();
 
             console.log('\n========== ONE-SHOT TERMINAL OUTPUT END ==========');
             console.log(`✅ [AgentRouter] Completed in ${duration}ms with exit code ${code}`);
-            console.log(`📊 [AgentRouter] Output length: ${stdout.length}, Error length: ${stderr.length}`);
 
-            if (code === 0 && stdout.trim()) {
-              console.log('📤 [AgentRouter] Sending success response');
-              res.json({
-                success: true,
-                output: stdout
-              });
-            } else {
-              console.log('📤 [AgentRouter] Sending error response');
-              res.json({
-                success: false,
-                error: stderr || `Command failed with exit code ${code}`,
-                output: stdout || 'No output received'
-              });
-            }
+            // Send completion event
+            res.write(`data: ${JSON.stringify({
+              type: 'complete',
+              success: code === 0,
+              exitCode: code,
+              duration
+            })}\n\n`);
+
+            res.end();
             resolve();
           }
         });
@@ -1122,12 +1174,19 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         childProcess.on('error', (error: Error) => {
           if (!finished) {
             finished = true;
+
+            // Clean up bypass permissions flag
+            cleanupBypassFlag();
+
             console.error('❌ [AgentRouter] Process error:', error);
-            res.json({
-              success: false,
-              error: error.message,
-              output: stderr || stdout
-            });
+
+            // Send error as SSE event
+            res.write(`data: ${JSON.stringify({
+              type: 'error',
+              error: error.message
+            })}\n\n`);
+
+            res.end();
             resolve();
           }
         });
@@ -1135,10 +1194,16 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
     } catch (error) {
       console.error('❌ [AgentRouter] Handler error:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Unknown error'
-      });
+
+      // Send error as SSE event
+      if (!res.headersSent) {
+        res.write(`data: ${JSON.stringify({
+          type: 'error',
+          error: error instanceof Error ? error.message : 'Unknown error'
+        })}\n\n`);
+      }
+
+      res.end();
     }
   };
 
@@ -1189,7 +1254,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
     {
       path: '/:agentId/execute-one-shot',
       method: 'POST',
-      handler: executeOneShotHandler
+      handler: executeOneShotHandler,
+      streaming: true  // Enable SSE streaming for real-time output
     },
     {
       path: '/:agentId/configure-claude',

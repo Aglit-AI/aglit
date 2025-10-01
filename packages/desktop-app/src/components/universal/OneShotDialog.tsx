@@ -47,34 +47,75 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider }: OneShotDia
 
       console.log('🚀 [OneShotDialog] Starting one-shot execution for agent:', agentId);
 
-      // Execute one-shot command
-      const result = await api.call<{ output: string; success: boolean; error?: string }>({
+      // Use EventSource for SSE streaming
+      const url = `http://localhost:49117/agents/${agentId}/execute-one-shot`;
+
+      // Use fetch with POST to initiate the stream
+      const response = await fetch(url, {
         method: 'POST',
-        path: '/agents/:agentId/execute-one-shot',
-        params: { agentId },
-        body: {
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
           provider,
           query
-        }
+        })
       });
 
-      console.log('🔍 [OneShotDialog] API response:', result);
-
-      if (!result) {
-        setResponse('Error: No response from server');
-        return;
+      if (!response.ok || !response.body) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
 
-      if (result.success) {
-        setResponse(result.output);
-      } else {
-        setResponse(`Error: ${result.error || 'Unknown error occurred'}`);
+      // Read the stream
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+
+        if (done) break;
+
+        // Decode the chunk and add to buffer
+        buffer += decoder.decode(value, { stream: true });
+
+        // Process complete SSE messages
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || ''; // Keep incomplete line in buffer
+
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            try {
+              const event = JSON.parse(line.slice(6));
+
+              if (event.type === 'start') {
+                // Show "Executing..." message when starting
+                setResponse('Executing...\n\n');
+              } else if (event.type === 'output') {
+                // Append output chunk to response
+                setResponse(prev => prev + event.data);
+              } else if (event.type === 'error_output') {
+                // Append error output
+                setResponse(prev => prev + `[stderr] ${event.data}`);
+              } else if (event.type === 'complete') {
+                console.log('✅ [OneShotDialog] One-shot execution completed', event);
+                if (!event.success) {
+                  setResponse(prev => prev + `\n\n[Command failed with exit code ${event.exitCode}]`);
+                }
+              } else if (event.type === 'error') {
+                setResponse(prev => prev + `\n\nError: ${event.error}`);
+              }
+            } catch (e) {
+              console.warn('Failed to parse SSE event:', line, e);
+            }
+          }
+        }
       }
 
-      console.log('✅ [OneShotDialog] One-shot execution completed');
+      console.log('✅ [OneShotDialog] Stream completed');
     } catch (error) {
       console.error('❌ [OneShotDialog] Failed to execute one-shot:', error);
-      setResponse(`Error: ${error instanceof Error ? error.message : 'Unknown error occurred'}`);
+      setResponse(prev => prev + `\n\nError: ${error instanceof Error ? error.message : 'Unknown error occurred'}`);
     } finally {
       setLoading(false);
     }

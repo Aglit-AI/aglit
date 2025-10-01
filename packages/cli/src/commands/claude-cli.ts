@@ -12,7 +12,10 @@ export class ClaudeCliHandler extends BaseCommandHandler {
   }
 
   async execute(agentId: string): Promise<void> {
-    this.log(`Configuring Claude CLI for agent: ${agentId}`);
+    // Suppress logging in one-shot mode
+    if (!this.oneShot) {
+      this.log(`Configuring Claude CLI for agent: ${agentId}`);
+    }
 
     // Step 1: Check if Claude CLI is available
     await this.checkClaudeCli();
@@ -66,7 +69,8 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       }
       console.log('🔍 Command to execute:');
       console.log(`   ${command}`);
-    } else {
+    } else if (!this.oneShot) {
+      // Only log "Starting Claude CLI..." if NOT in one-shot mode
       console.log('Starting Claude CLI…');
     }
 
@@ -78,7 +82,7 @@ export class ClaudeCliHandler extends BaseCommandHandler {
 
     if (this.oneShot) {
       if (typeof this.oneShot === 'string') {
-        console.log('\n⚡ One-shot mode: Executing command with configured agent...');
+        // Suppress one-shot mode banner - go straight to execution
         await this.executeOneShot(command, this.oneShot, sessionPath);
         return;
       } else {
@@ -164,14 +168,11 @@ export class ClaudeCliHandler extends BaseCommandHandler {
   }
 
   private async executeOneShot(_baseCommand: string, userCommand: string, sessionPath: string): Promise<void> {
-    console.log(`📝 User command: "${userCommand}"`);
-
+    // Suppress all logging in one-shot mode for clean output
     if (this.dryRun) {
       console.log(`\n🔍 [Dry Run] Would execute: claude "${userCommand}"`);
       return;
     }
-
-    console.log('\n🚀 Starting Claude CLI...');
 
     // Wrap spawn in Promise to wait for completion
     return new Promise<void>((resolve) => {
@@ -185,33 +186,24 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       };
 
       const claudeProcess = spawn(nodeExecutable, [claudeCliPath, '--dangerously-skip-permissions', ...this.providerArgs, userCommand], {
-        stdio: ['ignore', 'pipe', 'pipe'], // stdin ignore (no input needed for one-shot)
+        stdio: ['ignore', 'inherit', 'inherit'], // stdin ignore, stdout/stderr inherit for streaming
         cwd: sessionPath,
         env
       });
 
-      // Forward stdout and stderr to both console and parent process
-      claudeProcess.stdout.on('data', (data: Buffer) => {
-        const output = data.toString();
-        process.stdout.write(output);
-      });
+      claudeProcess.on('close', async (code: number) => {
+        // Clean up bypassPermissionsModeAccepted flag
+        await this.removeBypassPermissionsFlag(sessionPath);
 
-      claudeProcess.stderr.on('data', (data: Buffer) => {
-        const output = data.toString();
-        process.stderr.write(output);
-      });
-
-      claudeProcess.on('close', (code: number) => {
-        if (code === 0) {
-          console.log('\n✅ Claude CLI session ended successfully');
-        } else {
-          console.log(`\n⚠️  Claude CLI session ended with code ${code}`);
-        }
+        // Suppress completion messages in one-shot mode for clean output
         resolve(); // Resolve Promise when process completes
       });
 
-      claudeProcess.on('error', (error: Error) => {
-        console.error('\n❌ Claude CLI error:', error);
+      claudeProcess.on('error', async (error: Error) => {
+        // Clean up bypassPermissionsModeAccepted flag
+        await this.removeBypassPermissionsFlag(sessionPath);
+
+        // Suppress error messages in one-shot mode for clean output
         resolve(); // Resolve even on error
       });
     });

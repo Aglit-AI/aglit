@@ -19,6 +19,7 @@ export interface HandlerOptions {
   oneShot?: boolean | string;
   initial?: string;
   debug?: boolean;
+  sessionId?: string;
 }
 
 export abstract class BaseCommandHandler {
@@ -30,6 +31,7 @@ export abstract class BaseCommandHandler {
   protected oneShot: boolean | string;
   protected initial: string | undefined;
   protected debug: boolean;
+  protected sessionId: string | undefined;
   protected providerArgs: string[];
   private commandEnv: NodeJS.ProcessEnv | undefined;
 
@@ -42,6 +44,7 @@ export abstract class BaseCommandHandler {
     this.oneShot = options.oneShot || false;
     this.initial = options.initial;
     this.debug = Boolean(options.debug);
+    this.sessionId = options.sessionId;
     if (this.debug && !this.verbose) {
       this.verbose = true;
     }
@@ -137,9 +140,12 @@ export abstract class BaseCommandHandler {
   }
 
   /**
-   * Generate a unique session ID for CLI execution
+   * Generate a unique session ID for CLI execution, or return the provided session ID
    */
   protected generateSessionId(): string {
+    if (this.sessionId) {
+      return this.sessionId;
+    }
     return `session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
   }
 
@@ -147,11 +153,11 @@ export abstract class BaseCommandHandler {
    * Get the session folder path for an agent and session ID
    * Creates: ~/.aglit-ai/agents/<agent-id>/sessions/<session-id>/
    */
-  protected getSessionPath(agentId: string, sessionId: string): string {
+  protected getSessionPath(agentId: string, sessionId: string, createIfMissing: boolean = true): string {
     const basePath = path.join(os.homedir(), '.aglit-ai', 'agents', agentId, 'sessions', sessionId);
 
-    // Ensure the directory exists
-    if (!fs.existsSync(basePath)) {
+    // Only create directory if requested (not when resuming existing session)
+    if (createIfMissing && !fs.existsSync(basePath)) {
       fs.mkdirSync(basePath, { recursive: true });
     }
 
@@ -162,7 +168,22 @@ export abstract class BaseCommandHandler {
    * Initialize session folder with claude.md and agents.md files
    */
   protected async initializeSessionFolder(agentId: string, sessionId: string): Promise<void> {
-    const sessionPath = this.getSessionPath(agentId, sessionId);
+    // If resuming a session, validate that the folder exists first (without creating it)
+    if (this.sessionId) {
+      const sessionPath = this.getSessionPath(agentId, sessionId, false);
+      if (!fs.existsSync(sessionPath)) {
+        throw new Error(`Session folder does not exist: ${sessionPath}\nCannot resume non-existent session: ${sessionId}`);
+      }
+      if (this.verbose) {
+        console.log(`📂 Resuming existing session: ${sessionPath}`);
+      }
+      // Update ~/.claude.json with MCP server configuration for this session
+      await this.updateClaudeConfig(agentId, sessionPath);
+      return;
+    }
+
+    // Create new session (auto-creates directory)
+    const sessionPath = this.getSessionPath(agentId, sessionId, true);
 
     // Create claude.md
     const claudeMdPath = path.join(sessionPath, 'claude.md');
@@ -279,6 +300,35 @@ When working with this agent session:
   }
 
   /**
+   * Remove bypassPermissionsModeAccepted flag from ~/.claude.json for a session
+   */
+  protected async removeBypassPermissionsFlag(sessionPath: string): Promise<void> {
+    const claudeConfigPath = path.join(os.homedir(), '.claude.json');
+
+    if (!fs.existsSync(claudeConfigPath)) {
+      return; // Config doesn't exist, nothing to clean up
+    }
+
+    try {
+      const configContent = fs.readFileSync(claudeConfigPath, 'utf-8');
+      const config = JSON.parse(configContent);
+
+      if (config.projects?.[sessionPath]?.bypassPermissionsModeAccepted) {
+        delete config.projects[sessionPath].bypassPermissionsModeAccepted;
+        fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2), 'utf-8');
+
+        if (this.verbose) {
+          console.log(`📄 Removed bypassPermissionsModeAccepted flag from ~/.claude.json`);
+        }
+      }
+    } catch (error) {
+      if (this.verbose) {
+        console.warn(`⚠️  Failed to clean up bypassPermissionsModeAccepted flag: ${error}`);
+      }
+    }
+  }
+
+  /**
    * Update ~/.claude.json with MCP server configuration for this session
    */
   private async updateClaudeConfig(agentId: string, sessionPath: string): Promise<void> {
@@ -325,7 +375,8 @@ When working with this agent session:
         }
       },
       allowedTools: config.projects[sessionPath]?.allowedTools || [],
-      hasTrustDialogAccepted: config.projects[sessionPath]?.hasTrustDialogAccepted || false
+      hasTrustDialogAccepted: config.projects[sessionPath]?.hasTrustDialogAccepted || false,
+      bypassPermissionsModeAccepted: true  // Enable bypass for one-shot mode
     };
 
     // Write back to file
