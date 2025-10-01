@@ -1,8 +1,12 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { BrowserSession } from '../types';
 import { BaseTool } from '../../../base-tool';
+import { BrowserService } from '../../../../services/core/browser-service';
 
 export class ExecuteJavaScriptTool extends BaseTool {
+  constructor(private readonly browserService: BrowserService) {
+    super();
+  }
+
   get id(): string {
     return 'execute_javascript';
   }
@@ -41,13 +45,36 @@ export class ExecuteJavaScriptTool extends BaseTool {
     };
   }
 
-  async execute(session: BrowserSession, args: any): Promise<CallToolResult> {
+  async execute(args: any, context?: any): Promise<CallToolResult> {
     const params = {
       code: args.code,
       context: args.context,
       timeout: args.timeout
     };
+
     try {
+      const sessionId = args.sessionId || context?.sessionId;
+      if (!sessionId) {
+        return {
+          content: [{
+            type: 'text',
+            text: 'sessionId parameter is required to execute JavaScript. Use `open_browser` or `navigate` first to create a session.'
+          }],
+          isError: true
+        };
+      }
+
+      const session = this.browserService.getSession(sessionId);
+      if (!session) {
+        return {
+          content: [{
+            type: 'text',
+            text: `Browser session not found: ${sessionId}. Use \`open_browser\` or \`navigate\` to create a valid session.`
+          }],
+          isError: true
+        };
+      }
+
       const { code, context: userContext = {}, timeout = 10000 } = params;
 
       if (!code || typeof code !== 'string') {

@@ -352,11 +352,43 @@ export class TerminalService {
     console.log(`🚀 [TerminalService] Creating new terminal session: ${sessionId} (agent: ${agentId || 'default'})`);
 
     const {
-      workingDirectory = process.cwd(),
       environmentVariables = {},
       executionMode = 'unrestricted',
       headless = true
     } = options;
+
+    // Determine working directory with session-aware fallback
+    let resolvedWorkingDirectory = options.workingDirectory;
+
+    // Prefer agent session directory when available and caller did not explicitly override
+    if (agentId) {
+      const agentSessionPath = this.sessionManager.getSessionPath(agentId, sessionId);
+      const requestedPath = resolvedWorkingDirectory
+        ? path.resolve(resolvedWorkingDirectory.replace('~', os.homedir()))
+        : undefined;
+      const defaultProcessPath = path.resolve(process.cwd());
+
+      if (!resolvedWorkingDirectory || requestedPath === defaultProcessPath) {
+        resolvedWorkingDirectory = agentSessionPath;
+      }
+    }
+
+    if (!resolvedWorkingDirectory) {
+      resolvedWorkingDirectory = process.cwd();
+    }
+
+    if (resolvedWorkingDirectory.startsWith('~')) {
+      resolvedWorkingDirectory = resolvedWorkingDirectory.replace('~', os.homedir());
+    }
+
+    try {
+      await fs.mkdir(resolvedWorkingDirectory, { recursive: true });
+    } catch (mkdirError) {
+      console.warn(`⚠️ [TerminalService] Failed to ensure working directory ${resolvedWorkingDirectory}:`, mkdirError);
+    }
+
+    // Propagate resolved directory for downstream consumers
+    options.workingDirectory = resolvedWorkingDirectory;
 
     // Prepare session profile directory
     try {
@@ -373,10 +405,14 @@ export class TerminalService {
       // Merge with provided environment variables
       Object.assign(mergedEnv, environmentVariables);
 
+      // Ensure basic directory-related environment variables match the resolved working directory
+      mergedEnv.HOME = resolvedWorkingDirectory;
+      mergedEnv.PWD = resolvedWorkingDirectory;
+
       // Create session object
       const session: TerminalSession = {
         sessionId,
-        workingDirectory: workingDirectory,
+        workingDirectory: resolvedWorkingDirectory,
         executionMode,
         commandHistory: [],
         environmentVariables: mergedEnv,

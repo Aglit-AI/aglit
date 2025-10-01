@@ -72,6 +72,51 @@ export interface BrowserNavigationResult {
   sessionPath?: string;
 }
 
+export interface BrowserSessionPathDetails {
+  sessionPath: string;
+  screenshotPath: string;
+  networkRequestsPath: string;
+  consoleLogsPath: string;
+  pageMetadataPath: string;
+  userActionsPath: string;
+}
+
+export interface BrowserCapturePathDetails {
+  capturePath: string;
+  screenshotPath: string;
+  indexHtmlPath: string;
+  networkRequestsPath: string;
+  consoleLogsPath: string;
+  pageMetadataPath: string;
+}
+
+export interface BrowserToolMetadata {
+  sessionId: string;
+  agentId: string;
+  url: string;
+  title: string;
+  timestamp: string;
+  pageOverview: any;
+  sessionStats: any;
+  pageMetadata: {
+    title: string;
+    url: string;
+    timestamp: string;
+    viewport: ReturnType<Page['viewportSize']>;
+    sessionId: string;
+    agentId: string;
+  };
+  paths: {
+    session: BrowserSessionPathDetails;
+    capture?: BrowserCapturePathDetails;
+  };
+  capturePath?: string;
+  screenshotPath?: string;
+  indexHtmlPath?: string;
+  networkRequestsPath?: string;
+  consoleLogsPath?: string;
+}
+
 @injectable()
 export class BrowserService {
   private sessions: Map<string, BrowserSession> = new Map();
@@ -1217,147 +1262,6 @@ export class BrowserService {
   }
 
   /**
-   * Save page metadata
-   */
-  private async savePageMetadata(session: BrowserSession, capturePath: string, url: string): Promise<void> {
-    try {
-      const title = await session.page.title();
-      const currentUrl = session.page.url();
-
-      const metadata = {
-        originalUrl: url,
-        finalUrl: currentUrl,
-        title,
-        captureTime: new Date().toISOString(),
-        sessionId: session.sessionId,
-        networkRequestsCount: 'captured_via_tracing',
-        consoleLogsCount: session.consoleLogs.length
-      };
-
-      await fs.promises.writeFile(
-        path.join(capturePath, 'page-metadata.json'),
-        JSON.stringify(metadata, null, 2),
-        'utf-8'
-      );
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Failed to save metadata:`, error);
-    }
-  }
-
-
-  /**
-   * Save page assets (HTML, CSS, JS, etc.) without downloading external files
-   */
-  private async savePageAssets(session: BrowserSession, capturePath: string): Promise<void> {
-    try {
-      // Save current HTML
-      const html = await session.page.content();
-      await fs.promises.writeFile(path.join(capturePath, 'index.html'), html, 'utf-8');
-
-      // Extract and save inline styles only (no external CSS downloads)
-      const inlineStyles = await session.page.$$eval('style', styles =>
-        styles.map((style: any, index: number) => ({ content: style.innerHTML, index }))
-      );
-
-      console.log(`📄 [BrowserService] Found ${inlineStyles.length} inline styles to capture`);
-
-      for (const style of inlineStyles) {
-        const filename = `inline-${String(style.index + 1).padStart(2, '0')}.css`;
-        await fs.promises.writeFile(path.join(capturePath, 'styles', filename), style.content, 'utf-8');
-      }
-
-      // Extract and save inline scripts only (no external JS downloads)
-      const inlineScripts = await session.page.$$eval('script:not([src])', scripts =>
-        scripts.map((script: any, index: number) => ({ content: script.innerHTML, index }))
-      );
-
-      console.log(`📄 [BrowserService] Found ${inlineScripts.length} inline scripts to capture`);
-
-      for (const script of inlineScripts) {
-        const filename = `inline-${String(script.index + 1).padStart(2, '0')}.js`;
-        await fs.promises.writeFile(path.join(capturePath, 'scripts', filename), script.content, 'utf-8');
-      }
-
-      // Save references to external assets without downloading them
-      await this.saveAssetReferences(session, capturePath);
-
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Asset capture had issues:`, error);
-    }
-  }
-
-  /**
-   * Save references to external assets without downloading them
-   */
-  private async saveAssetReferences(session: BrowserSession, capturePath: string): Promise<void> {
-    try {
-      // Get references to external CSS files
-      const cssLinks = await session.page.$$eval('link[rel="stylesheet"]', links =>
-        links.map((link: any) => ({ href: link.href, media: link.media || 'all' }))
-      );
-
-      // Get references to external JavaScript files
-      const scriptSrcs = await session.page.$$eval('script[src]', scripts =>
-        scripts.map((script: any) => script.src).filter(Boolean)
-      );
-
-      // Get references to images
-      const imageSrcs = await session.page.$$eval('img', imgs =>
-        imgs.map((img: any) => ({
-          src: img.src,
-          alt: img.alt || '',
-          width: img.width || 0,
-          height: img.height || 0
-        })).filter(img => img.src && !img.src.startsWith('data:'))
-      );
-
-      // Save references as JSON files
-      const references = {
-        cssFiles: cssLinks,
-        jsFiles: scriptSrcs,
-        images: imageSrcs,
-        captureTime: new Date().toISOString(),
-        note: "External asset references only. Files not downloaded to prevent browser instability."
-      };
-
-      await fs.promises.writeFile(
-        path.join(capturePath, 'external-asset-references.json'),
-        JSON.stringify(references, null, 2),
-        'utf-8'
-      );
-
-      console.log(`📄 [BrowserService] Saved references to ${cssLinks.length} CSS files, ${scriptSrcs.length} JS files, and ${imageSrcs.length} images`);
-
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Asset reference extraction had issues:`, error);
-    }
-  }
-
-  /**
-   * Update session history
-   */
-  private async updateSessionHistory(sessionPath: string, url: string, capturePath: string): Promise<void> {
-    const historyFile = path.join(sessionPath, 'session-history.json');
-    let history: any = { visits: [], startTime: new Date().toISOString() };
-
-    if (fs.existsSync(historyFile)) {
-      try {
-        history = JSON.parse(await fs.promises.readFile(historyFile, 'utf-8'));
-      } catch (error) {
-        console.warn(`⚠️ [BrowserService] Failed to read session history:`, error);
-      }
-    }
-
-    history.visits.push({
-      url,
-      timestamp: new Date().toISOString(),
-      capturePath: path.basename(capturePath)
-    });
-
-    await fs.promises.writeFile(historyFile, JSON.stringify(history, null, 2), 'utf-8');
-  }
-
-  /**
    * Generate Claude analysis guide
    */
   private async generateClaudeAnalysisGuide(sessionPath: string): Promise<void> {
@@ -1497,34 +1401,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
       console.log(`🎬 [BrowserService] Native tracing started for session: ${session.sessionId}`);
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to start native tracing:`, error);
-    }
-  }
-
-  /**
-   * Start periodic trace dumps every 5 seconds for real-time analysis
-   */
-  private async startPeriodicTraceDumps(session: BrowserSession): Promise<void> {
-    try {
-      const DUMP_INTERVAL_MS = 5000; // 5 seconds
-
-      // Clear any existing interval
-      if (session.traceDumpInterval) {
-        clearInterval(session.traceDumpInterval);
-      }
-
-      // Start periodic dumps
-      session.traceDumpInterval = setInterval(async () => {
-        try {
-          console.log(`⏰ [BrowserService] Taking periodic trace dump for session: ${session.sessionId}`);
-          await this.takePeriodicTraceDump(session.sessionId);
-        } catch (error) {
-          console.warn(`⚠️ [BrowserService] Periodic trace dump failed:`, error);
-        }
-      }, DUMP_INTERVAL_MS);
-
-      console.log(`⏰ [BrowserService] Periodic trace dumps started for session: ${session.sessionId} (every ${DUMP_INTERVAL_MS}ms)`);
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Failed to start periodic trace dumps:`, error);
     }
   }
 
@@ -2184,16 +2060,126 @@ Remember: This data persists until the browser session is closed. Use it to unde
   }
 
   /**
-   * Format captured files text for consistent output across all browser tools
+   * Generate standardized metadata for browser tool responses
    */
-  formatCapturedFiles(capturePath: string, sessionStats: any): string {
-    return `**Captured Files** (analyze these for page content):
-- 📄 HTML: \`${capturePath}/index.html\`
-- 📸 Screenshot: \`${capturePath}/screenshot.png\`
-- 🌐 Network requests: \`${capturePath}/network-requests/\` (${sessionStats.networkRequests} requests)
-- 📋 Console logs: \`${capturePath}/console-logs.json\` (${sessionStats.consoleLogs} logs)
+  async generateToolMetadata(sessionId: string, capturePath?: string): Promise<BrowserToolMetadata> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
 
-Use terminal tools to analyze the HTML and screenshot to understand page content. Network requests contain API responses and data.`;
+    const timestamp = new Date().toISOString();
+    const title = await session.page.title();
+    const currentUrl = session.page.url();
+    const sessionStats = this.getSessionStats(sessionId);
+
+    let pageOverview: any = null;
+    try {
+      pageOverview = await this.extractPageOverview(sessionId);
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to generate page overview for metadata: ${error}`);
+    }
+
+    const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
+    const sessionPaths: BrowserSessionPathDetails = {
+      sessionPath,
+      screenshotPath: path.join(sessionPath, 'screenshot.png'),
+      networkRequestsPath: path.join(sessionPath, 'network-requests'),
+      consoleLogsPath: path.join(sessionPath, 'console-logs.json'),
+      pageMetadataPath: path.join(sessionPath, 'page-metadata.json'),
+      userActionsPath: path.join(sessionPath, 'user-actions.json')
+    };
+
+    let capturePaths: BrowserCapturePathDetails | undefined;
+    if (capturePath) {
+      capturePaths = {
+        capturePath,
+        screenshotPath: path.join(capturePath, 'screenshot.png'),
+        indexHtmlPath: path.join(capturePath, 'index.html'),
+        networkRequestsPath: path.join(capturePath, 'network-requests'),
+        consoleLogsPath: path.join(capturePath, 'console-logs.json'),
+        pageMetadataPath: path.join(capturePath, 'page-metadata.json')
+      };
+
+      await this.ensureCaptureArtifacts(session, capturePaths, {
+        title,
+        url: currentUrl,
+        timestamp,
+        sessionId,
+        agentId: session.agentId,
+        sessionStats
+      });
+    }
+
+    const pageMetadata = {
+      title,
+      url: currentUrl,
+      timestamp,
+      viewport: session.page.viewportSize(),
+      sessionId,
+      agentId: session.agentId
+    };
+
+    const metadata: BrowserToolMetadata = {
+      sessionId,
+      agentId: session.agentId,
+      url: currentUrl,
+      title,
+      timestamp,
+      pageOverview,
+      sessionStats,
+      pageMetadata,
+      paths: {
+        session: sessionPaths,
+        capture: capturePaths
+      },
+      capturePath: capturePaths?.capturePath,
+      screenshotPath: capturePaths?.screenshotPath ?? sessionPaths.screenshotPath,
+      indexHtmlPath: capturePaths?.indexHtmlPath,
+      networkRequestsPath: capturePaths?.networkRequestsPath ?? sessionPaths.networkRequestsPath,
+      consoleLogsPath: capturePaths?.consoleLogsPath ?? sessionPaths.consoleLogsPath
+    };
+
+    return metadata;
+  }
+
+  private async ensureCaptureArtifacts(
+    session: BrowserSession,
+    capturePaths: BrowserCapturePathDetails,
+    context: { title: string; url: string; timestamp: string; sessionId: string; agentId: string; sessionStats: any }
+  ): Promise<void> {
+    try {
+      await fs.promises.mkdir(capturePaths.capturePath, { recursive: true });
+
+      try {
+        const htmlContent = await session.page.content();
+        await fs.promises.writeFile(capturePaths.indexHtmlPath, htmlContent, 'utf-8');
+      } catch (error) {
+        console.warn(`⚠️ [BrowserService] Failed to write capture HTML: ${error}`);
+      }
+
+      const metadataPayload = {
+        title: context.title,
+        url: context.url,
+        timestamp: context.timestamp,
+        sessionId: context.sessionId,
+        agentId: context.agentId,
+        sessionStats: context.sessionStats,
+        viewport: session.page.viewportSize()
+      };
+
+      try {
+        await fs.promises.writeFile(
+          capturePaths.pageMetadataPath,
+          JSON.stringify(metadataPayload, null, 2),
+          'utf-8'
+        );
+      } catch (error) {
+        console.warn(`⚠️ [BrowserService] Failed to write capture metadata: ${error}`);
+      }
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to ensure capture artifacts: ${error}`);
+    }
   }
 
   /**

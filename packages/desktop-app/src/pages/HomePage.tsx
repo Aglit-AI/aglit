@@ -188,7 +188,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         params: { profileId },
         body: {
           executionMode: 'unrestricted',
-          autoRunCommand: command
+          autoRunCommand: command,
+          agentId
         }
       });
 
@@ -249,7 +250,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         params: { profileId },
         body: {
           executionMode: 'unrestricted',
-          autoRunCommand: command
+          autoRunCommand: command,
+          agentId: 'agent-builder'
         }
       });
 
@@ -312,7 +314,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         params: { profileId },
         body: {
           executionMode: 'unrestricted',
-          autoRunCommand: command
+          autoRunCommand: command,
+          agentId: 'tool-builder'
         }
       });
 

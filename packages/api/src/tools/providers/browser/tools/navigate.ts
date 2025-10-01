@@ -97,46 +97,32 @@ export class NavigateTool {
       const currentUrl = session.page.url();
 
       let capturePath: string | undefined;
-      let pageOverview: any = null;
-      let screenshotPath: string | null = null;
-
-      // Extract page overview for analysis
-      console.log(`🔍 [Navigate] Extracting page overview for: ${currentUrl}`);
-      pageOverview = await this.browserService.extractPageOverview(sessionId);
 
       // Always capture full page data (network requests, assets, screenshots, etc.) - this creates the organized folder structure
       console.log(`📄 [Navigate] Capturing page data for: ${currentUrl}`);
       capturePath = await this.browserService.saveFullPageCapture(sessionId, args.url);
 
-      // Screenshot is automatically saved as part of saveFullPageCapture()
-      screenshotPath = `${capturePath}/screenshot.png`;
-
-      const sessionStats = this.browserService.getSessionStats(sessionId);
+      const metadata = await this.browserService.generateToolMetadata(sessionId, capturePath);
 
       console.log(`✅ [Navigate] Navigation completed: ${title}`);
 
       // Take trace snapshot after navigation
       await this.browserService.takeTraceSnapshot(sessionId);
 
+      const pageOverviewText = metadata.pageOverview ? JSON.stringify(metadata.pageOverview, null, 2) : 'Page overview unavailable.';
+
       return {
         content: [{
           type: 'text',
-          text: `🎯 Navigation completed successfully!
+          text: `Navigation completed
 
-**Page**: ${title}
-**URL**: ${currentUrl}
-
-${this.browserService.formatCapturedFiles(capturePath, sessionStats)}`
+Page overview:
+${pageOverviewText}`
         }],
         isError: false,
         _meta: {
-          sessionId: sessionId,
-          url: currentUrl,
-          title,
-          capturePath,
-          screenshotPath,
-          pageOverview,
-          sessionStats
+          action: 'navigate',
+          ...metadata
         }
       };
 

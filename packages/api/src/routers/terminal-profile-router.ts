@@ -391,7 +391,7 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
   const launchProfileHandler = async (req: Request, res: Response) => {
     try {
       const { profileId } = req.params;
-      const { workingDirectory, executionMode, autoRunCommand } = req.body;
+      const { workingDirectory, executionMode, autoRunCommand, agentId } = req.body;
       const deprecatedCommand = typeof req.body.command === 'string' ? req.body.command : undefined;
       const launchCommandRaw = typeof autoRunCommand === 'string' ? autoRunCommand : deprecatedCommand;
       const launchCommand = launchCommandRaw && typeof launchCommandRaw === 'string'
@@ -435,6 +435,16 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       // Extract security settings from profile
       const securitySettings = profile.settings?.securitySettings || {};
 
+      if (!agentId || typeof agentId !== 'string') {
+        console.error('❌ [TerminalProfileRouter] agentId is required to launch terminal profile');
+        return res.status(400).json({
+          error: 'agentId is required',
+          message: 'Please provide the agentId associated with this terminal session.'
+        });
+      }
+
+      console.log(`🧭 [TerminalProfileRouter] Session owner agent: ${agentId}`);
+
       // Determine execution mode: container by default for security, unrestricted if explicitly requested
       const selectedExecutionMode: 'container' | 'unrestricted' = executionMode === 'container' ? 'container' : 'unrestricted';
 
@@ -476,14 +486,13 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       const session = await deps.terminalService.getOrCreateSession(
         sessionId,
         options,
-        'terminal-profile' // agentId for terminal profile sessions
+        agentId
       );
+      const resolvedWorkingDirectory = session.workingDirectory;
       logCheckpoint('session-ready');
 
       // Open terminal window with rbash sandboxing for LLM safety
       try {
-        const terminalWorkingDir = workingDirectory || securitySettings.workingDirectory || process.cwd();
-
         // Determine security mode based on execution mode
         const isContainerMode = selectedExecutionMode === 'container';
         const securityModeLabel = isContainerMode ? 'Container' : 'Unrestricted';
@@ -512,7 +521,7 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
           }
 
           const initialCommand = commandSegments.join(' && ');
-          await openTerminalWindow(terminalWorkingDir, initialCommand);
+          await openTerminalWindow(resolvedWorkingDirectory, initialCommand);
 
           if (launchCommand) {
             logCheckpoint('auto-command-scheduled');
@@ -525,7 +534,7 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         // Send welcome message via PTY showing the actual execution mode
         // OPTIMIZATION: Fire-and-forget to avoid blocking response
         const executionModeInfo = isContainerMode ? 'Container isolation enabled' : 'Unrestricted access';
-        const welcomePtyCommand = `echo "🔒 Terminal Profile: ${profile.name}" && echo "📁 Working directory: ${terminalWorkingDir}" && echo "⚡ Session: ${sessionId}" && echo "🛡️ ${executionModeInfo}"`;
+        const welcomePtyCommand = `echo "🔒 Terminal Profile: ${profile.name}" && echo "📁 Working directory: ${resolvedWorkingDirectory}" && echo "⚡ Session: ${sessionId}" && echo "🛡️ ${executionModeInfo}"`;
 
         // Non-blocking welcome message - don't wait for it to complete
         deps.terminalService.executeCommandInSession(sessionId, welcomePtyCommand, options)

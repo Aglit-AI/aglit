@@ -76,12 +76,40 @@ export class CodexCliHandler extends BaseCommandHandler {
 
       // Get list of ALL MCP servers and remove them
       const codexCommand = this.getCodexCliPath();
-      const listCommand = `${codexCommand} mcp list | awk 'NR>1 && $1 ~ /:$/ {gsub(/:$/, "", $1); print $1}' | while read -r server; do
+      let removedViaJson = false;
+
+      try {
+        const listJson = await this.runCommand(`${codexCommand} mcp list --json`, 'Listing existing MCP servers (JSON)');
+        const parsed = JSON.parse(listJson || '[]');
+        const servers: string[] = Array.isArray(parsed)
+          ? parsed.map((entry: any) => entry?.name).filter(Boolean)
+          : Array.isArray(parsed?.servers)
+            ? parsed.servers.map((entry: any) => entry?.name).filter(Boolean)
+            : [];
+
+        for (const serverName of servers) {
+          await this.runCommand(`${codexCommand} mcp remove "${serverName}"`, `Removing MCP server ${serverName}`);
+        }
+
+        if (servers.length > 0) {
+          this.log(`Removed ${servers.length} MCP servers via JSON list`);
+        } else {
+          this.log('No MCP servers found via JSON list');
+        }
+
+        removedViaJson = true;
+      } catch (jsonError) {
+        this.warn(`Falling back to legacy MCP removal: ${jsonError instanceof Error ? jsonError.message : jsonError}`);
+      }
+
+      if (!removedViaJson) {
+        const listCommand = `${codexCommand} mcp list | awk 'NR>1 && $1 ~ /:$/ {gsub(/:$/, "", $1); print $1}' | while read -r server; do
   ${codexCommand} mcp remove "$server"
 done`;
 
-      await this.runCommand(listCommand, 'Removing all existing MCP servers');
-      this.log('Successfully removed all existing MCP servers');
+        await this.runCommand(listCommand, 'Removing all existing MCP servers');
+        this.log('Successfully removed all existing MCP servers (legacy mode)');
+      }
     } catch (error) {
       this.warn('Failed to remove existing servers (this may be normal if no servers exist)');
     }
@@ -164,9 +192,13 @@ done`;
       console.log('Starting Codex CLI…');
     }
 
+    const sessionId = this.generateSessionId();
+    await this.initializeSessionFolder(agentId, sessionId);
+    const sessionPath = this.getSessionPath(agentId, sessionId);
+
     if (this.initial) {
       console.log('\n⚡ Interactive mode with initial message...');
-      await this.executeOneShot(command, this.initial);
+      await this.executeOneShot(command, this.initial, sessionPath);
       return;
     }
 
@@ -179,7 +211,7 @@ done`;
     if (this.oneShot) {
       if (typeof this.oneShot === 'string') {
         console.log('\n⚡ One-shot mode: Executing command with configured agent...');
-        await this.executeOneShot(command, this.oneShot);
+        await this.executeOneShot(command, this.oneShot, sessionPath);
         return;
       } else {
         console.log('\n⚡ One-shot mode: Codex CLI configured but not started interactively');
@@ -203,9 +235,16 @@ done`;
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const codexCliPath = PathManager.getCodexCliPath();
 
-    const codexProcess = spawn(nodeExecutable, [codexCliPath, ...this.additionalArgs], {
+    const env = {
+      ...process.env,
+      AGLIT_SESSION_PATH: sessionPath,
+      AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+    };
+
+    const codexProcess = spawn(nodeExecutable, [codexCliPath, ...this.providerArgs], {
       stdio: 'inherit',
-      cwd: this.installationInfo.appInstallationPath
+      cwd: sessionPath,
+      env
     });
 
     codexProcess.on('close', (code: number) => {
@@ -226,23 +265,27 @@ done`;
     // Step 1: Check if Codex CLI is available
     await this.checkCodexCli();
 
+    const sessionId = this.generateSessionId();
+    await this.initializeSessionFolder('default', sessionId);
+    const sessionPath = this.getSessionPath('default', sessionId);
+
     if (this.initial) {
       // Execute with initial message
       console.log('\n⚡ Interactive mode with initial message...');
-      await this.executeOneShot(this.getCodexCliPath(), this.initial);
+      await this.executeOneShot(this.getCodexCliPath(), this.initial, sessionPath);
     } else if (typeof this.oneShot === 'string') {
       // Execute one-shot command directly
       console.log('\n⚡ One-shot mode: Executing command with Codex CLI...');
-      await this.executeOneShot(this.getCodexCliPath(), this.oneShot);
+      await this.executeOneShot(this.getCodexCliPath(), this.oneShot, sessionPath);
     } else if (this.autoStart && !this.oneShot) {
       // Start Codex CLI interactively
-      await this.startCodexDirectly();
+      await this.startCodexDirectly(sessionPath);
     } else {
       console.log('\n💡 Codex CLI is available. To start manually, run: codex');
     }
   }
 
-  private async executeOneShot(baseCommand: string, userCommand: string): Promise<void> {
+  private async executeOneShot(_baseCommand: string, userCommand: string, sessionPath?: string): Promise<void> {
     console.log(`📝 User command: "${userCommand}"`);
 
     if (this.dryRun) {
@@ -257,9 +300,17 @@ done`;
       const { spawn } = require('child_process');
       const nodeExecutable = PathManager.getNodeExecutablePath();
       const codexCliPath = PathManager.getCodexCliPath();
-      const codexProcess = spawn(nodeExecutable, [codexCliPath, userCommand], {
+      const workingDirectory = sessionPath || this.installationInfo.appInstallationPath;
+      const env = {
+        ...process.env,
+        AGLIT_SESSION_PATH: sessionPath || workingDirectory,
+        AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+      };
+
+      const codexProcess = spawn(nodeExecutable, [codexCliPath, ...this.providerArgs, userCommand], {
         stdio: ['ignore', 'pipe', 'pipe'], // stdin ignore (no input needed for one-shot)
-        cwd: this.installationInfo.appInstallationPath
+        cwd: workingDirectory,
+        env
       });
 
       // Forward stdout and stderr to both console and parent process
@@ -289,7 +340,7 @@ done`;
     });
   }
 
-  private async startCodexDirectly(): Promise<void> {
+  private async startCodexDirectly(sessionPath: string): Promise<void> {
     const codexCommand = this.getCodexCliPath();
     const baseCommand = codexCommand;
     const command = this.appendAdditionalArgs(baseCommand);
@@ -302,9 +353,16 @@ done`;
     const { spawn } = require('child_process');
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const codexCliPath = PathManager.getCodexCliPath();
-    const codexProcess = spawn(nodeExecutable, [codexCliPath], {
+    const env = {
+      ...process.env,
+      AGLIT_SESSION_PATH: sessionPath,
+      AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+    };
+
+    const codexProcess = spawn(nodeExecutable, [codexCliPath, ...this.providerArgs], {
       stdio: 'inherit',
-      cwd: this.installationInfo.appInstallationPath
+      cwd: sessionPath,
+      env
     });
 
     codexProcess.on('close', (code: number) => {

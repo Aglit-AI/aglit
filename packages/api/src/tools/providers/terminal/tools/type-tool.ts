@@ -7,7 +7,7 @@ export class TypeTool {
   }
 
   get id(): string {
-    return 'type';
+    return 'terminal_type';
   }
 
   get description(): string {

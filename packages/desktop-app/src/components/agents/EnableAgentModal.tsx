@@ -154,7 +154,8 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
         params: { profileId },
         body: {
           executionMode: 'unrestricted',
-          autoRunCommand: `aglit -p claude -a ${agent.id}`
+          autoRunCommand: `aglit -p claude -a ${agent.id}`,
+          agentId: agent.id
         }
       });
       setClaudeCodeConfigStatus('success');
@@ -209,7 +210,8 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
         params: { profileId },
         body: {
           executionMode: 'unrestricted',
-          autoRunCommand: `aglit -p codex -a ${agent.id}`
+          autoRunCommand: `aglit -p codex -a ${agent.id}`,
+          agentId: agent.id
         }
       });
       setCodexConfigStatus('success');

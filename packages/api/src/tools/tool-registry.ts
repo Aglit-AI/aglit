@@ -90,13 +90,15 @@ export class ToolRegistry {
     @inject('ChatService') chatService?: ChatService,
     @inject('ToolsProviderService') toolsProviderService?: any,
     @inject('UserToolsService') userToolsService?: any,
-    @inject('StorageManager') storageManager?: FileStorageManager
+    @inject('StorageManager') storageManager?: FileStorageManager,
+    @inject('AgentManagementService') agentManagementService?: any
   ) {
     this.oauthManager = oauthManager;
     this.chatService = chatService;
     this.toolsProviderService = toolsProviderService;
     this.userToolsService = userToolsService;
     this.storageManager = storageManager;
+    this.agentManagementService = agentManagementService;
 
     console.log('🔧 ToolRegistry initialized with DI');
   }
@@ -227,6 +229,34 @@ export class ToolRegistry {
               fixedInputs: context.toolContext.fixedInputs,
               finalParams: finalParameters
             });
+          }
+
+          // Inject agent's browser/terminal profile settings if available
+          if (context?.agentId && this.agentManagementService) {
+            try {
+              const agent = await this.agentManagementService.getAgent(context.agentId);
+              if (agent?.security) {
+                // Inject browserProfileId if agent has one configured and not already provided
+                if (agent.security.browserProfileId && !finalParameters.browserProfileId) {
+                  finalParameters = {
+                    ...finalParameters,
+                    browserProfileId: agent.security.browserProfileId
+                  };
+                  console.log(`🔐 [PROVIDER] Injected browserProfileId for agent ${context.agentId}: ${agent.security.browserProfileId}`);
+                }
+
+                // Inject terminalProfileId if agent has one configured and not already provided
+                if (agent.security.terminalProfileId && !finalParameters.terminalProfileId) {
+                  finalParameters = {
+                    ...finalParameters,
+                    terminalProfileId: agent.security.terminalProfileId
+                  };
+                  console.log(`🔐 [PROVIDER] Injected terminalProfileId for agent ${context.agentId}: ${agent.security.terminalProfileId}`);
+                }
+              }
+            } catch (error) {
+              console.warn(`⚠️ [PROVIDER] Failed to inject agent profile settings: ${error}`);
+            }
           }
 
           // Validate arguments using the tool's validation method

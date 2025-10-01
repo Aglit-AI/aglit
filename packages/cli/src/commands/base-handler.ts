@@ -18,6 +18,7 @@ export interface HandlerOptions {
   autoStart?: boolean;
   oneShot?: boolean | string;
   initial?: string;
+  debug?: boolean;
 }
 
 export abstract class BaseCommandHandler {
@@ -28,6 +29,8 @@ export abstract class BaseCommandHandler {
   protected autoStart: boolean;
   protected oneShot: boolean | string;
   protected initial: string | undefined;
+  protected debug: boolean;
+  protected providerArgs: string[];
   private commandEnv: NodeJS.ProcessEnv | undefined;
 
   constructor(options: HandlerOptions) {
@@ -38,6 +41,23 @@ export abstract class BaseCommandHandler {
     this.autoStart = options.autoStart !== false; // Default to true unless explicitly false
     this.oneShot = options.oneShot || false;
     this.initial = options.initial;
+    this.debug = Boolean(options.debug);
+    if (this.debug && !this.verbose) {
+      this.verbose = true;
+    }
+    this.providerArgs = [...this.additionalArgs];
+    if (this.debug && !this.providerArgs.includes('--debug')) {
+      this.providerArgs.unshift('--debug-to-stderr');
+      this.providerArgs.unshift('--debug');
+    }
+    this.commandEnv = {
+      ...process.env,
+      AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+    };
+
+    if (this.debug) {
+      this.commandEnv.AGLIT_DEBUG = '1';
+    }
   }
 
   abstract execute(agentId: string): Promise<void>;
@@ -89,10 +109,17 @@ export abstract class BaseCommandHandler {
   }
 
   protected appendAdditionalArgs(baseCommand: string): string {
-    if (this.additionalArgs.length === 0) {
+    if (this.providerArgs.length === 0) {
       return baseCommand;
     }
-    return `${baseCommand} ${this.additionalArgs.join(' ')}`;
+    const tokens = baseCommand.match(/(?:"[^"]+"|'[^']+'|\S+)/g) || [];
+    const insertionIndex = Math.min(2, tokens.length);
+    const finalTokens = [
+      ...tokens.slice(0, insertionIndex),
+      ...this.providerArgs,
+      ...tokens.slice(insertionIndex)
+    ];
+    return finalTokens.join(' ');
   }
 
   protected log(message: string): void {
