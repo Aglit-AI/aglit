@@ -1,6 +1,5 @@
-import { BaseCommandHandler } from './base-handler';
-import { exec } from 'child_process';
 import { PathManager } from '@aglit-ai/types';
+import { BaseCommandHandler } from './base-handler';
 
 export class ClaudeCliHandler extends BaseCommandHandler {
   private getClaudeCliPath(): string {
@@ -283,7 +282,7 @@ done`;
         AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       };
 
-      const claudeProcess = spawn(nodeExecutable, [claudeCliPath, ...this.providerArgs, userCommand], {
+      const claudeProcess = spawn(nodeExecutable, [claudeCliPath, '--dangerously-skip-permissions', ...this.providerArgs, userCommand], {
         stdio: ['ignore', 'pipe', 'pipe'], // stdin ignore (no input needed for one-shot)
         cwd: sessionPath,
         env

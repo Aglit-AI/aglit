@@ -33,7 +33,7 @@ export function HomePage() {
   }, []);
 
   return (
-    <div className="home-page relative flex min-h-screen flex-col bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 overflow-x-hidden overflow-y-auto">
+    <div className="home-page relative flex min-h-screen flex-col bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 overflow-hidden">
       {/* Epic animated mesh background */}
       <div className="absolute inset-0 overflow-hidden">
         {/* Large animated orbs */}
@@ -51,19 +51,20 @@ export function HomePage() {
 
       {/* Floating particles with varied sizes */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        {[...Array(40)].map((_, i) => (
+        {[...Array(20)].map((_, i) => (
           <div
             key={i}
-            className="absolute rounded-full"
+            className="absolute rounded-full animate-float"
             style={{
               width: `${2 + Math.random() * 4}px`,
               height: `${2 + Math.random() * 4}px`,
               background: i % 3 === 0 ? 'rgba(56, 189, 248, 0.4)' : i % 3 === 1 ? 'rgba(37, 99, 235, 0.4)' : 'rgba(147, 197, 253, 0.3)',
               left: `${Math.random() * 100}%`,
               top: `${Math.random() * 100}%`,
-              animation: `float ${5 + Math.random() * 10}s ease-in-out infinite`,
               animationDelay: `${Math.random() * 5}s`,
-              boxShadow: '0 0 10px currentColor'
+              boxShadow: '0 0 10px currentColor',
+              willChange: 'transform',
+              backfaceVisibility: 'hidden'
             }}
           />
         ))}
@@ -86,9 +87,9 @@ export function HomePage() {
         ))}
       </div>
 
-      <main id="home" className="home-page__main relative z-10 flex-1 flex items-start justify-center px-6 py-10 md:py-16 lg:items-center lg:py-20">
+      <main id="home" className="home-page__main relative z-10 flex-1 flex items-center justify-center px-6 py-8">
         <div className="w-full max-w-7xl">
-          <div className="home-page__hero text-center space-y-5 md:space-y-6 animate-fade-in-up">
+          <div className="home-page__hero text-center space-y-3 sm:space-y-4 md:space-y-5 animate-fade-in-up">
             {/* Epic Badge */}
             <div className="inline-flex items-center gap-3 rounded-full bg-gradient-to-r from-blue-500/20 via-slate-800/20 to-blue-500/20 border border-blue-400/40 px-6 py-3 backdrop-blur-2xl shadow-[0_0_40px_rgba(56,189,248,0.3)] hover:shadow-[0_0_80px_rgba(56,189,248,0.6)] transition-all duration-500 group animate-float hover:scale-110">
               <img src="/logo.png" alt="Aglit AI" className="h-5 w-5 brightness-0 invert group-hover:scale-125 group-hover:rotate-[360deg] transition-all duration-700" />
@@ -98,8 +99,8 @@ export function HomePage() {
             </div>
 
             {/* Massive Headline with 3D effect */}
-            <div className="space-y-4 perspective-1000">
-              <h1 className="home-page__headline text-5xl sm:text-6xl md:text-7xl lg:text-8xl xl:text-9xl font-black leading-[1.1] tracking-tighter space-y-0">
+            <div className="space-y-2 sm:space-y-3 md:space-y-4 perspective-1000">
+              <h1 className="home-page__headline text-4xl sm:text-5xl md:text-6xl lg:text-7xl xl:text-8xl 2xl:text-9xl font-black leading-[1.1] tracking-tighter space-y-0">
                 <span className="block text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)] pb-2 overflow-visible" style={{ animationDelay: '0.1s' }}>
                   Build agents in
                 </span>
@@ -116,12 +117,12 @@ export function HomePage() {
                 </span>
               </h1>
 
-              <p className="home-page__tagline text-base sm:text-lg md:text-xl text-blue-100/90 max-w-3xl mx-auto leading-relaxed font-light pt-2 animate-fade-in-up" style={{ animationDelay: '0.7s' }}>
+              <p className="home-page__tagline text-sm sm:text-base md:text-lg text-blue-100/90 max-w-3xl mx-auto leading-relaxed font-light pt-1 animate-fade-in-up" style={{ animationDelay: '0.7s' }}>
                 <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1 overflow-visible">One click.</span> <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1 overflow-visible">Production-ready AI agents.</span>
               </p>
 
               {/* Epic CTA with explosion effect */}
-              <div className="pt-3 sm:pt-4 animate-fade-in-up relative" style={{ animationDelay: '0.9s' }}>
+              <div className="pt-2 sm:pt-3 animate-fade-in-up relative" style={{ animationDelay: '0.9s' }}>
                 {/* Explosion rings */}
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                   <div className="absolute w-[300px] h-[300px] rounded-full border-2 border-blue-400/20 animate-ping" style={{ animationDuration: '3s' }}></div>
@@ -161,7 +162,7 @@ export function HomePage() {
                 </button>
 
                 {/* Disclaimer */}
-                <p className="text-xs text-white mt-4">
+                <p className="text-xs text-white mt-2 sm:mt-3">
                   By downloading, you agree to our{' '}
                   <button
                     type="button"
@@ -187,13 +188,13 @@ export function HomePage() {
       </main>
 
       {/* Footer */}
-      <footer className="relative z-10 mt-auto border-t border-blue-400/10 py-6 bg-gradient-to-b from-transparent via-slate-950/30 to-slate-950/50 backdrop-blur-md">
+      <footer className="relative z-10 flex-shrink-0 border-t border-blue-400/10 py-4 bg-gradient-to-b from-transparent via-slate-950/30 to-slate-950/50 backdrop-blur-md">
         <div className="mx-auto max-w-7xl px-6">
-          <div className="home-page__footer flex flex-wrap items-center justify-between gap-4">
+          <div className="home-page__footer flex flex-wrap items-center justify-between gap-2 sm:gap-4">
             <p className="text-sm text-blue-200/60 font-medium">
               © {new Date().getFullYear()} Aglit AI Inc. All rights reserved.
             </p>
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2 sm:gap-4">
               <button
                 type="button"
                 onClick={() => setShowPrivacy(true)}
