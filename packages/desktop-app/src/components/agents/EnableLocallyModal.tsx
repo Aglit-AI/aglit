@@ -113,6 +113,8 @@ export function EnableLocallyModal({
           variant="pills"
         />
 
+        <div className="h-px w-full bg-neutral-300/30 dark:bg-white/10" />
+
         {/* Content */}
         <TabContent className="p-6">
           {/* Claude Section */}

@@ -1,6 +1,7 @@
 import { SessionConversation } from '@aglit-ai/types';
-import { X, MessageCircle, Wrench, ChevronDown, ChevronUp, Bot } from 'lucide-react';
+import { X, MessageCircle, Wrench, ChevronDown, ChevronUp, Bot, Send } from 'lucide-react';
 import React, { useState, useRef, useEffect } from 'react';
+import ReactDOM from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
@@ -12,6 +13,16 @@ interface SessionViewerDialogProps {
   isStreaming?: boolean;
   streamingOutput?: string;
   onAbort?: () => void;
+  followUpMessage?: string;
+  onFollowUpMessageChange?: (value: string) => void;
+  onSendFollowUp?: () => void;
+  isSendingFollowUp?: boolean;
+  followUpProvider?: 'claude' | 'codex';
+  onFollowUpProviderChange?: (provider: 'claude' | 'codex') => void;
+  providerOptions?: Array<{ value: 'claude' | 'codex'; label: string }>;
+  canSendFollowUp?: boolean;
+  followUpHelperText?: string;
+  viewMode?: 'full' | 'latest';
 }
 
 export function SessionViewerDialog({
@@ -20,9 +31,18 @@ export function SessionViewerDialog({
   session,
   isStreaming = false,
   streamingOutput = '',
-  onAbort
+  onAbort,
+  followUpMessage = '',
+  onFollowUpMessageChange,
+  onSendFollowUp,
+  isSendingFollowUp = false,
+  followUpProvider,
+  onFollowUpProviderChange,
+  providerOptions,
+  canSendFollowUp = false,
+  followUpHelperText,
+  viewMode = 'full'
 }: SessionViewerDialogProps) {
-  const [expandedMessages, setExpandedMessages] = useState<Set<number>>(new Set());
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [showRawJson, setShowRawJson] = useState<Set<number>>(new Set());
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -80,18 +100,10 @@ export function SessionViewerDialog({
   const providerLabel = session.metadata.provider || 'unknown';
   const isCodexProvider = providerLabel.toLowerCase() === 'codex';
   const modelLabel = session.metadata.model ?? 'default';
-
-  const toggleExpanded = (index: number) => {
-    setExpandedMessages(prev => {
-      const next = new Set(prev);
-      if (next.has(index)) {
-        next.delete(index);
-      } else {
-        next.add(index);
-      }
-      return next;
-    });
-  };
+  const followUpProviderOptions = providerOptions ?? [
+    { value: 'claude' as const, label: 'Claude' },
+    { value: 'codex' as const, label: 'Codex' }
+  ];
 
   const toggleToolExpanded = (index: number) => {
     setExpandedTools(prev => {
@@ -193,9 +205,21 @@ export function SessionViewerDialog({
   // Sort by timestamp
   timelineItems.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
 
-  console.log('[SessionViewerDialog] Timeline items:', timelineItems.length);
+  let filteredTimeline = timelineItems;
 
-  return (
+  if (viewMode === 'latest' && timelineItems.length > 0) {
+    const lastUserMessage = [...timelineItems]
+      .reverse()
+      .find(item => item.type === 'message' && item.data.role === 'user');
+
+    const cutoffTime = lastUserMessage ? lastUserMessage.timestamp.getTime() : Number.NEGATIVE_INFINITY;
+
+    filteredTimeline = timelineItems.filter(item => item.timestamp.getTime() >= cutoffTime);
+  }
+
+  console.log('[SessionViewerDialog] Timeline items:', timelineItems.length, 'filtered:', filteredTimeline.length, 'mode:', viewMode);
+
+  const content = (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
       <div className="relative w-full max-w-4xl max-h-[90vh] m-4 bg-slate-900 rounded-2xl shadow-2xl border border-slate-700 flex flex-col">
         {/* Header */}
@@ -239,17 +263,13 @@ export function SessionViewerDialog({
 
         {/* Content */}
         <div ref={scrollContainerRef} className="flex-1 overflow-y-auto p-6">
-          {timelineItems.length > 0 ? (
+          {filteredTimeline.length > 0 ? (
             <div className="space-y-4">
-              {timelineItems.map((item, index) => {
+              {filteredTimeline.map((item, index) => {
                 if (item.type === 'message') {
                   const message = item.data;
-                  const isExpanded = expandedMessages.has(index);
                   const isUserMessage = message.role === 'user';
                   const isAssistantMessage = message.role === 'assistant';
-
-                  // Check if assistant message needs truncation (rough estimate: > 200 chars or 3+ lines)
-                  const needsTruncation = isAssistantMessage && message.content.length > 200;
 
                   return (
                     <div
@@ -284,31 +304,11 @@ export function SessionViewerDialog({
                             {formatTimestamp(message.timestamp)}
                           </span>
                         </div>
-                        <div className={`text-sm text-slate-200 prose prose-invert prose-sm max-w-none ${
-                          needsTruncation && !isExpanded ? 'line-clamp-3' : ''
-                        }`}>
+                        <div className="text-sm text-slate-200 prose prose-invert prose-sm max-w-none">
                           <ReactMarkdown remarkPlugins={[remarkBreaks, remarkGfm]}>
                             {message.content}
                           </ReactMarkdown>
                         </div>
-                        {needsTruncation && (
-                          <button
-                            onClick={() => toggleExpanded(index)}
-                            className="flex items-center gap-1 mt-2 text-xs text-emerald-400 hover:text-emerald-300 transition-colors"
-                          >
-                            {isExpanded ? (
-                              <>
-                                <ChevronUp size={14} />
-                                Show less
-                              </>
-                            ) : (
-                              <>
-                                <ChevronDown size={14} />
-                                Show more
-                              </>
-                            )}
-                          </button>
-                        )}
                       </div>
                     </div>
                   );
@@ -386,8 +386,6 @@ export function SessionViewerDialog({
                                 </button>
                               </div>
                               {isRawJson ? (
-                                // Show raw JSON when toggle is on
-                                // Display full tool data if available, otherwise just the result
                                 <pre className="text-xs p-3 bg-slate-950/50 rounded overflow-x-auto max-h-60 text-slate-300">
                                   {JSON.stringify(
                                     (execution as any).fullToolData || execution.result,
@@ -396,7 +394,6 @@ export function SessionViewerDialog({
                                   )}
                                 </pre>
                               ) : (
-                                // Show formatted markdown view when toggle is off
                                 <div className="text-xs p-3 bg-slate-950/50 rounded max-h-60 overflow-y-auto text-slate-300 prose prose-invert prose-sm max-w-none">
                                   {(() => {
                                     const textContent = getToolResultText(execution.result);
@@ -406,13 +403,12 @@ export function SessionViewerDialog({
                                           {textContent}
                                         </ReactMarkdown>
                                       );
-                                    } else {
-                                      return (
-                                        <div className="text-slate-500 italic">
-                                          No text content available. Toggle to Raw JSON to see the full response.
-                                        </div>
-                                      );
                                     }
+                                    return (
+                                      <div className="text-slate-500 italic">
+                                        No text content available. Toggle to Raw JSON to see the full response.
+                                      </div>
+                                    );
                                   })()}
                                 </div>
                               )}
@@ -467,6 +463,63 @@ export function SessionViewerDialog({
           )}
         </div>
 
+        {onSendFollowUp && onFollowUpMessageChange && (
+          <div className="border-t border-slate-700 bg-slate-900/80 p-6 flex-shrink-0 space-y-4">
+            {onFollowUpProviderChange && followUpProvider && (
+              <div className="flex flex-col gap-2">
+                <span className="text-xs font-semibold text-slate-300 uppercase tracking-wide">Provider</span>
+                <div className="flex gap-2 flex-wrap">
+                  {followUpProviderOptions.map(option => (
+                    <button
+                      key={option.value}
+                      onClick={() => onFollowUpProviderChange(option.value)}
+                      className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
+                        followUpProvider === option.value
+                          ? 'border-blue-400/70 bg-blue-500/20 text-blue-100 shadow-[0_0_14px_rgba(59,130,246,0.25)]'
+                          : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:border-blue-400/40 hover:text-blue-100'
+                      }`}
+                      disabled={isSendingFollowUp || isStreaming}
+                      type="button"
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <div className="relative">
+                <textarea
+                  value={followUpMessage}
+                  onChange={event => onFollowUpMessageChange(event.target.value)}
+                  placeholder="Send a follow-up without leaving this session."
+                  className="w-full h-28 pr-12 pl-4 py-3 bg-slate-800/60 border border-slate-600/50 rounded-lg text-slate-200 placeholder-slate-400/60 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
+                  disabled={isSendingFollowUp || isStreaming}
+                />
+                <button
+                  onClick={onSendFollowUp}
+                  disabled={!canSendFollowUp || isSendingFollowUp || isStreaming}
+                  className="absolute bottom-3 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white shadow-[0_0_20px_rgba(59,130,246,0.35)] hover:shadow-[0_0_35px_rgba(59,130,246,0.55)] transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+                  type="button"
+                  aria-label={isSendingFollowUp ? `${session.agentName} is thinking` : 'Send follow-up'}
+                >
+                  {isSendingFollowUp ? (
+                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  ) : (
+                    <Send size={16} />
+                  )}
+                </button>
+              </div>
+              {followUpHelperText && (
+                <p className="text-xs text-slate-400">
+                  {followUpHelperText}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Footer */}
         <div className="flex items-center justify-between p-6 border-t border-slate-700 flex-shrink-0">
           <div className="text-xs text-slate-500 flex items-center gap-2">
@@ -484,4 +537,6 @@ export function SessionViewerDialog({
       </div>
     </div>
   );
+
+  return ReactDOM.createPortal(content, document.body);
 }

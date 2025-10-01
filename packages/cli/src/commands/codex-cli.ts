@@ -343,7 +343,7 @@ done`;
       // Use 'codex exec resume <session-id> <prompt>' when resuming, 'codex exec <prompt>' when creating new
       // Global flags like --skip-git-repo-check must come before the subcommand
       const args = this.sessionId
-        ? ['exec', '--skip-git-repo-check', '-C', workingDirectory, 'resume', sessionId, userCommand]
+        ? ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '-C', workingDirectory, 'resume', sessionId, userCommand]
         : ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', ...this.providerArgs, userCommand];
 
       const codexProcess = spawn(nodeExecutable, [codexCliPath, ...args], {

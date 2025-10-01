@@ -56,7 +56,7 @@ export function Dialog({
 
   const dialogContent = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
+      className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
       onClick={(e) => {
         // Close on backdrop click
         if (e.target === e.currentTarget) {

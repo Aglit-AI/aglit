@@ -1,5 +1,5 @@
 import { Sparkles, X } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { AgentConfig } from '../../../shared/types/agent-types';
@@ -14,7 +14,7 @@ import { useThemeStore } from '../../stores/themeStore';
 import { copyToClipboard, truncateUrl } from '../../utils/urlUtils';
 import { FlexibleTabs } from '../universal/FlexibleTabs';
 import { GradientButton } from '../universal/GradientButton';
-import { OneShotDialog } from '../universal/OneShotDialog';
+import { AgentSessionDialog } from '../universal/AgentSessionDialog';
 import { TabContent } from '../universal/TabContent';
 import { McpConfigManager } from './McpConfigManager';
 
@@ -34,6 +34,8 @@ type ImplementationType = 'website' | 'sdk';
 export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPublishModalProps) {
   // Company tab state
   const [activeCompanyTab, setActiveCompanyTab] = useState<CompanyTab>('anthropic');
+  const hasUserSelectedCompanyTab = useRef(false);
+  const [preferredCompanyTab, setPreferredCompanyTab] = useState<CompanyTab | null>(null);
 
   // Provider states
   const [activeAnthropicProvider, setActiveAnthropicProvider] = useState<AnthropicProvider>('claude-code');
@@ -45,9 +47,10 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
   const [codexConfigStatus, setCodexConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
   const [localInstructions, setLocalInstructions] = useState<string>('');
 
-  // One-shot dialog state
-  const [showOneShotDialog, setShowOneShotDialog] = useState(false);
-  const [oneShotProvider, setOneShotProvider] = useState<'claude' | 'codex'>('claude');
+  // Session dialog state
+  const [showSessionDialog, setShowSessionDialog] = useState(false);
+  const [sessionProvider, setSessionProvider] = useState<'claude' | 'codex'>('claude');
+  const [sessionInitialMessage, setSessionInitialMessage] = useState('');
 
   // Remote access state (for ChatGPT/Codex remote integration)
   const [currentStep, setCurrentStep] = useState<ModalStep>('confirm');
@@ -129,41 +132,15 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
     }
   }, [agent.id]);
 
-  const handleEnableForClaudeCode = useCallback(async () => {
+  const handleEnableForClaudeCode = useCallback(() => {
     setClaudeCodeConfigStatus('configuring');
+    info(`Launching session with ${agent.name}...`, 3000);
 
-    // Show toast notification
-    info(`Starting interactive agent with ${agent.name}...`, 3000);
-
-    try {
-      // Get available terminal profiles
-      const profilesResponse = await api.call<{ profiles: any[] }>({
-        method: 'GET',
-        path: '/terminals/profiles'
-      });
-
-      const profileId = profilesResponse.profiles?.[0]?.id;
-      if (!profileId) {
-        throw new Error('No terminal profiles available');
-      }
-
-      // Launch terminal so user can run aglit CLI manually
-      await api.call({
-        method: 'POST',
-        path: '/terminals/profiles/:profileId/launch',
-        params: { profileId },
-        body: {
-          executionMode: 'unrestricted',
-          autoRunCommand: `aglit -p claude -a ${agent.id}`,
-          agentId: agent.id
-        }
-      });
-      setClaudeCodeConfigStatus('success');
-    } catch (error) {
-      console.error('Failed to open terminal for Claude Code configuration:', error);
-      setClaudeCodeConfigStatus('error');
-    }
-  }, [agent.id, agent.name, info]);
+    setSessionProvider('claude');
+    setSessionInitialMessage('');
+    setShowSessionDialog(true);
+    setClaudeCodeConfigStatus('success');
+  }, [agent.name, info]);
 
   const handleEnableForChatGPT = useCallback(async () => {
     setChatgptConfigStatus('configuring');
@@ -185,41 +162,15 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
     }
   }, [agent.id]);
 
-  const handleEnableForCodex = useCallback(async () => {
+  const handleEnableForCodex = useCallback(() => {
     setCodexConfigStatus('configuring');
+    info(`Launching session with ${agent.name}...`, 3000);
 
-    // Show toast notification
-    info(`Starting interactive agent with ${agent.name}...`, 3000);
-
-    try {
-      // Get available terminal profiles
-      const profilesResponse = await api.call<{ profiles: any[] }>({
-        method: 'GET',
-        path: '/terminals/profiles'
-      });
-
-      const profileId = profilesResponse.profiles?.[0]?.id;
-      if (!profileId) {
-        throw new Error('No terminal profiles available');
-      }
-
-      // Launch terminal so user can run aglit CLI manually
-      await api.call({
-        method: 'POST',
-        path: '/terminals/profiles/:profileId/launch',
-        params: { profileId },
-        body: {
-          executionMode: 'unrestricted',
-          autoRunCommand: `aglit -p codex -a ${agent.id}`,
-          agentId: agent.id
-        }
-      });
-      setCodexConfigStatus('success');
-    } catch (error) {
-      console.error('Failed to open terminal for Codex configuration:', error);
-      setCodexConfigStatus('error');
-    }
-  }, [agent.id, agent.name, info]);
+    setSessionProvider('codex');
+    setSessionInitialMessage('');
+    setShowSessionDialog(true);
+    setCodexConfigStatus('success');
+  }, [agent.name, info]);
 
   // Remote access handlers (existing logic from RemoteAccessModal)
   const startMonitoring = useCallback(() => {
@@ -294,6 +245,7 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
       setCodexConfigStatus('idle');
       setLocalInstructions('');
       setCurrentStep('confirm');
+      setPreferredCompanyTab(null);
     } else {
       // Sync subscription status when modal opens to ensure we have latest data
       syncSubscriptionStatus().catch(error => {
@@ -313,6 +265,58 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
       }
     }
   }, [isOpen, resetDomainSetup, remoteAccessEnabled, tunnelUrl, remoteAccessDomain, syncSubscriptionStatus, agent?.id]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    hasUserSelectedCompanyTab.current = false;
+
+    let isCancelled = false;
+
+    const fetchPreferredProvider = async () => {
+      try {
+        const response = await api.call<{
+          success: boolean;
+          settings?: { llmProvider?: 'anthropic' | 'openai' };
+        }>({
+          method: 'GET',
+          path: '/system/user-settings',
+        });
+
+        if (isCancelled) {
+          return;
+        }
+
+        const preferredProvider = response.settings?.llmProvider ?? null;
+
+        setPreferredCompanyTab(preferredProvider);
+
+        if (preferredProvider && !hasUserSelectedCompanyTab.current) {
+          setActiveCompanyTab(preferredProvider);
+        }
+      } catch (error) {
+        console.error('Failed to fetch preferred LLM provider:', error);
+      }
+    };
+
+    fetchPreferredProvider();
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!preferredCompanyTab) {
+      return;
+    }
+
+    if (activeCompanyTab !== preferredCompanyTab) {
+      setActiveCompanyTab(preferredCompanyTab);
+    }
+  }, [preferredCompanyTab, activeCompanyTab]);
 
   useEffect(() => {
     if (domainStatus === 'idle') return;
@@ -446,6 +450,29 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
     }
   };
 
+  const companyTabs = useMemo(() => {
+    const tabs = [
+      {
+        id: 'anthropic' as CompanyTab,
+        name: 'Anthropic',
+        icon: <img src="/anthropic.png" alt="Anthropic" className="w-4 h-4 rounded" />,
+      },
+      {
+        id: 'openai' as CompanyTab,
+        name: 'OpenAI',
+        icon: <img src="/chat-gpt.png" alt="OpenAI" className="w-4 h-4 rounded" />,
+      }
+    ];
+
+    if (preferredCompanyTab) {
+      return tabs.filter(tab => tab.id === preferredCompanyTab);
+    }
+
+    return tabs;
+  }, [preferredCompanyTab]);
+
+  const showCompanyTabSelector = companyTabs.length > 1;
+
   return ReactDOM.createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
@@ -456,7 +483,7 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
         onClick={e => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
+        <div className="flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl">
           <div className="flex-1">
             <div className="flex items-center gap-3 mb-2">
               <Sparkles className="h-6 w-6 text-cyan-300" />
@@ -479,23 +506,24 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
         </div>
 
         {/* Company Tab Navigation */}
-        <FlexibleTabs
-          tabs={[
-            {
-              id: 'anthropic',
-              name: 'Anthropic',
-              icon: <img src="/anthropic.png" alt="Anthropic" className="w-4 h-4 rounded" />,
-            },
-            {
-              id: 'openai',
-              name: 'OpenAI',
-              icon: <img src="/chat-gpt.png" alt="OpenAI" className="w-4 h-4 rounded" />,
-            },
-          ]}
-          activeTab={activeCompanyTab}
-          onTabChange={tabId => setActiveCompanyTab(tabId as CompanyTab)}
-          variant="pills"
-        />
+        {showCompanyTabSelector ? (
+          <>
+            <FlexibleTabs
+              tabs={companyTabs}
+              activeTab={activeCompanyTab}
+              onTabChange={tabId => {
+                hasUserSelectedCompanyTab.current = true;
+                setActiveCompanyTab(tabId as CompanyTab);
+              }}
+              className="-mt-px"
+              tone="glass"
+              variant="pills"
+            />
+            <div className="h-px w-full bg-blue-400/20" />
+          </>
+        ) : (
+          <div className="h-px w-full bg-blue-400/20" />
+        )}
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto">
@@ -847,28 +875,18 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
         {activeCompanyTab === 'anthropic' && activeAnthropicProvider === 'claude-code' && (
           <div className="flex-shrink-0">
             <div className="px-8 py-6 border-t border-blue-400/20">
-              <div className="flex justify-end items-center gap-3">
-                  <button
-                    onClick={() => {
-                      setOneShotProvider('claude');
-                      setShowOneShotDialog(true);
-                    }}
-                    className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-slate-700 via-slate-600 to-slate-700 px-6 py-3 font-bold text-white shadow-[0_0_20px_rgba(100,116,139,0.3)] hover:shadow-[0_0_40px_rgba(100,116,139,0.6)] hover:scale-105 transition-all duration-300 border border-slate-400/40"
-                  >
-                    <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
-                    <span>One-shot</span>
-                  </button>
-                  <button
-                    onClick={getAnthropicProviderHandler(activeAnthropicProvider)}
-                    disabled={getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring'}
-                    className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
+              <div className="flex justify-end items-center">
+                <button
+                  onClick={handleEnableForClaudeCode}
+                  disabled={claudeCodeConfigStatus === 'configuring'}
+                  className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
                   <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
                   <span>
-                    {getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring' && 'Launching...'}
-                    {getAnthropicProviderStatus(activeAnthropicProvider) === 'success' && '✅ Launched'}
-                    {getAnthropicProviderStatus(activeAnthropicProvider) === 'error' && 'Try Again'}
-                    {getAnthropicProviderStatus(activeAnthropicProvider) === 'idle' && 'Interactive'}
+                    {claudeCodeConfigStatus === 'configuring' && 'Launching...'}
+                    {claudeCodeConfigStatus === 'success' && '✅ Launched'}
+                    {claudeCodeConfigStatus === 'error' && 'Try Again'}
+                    {claudeCodeConfigStatus === 'idle' && 'Launch'}
                   </span>
                 </button>
               </div>
@@ -903,28 +921,18 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
         {activeCompanyTab === 'openai' && activeOpenAIProvider === 'codex' && (
           <div className="flex-shrink-0">
             <div className="px-8 py-6 border-t border-blue-400/20">
-              <div className="flex justify-end items-center gap-3">
+              <div className="flex justify-end items-center">
                 <button
-                  onClick={() => {
-                    setOneShotProvider('codex');
-                    setShowOneShotDialog(true);
-                  }}
-                  className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-slate-700 via-slate-600 to-slate-700 px-6 py-3 font-bold text-white shadow-[0_0_20px_rgba(100,116,139,0.3)] hover:shadow-[0_0_40px_rgba(100,116,139,0.6)] hover:scale-105 transition-all duration-300 border border-slate-400/40"
-                >
-                  <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
-                  <span>One-shot</span>
-                </button>
-                <button
-                  onClick={getOpenAIProviderHandler(activeOpenAIProvider)}
-                  disabled={getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring'}
+                  onClick={handleEnableForCodex}
+                  disabled={codexConfigStatus === 'configuring'}
                   className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
                   <span>
-                    {getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring' && 'Launching...'}
-                    {getOpenAIProviderStatus(activeOpenAIProvider) === 'success' && '✅ Launched'}
-                    {getOpenAIProviderStatus(activeOpenAIProvider) === 'error' && 'Try Again'}
-                    {getOpenAIProviderStatus(activeOpenAIProvider) === 'idle' && 'Interactive'}
+                    {codexConfigStatus === 'configuring' && 'Launching...'}
+                    {codexConfigStatus === 'success' && '✅ Launched'}
+                    {codexConfigStatus === 'error' && 'Try Again'}
+                    {codexConfigStatus === 'idle' && 'Launch'}
                   </span>
                 </button>
               </div>
@@ -933,12 +941,16 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
         )}
       </div>
 
-      {/* One-shot Dialog */}
-      <OneShotDialog
-        isOpen={showOneShotDialog}
-        onClose={() => setShowOneShotDialog(false)}
+      {/* Session Dialog */}
+      <AgentSessionDialog
+        isOpen={showSessionDialog}
+        onClose={() => {
+          setShowSessionDialog(false);
+          setSessionInitialMessage('');
+        }}
         agentId={agent.id}
-        provider={oneShotProvider}
+        provider={sessionProvider}
+        initialMessage={sessionInitialMessage}
       />
     </div>,
     document.body

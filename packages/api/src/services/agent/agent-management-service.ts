@@ -87,24 +87,11 @@ const AGENT_BUILDER: AgentConfig = {
     'update_agent',
     'list_agents',
     'get_agent',
-    'Create Tool',
-    'Update Tool',
-    'Test Tool',
+    'create_tool',
+    'update_tool',
+    'test_tool',
   ],
-  toolIdToAgentSpecificToolContext: {
-    get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for agent analysis' },
-    conversation_complete: { autoExecute: true, customDescription: 'Mark conversations as complete' },
-    list_tool_names: { autoExecute: true, customDescription: 'Discover available tools for agent building' },
-    get_tool_details: { autoExecute: true, customDescription: 'Get detailed specifications of tools' },
-    execute_tool: { autoExecute: true, customDescription: 'Test tool execution to verify functionality' },
-    create_agent: { autoExecute: true, customDescription: 'Create new AI agents with custom configurations' },
-    update_agent: { autoExecute: true, customDescription: 'Update existing agent configurations and capabilities' },
-    list_agents: { autoExecute: true, customDescription: 'List all available agents in the system' },
-    get_agent: { autoExecute: true, customDescription: 'Get detailed information about a specific agent' },
-    'Create Tool': { autoExecute: true, customDescription: 'Create new custom tools from scripts or browser automation' },
-    'Update Tool': { autoExecute: true, customDescription: 'Update existing custom tools with backup support' },
-    'Test Tool': { autoExecute: true, customDescription: 'Test custom tools by executing with provided arguments' },
-  },
+  toolIdToAgentSpecificToolContext: {},
 }
 
 const WEB_DEVELOPMENT_AGENT: AgentConfig = {
@@ -291,9 +278,9 @@ const TOOL_BUILDER: AgentConfig = {
     'get_user_tool',
     'update_user_tool',
     // Tool creation and management
-    'Create Tool',
-    'Update Tool',
-    'Test Tool',
+    'create_tool',
+    'update_tool',
+    'test_tool',
     // All browser tools for recording and automation
     'open_browser',
     'navigate',
@@ -315,11 +302,7 @@ const TOOL_BUILDER: AgentConfig = {
     'close_terminal',
     'terminal_snapshot', // Capture complete terminal state for debugging
   ],
-  toolIdToAgentSpecificToolContext: {
-    'Create Tool': { autoExecute: true, customDescription: 'Create new custom tools from scripts or browser automation workflows' },
-    'Update Tool': { autoExecute: true, customDescription: 'Update existing custom tools with backup support' },
-    'Test Tool': { autoExecute: true, customDescription: 'Test custom tools by executing with provided arguments' },
-  }
+  toolIdToAgentSpecificToolContext: {}
 }
 
 const ROOT_AGENT: AgentConfig = {

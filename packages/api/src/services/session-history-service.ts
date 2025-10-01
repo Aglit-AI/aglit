@@ -3,6 +3,7 @@ import { FileStorageManager } from './core/file-storage-manager';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
+  AgentConfig,
   SessionConversation,
   SessionMessage,
   ToolExecutionRecord,
@@ -12,6 +13,7 @@ import {
   SessionHistoryQuery,
   SessionHistoryResponse
 } from '@aglit-ai/types';
+import { AgentManagementService } from './agent/agent-management-service';
 
 /**
  * Service for scanning filesystem session directories and reconstructing
@@ -21,6 +23,8 @@ import {
 export class SessionHistoryService {
   private lastScanTime: Date | null = null;
   private conversationCache: Map<string, SessionConversation> = new Map();
+  private agentNameCache: Map<string, string> = new Map();
+  private userAgentCacheLoaded = false;
 
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager
@@ -389,11 +393,19 @@ export class SessionHistoryService {
         const content = fs.readFileSync(agentsMdPath, 'utf-8');
         const nameMatch = content.match(/- \*\*Agent Name\*\*: (.+)/);
         if (nameMatch) {
-          return nameMatch[1];
+          const extractedName = nameMatch[1].trim();
+          if (extractedName && extractedName !== 'N/A' && extractedName !== agentId) {
+            return extractedName;
+          }
         }
       } catch (error) {
         console.warn(`⚠️  [SessionHistoryService] Failed to read agents.md:`, error);
       }
+    }
+
+    const resolvedName = await this.getAgentNameFromConfig(agentId);
+    if (resolvedName) {
+      return resolvedName;
     }
 
     // Fallback to agent ID with title case
@@ -401,6 +413,37 @@ export class SessionHistoryService {
       .split('-')
       .map(word => word.charAt(0).toUpperCase() + word.slice(1))
       .join(' ');
+  }
+
+  private async getAgentNameFromConfig(agentId: string): Promise<string | null> {
+    if (this.agentNameCache.has(agentId)) {
+      return this.agentNameCache.get(agentId)!;
+    }
+
+    const defaultAgent = AgentManagementService.getDefaultAgentById(agentId);
+    if (defaultAgent?.name) {
+      this.agentNameCache.set(agentId, defaultAgent.name);
+      return defaultAgent.name;
+    }
+
+    if (!this.userAgentCacheLoaded) {
+      try {
+        const storedAgents = await this.storageManager.get<AgentConfig[]>('agents', 'list');
+        if (storedAgents) {
+          for (const agent of storedAgents) {
+            if (agent?.id && agent.name) {
+              this.agentNameCache.set(agent.id, agent.name);
+            }
+          }
+        }
+      } catch (error) {
+        console.warn(`⚠️  [SessionHistoryService] Failed to load agent names from storage:`, error);
+      } finally {
+        this.userAgentCacheLoaded = true;
+      }
+    }
+
+    return this.agentNameCache.get(agentId) || null;
   }
 
   /**
@@ -442,6 +485,8 @@ export class SessionHistoryService {
    */
   clearCache(): void {
     this.conversationCache.clear();
+    this.agentNameCache.clear();
+    this.userAgentCacheLoaded = false;
     console.log('🧹 [SessionHistoryService] Cache cleared');
   }
 

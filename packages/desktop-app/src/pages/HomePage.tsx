@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import analyticsService from '@/analytics';
 import { Dialog } from '@/components/universal/Dialog';
-import { OneShotDialog } from '@/components/universal/OneShotDialog';
+import { AgentSessionDialog } from '@/components/universal/AgentSessionDialog';
 import api from '@/hooks/api';
 import { useToast } from '@/hooks/useToast';
 import { useAgentStore } from '@/stores/agentStore';
@@ -67,6 +67,9 @@ function ExamplePhraseCarousel({
 }
 
 export function HomePage({ onNavigateToAgents }: HomePageProps) {
+  const AGENT_BUILDER_ID = 'af7b3c4d-2e15-4a8f-9b1c-8d4e5f6a7b8c';
+  const TOOL_BUILDER_ID = 'e1b7c8d9-6059-7ec2-df50-2b8c9d0e1f2a';
+
   const agents = useAgentStore(state => state.agents);
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
   const setPendingAction = useAgentUiStore(state => state.setPendingAction);
@@ -77,10 +80,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const [showBuildAgentDialog, setShowBuildAgentDialog] = useState(false);
   const [toolDescription, setToolDescription] = useState('');
   const [agentDescription, setAgentDescription] = useState('');
-  const [showOneShotDialog, setShowOneShotDialog] = useState(false);
-  const [oneShotAgentId, setOneShotAgentId] = useState('');
-  const [oneShotProvider, setOneShotProvider] = useState<'claude' | 'codex'>('claude');
-  const [oneShotInitialMessage, setOneShotInitialMessage] = useState('');
+  const [showSessionDialog, setShowSessionDialog] = useState(false);
+  const [sessionAgentId, setSessionAgentId] = useState('');
+  const [sessionProvider, setSessionProvider] = useState<'claude' | 'codex'>('claude');
+  const [sessionInitialMessage, setSessionInitialMessage] = useState('');
 
   // Toast notifications
   const { info } = useToast();
@@ -160,8 +163,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         // Agent Builder UUID: af7b3c4d-2e15-4a8f-9b1c-8d4e5f6a7b8c
         // Tool Builder UUID: e1b7c8d9-6059-7ec2-df50-2b8c9d0e1f2a
         return !agent.id.startsWith('hidden-') &&
-               agent.id !== 'af7b3c4d-2e15-4a8f-9b1c-8d4e5f6a7b8c' &&
-               agent.id !== 'e1b7c8d9-6059-7ec2-df50-2b8c9d0e1f2a';
+               agent.id !== AGENT_BUILDER_ID &&
+               agent.id !== TOOL_BUILDER_ID;
       }),
     [agents]
   );
@@ -180,24 +183,13 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     onNavigateToAgents?.();
   };
 
-  const handleLaunchAgent = async (agentId: string) => {
+  const handleLaunchAgent = async (agentId: string, starterMessage = '') => {
     try {
-      // Get agent name for toast
       const agent = agents.find(a => a.id === agentId);
       const agentName = agent?.name || agentId;
 
-      // Show toast notification
-      info(`Starting interactive agent with ${agentName}...`, 3000);
+      info(`Launching session with ${agentName}...`, 3000);
 
-      // Track launch event
-      analyticsService.trackEvent('agent_launched', {
-        agent_id: agentId,
-        source: 'home_page',
-        timestamp: Date.now()
-      });
-
-
-      // Get user's LLM provider preference
       const settingsResponse = await api.call<{
         success: boolean;
         settings: { llmProvider?: 'anthropic' | 'openai' };
@@ -206,69 +198,35 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         path: '/system/user-settings',
       });
 
-      if (!settingsResponse.success || !settingsResponse.settings.llmProvider) {
-        throw new Error('LLM provider not configured. Please complete setup in Settings.');
-      }
+      const preferredProvider = settingsResponse.success && settingsResponse.settings.llmProvider === 'anthropic'
+        ? 'claude'
+        : 'codex';
 
-      const provider = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
-
-      // Get available terminal profiles
-      const profilesResponse = await api.call<{ profiles: any[] }>({
-        method: 'GET',
-        path: '/terminals/profiles'
+      analyticsService.trackEvent('agent_launched', {
+        agent_id: agentId,
+        source: 'home_page',
+        timestamp: Date.now(),
+        mode: 'session_dialog'
       });
 
-
-      const profileId = profilesResponse.profiles?.[0]?.id;
-      if (!profileId) {
-        throw new Error('No terminal profiles available');
-      }
-
-      // Build the launch command
-      const command = `aglit -p ${provider} -a ${agentId}`;
-
-
-      // Launch terminal with aglit CLI command
-      const result = await api.call({
-        method: 'POST',
-        path: '/terminals/profiles/:profileId/launch',
-        params: { profileId },
-        body: {
-          executionMode: 'unrestricted',
-          autoRunCommand: command,
-          agentId
-        }
-      });
-
+      setSessionProvider(preferredProvider);
+      setSessionAgentId(agentId);
+      setSessionInitialMessage(starterMessage);
+      setShowSessionDialog(true);
     } catch (error) {
-      console.error('❌ [HomePage] Failed to launch agent:', error);
+      console.error('❌ [HomePage] Failed to open session dialog:', error);
+      setSessionProvider('claude');
+      setSessionAgentId(agentId);
+      setSessionInitialMessage(starterMessage);
+      setShowSessionDialog(true);
     }
   };
 
   const handlePhraseClick = async (agentId: string, phrase: string) => {
     try {
-      // Get user's LLM provider preference
-      const settingsResponse = await api.call<{
-        success: boolean;
-        settings: { llmProvider?: 'anthropic' | 'openai' };
-      }>({
-        method: 'GET',
-        path: '/system/user-settings',
-      });
-
-      const provider = settingsResponse.success && settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
-
-      setOneShotAgentId(agentId);
-      setOneShotProvider(provider);
-      setOneShotInitialMessage(phrase);
-      setShowOneShotDialog(true);
+      await handleLaunchAgent(agentId, phrase);
     } catch (error) {
       console.error('Failed to handle phrase click:', error);
-      // Fallback to claude
-      setOneShotAgentId(agentId);
-      setOneShotProvider('claude');
-      setOneShotInitialMessage(phrase);
-      setShowOneShotDialog(true);
     }
   };
 
@@ -310,7 +268,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         throw new Error('No terminal profiles available');
       }
 
-      const agentBuilderId = 'af7b3c4d-2e15-4a8f-9b1c-8d4e5f6a7b8c'; // Agent Builder UUID
+      const agentBuilderId = AGENT_BUILDER_ID; // Agent Builder UUID
       const agentBuilderName = agents.find(agent => agent.id === agentBuilderId)?.name || 'Agent Builder';
       const query = `I want to build an agent. Here's what it should do:\n\n${agentDescription}`;
       const prefixedQuery = ensureAskPrefix(agentBuilderName, query);
@@ -376,7 +334,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         throw new Error('No terminal profiles available');
       }
 
-      const toolBuilderId = 'e1b7c8d9-6059-7ec2-df50-2b8c9d0e1f2a'; // Tool Builder UUID
+      const toolBuilderId = TOOL_BUILDER_ID; // Tool Builder UUID
       const toolBuilderName = agents.find(agent => agent.id === toolBuilderId)?.name || 'Tool Builder';
       const query = `I want to build a tool. Here's what it should do:\n\n${toolDescription}`;
       const prefixedQuery = ensureAskPrefix(toolBuilderName, query);
@@ -597,42 +555,14 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                         </p>
 
                         {/* Launch buttons footer */}
-                        <div className="flex gap-2">
+                        <div className="flex">
                           <button
                             type="button"
                             onClick={() => handleLaunchAgent(agent.id)}
                             className="flex-1 group inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-3 py-2.5 text-sm font-bold text-white shadow-[0_0_20px_rgba(59,130,246,0.3)] hover:shadow-[0_0_40px_rgba(59,130,246,0.6)] hover:scale-105 transition-all duration-300"
                           >
                             <Sparkles size={14} />
-                            <span>Interactive</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              // Get user's LLM provider preference
-                              try {
-                                const settingsResponse = await api.call<{
-                                  success: boolean;
-                                  settings: { llmProvider?: 'anthropic' | 'openai' };
-                                }>({
-                                  method: 'GET',
-                                  path: '/system/user-settings',
-                                });
-
-                                const provider = settingsResponse.success && settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
-                                setOneShotProvider(provider);
-                              } catch (error) {
-                                console.error('Failed to get provider preference:', error);
-                                setOneShotProvider('claude'); // fallback
-                              }
-
-                              setOneShotAgentId(agent.id);
-                              setShowOneShotDialog(true);
-                            }}
-                            className="flex-1 group inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-slate-700 via-slate-600 to-slate-700 px-3 py-2.5 text-sm font-bold text-white shadow-[0_0_15px_rgba(100,116,139,0.2)] hover:shadow-[0_0_30px_rgba(100,116,139,0.5)] hover:scale-105 transition-all duration-300"
-                          >
-                            <Sparkles size={14} />
-                            <span>One-shot</span>
+                            <span>Launch</span>
                           </button>
                         </div>
                       </div>
@@ -753,12 +683,15 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       </Dialog>
 
       {/* One-shot Dialog */}
-      <OneShotDialog
-        isOpen={showOneShotDialog}
-        onClose={() => setShowOneShotDialog(false)}
-        agentId={oneShotAgentId}
-        provider={oneShotProvider}
-        initialMessage={oneShotInitialMessage}
+      <AgentSessionDialog
+        isOpen={showSessionDialog && Boolean(sessionAgentId)}
+        onClose={() => {
+          setShowSessionDialog(false);
+          setSessionInitialMessage('');
+        }}
+        agentId={sessionAgentId}
+        provider={sessionProvider}
+        initialMessage={sessionInitialMessage}
       />
     </div>
   );
