@@ -307,7 +307,13 @@ done`;
         AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       };
 
-      const codexProcess = spawn(nodeExecutable, [codexCliPath, ...this.providerArgs, userCommand], {
+      const args = ['exec', '--skip-git-repo-check', ...this.providerArgs];
+
+      if (userCommand && userCommand.trim().length > 0) {
+        args.push(userCommand);
+      }
+
+      const codexProcess = spawn(nodeExecutable, [codexCliPath, ...args], {
         stdio: ['ignore', 'pipe', 'pipe'], // stdin ignore (no input needed for one-shot)
         cwd: workingDirectory,
         env
