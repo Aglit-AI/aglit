@@ -1009,6 +1009,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         const startTime = Date.now();
         let stdout = '';
         let stderr = '';
+        let stdoutBuffer = '';
+        let stderrBuffer = '';
         let finished = false;
 
         // Execute aglit CLI with one-shot flag
@@ -1025,20 +1027,61 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         const childProcess = spawn(nodeExecutable, args, {
           cwd: appPath,
           env: { ...process.env },
-          stdio: ['inherit', 'pipe', 'pipe']  // stdin inherit like CLI handler
+          stdio: ['pipe', 'pipe', 'pipe']
         });
 
+        // Close stdin so the CLI can't place the parent terminal into raw mode
+        childProcess.stdin?.end();
+
         // Collect output
+        const flushBuffer = (buffer: string, prefix: string) => {
+          if (buffer.length === 0) return;
+
+          const sanitized = buffer.endsWith('\r') ? buffer.slice(0, -1) : buffer;
+          if (sanitized.length > 0) {
+            console.log(`${prefix}${sanitized}`);
+          }
+        };
+
+        const logStreamChunk = (
+          incoming: string,
+          aggregateRef: 'stdout' | 'stderr',
+          prefix: string
+        ) => {
+          let workingBuffer = aggregateRef === 'stdout' ? stdoutBuffer : stderrBuffer;
+          workingBuffer += incoming;
+
+          let newlineIndex = workingBuffer.indexOf('\n');
+          while (newlineIndex !== -1) {
+            let line = workingBuffer.slice(0, newlineIndex);
+
+            if (line.endsWith('\r')) {
+              line = line.slice(0, -1);
+            }
+
+            console.log(`${prefix}${line}`);
+
+            workingBuffer = workingBuffer.slice(newlineIndex + 1);
+            newlineIndex = workingBuffer.indexOf('\n');
+          }
+
+          if (aggregateRef === 'stdout') {
+            stdout += incoming;
+            stdoutBuffer = workingBuffer;
+          } else {
+            stderr += incoming;
+            stderrBuffer = workingBuffer;
+          }
+        };
+
         childProcess.stdout.on('data', (data: Buffer) => {
           const chunk = data.toString();
-          stdout += chunk;
-          process.stdout.write(chunk); // Log to terminal
+          logStreamChunk(chunk, 'stdout', '📤 [One-shot/stdout] ');
         });
 
         childProcess.stderr.on('data', (data: Buffer) => {
           const chunk = data.toString();
-          stderr += chunk;
-          process.stderr.write(chunk); // Log to terminal
+          logStreamChunk(chunk, 'stderr', '⚠️ [One-shot/stderr] ');
         });
 
         // Handle completion
@@ -1046,6 +1089,12 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           if (!finished) {
             finished = true;
             const duration = Date.now() - startTime;
+
+            flushBuffer(stdoutBuffer, '📤 [One-shot/stdout] ');
+            flushBuffer(stderrBuffer, '⚠️ [One-shot/stderr] ');
+
+            stdoutBuffer = '';
+            stderrBuffer = '';
 
             console.log('\n========== ONE-SHOT TERMINAL OUTPUT END ==========');
             console.log(`✅ [AgentRouter] Completed in ${duration}ms with exit code ${code}`);

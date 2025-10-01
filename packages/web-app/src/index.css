@@ -266,3 +266,75 @@ h6 {
   animation: shine-horizontal 2.25s ease-in-out infinite;
   pointer-events: none;
 }
+
+.home-page {
+  scrollbar-gutter: stable both-edges;
+}
+
+.home-page__hero {
+  transition: gap 0.2s ease;
+}
+
+.home-page__main {
+  transition: padding 0.2s ease;
+}
+
+@media (max-height: 900px) {
+  .home-page__main {
+    padding-top: 2.5rem;
+    padding-bottom: 3.25rem;
+  }
+
+  .home-page__headline {
+    font-size: clamp(2.75rem, 6vw, 4rem);
+    line-height: 1.05;
+  }
+
+  .home-page__tagline {
+    font-size: 1rem;
+  }
+}
+
+@media (max-height: 760px) {
+  .home-page__main {
+    padding-top: 2rem;
+    padding-bottom: 2.75rem;
+  }
+
+  .home-page__hero {
+    gap: 1.5rem;
+  }
+
+  .home-page__headline {
+    font-size: clamp(2.4rem, 5.5vw, 3.35rem);
+  }
+
+  .home-page__cta {
+    padding: 0.75rem 1.75rem;
+    font-size: 0.95rem;
+  }
+
+  .home-page__footer {
+    gap: 1.25rem;
+  }
+}
+
+@media (max-height: 640px) {
+  .home-page__main {
+    padding-top: 1.5rem;
+    padding-bottom: 2.25rem;
+  }
+
+  .home-page__hero {
+    gap: 1.25rem;
+  }
+
+  .home-page__headline {
+    font-size: clamp(2.15rem, 5vw, 3rem);
+  }
+
+  .home-page__cta {
+    padding: 0.65rem 1.5rem;
+    font-size: 0.9rem;
+  }
+}
