@@ -133,9 +133,11 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       await this.logUserMessage(sessionPath, this.initial, agentId);
     }
 
+    // Use current working directory for CLI execution, session path only for storage
+    const workingDirectory = process.cwd();
     const claudeProcess = spawn(nodeExecutable, [claudeCliPath, ...claudeArgs], {
       stdio: 'inherit',
-      cwd: sessionPath,
+      cwd: workingDirectory,
       env
     });
 
@@ -200,10 +202,12 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       };
 
       // Use --resume when continuing an existing session, --session-id when creating new
+      // Use current working directory for CLI execution, session path only for storage
+      const workingDirectory = process.cwd();
       const sessionFlag = this.sessionId ? '--resume' : '--session-id';
       const claudeProcess = spawn(nodeExecutable, [claudeCliPath, sessionFlag, sessionId, '--dangerously-skip-permissions', ...this.providerArgs, userCommand], {
         stdio: ['ignore', 'inherit', 'inherit'], // stdin ignore, stdout/stderr inherit for streaming
-        cwd: sessionPath,
+        cwd: workingDirectory,
         env
       });
 
@@ -246,12 +250,14 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     };
 
     // Pass session ID to Claude CLI
+    // Use current working directory for CLI execution, session path only for storage
+    const workingDirectory = process.cwd();
     // Use --resume when continuing an existing session, --session-id when creating new
     const sessionFlag = this.sessionId ? '--resume' : '--session-id';
     const args = [sessionFlag, sessionId, ...this.providerArgs];
     const claudeProcess = spawn(nodeExecutable, [claudeCliPath, ...args], {
       stdio: 'inherit',
-      cwd: sessionPath,
+      cwd: workingDirectory,
       env
     });
 

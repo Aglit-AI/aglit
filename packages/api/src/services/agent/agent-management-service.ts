@@ -845,8 +845,66 @@ export class AgentManagementService {
   }
 
   // Create a new agent configuration
+  /**
+   * Normalize agent name to create a valid ID
+   * Rules:
+   * - Convert to lowercase
+   * - Replace spaces with underscores
+   * - Remove all non-alphanumeric characters except underscores and hyphens
+   * - Replace multiple consecutive underscores/hyphens with single underscore
+   */
+  private normalizeNameToId(name: string): string {
+    return name
+      .toLowerCase()
+      .replace(/\s+/g, '_')           // Replace spaces with underscores
+      .replace(/[^a-z0-9_-]/g, '')    // Remove non-alphanumeric except _ and -
+      .replace(/[-_]+/g, '_')         // Replace multiple _/- with single _
+      .replace(/^_+|_+$/g, '');       // Remove leading/trailing underscores
+  }
+
+  /**
+   * Generate a unique agent ID from the name
+   * If the base ID exists, append a number (e.g. my_agent_2, my_agent_3)
+   */
+  private async generateUniqueIdFromName(name: string): Promise<string> {
+    const baseId = this.normalizeNameToId(name);
+    const allAgents = await this.getAllAgents(true); // Include hidden agents
+    const existingIds = new Set(allAgents.map(a => a.id));
+
+    // If base ID is unique, use it
+    if (!existingIds.has(baseId)) {
+      return baseId;
+    }
+
+    // Otherwise, append a number to make it unique
+    let counter = 2;
+    let candidateId = `${baseId}_${counter}`;
+    while (existingIds.has(candidateId)) {
+      counter++;
+      candidateId = `${baseId}_${counter}`;
+    }
+
+    return candidateId;
+  }
+
   async createAgent(agentConfig: Omit<AgentConfig, 'id'> & { id?: string }): Promise<AgentConfig> {
-    const agentId = agentConfig.id || `custom-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    // Validate required name field
+    if (!agentConfig.name) {
+      throw new Error('Agent name is required');
+    }
+
+    // Check for duplicate names (case-insensitive)
+    const allAgents = await this.getAllAgents(true); // Include hidden agents
+    const duplicateName = allAgents.find(
+      a => a.name?.toLowerCase() === agentConfig.name?.toLowerCase()
+    );
+
+    if (duplicateName) {
+      throw new Error(`An agent with the name "${agentConfig.name}" already exists. Please choose a different name.`);
+    }
+
+    // Generate ID from name if not provided
+    const agentId = agentConfig.id || await this.generateUniqueIdFromName(agentConfig.name);
     const now = new Date().toISOString();
     const version = this.generateVersion(agentId);
 
@@ -895,6 +953,18 @@ export class AgentManagementService {
 
       if (hasDisallowedUpdates) {
         throw new Error(`Cannot update default agent: ${agentId}. Only remote access configuration can be updated for default agents.`);
+      }
+    }
+
+    // Check for duplicate names if name is being updated (case-insensitive)
+    if (updates.name && updates.name.toLowerCase() !== existingAgent.name?.toLowerCase()) {
+      const allAgents = await this.getAllAgents(true); // Include hidden agents
+      const duplicateName = allAgents.find(
+        a => a.id !== agentId && a.name?.toLowerCase() === updates.name?.toLowerCase()
+      );
+
+      if (duplicateName) {
+        throw new Error(`An agent with the name "${updates.name}" already exists. Please choose a different name.`);
       }
     }
 

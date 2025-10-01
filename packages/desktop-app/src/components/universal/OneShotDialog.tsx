@@ -160,6 +160,46 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
                   ],
                   lastActivity: new Date()
                 } : null);
+              } else if (event.type === 'tool_start') {
+                // Add tool execution to the session (in progress)
+                console.log('🔧 [OneShotDialog] Tool execution started:', event.data);
+                setCurrentSession(prev => prev ? {
+                  ...prev,
+                  toolExecutions: [
+                    ...(prev.toolExecutions || []),
+                    {
+                      id: event.data.id,
+                      toolName: event.data.toolName,
+                      arguments: event.data.arguments,
+                      result: null,
+                      isError: false,
+                      timestamp: new Date(event.data.timestamp),
+                      filePath: '',
+                      duration: undefined
+                    }
+                  ],
+                  lastActivity: new Date()
+                } : null);
+              } else if (event.type === 'tool_complete') {
+                // Update tool execution with result
+                console.log('✅ [OneShotDialog] Tool execution completed:', event.data);
+                setCurrentSession(prev => {
+                  if (!prev) return null;
+                  const toolExecutions = [...(prev.toolExecutions || [])];
+                  const toolIndex = toolExecutions.findIndex(t => t.id === event.data.id);
+                  if (toolIndex !== -1) {
+                    toolExecutions[toolIndex] = {
+                      ...toolExecutions[toolIndex],
+                      result: event.data.result,
+                      isError: event.data.isError
+                    };
+                  }
+                  return {
+                    ...prev,
+                    toolExecutions,
+                    lastActivity: new Date()
+                  };
+                });
               } else if (event.type === 'complete') {
                 completedSessionId = event.sessionId;
                 console.log('✅ [OneShotDialog] One-shot execution completed', event);

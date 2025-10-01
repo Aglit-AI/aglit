@@ -245,6 +245,8 @@ done`;
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
     };
 
+    // Use current working directory for CLI execution, session path only for storage
+    const workingDirectory = process.cwd();
     // Use 'codex resume <session-id>' when resuming, otherwise use regular 'codex'
     const codexArgs = this.sessionId
       ? ['resume', sessionId, ...this.providerArgs]
@@ -252,7 +254,7 @@ done`;
 
     const codexProcess = spawn(nodeExecutable, [codexCliPath, ...codexArgs], {
       stdio: 'inherit',
-      cwd: sessionPath,
+      cwd: workingDirectory,
       env
     });
 
@@ -306,10 +308,11 @@ done`;
       const { spawn } = require('child_process');
       const nodeExecutable = PathManager.getNodeExecutablePath();
       const codexCliPath = PathManager.getCodexCliPath();
-      const workingDirectory = sessionPath || this.installationInfo.appInstallationPath;
+      // Use current working directory for CLI execution, session path only for storage
+      const workingDirectory = process.cwd();
       const env = {
         ...process.env,
-        AGLIT_SESSION_PATH: sessionPath || workingDirectory,
+        AGLIT_SESSION_PATH: sessionPath,
         AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       };
 
@@ -350,6 +353,8 @@ done`;
     const { spawn } = require('child_process');
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const codexCliPath = PathManager.getCodexCliPath();
+    // Use current working directory for CLI execution, session path only for storage
+    const workingDirectory = process.cwd();
     const env = {
       ...process.env,
       AGLIT_SESSION_PATH: sessionPath,
@@ -358,7 +363,7 @@ done`;
 
     const codexProcess = spawn(nodeExecutable, [codexCliPath, ...this.providerArgs], {
       stdio: 'inherit',
-      cwd: sessionPath,
+      cwd: workingDirectory,
       env
     });
 

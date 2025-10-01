@@ -243,9 +243,10 @@ ${sessionPath}/
 
 ## Working Directory
 
-**This session folder is the current working directory for this CLI execution.**
+**The CLI execution runs from the directory where you invoked the command.**
 
-All file operations and tool executions will use this folder as the base path unless absolute paths are specified.
+However, all session data (logs, browser captures, terminal history) is stored in this session folder at:
+\`${sessionPath}\`
 
 ## Common Tasks
 
@@ -405,6 +406,10 @@ When working with this agent session:
       this.installationInfo.mcpStandaloneRelativePath ||
       'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js';
 
+    // Use current working directory as the project key in .claude.json
+    // This ensures Claude CLI finds the MCP config when running from this directory
+    const workingDirectory = process.cwd();
+
     // Read existing config or create new one
     let config: any = { projects: {} };
     if (fs.existsSync(claudeConfigPath)) {
@@ -422,11 +427,25 @@ When working with this agent session:
       }
     }
 
-    // Add/update project config for this session
-    config.projects[sessionPath] = {
-      ...config.projects[sessionPath],
+    // Get existing project config or create new one
+    const existingProjectConfig = config.projects[workingDirectory] || {};
+    const existingMcpServers = existingProjectConfig.mcpServers || {};
+
+    // Remove all old aglit-* MCP servers from this project
+    const cleanedMcpServers: Record<string, any> = {};
+    for (const [key, value] of Object.entries(existingMcpServers)) {
+      if (!key.startsWith('aglit-')) {
+        cleanedMcpServers[key] = value; // Keep non-aglit servers
+      } else if (this.verbose) {
+        console.log(`🧹 Removing old MCP server: ${key}`);
+      }
+    }
+
+    // Add/update project config for the working directory (where Claude CLI will run)
+    config.projects[workingDirectory] = {
+      ...existingProjectConfig,
       mcpServers: {
-        ...(config.projects[sessionPath]?.mcpServers || {}),
+        ...cleanedMcpServers,  // Start with cleaned servers
         [serverName]: {
           type: 'stdio',
           command: nodeExecutable,
@@ -436,12 +455,13 @@ When working with this agent session:
             agentId
           ],
           env: {
-            AGLIT_AI_PATH: this.installationInfo.appInstallationPath
+            AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+            AGLIT_SESSION_PATH: sessionPath  // Pass session path via env for storage
           }
         }
       },
-      allowedTools: config.projects[sessionPath]?.allowedTools || [],
-      hasTrustDialogAccepted: config.projects[sessionPath]?.hasTrustDialogAccepted || false,
+      allowedTools: existingProjectConfig.allowedTools || [],
+      hasTrustDialogAccepted: existingProjectConfig.hasTrustDialogAccepted || false,
       bypassPermissionsModeAccepted: true  // Enable bypass for one-shot mode
     };
 
@@ -449,7 +469,8 @@ When working with this agent session:
     fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2), 'utf-8');
 
     if (this.verbose) {
-      console.log(`📄 Updated ~/.claude.json with MCP server for session: ${sessionPath}`);
+      console.log(`📄 Updated ~/.claude.json with MCP server for working directory: ${workingDirectory}`);
+      console.log(`   Session storage: ${sessionPath}`);
       console.log(`   Server name: ${serverName}`);
     }
   }

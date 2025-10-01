@@ -1127,6 +1127,70 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         // Close stdin so the CLI can't place the parent terminal into raw mode
         childProcess.stdin?.end();
 
+        // Watch for .tool files to stream tool execution events in real-time
+        const processedToolFiles = new Set<string>();
+        let watcher: any = null;
+
+        try {
+          watcher = fs.watch(sessionPath, (eventType: string, filename: string) => {
+            if (!filename || !filename.endsWith('.tool')) return;
+            if (processedToolFiles.has(filename)) return; // Skip already processed files
+
+            const toolFilePath = path.join(sessionPath, filename);
+
+            try {
+              // Check if file exists and is readable
+              if (!fs.existsSync(toolFilePath)) return;
+
+              // Read and parse the tool file
+              const toolFileContent = fs.readFileSync(toolFilePath, 'utf-8');
+              const toolData = JSON.parse(toolFileContent);
+
+              // Mark as processed
+              processedToolFiles.add(filename);
+
+              // Extract tool execution info
+              const toolExecution = {
+                id: filename.replace('.tool', ''),
+                toolName: toolData.params?.name || toolData.method || 'unknown',
+                arguments: toolData.params?.arguments || toolData.params || {},
+                timestamp: new Date().toISOString()
+              };
+
+              console.log('🔧 [One-shot] Tool execution detected:', toolExecution.toolName);
+
+              // Send tool_start event
+              res.write(`data: ${JSON.stringify({
+                type: 'tool_start',
+                data: toolExecution
+              })}\n\n`);
+
+              // Check if tool has completed (has result)
+              if (toolData.result !== undefined) {
+                const toolComplete = {
+                  ...toolExecution,
+                  result: toolData.result,
+                  isError: toolData.isError || false
+                };
+
+                console.log('✅ [One-shot] Tool execution completed:', toolExecution.toolName);
+
+                // Send tool_complete event
+                res.write(`data: ${JSON.stringify({
+                  type: 'tool_complete',
+                  data: toolComplete
+                })}\n\n`);
+              }
+            } catch (parseError) {
+              console.warn('⚠️ [One-shot] Failed to parse tool file:', filename, parseError);
+            }
+          });
+
+          console.log('👀 [AgentRouter] Watching for tool files in:', sessionPath);
+        } catch (watchError) {
+          console.warn('⚠️ [AgentRouter] Failed to setup file watcher:', watchError);
+        }
+
         // Stream stdout chunks in real-time
         childProcess.stdout.on('data', (data: Buffer) => {
           const chunk = data.toString();
@@ -1175,6 +1239,16 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             finished = true;
             const duration = Date.now() - startTime;
 
+            // Clean up file watcher
+            if (watcher) {
+              try {
+                watcher.close();
+                console.log('👀 [AgentRouter] File watcher closed');
+              } catch (error) {
+                console.warn('⚠️ [AgentRouter] Failed to close file watcher:', error);
+              }
+            }
+
             // Clean up bypass permissions flag
             cleanupBypassFlag();
 
@@ -1221,6 +1295,16 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         childProcess.on('error', (error: Error) => {
           if (!finished) {
             finished = true;
+
+            // Clean up file watcher
+            if (watcher) {
+              try {
+                watcher.close();
+                console.log('👀 [AgentRouter] File watcher closed (error path)');
+              } catch (watcherError) {
+                console.warn('⚠️ [AgentRouter] Failed to close file watcher:', watcherError);
+              }
+            }
 
             // Clean up bypass permissions flag
             cleanupBypassFlag();
