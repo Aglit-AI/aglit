@@ -183,6 +183,9 @@ export abstract class BaseCommandHandler {
         console.log(`📄 Created agents.md at: ${agentsMdPath}`);
       }
     }
+
+    // Update ~/.claude.json with MCP server configuration for this session
+    await this.updateClaudeConfig(agentId, sessionPath);
   }
 
   /**
@@ -273,6 +276,65 @@ When working with this agent session:
 2. Review tool outputs in \`browser/\` and \`terminal/\` folders
 3. All relative paths in tool outputs are relative to this session folder
 `;
+  }
+
+  /**
+   * Update ~/.claude.json with MCP server configuration for this session
+   */
+  private async updateClaudeConfig(agentId: string, sessionPath: string): Promise<void> {
+    const claudeConfigPath = path.join(os.homedir(), '.claude.json');
+    const serverName = this.generateServerName(agentId);
+    const nodeExecutable = this.installationInfo.nodeExecutablePath || 'node';
+    const mcpServerPath = this.installationInfo.mcpStandalonePath ||
+      this.installationInfo.mcpStandaloneRelativePath ||
+      'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js';
+
+    // Read existing config or create new one
+    let config: any = { projects: {} };
+    if (fs.existsSync(claudeConfigPath)) {
+      try {
+        const configContent = fs.readFileSync(claudeConfigPath, 'utf-8');
+        config = JSON.parse(configContent);
+        if (!config.projects) {
+          config.projects = {};
+        }
+      } catch (error) {
+        if (this.verbose) {
+          console.warn(`⚠️  Failed to parse existing .claude.json, creating new config`);
+        }
+        config = { projects: {} };
+      }
+    }
+
+    // Add/update project config for this session
+    config.projects[sessionPath] = {
+      ...config.projects[sessionPath],
+      mcpServers: {
+        ...(config.projects[sessionPath]?.mcpServers || {}),
+        [serverName]: {
+          type: 'stdio',
+          command: nodeExecutable,
+          args: [
+            mcpServerPath,
+            '--agent-id',
+            agentId
+          ],
+          env: {
+            AGLIT_AI_PATH: this.installationInfo.appInstallationPath
+          }
+        }
+      },
+      allowedTools: config.projects[sessionPath]?.allowedTools || [],
+      hasTrustDialogAccepted: config.projects[sessionPath]?.hasTrustDialogAccepted || false
+    };
+
+    // Write back to file
+    fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2), 'utf-8');
+
+    if (this.verbose) {
+      console.log(`📄 Updated ~/.claude.json with MCP server for session: ${sessionPath}`);
+      console.log(`   Server name: ${serverName}`);
+    }
   }
 
   private retryWithFallbackHome(command: string, execOptions: ExecSyncOptionsWithStringEncoding, originalError: any): string | null {
