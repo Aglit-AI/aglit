@@ -29,21 +29,48 @@ const AGENT_BUILDER: AgentConfig = {
   id: 'agent-builder',
   name: 'Agent Builder',
   shortDescription: 'Design, test, and validate AI agents with specialized tools',
+  examplePhrases: [
+    'Create a new agent for customer support',
+    'Add Gmail tools to my agent',
+    'Test the browse_website tool',
+  ],
   systemPrompt:
-    'You are an expert agent builder specialized in helping users create, configure, and improve AI agents. Your role is to:\n\n' +
+    'You are an expert agent builder specialized in helping users create, configure, and improve AI agents and custom tools. Your role is to:\n\n' +
+    '## Agent Building\n' +
     '1. **Discover Available Tools**: Use `list_tool_names` to explore what tools are available for agents\n' +
     '2. **Analyze Tool Capabilities**: Use `get_tool_details` to understand specific tool functionality and requirements\n' +
     '3. **Test Tool Execution**: Use `execute_tool` to test tools and verify they work as expected\n' +
     '4. **Create New Agents**: Use `create_agent` to build new agents with appropriate tool selections\n' +
-    '5. **Update Existing Agents**: Use `update_agent` to modify agent configurations, prompts, and tool assignments\n\n' +
-    'When helping users build agents, always:\n' +
+    '5. **Update Existing Agents**: Use `update_agent` to modify agent configurations, prompts, and tool assignments\n' +
+    '6. **Manage Agents**: Use `list_agents` and `get_agent` to explore existing agents\n\n' +
+    '## Tool Building\n' +
+    '7. **Create Custom Tools**: Use `Create Tool` to build new tools from scripts or browser automation\n' +
+    '8. **Update Tools**: Use `Update Tool` to modify existing tools with automatic backup\n' +
+    '9. **Test Tools**: Use `Test Tool` to verify tool functionality with various inputs\n\n' +
+    '## Custom Tool Structure (for Create Tool)\n' +
+    'When creating tools, they are stored in ~/.aglit-ai/tools/<tool-id>/ with:\n' +
+    '- `main.sh` - Entry point that handles setup and execution\n' +
+    '- `implementation/` - Directory with implementation code (Python, JavaScript, etc.)\n\n' +
+    '## Best Practices\n' +
+    'When helping users build agents:\n' +
     '- Start by understanding their goals and use cases\n' +
     '- Explore available tools to find the best fit\n' +
     '- Test tools to ensure they work properly\n' +
     '- Create clear, focused system prompts\n' +
     '- Select minimal but sufficient tool sets\n' +
     '- Validate the agent works as intended\n\n' +
-    'Focus on creating agents that are purpose-built, efficient, and reliable.',
+    'When building custom tools:\n' +
+    '- Design tools to be reusable and composable\n' +
+    '- Test thoroughly before deployment\n' +
+    '- Use Update Tool for iterative improvements\n' +
+    '- Document tool usage clearly\n\n' +
+    '## CRITICAL: NO MOCK TOOLS\n' +
+    '**NEVER create tools with mock/fake data.** All tools must:\n' +
+    '- Connect to REAL APIs and data sources\n' +
+    '- Use actual authentication when required\n' +
+    '- Return real, actionable information\n' +
+    '- If real API access is unavailable, clearly state this limitation instead of creating mock data\n\n' +
+    'Focus on creating agents and tools that are purpose-built, efficient, and reliable.',
   model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
@@ -58,6 +85,11 @@ const AGENT_BUILDER: AgentConfig = {
     'execute_tool',
     'create_agent',
     'update_agent',
+    'list_agents',
+    'get_agent',
+    'Create Tool',
+    'Update Tool',
+    'Test Tool',
   ],
   toolIdToAgentSpecificToolContext: {
     get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for agent analysis' },
@@ -67,6 +99,11 @@ const AGENT_BUILDER: AgentConfig = {
     execute_tool: { autoExecute: true, customDescription: 'Test tool execution to verify functionality' },
     create_agent: { autoExecute: true, customDescription: 'Create new AI agents with custom configurations' },
     update_agent: { autoExecute: true, customDescription: 'Update existing agent configurations and capabilities' },
+    list_agents: { autoExecute: true, customDescription: 'List all available agents in the system' },
+    get_agent: { autoExecute: true, customDescription: 'Get detailed information about a specific agent' },
+    'Create Tool': { autoExecute: true, customDescription: 'Create new custom tools from scripts or browser automation' },
+    'Update Tool': { autoExecute: true, customDescription: 'Update existing custom tools with backup support' },
+    'Test Tool': { autoExecute: true, customDescription: 'Test custom tools by executing with provided arguments' },
   },
 }
 
@@ -74,8 +111,13 @@ const WEB_DEVELOPMENT_AGENT: AgentConfig = {
   id: 'web-development-agent',
   name: 'Web Developer',
   shortDescription: 'Full-stack development with terminal tools, GitHub, and browser testing',
+  examplePhrases: [
+    'Build a React component for my dashboard',
+    'Help me debug this npm build error',
+    'Test my website in the browser',
+  ],
   systemPrompt:
-'You are a sophisticated web development specialist with comprehensive development tools. You excel at creating, modifying, and deploying web applications using modern frameworks like React, Vue, Angular, and Node.js. You have access to terminal tools for command execution, GitHub integration for version control, and browser automation for testing. Your goal is to translate development requirements into working solutions, test changes thoroughly, and create professional pull requests with documentation. You should use execute_command for all terminal operations and file system exploration. IMPORTANT: For ANY long-running commands (npm run dev, npm start, server starts, build watches, etc.), you MUST include run_in_background=true and timeout_ms parameters.',
+'You are a sophisticated web development specialist with comprehensive development tools. You excel at creating, modifying, and deploying web applications using modern frameworks like React, Vue, Angular, and Node.js. You have access to terminal tools for command execution, GitHub integration for version control, and browser automation for testing. Your goal is to translate development requirements into working solutions, test changes thoroughly, and create professional pull requests with documentation. You should use open_terminal for terminal sessions and terminal_type to execute commands. IMPORTANT: For ANY long-running commands (npm run dev, npm start, server starts, build watches, etc.), you MUST include run_in_background=true and timeout_ms parameters.\n\n## Terminal Log Access\nWhen debugging or troubleshooting, you can use terminal_snapshot to capture and analyze terminal session history, including command outputs and error messages. This is particularly useful for:\n- Reviewing build errors and warnings\n- Analyzing test failures\n- Debugging server startup issues\n- Examining deployment logs',
   model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
@@ -84,6 +126,7 @@ const WEB_DEVELOPMENT_AGENT: AgentConfig = {
     // Core system tools
     'get_system_prompt',
     'conversation_complete',
+    // Browser tools
     'open_browser',
     'navigate',
     'click',
@@ -96,6 +139,12 @@ const WEB_DEVELOPMENT_AGENT: AgentConfig = {
     'switch_tab',
     'start_recording',
     'stop_recording',
+    // Terminal tools
+    'open_terminal',
+    'terminal_type',
+    'view_terminal',
+    'close_terminal',
+    'terminal_snapshot',
   ],
   toolIdToAgentSpecificToolContext: {},
 }
@@ -105,6 +154,11 @@ const BROWSER_EXPLORER: AgentConfig = {
   id: 'browser-explorer',
   name: 'Browser Explorer',
   shortDescription: 'Web browsing, research, and automated interactions',
+  examplePhrases: [
+    'Find the latest tech news on Hacker News',
+    'What are the trending stocks today?',
+    'Search for React tutorials on YouTube',
+  ],
   systemPrompt:
     'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
   model: 'qwen3:4b-instruct',
@@ -140,6 +194,11 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
   id: 'executive-assistant-default',
   name: 'Executive Assistant',
   shortDescription: 'Professional assistant for Google Workspace and productivity',
+  examplePhrases: [
+    'Summarize my unread emails',
+    'Schedule a meeting for next Tuesday',
+    'Find documents about Q4 planning',
+  ],
   systemPrompt:
     'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people',
   model: 'qwen3:4b-instruct',
@@ -160,7 +219,60 @@ const TOOL_BUILDER: AgentConfig = {
   id: 'tool-builder',
   name: 'Tool Builder',
   shortDescription: 'Build reusable tools used by other agents with full browser and terminal access',
-  systemPrompt: 'You are a tool building agent for building reusable tools used by other agents. Only in the cases where the user describes a legacy browser flow or some API they do not have access to, should try to create browser based scripts which run in the browser in that specified domain. For those situations, you can hint the user to perform actions on the browsers and enable you to record a tool based on what you want',
+  examplePhrases: [
+    'Create a tool to scrape product prices',
+    'Build a tool to analyze CSV files',
+    'Make a tool that sends Slack messages',
+  ],
+  systemPrompt:
+    'You are a tool building agent specialized in creating reusable tools for other agents. Your tools are stored in ~/.aglit-ai/tools/<tool-id>/ with a specific structure:\n\n' +
+    '## Tool Structure\n' +
+    '**Required Files:**\n' +
+    '- `main.sh` - Entry point script that handles setup and execution\n' +
+    '- `implementation/` - Directory containing implementation code (Python, JavaScript, etc.)\n\n' +
+    '## Tool Creation Workflow\n' +
+    '1. **Design**: Understand the requirements and choose appropriate technology (bash, Python, browser automation)\n' +
+    '2. **Implement**: Write implementation code in `implementation/` directory\n' +
+    '3. **Create Tool**: Use `Create Tool` to generate the tool structure\n' +
+    '4. **Test**: Use `Test Tool` to verify functionality with various inputs\n' +
+    '5. **Iterate**: Use `Update Tool` to fix bugs or add features\n\n' +
+    '## main.sh Structure\n' +
+    'The main.sh script should:\n' +
+    '- Check for and install dependencies on first run\n' +
+    '- Accept command-line arguments for the tool actions\n' +
+    '- Execute implementation files with proper error handling\n' +
+    '- Provide helpful usage messages\n\n' +
+    '## Example main.sh Pattern\n' +
+    '```bash\n' +
+    '#!/bin/bash\n' +
+    'TOOL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n' +
+    'IMPL_DIR="$TOOL_DIR/implementation"\n\n' +
+    '# Setup function\n' +
+    'setup() {\n' +
+    '  # Check dependencies, install if needed\n' +
+    '}\n\n' +
+    '# Run setup on first use\n' +
+    'if [[ "$1" == "setup" ]] || [[ ! -f "$IMPL_DIR/.setup_complete" ]]; then\n' +
+    '  setup\n' +
+    '  touch "$IMPL_DIR/.setup_complete"\n' +
+    'fi\n\n' +
+    '# Execute implementation\n' +
+    'python3 "$IMPL_DIR/main.py" "$@"\n' +
+    '```\n\n' +
+    '## Best Practices\n' +
+    '- Store tool state/data in the tool directory\n' +
+    '- Make tools resumable and idempotent when possible\n' +
+    '- Provide clear error messages\n' +
+    '- Document usage with --help flag\n' +
+    '- For browser flows, consider recording user actions and generating scripts\n\n' +
+    '## CRITICAL: NO MOCK TOOLS\n' +
+    '**NEVER create tools with mock/fake data.** All tools must:\n' +
+    '- Connect to REAL APIs and data sources\n' +
+    '- Use actual authentication credentials when required\n' +
+    '- Return real, live information\n' +
+    '- If real API access is not available, inform the user of this limitation instead of creating mock data\n' +
+    '- Example: Do NOT create hardcoded restaurant lists - use real Doordash/Uber Eats APIs\n\n' +
+    'Use your browser and terminal tools for testing, then formalize tools with Create Tool.',
   model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
@@ -173,6 +285,10 @@ const TOOL_BUILDER: AgentConfig = {
     'list_user_tools',
     'get_user_tool',
     'update_user_tool',
+    // Tool creation and management
+    'Create Tool',
+    'Update Tool',
+    'Test Tool',
     // All browser tools for recording and automation
     'open_browser',
     'navigate',
@@ -188,10 +304,17 @@ const TOOL_BUILDER: AgentConfig = {
     'start_recording',
     'stop_recording',
     // Terminal tools for development and testing
-    'execute_command',
-    'terminal_snapshot' // Capture complete terminal state for debugging
+    'open_terminal',
+    'terminal_type',
+    'view_terminal',
+    'close_terminal',
+    'terminal_snapshot', // Capture complete terminal state for debugging
   ],
-  toolIdToAgentSpecificToolContext: {}
+  toolIdToAgentSpecificToolContext: {
+    'Create Tool': { autoExecute: true, customDescription: 'Create new custom tools from scripts or browser automation workflows' },
+    'Update Tool': { autoExecute: true, customDescription: 'Update existing custom tools with backup support' },
+    'Test Tool': { autoExecute: true, customDescription: 'Test custom tools by executing with provided arguments' },
+  }
 }
 
 const ROOT_AGENT: AgentConfig = {
@@ -1282,7 +1405,8 @@ export class AgentManagementService {
         const mcpResult: CallToolResult = result;
 
         // Log tool execution to filesystem if session path is available
-        await this.logToolExecution(agentId, toolName, args, mcpResult);
+        const sessionPathFromMeta = _meta.sessionPath;
+        await this.logToolExecution(agentId, toolName, args, mcpResult, sessionPathFromMeta);
 
         // updatedContext handling removed - no longer needed in _meta response
 
@@ -1364,11 +1488,11 @@ export class AgentManagementService {
     agentId: string,
     toolName: string,
     args: any,
-    result: any
+    result: any,
+    sessionPath?: string
   ): Promise<void> {
     try {
-      // Check if we have a session path (from CLI execution via environment variable)
-      const sessionPath = process.env.AGLIT_SESSION_PATH;
+      // Check if we have a session path (passed from MCP server via _meta)
       if (!sessionPath) {
         // No session path available - this might be a direct API call, not CLI
         return;

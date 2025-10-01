@@ -421,7 +421,7 @@ export class ToolRegistry {
           // Execute custom tool based on type
           if (customTool.tool.type === 'code' && customTool.tool.body?.kind === 'code') {
             const codeBody = customTool.tool.body as any;
-            const shellCommand = codeBody.code;
+            let shellCommand = codeBody.code;
 
             if (!shellCommand || !shellCommand.trim()) {
               return {
@@ -432,6 +432,16 @@ export class ToolRegistry {
                 }],
                 isError: true
               };
+            }
+
+            // Convert JSON arguments to CLI arguments for bash/shell scripts
+            const language = (codeBody.language || '').toLowerCase();
+            if ((language === 'bash' || language === 'shell' || language === 'sh') && params.arguments) {
+              const cliArgs = this.convertJsonToCliArgs(params.arguments);
+              if (cliArgs) {
+                shellCommand = `${shellCommand} ${cliArgs}`;
+                console.log(`🔧 [ToolRegistry] Converted JSON args to CLI: ${cliArgs}`);
+              }
             }
 
             try {
@@ -717,5 +727,52 @@ export class ToolRegistry {
 
   getToolPrompt(): string {
     return this.toPrompt();
+  }
+
+  /**
+   * Convert JSON arguments to CLI arguments for bash/shell scripts
+   * Converts {cuisine: "italian", sort: "rating"} to "italian --sort rating"
+   * Uses proper shell escaping for values with spaces
+   */
+  private convertJsonToCliArgs(args: Record<string, any>): string {
+    const cliParts: string[] = [];
+
+    for (const [key, value] of Object.entries(args)) {
+      if (value === null || value === undefined) {
+        continue;
+      }
+
+      // Handle different value types
+      if (typeof value === 'boolean') {
+        // Boolean flags: --flag (if true) or omit (if false)
+        if (value === true) {
+          cliParts.push(`--${key}`);
+        }
+      } else if (typeof value === 'string') {
+        // Escape single quotes by replacing ' with '\''
+        const escapedValue = value.replace(/'/g, "'\\''");
+
+        // First positional argument without flag (common pattern)
+        if (cliParts.length === 0 && !key.startsWith('_')) {
+          // Always use single quotes for safety with spaces
+          cliParts.push(`'${escapedValue}'`);
+        } else {
+          // Named arguments: --key 'value'
+          cliParts.push(`--${key} '${escapedValue}'`);
+        }
+      } else if (typeof value === 'number') {
+        cliParts.push(`--${key} ${value}`);
+      } else if (Array.isArray(value)) {
+        // Arrays: --key val1,val2,val3
+        const escapedArray = value.map(v => String(v).replace(/'/g, "'\\''")).join(',');
+        cliParts.push(`--${key} '${escapedArray}'`);
+      } else if (typeof value === 'object') {
+        // Objects: convert to JSON string with proper escaping
+        const jsonStr = JSON.stringify(value).replace(/'/g, "'\\''");
+        cliParts.push(`--${key} '${jsonStr}'`);
+      }
+    }
+
+    return cliParts.join(' ');
   }
 }

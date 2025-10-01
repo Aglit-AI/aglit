@@ -102,6 +102,9 @@ export interface DetailPanelProps<T> {
   subtitle?: string;
   quickActions?: QuickAction[];
   renderHeader?: (item: T) => React.ReactNode;
+  headerPaddingClassName?: string;
+  tabPaddingClassName?: string;
+  contentPaddingClassName?: string;
 
   // Empty state
   emptyStateTitle?: string;

@@ -18,6 +18,8 @@ import { GetToolDetailsTool } from './tools/get-tool-details';
 import { ListAgentsTool } from './tools/list-agents';
 import { ListToolNamesTool } from './tools/list-tool-names';
 import { UpdateAgentTool } from './tools/update-agent';
+import { UpdateToolTool } from './tools/update-tool';
+import { TestToolTool } from './tools/test-tool';
 
 @injectable()
 export class AgentBuilderProvider implements ToolProvider {
@@ -48,7 +50,9 @@ export class AgentBuilderProvider implements ToolProvider {
       UpdateAgentTool,
       ListAgentsTool,
       GetAgentTool,
-      CreateToolTool
+      CreateToolTool,
+      UpdateToolTool,
+      TestToolTool
     ]);
 
     console.log(`🔧 [AgentBuilderProvider] Initialized with ${this.tools.size} agent builder tools`);
@@ -78,8 +82,10 @@ export class AgentBuilderProvider implements ToolProvider {
           tool.setDependencies(this.toolRegistry, this.agentManagementService, this.userToolsService);
         }
 
+        // Register by both ID and name for compatibility
+        this.tools.set(tool.id, tool);
         this.tools.set(tool.name, tool);
-        console.log(`✅ [AgentBuilderProvider] Registered tool: ${tool.name}`);
+        console.log(`✅ [AgentBuilderProvider] Registered tool: ${tool.name} (${tool.id})`);
       } catch (error) {
         console.error(`❌ [AgentBuilderProvider] Failed to register tool ${ToolClass.name}:`, error);
         throw error; // Fail fast - don't allow improperly implemented tools

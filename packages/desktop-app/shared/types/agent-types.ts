@@ -59,7 +59,11 @@ export type ToolName =
   // Anthropic tools
   | 'claude_code'
   // Terminal tools
-  | 'execute_command'
+  | 'open_terminal'
+  | 'terminal_type'
+  | 'view_terminal'
+  | 'close_terminal'
+  | 'terminal_snapshot'
   // GitHub tools
   | 'github_operations'
   | 'github_create_pr_with_media'
@@ -117,6 +121,7 @@ export interface AgentConfig {
   // Agent metadata
   name?: string;
   description?: string;
+  examplePhrases?: string[]; // Example phrases to show in carousel
   model?: string;
   hidden?: boolean; // Whether this agent should be hidden from UI
   picture?: string; // URL or path to agent profile picture
@@ -188,6 +193,7 @@ export interface AgentMetadata {
   id: string;
   name: string;
   description?: string;
+  examplePhrases?: string[];
   model?: string;
   picture?: string;
   categories?: string[];

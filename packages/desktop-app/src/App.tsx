@@ -268,7 +268,7 @@ export default function App() {
                 <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(147,197,253,0.24),transparent_65%)] opacity-75 dark:bg-[radial-gradient(circle_at_top_left,rgba(37,99,235,0.18),transparent_65%)]"></div>
 
                 {/* macOS traffic light safe area with hover zone */}
-                <div ref={trafficLightRef} className="absolute top-0 left-0 z-20 h-8 w-16 group">
+                <div ref={trafficLightRef} className="absolute top-3 left-3 z-20 h-8 w-16 group">
                   <div className="absolute inset-0 rounded-br-xl bg-black/5 opacity-0 transition-opacity duration-200 group-hover:opacity-100"></div>
                 </div>
 

@@ -104,8 +104,8 @@ export class OpenTerminalTool {
 ${!headless ? '**Terminal Window:** Opened in Terminal.app' : ''}
 
 Use this session ID with other terminal tools:
-- \`execute_command\` - Run commands in this session
-- \`view_terminal_history\` - View session history
+- \`terminal_type\` - Run commands in this session
+- \`view_terminal\` - View session history
 - \`close_terminal\` - Close this session
 
 Available terminal apps on this system: ${availableApps.join(', ')}`

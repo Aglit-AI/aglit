@@ -88,7 +88,11 @@ export function AgentToolSelection({
     google_find_contact: 'Google Find Contact',
 
     // Terminal tools
-    execute_command: 'Terminal Command',
+    open_terminal: 'Open Terminal',
+    terminal_type: 'Type in Terminal',
+    view_terminal: 'View Terminal Output',
+    close_terminal: 'Close Terminal',
+    terminal_snapshot: 'Terminal Snapshot',
     file_operations: 'File Operations',
 
     // Anthropic tools

@@ -221,9 +221,9 @@ ${availability.error}
 
 ${setupInstructions}
 
-**Alternative: Use execute_command tool**
-You can run these commands using the execute_command tool:
-${setupCommands.map((cmd, i) => `${i + 1}. \`execute_command\` with command: \`${cmd}\``).join('\n')}
+**Alternative: Use terminal tools**
+You can run these commands using terminal tools (open_terminal, then terminal_type):
+${setupCommands.map((cmd, i) => `${i + 1}. Run command: \`${cmd}\``).join('\n')}
 
 After setup is complete, try running the GitHub operation again.`
             }],
@@ -462,8 +462,8 @@ After setup is complete, try running the GitHub operation again.`
         output += `\n**Authentication Error Detected**\n\n`;
         output += `${result.stderr}\n\n`;
         output += `**Setup Required:** GitHub CLI authentication has expired or is invalid.\n\n`;
-        output += `**Quick Fix using execute_command tool:**\n`;
-        output += `Use the \`execute_command\` tool with: \`gh auth login --web\`\n`;
+        output += `**Quick Fix using terminal tools:**\n`;
+        output += `Use \`open_terminal\` then \`terminal_type\` to run: \`gh auth login --web\`\n`;
         output += `*Note: If the browser doesn't open automatically, the tool will provide a URL and code*\n\n`;
         output += `**Manual Setup:**\n`;
         output += `1. Open your terminal\n`;

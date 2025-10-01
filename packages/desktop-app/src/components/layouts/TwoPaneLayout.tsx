@@ -14,7 +14,7 @@ export function TwoPaneLayout({
     <div className={`h-full flex min-h-0 ${className}`}>
       {/* Left sidebar - responsive width */}
       <div
-        className="w-60 sm:w-72 lg:w-80 border-r border-primary-200/30 dark:border-primary-700/30 glass-light transition-all duration-300 h-full flex flex-col min-h-0 shrink-0"
+        className="w-52 sm:w-60 lg:w-64 border-r border-primary-200/30 dark:border-primary-700/30 glass-light transition-all duration-300 h-full flex flex-col min-h-0 shrink-0"
       >
         {sidebar}
       </div>
