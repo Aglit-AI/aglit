@@ -1,4 +1,6 @@
 import React from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { renderSpecializedResult } from '../utils/resultRenderers';
 
 interface ToolOutputProps {
@@ -36,13 +38,17 @@ export const ToolOutput: React.FC<ToolOutputProps> = ({ result, toolName, classN
     }
   }
 
+  const contentString = typeof displayContent === 'string' ? displayContent : JSON.stringify(displayContent, null, 2);
+
   return (
-    <div className={`bg-white p-3 rounded border ${className}`}>
-      <div className="text-sm text-gray-600 mb-2">Result:</div>
+    <div className={`bg-white dark:bg-dark-surface-100 p-3 rounded border border-warm-200 dark:border-dark-surface-300 ${className}`}>
+      <div className="text-sm text-gray-600 dark:text-gray-400 mb-2">Result:</div>
       {renderSpecializedResult(actualResult, toolName) || (
-        <pre className="text-sm text-gray-800 whitespace-pre-wrap max-h-60 overflow-y-auto">
-          {typeof displayContent === 'string' ? displayContent : JSON.stringify(displayContent, null, 2)}
-        </pre>
+        <div className="prose prose-sm dark:prose-invert max-w-none max-h-60 overflow-y-auto">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>
+            {contentString}
+          </ReactMarkdown>
+        </div>
       )}
     </div>
   );

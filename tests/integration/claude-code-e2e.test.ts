@@ -11,6 +11,7 @@ import * as path from 'path';
 const BASE_URL = 'http://localhost:8081';
 const AGENT_ID = 'browser-explorer';
 const TEST_PAGE_PORT = 9876; // Fixed port to match Claude CLI expectation
+const TEST_SESSION_ID = 'claude-code-cli-test-session';
 
 describe('Claude Code CLI Integration', () => {
   let testServer: http.Server;
@@ -71,7 +72,8 @@ describe('Claude Code CLI Integration', () => {
           },
           _meta: {
             userId: '3p-integration', // Default user for testing
-            stream: true // Enable SSE streaming for progress updates
+            stream: true, // Enable SSE streaming for progress updates
+            sessionId: TEST_SESSION_ID
           }
         })
       });

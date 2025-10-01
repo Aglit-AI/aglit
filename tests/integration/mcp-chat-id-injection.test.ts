@@ -8,6 +8,7 @@ import fetch from 'node-fetch';
 const BASE_URL = 'http://localhost:8081';
 const USER_ID = 'default-user';
 const AGENT_ID = 'executive-assistant-default';
+const SESSION_ID = 'mcp-chat-injection-test-session';
 
 interface MCPToolResponse {
   tools: Array<{
@@ -84,6 +85,7 @@ describe('MCP Chat ID Injection System', () => {
       _meta: {
         userId: USER_ID,
         chatId: chatId,
+        sessionId: SESSION_ID,
       }
     };
 

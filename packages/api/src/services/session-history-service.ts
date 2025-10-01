@@ -228,10 +228,15 @@ export class SessionHistoryService {
     // Load agent name
     const agentName = await this.loadAgentName(sessionPath, agentId);
 
+    // Extract provider/model from conversation messages
+    const { provider, model } = await this.extractLLMInfo(sessionPath);
+
     // Build metadata
     const conversationMetadata = {
       totalToolCalls: toolExecutions.length,
-      hasError: toolExecutions.some(t => t.isError)
+      hasError: toolExecutions.some(t => t.isError),
+      provider,
+      ...(model ? { model } : {})
     };
 
     return {
@@ -270,11 +275,20 @@ export class SessionHistoryService {
         const content = fs.readFileSync(filePath, 'utf-8');
         const data = JSON.parse(content);
 
-        // Extract timestamp from filename (format: 2025-09-30T21-34-12-678Z_4ff8e499.json)
-        const timestampMatch = file.match(/^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)/);
-        const timestamp = timestampMatch
-          ? new Date(timestampMatch[1].replace(/-(\d{2})-(\d{3})Z/, ':$1.$2Z'))
-          : new Date();
+        // Extract timestamp from filename (formats: 2025-10-01T17-37-58Z or 2025-09-30T21-34-12-678Z)
+        const timestampMatch = file.match(/^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(?:-\d{3})?Z)/);
+        let timestamp: Date;
+        if (timestampMatch) {
+          // Convert filename format to ISO format
+          // 2025-10-01T17-37-58Z -> 2025-10-01T17:37:58Z
+          // 2025-09-30T21-34-12-678Z -> 2025-09-30T21:34:12.678Z
+          const isoString = timestampMatch[1]
+            .replace(/T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z/, 'T$1:$2:$3.$4Z')  // With milliseconds
+            .replace(/T(\d{2})-(\d{2})-(\d{2})Z/, 'T$1:$2:$3Z');             // Without milliseconds
+          timestamp = new Date(isoString);
+        } else {
+          timestamp = new Date();
+        }
 
         executions.push({
           id: file.replace('.json', ''),
@@ -283,8 +297,10 @@ export class SessionHistoryService {
           result: data.response?.content || data.response,
           isError: data.response?.isError || false,
           timestamp,
-          filePath
-        });
+          filePath,
+          // Store full tool data (request + response) for raw JSON view
+          fullToolData: data
+        } as any);
       } catch (error) {
         console.warn(`⚠️  [SessionHistoryService] Failed to parse tool execution file ${file}:`, error);
       }
@@ -385,6 +401,40 @@ export class SessionHistoryService {
       .split('-')
       .map(word => word.charAt(0).toUpperCase() + word.slice(1))
       .join(' ');
+  }
+
+  /**
+   * Extract provider from conversation.jsonl metadata
+   */
+  private async extractLLMInfo(sessionPath: string): Promise<{ provider: string; model?: string }> {
+    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+
+    if (fs.existsSync(conversationLogPath)) {
+      try {
+        const content = fs.readFileSync(conversationLogPath, 'utf-8');
+        const lines = content.trim().split('\n').filter(line => line.trim());
+
+        // Check entries for provider/model metadata
+        for (const line of lines) {
+          try {
+            const entry: ConversationLogEntry = JSON.parse(line);
+            if (entry.metadata?.provider || entry.metadata?.model) {
+              return {
+                provider: entry.metadata.provider || 'unknown',
+                model: entry.metadata.model
+              };
+            }
+          } catch (error) {
+            // Skip malformed lines
+          }
+        }
+      } catch (error) {
+        console.warn(`⚠️  [SessionHistoryService] Failed to extract provider/model:`, error);
+      }
+    }
+
+    // Fallback to defaults if provider/model metadata not found
+    return { provider: 'unknown' };
   }
 
   /**

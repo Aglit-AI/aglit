@@ -38,25 +38,29 @@ export class ListTabsTool {
   get inputSchema() {
     return {
       type: 'object' as const,
-      properties: {
-        sessionId: {
-          type: 'string',
-          description: 'Browser session ID to list tabs for'
-        }
-      },
-      required: ['sessionId']
+      properties: {},
+      required: []
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.sessionId) {
-      throw new Error('sessionId parameter is required');
-    }
+    // No arguments to validate
   }
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const tabs = await this.browserService.getAllPages(args.sessionId);
+      const sessionId = context?.sessionId;
+      if (!sessionId) {
+        return {
+          content: [{
+            type: 'text',
+            text: 'sessionId is required in context. This should be provided automatically by the MCP server.'
+          }],
+          isError: true
+        };
+      }
+
+      const tabs = await this.browserService.getAllPages(sessionId);
 
       if (tabs.length === 0) {
         return {
@@ -64,13 +68,13 @@ export class ListTabsTool {
             type: 'text',
             text: `📋 **No Tabs Found**
 
-Session: ${args.sessionId}
+Session: ${sessionId}
 
 No tabs are currently open in this browser session.`
           }],
           isError: false,
           _meta: {
-            sessionId: args.sessionId,
+            sessionId: sessionId,
             action: 'list',
             tabs: [],
             totalTabs: 0,
@@ -97,7 +101,7 @@ No tabs are currently open in this browser session.`
       return {
         content: [{
           type: 'text',
-          text: `📋 **Browser Tabs** (Session: ${args.sessionId})
+          text: `📋 **Browser Tabs** (Session: ${sessionId})
 
 **Total Tabs**: ${tabs.length}
 **Active Tab**: ${activeTabIndex >= 0 ? activeTabIndex : 'None'}
@@ -113,7 +117,7 @@ ${tabsList}
         }],
         isError: false,
         _meta: {
-          sessionId: args.sessionId,
+          sessionId: sessionId,
           action: 'list',
           tabs,
           totalTabs: tabs.length,

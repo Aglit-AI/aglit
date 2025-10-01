@@ -22,13 +22,19 @@ async function manualBrowserTest() {
     console.log('✅ BrowserProvider initialized successfully');
     console.log('📋 Available tools:', browserProvider.getAvailableTools().map(t => t.name));
 
+    const testSessionId = 'manual-browser-test-session';
+    const sessionContext = {
+      sessionId: testSessionId,
+      agentId: 'manual-browser-agent'
+    };
+
     // Test 1: Browse a website and capture assets
     console.log('\n🌐 Testing browse_website with example.com...');
     const browseResult = await browserProvider.callTool('browse_website', {
       url: 'https://example.com',
       headless: true,
       timeout_ms: 15000
-    });
+    }, sessionContext);
 
     if (browseResult.isError) {
       console.error('❌ Browse failed:', browseResult.content[0].text);
@@ -43,9 +49,8 @@ async function manualBrowserTest() {
     console.log('\n🔍 Testing browser_analysis...');
     const analysisResult = await browserProvider.callTool('browser_analysis', {
       query: 'What is the title and main content of this page? What assets were captured?',
-      focusArea: 'content',
-      sessionId: browseResult._meta.sessionId
-    });
+      focusArea: 'content'
+    }, sessionContext);
 
     if (analysisResult.isError) {
       console.error('❌ Analysis failed:', analysisResult.content[0].text);

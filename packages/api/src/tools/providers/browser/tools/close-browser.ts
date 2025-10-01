@@ -40,10 +40,6 @@ export class CloseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: {
-          type: 'string',
-          description: 'Browser session ID to close. If not provided, closes all sessions.'
-        },
         closeAll: {
           type: 'boolean',
           description: 'Whether to close all browser sessions',
@@ -60,9 +56,7 @@ export class CloseBrowserTool {
   }
 
   validateArgs(args: any): void {
-    if (!args.sessionId && !args.closeAll) {
-      throw new Error('Either sessionId or closeAll=true must be provided');
-    }
+    // sessionId derived from MCP context
   }
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
@@ -119,7 +113,16 @@ All browser windows have been closed and resources cleaned up.`
 
       } else {
         // Close specific session
-        const sessionId = args.sessionId!;
+        const sessionId = context?.sessionId;
+        if (!sessionId) {
+          return {
+            content: [{
+              type: 'text',
+              text: 'sessionId is required in MCP context to close a browser session. Provide closeAll=true to close all sessions.'
+            }],
+            isError: true
+          };
+        }
         console.log(`🔄 [CloseBrowser] Closing browser session: ${sessionId}`);
 
         const session = this.browserService.getSession(sessionId);

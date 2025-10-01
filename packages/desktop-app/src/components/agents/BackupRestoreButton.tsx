@@ -3,7 +3,7 @@ import { useCallback, useState } from 'react';
 import api from '../../hooks/api';
 
 interface BackupRestoreButtonProps {
-  provider: 'claude-desktop' | 'claude-cli';
+  provider: 'claude-desktop' | 'claude-cli' | 'codex-cli';
 }
 
 export function BackupRestoreButton({ provider }: BackupRestoreButtonProps) {
@@ -19,11 +19,17 @@ export function BackupRestoreButton({ provider }: BackupRestoreButtonProps) {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (!file) return;
 
+      const providerLabel = provider === 'claude-desktop'
+        ? 'Claude Desktop'
+        : provider === 'claude-cli'
+          ? 'Claude CLI'
+          : 'OpenAI Code';
+
       // Confirm restoration
       if (!window.confirm(
         `Restore configuration from "${file.name}"?\n\n` +
         `This will:\n` +
-        `• Backup your current ${provider === 'claude-desktop' ? 'Claude Desktop' : 'Claude CLI'} config\n` +
+        `• Backup your current ${providerLabel} config\n` +
         `• Replace it with the selected backup\n\n` +
         `Are you sure you want to continue?`
       )) {

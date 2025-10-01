@@ -39,31 +39,30 @@ export class OpenTabTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: {
-          type: 'string',
-          description: 'Browser session ID to create a new tab in'
-        },
         url: {
           type: 'string',
           description: 'URL to navigate to in the new tab (optional). If not provided, opens a blank tab.'
         }
       },
-      required: ['sessionId']
+      required: []
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.sessionId) {
-      throw new Error('sessionId parameter is required');
-    }
+    // sessionId derived from MCP context
   }
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const result = await this.browserService.createNewPage(args.sessionId, args.url);
+      const sessionId = context?.sessionId;
+      if (!sessionId) {
+        throw new Error('sessionId is required via MCP context to open a new tab.');
+      }
+
+      const result = await this.browserService.createNewPage(sessionId, args.url);
 
       // Get updated tab list
-      const tabs = await this.browserService.getAllPages(args.sessionId);
+      const tabs = await this.browserService.getAllPages(sessionId);
 
       const urlText = args.url ? ` and navigated to ${args.url}` : '';
 
@@ -81,7 +80,7 @@ New tab created${urlText} and is now the active tab. Use other browser tools to 
         }],
         isError: false,
         _meta: {
-          sessionId: args.sessionId,
+          sessionId,
           action: 'new',
           result,
           tabs

@@ -40,11 +40,6 @@ export class StartRecordingTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: {
-          type: 'string',
-          description: 'Browser session ID to start recording for',
-          default: 'default'
-        }
       },
       required: []
     };
@@ -56,7 +51,10 @@ export class StartRecordingTool {
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const sessionId = args.sessionId || 'default';
+      const sessionId = context?.sessionId;
+      if (!sessionId) {
+        throw new Error('sessionId is required via MCP context to start recording.');
+      }
       const agentId = args.agentId || context?.agentId;
 
       console.log(`🎥 [StartRecording] Starting video recording for session: ${sessionId}`);

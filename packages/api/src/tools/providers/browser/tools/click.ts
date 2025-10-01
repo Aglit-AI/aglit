@@ -1,5 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+import * as path from 'path';
 import { BrowserService } from '../../../../services/core/browser-service';
 
 /**
@@ -40,10 +41,6 @@ export class ClickTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: {
-          type: 'string',
-          description: 'Browser session ID to use for clicking'
-        },
         x: {
           type: 'number',
           description: 'X coordinate (pixels from left edge) where to click'
@@ -58,15 +55,11 @@ export class ClickTool {
           default: 1000
         },
       },
-      required: ['sessionId', 'x', 'y']
+      required: ['x', 'y']
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.sessionId) {
-      throw new Error('sessionId parameter is required');
-    }
-
     if (typeof args.x !== 'number' || args.x < 0) {
       throw new Error('x coordinate must be a non-negative number');
     }
@@ -78,22 +71,33 @@ export class ClickTool {
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const session = this.browserService.getSession(args.sessionId);
-      if (!session) {
+      const sessionId = context?.sessionId;
+      if (!sessionId) {
         return {
           content: [{
             type: 'text',
-            text: `❌ Browser session not found: ${args.sessionId}. Use \`open_browser\` first to create a session.`
+            text: 'sessionId is required in context. This should be provided automatically by the MCP server.'
           }],
           isError: true
         };
       }
 
-      console.log(`🖱️ [Click] Clicking at coordinates (${args.x}, ${args.y}) (session: ${args.sessionId})`);
+      const session = this.browserService.getSession(sessionId);
+      if (!session) {
+        return {
+          content: [{
+            type: 'text',
+            text: `❌ Browser session not found: ${sessionId}. Use \`open_browser\` first to create a session.`
+          }],
+          isError: true
+        };
+      }
+
+      console.log(`🖱️ [Click] Clicking at coordinates (${args.x}, ${args.y}) (session: ${sessionId})`);
 
       // Perform the coordinate-based click
       const clickResult = await this.browserService.clickAtCoordinates(
-        args.sessionId,
+        sessionId,
         args.x,
         args.y
       );
@@ -104,32 +108,71 @@ export class ClickTool {
 
       console.log(`✅ [Click] Click completed at coordinates (${args.x}, ${args.y})`);
 
-      // Auto-capture after click to record state changes
-      console.log(`📸 [Click] Capturing page state after click`);
+      // Get page state after click
+      const title = await session.page.title();
+      const currentUrl = session.page.url();
 
-      // Capture screenshot and page data
-      const capturePath = await this.browserService.saveFullPageCapture(args.sessionId);
-      const metadata = await this.browserService.generateToolMetadata(args.sessionId, capturePath);
+      console.log(`✅ [Click] Click successful at (${args.x}, ${args.y}). Triggering background capture...`);
 
-      // Take trace snapshot
-      await this.browserService.takeTraceSnapshot(args.sessionId);
+      // Trigger background capture (fire-and-forget - don't wait for it)
+      (async () => {
+        try {
+          console.log(`📄 [Click] Starting background capture after click`);
+          const capturePath = await this.browserService.saveFullPageCapture(sessionId, currentUrl);
+          await this.browserService.takeTraceSnapshot(sessionId);
+          console.log(`✅ [Click] Background capture completed`);
+        } catch (error) {
+          console.warn(`⚠️ [Click] Background capture failed:`, error);
+        }
+      })();
 
-      const pageOverviewText = metadata.pageOverview ? JSON.stringify(metadata.pageOverview, null, 2) : 'Page overview unavailable.';
+      // Generate minimal metadata without waiting for full capture
+      const metadata = await this.browserService.generateToolMetadata(sessionId);
+      const stats = metadata.sessionStats;
+      const consoleErrorCount = metadata.pageOverview?.activity?.consoleLogs?.filter((log: any) => log.type === 'error').length || 0;
 
       return {
         content: [{
           type: 'text',
-          text: `Click successful
+          text: `Click successful at coordinates (${args.x}, ${args.y})
 
-Page overview:
-${pageOverviewText}`
+Title: ${title}
+URL: ${currentUrl}
+
+Data captured:
+- Screenshot: ${metadata.screenshotPath ? path.basename(metadata.screenshotPath) : 'screenshot.png'}
+- Console logs: ${stats.consoleLogs} entries${consoleErrorCount > 0 ? ` (${consoleErrorCount} errors)` : ''}
+- Network requests: captured via tracing
+
+Session: ${metadata.sessionId}`
         }],
         isError: false,
         _meta: {
           action: 'click',
-          clickResult,
+          sessionId: metadata.sessionId,
+          agentId: metadata.agentId,
+          url: currentUrl,
+          title,
+          timestamp: metadata.timestamp,
           clickCoordinates: { x: args.x, y: args.y },
-          ...metadata
+          clickResult,
+          // Full page text for analysis tools
+          pageText: metadata.pageOverview?.pageText,
+          // Summary stats
+          stats: {
+            consoleLogs: stats.consoleLogs,
+            consoleErrors: consoleErrorCount,
+            networkRequests: 'captured_via_tracing',
+            viewport: metadata.pageOverview?.page?.viewport
+          },
+          // Essential paths only
+          paths: {
+            sessionPath: metadata.paths.session.sessionPath,
+            screenshotPath: metadata.screenshotPath,
+            consoleLogsPath: metadata.consoleLogsPath,
+            networkRequestsPath: metadata.networkRequestsPath,
+            pageMetadataPath: metadata.paths.session.pageMetadataPath
+          }
         }
       };
 

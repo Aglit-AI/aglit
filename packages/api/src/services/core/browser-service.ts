@@ -1,4 +1,4 @@
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -10,6 +10,7 @@ import { BrowserProfileService } from '../profile/browser-profile-service';
 import { SessionManager } from './session-manager';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 export interface BrowserSecurityOptions {
   allowedOrigins?: string[];
@@ -279,6 +280,11 @@ export class BrowserService {
     // Prepare session profile directory (persistent if profile specified, temporary otherwise)
     const sessionProfilePath = await this.prepareSessionProfile(sessionId, agentId, browserProfileId);
 
+    const previousFrontmostProcess = await this.getFrontmostProcessName();
+    if (previousFrontmostProcess) {
+      console.log(`🌓 [BrowserService] Preserving focus for process: ${previousFrontmostProcess}`);
+    }
+
     try {
       const chromePath = this.getChromePath();
       const commonArgs = [
@@ -341,6 +347,8 @@ export class BrowserService {
       // Traces will be captured on-demand when browser_analyze tool is used
       console.log(`📋 [BrowserService] Session created with on-demand trace analysis mode`);
 
+      await this.ensureBrowserStaysBackgrounded(previousFrontmostProcess);
+
       // Set up domain blocking if configured
       if (options.allowedOrigins) {
         await this.setupNetworkBlocking(session, options.allowedOrigins);
@@ -353,6 +361,85 @@ export class BrowserService {
       console.error(`❌ [BrowserService] Failed to create session: ${error}`);
       this.sessionPorts.delete(sessionId);
       throw error;
+    }
+  }
+
+  /**
+   * Determine which application currently has focus (macOS only)
+   */
+  private async getFrontmostProcessName(): Promise<string | null> {
+    if (process.platform !== 'darwin') {
+      return null;
+    }
+
+    try {
+      const { stdout } = await execFileAsync('osascript', [
+        '-e',
+        'tell application "System Events" to get name of first process whose frontmost is true'
+      ]);
+
+      const processName = stdout.trim();
+      return processName || null;
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Unable to determine frontmost process: ${error}`);
+      return null;
+    }
+  }
+
+  /**
+   * Attempt to keep the newly launched browser window in the background (macOS only)
+   */
+  private async ensureBrowserStaysBackgrounded(previousProcess: string | null): Promise<void> {
+    if (process.platform !== 'darwin' || !previousProcess) {
+      return;
+    }
+
+    let restored = await this.restorePreviousFocus(previousProcess);
+
+    const retryDelays = [400, 1200, 2500];
+    for (const delay of retryDelays) {
+      setTimeout(() => {
+        if (restored) {
+          return;
+        }
+
+        this.restorePreviousFocus(previousProcess, true).then((result) => {
+          if (result) {
+            restored = true;
+            console.log(`🎛️ [BrowserService] Restored focus to ${previousProcess} after ${delay}ms retry`);
+          }
+        });
+      }, delay);
+    }
+  }
+
+  /**
+   * Restore focus to the previously active application (macOS only)
+   */
+  private async restorePreviousFocus(previousProcess: string | null, suppressLogs = false): Promise<boolean> {
+    if (process.platform !== 'darwin' || !previousProcess) {
+      return false;
+    }
+
+    if (previousProcess === 'Google Chrome') {
+      // Avoid hiding user Chrome sessions
+      return false;
+    }
+
+    const quotedProcessName = JSON.stringify(previousProcess);
+    const script = `tell application "System Events" to if exists process ${quotedProcessName} then set frontmost of process ${quotedProcessName} to true`;
+
+    try {
+      await execFileAsync('osascript', ['-e', script]);
+      if (!suppressLogs) {
+        console.log(`🎛️ [BrowserService] Restored focus to: ${previousProcess}`);
+      }
+      return true;
+    } catch (error) {
+      if (!suppressLogs) {
+        console.warn(`⚠️ [BrowserService] Failed to restore focus to ${previousProcess}: ${error}`);
+      }
+      return false;
     }
   }
 

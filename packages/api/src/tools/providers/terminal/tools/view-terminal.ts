@@ -1,4 +1,5 @@
-import { CallToolResult, ToolExecutionContext } from '@aglit-ai/types';
+import { CallToolResult } from '@aglit-ai/types';
+import { ToolExecutionContext } from '../../../tool-registry';
 import { TerminalService } from '../../../../services/core/terminal-service';
 import { exec } from 'child_process';
 
@@ -31,9 +32,10 @@ export class ViewTerminalTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: {
-          type: 'string',
-          description: 'The terminal session ID to view. If not provided, lists all active sessions.'
+        listSessions: {
+          type: 'boolean',
+          description: 'Set to true to list all active terminal sessions instead of viewing a specific one.',
+          default: false
         }
       },
       required: []
@@ -48,11 +50,19 @@ export class ViewTerminalTool {
     try {
       this.validateArgs(args);
 
-      const { sessionId } = args;
-
-      // If no session ID provided, list all active sessions
-      if (!sessionId) {
+      if (args.listSessions) {
         return this.listActiveSessions(terminalService);
+      }
+
+      const sessionId = context?.sessionId;
+      if (!sessionId) {
+        return {
+          content: [{
+            type: 'text',
+            text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.'
+          }],
+          isError: true
+        };
       }
 
       // Get the session to verify it exists
@@ -101,7 +111,7 @@ Use without sessionId parameter to list available sessions.`
         _meta: {
           error: error.message,
           toolName: 'view_terminal',
-          sessionId: args.sessionId
+          sessionId: context?.sessionId
         }
       };
     }

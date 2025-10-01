@@ -1,8 +1,3 @@
-import { useAgentStore } from '@/stores/agentStore';
-import { useAgentUiStore } from '@/stores/agentUiStore';
-import { useChatStateStore } from '@/stores/chatStateStore';
-import { Sparkles } from 'lucide-react';
-
 import { useEffect, useMemo, useState } from 'react';
 
 import analyticsService from '@/analytics';
@@ -10,6 +5,11 @@ import { Dialog } from '@/components/universal/Dialog';
 import { OneShotDialog } from '@/components/universal/OneShotDialog';
 import api from '@/hooks/api';
 import { useToast } from '@/hooks/useToast';
+import { useAgentStore } from '@/stores/agentStore';
+import { useAgentUiStore } from '@/stores/agentUiStore';
+import { useChatStateStore } from '@/stores/chatStateStore';
+import { ensureAskPrefix } from '@/utils/messagePrefix';
+import { Sparkles } from 'lucide-react';
 
 interface HomePageProps {
   onNavigateToAgents?: () => void;
@@ -50,7 +50,7 @@ function ExamplePhraseCarousel({
 
   if (!phrases || phrases.length === 0) return null;
 
-  const prefixedPhrase = `Ask ${agentName}, ${phrases[currentIndex]}`;
+  const prefixedPhrase = ensureAskPrefix(agentName, phrases[currentIndex] ?? '');
 
   return (
     <div className="overflow-hidden w-full">
@@ -310,11 +310,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         throw new Error('No terminal profiles available');
       }
 
-      // Build the command with the user's description and selected provider
-      const query = `I want to build an agent. Here's what it should do:\n\n${agentDescription}`;
-      // Escape the query for shell: replace double quotes and escape single quotes
-      const escapedQuery = query.replace(/'/g, "'\\''");
       const agentBuilderId = 'af7b3c4d-2e15-4a8f-9b1c-8d4e5f6a7b8c'; // Agent Builder UUID
+      const agentBuilderName = agents.find(agent => agent.id === agentBuilderId)?.name || 'Agent Builder';
+      const query = `I want to build an agent. Here's what it should do:\n\n${agentDescription}`;
+      const prefixedQuery = ensureAskPrefix(agentBuilderName, query);
+      const escapedQuery = prefixedQuery.replace(/'/g, "'\\''");
       const command = `aglit -p ${provider} -a ${agentBuilderId} -i '${escapedQuery}'`;
 
 
@@ -376,10 +376,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         throw new Error('No terminal profiles available');
       }
 
-      // Build the command with the user's description and selected provider
-      const query = `I want to build a tool. Here's what it should do:\n\n${toolDescription}`;
-      const escapedQuery = query.replace(/'/g, "'\\''");
       const toolBuilderId = 'e1b7c8d9-6059-7ec2-df50-2b8c9d0e1f2a'; // Tool Builder UUID
+      const toolBuilderName = agents.find(agent => agent.id === toolBuilderId)?.name || 'Tool Builder';
+      const query = `I want to build a tool. Here's what it should do:\n\n${toolDescription}`;
+      const prefixedQuery = ensureAskPrefix(toolBuilderName, query);
+      const escapedQuery = prefixedQuery.replace(/'/g, "'\\''");
       const command = `aglit -p ${provider} -a ${toolBuilderId} -i '${escapedQuery}'`;
 
 

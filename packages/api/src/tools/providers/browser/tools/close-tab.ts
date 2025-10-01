@@ -39,24 +39,16 @@ export class CloseTabTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: {
-          type: 'string',
-          description: 'Browser session ID to close a tab in'
-        },
         tabIndex: {
           type: 'number',
           description: 'Tab index to close (0-based). Use list_tabs to see available tab indices.'
         }
       },
-      required: ['sessionId', 'tabIndex']
+      required: ['tabIndex']
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.sessionId) {
-      throw new Error('sessionId parameter is required');
-    }
-
     if (typeof args.tabIndex !== 'number') {
       throw new Error('tabIndex parameter is required and must be a number');
     }
@@ -68,10 +60,21 @@ export class CloseTabTool {
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const result = await this.browserService.closePage(args.sessionId, args.tabIndex);
+      const sessionId = context?.sessionId;
+      if (!sessionId) {
+        return {
+          content: [{
+            type: 'text',
+            text: 'sessionId is required in context. This should be provided automatically by the MCP server.'
+          }],
+          isError: true
+        };
+      }
+
+      const result = await this.browserService.closePage(sessionId, args.tabIndex);
 
       // Get updated tab list
-      const tabs = await this.browserService.getAllPages(args.sessionId);
+      const tabs = await this.browserService.getAllPages(sessionId);
 
       return {
         content: [{
@@ -88,7 +91,7 @@ ${tabs.map(tab => `${tab.index}: ${tab.isActive ? '👉 ' : '   '}${tab.title} -
         }],
         isError: false,
         _meta: {
-          sessionId: args.sessionId,
+          sessionId,
           action: 'close',
           closedTabIndex: args.tabIndex,
           result,

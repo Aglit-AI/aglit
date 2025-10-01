@@ -19,10 +19,12 @@ export interface SessionConversation {
   title: string;                       // Generated from first message or tool use
   messages: SessionMessage[];          // Chronological conversation messages
   toolExecutions: ToolExecutionRecord[]; // Tool execution history
-  metadata?: {                         // Optional session metadata
+  metadata: {                          // Session metadata
     project?: string;                  // Working directory/project path
     totalToolCalls?: number;           // Total number of tool executions
     hasError?: boolean;                // Whether any tool execution failed
+    provider: string;                  // LLM provider used (claude, codex, etc.)
+    model?: string;                    // Model name (undefined = "default")
   };
 }
 
@@ -91,6 +93,11 @@ export interface ConversationLogEntry {
     toolUse?: string;                  // Tool name if this message triggered tool use
     sessionId?: string;
     agentId?: string;
+    provider?: string;                 // LLM provider (claude, codex, etc.)
+    model?: string;                    // Model name
+    mode?: string;                     // Execution mode (one-shot, interactive, etc.)
+    exitCode?: number;                 // Exit code for completed sessions
+    duration?: number;                 // Duration in milliseconds
   };
 }
 

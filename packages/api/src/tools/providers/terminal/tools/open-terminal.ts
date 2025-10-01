@@ -37,10 +37,6 @@ export class OpenTerminalTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: {
-          type: 'string',
-          description: 'Optional custom session ID. If not provided, a unique ID will be generated.'
-        },
         workingDirectory: {
           type: 'string',
           description: 'Optional starting working directory. Defaults to home directory or terminal profile setting.'
@@ -56,9 +52,6 @@ export class OpenTerminalTool {
   }
 
   validateArgs(args: any): void {
-    if (args.sessionId && typeof args.sessionId !== 'string') {
-      throw new Error('sessionId must be a string');
-    }
     if (args.headless !== undefined && typeof args.headless !== 'boolean') {
       throw new Error('headless must be a boolean');
     }
@@ -70,7 +63,16 @@ export class OpenTerminalTool {
 
       console.log(`🚀 [OpenTerminalTool] Creating terminal session with args:`, args);
 
-      const sessionId = args.sessionId || terminalService.generateUniqueSessionId();
+      const sessionId = context?.sessionId;
+      if (!sessionId) {
+        return {
+          content: [{
+            type: 'text',
+            text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.'
+          }],
+          isError: true
+        };
+      }
 
       // Extract browserProfile from agent tool context security settings
       const browserProfile = context?.toolContext?.securitySettings?.browserProfile;

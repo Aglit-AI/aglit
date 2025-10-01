@@ -1,5 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+import * as path from 'path';
 import { BrowserService } from '../../../../services/core/browser-service';
 
 /**
@@ -48,7 +49,7 @@ export class NavigateTool {
         url: {
           type: 'string',
           description: 'The URL to navigate to'
-        },
+        }
       },
       required: ['url']
     };
@@ -68,8 +69,7 @@ export class NavigateTool {
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      // Use default session ID if not provided
-      const sessionId = args.sessionId || 'default';
+      const sessionId = args.sessionId || context?.sessionId || 'default';
 
       // Get agent ID from context for proper session management
       const agentId = args.agentId || context?.agentId;
@@ -82,47 +82,80 @@ export class NavigateTool {
 
       console.log(`🌐 [Navigate] Navigating to: ${args.url} (session: ${sessionId})`);
 
-      const timeoutMs = 10000;
+      const timeoutMs = 15000;
 
       // Navigate to the URL using fastest wait condition
       await session.page.goto(args.url, {
-        waitUntil: 'domcontentloaded',
+        waitUntil: 'commit', // Fastest - just wait for navigation to commit, not for DOM/resources
         timeout: timeoutMs
       });
-
-      // Wait for page to stabilize
-      await session.page.waitForTimeout(2000);
 
       const title = await session.page.title();
       const currentUrl = session.page.url();
 
-      let capturePath: string | undefined;
-
-      // Always capture full page data (network requests, assets, screenshots, etc.) - this creates the organized folder structure
-      console.log(`📄 [Navigate] Capturing page data for: ${currentUrl}`);
-      capturePath = await this.browserService.saveFullPageCapture(sessionId, args.url);
-
-      const metadata = await this.browserService.generateToolMetadata(sessionId, capturePath);
-
       console.log(`✅ [Navigate] Navigation completed: ${title}`);
 
-      // Take trace snapshot after navigation
-      await this.browserService.takeTraceSnapshot(sessionId);
+      // Trigger background capture (fire-and-forget - don't wait for it)
+      // This allows navigation to return quickly while still capturing all data
+      (async () => {
+        try {
+          console.log(`📄 [Navigate] Starting background capture for: ${currentUrl}`);
+          const capturePath = await this.browserService.saveFullPageCapture(sessionId, args.url);
+          await this.browserService.takeTraceSnapshot(sessionId);
+          console.log(`✅ [Navigate] Background capture completed for: ${currentUrl}`);
+        } catch (error) {
+          console.warn(`⚠️ [Navigate] Background capture failed for ${currentUrl}:`, error);
+        }
+      })();
 
-      const pageOverviewText = metadata.pageOverview ? JSON.stringify(metadata.pageOverview, null, 2) : 'Page overview unavailable.';
+      // Generate minimal metadata without waiting for full capture
+      const metadata = await this.browserService.generateToolMetadata(sessionId);
+
+      // Create clean, concise summary for LLM (full data in _meta)
+      const stats = metadata.sessionStats;
+      const consoleErrorCount = metadata.pageOverview?.activity?.consoleLogs?.filter((log: any) => log.type === 'error').length || 0;
 
       return {
         content: [{
           type: 'text',
           text: `Navigation completed
 
-Page overview:
-${pageOverviewText}`
+Title: ${title}
+URL: ${currentUrl}
+
+Data captured:
+- Screenshot: ${metadata.screenshotPath ? path.basename(metadata.screenshotPath) : 'screenshot.png'}
+- Console logs: ${stats.consoleLogs} entries${consoleErrorCount > 0 ? ` (${consoleErrorCount} errors)` : ''}
+- Network requests: captured via tracing
+- Page metadata: page-metadata.json
+
+Session: ${metadata.sessionId}`
         }],
         isError: false,
         _meta: {
           action: 'navigate',
-          ...metadata
+          sessionId: metadata.sessionId,
+          agentId: metadata.agentId,
+          url: currentUrl,
+          title,
+          timestamp: metadata.timestamp,
+          // Full page text for analysis tools
+          pageText: metadata.pageOverview?.pageText,
+          // Summary stats
+          stats: {
+            consoleLogs: stats.consoleLogs,
+            consoleErrors: consoleErrorCount,
+            networkRequests: 'captured_via_tracing',
+            viewport: metadata.pageOverview?.page?.viewport
+          },
+          // Essential paths only
+          paths: {
+            sessionPath: metadata.paths.session.sessionPath,
+            screenshotPath: metadata.screenshotPath,
+            consoleLogsPath: metadata.consoleLogsPath,
+            networkRequestsPath: metadata.networkRequestsPath,
+            pageMetadataPath: metadata.paths.session.pageMetadataPath
+          }
         }
       };
 

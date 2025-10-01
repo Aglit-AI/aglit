@@ -64,7 +64,7 @@ export class OpenBrowserTool {
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const sessionId = args.sessionId || this.browserService.generateSessionId();
+      const sessionId = args.sessionId || context?.sessionId || this.browserService.generateSessionId();
 
       const options: BrowserSecurityOptions = {
         // headless: args.headless ?? false,  // Commented out - always run in headed mode

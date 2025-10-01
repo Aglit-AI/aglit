@@ -2,6 +2,8 @@ import { PathManager } from '@aglit-ai/types';
 import { BaseCommandHandler } from './base-handler';
 
 export class CodexCliHandler extends BaseCommandHandler {
+  protected provider = 'codex';
+
   private getCodexCliPath(): string {
     // Use bundled Codex CLI with node executable
     const codexCliPath = PathManager.getCodexCliPath();
@@ -200,12 +202,6 @@ done`;
     await this.initializeSessionFolder(agentId, sessionId);
     const sessionPath = this.getSessionPath(agentId, sessionId);
 
-    if (this.initial) {
-      // Suppress banner in one-shot with initial mode
-      await this.executeOneShot(command, this.initial, sessionPath, sessionId);
-      return;
-    }
-
     if (this.dryRun) {
       console.log('\n🔍 [Dry Run] Would start Codex CLI with the above configuration');
       console.log('💡 To actually start Codex CLI, run without --dry-run flag');
@@ -252,11 +248,43 @@ done`;
       ? ['resume', sessionId, ...this.providerArgs]
       : [...this.providerArgs];
 
+    const prefillInitial = Boolean(this.initial);
+    if (prefillInitial) {
+      console.log('⚡ Prefilling Codex CLI with initial message. Conversation will stay interactive.');
+    }
     const codexProcess = spawn(nodeExecutable, [codexCliPath, ...codexArgs], {
-      stdio: 'inherit',
+      stdio: prefillInitial ? ['pipe', 'inherit', 'inherit'] : 'inherit',
       cwd: workingDirectory,
       env
     });
+
+    if (prefillInitial && codexProcess.stdin) {
+      const initialMessage = this.initial?.endsWith('\n') ? this.initial : `${this.initial}\n`;
+      const userInput = process.stdin;
+
+      // Forward subsequent user input directly to Codex CLI
+      userInput.resume();
+      userInput.setEncoding('utf8');
+      userInput.pipe(codexProcess.stdin);
+
+      // Seed the interactive session with the provided initial message
+      codexProcess.stdin.setDefaultEncoding('utf8');
+      if (!codexProcess.stdin.destroyed) {
+        codexProcess.stdin.write(initialMessage);
+      }
+
+      const cleanup = () => {
+        try {
+          userInput.unpipe(codexProcess.stdin);
+        } catch (_) {
+          /* no-op */
+        }
+      };
+
+      codexProcess.on('close', cleanup);
+      codexProcess.on('exit', cleanup);
+      codexProcess.stdin.on('error', cleanup);
+    }
 
     codexProcess.on('close', (code: number) => {
       if (code === 0) {
@@ -280,11 +308,7 @@ done`;
     await this.initializeSessionFolder('default', sessionId);
     const sessionPath = this.getSessionPath('default', sessionId);
 
-    if (this.initial) {
-      // Execute with initial message
-      console.log('\n⚡ Interactive mode with initial message...');
-      await this.executeOneShot(this.getCodexCliPath(), this.initial, sessionPath, sessionId);
-    } else if (typeof this.oneShot === 'string') {
+    if (typeof this.oneShot === 'string') {
       // Execute one-shot command directly
       console.log('\n⚡ One-shot mode: Executing command with Codex CLI...');
       await this.executeOneShot(this.getCodexCliPath(), this.oneShot, sessionPath, sessionId);
@@ -346,6 +370,9 @@ done`;
     const command = this.appendAdditionalArgs(baseCommand);
 
     console.log('\n🚀 Starting Codex CLI directly...');
+    if (this.initial) {
+      console.log('⚡ Prefilling Codex CLI with initial message. Conversation will stay interactive.');
+    }
     console.log('🔍 Command to execute:');
     console.log(`   ${command}`);
 
@@ -361,11 +388,38 @@ done`;
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
     };
 
+    const prefillInitial = Boolean(this.initial);
     const codexProcess = spawn(nodeExecutable, [codexCliPath, ...this.providerArgs], {
-      stdio: 'inherit',
+      stdio: prefillInitial ? ['pipe', 'inherit', 'inherit'] : 'inherit',
       cwd: workingDirectory,
       env
     });
+
+    if (prefillInitial && codexProcess.stdin) {
+      const initialMessage = this.initial?.endsWith('\n') ? this.initial : `${this.initial}\n`;
+      const userInput = process.stdin;
+
+      userInput.resume();
+      userInput.setEncoding('utf8');
+      userInput.pipe(codexProcess.stdin);
+
+      codexProcess.stdin.setDefaultEncoding('utf8');
+      if (!codexProcess.stdin.destroyed) {
+        codexProcess.stdin.write(initialMessage);
+      }
+
+      const cleanup = () => {
+        try {
+          userInput.unpipe(codexProcess.stdin);
+        } catch (_) {
+          /* no-op */
+        }
+      };
+
+      codexProcess.on('close', cleanup);
+      codexProcess.on('exit', cleanup);
+      codexProcess.stdin.on('error', cleanup);
+    }
 
     codexProcess.on('close', (code: number) => {
       if (code === 0) {

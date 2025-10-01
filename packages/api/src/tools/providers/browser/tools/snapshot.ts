@@ -39,40 +39,38 @@ export class SnapshotTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: {
-          type: 'string',
-          description: 'Browser session ID to snapshot',
-          default: 'default'
-        },
         description: {
           type: 'string',
           description: 'Optional description of what this snapshot captures (e.g., "Before login", "After form submission")'
         }
       },
-      required: ['sessionId']
+      required: []
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.sessionId) {
-      throw new Error('sessionId parameter is required');
-    }
+    // sessionId derived from MCP context
   }
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const session = this.browserService.getSession(args.sessionId);
+      const sessionId = context?.sessionId;
+      if (!sessionId) {
+        throw new Error('sessionId is required via MCP context to capture a snapshot.');
+      }
+
+      const session = this.browserService.getSession(sessionId);
       if (!session) {
         return {
           content: [{
             type: 'text',
-            text: `❌ Browser session not found: ${args.sessionId}. Use \`open_browser\` or \`navigate\` first to create a session.`
+            text: `❌ Browser session not found: ${sessionId}. Use \`open_browser\` or \`navigate\` first to create a session.`
           }],
           isError: true
         };
       }
 
-      const { sessionId = 'default', description } = args;
+      const { description } = args;
 
       console.log(`📸 [Snapshot] Creating comprehensive snapshot for session: ${sessionId}`);
       if (description) {

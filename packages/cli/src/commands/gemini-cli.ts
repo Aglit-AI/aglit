@@ -1,6 +1,8 @@
 import { BaseCommandHandler } from './base-handler';
 
 export class GeminiCliHandler extends BaseCommandHandler {
+  protected provider = 'gemini';
+
   async execute(agentId: string): Promise<void> {
     this.log(`Configuring Gemini CLI for agent: ${agentId}`);
 

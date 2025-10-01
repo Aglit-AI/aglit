@@ -122,10 +122,10 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
       setIsClosingAll(true);
       console.log('Closing all browser sessions...');
 
-      // Root Agent UUID: f2c8d9e0-716a-8fd3-e061-3c9d0e1f2a3b
+      // Root Agent ID: root-agent
       await api.call({
         method: 'POST',
-        path: '/agents/f2c8d9e0-716a-8fd3-e061-3c9d0e1f2a3b/tools/execute',
+        path: '/agents/root-agent/tools/execute',
         body: {
           params: {
             name: 'close_browser',

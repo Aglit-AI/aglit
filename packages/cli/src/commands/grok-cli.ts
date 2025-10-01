@@ -1,6 +1,8 @@
 import { BaseCommandHandler } from './base-handler';
 
 export class GrokCliHandler extends BaseCommandHandler {
+  protected provider = 'grok';
+
   async execute(agentId: string): Promise<void> {
     this.log(`Grok CLI integration requested for agent: ${agentId}`);
 

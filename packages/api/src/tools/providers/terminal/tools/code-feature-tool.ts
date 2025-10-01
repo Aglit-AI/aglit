@@ -44,10 +44,6 @@ export class CodeImplementationTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: {
-          type: 'string',
-          description: 'Terminal session ID from open_terminal tool (required).'
-        },
         query: {
           type: 'string',
           description: 'Feature implementation request (required). Examples: "Add user authentication", "Create REST API endpoints", "Implement data validation", "Add error handling"'
@@ -58,24 +54,34 @@ export class CodeImplementationTool {
           default: false
         }
       },
-      required: ['sessionId', 'query']
+      required: ['query']
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.sessionId || typeof args.sessionId !== 'string') {
-      throw new Error('sessionId is required and must be a string');
-    }
     if (!args.query || typeof args.query !== 'string') {
       throw new Error('query is required and must be a string');
     }
   }
 
-  async execute(terminalService: TerminalService, args: any): Promise<CallToolResult> {
+  async execute(terminalService: TerminalService, args: any, context?: any): Promise<CallToolResult> {
+    let sessionId: string | undefined;
+
     try {
       this.validateArgs(args);
 
-      const { sessionId, query, headless = false } = args;
+      sessionId = context?.sessionId;
+      if (!sessionId) {
+        return {
+          content: [{
+            type: 'text',
+            text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.'
+          }],
+          isError: true
+        };
+      }
+
+      const { query, headless = false } = args;
 
       console.log(`💻 [CodeImplementationTool] Implementing feature for session ${sessionId} with query: ${query}`);
 
@@ -246,7 +252,7 @@ Use \`open_terminal\` to create a new session or check your parameters.`
         _meta: {
           error: error.message,
           toolName: 'code_implementation',
-          sessionId: args.sessionId,
+          sessionId,
           query: args.query
         }
       };

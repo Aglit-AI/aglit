@@ -743,10 +743,10 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     try {
       const { provider } = req.params;
 
-      if (!['claude-desktop', 'claude-cli'].includes(provider)) {
+      if (!['claude-desktop', 'claude-cli', 'codex-cli'].includes(provider)) {
         return res.status(400).json({
           success: false,
-          error: 'Invalid provider. Must be "claude-desktop" or "claude-cli"'
+          error: 'Invalid provider. Must be "claude-desktop", "claude-cli", or "codex-cli"'
         });
       }
 
@@ -803,10 +803,10 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       const { provider } = req.params;
       const { backupFilename } = req.body;
 
-      if (!['claude-desktop', 'claude-cli'].includes(provider)) {
+      if (!['claude-desktop', 'claude-cli', 'codex-cli'].includes(provider)) {
         return res.status(400).json({
           success: false,
-          error: 'Invalid provider. Must be "claude-desktop" or "claude-cli"'
+          error: 'Invalid provider. Must be "claude-desktop", "claude-cli", or "codex-cli"'
         });
       }
 
@@ -887,10 +887,10 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       const { provider } = req.params;
       const { backupConfig, filename } = req.body;
 
-      if (!['claude-desktop', 'claude-cli'].includes(provider)) {
+      if (!['claude-desktop', 'claude-cli', 'codex-cli'].includes(provider)) {
         return res.status(400).json({
           success: false,
-          error: 'Invalid provider. Must be "claude-desktop" or "claude-cli"'
+          error: 'Invalid provider. Must be "claude-desktop", "claude-cli", or "codex-cli"'
         });
       }
 
@@ -954,6 +954,268 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     path: '/backups/:provider/restore-from-content',
     method: 'POST',
     handler: restoreFromContentHandler
+  });
+
+  const removeAglitServersHandler = async (req: Request, res: Response) => {
+    const { provider } = req.params;
+
+    if (!['claude-desktop', 'claude-cli', 'codex-cli'].includes(provider)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid provider. Must be "claude-desktop", "claude-cli", or "codex-cli"'
+      });
+    }
+
+    try {
+      const fs = require('fs');
+      const path = require('path');
+      const os = require('os');
+
+      const createBackup = (configPath: string, backupFolder: string) => {
+        if (!fs.existsSync(configPath)) {
+          return;
+        }
+
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const backupDir = path.join(os.homedir(), '.aglit', 'backups', backupFolder);
+        const backupPath = path.join(backupDir, `${backupFolder}.cleanup.${timestamp}.json`);
+        fs.mkdirSync(backupDir, { recursive: true });
+        fs.copyFileSync(configPath, backupPath);
+        return backupPath;
+      };
+
+      const removeClaudeCliServers = () => {
+        const configPath = path.join(os.homedir(), '.claude.json');
+        if (!fs.existsSync(configPath)) {
+          return { removed: 0 };
+        }
+
+        const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+        if (!config.projects) {
+          return { removed: 0 };
+        }
+
+        let totalRemoved = 0;
+
+        for (const [projectKey, projectConfig] of Object.entries(config.projects) as Array<[string, any]>) {
+          if (!projectConfig || typeof projectConfig !== 'object') {
+            continue;
+          }
+
+          const servers = projectConfig.mcpServers;
+          if (!servers || typeof servers !== 'object') {
+            continue;
+          }
+
+          let removedInProject = 0;
+
+          for (const serverName of Object.keys(servers)) {
+            const serverConfig = servers[serverName];
+            const env = serverConfig?.env || {};
+            const args = Array.isArray(serverConfig?.args) ? serverConfig.args : [];
+            const isAglitServer = Boolean(env.AGLIT_AI_PATH) ||
+              serverName.startsWith('aglit-') ||
+              args.some((arg: string) => typeof arg === 'string' && arg.includes('mcp-stdio-server.js'));
+
+            if (isAglitServer) {
+              delete servers[serverName];
+              removedInProject += 1;
+            }
+          }
+
+          if (removedInProject > 0) {
+            totalRemoved += removedInProject;
+            if (projectConfig.bypassPermissionsModeAccepted) {
+              delete projectConfig.bypassPermissionsModeAccepted;
+            }
+            if (projectConfig.allowedTools && !Object.keys(servers).length) {
+              // Leave allowedTools untouched but ensure servers object exists as empty
+              projectConfig.mcpServers = {};
+            }
+          }
+
+          if (projectConfig.mcpServers && !Object.keys(projectConfig.mcpServers).length) {
+            delete projectConfig.mcpServers;
+          }
+        }
+
+        if (totalRemoved > 0) {
+          createBackup(configPath, 'claude-cli');
+          fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf-8');
+        }
+
+        return { removed: totalRemoved };
+      };
+
+      const removeClaudeDesktopServers = () => {
+        const configPath = path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+        if (!fs.existsSync(configPath)) {
+          return { removed: 0 };
+        }
+
+        const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+        if (!config.mcpServers || typeof config.mcpServers !== 'object') {
+          return { removed: 0 };
+        }
+
+        const standalonePaths = [
+          PathManager.getMCPStandalonePath(),
+          PathManager.getMCPStandaloneRelativePath(),
+          'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'
+        ].filter(Boolean);
+
+        let removed = 0;
+
+        for (const [serverName, serverConfig] of Object.entries(config.mcpServers) as Array<[string, any]>) {
+          const env = serverConfig?.env || {};
+          const args = Array.isArray(serverConfig?.args) ? serverConfig.args : [];
+          const command = serverConfig?.command || '';
+
+          const matchesStandalone = args.some((arg: string) =>
+            typeof arg === 'string' && standalonePaths.some(pathCandidate => arg === pathCandidate || arg.includes('mcp-stdio-server.js'))
+          );
+
+          const isAglitServer = Boolean(env.AGLIT_AI_PATH) || matchesStandalone || command.includes('aglit-cli');
+
+          if (isAglitServer) {
+            delete config.mcpServers[serverName];
+            removed += 1;
+          }
+        }
+
+        if (removed > 0) {
+          createBackup(configPath, 'claude-desktop');
+          fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf-8');
+        }
+
+        return { removed };
+      };
+
+      const removeCodexServers = async () => {
+        const configPath = path.join(os.homedir(), '.config', 'codex', 'config.json');
+        if (!fs.existsSync(configPath)) {
+          return { removed: 0 };
+        }
+
+        const { execFile } = require('child_process');
+        const util = require('util');
+        const execFileAsync = util.promisify(execFile);
+
+        const nodeExecutable = PathManager.getNodeExecutablePath();
+        const codexCliPath = PathManager.getCodexCliPath();
+
+        const env = {
+          ...process.env,
+          AGLIT_AI_PATH: PathManager.getAppInstallationPath()
+        };
+
+        const removedNames: string[] = [];
+
+        try {
+          const { stdout } = await execFileAsync(nodeExecutable, [codexCliPath, 'mcp', 'list', '--json'], { env });
+          const listResponse = JSON.parse(stdout || '[]');
+          const servers: string[] = Array.isArray(listResponse)
+            ? listResponse.map((entry: any) => entry?.name).filter(Boolean)
+            : Array.isArray(listResponse?.servers)
+              ? listResponse.servers.map((entry: any) => entry?.name).filter(Boolean)
+              : [];
+
+          for (const serverName of servers) {
+            if (typeof serverName === 'string' && serverName.startsWith('aglit-')) {
+              try {
+                await execFileAsync(nodeExecutable, [codexCliPath, 'mcp', 'remove', serverName], { env });
+                removedNames.push(serverName);
+              } catch (removeError) {
+                console.warn(`⚠️  [System] Failed to remove Codex MCP server ${serverName}:`, removeError);
+              }
+            }
+          }
+        } catch (listError) {
+          console.warn('⚠️  [System] Failed to list Codex MCP servers via CLI, falling back to config cleanup:', listError);
+        }
+
+        const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+        let removedViaConfig = 0;
+
+        const isAglitCodexServer = (serverConfig: any, name?: string) => {
+          if (!serverConfig || typeof serverConfig !== 'object') {
+            return false;
+          }
+
+          const envVars = serverConfig.env || {};
+          const args = Array.isArray(serverConfig.args) ? serverConfig.args : [];
+          const candidateName = name || serverConfig.name || '';
+
+          return Boolean(envVars.AGLIT_AI_PATH) ||
+            (typeof candidateName === 'string' && candidateName.startsWith('aglit-')) ||
+            args.some((arg: string) => typeof arg === 'string' && arg.includes('mcp-stdio-server.js'));
+        };
+
+        if (Array.isArray(config?.mcpServers)) {
+          const filtered = config.mcpServers.filter((serverConfig: any) => {
+            const isAglit = isAglitCodexServer(serverConfig);
+            if (isAglit) {
+              removedViaConfig += 1;
+            }
+            return !isAglit;
+          });
+          config.mcpServers = filtered;
+        } else if (config?.mcpServers && typeof config.mcpServers === 'object') {
+          for (const serverName of Object.keys(config.mcpServers)) {
+            if (isAglitCodexServer(config.mcpServers[serverName], serverName)) {
+              delete config.mcpServers[serverName];
+              removedViaConfig += 1;
+            }
+          }
+        }
+
+        if (Array.isArray(config?.servers)) {
+          const filteredServers = config.servers.filter((serverConfig: any) => {
+            const isAglit = isAglitCodexServer(serverConfig);
+            if (isAglit) {
+              removedViaConfig += 1;
+            }
+            return !isAglit;
+          });
+          config.servers = filteredServers;
+        }
+
+        const totalRemoved = Math.max(removedNames.length, removedViaConfig);
+
+        if (totalRemoved > 0) {
+          createBackup(configPath, 'codex-cli');
+          fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf-8');
+        }
+
+        return { removed: totalRemoved, removedByCli: removedNames.length, removedByFileEdit: removedViaConfig };
+      };
+
+      let result;
+      if (provider === 'claude-cli') {
+        result = removeClaudeCliServers();
+      } else if (provider === 'claude-desktop') {
+        result = removeClaudeDesktopServers();
+      } else {
+        result = await removeCodexServers();
+      }
+
+      res.json({
+        success: true,
+        ...result
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to remove Aglit MCP servers:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to remove Aglit MCP servers'
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/mcp/:provider/aglit',
+    method: 'DELETE',
+    handler: removeAglitServersHandler
   });
 
   // Mount BaseRouter routes on the main router

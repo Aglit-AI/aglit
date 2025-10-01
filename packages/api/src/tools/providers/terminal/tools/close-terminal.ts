@@ -29,27 +29,31 @@ export class CloseTerminalTool {
   get inputSchema() {
     return {
       type: 'object' as const,
-      properties: {
-        sessionId: {
-          type: 'string',
-          description: 'Terminal session ID from open_terminal tool (required).'
-        }
-      },
-      required: ['sessionId']
+      properties: {},
+      required: []
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.sessionId || typeof args.sessionId !== 'string') {
-      throw new Error('sessionId is required and must be a string');
-    }
+    // No arguments to validate
   }
 
-  async execute(terminalService: TerminalService, args: any): Promise<CallToolResult> {
+  async execute(terminalService: TerminalService, args: any, context?: any): Promise<CallToolResult> {
+    let sessionId: string | undefined;
+
     try {
       this.validateArgs(args);
 
-      const { sessionId } = args;
+      sessionId = context?.sessionId;
+      if (!sessionId) {
+        return {
+          content: [{
+            type: 'text',
+            text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.'
+          }],
+          isError: true
+        };
+      }
 
       console.log(`🔄 [CloseTerminalTool] Closing terminal session: ${sessionId}`);
 
@@ -119,7 +123,7 @@ To start a new terminal session, use \`open_terminal\`.`
 
 **Error:** ${error.message}
 
-**Session ID:** \`${args.sessionId}\`
+**Session ID:** \`${sessionId}\`
 
 The terminal session could not be closed properly. This may indicate:
 - Session was already closed
@@ -132,7 +136,7 @@ The session may still be removed from active sessions despite the error.`
         _meta: {
           error: error.message,
           toolName: 'close_terminal',
-          sessionId: args.sessionId
+          sessionId
         }
       };
     }

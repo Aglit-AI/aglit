@@ -50,7 +50,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
         },
         type: {
           type: 'string',
-          enum: ['script'],
+          enum: ['script', 'web_automation'],
           description: 'Type of tool: script (JavaScript execution) or web_automation (WAP-based browser automation)'
         },
         script: {
