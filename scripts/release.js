@@ -87,11 +87,19 @@ function createGitTag(version) {
   }
 }
 
-function pushToRemote() {
+function pushToRemote(specificTag) {
   try {
     execSync('git push origin master', { stdio: 'inherit' });
-    execSync('git push origin --tags', { stdio: 'inherit' });
-    console.log('✅ Pushed changes and tags to remote');
+
+    if (specificTag) {
+      // Push only the specific tag
+      execSync(`git push origin v${specificTag}`, { stdio: 'inherit' });
+      console.log(`✅ Pushed changes and tag v${specificTag} to remote`);
+    } else {
+      // Fallback to pushing all tags (legacy behavior)
+      execSync('git push origin --tags', { stdio: 'inherit' });
+      console.log('✅ Pushed changes and tags to remote');
+    }
   } catch (error) {
     console.error('❌ Failed to push to remote:', error.message);
     process.exit(1);
@@ -160,7 +168,7 @@ Examples:
       console.log(`🚀 Releasing version ${newVersion} (${command} update)`);
 
       updateVersion(newVersion);
-      createGitTag(newVersion);
+      const finalVersion = createGitTag(newVersion);
 
       console.log(`
 🎉 Release prepared! Next steps:
@@ -170,7 +178,7 @@ Examples:
 
 2. Or push manually:
    git push origin master
-   git push origin --tags
+   git push origin v${finalVersion}
 
 3. GitHub Actions will automatically:
    - Build desktop app for all platforms
@@ -178,6 +186,16 @@ Examples:
    - Publish to aglit-ai/desktop-app-release repository
    - Update electron-updater feeds
 `);
+      break;
+
+    case 'push':
+      // Push with specific tag only
+      const tagVersion = args[1];
+      if (!tagVersion) {
+        console.error('❌ Please specify a version to push');
+        process.exit(1);
+      }
+      pushToRemote(tagVersion);
       break;
 
     case 'version':
