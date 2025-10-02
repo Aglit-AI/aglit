@@ -127,19 +127,19 @@ Examples:
       console.log(`
 🎉 Web app release prepared! Next steps:
 
-1. Push to remote to trigger GitHub Actions:
+1. Deploy to Cloudflare Pages:
+   cd packages/web-app && npm run deploy
+
+2. Or push changes to remote first:
    npm run web:release:push
 
-2. Or push manually:
-   git push origin main
-   git push origin --tags
+3. For production release with version bump + deploy:
+   cd packages/web-app && npm run deploy:production
 
-3. GitHub Actions will automatically:
-   - Build web application
-   - Deploy to Aglit-AI/web-app-release repository
-   - Configure GitHub Pages with custom domain (aglit.ai)
-   - Create release artifacts
-   - Override https://aglit.ai with new content
+This will:
+   - Build the web application
+   - Deploy to Cloudflare Pages (aglit.ai)
+   - Update version and create git tag
 `);
       break;
 
