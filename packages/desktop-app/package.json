@@ -1,13 +1,14 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.21",
+  "version": "0.4.22",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
   "main": "dist-electron/desktop-app/electron/main.js",
   "type": "commonjs",
   "scripts": {
-    "dev": "concurrently -k \"npm run dev:electron\" \"wait-on tcp:49117 && npm run dev:web\"",
+    "dev": "concurrently -k \"npm run dev:electron\" \"wait-on tcp:49117 && npm run dev:web\" \"npm run dev:interfaces\"",
+    "dev:interfaces": "node ../../scripts/sync-agent-interface.js --watch",
     "dev:electron-only": "npm run build:ui && npm run dev:electron",
     "dev:hmr": "concurrently -k \"vite\" \"tsc -p tsconfig.electron.json --watch\" \"wait-on tcp:5174 && nodemon --watch dist-electron --exec electron dist-electron/desktop-app/electron/main.js\"",
     "dev:web": "vite",
