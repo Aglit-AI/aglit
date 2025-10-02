@@ -20,6 +20,54 @@ import { Message } from '../types';
 import { ToolOutput } from './components/ToolOutput';
 import { ParametersPreview } from './components/actionPreviews';
 
+type SessionContext = {
+  sessionId: string;
+  agentId?: string;
+  url?: string;
+  title?: string;
+};
+
+const extractSessionContext = (result: any): SessionContext | null => {
+  if (!result || typeof result !== 'object') {
+    return null;
+  }
+
+  const meta = result._meta || {};
+  const metadata = result.metadata || meta.metadata || {};
+
+  const sessionId =
+    meta.sessionId ||
+    metadata.sessionId ||
+    metadata.session?.sessionId ||
+    metadata.session?.id ||
+    metadata.sessionMetadata?.sessionId;
+
+  if (!sessionId || typeof sessionId !== 'string') {
+    return null;
+  }
+
+  const agentId = typeof meta.agentId === 'string' ? meta.agentId : metadata.agentId;
+  const url =
+    typeof meta.url === 'string'
+      ? meta.url
+      : typeof metadata.url === 'string'
+        ? metadata.url
+        : metadata.lastUrl || metadata.pageMetadata?.url;
+  const title =
+    typeof meta.title === 'string'
+      ? meta.title
+      : typeof metadata.title === 'string'
+        ? metadata.title
+        : metadata.pageMetadata?.title;
+
+  return {
+    sessionId,
+    ...(agentId ? { agentId } : {}),
+    ...(url ? { url } : {}),
+    ...(title ? { title } : {}),
+  };
+};
+
 interface ToolExecutionProps {
   messageContent?: string;
   message?: Message;
@@ -306,6 +354,7 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
 
       // Check if this is a background execution response
       const resultData = response?.result || response;
+      const sessionContext = extractSessionContext(resultData);
       if (resultData?.isBackgroundExecution) {
         setBackgroundExecutionId(resultData.backgroundExecutionId);
         setStatus('background');
@@ -387,13 +436,29 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
             currentChatId,
             outputSchema
           );
-          // Envelope the hidden tool message for caching and context
+
+          const metaToPersist = (() => {
+            if (!resultData?._meta || typeof resultData._meta !== 'object') {
+              return undefined;
+            }
+            const { sessionId, agentId, url, title, action } = resultData._meta as Record<string, unknown>;
+            const filtered = Object.entries({ sessionId, agentId, url, title, action }).filter(
+              ([, value]) => typeof value === 'string'
+            );
+            if (filtered.length === 0) {
+              return undefined;
+            }
+            return Object.fromEntries(filtered);
+          })();
+
           const hiddenEnvelope = JSON.stringify(
             {
               toolName: effectiveToolName,
               arguments: effectiveToolArgs || {},
               result: {
                 structuredContent: optimizedStructuredContent,
+                ...(sessionContext ? { sessionContext } : {}),
+                ...(metaToPersist ? { toolMeta: metaToPersist } : {}),
               },
             },
             null,

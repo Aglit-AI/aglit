@@ -133,14 +133,11 @@ export class ClickTool {
       })();
 
       // Generate minimal metadata without waiting for full capture
-      const metadata = await this.browserService.generateToolMetadata(sessionId);
+      const { metadata, preview: metadataPreview } = await this.browserService.getMetadataWithPreview(sessionId);
       const stats = metadata.sessionStats;
       const consoleErrorCount = metadata.pageOverview?.activity?.consoleLogs?.filter((log: any) => log.type === 'error').length || 0;
 
-      return {
-        content: [{
-          type: 'text',
-          text: `Click successful at coordinates (${args.x}, ${args.y})
+      const baseText = `Click successful at coordinates (${args.x}, ${args.y})
 
 Title: ${title}
 URL: ${currentUrl}
@@ -150,10 +147,19 @@ Data captured:
 - Console logs: ${stats.consoleLogs} entries${consoleErrorCount > 0 ? ` (${consoleErrorCount} errors)` : ''}
 - Network requests: captured via tracing
 
-Session: ${metadata.sessionId}`
+Session: ${metadata.sessionId}`;
+
+      const contentText = metadataPreview ? `${baseText}\n\n${metadataPreview}` : baseText;
+
+      return {
+        content: [{
+          type: 'text',
+          text: contentText
         }],
         isError: false,
+        metadata,
         _meta: {
+          metadata,
           action: 'click',
           sessionId: metadata.sessionId,
           agentId: metadata.agentId,
@@ -162,6 +168,7 @@ Session: ${metadata.sessionId}`
           timestamp: metadata.timestamp,
           clickCoordinates: { x: args.x, y: args.y },
           clickResult,
+          humanReadableContent: metadata.humanReadableContent,
           // Full page text for analysis tools
           pageText: metadata.pageOverview?.pageText,
           // Summary stats

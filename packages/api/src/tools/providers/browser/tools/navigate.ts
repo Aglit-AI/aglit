@@ -116,16 +116,13 @@ export class NavigateTool {
       })();
 
       // Generate minimal metadata without waiting for full capture
-      const metadata = await this.browserService.generateToolMetadata(session.sessionId);
+      const { metadata, preview: metadataPreview } = await this.browserService.getMetadataWithPreview(session.sessionId);
 
       // Create clean, concise summary for LLM (full data in _meta)
       const stats = metadata.sessionStats;
       const consoleErrorCount = metadata.pageOverview?.activity?.consoleLogs?.filter((log: any) => log.type === 'error').length || 0;
 
-      return {
-        content: [{
-          type: 'text',
-          text: `Navigation completed
+      const baseText = `Navigation completed
 
 Title: ${title}
 URL: ${currentUrl}
@@ -136,16 +133,26 @@ Data captured:
 - Network requests: captured via tracing
 - Page metadata: page-metadata.json
 
-Session: ${metadata.sessionId}`
+Session: ${metadata.sessionId}`;
+
+      const contentText = metadataPreview ? `${baseText}\n\n${metadataPreview}` : baseText;
+
+      return {
+        content: [{
+          type: 'text',
+          text: contentText
         }],
         isError: false,
+        metadata,
         _meta: {
+          metadata,
           action: 'navigate',
           sessionId: metadata.sessionId,
           agentId: metadata.agentId,
           url: currentUrl,
           title,
           timestamp: metadata.timestamp,
+          humanReadableContent: metadata.humanReadableContent,
           // Full page text for analysis tools
           pageText: metadata.pageOverview?.pageText,
           // Summary stats

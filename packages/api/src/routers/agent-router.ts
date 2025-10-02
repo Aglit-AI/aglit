@@ -1098,6 +1098,29 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       await new Promise<void>((resolve) => {
         const { spawn } = require('child_process');
         const nodeExecutable = PathManager.getNodeExecutablePath();
+        const fs = require('fs');
+
+        // Use StorageManager to get the correct session path
+        const sessionPath = storageManager.getFullFilePath(['agents', agentId, 'sessions', actualSessionId]);
+        const sessionDirectoryAlreadyExisted = fs.existsSync(sessionPath);
+
+        if (!sessionDirectoryAlreadyExisted) {
+          fs.mkdirSync(sessionPath, { recursive: true });
+        }
+
+        const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+        let hasConversationHistory = false;
+
+        if (sessionDirectoryAlreadyExisted) {
+          try {
+            if (fs.existsSync(conversationLogPath)) {
+              const conversationStat = fs.statSync(conversationLogPath);
+              hasConversationHistory = conversationStat.size > 0;
+            }
+          } catch (conversationStatError) {
+            console.warn('⚠️ [AgentRouter] Failed to inspect existing conversation log:', conversationStatError);
+          }
+        }
 
         // Call provider CLI directly instead of going through aglit wrapper
         let cliPath: string;
@@ -1105,7 +1128,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
         if (provider === 'claude') {
           cliPath = PathManager.getClaudeCliPath();
-          const sessionFlag = sessionId ? '--resume' : '--session-id';
+          const sessionFlag = hasConversationHistory ? '--resume' : '--session-id';
           args = [sessionFlag, actualSessionId, '--dangerously-skip-permissions', query];
         } else if (provider === 'codex') {
           cliPath = PathManager.getCodexCliPath();
@@ -1115,15 +1138,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         }
 
         const appPath = PathManager.getAppInstallationPath();
-
-        // Use StorageManager to get the correct session path
-        const sessionPath = storageManager.getFullFilePath(['agents', agentId, 'sessions', actualSessionId]);
-
-        // Ensure session directory exists
-        const fs = require('fs');
-        if (!fs.existsSync(sessionPath)) {
-          fs.mkdirSync(sessionPath, { recursive: true });
-        }
 
         const codexSessionInfoPath = path.join(sessionPath, 'codex-session.json');
         const codexHistoryPath = path.join(os.homedir(), '.codex', 'history.jsonl');
@@ -1213,7 +1227,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         if (provider === 'codex') {
           if (storedCodexSessionId) {
             console.log('🔁 [AgentRouter] Resuming Codex session:', storedCodexSessionId);
-            args.push('resume', storedCodexSessionId, originalQuery);
+            args.push('--resume', storedCodexSessionId, originalQuery);
           } else {
             console.log('🆕 [AgentRouter] Creating new Codex session');
             args.push(originalQuery);
@@ -1221,7 +1235,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         }
 
         // Log the user's message to conversation.jsonl
-        const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
         const userLogEntry = {
           role: 'user',
           content: query,
@@ -1569,37 +1582,18 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
         const normalizeCodexResponse = (rawResult: any, isError: boolean) => {
           if (rawResult && typeof rawResult === 'object') {
-            if (Array.isArray(rawResult.content)) {
-              return {
-                ...rawResult,
-                isError: Boolean(isError || rawResult.isError),
-                _meta: {
-                  ...(rawResult._meta || {}),
-                  source: 'codex',
-                  rawOutput: rawResult
-                }
-              };
-            }
-
-            if (typeof rawResult.text === 'string') {
-              return {
-                content: [
-                  { type: 'text', text: rawResult.text }
-                ],
-                isError: Boolean(isError || rawResult.isError),
-                _meta: {
-                  ...(rawResult._meta || {}),
-                  source: 'codex',
-                  rawOutput: rawResult
-                }
-              };
-            }
+            const response = rawResult;
+            response.isError = Boolean(isError || response.isError);
+            response._meta = {
+              ...(response._meta || {}),
+              source: 'codex'
+            };
+            return response;
           }
 
-          const fallbackText =
-            typeof rawResult === 'string'
-              ? rawResult
-              : JSON.stringify(rawResult, null, 2);
+          const fallbackText = typeof rawResult === 'string'
+            ? rawResult
+            : JSON.stringify(rawResult, null, 2);
 
           return {
             content: [
@@ -1607,8 +1601,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             ],
             isError: Boolean(isError),
             _meta: {
-              source: 'codex',
-              rawOutput: rawResult
+              source: 'codex'
             }
           };
         };
@@ -1629,6 +1622,13 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
             const normalizedResponse = normalizeCodexResponse(rawResult, Boolean(toolState.isError || rawResult?.isError));
 
+            const responseMetadata = normalizedResponse && typeof normalizedResponse === 'object'
+              ? (normalizedResponse.metadata || normalizedResponse._meta?.metadata)
+              : undefined;
+
+            const associatedSessionId = responseMetadata?.sessionId || toolState.arguments?.sessionId;
+            const associatedAgentId = responseMetadata?.agentId || toolState.arguments?.agentId;
+
             const toolData = {
               request: {
                 toolName: toolState.toolName,
@@ -1640,7 +1640,9 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
                 provider: 'codex',
                 callId: toolState.id,
                 startedAt: toolState.startedAtIso,
-                completedAt: toolState.completedAtIso
+                completedAt: toolState.completedAtIso,
+                sessionId: associatedSessionId,
+                agentId: associatedAgentId
               }
             };
 
@@ -1663,6 +1665,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
                 result: normalizedResponse,
                 isError: Boolean(toolState.isError || normalizedResponse.isError),
                 filePath,
+                metadata: toolData.metadata,
                 fullToolData: toolData
               }
             };

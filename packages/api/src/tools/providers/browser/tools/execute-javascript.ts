@@ -313,17 +313,54 @@ export class ExecuteJavaScriptTool extends BaseTool {
 
       const combinedText = responseSections.join('\n\n');
 
+      let metadataPreview = '';
+      let metadata;
+      try {
+        const metadataResult = await this.browserService.getMetadataWithPreview(sessionId);
+        metadata = metadataResult.metadata;
+        metadataPreview = metadataResult.preview;
+      } catch (metadataError) {
+        console.warn('⚠️ [EXECUTE-JAVASCRIPT] Failed to obtain metadata preview:', metadataError);
+      }
+
+      let fallbackTitle: string | undefined;
+      let fallbackUrl: string | undefined;
+      if (!metadata?.title || !metadata?.url) {
+        try {
+          fallbackTitle = await session.page.title();
+          fallbackUrl = session.page.url();
+        } catch (pageInfoError) {
+          console.warn('⚠️ [EXECUTE-JAVASCRIPT] Failed to read page info for metadata fallback:', pageInfoError);
+        }
+      }
+
+      let responseText = combinedText;
+      if (metadataPreview) {
+        responseText = `${combinedText}\n\n${metadataPreview}`;
+      }
+
       return {
         content: [
           {
             type: 'text',
-            text: combinedText
+            text: responseText
           }
         ],
         isError: !success,
+        metadata,
         _meta: {
+          metadata,
           toolName: 'execute_javascript',
-          result: finalResult
+          result: finalResult,
+          sessionId: metadata?.sessionId ?? sessionId,
+          agentId: metadata?.agentId ?? agentId,
+          url: metadata?.url ?? fallbackUrl,
+          title: metadata?.title ?? fallbackTitle,
+          timestamp: metadata?.timestamp,
+          humanReadableContent: metadata?.humanReadableContent,
+          pageText: metadata?.pageOverview?.pageText,
+          stats: metadata?.sessionStats,
+          paths: metadata?.paths
         }
       };
 
