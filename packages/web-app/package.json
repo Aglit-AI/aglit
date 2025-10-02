@@ -17,7 +17,8 @@
     "release:minor": "node ../../scripts/web-release.js minor",
     "release:major": "node ../../scripts/web-release.js major",
     "release:push": "git push origin master && git push origin --tags",
-    "deploy": "npm run release:patch && npm run release:push"
+    "deploy": "npm run build && wrangler pages deploy dist --project-name=aglit-ai",
+    "deploy:production": "npm run release:patch && npm run release:push && npm run deploy"
   },
   "dependencies": {
     "@aglit-ai/shared-ui": "*",
