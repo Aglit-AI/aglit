@@ -29,7 +29,7 @@
     "release:patch": "node ../../scripts/release.js patch",
     "release:minor": "node ../../scripts/release.js minor",
     "release:major": "node ../../scripts/release.js major",
-    "release:push": "git push origin master && git push origin --tags",
+    "release:push": "git push origin master && git push origin $(git describe --tags --exact-match 2>/dev/null || echo v$(node -p \"require('./package.json').version\"))",
     "release:patch:push": "npm run release:patch && npm run release:push",
     "release:minor:push": "npm run release:minor && npm run release:push",
     "release:major:push": "npm run release:major && npm run release:push",
