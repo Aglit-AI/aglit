@@ -568,21 +568,39 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
             throw new Error('Container session not available');
           }
         } else {
-          // For unrestricted mode, use regular terminal window
-          const commandSegments = [
-            `echo "🌐 Terminal Profile: ${profile.name} (${securityModeLabel})"`,
-            `echo "⚡ Session: ${sessionId}"`
-          ];
+          const hasCommandRestrictions = Array.isArray(securitySettings.allowedCommands)
+            && securitySettings.allowedCommands.length > 0
+            && !securitySettings.allowedCommands.includes('*');
 
-          if (launchCommand) {
-            commandSegments.push(launchCommand);
-          }
+          const hasDirectoryRestrictions = Array.isArray(securitySettings.allowedDirectories)
+            && securitySettings.allowedDirectories.length > 0
+            && !securitySettings.allowedDirectories.includes('*');
 
-          const initialCommand = commandSegments.join(' && ');
-          await openTerminalWindow(resolvedWorkingDirectory, initialCommand);
+          if (hasCommandRestrictions || hasDirectoryRestrictions) {
+            console.log('🛡️ [TerminalProfileRouter] Launching sandboxed terminal window (rbash)');
+            await openRbashSandboxedTerminalWindow(
+              securitySettings,
+              resolvedWorkingDirectory,
+              profile.name,
+              sessionId
+            );
+          } else {
+            // For unrestricted profiles, launch a regular terminal
+            const commandSegments = [
+              `echo "🌐 Terminal Profile: ${profile.name} (${securityModeLabel})"`,
+              `echo "⚡ Session: ${sessionId}"`
+            ];
 
-          if (launchCommand) {
-            logCheckpoint('auto-command-scheduled');
+            if (launchCommand) {
+              commandSegments.push(launchCommand);
+            }
+
+            const initialCommand = commandSegments.join(' && ');
+            await openTerminalWindow(resolvedWorkingDirectory, initialCommand);
+
+            if (launchCommand) {
+              logCheckpoint('auto-command-scheduled');
+            }
           }
         }
 

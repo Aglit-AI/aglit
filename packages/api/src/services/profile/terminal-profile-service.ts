@@ -129,6 +129,11 @@ export class TerminalProfileService {
 
           if (storedProfile.settings?.securitySettings) {
             const security = storedProfile.settings.securitySettings;
+            const profileName = typeof storedProfile.name === 'string' ? storedProfile.name.toLowerCase() : '';
+            if (security.allowedCommands?.length === 1 && security.allowedCommands[0] === '*' && profileName.includes('secure terminal')) {
+              security.allowedCommands = [...DEFAULT_ALLOWED_COMMANDS];
+            }
+
             if (!security.allowedCommands || security.allowedCommands.length === 0) {
               security.allowedCommands = [...DEFAULT_ALLOWED_COMMANDS];
             }
@@ -258,6 +263,11 @@ export class TerminalProfileService {
     }
 
     if (profile.settings?.securitySettings) {
+      const profileName = profile.name.toLowerCase();
+      if (profileName.includes('secure terminal') && profile.settings.securitySettings.allowedCommands?.length === 1 && profile.settings.securitySettings.allowedCommands[0] === '*') {
+        profile.settings.securitySettings.allowedCommands = [...DEFAULT_ALLOWED_COMMANDS];
+      }
+
       if (!profile.settings.securitySettings.allowedCommands || profile.settings.securitySettings.allowedCommands.length === 0) {
         profile.settings.securitySettings.allowedCommands = [...DEFAULT_ALLOWED_COMMANDS];
       }
@@ -340,6 +350,11 @@ export class TerminalProfileService {
     }
 
     if (profile.settings?.securitySettings) {
+      const profileName = profile.name.toLowerCase();
+      if (profileName.includes('secure terminal') && profile.settings.securitySettings.allowedCommands?.length === 1 && profile.settings.securitySettings.allowedCommands[0] === '*') {
+        profile.settings.securitySettings.allowedCommands = [...DEFAULT_ALLOWED_COMMANDS];
+      }
+
       if (!profile.settings.securitySettings.allowedCommands || profile.settings.securitySettings.allowedCommands.length === 0) {
         profile.settings.securitySettings.allowedCommands = [...DEFAULT_ALLOWED_COMMANDS];
       }

@@ -39,6 +39,17 @@ export interface BrowserSession {
   electronApp?: ElectronApplication;
 }
 
+interface BrowserProfileSessionRecord {
+  sessionId: string;
+  profileId: string;
+  agentId: string;
+  runtime: 'chromium' | 'electron';
+  startTime: string;
+  endTime?: string;
+  lastUrl?: string;
+  status: 'active' | 'completed';
+}
+
 export interface NetworkLogEntry {
   id: string;
   timestamp: number;
@@ -145,6 +156,7 @@ export class BrowserService {
   private static readonly REMOTE_DEBUG_PORT = 9222;
   private static nextAvailablePort = BrowserService.REMOTE_DEBUG_PORT;
   private sessionPorts: Map<string, number> = new Map();
+  private profileSessionHistory: Map<string, Map<string, BrowserProfileSessionRecord>> = new Map();
 
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager,
@@ -153,6 +165,76 @@ export class BrowserService {
   ) {
     this.storageManager = storageManager;
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
+  }
+
+  private getProfileHistoryMap(profileId: string): Map<string, BrowserProfileSessionRecord> {
+    let history = this.profileSessionHistory.get(profileId);
+    if (!history) {
+      history = new Map();
+      this.profileSessionHistory.set(profileId, history);
+    }
+    return history;
+  }
+
+  private createProfileSessionRecord(session: BrowserSession): BrowserProfileSessionRecord {
+    const profileId = session.browserProfileId!;
+    let currentUrl: string | undefined;
+    try {
+      currentUrl = session.page.url();
+    } catch {
+      currentUrl = undefined;
+    }
+
+    return {
+      sessionId: session.sessionId,
+      profileId,
+      agentId: session.agentId,
+      runtime: session.runtime,
+      startTime: session.createdAt.toISOString(),
+      lastUrl: currentUrl,
+      status: 'active'
+    };
+  }
+
+  private registerProfileSessionStart(session: BrowserSession): void {
+    if (!session.browserProfileId) {
+      return;
+    }
+
+    const history = this.getProfileHistoryMap(session.browserProfileId);
+    if (!history.has(session.sessionId)) {
+      history.set(session.sessionId, this.createProfileSessionRecord(session));
+    } else {
+      const record = history.get(session.sessionId)!;
+      record.status = 'active';
+      record.endTime = undefined;
+      try {
+        record.lastUrl = session.page.url();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private finalizeProfileSession(session: BrowserSession): void {
+    if (!session.browserProfileId) {
+      return;
+    }
+
+    const history = this.getProfileHistoryMap(session.browserProfileId);
+    let record = history.get(session.sessionId);
+    if (!record) {
+      record = this.createProfileSessionRecord(session);
+      history.set(session.sessionId, record);
+    }
+
+    record.status = 'completed';
+    record.endTime = new Date().toISOString();
+    try {
+      record.lastUrl = session.page.url();
+    } catch {
+      // ignore
+    }
   }
 
   private getPlaywrightModule(): typeof import('playwright') {
@@ -494,6 +576,7 @@ export class BrowserService {
       };
 
       this.sessions.set(sessionId, session);
+      this.registerProfileSessionStart(session);
 
       const agentName = await this.resolveAgentName(agentId);
       await this.sessionManager.initializeSession({
@@ -2037,37 +2120,76 @@ Remember: This data persists until the browser session is closed. Use it to unde
    * Get sessions for a specific profile
    */
   async getSessionsForProfile(profileId: string): Promise<any[]> {
-    // Filter sessions that are associated with this profile
-    // Sessions created via browser profile launch include the profileId in their sessionId
-    const profileSessions = Array.from(this.sessions.values())
-      .filter(session => {
-        if (session.browserProfileId) {
-          return session.browserProfileId === profileId;
-        }
-        return session.sessionId.startsWith(profileId);
-      })
-      .map(session => {
-        let currentUrl = 'about:blank';
+    const history = this.getProfileHistoryMap(profileId);
+
+    // Ensure current active sessions are represented in history
+    for (const session of this.sessions.values()) {
+      if (session.browserProfileId !== profileId) {
+        continue;
+      }
+
+      let record = history.get(session.sessionId);
+      if (!record) {
+        record = this.createProfileSessionRecord(session);
+        history.set(session.sessionId, record);
+      } else {
+        record.status = 'active';
+        record.endTime = undefined;
         try {
-          currentUrl = session.page.url();
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          console.warn(`⚠️ [BrowserService] Failed to read URL for session ${session.sessionId}: ${message}`);
+          record.lastUrl = session.page.url();
+        } catch {
+          // ignore URL read errors
         }
+      }
+    }
 
-        return {
-          sessionId: session.sessionId,
-          agentId: session.agentId,
-          browserProfileId: session.browserProfileId,
-          createdAt: session.createdAt,
-          currentUrl,
-          networkRequests: 'captured_via_tracing',
-          consoleLogs: session.consoleLogs.length,
-          isActive: !session.page.isClosed()
-        };
-      });
+    const results = Array.from(history.values()).map(record => {
+      const activeSession = this.sessions.get(record.sessionId);
+      let isActive = false;
+      let currentUrl = record.lastUrl || 'about:blank';
 
-    return profileSessions;
+      if (activeSession && !activeSession.page.isClosed()) {
+        isActive = true;
+        try {
+          currentUrl = activeSession.page.url();
+          record.lastUrl = currentUrl;
+        } catch {
+          // ignore
+        }
+      } else if (record.status === 'active' && !record.endTime) {
+        // Session was active but no longer tracked; mark as completed
+        record.status = 'completed';
+        record.endTime = record.endTime || new Date().toISOString();
+      }
+
+      const durationMs = record.endTime
+        ? new Date(record.endTime).getTime() - new Date(record.startTime).getTime()
+        : undefined;
+
+      return {
+        sessionId: record.sessionId,
+        agentId: record.agentId,
+        browserProfileId: record.profileId,
+        createdAt: record.startTime,
+        endedAt: record.endTime,
+        currentUrl,
+        networkRequests: 'captured_via_tracing',
+        consoleLogs: activeSession ? activeSession.consoleLogs.length : undefined,
+        isActive,
+        status: record.status,
+        runtime: record.runtime,
+        durationMs
+      };
+    });
+
+    // Sort newest first
+    results.sort((a, b) => {
+      const timeA = new Date(a.createdAt).getTime();
+      const timeB = new Date(b.createdAt).getTime();
+      return timeB - timeA;
+    });
+
+    return results;
   }
 
   /**
@@ -2081,6 +2203,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     try {
+      this.finalizeProfileSession(session);
+
       // Clear periodic trace dump timer
       if (session.traceDumpInterval) {
         clearInterval(session.traceDumpInterval);

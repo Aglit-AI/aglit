@@ -391,15 +391,6 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
     }
   }, [agent?.id, unpublishRemoteAccess, setAgentRemoteAccess, refreshAgents, onClose]);
 
-  const handleClose = useCallback(() => {
-    resetDomainSetup();
-    onClose();
-  }, [onClose, resetDomainSetup]);
-
-  if (!agent || !isOpen) {
-    return null;
-  }
-
   const getAnthropicProviderIcon = (provider: AnthropicProvider) => {
     switch (provider) {
       case 'claude-web':
@@ -470,6 +461,15 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
 
     return tabs;
   }, [preferredCompanyTab]);
+
+  const handleClose = useCallback(() => {
+    resetDomainSetup();
+    onClose();
+  }, [onClose, resetDomainSetup]);
+
+  if (!agent || !isOpen) {
+    return null;
+  }
 
   const showCompanyTabSelector = companyTabs.length > 1;
 

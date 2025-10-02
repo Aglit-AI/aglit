@@ -186,7 +186,7 @@ export abstract class BaseCommandHandler {
       '(deny default)',
       '(allow process*)',
       '(allow network*)',
-      '(allow mach-lookup*)'
+      '(allow mach-lookup)'
     ];
 
     BaseCommandHandler.SANDBOX_DEVICE_LITERALS.forEach(device => {
@@ -220,7 +220,12 @@ export abstract class BaseCommandHandler {
       });
 
     const profilePath = path.join(os.tmpdir(), `aglit-cli-sandbox-${randomUUID()}.sb`);
-    await fs.promises.writeFile(profilePath, lines.join('\n') + '\n', 'utf-8');
+    const profileContent = lines.join('\n') + '\n';
+    if (this.debug || this.verbose) {
+      console.log('🔒 [Sandbox Profile]:', profilePath);
+      console.log(profileContent);
+    }
+    await fs.promises.writeFile(profilePath, profileContent, 'utf-8');
     return profilePath;
   }
 
@@ -233,7 +238,8 @@ export abstract class BaseCommandHandler {
   ): Promise<{ child: import('child_process').ChildProcess; cleanup: () => Promise<void> }> {
     const { spawn } = require('child_process');
 
-    if (process.platform !== 'darwin') {
+    // Disable sandbox for Codex CLI (it requires direct TTY access)
+    if (process.platform !== 'darwin' || this.provider === 'codex') {
       const child = spawn(executable, args, options);
       return {
         child,
@@ -243,7 +249,15 @@ export abstract class BaseCommandHandler {
 
     const profilePath = await this.createSandboxProfile(writeDirs, readOnlyDirs);
     const sandboxArgs = ['-f', profilePath, executable, ...args];
+    if (this.verbose || this.debug) {
+      console.log('🚀 [Spawning sandbox process]');
+      console.log('   Command: sandbox-exec', sandboxArgs.join(' '));
+      console.log('   Options:', JSON.stringify(options, null, 2));
+    }
     const child = spawn('sandbox-exec', sandboxArgs, options);
+    if (this.verbose || this.debug) {
+      console.log('✅ [Process spawned] PID:', child.pid);
+    }
 
     let cleaned = false;
     const cleanup = async () => {
@@ -269,7 +283,21 @@ export abstract class BaseCommandHandler {
   protected getSandboxWriteDirectories(sessionPath: string): string[] {
     const workspace = this.normalizePath(process.cwd());
     const resolvedSession = this.normalizePath(sessionPath);
-    return Array.from(new Set([workspace, resolvedSession].filter(Boolean)));
+
+    const homeDir = os.homedir ? os.homedir() : '';
+    const resolvedCodex = homeDir ? this.normalizePath(path.join(homeDir, '.codex')) : '';
+    const resolvedClaudeConfig = homeDir ? this.normalizePath(path.join(homeDir, '.claude.json')) : '';
+    const resolvedClaudeSupport = homeDir
+      ? this.normalizePath(path.join(homeDir, 'Library', 'Application Support', 'Claude'))
+      : '';
+
+    return Array.from(new Set([
+      workspace,
+      resolvedSession,
+      resolvedCodex,
+      resolvedClaudeConfig,
+      resolvedClaudeSupport
+    ].filter(Boolean)));
   }
 
   protected getSandboxReadOnlyDirectories(additional: string[] = []): string[] {

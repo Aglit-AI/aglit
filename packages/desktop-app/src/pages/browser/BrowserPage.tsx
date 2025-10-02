@@ -25,8 +25,8 @@ interface BrowserProfile extends BaseListItem {
 }
 
 
-const ProfileInfoTabContent = ({ item }: { item: BrowserProfile }) => (
-  <ProfileInfoTab item={item} />
+const ProfileInfoTabContent = ({ item, onUpdateProfile }: { item: BrowserProfile; onUpdateProfile?: (profileId: string, details: { name: string; description: string }) => Promise<void> }) => (
+  <ProfileInfoTab item={item} onUpdateProfile={onUpdateProfile} />
 );
 
 const SecuritySettingsTabContent = ({ item, onUpdate }: { item: BrowserProfile; onUpdate?: () => void }) => (
@@ -116,12 +116,51 @@ export function BrowserPage() {
     { id: 'all', label: 'All Profiles', count: profiles.length }
   ];
 
+  const handleProfileDetailsUpdate = useCallback(async (profileId: string, details: { name: string; description: string }) => {
+    const trimmedName = details.name.trim();
+    const trimmedDescription = details.description.trim();
+    if (!trimmedName) {
+      return;
+    }
+
+    try {
+      const existingProfile = profiles.find(profile => profile.id === profileId);
+
+      const response = await api.call<{ profile: BrowserProfile }>({
+        method: 'PUT',
+        path: '/browser-profiles/:profileId',
+        params: { profileId },
+        body: {
+          name: trimmedName,
+          description: trimmedDescription,
+          tags: existingProfile?.tags || []
+        }
+      });
+
+      if (response.profile) {
+        setProfiles(prev => {
+          const updated = prev.map(profile =>
+            profile.id === profileId ? response.profile : profile
+          );
+          updated.sort((a, b) => a.name.localeCompare(b.name));
+          return updated;
+        });
+      }
+    } catch (error) {
+      console.error('Failed to update browser profile details:', error);
+      throw error;
+    }
+  }, [profiles, setProfiles]);
+
   const tabs: TabConfig[] = useMemo(() => [
     {
       id: 'info',
       label: 'Profile Info',
       icon: <Info size={16} />,
       component: ProfileInfoTabContent,
+      additionalProps: {
+        onUpdateProfile: handleProfileDetailsUpdate
+      }
     },
     {
       id: 'security',
@@ -138,7 +177,7 @@ export function BrowserPage() {
       icon: <History size={16} />,
       component: SessionHistoryTabContent,
     },
-  ], [loadProfiles]);
+  ], [handleProfileDetailsUpdate, loadProfiles]);
 
   // Action handlers
   const handleLaunchProfile = async (profileId: string) => {

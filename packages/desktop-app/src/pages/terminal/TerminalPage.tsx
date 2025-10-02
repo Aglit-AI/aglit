@@ -18,10 +18,11 @@ interface TerminalProfile extends BaseListItem {
 interface TerminalProfileTabProps {
   item: TerminalProfile;
   onUpdateSecurity?: (profileId: string, config: TerminalSecuritySettings) => Promise<void>;
+  onUpdateProfile?: (profileId: string, details: { name: string; description: string }) => Promise<void>;
 }
 
-const TerminalProfileInfoTabContent = ({ item, onUpdateSecurity }: TerminalProfileTabProps) => (
-  <ProfileInfoTab item={item} onUpdateSecurity={onUpdateSecurity} />
+const TerminalProfileInfoTabContent = ({ item, onUpdateSecurity, onUpdateProfile }: TerminalProfileTabProps) => (
+  <ProfileInfoTab item={item} onUpdateSecurity={onUpdateSecurity} onUpdateProfile={onUpdateProfile} />
 );
 
 const TerminalSessionHistoryTabContent = ({ item }: { item: TerminalProfile }) => (
@@ -322,6 +323,42 @@ export function TerminalPage() {
     }
   }, []);
 
+  const handleProfileDetailsUpdate = useCallback(async (profileId: string, details: { name: string; description: string }) => {
+    try {
+      const payload = {
+        name: details.name.trim(),
+        description: details.description
+      };
+
+      const response = await api.call({
+        method: 'PUT',
+        path: `/terminals/profiles/${profileId}`,
+        body: payload
+      });
+
+      const updatedProfile = response.profile;
+
+      setProfiles(prev => prev.map(profile => {
+        if (profile.id !== profileId) {
+          return profile;
+        }
+
+        if (updatedProfile) {
+          return updatedProfile;
+        }
+
+        return {
+          ...profile,
+          name: payload.name,
+          description: payload.description
+        };
+      }));
+    } catch (error) {
+      console.error('Failed to update terminal profile details:', error);
+      throw error;
+    }
+  }, [setProfiles]);
+
 
   // Get selected profile
   const selectedProfile = profiles.find(profile => profile.id === selectedProfileId) || null;
@@ -369,7 +406,8 @@ export function TerminalPage() {
       icon: <Info size={16} />,
       component: TerminalProfileInfoTabContent,
       additionalProps: {
-        onUpdateSecurity: handleSecurityUpdate
+        onUpdateSecurity: handleSecurityUpdate,
+        onUpdateProfile: handleProfileDetailsUpdate
       }
     },
     {
@@ -378,7 +416,7 @@ export function TerminalPage() {
       icon: <History size={16} />,
       component: TerminalSessionHistoryTabContent,
     },
-  ], [handleSecurityUpdate]);
+  ], [handleSecurityUpdate, handleProfileDetailsUpdate]);
 
   // Actions for detail panel
   const actions: ActionConfig[] = selectedProfile ? [
@@ -478,6 +516,7 @@ export function TerminalPage() {
       <TwoPaneLayout>
         <ListSidebar
           title="Terminal Profiles"
+          description="Create, secure, and launch predefined terminal environments for your agents."
           items={filteredProfiles}
           selectedId={selectedProfileId}
           onSelect={setSelectedProfileId}

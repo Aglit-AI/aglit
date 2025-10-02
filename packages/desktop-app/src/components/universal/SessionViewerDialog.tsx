@@ -424,7 +424,7 @@ export function SessionViewerDialog({
               })}
 
               {/* Thinking indicator while streaming */}
-              {isStreaming && !isCodexProvider && (
+              {isStreaming && (
                 <div className="flex justify-start">
                   <div className="max-w-[66%] p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
                     {streamingOutput.trim() ? (

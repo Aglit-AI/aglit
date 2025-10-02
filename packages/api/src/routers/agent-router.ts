@@ -1040,7 +1040,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
         if (provider === 'claude') {
           cliPath = PathManager.getClaudeCliPath();
-          args = ['--dangerously-skip-permissions', query];
+          const sessionFlag = sessionId ? '--resume' : '--session-id';
+          args = [sessionFlag, actualSessionId, '--dangerously-skip-permissions', query];
         } else if (provider === 'codex') {
           cliPath = PathManager.getCodexCliPath();
           args = ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox'];
@@ -1069,8 +1070,16 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
               const raw = fs.readFileSync(codexSessionInfoPath, 'utf-8');
               const parsed = JSON.parse(raw);
               const candidate = typeof parsed?.codexSessionId === 'string' ? parsed.codexSessionId.trim() : '';
-              if (candidate) {
+              const recordedAgentId = typeof parsed?.agentId === 'string' ? parsed.agentId.trim() : null;
+
+              if (candidate && recordedAgentId === agentId) {
                 return candidate;
+              }
+
+              try {
+                fs.unlinkSync(codexSessionInfoPath);
+              } catch (unlinkError) {
+                console.warn('⚠️ [AgentRouter] Failed to remove stale Codex session metadata:', unlinkError);
               }
             }
           } catch (error) {
@@ -1079,30 +1088,41 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           return null;
         };
 
-        const findCodexSessionIdInHistory = (searchText: string): string | null => {
+        const getNewCodexSessionIdFromHistory = (initialSize: number): string | null => {
           try {
             if (!fs.existsSync(codexHistoryPath)) {
               return null;
             }
 
-            const historyContent = fs.readFileSync(codexHistoryPath, 'utf-8');
-            if (!historyContent.trim()) {
+            const historyBuffer = fs.readFileSync(codexHistoryPath);
+            if (historyBuffer.length <= initialSize) {
               return null;
             }
 
-            const lines = historyContent.trim().split(/\r?\n/);
-            for (let index = lines.length - 1; index >= 0; index -= 1) {
-              const line = lines[index].trim();
+            const appendedContent = historyBuffer.slice(initialSize).toString('utf-8');
+            if (!appendedContent.trim()) {
+              return null;
+            }
+
+            const lines = appendedContent.trim().split(/\r?\n/);
+            const sessionIds: string[] = [];
+
+            for (const rawLine of lines) {
+              const line = rawLine.trim();
               if (!line) continue;
 
               try {
                 const record = JSON.parse(line);
-                if (record && typeof record.text === 'string' && record.text === searchText && typeof record.session_id === 'string') {
-                  return record.session_id;
+                if (record && typeof record.session_id === 'string' && record.session_id.trim()) {
+                  sessionIds.push(record.session_id.trim());
                 }
               } catch (parseError) {
                 console.warn('⚠️ [AgentRouter] Failed to parse Codex history line:', parseError);
               }
+            }
+
+            if (sessionIds.length > 0) {
+              return sessionIds[sessionIds.length - 1];
             }
           } catch (error) {
             console.warn('⚠️ [AgentRouter] Failed to read Codex history:', error);
@@ -1110,6 +1130,18 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
           return null;
         };
+
+        let codexHistoryInitialSize = 0;
+        if (provider === 'codex') {
+          try {
+            codexHistoryInitialSize = fs.existsSync(codexHistoryPath)
+              ? fs.statSync(codexHistoryPath).size
+              : 0;
+          } catch (historyStatError) {
+            console.warn('⚠️ [AgentRouter] Failed to stat Codex history file:', historyStatError);
+            codexHistoryInitialSize = 0;
+          }
+        }
 
         storedCodexSessionId = provider === 'codex' ? loadStoredCodexSessionId() : null;
 
@@ -1211,7 +1243,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         // Send start event
         safeWrite({ type: 'start' });
 
-        const env = {
+        const env: Record<string, string | undefined> = {
           ...process.env,
           AGLIT_SESSION_PATH: sessionPath,
           AGLIT_SESSION_ID: actualSessionId,
@@ -1220,6 +1252,71 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           PYTHONUNBUFFERED: '1',
           NODE_NO_READLINE: '1'
         };
+
+        if (provider === 'codex') {
+          try {
+            const codexServerName = `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+            const spawnSync = require('child_process').spawnSync;
+            const codexCliExecutable = PathManager.getCodexCliPath();
+            const mcpServerPath = PathManager.getMCPStandalonePath();
+
+            const removalTargets = [
+              'aglit-tool-builder',
+              'aglit-agent-builder',
+              'aglit-browser-explorer',
+              codexServerName,
+            ];
+
+            for (const target of removalTargets) {
+              try {
+                spawnSync(
+                  nodeExecutable,
+                  [
+                    codexCliExecutable,
+                    'mcp',
+                    'remove',
+                    target
+                  ],
+                  {
+                    env: process.env,
+                    stdio: 'ignore'
+                  }
+                );
+              } catch (removeError) {
+                console.warn(`⚠️ [AgentRouter] Failed to remove Codex MCP server ${target}:`, removeError);
+              }
+            }
+
+            try {
+              const setupResult = spawnSync(
+                nodeExecutable,
+                [
+                  codexCliExecutable,
+                  'mcp',
+                  'add',
+                  codexServerName,
+                  nodeExecutable,
+                  '--',
+                  mcpServerPath,
+                  '--agent-id',
+                  agentId
+                ],
+                {
+                  env: process.env,
+                  stdio: 'ignore'
+                }
+              );
+
+              if (setupResult.error) {
+                console.warn('⚠️ [AgentRouter] Codex MCP add process error:', setupResult.error);
+              }
+            } catch (setupError) {
+              console.warn('⚠️ [AgentRouter] Failed to configure Codex MCP server:', setupError);
+            }
+          } catch (codexEnvError) {
+            console.warn('⚠️ [AgentRouter] Failed to prepare Codex environment directories:', codexEnvError);
+          }
+        }
 
         const childProcess = spawn(nodeExecutable, [cliPath, ...args], {
           cwd: sessionPath,
@@ -1745,14 +1842,17 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
           if (provider === 'codex') {
             try {
-              const historySessionId = findCodexSessionIdInHistory(originalQuery);
-              if (historySessionId) {
-                storedCodexSessionId = historySessionId;
+              if (!storedCodexSessionId) {
+                const historySessionId = getNewCodexSessionIdFromHistory(codexHistoryInitialSize);
+                if (historySessionId) {
+                  storedCodexSessionId = historySessionId;
+                }
               }
 
               if (storedCodexSessionId) {
                 const metadata = {
                   codexSessionId: storedCodexSessionId,
+                  agentId,
                   updatedAt: new Date().toISOString()
                 };
                 fs.writeFileSync(codexSessionInfoPath, JSON.stringify(metadata, null, 2), 'utf-8');
