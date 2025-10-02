@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import ReactDOM from 'react-dom';
 
 import { AlertCircle, CheckCircle, Info, X } from 'lucide-react';
 
@@ -94,8 +95,8 @@ interface ToastContainerProps {
 export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onRemoveToast }) => {
   if (toasts.length === 0) return null;
 
-  return (
-    <div className="absolute top-4 right-4 pointer-events-none" style={{ zIndex: 9999 }}>
+  const content = (
+    <div className="fixed top-4 right-4 pointer-events-none z-[10000]">
       <div className="pointer-events-auto space-y-2">
         {toasts.map((toast) => (
           <ToastNotification key={toast.id} toast={toast} onClose={() => onRemoveToast(toast.id)} />
@@ -103,4 +104,6 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onRemove
       </div>
     </div>
   );
+
+  return ReactDOM.createPortal(content, document.body);
 };

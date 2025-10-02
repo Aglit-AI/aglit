@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import ReactDOM from 'react-dom';
 
 import MarkdownRenderer from './MarkdownRenderer';
+import { Dialog } from './Dialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 
@@ -47,6 +48,9 @@ export function SessionViewerDialog({
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [showRawJson, setShowRawJson] = useState<Set<number>>(new Set());
   const [openingTerminalSessionId, setOpeningTerminalSessionId] = useState<string | null>(null);
+  const [terminalSessionStatus, setTerminalSessionStatus] = useState<'unknown' | 'checking' | 'available' | 'missing'>('unknown');
+  const [sessionClosedDialogOpen, setSessionClosedDialogOpen] = useState(false);
+  const [sessionClosedId, setSessionClosedId] = useState<string | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const wasAtBottomRef = useRef(true);
   const toast = useToast();
@@ -93,16 +97,10 @@ export function SessionViewerDialog({
     });
   }, [session?.messages, session?.toolExecutions, streamingOutput, isOpen]);
 
-  // Early return AFTER all hooks
-  if (!isOpen || !session) return null;
-
   const formatTimestamp = (date: Date) => {
     return new Date(date).toLocaleString();
   };
 
-  const providerLabel = session.metadata.provider || 'unknown';
-  const isCodexProvider = providerLabel.toLowerCase() === 'codex';
-  const modelLabel = session.metadata.model ?? 'default';
   const followUpProviderOptions = providerOptions ?? [
     { value: 'claude' as const, label: 'Claude' },
     { value: 'codex' as const, label: 'Codex' }
@@ -219,21 +217,84 @@ export function SessionViewerDialog({
         path: `/terminal/sessions/${sessionId}/open-window`
       });
       toast.success('Terminal window opened');
+      setTerminalSessionStatus('available');
     } catch (error: any) {
-      const message = error?.message || 'Failed to open terminal window';
+      const statusCode = error?.status ?? error?.response?.status;
+
       console.error('[SessionViewerDialog] Failed to open terminal window:', error);
-      toast.error(message);
+
+      if (statusCode === 404) {
+        setSessionClosedId(sessionId);
+        setSessionClosedDialogOpen(true);
+        setTerminalSessionStatus('missing');
+      } else {
+        const message = error?.message || 'Failed to open terminal window';
+        toast.error(message);
+      }
     } finally {
       setOpeningTerminalSessionId(null);
     }
   };
 
+  const headerTerminalInfo = React.useMemo(() => {
+    const toolExecutions = session?.toolExecutions ?? [];
+
+    for (const execution of toolExecutions) {
+      const info = getTerminalSessionInfo(execution);
+      if (info?.sessionId) {
+        return info;
+      }
+    }
+
+    return null;
+  }, [session?.toolExecutions]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    if (!headerTerminalInfo?.sessionId) {
+      setTerminalSessionStatus('unknown');
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    const sessionId = headerTerminalInfo.sessionId;
+    setTerminalSessionStatus('checking');
+
+    (async () => {
+      try {
+        await api.call({ method: 'GET', path: `/terminal/sessions/${sessionId}` });
+        if (isMounted) {
+          setTerminalSessionStatus('available');
+        }
+      } catch (error: any) {
+        const statusCode = error?.status ?? error?.response?.status;
+        if (isMounted) {
+          setTerminalSessionStatus(statusCode === 404 ? 'missing' : 'available');
+        }
+      }
+    })().catch(() => {
+      if (isMounted) {
+        setTerminalSessionStatus('available');
+      }
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [headerTerminalInfo?.sessionId]);
+
+  if (!isOpen || !session) {
+    return null;
+  }
+
   console.log('[SessionViewerDialog] Building timeline:', {
-    messageCount: session.messages?.length || 0,
-    toolExecutionCount: session.toolExecutions?.length || 0
+    messageCount: session?.messages?.length || 0,
+    toolExecutionCount: session?.toolExecutions?.length || 0
   });
 
-  if (session.messages) {
+  if (session?.messages) {
     session.messages.forEach(message => {
       // Add messages without splitting - use truncation UI for long content
       timelineItems.push({
@@ -244,7 +305,7 @@ export function SessionViewerDialog({
     });
   }
 
-  if (session.toolExecutions) {
+  if (session?.toolExecutions) {
     console.log('[SessionViewerDialog] Adding tool executions:', session.toolExecutions);
     session.toolExecutions.forEach(execution => {
       timelineItems.push({
@@ -272,6 +333,10 @@ export function SessionViewerDialog({
 
   console.log('[SessionViewerDialog] Timeline items:', timelineItems.length, 'filtered:', filteredTimeline.length, 'mode:', viewMode);
 
+  const providerLabel = session.metadata.provider || 'unknown';
+  const isCodexProvider = providerLabel.toLowerCase() === 'codex';
+  const modelLabel = session.metadata.model ?? 'default';
+
   const content = (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
       <div className="relative w-full max-w-4xl max-h-[90vh] m-4 bg-slate-900 rounded-2xl shadow-2xl border border-slate-700 flex flex-col">
@@ -292,15 +357,32 @@ export function SessionViewerDialog({
               <span className="capitalize">{providerLabel}</span>
               <span>•</span>
               <span className="capitalize">{modelLabel}</span>
-              {session.toolExecutions && session.toolExecutions.length > 0 && (
-                <>
-                  <span>•</span>
-                  <span>{session.toolExecutions.length} tool calls</span>
-                </>
-              )}
             </div>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0 ml-4">
+            {headerTerminalInfo?.sessionId && terminalSessionStatus !== 'missing' && (
+              <button
+                type="button"
+                onClick={() => handleOpenTerminalWindow(headerTerminalInfo.sessionId)}
+                className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border border-purple-500/40 bg-slate-900/70 text-purple-100 hover:border-purple-400/70 hover:text-purple-50 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                disabled={
+                  openingTerminalSessionId === headerTerminalInfo.sessionId ||
+                  terminalSessionStatus === 'checking'
+                }
+              >
+                {openingTerminalSessionId === headerTerminalInfo.sessionId || terminalSessionStatus === 'checking' ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Terminal size={14} />
+                )}
+                {terminalSessionStatus === 'checking' ? 'Checking…' : 'View in Terminal'}
+              </button>
+            )}
+            {headerTerminalInfo?.sessionId && terminalSessionStatus === 'missing' && (
+              <span className="text-xs text-slate-500 italic">
+                Terminal session ended
+              </span>
+            )}
             <button
               onClick={onClose}
               className="p-2 rounded-lg hover:bg-slate-800 transition-colors"
@@ -367,10 +449,6 @@ export function SessionViewerDialog({
                   const isToolExpanded = expandedTools.has(index);
                   const isRawJson = showRawJson.has(index);
                   const argsPreview = getArgsPreview(execution.arguments);
-                  const terminalInfo = getTerminalSessionInfo(execution);
-                  const canOpenTerminal = Boolean(terminalInfo?.sessionId);
-                  const isOpeningTerminal = terminalInfo?.sessionId === openingTerminalSessionId;
-
                   // Get result preview for collapsed view
                   const getResultPreview = (result: any): string => {
                     if (!result) return 'No result';
@@ -384,57 +462,34 @@ export function SessionViewerDialog({
                       key={`tool-${index}`}
                       className="max-w-[66%] p-4 rounded-lg bg-purple-500/10 border border-purple-500/20"
                     >
-                      <div className="flex items-start gap-3">
-                        <button
-                          onClick={() => toggleToolExpanded(index)}
-                          className="flex-1 text-left"
-                          type="button"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <Wrench size={14} className="text-purple-400 flex-shrink-0" />
-                            <span className="text-sm font-semibold text-purple-300 flex-shrink-0">
-                              {execution.toolName}
+                      <button
+                        onClick={() => toggleToolExpanded(index)}
+                        className="w-full text-left"
+                        type="button"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Wrench size={14} className="text-purple-400 flex-shrink-0" />
+                          <span className="text-sm font-semibold text-purple-300 flex-shrink-0">
+                            {execution.toolName}
+                          </span>
+                          {argsPreview && (
+                            <span className="text-xs text-slate-400 truncate min-w-0">
+                              ({argsPreview})
                             </span>
-                            {argsPreview && (
-                              <span className="text-xs text-slate-400 truncate min-w-0">
-                                ({argsPreview})
-                              </span>
-                            )}
-                            <span className="text-xs text-slate-500 ml-auto flex-shrink-0">
-                              {formatTimestamp(execution.timestamp)}
-                            </span>
-                            {execution.isError && (
-                              <span className="text-xs text-red-400 flex-shrink-0">Error</span>
-                            )}
-                            {isToolExpanded ? (
-                              <ChevronUp size={14} className="text-purple-400 flex-shrink-0" />
-                            ) : (
-                              <ChevronDown size={14} className="text-purple-400 flex-shrink-0" />
-                            )}
-                          </div>
-                        </button>
-                        {canOpenTerminal && (
-                          <button
-                            type="button"
-                            onClick={event => {
-                              event.stopPropagation();
-                              if (terminalInfo?.sessionId) {
-                                handleOpenTerminalWindow(terminalInfo.sessionId);
-                              }
-                            }}
-                            className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md border border-purple-500/30 bg-slate-900/70 text-purple-100 hover:border-purple-400/60 hover:text-purple-50 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
-                            disabled={isOpeningTerminal}
-                            title="Open the live terminal window for this session"
-                          >
-                            {isOpeningTerminal ? (
-                              <Loader2 size={14} className="animate-spin" />
-                            ) : (
-                              <Terminal size={14} />
-                            )}
-                            {isOpeningTerminal ? 'Opening…' : 'Open Terminal'}
-                          </button>
-                        )}
-                      </div>
+                          )}
+                          <span className="text-xs text-slate-500 ml-auto flex-shrink-0">
+                            {formatTimestamp(execution.timestamp)}
+                          </span>
+                          {execution.isError && (
+                            <span className="text-xs text-red-400 flex-shrink-0">Error</span>
+                          )}
+                          {isToolExpanded ? (
+                            <ChevronUp size={14} className="text-purple-400 flex-shrink-0" />
+                          ) : (
+                            <ChevronDown size={14} className="text-purple-400 flex-shrink-0" />
+                          )}
+                        </div>
+                      </button>
 
                       {/* Result Preview - Collapsed mode */}
                       {!isToolExpanded && execution.result && (
@@ -617,5 +672,38 @@ export function SessionViewerDialog({
     </div>
   );
 
-  return ReactDOM.createPortal(content, document.body);
+  return (
+    <>
+      {ReactDOM.createPortal(content, document.body)}
+      <Dialog
+        isOpen={sessionClosedDialogOpen}
+        onClose={() => {
+          setSessionClosedDialogOpen(false);
+          setSessionClosedId(null);
+        }}
+        title="Terminal Session Ended"
+        maxWidth="sm"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-blue-100/80">
+            The terminal session
+            {sessionClosedId ? ` “${sessionClosedId}”` : ''} has already closed.
+            Start a new command run to open a fresh session.
+          </p>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                setSessionClosedDialogOpen(false);
+                setSessionClosedId(null);
+              }}
+              className="px-4 py-2 rounded-lg border border-blue-400/40 text-blue-100 hover:bg-blue-500/20 transition-colors"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </Dialog>
+    </>
+  );
 }

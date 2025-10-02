@@ -5,7 +5,6 @@ import ReactDOM from 'react-dom';
 import { AgentConfig } from '../../../shared/types/agent-types';
 import api from '../../hooks/api';
 import { useDomainSetup, type RemoteAccessResult } from '../../hooks/useDomainSetup';
-import { useToast } from '../../hooks/useToast';
 import { useUserContext } from '../../hooks/useUser';
 import { MCPEndpointSection } from '../../pages/agent/components/tabs/shared/MCPEndpointSection';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
@@ -65,8 +64,6 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
   const { theme } = useThemeStore();
 
   // Toast notifications
-  const { info } = useToast();
-
   // Get agent status from store
   const agentStatus = useAgentStatusStore(state =>
     agent?.id ? state.getAgentStatus(agent.id) : null
@@ -134,8 +131,6 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
 
   const handleEnableForClaudeCode = useCallback(() => {
     setClaudeCodeConfigStatus('configuring');
-    info(`Launching session with ${agent.name}...`, 3000);
-
     setSessionProvider('claude');
     setSessionInitialMessage('');
     setShowSessionDialog(true);
@@ -164,8 +159,6 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
 
   const handleEnableForCodex = useCallback(() => {
     setCodexConfigStatus('configuring');
-    info(`Launching session with ${agent.name}...`, 3000);
-
     setSessionProvider('codex');
     setSessionInitialMessage('');
     setShowSessionDialog(true);
