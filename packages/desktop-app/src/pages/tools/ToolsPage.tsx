@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Code, Copy, FileText, Globe, History, Play, Settings, Shield, SlidersHorizontal, Sparkles, Terminal, Trash2, Zap } from 'lucide-react';
 
@@ -367,6 +367,7 @@ export function ToolsPage() {
   const [isMcpSettingsOpen, setIsMcpSettingsOpen] = useState(false);
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
+  const preferredProviderRef = useRef<SessionProvider>('claude');
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
 
   const fetchPreferredProvider = useCallback(async (): Promise<SessionProvider> => {
@@ -380,15 +381,24 @@ export function ToolsPage() {
       });
 
       if (response.success && response.settings.llmProvider) {
-        return response.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+        const resolved = response.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+        if (preferredProviderRef.current !== resolved) {
+          preferredProviderRef.current = resolved;
+          setEnhanceSessionProvider(resolved);
+        }
+        return resolved;
       }
 
-      return enhanceSessionProvider;
+      return preferredProviderRef.current;
     } catch (error) {
       console.error('❌ [ToolsPage] Failed to resolve preferred provider:', error);
-      return enhanceSessionProvider;
+      return preferredProviderRef.current;
     }
-  }, [enhanceSessionProvider]);
+  }, []);
+
+  useEffect(() => {
+    void fetchPreferredProvider();
+  }, [fetchPreferredProvider]);
 
   // Details form state (similar to AgentsPage)
   const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
