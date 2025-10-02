@@ -3,8 +3,16 @@ import path from 'path'
 import { defineConfig } from 'vite'
 
 // https://vitejs.dev/config/
-export default defineConfig({
-  plugins: [react()],
+export default defineConfig(({ mode }) => ({
+  plugins: [
+    react({
+      jsxRuntime: 'automatic',
+      // Ensure production JSX runtime in production builds
+      ...(mode === 'production' && {
+        jsxImportSource: undefined,
+      }),
+    })
+  ],
   base: '/',
   server: {
     port: parseInt(process.env.VITE_WEB_APP_PORT || '5173')
@@ -13,5 +21,21 @@ export default defineConfig({
     alias: {
       '@aglit-ai/shared-ui': path.resolve(__dirname, '../shared-ui/src')
     }
-  }
-})
+  },
+  define: {
+    // Ensure React production mode - critical for removing debug info
+    'process.env.NODE_ENV': JSON.stringify(mode === 'production' ? 'production' : 'development'),
+    '__DEV__': JSON.stringify(mode !== 'production'),
+  },
+  build: {
+    // Use esbuild for faster builds, it strips debug info automatically
+    minify: 'esbuild',
+    sourcemap: false, // Don't generate source maps in production
+  },
+  esbuild: {
+    // Remove console logs and debugger in production
+    ...(mode === 'production' && {
+      drop: ['console', 'debugger'],
+    }),
+  },
+}))
