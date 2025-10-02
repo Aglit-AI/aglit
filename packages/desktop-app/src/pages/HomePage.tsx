@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import analyticsService from '@/analytics';
 import { AgentSessionDialog } from '@/components/universal/AgentSessionDialog';
 import { Dialog } from '@/components/universal/Dialog';
 import api from '@/hooks/api';
-import { useToast } from '@/hooks/useToast';
 import { useAgentStore } from '@/stores/agentStore';
 import { useAgentUiStore } from '@/stores/agentUiStore';
 import { useChatStateStore } from '@/stores/chatStateStore';
@@ -79,6 +78,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const [showBuildToolDialog, setShowBuildToolDialog] = useState(false);
   const [showBuildAgentDialog, setShowBuildAgentDialog] = useState(false);
   const [toolDescription, setToolDescription] = useState('');
+  const openBuildToolDialog = useCallback(() => {
+    setToolDescription('');
+    setShowBuildToolDialog(true);
+  }, []);
   const [agentDescription, setAgentDescription] = useState('');
   const [showSessionDialog, setShowSessionDialog] = useState(false);
   const [sessionAgentId, setSessionAgentId] = useState('');
@@ -86,8 +89,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const [sessionInitialMessage, setSessionInitialMessage] = useState('');
 
   // Toast notifications
-  const { info } = useToast();
-
   useEffect(() => {
     const timer = setInterval(() => {
       setCurrentTime(new Date());
@@ -187,8 +188,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     try {
       const agent = agents.find(a => a.id === agentId);
       const agentName = agent?.name || agentId;
-
-      info(`Launching session with ${agentName}...`, 3000);
 
       const settingsResponse = await api.call<{
         success: boolean;
@@ -462,7 +461,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
                 <button
                   type="button"
-                  onClick={() => setShowBuildToolDialog(true)}
+                  onClick={openBuildToolDialog}
                   className="group relative inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-slate-700 via-slate-600 to-slate-700 px-6 py-3 text-sm font-bold text-white shadow-[0_0_40px_rgba(100,116,139,0.4)] hover:shadow-[0_0_80px_rgba(100,116,139,0.8)] hover:scale-110 transition-all duration-500"
                 >
                   <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-700" />
@@ -632,7 +631,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       {/* Build Tool Dialog */}
       <Dialog
         isOpen={showBuildToolDialog}
-        onClose={() => setShowBuildToolDialog(false)}
+        onClose={() => {
+          setShowBuildToolDialog(false);
+          setToolDescription('');
+        }}
         title="Build a Custom Tool"
         maxWidth="3xl"
       >
@@ -665,7 +667,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         <div className="flex items-center justify-end gap-3 pt-4 border-t border-blue-400/20">
           <button
             type="button"
-            onClick={() => setShowBuildToolDialog(false)}
+            onClick={() => {
+              setShowBuildToolDialog(false);
+              setToolDescription('');
+            }}
             className="px-6 py-3 rounded-lg text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
           >
             Cancel

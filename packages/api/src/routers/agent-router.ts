@@ -1227,7 +1227,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         if (provider === 'codex') {
           if (storedCodexSessionId) {
             console.log('🔁 [AgentRouter] Resuming Codex session:', storedCodexSessionId);
-            args.push('--resume', storedCodexSessionId, originalQuery);
+            args.push('resume', storedCodexSessionId, originalQuery);
           } else {
             console.log('🆕 [AgentRouter] Creating new Codex session');
             args.push(originalQuery);
@@ -1729,32 +1729,38 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           }
 
           if (codexPendingTool && codexPendingTool.waitingForResult) {
-            if (trimmedLine.startsWith('{') || trimmedLine.startsWith('[')) {
-              codexPendingTool.waitingForResult = false;
-              codexPendingTool.collectingResult = true;
-              codexPendingTool.resultLines = [trimmedLine];
+            codexPendingTool.waitingForResult = false;
+            codexPendingTool.collectingResult = true;
+            codexPendingTool.resultLines = trimmedLine ? [rawLine] : [];
 
+            if (trimmedLine.startsWith('{') || trimmedLine.startsWith('[')) {
               const immediateParse = safeParseJson(trimmedLine);
               if (immediateParse !== null) {
                 finalizeCodexTool(codexPendingTool, immediateParse);
                 codexPendingTool = null;
               }
-              return;
+            } else if (!trimmedLine) {
+              finalizeCodexTool(codexPendingTool, {
+                content: [{ type: 'text', text: '' }],
+                isError: codexPendingTool.isError
+              });
+              codexPendingTool = null;
             }
-
-            // Non-JSON output; treat as plain text result
-            finalizeCodexTool(codexPendingTool, {
-              content: [
-                { type: 'text', text: trimmedLine }
-              ],
-              isError: codexPendingTool.isError
-            });
-            codexPendingTool = null;
             return;
           }
 
           if (codexPendingTool && codexPendingTool.collectingResult) {
-            codexPendingTool.resultLines.push(trimmedLine);
+            if (trimmedLine === '') {
+              const textResult = codexPendingTool.resultLines.join('\n').trim();
+              finalizeCodexTool(codexPendingTool, textResult || {
+                content: [{ type: 'text', text: '' }],
+                isError: codexPendingTool.isError
+              });
+              codexPendingTool = null;
+              return;
+            }
+
+            codexPendingTool.resultLines.push(rawLine);
             const joined = codexPendingTool.resultLines.join('\n');
             const parsed = safeParseJson(joined);
             if (parsed !== null) {

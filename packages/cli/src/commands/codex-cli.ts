@@ -243,9 +243,9 @@ done`;
 
     // Use current working directory for CLI execution, session path only for storage
     const workingDirectory = process.cwd();
-    // Use --resume <session-id> when resuming, otherwise use regular 'codex'
+    // Use 'codex resume <session-id>' when resuming, otherwise use regular 'codex'
     const codexArgs = this.sessionId
-      ? ['--resume', sessionId, ...this.providerArgs]
+      ? ['resume', sessionId, ...this.providerArgs]
       : [...this.providerArgs];
 
     const prefillInitial = Boolean(this.initial);
@@ -362,7 +362,7 @@ done`;
     };
 
     const args = this.sessionId
-      ? ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '-C', workingDirectory, '--resume', sessionId, userCommand]
+      ? ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '-C', workingDirectory, 'resume', sessionId, userCommand]
       : ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', ...this.providerArgs, userCommand];
 
     const sandboxWriteDirs = Array.from(new Set([
@@ -414,7 +414,7 @@ done`;
     const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
     const sandboxReadDirs = this.getSandboxReadOnlyDirectories([path.dirname(codexCliPath)]);
     const codexArgs = this.sessionId
-      ? ['--resume', sessionId, ...this.providerArgs]
+      ? ['resume', sessionId, ...this.providerArgs]
       : [...this.providerArgs];
 
     const { child: codexProcess } = await this.spawnSandboxedProcess(

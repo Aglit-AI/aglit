@@ -6,6 +6,7 @@ import { DEFAULT_MODEL, DEFAULT_MODEL_OPTIONS } from '../config/constants';
 import api from '../hooks/api';
 import { useAgentStore } from './agentStore';
 import { useChatStateStore } from './chatStateStore';
+import { useToastStore } from '../hooks/useToast';
 
 // Utility function for variable substitution
 const substituteVariables = (content: string, contextVariables: Record<string, any>): string => {
@@ -489,7 +490,24 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       id,
     };
 
+    const hasPriorVisibleUserMessage = (currentChat.messages || []).some(existing =>
+      !existing.isHiddenFromUser && existing.from?.id === 'user'
+    );
+
     await useChatStateStore.getState().addMessageToChat(targetChatId, message);
+
+    if (type === 'task' && !isHiddenFromUser && !hasPriorVisibleUserMessage) {
+      const agentStore = useAgentStore.getState();
+      const agentName = agentStore.agents.find(agent => agent.id === currentChat.agentId)?.name
+        || currentChat.agentId
+        || 'Assistant';
+
+      useToastStore.getState().addToast(
+        `Launching session with ${agentName}...`,
+        'info',
+        3000
+      );
+    }
 
     // Auto-trigger AI response for non-hidden task messages (user messages)
     if (type === 'task' && !isHiddenFromUser) {
