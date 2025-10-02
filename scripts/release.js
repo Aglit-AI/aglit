@@ -27,6 +27,33 @@ function updateVersion(newVersion) {
   console.log(`✅ Updated desktop app package.json version to ${newVersion}`);
 }
 
+function tagExists(version) {
+  try {
+    execSync(`git rev-parse v${version}`, { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function findNextAvailableVersion(baseVersion) {
+  const rootDir = path.join(__dirname, '..');
+  const originalCwd = process.cwd();
+  process.chdir(rootDir);
+
+  let version = baseVersion;
+  let parts = version.split('.').map(Number);
+
+  while (tagExists(version)) {
+    console.log(`⚠️  Tag v${version} already exists, incrementing...`);
+    parts[2]++; // Increment patch version
+    version = parts.join('.');
+  }
+
+  process.chdir(originalCwd);
+  return version;
+}
+
 function createGitTag(version) {
   try {
     // Change to root directory for git operations
@@ -34,6 +61,16 @@ function createGitTag(version) {
     const originalCwd = process.cwd();
 
     process.chdir(rootDir);
+
+    // Check if tag exists and find next available version
+    const finalVersion = findNextAvailableVersion(version);
+
+    if (finalVersion !== version) {
+      console.log(`📌 Using next available version: ${finalVersion}`);
+      // Update package.json with the new version
+      updateVersion(finalVersion);
+      version = finalVersion;
+    }
 
     execSync(`git add packages/desktop-app/package.json`, { stdio: 'inherit' });
     execSync(`git commit -m "chore: bump desktop app version to ${version}"`, { stdio: 'inherit' });
@@ -43,6 +80,7 @@ function createGitTag(version) {
     process.chdir(originalCwd);
 
     console.log(`✅ Created git tag v${version}`);
+    return version;
   } catch (error) {
     console.error('❌ Failed to create git tag:', error.message);
     process.exit(1);
