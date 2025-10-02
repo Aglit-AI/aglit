@@ -128,7 +128,11 @@ function extractAndInstall(archivePath, platformConfig) {
     }
 
     // Find the extracted node binary
-    const extractedDir = path.join(extractDir, `node-${NODE_VERSION}-${process.platform}-x64`);
+    // Extract directory name from archive filename (e.g., node-v22.18.0-win-x64.zip -> node-v22.18.0-win-x64)
+    const archiveBasename = path.basename(platformConfig.filename, path.extname(platformConfig.filename));
+    // Handle .tar.gz double extension
+    const dirName = archiveBasename.replace(/\.tar$/, '');
+    const extractedDir = path.join(extractDir, dirName);
 
     // On Windows, node.exe is in root; on Unix it's in bin/
     const sourceBinary = process.platform === 'win32'
