@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle, HelpCircle, Loader2, RotateCcw } from 'lucide-react';
 
 import { typography } from '../../../../components/layouts';
-import { TerminalSecuritySettings } from '../../../../../shared/types/terminal-types';
+import { TerminalSecuritySettings } from '@aglit-ai/types';
 
 interface TerminalProfile {
   id: string;

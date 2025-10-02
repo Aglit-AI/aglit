@@ -61,7 +61,7 @@ export function getCompanyName(providerId: string): string {
 
 export function getCompanyIcon(
   providerId: string
-): React.ComponentType<{ className?: string; size?: number }> {
+): React.ComponentType<{ className?: string; size?: string | number }> {
   const id = (providerId || '').toLowerCase();
   if (id === 'google') return SiGoogle;
   if (id === 'google workspace') return SiGoogle;

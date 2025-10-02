@@ -114,6 +114,7 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       ...process.env,
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+      AGLIT_SESSION_ID: sessionId,
       HOME: sessionPath,
     };
 
@@ -205,6 +206,7 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       ...process.env,
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+      AGLIT_SESSION_ID: sessionId,
       HOME: sessionPath,
     };
 
@@ -262,6 +264,7 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       ...process.env,
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+      AGLIT_SESSION_ID: sessionId,
       HOME: sessionPath,
     };
 

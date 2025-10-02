@@ -1,7 +1,8 @@
 // Type declarations for Electron API exposed via preload script
-import { Message } from '../shared/types/message-types';
+import { Message } from '@aglit-ai/types';
 
 interface ElectronAPI {
+  invoke?: (channel: string, ...args: any[]) => Promise<any>;
   chat: (args: {
     provider: 'openai' | 'anthropic' | 'ollama';
     messages: { role: 'user' | 'assistant' | 'system'; content: string }[];

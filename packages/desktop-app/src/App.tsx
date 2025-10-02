@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import analyticsService from './analytics';
-import { Sidebar } from './components';
 import { BackgroundTaskStatusBar } from './components/background/BackgroundTaskStatusBar';
 import { LLMProviderSetupDialog } from './components/settings/LLMProviderSetupDialog';
 import { ErrorToastContainer } from './components/ui/ErrorToast';
 import { ToastContainer } from './components/ui/ToastNotification';
 import { UpdateNotificationContainer } from './components/ui/UpdateNotification';
+import { Sidebar } from './components/universal/Sidebar';
+import { ConfirmDialog } from './components/universal/Dialog';
 import api from './hooks/api';
 import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
@@ -20,6 +21,7 @@ import { TerminalPage } from './pages/terminal/TerminalPage';
 import { ToolsPage } from './pages/tools/ToolsPage';
 import { VMPage } from './pages/vm/VMPage';
 import { View, useChatStateStore } from './stores/chatStateStore';
+import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 
 // Window typings are declared in src/electron.d.ts
 
@@ -32,8 +34,6 @@ export default function App() {
     currentChatId,
     getChat,
     listChats,
-    startChatStream,
-    stopChatStream,
     setActiveChat,
   } = useChatStateStore();
 
@@ -41,6 +41,10 @@ export default function App() {
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const trafficLightRef = useRef<HTMLDivElement>(null);
+
+  const hasUnsavedChanges = useUnsavedChangesStore(state => state.hasUnsavedChanges());
+  const unsavedChangesMessage = useUnsavedChangesStore(state => state.getWarningMessage());
+  const [pendingNavigationView, setPendingNavigationView] = useState<View | null>(null);
 
   // LLM Provider Setup Dialog
   const [showProviderSetup, setShowProviderSetup] = useState(false);
@@ -205,35 +209,46 @@ export default function App() {
 
   // Start streaming chats for real-time sync
   useEffect(() => {
-    // Load chats on app startup and start streaming for real-time sync
     const initializeChats = async () => {
       try {
-        // First try to load chats directly
         await listChats();
-        // Then start streaming for real-time updates
-        startChatStream();
       } catch (error) {
         console.warn('Failed to initialize chats:', error);
-        // Still try streaming as fallback
-        startChatStream();
       }
     };
 
     initializeChats();
-
-    // Cleanup stream on unmount
-    return () => {
-      stopChatStream();
-    };
-  }, [startChatStream, stopChatStream, listChats]);
+  }, [listChats]);
 
   // Handle sidebar navigation
   const handleSidebarClick = useCallback(
     (view: View) => {
+      if (view === currentView) {
+        return;
+      }
+
+      if (hasUnsavedChanges) {
+        setPendingNavigationView(view);
+        return;
+      }
+
       setActiveChat(null, view);
     },
-    [setActiveChat]
+    [currentView, hasUnsavedChanges, setActiveChat]
   );
+
+  const handleConfirmNavigation = useCallback(() => {
+    if (!pendingNavigationView) {
+      return;
+    }
+
+    setActiveChat(null, pendingNavigationView);
+    setPendingNavigationView(null);
+  }, [pendingNavigationView, setActiveChat]);
+
+  const handleCancelNavigation = useCallback(() => {
+    setPendingNavigationView(null);
+  }, []);
 
   return (
     <div
@@ -347,6 +362,16 @@ export default function App() {
           onProviderSelected={handleProviderSelected}
         />
       )}
+
+      <ConfirmDialog
+        isOpen={pendingNavigationView !== null}
+        onClose={handleCancelNavigation}
+        onConfirm={handleConfirmNavigation}
+        title="Discard Changes?"
+        message={unsavedChangesMessage}
+        confirmText="Leave Page"
+        cancelText="Stay Here"
+      />
     </div>
   );
 }

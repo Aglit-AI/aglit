@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 
 import jsonic from 'jsonic';
 
-import { JSONRPCResponse } from '../../shared/types/api';
+import { JSONRPCResponse } from '@aglit-ai/types';
 import { useChatStateStore } from '../stores/chatStateStore';
 import { useMessageStore } from '../stores/messageStore';
 import { ToolExecutionResult } from '../types/toolTypes';

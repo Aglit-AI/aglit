@@ -1,4 +1,4 @@
-import { AgentToolContext, ToolName } from '../../../shared/types/agent-types';
+import { AgentToolContext, ToolName } from '@aglit-ai/types';
 import api from '../../hooks/api';
 import { useAgentStore } from '../agentStore';
 import { useChatStateStore } from '../chatStateStore';

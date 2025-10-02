@@ -2,7 +2,7 @@ import { Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { AgentConfig } from '../../../shared/types/agent-types';
+import { AgentConfig } from '@aglit-ai/types';
 import api from '../../hooks/api';
 import { useDomainSetup, type RemoteAccessResult } from '../../hooks/useDomainSetup';
 import { useUserContext } from '../../hooks/useUser';

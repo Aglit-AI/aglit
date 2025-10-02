@@ -18,6 +18,7 @@ import {
   ToolMetaInfo,
 } from '../../components/tools/types';
 import api from '../../hooks/api';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { useToast } from '../../hooks/useToast';
 import { AgentSessionDialog } from '../../components/universal/AgentSessionDialog';
 import {
@@ -619,6 +620,12 @@ export function ToolsPage() {
 
   // Combined unsaved changes state
   const hasAnyUnsavedChanges = hasChanges || hasDetailsChanges || detailsSaveStatus === 'saving';
+
+  useUnsavedChangesGuard(
+    'tools-page',
+    hasAnyUnsavedChanges,
+    'You have unsaved changes on the Tools page. Navigating away will discard them. Continue?'
+  );
 
   const handleFieldChange: ToolFieldChangeHandler = useCallback(
     (field, value) => {
@@ -1368,6 +1375,8 @@ export function ToolsPage() {
         agentId={TOOL_BUILDER_AGENT_ID}
         provider={enhanceSessionProvider}
         initialMessage={enhanceSessionInitialMessage}
+        shouldPrefillInitialMessage={false}
+        messagePlaceholder="help me point the electron path to my project, or give it access to the browser tools, and etc."
       />
     </div>
   );

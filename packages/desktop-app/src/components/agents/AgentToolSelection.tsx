@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { Filter, Search } from 'lucide-react';
 
-import { AgentToolContext } from '../../../shared/types/agent-types';
+import { AgentToolContext } from '@aglit-ai/types';
 import { MCPTool } from '../../types/toolTypes';
 import { CategoryFilter } from './CategoryFilter';
 import { ToolCard } from './ToolCard';

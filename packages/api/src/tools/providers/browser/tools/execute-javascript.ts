@@ -16,7 +16,7 @@ export class ExecuteJavaScriptTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Execute JavaScript code in the browser context and capture console output and return values';
+    return 'Execute JavaScript code in the browser context and capture console output and return values. NOTE: Some websites block automated JavaScript execution. If you encounter "You can\'t perform that action" errors or blocked operations, analyze the screenshot (path shown in the tool response text) to identify element coordinates, then use the click and type tools with those x,y coordinates instead.';
   }
 
   get shortDescription(): string {

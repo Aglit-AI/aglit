@@ -10,7 +10,6 @@
     "jsx": "react-jsx",
     "baseUrl": ".",
     "paths": {
-      "@/shared/*": ["../../shared/*"],
       "@/components/*": ["src/components/*"],
       "@/hooks/*": ["src/hooks/*"],
       "@/pages/*": ["src/pages/*"],
@@ -20,5 +19,5 @@
       "@/*": ["src/*"]
     }
   },
-  "include": ["src", "../../shared"]
+  "include": ["src"]
 }

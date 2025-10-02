@@ -1,12 +1,9 @@
 import { SessionConversation } from '@aglit-ai/types';
-import { X, MessageCircle, Wrench, ChevronDown, ChevronUp, Bot, Send, Terminal, Loader2 } from 'lucide-react';
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { Bot, ChevronDown, ChevronUp, MessageCircle, Send, Wrench, X } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import MarkdownRenderer from './MarkdownRenderer';
-import { Dialog } from './Dialog';
-import api from '../../hooks/api';
-import { useToast } from '../../hooks/useToast';
 
 interface SessionViewerDialogProps {
   isOpen: boolean;
@@ -22,7 +19,6 @@ interface SessionViewerDialogProps {
   followUpProvider?: 'claude' | 'codex';
   onFollowUpProviderChange?: (provider: 'claude' | 'codex') => void;
   providerOptions?: Array<{ value: 'claude' | 'codex'; label: string }>;
-  canSendFollowUp?: boolean;
   followUpHelperText?: string;
   viewMode?: 'full' | 'latest';
 }
@@ -41,20 +37,14 @@ export function SessionViewerDialog({
   followUpProvider,
   onFollowUpProviderChange,
   providerOptions,
-  canSendFollowUp = false,
   followUpHelperText,
   viewMode = 'full'
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [showRawJson, setShowRawJson] = useState<Set<number>>(new Set());
-  const [openingTerminalSessionId, setOpeningTerminalSessionId] = useState<string | null>(null);
-  const [terminalSessionStatus, setTerminalSessionStatus] = useState<'unknown' | 'checking' | 'available' | 'missing'>('unknown');
-  const [sessionClosedDialogOpen, setSessionClosedDialogOpen] = useState(false);
-  const [sessionClosedId, setSessionClosedId] = useState<string | null>(null);
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const wasAtBottomRef = useRef(true);
-  const toast = useToast();
 
   const STATUS_LINE_REGEX = /^\s*\[[^\]]*\]\s*(tokens used:|thinking)/i;
 
@@ -150,6 +140,8 @@ export function SessionViewerDialog({
     { value: 'codex' as const, label: 'Codex' }
   ];
 
+  const followUpDisabled = isSendingFollowUp || isStreaming || !followUpMessage.trim();
+
   const toggleToolExpanded = (index: number) => {
     setExpandedTools(prev => {
       const next = new Set(prev);
@@ -220,123 +212,9 @@ export function SessionViewerDialog({
   // Combine messages and tool executions into a unified timeline
   const timelineItems: Array<{ type: 'message' | 'tool'; timestamp: Date; data: any }> = [];
 
-  const getTerminalSessionInfo = (execution: any): { sessionId: string; headless?: boolean } | null => {
-    if (!execution) return null;
-
-    const metadataCandidates = [
-      execution.metadata,
-      execution.fullToolData?.metadata,
-      execution.fullToolData?.response?._meta,
-      execution.fullToolData?.response?.metadata
-    ].filter(Boolean);
-
-    for (const candidate of metadataCandidates) {
-      const sessionId = candidate?.sessionId || candidate?.session_id || candidate?.terminalSessionId;
-      if (sessionId) {
-        return {
-          sessionId,
-          headless: candidate?.isHeadless ?? candidate?.headless
-        };
-      }
-    }
-
-    const fallbackSessionId = execution.arguments?.sessionId || execution.fullToolData?.request?.arguments?.sessionId;
-    if (fallbackSessionId) {
-      return {
-        sessionId: fallbackSessionId,
-        headless: execution.metadata?.isHeadless ?? execution.metadata?.headless
-      };
-    }
-
-    return null;
-  };
-
-  const handleOpenTerminalWindow = async (sessionId: string) => {
-    if (!sessionId) return;
-
-    try {
-      setOpeningTerminalSessionId(sessionId);
-      await api.call({
-        method: 'POST',
-        path: `/terminal/sessions/${sessionId}/open-window`
-      });
-      toast.success('Terminal window opened');
-      setTerminalSessionStatus('available');
-    } catch (error: any) {
-      const statusCode = error?.status ?? error?.response?.status;
-
-      console.error('[SessionViewerDialog] Failed to open terminal window:', error);
-
-      if (statusCode === 404) {
-        setSessionClosedId(sessionId);
-        setSessionClosedDialogOpen(true);
-        setTerminalSessionStatus('missing');
-      } else {
-        const message = error?.message || 'Failed to open terminal window';
-        toast.error(message);
-      }
-    } finally {
-      setOpeningTerminalSessionId(null);
-    }
-  };
-
-  const headerTerminalInfo = React.useMemo(() => {
-    const toolExecutions = session?.toolExecutions ?? [];
-
-    for (const execution of toolExecutions) {
-      const info = getTerminalSessionInfo(execution);
-      if (info?.sessionId) {
-        return info;
-      }
-    }
-
-    return null;
-  }, [session?.toolExecutions]);
-
-  useEffect(() => {
-    let isMounted = true;
-
-    if (!headerTerminalInfo?.sessionId) {
-      setTerminalSessionStatus('unknown');
-      return () => {
-        isMounted = false;
-      };
-    }
-
-    const sessionId = headerTerminalInfo.sessionId;
-    setTerminalSessionStatus('checking');
-
-    (async () => {
-      try {
-        await api.call({ method: 'GET', path: `/terminal/sessions/${sessionId}` });
-        if (isMounted) {
-          setTerminalSessionStatus('available');
-        }
-      } catch (error: any) {
-        const statusCode = error?.status ?? error?.response?.status;
-        if (isMounted) {
-          setTerminalSessionStatus(statusCode === 404 ? 'missing' : 'available');
-        }
-      }
-    })().catch(() => {
-      if (isMounted) {
-        setTerminalSessionStatus('available');
-      }
-    });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [headerTerminalInfo?.sessionId]);
-
   if (!isOpen || !session) {
     return null;
   }
-
-  console.log('[SessionViewerDialog] Building timeline:', {
-    messageCount: session?.messages?.length || 0,
-    toolExecutionCount: session?.toolExecutions?.length || 0
-  });
 
   if (session?.messages) {
     session.messages.forEach(message => {
@@ -350,7 +228,6 @@ export function SessionViewerDialog({
   }
 
   if (session?.toolExecutions) {
-    console.log('[SessionViewerDialog] Adding tool executions:', session.toolExecutions);
     session.toolExecutions.forEach(execution => {
       timelineItems.push({
         type: 'tool',
@@ -367,8 +244,6 @@ export function SessionViewerDialog({
 
   // Always show the full conversation timeline so nothing important is hidden
   filteredTimeline = timelineItems;
-
-  console.log('[SessionViewerDialog] Timeline items:', timelineItems.length, 'filtered:', filteredTimeline.length, 'mode:', viewMode);
 
   const providerLabel = session.metadata.provider || 'unknown';
   const isCodexProvider = providerLabel.toLowerCase() === 'codex';
@@ -396,33 +271,10 @@ export function SessionViewerDialog({
               <span className="capitalize">{modelLabel}</span>
             </div>
             <p className="mt-2 text-[11px] leading-relaxed text-amber-200/80 max-w-xl">
-              Data will be sent to your AI provider. Avoid asking requests that may involve sensitive data unless you&apos;ve explicitly opted out from the provider storing data.
+              Data will be sent to your AI provider to help process the request.
             </p>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0 ml-4">
-            {headerTerminalInfo?.sessionId && terminalSessionStatus !== 'missing' && (
-              <button
-                type="button"
-                onClick={() => handleOpenTerminalWindow(headerTerminalInfo.sessionId)}
-                className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border border-purple-500/40 bg-slate-900/70 text-purple-100 hover:border-purple-400/70 hover:text-purple-50 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
-                disabled={
-                  openingTerminalSessionId === headerTerminalInfo.sessionId ||
-                  terminalSessionStatus === 'checking'
-                }
-              >
-                {openingTerminalSessionId === headerTerminalInfo.sessionId || terminalSessionStatus === 'checking' ? (
-                  <Loader2 size={14} className="animate-spin" />
-                ) : (
-                  <Terminal size={14} />
-                )}
-                {terminalSessionStatus === 'checking' ? 'Checking…' : 'View in Terminal'}
-              </button>
-            )}
-            {headerTerminalInfo?.sessionId && terminalSessionStatus === 'missing' && (
-              <span className="text-xs text-slate-500 italic">
-                Terminal session ended
-              </span>
-            )}
             <button
               onClick={onClose}
               className="p-2 rounded-lg hover:bg-slate-800 transition-colors"
@@ -738,7 +590,7 @@ export function SessionViewerDialog({
                 ) : (
                   <button
                     onClick={onSendFollowUp}
-                    disabled={!canSendFollowUp || isSendingFollowUp || isStreaming}
+                    disabled={followUpDisabled}
                     className="absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white shadow-[0_0_20px_rgba(59,130,246,0.35)] hover:shadow-[0_0_35px_rgba(59,130,246,0.55)] transition-all disabled:opacity-60 disabled:cursor-not-allowed"
                     type="button"
                     aria-label="Send follow-up"
@@ -759,38 +611,5 @@ export function SessionViewerDialog({
     </div>
   );
 
-  return (
-    <>
-      {ReactDOM.createPortal(content, document.body)}
-      <Dialog
-        isOpen={sessionClosedDialogOpen}
-        onClose={() => {
-          setSessionClosedDialogOpen(false);
-          setSessionClosedId(null);
-        }}
-        title="Terminal Session Ended"
-        maxWidth="sm"
-      >
-        <div className="space-y-4">
-          <p className="text-sm text-blue-100/80">
-            The terminal session
-            {sessionClosedId ? ` “${sessionClosedId}”` : ''} has already closed.
-            Start a new command run to open a fresh session.
-          </p>
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => {
-                setSessionClosedDialogOpen(false);
-                setSessionClosedId(null);
-              }}
-              className="px-4 py-2 rounded-lg border border-blue-400/40 text-blue-100 hover:bg-blue-500/20 transition-colors"
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      </Dialog>
-    </>
-  );
+  return ReactDOM.createPortal(content, document.body);
 }

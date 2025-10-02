@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { Clock, Copy, Plus, Search, Settings, Shield, Sparkles, Terminal, Trash2, Upload, Users, Wrench } from 'lucide-react';
 
-import { AgentSecurityConfig, AgentToolContext, ToolName } from '../../../shared/types/agent-types';
+import { AgentSecurityConfig, AgentToolContext, ToolName } from '@aglit-ai/types';
 import { EnableAgentModal } from '../../components/agents/EnableAgentModal';
 import { AgentStatusIndicator } from '../../components/agents/OnlineStatusIndicator';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FilterPills, FooterAction, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
@@ -16,6 +16,7 @@ import { useAgents, useCreateAgent, useDeleteAgent, useExecuteAgentTool, useGetA
 import { useClaudeDesktop } from '../../hooks/useClaudeDesktop';
 import { useGemini } from '../../hooks/useGemini';
 import { useInfiniteScroll } from '../../hooks/useInfiniteScroll';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { useToast } from '../../hooks/useToast';
 import {
   useAllTools,
@@ -787,6 +788,12 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
 
   // Combined unsaved changes state (after all useState declarations)
   const hasAnyUnsavedChanges = hasUnsavedChanges || hasDetailsChanges || detailsSaveStatus === 'saving';
+
+  useUnsavedChangesGuard(
+    'agents-page',
+    hasAnyUnsavedChanges,
+    'You have unsaved changes on the Agents page. Navigating away will discard them. Continue?'
+  );
 
   // Initialize form data when current agent changes
   React.useEffect(() => {
@@ -1807,6 +1814,8 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         agentId={AGENT_BUILDER_AGENT_ID}
         provider={enhanceSessionProvider}
         initialMessage={enhanceSessionInitialMessage}
+        shouldPrefillInitialMessage={false}
+        messagePlaceholder="help me point the electron path to my project, or give it access to the browser tools, and etc."
       />
 
       {/* Tool Test Modal */}

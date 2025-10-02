@@ -1276,6 +1276,37 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           return null;
         };
 
+        const parseCodexHistorySessionIds = (content: string, context: string): string[] => {
+          const trimmed = content.trim();
+          if (!trimmed) {
+            return [];
+          }
+
+          const lines = trimmed.split(/\r?\n/);
+          const sessionIds: string[] = [];
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line) {
+              continue;
+            }
+
+            try {
+              const record = JSON.parse(line);
+              if (record && typeof record.session_id === 'string') {
+                const sessionIdCandidate = record.session_id.trim();
+                if (sessionIdCandidate) {
+                  sessionIds.push(sessionIdCandidate);
+                }
+              }
+            } catch (parseError) {
+              console.warn(`⚠️ [AgentRouter] Failed to parse Codex history ${context} line:`, parseError);
+            }
+          }
+
+          return sessionIds;
+        };
+
         const getNewCodexSessionIdFromHistory = (initialSize: number): string | null => {
           try {
             if (!fs.existsSync(codexHistoryPath)) {
@@ -1283,34 +1314,23 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             }
 
             const historyBuffer = fs.readFileSync(codexHistoryPath);
-            if (historyBuffer.length <= initialSize) {
+            if (historyBuffer.length === 0) {
               return null;
             }
 
-            const appendedContent = historyBuffer.slice(initialSize).toString('utf-8');
-            if (!appendedContent.trim()) {
-              return null;
+            const appendedContent = historyBuffer.length > initialSize
+              ? historyBuffer.slice(initialSize).toString('utf-8')
+              : '';
+
+            const appendedSessionIds = parseCodexHistorySessionIds(appendedContent, 'delta');
+            if (appendedSessionIds.length > 0) {
+              return appendedSessionIds[appendedSessionIds.length - 1];
             }
 
-            const lines = appendedContent.trim().split(/\r?\n/);
-            const sessionIds: string[] = [];
-
-            for (const rawLine of lines) {
-              const line = rawLine.trim();
-              if (!line) continue;
-
-              try {
-                const record = JSON.parse(line);
-                if (record && typeof record.session_id === 'string' && record.session_id.trim()) {
-                  sessionIds.push(record.session_id.trim());
-                }
-              } catch (parseError) {
-                console.warn('⚠️ [AgentRouter] Failed to parse Codex history line:', parseError);
-              }
-            }
-
-            if (sessionIds.length > 0) {
-              return sessionIds[sessionIds.length - 1];
+            const fullSessionIds = parseCodexHistorySessionIds(historyBuffer.toString('utf-8'), 'full');
+            if (fullSessionIds.length > 0) {
+              console.log('ℹ️ [AgentRouter] Falling back to latest Codex session ID from full history log');
+              return fullSessionIds[fullSessionIds.length - 1];
             }
           } catch (error) {
             console.warn('⚠️ [AgentRouter] Failed to read Codex history:', error);
@@ -1448,32 +1468,116 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             const codexCliExecutable = PathManager.getCodexCliPath();
             const mcpServerPath = PathManager.getMCPStandalonePath();
 
-            const removalTargets = [
-              'aglit-tool-builder',
-              'aglit-agent-builder',
-              'aglit-browser-explorer',
-              codexServerName,
-            ];
+            const removeCodexServers = () => {
+              const serversToRemove = new Set<string>();
 
-            for (const target of removalTargets) {
-              try {
-                spawnSync(
-                  nodeExecutable,
-                  [
-                    codexCliExecutable,
-                    'mcp',
-                    'remove',
-                    target
-                  ],
-                  {
-                    env: process.env,
-                    stdio: 'ignore'
+              const collectServersFromJson = () => {
+                try {
+                  const listResult = spawnSync(
+                    nodeExecutable,
+                    [
+                      codexCliExecutable,
+                      'mcp',
+                      'list',
+                      '--json'
+                    ],
+                    {
+                      env: process.env,
+                      stdio: ['ignore', 'pipe', 'pipe'],
+                      encoding: 'utf8'
+                    }
+                  );
+
+                  if (!listResult.error && typeof listResult.stdout === 'string' && listResult.stdout.trim()) {
+                    try {
+                      const parsed = JSON.parse(listResult.stdout.trim());
+                      const extract = (value: any): string[] => {
+                        if (Array.isArray(value)) {
+                          return value
+                            .map(entry => typeof entry?.name === 'string' ? entry.name.trim() : null)
+                            .filter((name): name is string => Boolean(name));
+                        }
+                        return [];
+                      };
+
+                      const fromRoot = extract(parsed);
+                      const fromServersArray = extract((parsed as any)?.servers);
+
+                      [...fromRoot, ...fromServersArray].forEach(name => {
+                        if (name) {
+                          serversToRemove.add(name);
+                        }
+                      });
+                    } catch (parseError) {
+                      console.warn('⚠️ [AgentRouter] Failed to parse Codex MCP list JSON:', parseError);
+                    }
                   }
-                );
-              } catch (removeError) {
-                console.warn(`⚠️ [AgentRouter] Failed to remove Codex MCP server ${target}:`, removeError);
+                } catch (jsonError) {
+                  console.warn('⚠️ [AgentRouter] Failed to list Codex MCP servers with --json:', jsonError);
+                }
+              };
+
+              const collectServersFromText = () => {
+                try {
+                  const listResult = spawnSync(
+                    nodeExecutable,
+                    [
+                      codexCliExecutable,
+                      'mcp',
+                      'list'
+                    ],
+                    {
+                      env: process.env,
+                      stdio: ['ignore', 'pipe', 'pipe'],
+                      encoding: 'utf8'
+                    }
+                  );
+
+                  const stdout = typeof listResult.stdout === 'string' ? listResult.stdout : '';
+                  stdout
+                    .split(/\r?\n/)
+                    .map((line: string) => line.trim())
+                    .forEach((line: string) => {
+                      const match = line.match(/^([A-Za-z0-9._-]+):/);
+                      if (match && match[1]) {
+                        serversToRemove.add(match[1]);
+                      }
+                    });
+                } catch (textError) {
+                  console.warn('⚠️ [AgentRouter] Failed to list Codex MCP servers (text mode):', textError);
+                }
+              };
+
+              collectServersFromJson();
+              if (serversToRemove.size === 0) {
+                collectServersFromText();
               }
-            }
+
+              // Ensure the target server is removed even if listing returned nothing
+              serversToRemove.add(codexServerName);
+
+              for (const serverName of serversToRemove) {
+                try {
+                  spawnSync(
+                    nodeExecutable,
+                    [
+                      codexCliExecutable,
+                      'mcp',
+                      'remove',
+                      serverName
+                    ],
+                    {
+                      env: process.env,
+                      stdio: 'ignore'
+                    }
+                  );
+                } catch (removeError) {
+                  console.warn(`⚠️ [AgentRouter] Failed to remove Codex MCP server ${serverName}:`, removeError);
+                }
+              }
+            };
+
+            removeCodexServers();
 
             try {
               const setupResult = spawnSync(

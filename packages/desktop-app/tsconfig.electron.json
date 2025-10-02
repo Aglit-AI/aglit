@@ -16,7 +16,6 @@
       "@aglit-ai/types": ["../types/src"],
       "@aglit-ai/types/*": ["../types/src/*"],
       "@electron/*": ["electron/*"],
-      "@shared/*": ["shared/*"],
       "@modelcontextprotocol/sdk/server": [
         "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/server/index"
       ],
@@ -28,6 +27,6 @@
       ]
     }
   },
-  "include": ["electron", "shared"],
+  "include": ["electron"],
   "exclude": ["dist-electron"]
 }

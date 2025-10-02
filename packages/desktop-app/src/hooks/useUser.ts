@@ -2,13 +2,15 @@ import { useCallback, useState } from 'react';
 
 import { create } from 'zustand';
 
-import {
+import type {
   AllToolsResponse,
   AvailableToolsResponse,
   ToolCategoriesResponse,
   UserToolsResponse,
-} from '../../shared/types/agent-types';
-import type { Plan, SubscriptionStatusResponse, UserSubscriptionData } from '@aglit-ai/types';
+  Plan,
+  SubscriptionStatusResponse,
+  UserSubscriptionData,
+} from '@aglit-ai/types';
 import { MCPTool } from '../types/toolTypes';
 import api from './api';
 

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-import { AgentSecurityConfig, AgentToolContext, ToolName } from '../../shared/types/agent-types';
+import { AgentSecurityConfig, AgentToolContext, ToolName } from '@aglit-ai/types';
 import api from '../hooks/api';
 
 // Default contexts for each tool
@@ -39,6 +39,7 @@ export interface ApiKey {
 export interface Agent {
   id: string;
   name: string;
+  description?: string;
   systemPrompt?: string;
   shortDescription?: string;
   successCriteria?: string;
@@ -103,6 +104,8 @@ const getDefaultAgentById = async (agentId: string = 'd0a6b7c8-5f48-6db1-ce4f-1a
     return {
       id: 'd0a6b7c8-5f48-6db1-ce4f-1a7b8c9d0e1f',
       name: 'Executive Assistant (Google)',
+      description:
+        'A ready-to-use executive assistant configured with Google Workspace tools for email, calendar, contacts, and document workflows.',
       toolIds: [
         'google_calendar_list',
         'google_drive_list',

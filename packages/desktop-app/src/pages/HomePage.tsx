@@ -291,7 +291,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         typeof profile?.name === 'string' && profile.name.toLowerCase() === name.toLowerCase()
       );
 
-      const sandboxProfile = selectProfile('Session Sandboxed');
+      const sandboxProfile = selectProfile('Session Sandbox');
       const globalProfile = selectProfile('Default Global');
 
       const profileId = sandboxProfile?.id || globalProfile?.id || profiles[0]?.id;

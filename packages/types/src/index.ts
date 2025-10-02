@@ -12,7 +12,8 @@ export {
   MCPAudienceMetadata,
   AudienceTextContent,
   ExtendedJSONSchema,
-  ExtendedJSONSchemaProperty
+  ExtendedJSONSchemaProperty,
+  JSONRPCResponse
 } from './api';
 
 // Re-export MCP types

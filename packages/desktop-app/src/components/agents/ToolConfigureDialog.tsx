@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 
 import { Flag, Settings as SettingsIcon, Shield, User, Lock, Tag, X } from 'lucide-react';
 
-import { AgentToolContext } from '../../../shared/types/agent-types';
+import { AgentToolContext } from '@aglit-ai/types';
 import { MCPTool } from '../../types/toolTypes';
 import { Dialog } from '../universal/Dialog';
 import { GradientButton } from '../universal/GradientButton';

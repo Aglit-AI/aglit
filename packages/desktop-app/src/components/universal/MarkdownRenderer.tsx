@@ -40,7 +40,7 @@ const baseComponents: Components = {
   pre: ({ className, children, ...props }) => (
     <pre
       className={cn(
-        'overflow-x-auto rounded-lg bg-slate-800/10 dark:bg-slate-900 p-3',
+        'overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 text-slate-900 shadow-sm dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-100 p-3',
         className
       )}
       {...props}
@@ -48,7 +48,7 @@ const baseComponents: Components = {
       {children}
     </pre>
   ),
-  code: ({ node, inline, className, children, ...props }) => {
+  code: ({ node, inline, className, children, ...props }: any) => {
     const childArray = Array.isArray(children) ? children : [children];
     const rawContent = childArray.filter(Boolean).map(String).join('');
     const startLine = (node as any)?.position?.start?.line;
@@ -64,7 +64,7 @@ const baseComponents: Components = {
       return (
         <code
           className={cn(
-            'px-1 py-0.5 rounded bg-slate-800/10 dark:bg-slate-100/10 font-mono text-[0.85em]',
+            'px-1.5 py-0.5 rounded border border-slate-200 bg-slate-100 font-mono text-[0.85em] text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100',
             className
           )}
           {...props}
@@ -75,7 +75,14 @@ const baseComponents: Components = {
     }
 
     return (
-      <code className={cn('block w-full font-mono text-sm leading-relaxed', className)} {...props}>
+      <code
+        className={cn(
+          'block w-full font-mono text-sm leading-relaxed text-slate-800 dark:text-slate-100',
+          'bg-transparent',
+          className
+        )}
+        {...props}
+      >
         {content}
       </code>
     );

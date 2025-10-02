@@ -1,4 +1,4 @@
-import { ExtendedJSONSchema, JSONRPCResponse, RequestOptions } from '../../shared/types/api';
+import { ExtendedJSONSchema, JSONRPCResponse, RequestOptions } from '@aglit-ai/types';
 
 // MCP Connection interface
 export interface MCPConnection {
@@ -15,10 +15,14 @@ export interface MCPTool {
   name: string;
   description: string;
   providerId?: string;
+  category?: string;
   categories?: string[];
+  tags?: string[];
   requiredScopes?: string[];
   inputSchema?: ExtendedJSONSchema;
   outputSchema?: ExtendedJSONSchema;
+  security?: Record<string, unknown>;
+  isDefault?: boolean;
 }
 
 // MCP Provider interface

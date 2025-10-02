@@ -2,6 +2,87 @@
 import { ExtendedJSONSchema } from './api';
 import type { AgentSecurityConfig } from './vm-types';
 
+// Strongly typed tool names shared across clients
+export type ToolName =
+  | 'google_calendar_list'
+  | 'google_drive_list'
+  | 'google_drive_read_file'
+  | 'google_drive_write_file'
+  | 'gmail_list_messages'
+  | 'gmail_send_message'
+  | 'google_gmail_list'
+  | 'google_gmail_send'
+  | 'google_find_contact'
+  | 'get_system_prompt'
+  | 'conversation_complete'
+  | 'cite_document'
+  | 'list_tool_names'
+  | 'get_tool_details'
+  | 'execute_tool'
+  | 'create_agent'
+  | 'update_agent'
+  | 'list_agents'
+  | 'get_agent'
+  | 'create_tool'
+  | 'search_conversation'
+  | 'delegate'
+  | 'open_browser'
+  | 'navigate'
+  | 'click'
+  | 'type'
+  | 'close_browser'
+  | 'snapshot'
+  | 'list_tabs'
+  | 'open_tab'
+  | 'close_tab'
+  | 'switch_tab'
+  | 'start_recording'
+  | 'stop_recording'
+  | 'list_user_tools'
+  | 'get_user_tool'
+  | 'update_user_tool'
+  | 'update_tool'
+  | 'test_tool'
+  | 'navigate_to_url'
+  | 'click_element'
+  | 'fill_input'
+  | 'get_text_content'
+  | 'get_page_title'
+  | 'get_page_url'
+  | 'take_screenshot'
+  | 'close_browser_session'
+  | 'close_all_browser_sessions'
+  | 'browse_website'
+  | 'close_browser_mcp'
+  | 'find_element_by_description'
+  | 'type_text'
+  | 'wait_for_element'
+  | 'screenshot'
+  | 'execute_javascript'
+  | 'get_console_logs'
+  | 'search_network_logs'
+  | 'get_network_log_details'
+  | 'get_accessibility_tree'
+  | 'get_page_elements'
+  | 'input_text'
+  | 'scroll_page'
+  | 'extract_page_content'
+  | 'start_record'
+  | 'end_record'
+  | 'claude_code'
+  | 'open_terminal'
+  | 'terminal_type'
+  | 'view_terminal'
+  | 'close_terminal'
+  | 'terminal_snapshot'
+  | 'github_operations'
+  | 'github_create_pr_with_media'
+  | 'codex_execute'
+  | 'codex_agent_select'
+  | 'codex_config';
+
+export type ToolIdentifier = ToolName | string;
+
 export interface AgentTool {
   id: string;
   name: string;
@@ -36,12 +117,6 @@ export interface AgentToolContext {
   category?: string;
 }
 
-// Legacy security configuration for agents (deprecated - use AgentSecurityConfig from vm-types)
-export interface LegacyAgentSecurityConfig {
-  browserProfileId?: string; // Optional - defaults to system default
-  terminalProfileId?: string; // Optional - defaults to system default
-}
-
 // Access control configuration for agents
 export interface AgentAccessControl {
   allowedEmails: string[];
@@ -59,16 +134,13 @@ export interface ApiKey {
 
 export interface AgentConfig {
   id: string;
-  toolIds: string[];
+  toolIds: ToolIdentifier[];
 
   // Consolidated tool context structure
   toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>>;
 
-  // Security configuration (import AgentSecurityConfig from vm-types for new VM-based security)
-  securityConfig?: LegacyAgentSecurityConfig;
-
-  // VM-based security configuration (new approach with real-machine vs virtual-machine modes)
-  vmSecurityConfig?: AgentSecurityConfig; // Imported from vm-types
+  // Security configuration
+  securityConfig?: AgentSecurityConfig;
 
   // Access control configuration
   accessControl?: AgentAccessControl;
@@ -101,7 +173,8 @@ export const AgentConfigHelpers = {
    * Gets tool context (custom description) with fallback to default
    */
   getToolContext(agentConfig: AgentConfig, toolId: string, defaultContext?: string): string {
-    const customDescription = agentConfig.toolIdToAgentSpecificToolContext[toolId]?.customDescription;
+    const context = agentConfig.toolIdToAgentSpecificToolContext as Record<string, AgentToolContext | undefined>;
+    const customDescription = context[toolId]?.customDescription;
     return customDescription || defaultContext || `Use the ${toolId} tool`;
   },
 
@@ -109,35 +182,40 @@ export const AgentConfigHelpers = {
    * Gets auto-execute setting
    */
   getAutoExecute(agentConfig: AgentConfig, toolId: string): boolean {
-    return agentConfig.toolIdToAgentSpecificToolContext[toolId]?.autoExecute ?? false;
+    const context = agentConfig.toolIdToAgentSpecificToolContext as Record<string, AgentToolContext | undefined>;
+    return context[toolId]?.autoExecute ?? false;
   },
 
   /**
    * Gets security settings
    */
   getSecuritySettings(agentConfig: AgentConfig, toolId: string): Record<string, any> | undefined {
-    return agentConfig.toolIdToAgentSpecificToolContext[toolId]?.securitySettings;
+    const context = agentConfig.toolIdToAgentSpecificToolContext as Record<string, AgentToolContext | undefined>;
+    return context[toolId]?.securitySettings;
   },
 
   /**
    * Gets tool metadata
    */
   getToolMetadata(agentConfig: AgentConfig, toolId: string): AgentTool | undefined {
-    return agentConfig.toolIdToAgentSpecificToolContext[toolId]?.toolMetadata;
+    const context = agentConfig.toolIdToAgentSpecificToolContext as Record<string, AgentToolContext | undefined>;
+    return context[toolId]?.toolMetadata;
   },
 
   /**
    * Gets fixed input values
    */
   getFixedInputs(agentConfig: AgentConfig, toolId: string): Record<string, any> | undefined {
-    return agentConfig.toolIdToAgentSpecificToolContext[toolId]?.fixedInputs;
+    const context = agentConfig.toolIdToAgentSpecificToolContext as Record<string, AgentToolContext | undefined>;
+    return context[toolId]?.fixedInputs;
   },
 
   /**
    * Updates tool context in the consolidated structure
    */
   updateToolContext(agentConfig: AgentConfig, toolId: string, updates: Partial<AgentToolContext>): AgentConfig {
-    const currentContext = agentConfig.toolIdToAgentSpecificToolContext[toolId] || {};
+    const context = agentConfig.toolIdToAgentSpecificToolContext as Record<string, AgentToolContext | undefined>;
+    const currentContext = context[toolId] || {};
 
     return {
       ...agentConfig,

@@ -1,4 +1,4 @@
-import { AgentToolContext } from '@/shared/types/agent-types';
+import { AgentToolContext } from '@aglit-ai/types';
 import { MCPTool } from '@/types/toolTypes';
 
 import React, { useState } from 'react';
@@ -147,8 +147,8 @@ export function ToolCard({
         disabled
           ? 'bg-neutral-50/50 dark:bg-neutral-800/20 border-neutral-200 dark:border-neutral-700 opacity-60 cursor-not-allowed'
           : isSelected
-          ? 'bg-neutral-100/80 dark:bg-neutral-800/60 border-neutral-300 dark:border-neutral-600 shadow-sm hover:shadow-md ring-1 ring-neutral-300/50 dark:ring-neutral-600/30 cursor-pointer'
-          : 'bg-white dark:bg-neutral-50 border-neutral-200 dark:border-neutral-300 hover:border-neutral-300 dark:hover:border-neutral-400 hover:shadow-md cursor-pointer'
+          ? 'bg-neutral-100/80 dark:bg-neutral-700/60 border-neutral-300 dark:border-neutral-500 shadow-sm hover:shadow-md ring-1 ring-neutral-300/50 dark:ring-neutral-500/40 cursor-pointer'
+          : 'bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-700 hover:border-neutral-300 dark:hover:border-neutral-600 hover:shadow-md cursor-pointer'
       }`}
     >
       {/* Tool header */}
@@ -162,7 +162,7 @@ export function ToolCard({
               className={`text-sm font-medium ${
                 isSelected || isMandatory
                   ? 'text-neutral-900 dark:text-neutral-100'
-                  : 'text-neutral-800 dark:text-neutral-200'
+                  : 'text-neutral-800 dark:text-neutral-100'
               }`}
             >
               {getToolDisplayName(tool)}
@@ -192,7 +192,7 @@ export function ToolCard({
       <div className="px-3 pb-3 flex flex-col flex-1">
         <div className="flex-1">
           {tool.description && (
-            <p className="text-xs leading-relaxed line-clamp-3 mb-2 text-neutral-500 dark:text-neutral-600">
+            <p className="text-xs leading-relaxed line-clamp-3 mb-2 text-neutral-500 dark:text-neutral-400">
               {tool.description}
             </p>
           )}

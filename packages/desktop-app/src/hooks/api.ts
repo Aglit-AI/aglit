@@ -289,11 +289,26 @@ class UnifiedAPIService {
     });
   }
 
-  async executeAgentTool(agentId: string, payload: { params: { name: string; arguments: any } }): Promise<any> {
+  async executeAgentTool(
+    agentId: string,
+    payload:
+      | { params: { name: string; arguments: any }; userId?: string }
+      | { toolName: string; arguments: any; userId?: string }
+  ): Promise<any> {
+    const body = 'params' in payload
+      ? payload
+      : {
+          params: {
+            name: payload.toolName,
+            arguments: payload.arguments,
+          },
+          ...(payload.userId ? { userId: payload.userId } : {}),
+        };
+
     return await this.call({
       method: 'POST',
       path: `/agents/${agentId}/tools/execute`,
-      body: payload,
+      body,
     });
   }
 }
