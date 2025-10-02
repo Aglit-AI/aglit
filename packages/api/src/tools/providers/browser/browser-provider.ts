@@ -19,6 +19,7 @@ import { SwitchTabTool } from './tools/switch-tab';
 import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
 import { SnapshotTool } from './tools/snapshot';
+import { FocusBrowserTool } from './tools/focus-browser';
 
 @injectable()
 export class BrowserProvider implements ToolProvider {
@@ -46,6 +47,7 @@ export class BrowserProvider implements ToolProvider {
       TypeTool,
       CloseBrowserTool,
       ExecuteJavaScriptTool,
+      FocusBrowserTool,
       // Individual tab management tools (replaces TabActionTool)
       ListTabsTool,
       OpenTabTool,
