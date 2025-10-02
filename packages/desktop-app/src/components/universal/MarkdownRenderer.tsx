@@ -80,6 +80,17 @@ const baseComponents: Components = {
       </code>
     );
   },
+  a: ({ className, children, ...props }) => (
+    <a
+      className={cn(
+        'text-sky-400 underline decoration-sky-400/50 underline-offset-2 transition-colors hover:text-sky-300 hover:decoration-sky-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 rounded-sm px-0.5 py-0.5',
+        className
+      )}
+      {...props}
+    >
+      {children}
+    </a>
+  ),
 };
 
 export function MarkdownRenderer({

@@ -7,8 +7,8 @@ import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useAgentStore } from '../../stores/agentStore';
 import { ensureAskPrefix } from '../../utils/messagePrefix';
-import { SessionViewerDialog } from './SessionViewerDialog';
 import { Dialog } from './Dialog';
+import { SessionViewerDialog } from './SessionViewerDialog';
 
 type Provider = 'claude' | 'codex';
 
@@ -44,6 +44,7 @@ export function AgentSessionDialog({
   const cancelRequestedRef = useRef(false);
   const codexStreamBufferRef = useRef('');
   const autoLaunchTriggeredRef = useRef(false);
+  const activeStreamStorageKeyRef = useRef<string | null>(null);
 
   const { info } = useToast();
   const agents = useAgentStore(state => state.agents);
@@ -82,6 +83,39 @@ export function AgentSessionDialog({
     setLoading(false);
   }, [isOpen, provider, initialMessage]);
 
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    const currentId = currentSession?.id || sessionId || null;
+    if (!currentId) return;
+
+    const key = `agent-session-stream-${currentId}`;
+    if (activeStreamStorageKeyRef.current === key) {
+      return;
+    }
+
+    activeStreamStorageKeyRef.current = key;
+    const saved = sessionStorage.getItem(key);
+    if (saved) {
+      setStreamingOutput(saved);
+    } else {
+      setStreamingOutput('');
+    }
+  }, [isOpen, currentSession?.id, sessionId]);
+
+  useEffect(() => {
+    const key = activeStreamStorageKeyRef.current;
+    if (!key) return;
+
+    if (streamingOutput) {
+      sessionStorage.setItem(key, streamingOutput);
+    } else {
+      sessionStorage.removeItem(key);
+    }
+  }, [streamingOutput]);
+
   const resetAndClose = useCallback(() => {
     if (streamCleanupRef.current) {
       streamCleanupRef.current();
@@ -99,6 +133,10 @@ export function AgentSessionDialog({
     setStreamingOutput('');
     setAbortController(null);
     setLoading(false);
+    if (activeStreamStorageKeyRef.current) {
+      sessionStorage.removeItem(activeStreamStorageKeyRef.current);
+      activeStreamStorageKeyRef.current = null;
+    }
     onClose();
   }, [activeStreamId, onClose]);
 
@@ -226,7 +264,6 @@ export function AgentSessionDialog({
       let streamedSessionId: string | null = null;
       let streamingAccumulator = '';
       let streamError: Error | null = null;
-      const suppressStreamingOutput = false;
 
       const processEvent = (event: any, { throwOnError }: { throwOnError: boolean }) => {
         if (!event || typeof event !== 'object') {
@@ -234,106 +271,27 @@ export function AgentSessionDialog({
         }
 
         if (event.type === 'output' || event.type === 'error_output') {
-          const rawChunk = typeof event.data === 'string'
+          const normalizedChunk = typeof event.data === 'string'
             ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
             : '';
 
-          const sanitizedChunkBase = filterStatusLines(rawChunk);
-          const sanitizedChunk = sanitizedChunkBase && rawChunk.endsWith('\n') && !sanitizedChunkBase.endsWith('\n')
-            ? `${sanitizedChunkBase}\n`
-            : sanitizedChunkBase;
-
-          if (!suppressStreamingOutput && sanitizedChunk) {
-            streamingAccumulator += sanitizedChunk;
+          if (!normalizedChunk) {
+            setCurrentSession(prev => prev
+              ? { ...prev, lastActivity: new Date() }
+              : prev);
+            return;
           }
 
-          if (providerForRequest === 'codex' && sanitizedChunk) {
-            codexStreamBufferRef.current += sanitizedChunk;
-            const segments = codexStreamBufferRef.current.split(/\n{2,}/);
-            codexStreamBufferRef.current = segments.pop() ?? '';
-            const now = new Date();
-            const cleanedSegments = segments
-              .map(segment => segment.trim())
-              .filter(segment => segment && !STATUS_LINE_REGEX.test(segment));
+          streamingAccumulator += normalizedChunk;
+          setStreamingOutput(filterStatusLines(streamingAccumulator));
+          setCurrentSession(prev => prev
+            ? { ...prev, lastActivity: new Date() }
+            : prev);
 
-            if (cleanedSegments.length > 0) {
-              setCurrentSession(prev => {
-                if (!prev) return prev;
-                const messages = prev.messages ? [...prev.messages] : [];
-                cleanedSegments.forEach(segment => {
-                  messages.push({
-                    role: 'assistant',
-                    content: segment,
-                    timestamp: now
-                  });
-                });
-                return {
-                  ...prev,
-                  messages,
-                  lastActivity: now
-                };
-              });
-            } else {
-              setCurrentSession(prev => prev
-                ? { ...prev, lastActivity: now }
-                : prev);
-            }
-
-            const displayBufferBase = filterStatusLines(codexStreamBufferRef.current);
-            setStreamingOutput(displayBufferBase.replace(/\n{2,}$/g, '\n'));
-          } else {
-            if (!suppressStreamingOutput && sanitizedChunk) {
-              setStreamingOutput(streamingAccumulator);
-            }
-
-            if (sanitizedChunk) {
-              const cleanedChunk = sanitizedChunk
-                .split('\n')
-                .filter(line => line && !STATUS_LINE_REGEX.test(line.trim()))
-                .join('\n');
-
-              if (!cleanedChunk) {
-                setCurrentSession(prev => prev
-                  ? { ...prev, lastActivity: new Date() }
-                  : prev);
-                return;
-              }
-
-              setCurrentSession(prev => {
-                if (!prev) return prev;
-                const now = new Date();
-                const messages = prev.messages ? [...prev.messages] : [];
-                const lastMessage = messages[messages.length - 1];
-
-                if (!lastMessage || lastMessage.role !== 'assistant') {
-                  messages.push({
-                    role: 'assistant',
-                    content: cleanedChunk,
-                    timestamp: now
-                  });
-                } else {
-                  messages[messages.length - 1] = {
-                    ...lastMessage,
-                    content: `${lastMessage.content || ''}${cleanedChunk}`,
-                    timestamp: now
-                  };
-                }
-
-                return {
-                  ...prev,
-                  messages,
-                  lastActivity: now
-                };
-              });
-            } else {
-              setCurrentSession(prev => prev
-                ? {
-                    ...prev,
-                    lastActivity: new Date()
-                  }
-                : prev);
-            }
+          if (providerForRequest === 'codex') {
+            codexStreamBufferRef.current += normalizedChunk;
           }
+
           return;
         }
 
@@ -407,33 +365,38 @@ export function AgentSessionDialog({
         if (event.type === 'complete') {
           streamedSessionId = event.sessionId;
           console.log('✅ [AgentSessionDialog] Session completed', event);
-          if (providerForRequest === 'codex') {
-            if (codexStreamBufferRef.current.trim()) {
-              const finalSegment = filterStatusLines(codexStreamBufferRef.current)
-                .split('\n')
-                .map(line => line.trim())
-                .filter(line => line)
-                .join('\n')
-                .trim();
-              codexStreamBufferRef.current = '';
-              if (finalSegment) {
-                setCurrentSession(prev => {
-                  if (!prev) return prev;
-                  const messages = prev.messages ? [...prev.messages] : [];
-                  messages.push({
-                    role: 'assistant',
-                    content: finalSegment,
-                    timestamp: new Date()
-                  });
-                  return {
-                    ...prev,
-                    messages,
-                    lastActivity: new Date()
-                  };
-                });
-              }
-            }
-            setStreamingOutput('');
+
+          const finalRawOutput = providerForRequest === 'codex'
+            ? codexStreamBufferRef.current
+            : streamingAccumulator;
+          const finalSegment = filterStatusLines(finalRawOutput).trim();
+
+          if (finalSegment) {
+            setCurrentSession(prev => {
+              if (!prev) return prev;
+              const messages = prev.messages ? [...prev.messages] : [];
+              messages.push({
+                role: 'assistant',
+                content: finalSegment,
+                timestamp: new Date()
+              });
+              return {
+                ...prev,
+                messages,
+                lastActivity: new Date()
+              };
+            });
+          } else {
+            setCurrentSession(prev => prev
+              ? { ...prev, lastActivity: new Date() }
+              : prev);
+          }
+
+          codexStreamBufferRef.current = '';
+          streamingAccumulator = '';
+          setStreamingOutput('');
+          if (activeStreamStorageKeyRef.current) {
+            sessionStorage.removeItem(activeStreamStorageKeyRef.current);
           }
           return;
         }
@@ -474,14 +437,13 @@ export function AgentSessionDialog({
         };
 
         try {
-        await electronAPI!.agentSessions.executeOneShot({
-          agentId,
-          provider: providerForRequest,
-          query: messageContent,
-          sessionId: effectiveSessionId,
-          streamId,
-          model: modelForRequest
-        });
+          await electronAPI!.agentSessions.executeOneShot({
+            agentId,
+            provider: providerForRequest,
+            query: messageContent,
+            sessionId: effectiveSessionId,
+            streamId
+          });
         } finally {
           if (streamCleanupRef.current) {
             streamCleanupRef.current();
@@ -503,12 +465,12 @@ export function AgentSessionDialog({
           headers: {
             'Content-Type': 'application/json'
           },
-        body: JSON.stringify({
-          provider: providerForRequest,
-          query: messageContent,
-          sessionId: effectiveSessionId,
-          ...(modelForRequest ? { model: modelForRequest } : {})
-        }),
+          body: JSON.stringify({
+            provider: providerForRequest,
+            query: messageContent,
+            sessionId: effectiveSessionId,
+            ...(modelForRequest ? { model: modelForRequest } : {})
+          }),
           signal: controller.signal
         });
 
@@ -605,6 +567,10 @@ export function AgentSessionDialog({
         streamCleanupRef.current = null;
       }
       cancelRequestedRef.current = false;
+      if (activeStreamStorageKeyRef.current) {
+        sessionStorage.removeItem(activeStreamStorageKeyRef.current);
+        activeStreamStorageKeyRef.current = null;
+      }
     }
   }, [agentId, agentName, currentSession, message, selectedProvider, sessionId]);
 
@@ -627,6 +593,12 @@ export function AgentSessionDialog({
       onAutoLaunchComplete?.();
     }
   }, [autoLaunch, executeMessage, initialMessage, isOpen, loading, onAutoLaunchComplete]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      activeStreamStorageKeyRef.current = null;
+    }
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;

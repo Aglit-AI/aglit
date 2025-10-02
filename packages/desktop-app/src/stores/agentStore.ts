@@ -103,8 +103,6 @@ const getDefaultAgentById = async (agentId: string = 'd0a6b7c8-5f48-6db1-ce4f-1a
     return {
       id: 'd0a6b7c8-5f48-6db1-ce4f-1a7b8c9d0e1f',
       name: 'Executive Assistant (Google)',
-      description:
-        'A professional assistant that helps manage your email, calendar, contacts, and documents with Google Workspace integration.',
       toolIds: [
         'google_calendar_list',
         'google_drive_list',

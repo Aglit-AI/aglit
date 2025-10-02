@@ -7,9 +7,9 @@ import { AgentSecurityConfig, AgentToolContext, ToolName } from '../../../shared
 import { EnableAgentModal } from '../../components/agents/EnableAgentModal';
 import { AgentStatusIndicator } from '../../components/agents/OnlineStatusIndicator';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FilterPills, FooterAction, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
-import { GradientButton } from '../../components/universal/GradientButton';
-import { AgentSessionDialog } from '../../components/universal/AgentSessionDialog';
 import { ToolTestModal } from '../../components/tools/ToolTestModal';
+import { AgentSessionDialog } from '../../components/universal/AgentSessionDialog';
+import { GradientButton } from '../../components/universal/GradientButton';
 import { API_CONFIG } from '../../config/api';
 import api from '../../hooks/api';
 import { useAgents, useCreateAgent, useDeleteAgent, useExecuteAgentTool, useGetAgent, useUpdateAgent, useUpdateAgentTools } from '../../hooks/useAgents';
@@ -728,6 +728,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
+  const preferredProviderRef = useRef<SessionProvider>('claude');
 
   const fetchPreferredProvider = useCallback(async (): Promise<SessionProvider> => {
     try {
@@ -1333,6 +1334,10 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       }
     }
   };
+
+  useEffect(() => {
+    void fetchPreferredProvider();
+  }, [fetchPreferredProvider]);
 
   const handleEnhanceAgent = useCallback(async () => {
     if (!current) {

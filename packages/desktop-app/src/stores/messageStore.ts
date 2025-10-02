@@ -38,7 +38,7 @@ const buildModelRequestHelper = async (chat: any, agentId: string) => {
   // Get tool descriptions
   const getAgentToolDescriptions = async (agentId: string) => {
     try {
-      const toolsResponse = await api.call({ method: 'GET', path: '/user/tools' });
+      const toolsResponse = await api.call<{ tools?: any[] }>({ method: 'GET', path: '/user/tools' });
       if (!toolsResponse?.tools) return 'No tools available';
 
       const agent = agentStore.agents.find(a => a.id === agentId);
@@ -129,13 +129,13 @@ Remember: Always work towards completing this specific user request. In delegati
 
   // Get filtered messages - exclude loading messages, empty messages; include hidden tool results for model context
   const filteredMessages = chat.messages.filter(
-    m =>
+    (m: any) =>
       !m.isLoading &&
       (!m.isHiddenFromUser || m.type === 'tool') &&
       m.content &&
       m.content.trim().length > 0 // Filter out empty messages
   );
-  const userMessages = filteredMessages.filter(msg => msg.from?.id === 'user');
+  const userMessages = filteredMessages.filter((msg: any) => msg.from?.id === 'user');
 
   const systemPrompt = buildSystemPrompt(
     agentDescription,

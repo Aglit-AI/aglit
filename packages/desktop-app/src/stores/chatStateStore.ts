@@ -451,8 +451,8 @@ export const useChatStateStore = create<ChatState>()(
 
           // Set up listener for streaming data (this needs to be exposed by the API service)
           // For now, we'll handle this separately
-          if (window.electronAPI && window.electronAPI.onChatStreamData) {
-            window.electronAPI.onChatStreamData((eventData: any) => {
+          if (window.electronAPI && window.electronAPI.onChatStream) {
+            window.electronAPI.onChatStream((eventData: any) => {
               try {
 
               if (eventData.type === 'chats') {
