@@ -55,7 +55,6 @@ export class GetAgentTool extends BaseAgentBuilderTool {
             id: { type: 'string', description: 'Agent ID' },
             name: { type: 'string', description: 'Agent name' },
             description: { type: 'string', description: 'Agent description' },
-            model: { type: 'string', description: 'Model used by agent' },
             toolIds: { type: 'array', items: { type: 'string' }, description: 'Tool IDs available to agent' },
             toolIdToAgentSpecificToolContext: {
               type: 'object',

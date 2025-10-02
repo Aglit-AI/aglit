@@ -61,7 +61,6 @@ export function useCreateAgent() {
       name: string;
       systemPrompt: string;
       toolIds?: string[];
-      model?: string;
     }): Promise<AgentConfig> => {
       return await callApi<AgentConfig>('/agents', {
         method: 'POST',

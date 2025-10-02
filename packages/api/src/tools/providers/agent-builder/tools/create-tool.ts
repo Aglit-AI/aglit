@@ -55,7 +55,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
         },
         script: {
           type: 'object',
-          description: 'Script configuration (required when type=script)',
+          description: 'Script configuration (provide when type=script)',
           properties: {
             language: {
               type: 'string',
@@ -87,7 +87,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
         },
         webAutomation: {
           type: 'object',
-          description: 'Web automation configuration (required when type=web_automation)',
+          description: 'Web automation configuration (provide when type=web_automation)',
           properties: {
             wapActions: {
               type: 'array',
@@ -126,17 +126,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
           required: ['wapActions']
         }
       },
-      required: ['name', 'description', 'category', 'type'],
-      anyOf: [
-        {
-          properties: { type: { const: 'script' } },
-          required: ['script']
-        },
-        {
-          properties: { type: { const: 'web_automation' } },
-          required: ['webAutomation']
-        }
-      ]
+      required: ['name', 'description', 'category', 'type']
     };
   }
 
@@ -202,6 +192,10 @@ export class CreateToolTool extends BaseAgentBuilderTool {
 
       const normalizedType = type === 'web_automation' ? 'browser' : 'code';
 
+      const sanitizedScriptParameters = sanitizeSchema(script?.parameters);
+      const sanitizedScriptOutputs = sanitizeSchema(script?.outputs);
+      const sanitizedWebAutomationParameters = sanitizeSchema(webAutomation?.parameters);
+
       const result = {
         toolCode,
         integrationInstructions,
@@ -215,13 +209,13 @@ export class CreateToolTool extends BaseAgentBuilderTool {
           codeLength: toolCode.length,
           ...(type === 'script' && {
             language: script.language || 'javascript',
-            hasParameters: !!script.parameters,
-            hasOutputs: !!script.outputs
+            hasParameters: !!sanitizedScriptParameters,
+            hasOutputs: !!sanitizedScriptOutputs
           }),
           ...(type === 'web_automation' && {
             wapActionCount: webAutomation.wapActions?.length || 0,
             replayMode: webAutomation.replayMode || 'smart',
-            hasParameters: !!webAutomation.parameters,
+            hasParameters: !!sanitizedWebAutomationParameters,
             hasSelectors: !!webAutomation.selectors,
             baseUrl: webAutomation.baseUrl
           })
@@ -239,25 +233,33 @@ export class CreateToolTool extends BaseAgentBuilderTool {
       let customTool: any = null;
       if (this.userToolsService) {
         try {
-          const createToolResult = {
-            ...result,
-            metadata: {
-              name,
-              description,
-              category,
-              type,
-              maxTimeout: script?.maxTimeout || webAutomation?.maxTimeout,
-              language: script?.language,
-              replayMode: webAutomation?.replayMode,
-              inputSchema: script?.parameters || webAutomation?.parameters,
-              outputSchema: script?.outputs || { type: 'object', properties: { success: { type: 'boolean' }, result: { type: 'string' } } }
-            }
-          };
+      const persistencePayload = this.buildPersistencePayload({
+        name,
+        description,
+        category,
+        type,
+        normalizedType,
+        script: {
+          ...script,
+          parameters: sanitizedScriptParameters,
+          outputs: sanitizedScriptOutputs
+        },
+        webAutomation: webAutomation ? {
+          ...webAutomation,
+          parameters: sanitizedWebAutomationParameters
+        } : webAutomation,
+        integrationInstructions,
+        testCases
+      });
 
-          customTool = await this.userToolsService.saveCustomTool('system', createToolResult);
-          this.logExecution(
-            `Custom tool saved to Tools page: ${customTool.tool.name} (${customTool.id})`,
-          );
+          if (persistencePayload) {
+            customTool = await this.userToolsService.saveCustomTool('system', persistencePayload);
+            this.logExecution(
+              `Custom tool saved to Tools page: ${customTool.tool.name} (${customTool.id})`,
+            );
+          } else {
+            this.logExecution('Skipping user tool persistence - missing definition for generated tool');
+          }
         } catch (error) {
           console.warn('⚠️ [AGENT-BUILDER] Failed to save custom tool to UserToolsService:', error);
         }
@@ -273,6 +275,64 @@ export class CreateToolTool extends BaseAgentBuilderTool {
   }
 
   // Helper methods for script and web automation tool generation
+
+  private buildPersistencePayload(params: {
+    name: string;
+    description: string;
+    category: string;
+    type: string;
+    normalizedType: string;
+    script: any;
+    webAutomation: any;
+    integrationInstructions: string;
+    testCases: any[];
+  }): any | null {
+    const {
+      name,
+      description,
+      category,
+      normalizedType,
+      script,
+      webAutomation,
+      integrationInstructions,
+      testCases
+    } = params;
+
+    if (normalizedType !== 'browser') {
+      // Script-based tools require manual implementation files; skip persistence for now.
+      return null;
+    }
+
+    if (!webAutomation?.wapActions || !Array.isArray(webAutomation.wapActions) || webAutomation.wapActions.length === 0) {
+      return null;
+    }
+
+    const workflow = {
+      actions: webAutomation.wapActions,
+      replayMode: webAutomation.replayMode || 'smart',
+      startUrl: webAutomation.baseUrl || undefined
+    };
+
+    return {
+      tool: {
+        name,
+        description,
+        category,
+        type: 'browser',
+        inputSchema: sanitizeSchema(webAutomation.parameters) || { type: 'object', properties: {} },
+        outputSchema: sanitizeSchema(
+          script?.outputs || { type: 'object', properties: { success: { type: 'boolean' }, result: { type: 'string' } } }
+        ),
+        body: {
+          workflow,
+          documentation: integrationInstructions,
+          replayMode: workflow.replayMode,
+          startUrl: workflow.startUrl
+        }
+      },
+      testCases: Array.isArray(testCases) ? testCases : []
+    };
+  }
 
   // Script Tool Generator
   private generateScriptTool(name: string, description: string, category: string, script: any): string {
@@ -681,4 +741,41 @@ Replay Modes:
       }
     ];
   }
+}
+function sanitizeSchema(schema: any): any {
+  if (!schema || typeof schema !== 'object') {
+    return schema;
+  }
+
+  if (Array.isArray(schema)) {
+    return schema.map(sanitizeSchema);
+  }
+
+  const {
+    anyOf,
+    allOf,
+    oneOf,
+    properties,
+    items,
+    additionalProperties,
+    ...rest
+  } = schema;
+
+  const result: any = { ...rest };
+
+  if (properties && typeof properties === 'object') {
+    result.properties = Object.fromEntries(
+      Object.entries(properties).map(([key, value]) => [key, sanitizeSchema(value)])
+    );
+  }
+
+  if (typeof items !== 'undefined') {
+    result.items = sanitizeSchema(items);
+  }
+
+  if (typeof additionalProperties === 'object') {
+    result.additionalProperties = sanitizeSchema(additionalProperties);
+  }
+
+  return result;
 }

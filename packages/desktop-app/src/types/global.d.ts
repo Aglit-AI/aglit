@@ -32,6 +32,7 @@ declare global {
         query: string;
         sessionId?: string;
         streamId: string;
+        model?: string;
       }) => Promise<{ success: boolean; streamId: string }>;
       onExecuteOneShotStream: (
         streamId: string,

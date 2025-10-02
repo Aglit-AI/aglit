@@ -46,7 +46,6 @@ export interface Agent {
   toolIds: ToolName[];
   toolIdToAgentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
   securityConfig?: AgentSecurityConfig; // Security configuration
-  model?: string; // Add model configuration for the agent
   scope?: AgentScope; // Agent scope for organization (defaults to 'personal')
   picture?: string; // URL or path to agent profile picture
   categories?: string[]; // Array of category tags for the agent
@@ -73,7 +72,6 @@ interface AgentState {
   setAgentShortDescription: (id: string, shortDescription: string) => void;
   setAgentSuccessCriteria: (id: string, successCriteria: string) => void;
   setAgentFailureCriteria: (id: string, failureCriteria: string) => void;
-  setAgentModel: (id: string, model: string) => void;
   setAgentScope: (id: string, scope: AgentScope) => void;
   setAgentPicture: (id: string, picture: string) => void;
   setAgentCategories: (id: string, categories: string[]) => void;
@@ -120,7 +118,6 @@ const getDefaultAgentById = async (agentId: string = 'd0a6b7c8-5f48-6db1-ce4f-1a
       ],
       systemPrompt:
         'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails.',
-      model: 'qwen3:4b-instruct',
       isDefault: true,
       tags: ['default'],
       toolIdToAgentSpecificToolContext: {
@@ -373,9 +370,6 @@ export const useAgentStore = create<AgentState>()(
         set(state => ({
           agents: state.agents.map(a => (a.id === id ? { ...a, failureCriteria } : a)),
         }));
-      },
-      setAgentModel: (id: string, model: string) => {
-        set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, model } : a)) }));
       },
       setAgentScope: (id: string, scope: AgentScope) => {
         set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, scope } : a)) }));

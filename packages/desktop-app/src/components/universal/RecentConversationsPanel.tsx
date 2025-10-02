@@ -42,7 +42,7 @@ export function RecentConversationsPanel({
   };
 
   return (
-    <div className="flex flex-col flex-1 overflow-hidden relative">
+    <div className="flex flex-col flex-1 overflow-hidden relative rounded-b-[18px]">
       {/* Header */}
       <div className="px-3 py-2 pb-1 flex-shrink-0">
         <div className="text-xs font-semibold text-slate-400">
@@ -51,7 +51,7 @@ export function RecentConversationsPanel({
       </div>
 
       {/* Conversations List */}
-      <div className="flex-1 overflow-y-auto px-2 pb-8">
+      <div className="flex-1 overflow-y-auto px-2 pb-8 scrollbar-hide">
         {loading && summaries.length === 0 ? (
           <div className="py-2 text-center text-xs text-slate-400">Loading...</div>
         ) : summaries.length === 0 ? (
@@ -91,7 +91,7 @@ export function RecentConversationsPanel({
       {/* Bottom fade effect to indicate scrollable content */}
       {summaries.length > 0 && (
         <div
-          className="pointer-events-none absolute bottom-0 left-0 right-0 h-14 bg-gradient-to-t from-slate-950/45 via-slate-950/10 to-transparent dark:from-slate-950/55 dark:via-slate-950/18"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-12 rounded-b-[18px] bg-gradient-to-t from-slate-900/40 via-slate-900/10 to-transparent dark:from-slate-900/45 dark:via-slate-900/18"
         />
       )}
     </div>

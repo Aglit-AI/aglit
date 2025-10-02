@@ -135,7 +135,7 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
     setSessionInitialMessage('');
     setShowSessionDialog(true);
     setClaudeCodeConfigStatus('success');
-  }, [agent.name, info]);
+  }, []);
 
   const handleEnableForChatGPT = useCallback(async () => {
     setChatgptConfigStatus('configuring');
@@ -163,7 +163,7 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
     setSessionInitialMessage('');
     setShowSessionDialog(true);
     setCodexConfigStatus('success');
-  }, [agent.name, info]);
+  }, []);
 
   // Remote access handlers (existing logic from RemoteAccessModal)
   const startMonitoring = useCallback(() => {

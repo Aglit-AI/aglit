@@ -49,8 +49,7 @@ export class UpdateAgentTool extends BaseAgentBuilderTool {
             toolIdToAgentSpecificToolContext: {
               type: 'object',
               description: 'Updated agent-specific tool configuration including descriptions, auto execute, and security settings'
-            },
-            model: { type: 'string', description: 'Updated model setting' }
+            }
           }
         }
       },

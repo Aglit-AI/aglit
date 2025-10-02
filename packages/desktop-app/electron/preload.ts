@@ -84,6 +84,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       query: string;
       sessionId?: string;
       streamId: string;
+      model?: string;
     }) => ipcRenderer.invoke('agents:execute-one-shot', args),
     onExecuteOneShotStream: (streamId: string, callback: (data: any) => void) => {
       const listener = (_event: any, payload: any) => callback(payload);

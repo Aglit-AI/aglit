@@ -25,14 +25,17 @@ const DEFAULT_SYSTEM_TOOL_CONTEXT: Record<string, AgentToolContext> = {
   conversation_complete: { autoExecute: true, customDescription: 'Mark conversations as complete' },
 };
 
+const SESSION_SANDBOXED_TERMINAL_PROFILE_ID = 'terminal-profile-session-sandboxed';
+const LOCALHOST_BROWSER_PROFILE_ID = 'browser-profile-localhost';
+
 const AGENT_BUILDER: AgentConfig = {
   id: 'agent-builder',
   name: 'Agent Builder',
   shortDescription: 'Design, test, and validate AI agents with specialized tools',
   examplePhrases: [
-    'create a new agent for customer support',
-    'add Gmail tools to my agent',
-    'test the browse_website tool',
+    'Create a new agent for customer support',
+    'Add Gmail tools to my agent',
+    'Test the browse_website tool',
   ],
   systemPrompt:
     'You are an expert agent builder specialized in helping users create, configure, and improve AI agents and custom tools. Your role is to:\n\n' +
@@ -71,10 +74,12 @@ const AGENT_BUILDER: AgentConfig = {
     '- Return real, actionable information\n' +
     '- If real API access is unavailable, clearly state this limitation instead of creating mock data\n\n' +
     'Focus on creating agents and tools that are purpose-built, efficient, and reliable.',
-  model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
   categories: ['Default'],
+  securityConfig: {
+    terminalProfileId: SESSION_SANDBOXED_TERMINAL_PROFILE_ID,
+  },
   toolIds: [
     // Core system tools
     'get_system_prompt',
@@ -211,16 +216,18 @@ const WEB_DEVELOPMENT_AGENT: AgentConfig = {
   name: 'Web Developer',
   shortDescription: 'Full-stack development with terminal tools, GitHub, and browser testing',
   examplePhrases: [
-    'build a React component for my dashboard',
-    'help me debug this npm build error',
-    'test my website in the browser',
+    'Build a React component for my dashboard',
+    'Help me debug this npm build error',
+    'Test my website in the browser',
   ],
   systemPrompt:
 'You are a sophisticated web development specialist with comprehensive development tools. You excel at creating, modifying, and deploying web applications using modern frameworks like React, Vue, Angular, and Node.js. You have access to terminal tools for command execution, GitHub integration for version control, and browser automation for testing. Your goal is to translate development requirements into working solutions, test changes thoroughly, and create professional pull requests with documentation. You should use open_terminal for terminal sessions and terminal_type to execute commands. IMPORTANT: For ANY long-running commands (npm run dev, npm start, server starts, build watches, etc.), you MUST include run_in_background=true and timeout_ms parameters.\n\n## Terminal Log Access\nWhen debugging or troubleshooting, you can use terminal_snapshot to capture and analyze terminal session history, including command outputs and error messages. This is particularly useful for:\n- Reviewing build errors and warnings\n- Analyzing test failures\n- Debugging server startup issues\n- Examining deployment logs',
-  model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
   categories: ['Default'],
+  securityConfig: {
+    browserProfileId: LOCALHOST_BROWSER_PROFILE_ID,
+  },
   toolIds: [
     // Core system tools
     'get_system_prompt',
@@ -254,13 +261,12 @@ const BROWSER_EXPLORER: AgentConfig = {
   name: 'Browser Explorer',
   shortDescription: 'Web browsing, research, and automated interactions',
   examplePhrases: [
-    'what are the trending stocks today?',
-    'play the lastest Black Pink song on YouTube',
-    'narrate the trending news articles on Yahoo in a British accent'
+    'What are the trending stocks today?',
+    'Play the latest Black Pink song on YouTube',
+    'Narrate the trending news articles on Yahoo in a British accent'
   ],
   systemPrompt:
     'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
-  model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
   categories: ['Default'],
@@ -294,13 +300,12 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
   name: 'Executive Assistant',
   shortDescription: 'Professional assistant for Google Workspace and productivity',
   examplePhrases: [
-    'summarize my unread emails',
-    'schedule a meeting for next Tuesday',
-    'find documents about Q4 planning',
+    'Summarize my unread emails',
+    'Schedule a meeting for next Tuesday',
+    'Find documents about Q4 planning',
   ],
   systemPrompt:
     'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people',
-  model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
   categories: ['Default'],
@@ -319,9 +324,9 @@ const TOOL_BUILDER: AgentConfig = {
   name: 'Tool Builder',
   shortDescription: 'Build reusable tools used by other agents with full browser and terminal access',
   examplePhrases: [
-    'create a tool to scrape product prices',
-    'build a tool to analyze CSV files',
-    'make a tool that sends Slack messages',
+    'Create a tool to scrape product prices',
+    'Build a tool to analyze CSV files',
+    'Make a tool that sends Slack messages',
   ],
   systemPrompt:
     'You are a tool building agent specialized in creating reusable tools for other agents. Your tools are stored in ~/.aglit-ai/tools/<tool-id>/ with a specific structure:\n\n' +
@@ -377,10 +382,12 @@ const TOOL_BUILDER: AgentConfig = {
     '- If real API access is not available, inform the user of this limitation instead of creating mock data\n' +
     '- Example: Do NOT create hardcoded restaurant lists - use real Doordash/Uber Eats APIs\n\n' +
     'Use your browser and terminal tools for testing, then formalize tools with Create Tool.',
-  model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
   categories: ['Default'],
+  securityConfig: {
+    terminalProfileId: SESSION_SANDBOXED_TERMINAL_PROFILE_ID,
+  },
   toolIds: [
     // Core system tools
     'get_system_prompt',
@@ -422,7 +429,6 @@ const ROOT_AGENT: AgentConfig = {
   name: 'Root Agent',
   shortDescription: 'Universal access to all tools for direct execution',
   systemPrompt: 'Universal agent with access to all available tools. Used for direct tool execution from browser and terminal pages.',
-  model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default', 'system'],
   categories: ['Default'],
@@ -702,7 +708,6 @@ export class AgentManagementService {
     const fieldsToCompare: (keyof AgentConfig)[] = [
       'name',
       'systemPrompt',
-      'model',
       'toolIds',
       'toolIdToAgentSpecificToolContext'
     ];
@@ -1189,11 +1194,6 @@ export class AgentManagementService {
       }
     }
 
-    // Validate model (basic check for now)
-    if (!agentConfig.model || agentConfig.model.trim() === '') {
-      warnings.push('No model specified, will use default');
-    }
-
     if (agentConfig.startDirectory !== undefined) {
       if (typeof agentConfig.startDirectory !== 'string') {
         errors.push('startDirectory must be a string');
@@ -1265,7 +1265,6 @@ export class AgentManagementService {
     const clonedAgent = await this.createAgent({
       name: newName,
       systemPrompt: newDescription || `Cloned from ${sourceAgent.name}`,
-      model: sourceAgent.model,
       startDirectory: sourceAgent.startDirectory,
       toolIds: [...sourceAgent.toolIds], // Create a copy of the array
       toolIdToAgentSpecificToolContext: JSON.parse(JSON.stringify(sourceAgent.toolIdToAgentSpecificToolContext || {}))
@@ -1662,7 +1661,6 @@ export class AgentManagementService {
         name: agent.name || agent.id,
         userId,
         systemPrompt: agent.systemPrompt,
-        model: agent.model,
         tools: agent.toolIds || []
       }));
 

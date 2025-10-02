@@ -10,7 +10,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
  * to prevent unnecessary agent versioning when keys are created/deleted.
  *
  * Storage: Uses folder-based structure for better concurrency and isolation
- * Location: /Users/allen/.aglit-ai/api-keys/{agentId}.json
+ * Location: ~/.aglit-ai/api-keys/{agentId}.json
  * Structure: Each agent has its own file containing [ApiKey[], ...]
  */
 @injectable()
