@@ -39,6 +39,25 @@ export abstract class BaseCommandHandler {
   protected provider?: string;
   protected model?: string;
   private commandEnv: NodeJS.ProcessEnv | undefined;
+  private static readonly SANDBOX_SYSTEM_READONLY_PATHS: string[] = [
+    '/bin',
+    '/sbin',
+    '/usr',
+    '/System',
+    '/Library',
+    '/Applications',
+    '/private/var',
+    '/private/etc'
+  ];
+
+  private static readonly SANDBOX_DEVICE_LITERALS: string[] = [
+    '/dev/null',
+    '/dev/urandom',
+    '/dev/random',
+    '/dev/dtracehelper'
+  ];
+
+  private static readonly SANDBOX_TMP_PATHS: string[] = ['/tmp', '/private/tmp'];
 
   constructor(options: HandlerOptions) {
     this.installationInfo = options.installationInfo;
@@ -142,6 +161,128 @@ export abstract class BaseCommandHandler {
 
   protected error(message: string): void {
     console.error(`❌ [${this.constructor.name}] ${message}`);
+  }
+
+  private normalizePath(target: string): string {
+    if (!target) {
+      return '';
+    }
+
+    let result = target.trim();
+    if (!result) {
+      return '';
+    }
+
+    if (result.startsWith('~')) {
+      result = result.replace('~', os.homedir());
+    }
+
+    return path.resolve(result);
+  }
+
+  private async createSandboxProfile(writeDirs: string[], readOnlyDirs: string[]): Promise<string> {
+    const lines: string[] = [
+      '(version 1)',
+      '(deny default)',
+      '(allow process*)',
+      '(allow network*)',
+      '(allow mach-lookup*)'
+    ];
+
+    BaseCommandHandler.SANDBOX_DEVICE_LITERALS.forEach(device => {
+      lines.push(`(allow file-read* (literal "${device}"))`);
+    });
+
+    BaseCommandHandler.SANDBOX_TMP_PATHS.forEach(tmpPath => {
+      const normalized = this.normalizePath(tmpPath);
+      lines.push(`(allow file-read* (subpath "${normalized}"))`);
+      lines.push(`(allow file-write* (subpath "${normalized}"))`);
+    });
+
+    BaseCommandHandler.SANDBOX_SYSTEM_READONLY_PATHS.forEach(dir => {
+      const normalized = this.normalizePath(dir);
+      lines.push(`(allow file-read* (subpath "${normalized}"))`);
+    });
+
+    readOnlyDirs
+      .map(dir => this.normalizePath(dir))
+      .filter(Boolean)
+      .forEach(dir => {
+        lines.push(`(allow file-read* (subpath "${dir}"))`);
+      });
+
+    writeDirs
+      .map(dir => this.normalizePath(dir))
+      .filter(Boolean)
+      .forEach(dir => {
+        lines.push(`(allow file-read* (subpath "${dir}"))`);
+        lines.push(`(allow file-write* (subpath "${dir}"))`);
+      });
+
+    const profilePath = path.join(os.tmpdir(), `aglit-cli-sandbox-${randomUUID()}.sb`);
+    await fs.promises.writeFile(profilePath, lines.join('\n') + '\n', 'utf-8');
+    return profilePath;
+  }
+
+  protected async spawnSandboxedProcess(
+    executable: string,
+    args: string[],
+    options: any,
+    writeDirs: string[],
+    readOnlyDirs: string[] = []
+  ): Promise<{ child: import('child_process').ChildProcess; cleanup: () => Promise<void> }> {
+    const { spawn } = require('child_process');
+
+    if (process.platform !== 'darwin') {
+      const child = spawn(executable, args, options);
+      return {
+        child,
+        cleanup: async () => {}
+      };
+    }
+
+    const profilePath = await this.createSandboxProfile(writeDirs, readOnlyDirs);
+    const sandboxArgs = ['-f', profilePath, executable, ...args];
+    const child = spawn('sandbox-exec', sandboxArgs, options);
+
+    let cleaned = false;
+    const cleanup = async () => {
+      if (cleaned) {
+        return;
+      }
+      cleaned = true;
+      try {
+        await fs.promises.unlink(profilePath);
+      } catch (error) {
+        if (this.verbose) {
+          console.warn(`⚠️  [${this.constructor.name}] Failed to remove sandbox profile ${profilePath}:`, error);
+        }
+      }
+    };
+
+    child.on('exit', cleanup);
+    child.on('error', cleanup);
+
+    return { child, cleanup };
+  }
+
+  protected getSandboxWriteDirectories(sessionPath: string): string[] {
+    const workspace = this.normalizePath(process.cwd());
+    const resolvedSession = this.normalizePath(sessionPath);
+    return Array.from(new Set([workspace, resolvedSession].filter(Boolean)));
+  }
+
+  protected getSandboxReadOnlyDirectories(additional: string[] = []): string[] {
+    const paths = new Set<string>();
+    paths.add(this.normalizePath(this.installationInfo.appInstallationPath));
+    if (this.installationInfo.nodeExecutablePath) {
+      paths.add(this.normalizePath(path.dirname(this.installationInfo.nodeExecutablePath)));
+    }
+    if (this.installationInfo.mcpStandalonePath) {
+      paths.add(this.normalizePath(path.dirname(this.installationInfo.mcpStandalonePath)));
+    }
+    additional.forEach(dir => paths.add(this.normalizePath(dir)));
+    return Array.from(paths).filter(Boolean);
   }
 
   /**

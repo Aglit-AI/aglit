@@ -1,40 +1,58 @@
-import { Info, Lock, Shield, Terminal, History } from 'lucide-react';
+import { Info, Shield, Terminal, History, HelpCircle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import {
-  TERMINAL_SECURITY_PRESETS,
-  TerminalAccessControls
-} from '../../../shared/types/terminal-types';
+import { TerminalSecuritySettings } from '../../../shared/types/terminal-types';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../../components/layouts';
 import api from '../../hooks/api';
-import { AccessControlsTab } from './components/tabs/AccessControlsTab';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
-import { SecurityPresetsTab } from './components/tabs/SecurityPresetsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
 
 // Terminal Profile interface extending BaseListItem
 interface TerminalProfile extends BaseListItem {
-  defaultWorkingDirectory?: string;
   settings?: {
-    accessControls?: TerminalAccessControls;
+    securitySettings?: TerminalSecuritySettings;
+    sandbox?: TerminalSecuritySettings; // legacy fallback
   };
 }
 
-const TerminalProfileInfoTabContent = ({ item }: { item: TerminalProfile }) => (
-  <ProfileInfoTab item={item} />
-);
+interface TerminalProfileTabProps {
+  item: TerminalProfile;
+  onUpdateSecurity?: (profileId: string, config: TerminalSecuritySettings) => Promise<void>;
+}
 
-const TerminalSecurityPresetsTabContent = ({ item }: { item: TerminalProfile }) => (
-  <SecurityPresetsTab item={item} />
-);
-
-const TerminalAccessControlsTabContent = ({ item }: { item: TerminalProfile }) => (
-  <AccessControlsTab item={item} />
+const TerminalProfileInfoTabContent = ({ item, onUpdateSecurity }: TerminalProfileTabProps) => (
+  <ProfileInfoTab item={item} onUpdateSecurity={onUpdateSecurity} />
 );
 
 const TerminalSessionHistoryTabContent = ({ item }: { item: TerminalProfile }) => (
   <SessionHistoryTab item={item} />
 );
+
+const DEFAULT_ALLOWED_COMMANDS = [
+  'ls',
+  'cat',
+  'grep',
+  'find',
+  'mkdir',
+  'cp',
+  'mv',
+  'echo',
+  'pwd',
+  'head',
+  'tail',
+  'wc',
+  'sort',
+  'uniq',
+  'touch',
+  'file',
+  'du',
+  'df'
+];
+
+const DEFAULT_SECURITY_CONFIG: TerminalSecuritySettings = {
+  allowedDirectories: ['${workspace}', '${session}', '/tmp'],
+  allowedCommands: [...DEFAULT_ALLOWED_COMMANDS]
+};
 
 export function TerminalPage() {
   const [profiles, setProfiles] = useState<TerminalProfile[]>([]);
@@ -46,13 +64,10 @@ export function TerminalPage() {
   const [newProfileName, setNewProfileName] = useState('');
   const [newProfileDescription, setNewProfileDescription] = useState('');
   const [newProfileWorkingDir, setNewProfileWorkingDir] = useState('');
-  const [showAccessControls, setShowAccessControls] = useState(false);
-  const [selectedPreset, setSelectedPreset] = useState<string>('');
-  const [accessControls, setAccessControls] = useState<TerminalAccessControls>({
-    allowAllCommands: true,
-    allowedDirectories: [],
-    allowedCommands: [],
-  });
+  const [securityConfig, setSecurityConfig] = useState<TerminalSecuritySettings>(() => ({
+    allowedDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedDirectories || [])],
+    allowedCommands: [...(DEFAULT_SECURITY_CONFIG.allowedCommands || [])]
+  }));
   const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
   const [executionMode, setExecutionMode] = useState<'container' | 'unrestricted'>('unrestricted');
 
@@ -90,18 +105,18 @@ export function TerminalPage() {
       if (!hasContainerProfile) {
         console.log('Creating default containerized terminal profile...');
 
-        // Create a containerized terminal profile with moderate security
-        const moderatePreset = TERMINAL_SECURITY_PRESETS.find(p => p.name === 'Moderate');
-
         await api.call({
           method: 'POST',
           path: '/terminals/profiles',
           body: {
             name: 'Secure Terminal ~',
             description: 'Containerized terminal with balanced security for safe command execution',
-            defaultWorkingDirectory: '~',
             settings: {
-              accessControls: moderatePreset?.accessControls
+              securitySettings: {
+                workingDirectory: '~',
+                allowedDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedDirectories || [])],
+                allowedCommands: [...DEFAULT_ALLOWED_COMMANDS]
+              }
             }
           }
         });
@@ -121,51 +136,68 @@ export function TerminalPage() {
     createDefaultContainerProfile();
   }, [loadProfiles, createDefaultContainerProfile]);
 
-  const handlePresetSelection = (presetName: string) => {
-    setSelectedPreset(presetName);
-    const preset = TERMINAL_SECURITY_PRESETS.find(p => p.name === presetName);
-    if (preset) {
-      setAccessControls(preset.accessControls);
-      setShowAccessControls(true);
-    }
-  };
-
   const handleCreateProfile = async () => {
-    if (newProfileName.trim()) {
-      try {
-        const profileData = {
-          name: newProfileName.trim(),
-          description: newProfileDescription.trim(),
-          defaultWorkingDirectory: newProfileWorkingDir.trim() || undefined,
-          settings: {
-            accessControls: showAccessControls ? accessControls : undefined,
-          },
-        };
+    if (!newProfileName.trim()) {
+      return;
+    }
 
-        const response = await api.call({
-          method: 'POST',
-          path: '/terminals/profiles',
-          body: profileData
-        });
+    try {
+      const sanitizedDirectories = Array.from(
+        new Set((securityConfig.allowedDirectories || []).map(dir => dir.trim()).filter(Boolean))
+      );
 
-        // Refresh the profile list
-        await loadProfiles();
-
-        // Reset form
-        setNewProfileName('');
-        setNewProfileDescription('');
-        setNewProfileWorkingDir('');
-        setShowAccessControls(false);
-        setSelectedPreset('');
-        setAccessControls({
-          allowAllCommands: true,
-          allowedDirectories: [],
-          allowedCommands: [],
-        });
-        setShowCreateModal(false);
-      } catch (error) {
-        console.error('Failed to create terminal profile:', error);
+      if (sanitizedDirectories.length === 0) {
+        sanitizedDirectories.push(...DEFAULT_SECURITY_CONFIG.allowedDirectories);
       }
+
+      const sanitizedCommands = securityConfig.allowedCommands
+        ? Array.from(new Set(securityConfig.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
+        : undefined;
+
+      const workingDirectory = newProfileWorkingDir.trim() || undefined;
+
+      const effectiveCommands = (() => {
+        if (!sanitizedCommands || sanitizedCommands.length === 0) {
+          return [...DEFAULT_ALLOWED_COMMANDS];
+        }
+
+        if (sanitizedCommands.includes('*')) {
+          return ['*'];
+        }
+
+        return sanitizedCommands;
+      })();
+
+      const profileData = {
+        name: newProfileName.trim(),
+        description: newProfileDescription.trim() || undefined,
+        settings: {
+          securitySettings: {
+            ...(workingDirectory ? { workingDirectory } : {}),
+            allowedDirectories: sanitizedDirectories,
+            allowedCommands: effectiveCommands
+          }
+        }
+      };
+
+      await api.call({
+        method: 'POST',
+        path: '/terminals/profiles',
+        body: profileData
+      });
+
+      await loadProfiles();
+
+      setNewProfileName('');
+      setNewProfileDescription('');
+      setNewProfileWorkingDir('');
+      setSecurityConfig({
+        allowedDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedDirectories || [])],
+        allowedCommands: [...(DEFAULT_SECURITY_CONFIG.allowedCommands || [])]
+      });
+      setShowCreateModal(false);
+    } catch (error) {
+      console.error('Failed to create terminal profile:', error);
     }
   };
 
@@ -221,6 +253,75 @@ export function TerminalPage() {
     }
   };
 
+  const handleSecurityUpdate = useCallback(async (profileId: string, config: TerminalSecuritySettings) => {
+    const sanitizedDirectories = Array.from(
+      new Set((config.allowedDirectories || []).map(dir => dir.trim()).filter(Boolean))
+    );
+
+    if (sanitizedDirectories.length === 0) {
+      sanitizedDirectories.push(...DEFAULT_SECURITY_CONFIG.allowedDirectories);
+    }
+
+    const sanitizedCommands = config.allowedCommands
+      ? Array.from(new Set(config.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
+      : [];
+
+    const effectiveCommands = (() => {
+      if (!sanitizedCommands.length) {
+        return [...DEFAULT_ALLOWED_COMMANDS];
+      }
+
+      if (sanitizedCommands.includes('*')) {
+        return ['*'];
+      }
+
+      return sanitizedCommands;
+    })();
+
+    const workingDirectory = config.workingDirectory?.trim() || undefined;
+
+    const securityPayload: TerminalSecuritySettings = {
+      ...(workingDirectory ? { workingDirectory } : {}),
+      allowedDirectories: sanitizedDirectories,
+      allowedCommands: effectiveCommands
+    };
+
+    try {
+      const response = await api.call({
+        method: 'PUT',
+        path: `/terminals/profiles/${profileId}`,
+        body: {
+          settings: {
+            securitySettings: securityPayload
+          }
+        }
+      });
+
+      const updatedProfile = response.profile;
+
+      setProfiles(prev => prev.map(profile => {
+        if (profile.id !== profileId) {
+          return profile;
+        }
+
+        if (updatedProfile) {
+          return updatedProfile;
+        }
+
+        return {
+          ...profile,
+          settings: {
+            ...profile.settings,
+            securitySettings: securityPayload
+          }
+        };
+      }));
+    } catch (error) {
+      console.error('Failed to update terminal security settings:', error);
+      throw error;
+    }
+  }, []);
+
 
   // Get selected profile
   const selectedProfile = profiles.find(profile => profile.id === selectedProfileId) || null;
@@ -237,7 +338,7 @@ export function TerminalPage() {
       const searchableText = [
         profile.name,
         profile.description,
-        profile.defaultWorkingDirectory,
+        profile.settings?.securitySettings?.workingDirectory || profile.settings?.sandbox?.workingDirectory,
         ...(profile.tags?.map(tag => tag.name) || [])
       ].join(' ').toLowerCase();
 
@@ -267,19 +368,9 @@ export function TerminalPage() {
       label: 'Profile Info',
       icon: <Info size={16} />,
       component: TerminalProfileInfoTabContent,
-    },
-    {
-      id: 'presets',
-      label: 'Security Presets',
-      icon: <Shield size={16} />,
-      component: TerminalSecurityPresetsTabContent,
-    },
-    {
-      id: 'access',
-      label: 'Access Controls',
-      icon: <Lock size={16} />,
-      component: TerminalAccessControlsTabContent,
-      badge: selectedProfile?.settings?.accessControls ? '⚡' : undefined,
+      additionalProps: {
+        onUpdateSecurity: handleSecurityUpdate
+      }
     },
     {
       id: 'sessions',
@@ -287,7 +378,7 @@ export function TerminalPage() {
       icon: <History size={16} />,
       component: TerminalSessionHistoryTabContent,
     },
-  ], [selectedProfile?.settings?.accessControls]);
+  ], [handleSecurityUpdate]);
 
   // Actions for detail panel
   const actions: ActionConfig[] = selectedProfile ? [
@@ -361,9 +452,9 @@ export function TerminalPage() {
           >
             {item.description || 'No description available'}
           </div>
-          {item.defaultWorkingDirectory && (
+          {(item.settings?.securitySettings?.workingDirectory || item.settings?.sandbox?.workingDirectory) && (
             <div className={`text-xs mt-1 ${isSelected ? 'text-blue-300' : 'text-blue-600'}`}>
-              {item.defaultWorkingDirectory}
+              {item.settings?.securitySettings?.workingDirectory || item.settings?.sandbox?.workingDirectory}
             </div>
           )}
           {item.isActive && (
@@ -371,7 +462,7 @@ export function TerminalPage() {
               Active session
             </div>
           )}
-          {item.settings?.accessControls && (
+          {(item.settings?.securitySettings || item.settings?.sandbox) && (
             <div className={`text-xs mt-1 ${isSelected ? 'text-orange-300' : 'text-orange-600'}`}>
               <Shield size={12} className="inline mr-1" />
               Security configured
@@ -453,7 +544,7 @@ export function TerminalPage() {
 
               <div>
                 <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
-                  Default Working Directory (Optional)
+                  Working Directory (Optional)
                 </label>
                 <input
                   type="text"
@@ -464,156 +555,93 @@ export function TerminalPage() {
                 />
               </div>
 
-              {/* Security Presets */}
               <div className="border-t border-neutral-200 dark:border-neutral-700 pt-4">
-                <div className="flex items-center justify-between mb-4">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
                   <div className="flex items-center gap-2">
                     <Shield size={16} className="text-blue-500" />
                     <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
                       Security Configuration
                     </span>
                   </div>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    Customize the sandbox for this profile. Leave commands empty to keep the default safe command allowlist.
+                  </p>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 mb-4">
-                  {TERMINAL_SECURITY_PRESETS.map(preset => (
-                    <button
-                      key={preset.name}
-                      type="button"
-                      onClick={() => handlePresetSelection(preset.name)}
-                      className={`p-4 text-left border rounded-lg transition-colors ${
-                        selectedPreset === preset.name
-                          ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
-                          : 'border-neutral-300 dark:border-neutral-600 hover:border-primary-300 dark:hover:border-primary-700'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 mb-2">
-                        <div className="font-medium text-sm text-neutral-900 dark:text-neutral-100">
-                          {preset.name}
-                        </div>
-                        {preset.name === 'Strict' && <Shield size={12} className="text-red-500" />}
-                        {preset.name === 'Moderate' && <Shield size={12} className="text-yellow-500" />}
-                        {preset.name === 'Permissive' && <Shield size={12} className="text-green-500" />}
-                      </div>
-                      <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-2">
-                        {preset.description}
-                      </div>
-                      <div className="text-xs text-neutral-500 dark:text-neutral-500">
-                        Commands: {preset.accessControls.allowAllCommands
-                          ? `All (blocked: ${preset.accessControls.blockedCommands?.length || 0})`
-                          : `${preset.accessControls.allowedCommands?.length || 0} allowed`
-                        } •
-                        Timeout: {Math.round((preset.accessControls.maxExecutionTime || 30000) / 1000)}s •
-                        Shell: {preset.accessControls.useRestrictedShell ? 'rbash' : 'bash'}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowAccessControls(!showAccessControls)}
-                  className="text-sm text-primary-600 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300"
-                >
-                  {showAccessControls ? 'Hide' : 'Show'} Advanced Security Options
-                </button>
-
-                {showAccessControls && (
-                  <div className="mt-4 space-y-4 bg-neutral-50 dark:bg-neutral-700/50 p-4 rounded-lg">
-                    <div>
-                      <label className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={accessControls.allowAllCommands}
-                          onChange={e =>
-                            setAccessControls(prev => ({
-                              ...prev,
-                              allowAllCommands: e.target.checked,
-                            }))
-                          }
-                          className="rounded"
-                        />
-                        <span className="text-xs text-neutral-600 dark:text-neutral-400">
-                          Allow all commands by default
-                        </span>
-                      </label>
-                    </div>
-
-                    {!accessControls.allowAllCommands && (
-                      <div>
-                        <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
-                          Allowed Commands (one per line)
-                        </label>
-                        <textarea
-                          value={accessControls.allowedCommands?.join('\n') || ''}
-                          onChange={e =>
-                            setAccessControls(prev => ({
-                              ...prev,
-                              allowedCommands: e.target.value.split('\n').filter(c => c.trim()),
-                            }))
-                          }
-                          placeholder="ls&#10;cat&#10;grep&#10;find"
-                          rows={3}
-                          className="w-full px-2 py-1 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
-                        />
-                      </div>
-                    )}
-
-
-                    <div>
-                      <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
-                        Allowed Directories (one per line)
-                      </label>
-                      <textarea
-                        value={accessControls.allowedDirectories?.join('\n') || ''}
-                        onChange={e =>
-                          setAccessControls(prev => ({
-                            ...prev,
-                            allowedDirectories: e.target.value.split('\n').filter(d => d.trim()),
-                          }))
-                        }
-                        placeholder="~/Projects&#10;~/Documents&#10;/tmp"
-                        rows={2}
-                        className="w-full px-2 py-1 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <label className="flex items-center gap-1">
-                        <input
-                          type="checkbox"
-                          checked={accessControls.restrictRootAccess || false}
-                          onChange={e =>
-                            setAccessControls(prev => ({
-                              ...prev,
-                              restrictRootAccess: e.target.checked,
-                            }))
-                          }
-                          className="rounded text-xs"
-                        />
-                        <span className="text-xs text-neutral-600 dark:text-neutral-400">
-                          Restrict root access
-                        </span>
-                      </label>
-                      <label className="flex items-center gap-1">
-                        <input
-                          type="checkbox"
-                          checked={accessControls.useRestrictedShell || false}
-                          onChange={e =>
-                            setAccessControls(prev => ({
-                              ...prev,
-                              useRestrictedShell: e.target.checked,
-                            }))
-                          }
-                          className="rounded text-xs"
-                        />
-                        <span className="text-xs text-neutral-600 dark:text-neutral-400">
-                          Use rbash
-                        </span>
-                      </label>
-                    </div>
+                <div className="space-y-4 bg-neutral-50 dark:bg-neutral-700/50 p-4 rounded-lg">
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
+                      Allowed Commands (one per line)
+                    </label>
+                    <textarea
+                      value={securityConfig.allowedCommands?.join('\n') || ''}
+                      onChange={e =>
+                        setSecurityConfig(prev => ({
+                          ...prev,
+                          allowedCommands: e.target.value
+                            .split('\n')
+                            .map(cmd => cmd.trim())
+                            .filter(Boolean)
+                        }))
+                      }
+                      placeholder="ls\nnpm\ngit"
+                      rows={3}
+                      className="w-full px-2 py-1 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+                    />
+                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">
+                      Leave blank to keep the default safe commands and list additional binaries to expand the allowlist.
+                    </p>
                   </div>
-                )}
+
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
+                      Allowed Directories (one per line)
+                    </label>
+                    <textarea
+                      value={(securityConfig.allowedDirectories || []).join('\n')}
+                      onChange={e =>
+                        setSecurityConfig(prev => ({
+                          ...prev,
+                          allowedDirectories: e.target.value
+                            .split('\n')
+                            .map(dir => dir.trim())
+                            .filter(Boolean)
+                        }))
+                      }
+                      placeholder={'${workspace}\n${session}\n/tmp'}
+                      rows={3}
+                      className="w-full px-2 py-1 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+                    />
+                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1 flex flex-wrap items-center gap-2">
+                      <span className="flex items-center gap-1">
+                        Use <code className="font-mono">{'${workspace}'}</code>
+                        <span className="group relative inline-flex items-center">
+                          <HelpCircle
+                            className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
+                            aria-label="Workspace placeholder information"
+                          />
+                          <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 px-2 py-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 shadow-lg z-10">
+                            Expands to the root of your current project workspace.
+                          </span>
+                        </span>
+                      </span>
+                      <span>for the project directory and</span>
+                      <span className="flex items-center gap-1">
+                        <code className="font-mono">{'${session}'}</code>
+                        <span className="group relative inline-flex items-center">
+                          <HelpCircle
+                            className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
+                            aria-label="Session placeholder information"
+                          />
+                          <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 px-2 py-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 shadow-lg z-10">
+                            Resolves to the isolated storage directory for this agent session.
+                          </span>
+                        </span>
+                      </span>
+                      <span>for the agent session folder.</span>
+                    </p>
+                  </div>
+                </div>
               </div>
             </div>
 

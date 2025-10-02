@@ -1,7 +1,7 @@
 import React from 'react';
-import { SiGmail, SiGoogle, SiGooglecalendar, SiGoogledrive } from 'react-icons/si';
+import { SiApple, SiGmail, SiGoogle, SiGooglecalendar, SiGoogledrive } from 'react-icons/si';
 
-import { Calendar as CalendarIcon, Database, Mail, Search, Users, Wrench } from 'lucide-react';
+import { Calendar as CalendarIcon, Database, Mail, Search, Settings, Users, Wrench } from 'lucide-react';
 
 import {
   GmailLogo,
@@ -43,11 +43,20 @@ export function getCompanyName(providerId: string): string {
   if (!id) return 'Other';
   const map: Record<string, string> = {
     google: 'Google',
+    'google workspace': 'Google Workspace',
     datadog: 'Datadog',
     linear: 'Linear',
     github: 'GitHub',
+    apple: 'Apple Integrations',
+    macos: 'macOS Utilities',
+    system: 'System Tools & Management',
   };
-  return map[id] || providerId.charAt(0).toUpperCase() + providerId.slice(1);
+  if (map[id]) {
+    return map[id];
+  }
+  return providerId
+    ? providerId.replace(/\b\w/g, char => char.toUpperCase())
+    : 'Other';
 }
 
 export function getCompanyIcon(
@@ -55,7 +64,10 @@ export function getCompanyIcon(
 ): React.ComponentType<{ className?: string; size?: number }> {
   const id = (providerId || '').toLowerCase();
   if (id === 'google') return SiGoogle;
+  if (id === 'google workspace') return SiGoogle;
   if (id === 'datadog') return DatadogLogo;
   if (id === 'linear') return LinearLogo;
+  if (id === 'apple' || id === 'macos') return SiApple;
+  if (id === 'system') return Settings;
   return Wrench;
 }

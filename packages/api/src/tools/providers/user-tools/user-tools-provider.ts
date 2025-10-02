@@ -24,7 +24,7 @@ export class UserToolsProvider implements ToolProvider {
         name: 'list_user_tools',
         description: 'List all available user tools including built-in and custom tools',
         shortDescription: 'List all available user tools',
-        categories: ['Tools', 'Management', 'User'],
+        categories: ['System'],
         providerId: 'user-tools',
         inputSchema: {
           type: 'object',
@@ -68,7 +68,7 @@ export class UserToolsProvider implements ToolProvider {
         name: 'get_user_tool',
         description: 'Get detailed information about a specific user tool by ID',
         shortDescription: 'Get detailed tool information',
-        categories: ['Tools', 'Management', 'User'],
+        categories: ['System'],
         providerId: 'user-tools',
         inputSchema: {
           type: 'object',
@@ -96,7 +96,7 @@ export class UserToolsProvider implements ToolProvider {
         name: 'update_user_tool',
         description: 'Update an existing user tool with new configuration',
         shortDescription: 'Update a user tool',
-        categories: ['Tools', 'Management', 'User'],
+        categories: ['System'],
         providerId: 'user-tools',
         inputSchema: {
           type: 'object',

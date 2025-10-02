@@ -77,6 +77,27 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }
   },
 
+  agentSessions: {
+    executeOneShot: (args: {
+      agentId: string;
+      provider: string;
+      query: string;
+      sessionId?: string;
+      streamId: string;
+    }) => ipcRenderer.invoke('agents:execute-one-shot', args),
+    onExecuteOneShotStream: (streamId: string, callback: (data: any) => void) => {
+      const listener = (_event: any, payload: any) => callback(payload);
+      ipcRenderer.on(streamId, listener);
+      return () => ipcRenderer.removeListener(streamId, listener);
+    },
+    removeExecuteOneShotListeners: (streamId: string) => {
+      ipcRenderer.removeAllListeners(streamId);
+    },
+    cancelExecuteOneShot: (streamId: string) => {
+      ipcRenderer.send('agents:execute-one-shot:cancel', { streamId });
+    }
+  },
+
   
     checkOllamaStatus: () => ipcRenderer.invoke('models:check-ollama'),
   // Ollama installation and management

@@ -79,6 +79,7 @@ const AGENT_BUILDER: AgentConfig = {
     // Core system tools
     'get_system_prompt',
     'conversation_complete',
+    'delegate',
     // Agent Builder specific tools
     'list_tool_names',
     'get_tool_details',
@@ -91,7 +92,118 @@ const AGENT_BUILDER: AgentConfig = {
     'update_tool',
     'test_tool',
   ],
-  toolIdToAgentSpecificToolContext: {},
+  toolIdToAgentSpecificToolContext: {
+    delegate: {
+      customDescription: 'Delegate complex tool authoring tasks to the Tool Builder agent.',
+      autoExecute: true,
+      toolMetadata: {
+        id: 'delegate',
+        name: 'delegate',
+        description: 'Delegate to the Tool Builder agent for focused tool-creation workflows.',
+        providerId: 'system',
+        category: 'Delegation',
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            targetAgentId: {
+              type: 'string',
+              enum: ['tool-builder'],
+              default: 'tool-builder',
+              description: 'ID of the agent that will execute the delegated request.',
+              'x-type': 'id'
+            },
+            targetAgentName: {
+              type: 'string',
+              enum: ['Tool Builder'],
+              default: 'Tool Builder',
+              description: 'Friendly name for the delegated agent.'
+            },
+            request: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 4000,
+              description: 'Detailed instructions for the Tool Builder agent to execute.'
+            },
+            parentChatId: {
+              type: 'string',
+              minLength: 1,
+              description: 'ID of the chat initiating the delegation.',
+              'x-type': 'id'
+            },
+            userId: {
+              type: 'string',
+              description: 'User context for delegation.',
+              'x-type': 'id'
+            },
+            reconnect: {
+              type: 'boolean',
+              description: 'Set to true when polling an existing delegated chat.',
+              default: false
+            },
+            delegatedChatId: {
+              type: 'string',
+              minLength: 1,
+              description: 'Existing delegated chat ID to reconnect to.',
+              'x-type': 'id'
+            }
+          },
+          required: ['targetAgentId', 'targetAgentName', 'parentChatId', 'request'],
+          allOf: [
+            {
+              if: {
+                properties: { reconnect: { const: true } },
+                required: ['reconnect']
+              },
+              then: {
+                required: ['delegatedChatId']
+              }
+            },
+            {
+              if: {
+                properties: { delegatedChatId: { type: 'string' } },
+                required: ['delegatedChatId']
+              },
+              then: {
+                required: ['reconnect']
+              }
+            }
+          ]
+        },
+        outputSchema: {
+          type: 'object',
+          properties: {
+            delegatedChatId: {
+              type: 'string',
+              description: 'Identifier of the delegated chat that was created or inspected.',
+              'x-type': 'id'
+            },
+            parentChatId: {
+              type: 'string',
+              description: 'The parent chat for the delegation.',
+              'x-type': 'id'
+            },
+            reconnectHint: {
+              type: 'boolean',
+              description: 'Indicates if the tool recommends reconnect usage.'
+            },
+            sleepSeconds: {
+              type: 'number',
+              description: 'Suggested delay before the next status check.'
+            },
+            isComplete: {
+              type: 'boolean',
+              description: 'Whether the delegated chat reports completion.'
+            },
+            messageCount: {
+              type: 'number',
+              description: 'Current message count in the delegated chat.'
+            }
+          }
+        }
+      }
+    }
+  },
 }
 
 const WEB_DEVELOPMENT_AGENT: AgentConfig = {
@@ -1082,6 +1194,14 @@ export class AgentManagementService {
       warnings.push('No model specified, will use default');
     }
 
+    if (agentConfig.startDirectory !== undefined) {
+      if (typeof agentConfig.startDirectory !== 'string') {
+        errors.push('startDirectory must be a string');
+      } else if (agentConfig.startDirectory.trim() === '') {
+        warnings.push('startDirectory is empty and will be ignored');
+      }
+    }
+
     // Validate toolIdToAgentSpecificToolContext configuration
     if (agentConfig.toolIdToAgentSpecificToolContext) {
       for (const [toolId, toolContext] of Object.entries(agentConfig.toolIdToAgentSpecificToolContext)) {
@@ -1146,6 +1266,7 @@ export class AgentManagementService {
       name: newName,
       systemPrompt: newDescription || `Cloned from ${sourceAgent.name}`,
       model: sourceAgent.model,
+      startDirectory: sourceAgent.startDirectory,
       toolIds: [...sourceAgent.toolIds], // Create a copy of the array
       toolIdToAgentSpecificToolContext: JSON.parse(JSON.stringify(sourceAgent.toolIdToAgentSpecificToolContext || {}))
     });

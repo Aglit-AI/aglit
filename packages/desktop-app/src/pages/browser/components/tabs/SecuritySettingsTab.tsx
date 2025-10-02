@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Plus, Shield, Trash2, X } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Plus, Shield, X } from 'lucide-react';
 import { typography } from '../../../../components/layouts';
 import api from '../../../../hooks/api';
 
@@ -34,8 +34,41 @@ export function SecuritySettingsTab({ item, onUpdate }: SecuritySettingsTabProps
   // State for editing
   const [isEditing, setIsEditing] = useState(false);
   const [editingOrigins, setEditingOrigins] = useState<string[]>([]);
-  const [newOrigin, setNewOrigin] = useState('');
+  const [pendingInput, setPendingInput] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const pendingInputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const originErrors = useMemo(() => {
+    const counts = new Map<string, number>();
+    editingOrigins.forEach(origin => {
+      const normalized = origin.trim().toLowerCase();
+      counts.set(normalized, (counts.get(normalized) ?? 0) + 1);
+    });
+
+    return editingOrigins.map(origin => {
+      const value = origin.trim();
+
+      if (!value) {
+        return 'Origin cannot be empty.';
+      }
+
+      if (value.includes(' ')) {
+        return 'Remove spaces from the origin value.';
+      }
+
+      if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
+        return 'Include a scheme such as https:// or chrome-extension://';
+      }
+
+      if ((counts.get(value.toLowerCase()) ?? 0) > 1) {
+        return 'Duplicate origin. Remove one of the copies.';
+      }
+
+      return undefined;
+    });
+  }, [editingOrigins]);
+
+  const hasValidationErrors = originErrors.some(error => Boolean(error));
 
   // Determine the effective allowed origins from either format
   let allowedOrigins: string[] = [];
@@ -60,38 +93,72 @@ export function SecuritySettingsTab({ item, onUpdate }: SecuritySettingsTabProps
     }
   }
 
+  allowedOrigins = allowedOrigins.map(origin => origin.trim()).filter(Boolean);
+  if (!hasRestrictions && allowedOrigins.length > 0) {
+    hasRestrictions = true;
+  }
+
   // Helper functions for editing
   const startEditing = () => {
     setEditingOrigins([...allowedOrigins]);
     setIsEditing(true);
+    setPendingInput('');
   };
 
   const cancelEditing = () => {
     setIsEditing(false);
     setEditingOrigins([]);
-    setNewOrigin('');
-  };
-
-  const addOrigin = () => {
-    const trimmedOrigin = newOrigin.trim();
-    if (trimmedOrigin && !editingOrigins.includes(trimmedOrigin)) {
-      setEditingOrigins(prev => [...prev, trimmedOrigin]);
-      setNewOrigin('');
-    }
+    setPendingInput('');
   };
 
   const removeOrigin = (index: number) => {
     setEditingOrigins(prev => prev.filter((_, i) => i !== index));
   };
 
+  const updateOrigin = (index: number, value: string) => {
+    setEditingOrigins(prev => prev.map((origin, i) => (i === index ? value : origin)));
+  };
+
+  const addPendingOrigins = () => {
+    const candidates = pendingInput
+      .split(/[\n,]+/)
+      .map(origin => origin.trim())
+      .filter(Boolean);
+
+    if (!candidates.length) {
+      return;
+    }
+
+    setEditingOrigins(prev => {
+      const existing = new Set(prev.map(origin => origin.trim()));
+      const next = [...prev];
+
+      candidates.forEach(candidate => {
+        if (!existing.has(candidate)) {
+          next.push(candidate);
+          existing.add(candidate);
+        }
+      });
+
+      return next;
+    });
+
+    setPendingInput('');
+    pendingInputRef.current?.focus();
+  };
+
   const saveChanges = async () => {
     setIsSaving(true);
     try {
+      const sanitizedOrigins = editingOrigins
+        .map(origin => origin.trim())
+        .filter(origin => origin.length > 0);
+
       const updatedSettings = {
         ...item.settings,
         securitySettings: {
           ...securitySettings,
-          allowedOrigins: editingOrigins
+          allowedOrigins: sanitizedOrigins
         }
       };
 
@@ -106,6 +173,7 @@ export function SecuritySettingsTab({ item, onUpdate }: SecuritySettingsTabProps
 
       setIsEditing(false);
       setEditingOrigins([]);
+      setPendingInput('');
       onUpdate?.();
     } catch (error) {
       console.error('Failed to update security settings:', error);
@@ -166,44 +234,82 @@ export function SecuritySettingsTab({ item, onUpdate }: SecuritySettingsTabProps
                 </h4>
 
                 {isEditing ? (
-                  <div className="space-y-3">
-                    {/* Editing origins list */}
-                    <div className="space-y-2">
-                      {editingOrigins.map((origin, index) => (
-                        <div key={index} className="flex items-center gap-2 p-2 bg-neutral-50 dark:bg-neutral-800 rounded-lg">
-                          <code className={`${typography.codeInline} flex-1`}>{origin}</code>
-                          <button
-                            onClick={() => removeOrigin(index)}
-                            className="p-1 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 rounded transition-colors"
-                            title="Remove origin"
-                          >
-                            <X size={14} />
-                          </button>
+                  <div className="space-y-4">
+                    <div className="space-y-3">
+                      {editingOrigins.length > 0 ? (
+                        editingOrigins.map((origin, index) => (
+                          <div key={index} className="space-y-1">
+                            <div className="flex items-start gap-2">
+                              <input
+                                type="text"
+                                value={origin}
+                                onChange={(event) => updateOrigin(index, event.target.value)}
+                                placeholder="https://example.com or https://*.example.com"
+                                className={`flex-1 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 ${originErrors[index] ? 'border-red-400 focus:ring-red-500 focus:border-red-500 dark:border-red-500' : 'border-neutral-300 dark:border-neutral-600'}`}
+                              />
+                              <button
+                                onClick={() => removeOrigin(index)}
+                                className="px-2 py-2 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors"
+                                title="Remove origin"
+                              >
+                                <X size={14} />
+                              </button>
+                            </div>
+                            {originErrors[index] && (
+                              <p className={`text-xs text-red-600 dark:text-red-400`}>{originErrors[index]}</p>
+                            )}
+                          </div>
+                        ))
+                      ) : (
+                        <div className="rounded-lg border border-dashed border-neutral-300 dark:border-neutral-600 bg-neutral-50/80 dark:bg-neutral-800/40 p-3">
+                          <p className={typography.small}>
+                            No origins added yet. Use the field below to add one origin per line.
+                          </p>
                         </div>
-                      ))}
+                      )}
                     </div>
 
-                    {/* Add new origin */}
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={newOrigin}
-                        onChange={(e) => setNewOrigin(e.target.value)}
-                        onKeyPress={(e) => e.key === 'Enter' && addOrigin()}
-                        placeholder="https://example.com or https://*.example.com"
-                        className="flex-1 px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100"
+                    <div className="space-y-2">
+                      <label className={`${typography.fieldLabel} block`}>
+                        Add origins in bulk
+                      </label>
+                      <textarea
+                        ref={pendingInputRef}
+                        value={pendingInput}
+                        onChange={(event) => setPendingInput(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                            event.preventDefault();
+                            addPendingOrigins();
+                          }
+                        }}
+                        placeholder="https://app.example.com\nhttps://*.example.com\nhttp://localhost:*"
+                        rows={3}
+                        className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100"
                       />
-                      <button
-                        onClick={addOrigin}
-                        disabled={!newOrigin.trim()}
-                        className="px-3 py-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors flex items-center gap-1"
-                      >
-                        <Plus size={16} />
-                        Add
-                      </button>
+                      <div className="flex items-start justify-between gap-2">
+                        <p className={`${typography.small} flex-1`}>
+                          Enter one origin per line or separate them with commas. Existing entries and duplicates are ignored automatically.
+                        </p>
+                        <button
+                          onClick={addPendingOrigins}
+                          disabled={!pendingInput.trim()}
+                          className="shrink-0 px-3 py-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors flex items-center gap-1"
+                        >
+                          <Plus size={16} />
+                          Add Origins
+                        </button>
+                      </div>
                     </div>
 
-                    {/* Action buttons */}
+                    {hasValidationErrors && (
+                      <div className={typography.infoBox.red}>
+                        <div className={typography.infoText.red}>
+                          Resolve the highlighted issues before saving.
+                        </div>
+                      </div>
+                    )}
+
                     <div className="flex justify-end gap-2 pt-2 border-t border-neutral-200 dark:border-neutral-700">
                       <button
                         onClick={cancelEditing}
@@ -214,7 +320,7 @@ export function SecuritySettingsTab({ item, onUpdate }: SecuritySettingsTabProps
                       </button>
                       <button
                         onClick={saveChanges}
-                        disabled={isSaving}
+                        disabled={isSaving || hasValidationErrors}
                         className="px-4 py-2 text-sm font-medium text-white bg-sky-600 hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
                       >
                         {isSaving ? 'Saving...' : 'Save Changes'}
@@ -222,17 +328,30 @@ export function SecuritySettingsTab({ item, onUpdate }: SecuritySettingsTabProps
                     </div>
                   </div>
                 ) : (
-                  <div className={typography.infoBox.green}>
-                    <div className={typography.infoText.green}>
-                      {(allowedOrigins.length > 0 ? allowedOrigins : ['No restrictions configured']).map((origin, index) => (
-                        <div key={index} className="flex items-center gap-2 mb-1 last:mb-0">
-                          <span className={allowedOrigins.length > 0 ? "text-green-500" : "text-neutral-500"}>
-                            {allowedOrigins.length > 0 ? "✅" : "ℹ️"}
-                          </span>
-                          <code className={typography.codeInline}>{origin}</code>
+                  <div className={typography.cardBordered}>
+                    {allowedOrigins.length > 0 ? (
+                      <div className="space-y-2">
+                        <p className={typography.body}>
+                          Access is limited to the following origins:
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {allowedOrigins.map((origin, index) => (
+                            <span key={index} className={`inline-flex items-center gap-1 ${typography.tag.gray}`}>
+                              <span className="font-mono text-xs">{origin}</span>
+                            </span>
+                          ))}
                         </div>
-                      ))}
-                    </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        <p className={typography.body}>
+                          All websites and origins are currently permitted for this profile.
+                        </p>
+                        <p className={typography.small}>
+                          Configure allowed origins to restrict access.
+                        </p>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -266,3 +385,4 @@ export function SecuritySettingsTab({ item, onUpdate }: SecuritySettingsTabProps
     </div>
   );
 }
+

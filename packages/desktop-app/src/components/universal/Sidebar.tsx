@@ -11,6 +11,7 @@ import {
   Download,
   Globe,
   Home,
+  Terminal,
   Settings,
   User,
   Wrench
@@ -423,32 +424,41 @@ export function Sidebar({
               <Globe size={16} className="transition-transform duration-300 group-hover:scale-110" />
               {!collapsed && 'Browsers'}
             </button>
+            <button
+              onClick={() => onNavigate?.('terminal')}
+              className={`${navButtonClass('terminal')} hover:-translate-y-[1px]`}
+              title={collapsed ? 'Terminal' : undefined}
+            >
+              <Terminal size={16} className="transition-transform duration-300 group-hover:scale-110" />
+              {!collapsed && 'Terminal'}
+            </button>
           </nav>
 
           {/* Recent Conversations Panel */}
           <div className="mt-6 flex-1 overflow-hidden flex flex-col">
-            <RecentConversationsPanel
-              collapsed={collapsed}
-              onConversationClick={async (sessionId, agentId) => {
-                try {
-                  // Load the full conversation
-                  const result = await api.call<{
-                    success: boolean;
-                    conversation: SessionConversation;
-                  }>({
-                    method: 'GET',
-                    path: `/session-history/session/${sessionId}?agentId=${agentId}`
-                  });
+            {!collapsed && (
+              <RecentConversationsPanel
+                onConversationClick={async (sessionId, agentId) => {
+                  try {
+                    // Load the full conversation
+                    const result = await api.call<{
+                      success: boolean;
+                      conversation: SessionConversation;
+                    }>({
+                      method: 'GET',
+                      path: `/session-history/session/${sessionId}?agentId=${agentId}`
+                    });
 
-                  if (result.success && result.conversation) {
-                    setCurrentSession(result.conversation);
-                    setShowSessionViewer(true);
+                    if (result.success && result.conversation) {
+                      setCurrentSession(result.conversation);
+                      setShowSessionViewer(true);
+                    }
+                  } catch (error) {
+                    console.error('Failed to load conversation:', error);
                   }
-                } catch (error) {
-                  console.error('Failed to load conversation:', error);
-                }
-              }}
-            />
+                }}
+              />
+            )}
           </div>
 
           <div className={`${collapsed ? 'px-1 pb-4' : 'px-1 pb-4'}`}>

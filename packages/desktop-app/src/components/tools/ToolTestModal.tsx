@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import ReactDOM from 'react-dom';
-import ReactMarkdown from 'react-markdown';
 
-import remarkGfm from 'remark-gfm';
+import { MarkdownRenderer, hasMarkdownMimeType } from '../universal/MarkdownRenderer';
 import { Code, Play, X, Terminal, Globe, FileText, Eye, Sparkles } from 'lucide-react';
 
 import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
@@ -29,7 +28,13 @@ interface ToolTestModalProps {
   tool: MCPTool | null;
   isOpen: boolean;
   onClose: () => void;
-  onExecuteTool: (tool: MCPTool, parameters: Record<string, any>, browserProfileId?: string, terminalProfileId?: string) => Promise<any>;
+  onExecuteTool: (
+    tool: MCPTool,
+    parameters: Record<string, any>,
+    browserProfileId?: string,
+    terminalProfileId?: string,
+    sessionId?: string
+  ) => Promise<any>;
   chatId?: string; // Optional chat context for variable substitution
   hideBrowserAndTerminalProfiles?: boolean; // Hide browser/terminal profiles for agent-based testing
 }
@@ -52,6 +57,7 @@ export function ToolTestModal({
   const [selectedTerminalProfile, setSelectedTerminalProfile] = useState<string>('');
   const [loadingProfiles, setLoadingProfiles] = useState(false);
   const [renderAsMarkdown, setRenderAsMarkdown] = useState(true);
+  const [sessionId, setSessionId] = useState<string>('');
 
   // Get chat context for variable substitution
   const { chats } = useChatStateStore();
@@ -161,7 +167,11 @@ export function ToolTestModal({
   React.useEffect(() => {
     if (tool && isOpen) {
       const exampleParams = getExampleParameters(tool);
-      setParameters(exampleParams);
+      const { sanitizedParams, extractedSessionId } = extractSessionIdFromParameters(exampleParams);
+      const defaultSessionId = extractedSessionId || (isToolBrowserRelated(tool) || isToolTerminalRelated(tool) ? 'default' : '');
+
+      setParameters(sanitizedParams);
+      setSessionId(defaultSessionId);
       setResult(null);
       setError(null);
     }
@@ -189,11 +199,13 @@ export function ToolTestModal({
     setError(null);
 
     try {
+      const preparedParameters = prepareParametersWithSession(parameters, sessionParamKeys, sessionId);
       const result = await onExecuteTool(
         tool,
-        parameters,
+        preparedParameters,
         selectedBrowserProfile || undefined,
-        selectedTerminalProfile || undefined
+        selectedTerminalProfile || undefined,
+        sessionId || undefined
       );
       setResult(result);
     } catch (err: any) {
@@ -254,6 +266,10 @@ export function ToolTestModal({
 
   // Get flattened parameters for display
   const flattenedParams = tool.inputSchema ? flattenSchema(tool.inputSchema) : [];
+  const sessionParamKeys = flattenedParams
+    .filter(param => param.key.toLowerCase().endsWith('sessionid'))
+    .map(param => param.key);
+  const visibleParams = flattenedParams.filter(param => !sessionParamKeys.includes(param.key));
 
   // Helper to get nested value from parameters
   const getNestedValue = (obj: any, path: string): any => {
@@ -298,8 +314,8 @@ export function ToolTestModal({
                   <div>
                     <h3 className="font-semibold mb-3">Parameters</h3>
                     <div className="space-y-3">
-                      {flattenedParams.length > 0 ? (
-                        flattenedParams.map(
+                      {visibleParams.length > 0 ? (
+                        visibleParams.map(
                           (param) => {
                             const currentValue = getNestedValue(parameters, param.key);
                             return (
@@ -429,6 +445,28 @@ export function ToolTestModal({
                         </div>
                     </div>
                   )}
+
+                  {/* Session */}
+                  <div>
+                    <h3 className="font-semibold mb-3">Session</h3>
+                    <div className="space-y-2">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                          Session ID
+                        </label>
+                        <input
+                          type="text"
+                          value={sessionId}
+                          onChange={(e) => setSessionId(e.target.value)}
+                          placeholder="Defaults to MCP session context"
+                          className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                        />
+                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                          Leave blank to let the MCP server manage the session automatically.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -525,38 +563,49 @@ export function ToolTestModal({
                           ? processedResult
                           : JSON.stringify(processedResult, null, 2);
 
-                        if (renderAsMarkdown) {
-                          // Extract text from nested result structure: result.content[0].text
-                          let markdownContent = resultText;
-                          if (processedResult?.result?.content?.[0]?.text) {
-                            markdownContent = processedResult.result.content[0].text;
-                          } else if (processedResult?.content?.[0]?.text) {
-                            markdownContent = processedResult.content[0].text;
-                          } else if (processedResult?.content?.[0]) {
-                            markdownContent = typeof processedResult.content[0] === 'string'
-                              ? processedResult.content[0]
-                              : JSON.stringify(processedResult.content[0], null, 2);
-                          }
+                        const isMarkdownResult = hasMarkdownMimeType(processedResult);
 
+                        // Extract text from nested result structure: result.content[0].text
+                        let markdownContent = resultText;
+                        if (processedResult?.result?.content?.[0]?.text) {
+                          markdownContent = processedResult.result.content[0].text;
+                        } else if (processedResult?.content?.[0]?.text) {
+                          markdownContent = processedResult.content[0].text;
+                        } else if (processedResult?.content?.[0]) {
+                          markdownContent = typeof processedResult.content[0] === 'string'
+                            ? processedResult.content[0]
+                            : JSON.stringify(processedResult.content[0], null, 2);
+                        }
+
+                        if (renderAsMarkdown || isMarkdownResult) {
                           return (
-                            <div className="text-sm text-gray-700 dark:text-gray-300 overflow-auto max-h-96 prose prose-sm max-w-none dark:prose-invert">
-                              <ReactMarkdown
-                                remarkPlugins={[remarkGfm]}
+                            <div className="space-y-3">
+                              <MarkdownRenderer
+                                content={markdownContent}
+                                enableBreaks
+                                className="text-sm text-gray-700 dark:text-gray-300 overflow-auto max-h-96 prose prose-sm max-w-none dark:prose-invert"
                                 components={{
                                   p: ({ children }) => <p className="mb-2">{children}</p>,
                                 }}
-                              >
-                                {markdownContent.replace(/\n/g, '  \n')}
-                              </ReactMarkdown>
+                              />
+
+                              {!renderAsMarkdown && isMarkdownResult && (
+                                <details className="text-xs text-gray-500 dark:text-gray-400">
+                                  <summary className="cursor-pointer select-none">View raw content</summary>
+                                  <pre className="mt-2 text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap overflow-auto max-h-64 border border-gray-200 dark:border-gray-700 rounded-md p-3 bg-white dark:bg-gray-900">
+                                    {resultText}
+                                  </pre>
+                                </details>
+                              )}
                             </div>
                           );
-                        } else {
-                          return (
-                            <pre className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap overflow-auto max-h-96">
-                              {resultText}
-                            </pre>
-                          );
                         }
+
+                        return (
+                          <pre className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap overflow-auto max-h-96">
+                            {resultText}
+                          </pre>
+                        );
                       })()}
                     </div>
                   )}
@@ -600,4 +649,108 @@ export function ToolTestModal({
     </div>,
     document.body
   );
+}
+
+function extractSessionIdFromParameters(params: Record<string, any> | undefined) {
+  if (!params) {
+    return { sanitizedParams: {}, extractedSessionId: undefined as string | undefined };
+  }
+
+  const clonedParams = JSON.parse(JSON.stringify(params));
+  let extractedSessionId: string | undefined;
+
+  if (typeof clonedParams.sessionId === 'string') {
+    extractedSessionId = clonedParams.sessionId;
+    delete clonedParams.sessionId;
+  }
+
+  if (clonedParams.context && typeof clonedParams.context === 'object') {
+    const context = { ...clonedParams.context };
+    if (typeof context.sessionId === 'string' && !extractedSessionId) {
+      extractedSessionId = context.sessionId;
+    }
+    delete context.sessionId;
+    if (Object.keys(context).length === 0) {
+      delete clonedParams.context;
+    } else {
+      clonedParams.context = context;
+    }
+  }
+
+  return { sanitizedParams: clonedParams, extractedSessionId };
+}
+
+function prepareParametersWithSession(
+  params: Record<string, any>,
+  sessionParamKeys: string[],
+  sessionId?: string
+) {
+  const preparedParams: Record<string, any> = JSON.parse(JSON.stringify(params || {}));
+
+  const trimmedSessionId = sessionId?.trim();
+
+  if (trimmedSessionId) {
+    preparedParams.sessionId = trimmedSessionId;
+
+    if (typeof preparedParams.context === 'object' && preparedParams.context !== null) {
+      preparedParams.context = { ...preparedParams.context, sessionId: trimmedSessionId };
+    }
+
+    sessionParamKeys.forEach(path => {
+      const keys = path.split('.');
+      let current = preparedParams;
+
+      for (let i = 0; i < keys.length - 1; i++) {
+        const key = keys[i];
+        if (typeof current[key] !== 'object' || current[key] === null) {
+          current[key] = {};
+        }
+        current = current[key];
+      }
+
+      current[keys[keys.length - 1]] = trimmedSessionId;
+    });
+  } else {
+    delete preparedParams.sessionId;
+
+    if (preparedParams.context && typeof preparedParams.context === 'object') {
+      const { sessionId: _removed, ...rest } = preparedParams.context;
+      if (Object.keys(rest).length === 0) {
+        delete preparedParams.context;
+      } else {
+        preparedParams.context = rest;
+      }
+    }
+
+    sessionParamKeys.forEach(path => {
+      const keys = path.split('.');
+      const parents: Array<{ parent: any; key: string }> = [];
+      let current: any = preparedParams;
+
+      for (let i = 0; i < keys.length - 1; i++) {
+        const key = keys[i];
+        if (current?.[key] === undefined) {
+          current = undefined;
+          break;
+        }
+        parents.push({ parent: current, key });
+        current = current[key];
+      }
+
+      if (current && typeof current === 'object') {
+        delete current[keys[keys.length - 1]];
+
+        for (let i = parents.length - 1; i >= 0; i--) {
+          const { parent, key } = parents[i];
+          if (parent[key] && typeof parent[key] === 'object' && Object.keys(parent[key]).length === 0) {
+            delete parent[key];
+          } else {
+            break;
+          }
+        }
+      }
+    });
+  }
+
+  return preparedParams;
 }

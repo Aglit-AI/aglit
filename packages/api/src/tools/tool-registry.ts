@@ -867,6 +867,24 @@ export class ToolRegistry {
     return this.toPrompt();
   }
 
+  private normalizeWorkingDirectory(target?: string): string | undefined {
+    if (!target) {
+      return undefined;
+    }
+
+    const trimmed = target.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+
+    const expanded = trimmed.replace(/^~(?=$|\/)/, os.homedir());
+    if (path.isAbsolute(expanded)) {
+      return path.resolve(expanded);
+    }
+
+    return path.resolve(process.cwd(), expanded);
+  }
+
   private async runCustomToolCommand(
     command: string,
     params: ToolExecutionParams,
@@ -878,17 +896,19 @@ export class ToolRegistry {
   ): Promise<CallToolResult> {
     try {
       let terminalProfileId: string | undefined;
+      let agentStartDirectory: string | undefined;
       if (params.context?.agentId) {
         try {
-          const AgentManagementService = container.resolve<any>('AgentManagementService');
-          const agentConfig = await AgentManagementService.getAgent(params.context.agentId);
+          const agentManagementService = container.resolve<any>('AgentManagementService');
+          const agentConfig = await agentManagementService.getAgent(params.context.agentId);
           terminalProfileId = agentConfig?.securityConfig?.terminalProfileId;
+          agentStartDirectory = agentConfig?.startDirectory;
 
           if (terminalProfileId) {
             console.log(`🔧 [ToolRegistry] Using terminal profile ${terminalProfileId} for agent ${params.context.agentId}`);
           }
         } catch (agentError) {
-          console.warn(`⚠️ [ToolRegistry] Could not resolve agent terminal profile:`, agentError);
+          console.warn(`⚠️ [ToolRegistry] Could not resolve agent configuration:`, agentError);
         }
       }
 
@@ -904,8 +924,14 @@ export class ToolRegistry {
         }
       }
 
+      const normalizedRequestedWorkingDirectory = this.normalizeWorkingDirectory(options.workingDirectory);
+      const normalizedAgentStartDirectory = this.normalizeWorkingDirectory(agentStartDirectory);
+      const baseWorkingDirectory = normalizedRequestedWorkingDirectory
+        || normalizedAgentStartDirectory
+        || process.cwd();
+
       let executionOptions: any = {
-        workingDirectory: options.workingDirectory || process.cwd(),
+        workingDirectory: baseWorkingDirectory,
         allowedCommands: ['*'],
         executionMode: 'unrestricted' as const,
         enableNetworking: options.enableNetworking ?? true,
@@ -916,13 +942,17 @@ export class ToolRegistry {
         try {
           const profile = await TerminalProfileService.getProfile(terminalProfileId);
           if (profile) {
+            const securitySettings = profile.settings?.securitySettings || profile.settings?.sandbox;
             executionOptions = {
               ...executionOptions,
-              workingDirectory: profile.defaultWorkingDirectory || executionOptions.workingDirectory,
-              allowedDirectories: profile.settings?.accessControls?.allowedDirectories,
-              allowedCommands: profile.settings?.accessControls?.allowedCommands || executionOptions.allowedCommands,
+              workingDirectory: securitySettings?.workingDirectory || executionOptions.workingDirectory,
+              allowedDirectories: securitySettings?.allowedDirectories,
+              allowedCommands: securitySettings?.allowedCommands?.length
+                ? securitySettings.allowedCommands
+                : executionOptions.allowedCommands,
               enableNetworking: true,
               environmentVariables: {
+                ...(securitySettings?.environmentVariables || {}),
                 ...(profile.settings?.environmentVariables || {}),
                 ...executionOptions.environmentVariables
               }

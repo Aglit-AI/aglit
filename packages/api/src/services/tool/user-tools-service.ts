@@ -274,11 +274,18 @@ export class UserToolsService {
     const type = this.coerceToolType(incomingTool.type);
     const body = this.parseIncomingBody(type, incomingTool.body, existing);
 
+    const rawCategory = (incomingTool.category || 'custom').trim();
+    const normalizedCategory = rawCategory
+      ? rawCategory.toLowerCase() === 'custom'
+        ? 'custom'
+        : rawCategory
+      : 'custom';
+
     const tool: ToolInterface = {
       id: existing?.tool.id || incomingTool.id || '',
       name,
       description: (incomingTool.description || '').trim(),
-      category: (incomingTool.category || 'custom').trim() || 'custom',
+      category: normalizedCategory,
       inputSchema: incomingTool.inputSchema,
       outputSchema: incomingTool.outputSchema,
       type,

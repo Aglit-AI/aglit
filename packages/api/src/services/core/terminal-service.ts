@@ -35,6 +35,9 @@ export interface TerminalSession {
   isActive: boolean;
   shell: string;
   headless: boolean; // Whether this session runs without a visible terminal window
+  allowedDirectories: string[];
+  allowedCommands?: string[];
+  sandboxProfilePath?: string;
 }
 
 export interface CommandHistoryEntry {
@@ -77,6 +80,26 @@ export class TerminalService {
     'head', 'tail', 'wc', 'sort', 'uniq', 'touch', 'file', 'du', 'df'
   ];
 
+  private static readonly SYSTEM_READONLY_PATHS: string[] = [
+    '/bin',
+    '/sbin',
+    '/usr',
+    '/System',
+    '/Library',
+    '/Applications',
+    '/private/var',
+    '/private/etc'
+  ];
+
+  private static readonly SYSTEM_DEVICE_PATHS: string[] = [
+    '/dev/null',
+    '/dev/urandom',
+    '/dev/random',
+    '/dev/dtracehelper'
+  ];
+
+  private static readonly SYSTEM_TMP_PATHS: string[] = ['/tmp', '/private/tmp'];
+
   private async resolveAgentName(agentId: string): Promise<string> {
     try {
       const agentManagementService = container.resolve<AgentManagementService>('AgentManagementService');
@@ -100,6 +123,258 @@ export class TerminalService {
   ) {
     this.storageManager = storageManager;
     console.log('🔧 [TerminalService] Initialized with StorageManager integration and session support');
+  }
+
+  private normalizePath(target: string, base?: string): string {
+    if (!target) {
+      return '';
+    }
+
+    let resolved = target.trim();
+    if (!resolved) {
+      return '';
+    }
+
+    if (resolved.startsWith('~')) {
+      resolved = resolved.replace('~', os.homedir());
+    }
+
+    if (base && !path.isAbsolute(resolved)) {
+      resolved = path.resolve(base, resolved);
+    }
+
+    return path.resolve(resolved);
+  }
+
+  private resolveAllowedDirectories(
+    workingDirectory: string,
+    requested?: string[],
+    agentSessionPath?: string
+  ): string[] {
+    const directories = new Set<string>();
+    const pushPath = (candidate?: string) => {
+      if (!candidate) return;
+      if (candidate === '${session}' && agentSessionPath) {
+        directories.add(this.normalizePath(agentSessionPath));
+        return;
+      }
+      if (candidate === '${workspace}') {
+        directories.add(this.normalizePath(process.cwd()));
+        return;
+      }
+      const normalized = this.normalizePath(candidate, workingDirectory);
+      if (normalized) {
+        directories.add(normalized);
+      }
+    };
+
+    pushPath(workingDirectory);
+    pushPath(process.cwd());
+    pushPath(agentSessionPath);
+
+    requested?.forEach(dir => pushPath(dir));
+
+    TerminalService.SYSTEM_TMP_PATHS.forEach(tmp => pushPath(tmp));
+
+    return Array.from(directories);
+  }
+
+  private isPathWithinAllowed(target: string, allowedDirectories: string[]): boolean {
+    if (!target) {
+      return true;
+    }
+
+    const normalizedTarget = this.normalizePath(target);
+    if (!normalizedTarget) {
+      return true;
+    }
+
+    return allowedDirectories.some(dir => {
+      const normalizedDir = this.normalizePath(dir);
+      if (!normalizedDir) {
+        return false;
+      }
+
+      if (normalizedTarget === normalizedDir) {
+        return true;
+      }
+
+      const withSep = normalizedDir.endsWith(path.sep) ? normalizedDir : normalizedDir + path.sep;
+      return normalizedTarget.startsWith(withSep);
+    });
+  }
+
+  private extractCandidatePaths(command: string): string[] {
+    if (!command) {
+      return [];
+    }
+
+    const tokens = command.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [];
+    const candidates: string[] = [];
+
+    const considerToken = (token: string) => {
+      if (!token) return;
+
+      const cleaned = token.replace(/^['"]|['"]$/g, '').replace(/[;,]$/, '');
+      if (!cleaned) return;
+
+      const parts = cleaned.split('=');
+      for (const part of parts) {
+        const value = part.trim();
+        if (!value) continue;
+
+        if (this.looksLikePath(value)) {
+          candidates.push(value);
+        }
+      }
+    };
+
+    tokens.forEach(considerToken);
+    return candidates;
+  }
+
+  private looksLikePath(value: string): boolean {
+    if (!value) {
+      return false;
+    }
+
+    if (value === '.' || value === '..') {
+      return false;
+    }
+
+    return value.startsWith('/') || value.startsWith('~') || value.startsWith('./') || value.startsWith('../');
+  }
+
+  private validateCommandPaths(command: string, session: TerminalSession): void {
+    const allowedDirectories = session.allowedDirectories || [];
+    if (!allowedDirectories.length) {
+      return;
+    }
+
+    const candidates = this.extractCandidatePaths(command);
+    if (!candidates.length) {
+      return;
+    }
+
+    for (const candidate of candidates) {
+      let resolvedPath: string;
+
+      if (candidate.startsWith('~/')) {
+        resolvedPath = this.normalizePath(candidate.replace('~', os.homedir()));
+      } else if (candidate.startsWith('/')) {
+        resolvedPath = this.normalizePath(candidate);
+      } else {
+        resolvedPath = this.normalizePath(candidate, session.workingDirectory);
+      }
+
+      if (!this.isPathWithinAllowed(resolvedPath, allowedDirectories)) {
+        throw new Error(`Directory access denied: ${resolvedPath}. Allowed directories: ${allowedDirectories.join(', ')}`);
+      }
+    }
+  }
+
+  private ensureWorkingDirectoryAllowed(session: TerminalSession): void {
+    const allowedDirectories = session.allowedDirectories || [];
+    if (!allowedDirectories.length) {
+      return;
+    }
+
+    if (!this.isPathWithinAllowed(session.workingDirectory, allowedDirectories)) {
+      throw new Error(`Working directory ${session.workingDirectory} is not within allowed directories.`);
+    }
+  }
+
+  private async fileExists(target: string): Promise<boolean> {
+    try {
+      await fs.access(target);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private escapeForSandbox(pathValue: string): string {
+    return pathValue.replace(/"/g, '\\"');
+  }
+
+  private async ensureSandboxProfile(session: TerminalSession): Promise<string | null> {
+    if (process.platform !== 'darwin') {
+      return null;
+    }
+
+    if (!session.allowedDirectories || session.allowedDirectories.length === 0) {
+      return null;
+    }
+
+    if (session.sandboxProfilePath && (await this.fileExists(session.sandboxProfilePath))) {
+      return session.sandboxProfilePath;
+    }
+
+    const profileLines: string[] = [
+      '(version 1)',
+      '(deny default)',
+      '(allow process*)',
+      '(allow network*)',
+      '(allow mach-lookup*)'
+    ];
+
+    TerminalService.SYSTEM_DEVICE_PATHS.forEach(device => {
+      profileLines.push(`(allow file-read* (literal "${this.escapeForSandbox(device)}"))`);
+    });
+
+    TerminalService.SYSTEM_TMP_PATHS.forEach(tmp => {
+      profileLines.push(`(allow file-read* (subpath "${this.escapeForSandbox(this.normalizePath(tmp))}"))`);
+      profileLines.push(`(allow file-write* (subpath "${this.escapeForSandbox(this.normalizePath(tmp))}"))`);
+    });
+
+    TerminalService.SYSTEM_READONLY_PATHS.forEach(dir => {
+      profileLines.push(`(allow file-read* (subpath "${this.escapeForSandbox(this.normalizePath(dir))}"))`);
+    });
+
+    for (const dir of session.allowedDirectories) {
+      const normalized = this.normalizePath(dir);
+      profileLines.push(`(allow file-read* (subpath "${this.escapeForSandbox(normalized)}"))`);
+      profileLines.push(`(allow file-write* (subpath "${this.escapeForSandbox(normalized)}"))`);
+    }
+
+    const profileContent = profileLines.join('\n') + '\n';
+    const profilePath = path.join(os.tmpdir(), `aglit-terminal-${session.sessionId}.sb`);
+    await fs.writeFile(profilePath, profileContent, 'utf-8');
+    session.sandboxProfilePath = profilePath;
+    return profilePath;
+  }
+
+  private async wrapCommandInSandbox(command: string, session: TerminalSession): Promise<string> {
+    if (process.platform !== 'darwin') {
+      return command;
+    }
+
+    const profilePath = await this.ensureSandboxProfile(session);
+    if (!profilePath) {
+      return command;
+    }
+
+    const workingDirEscaped = this.escapeForSandbox(session.workingDirectory);
+    const commandEscaped = command.replace(/"/g, '\\"');
+    return `sandbox-exec -f "${this.escapeForSandbox(profilePath)}" /bin/bash -lc "cd \"${workingDirEscaped}\" && ${commandEscaped}"`;
+  }
+
+  private async executeSandboxedCommand(
+    command: string,
+    session: TerminalSession,
+    options: TerminalSecurityOptions,
+    timeoutMs: number
+  ): Promise<TerminalExecutionResult> {
+    const commandToRun = await this.wrapCommandInSandbox(command, session);
+
+    return this.executeRaw(commandToRun, timeoutMs, {
+      cwd: session.workingDirectory,
+      env: {
+        ...session.environmentVariables,
+        AGLIT_SANDBOX_ALLOWED_DIRECTORIES: session.allowedDirectories?.join(path.delimiter) || '',
+        AGLIT_SANDBOX_ALLOWED_COMMANDS: session.allowedCommands?.join(',') || ''
+      }
+    });
   }
 
   /**
@@ -370,28 +645,37 @@ export class TerminalService {
       headless = true
     } = options;
 
-    // Determine working directory with session-aware fallback
-    let resolvedWorkingDirectory = options.workingDirectory;
+    // Determine working directory with agent-aware fallbacks
+    let resolvedWorkingDirectory = options.workingDirectory
+      ? this.normalizePath(options.workingDirectory)
+      : undefined;
+    let agentSessionDir: string | undefined;
 
-    // Prefer agent session directory when available and caller did not explicitly override
     if (agentId) {
-      const agentSessionPath = this.sessionManager.getSessionPath(agentId, sessionId);
-      const requestedPath = resolvedWorkingDirectory
-        ? path.resolve(resolvedWorkingDirectory.replace('~', os.homedir()))
-        : undefined;
-      const defaultProcessPath = path.resolve(process.cwd());
+      agentSessionDir = this.sessionManager.getSessionPath(agentId, sessionId);
 
-      if (!resolvedWorkingDirectory || requestedPath === defaultProcessPath) {
-        resolvedWorkingDirectory = agentSessionPath;
+      if (!resolvedWorkingDirectory) {
+        try {
+          const agentManagementService = container.resolve<AgentManagementService>('AgentManagementService');
+          const agentConfig = await agentManagementService.getAgent(agentId);
+          const startDirectory = agentConfig?.startDirectory;
+          if (startDirectory) {
+            resolvedWorkingDirectory = this.normalizePath(startDirectory, process.cwd());
+            console.log(`📁 [TerminalService] Using agent start directory for ${agentId}: ${resolvedWorkingDirectory}`);
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.warn(`⚠️ [TerminalService] Unable to resolve start directory for ${agentId}: ${message}`);
+        }
       }
     }
 
-    if (!resolvedWorkingDirectory) {
-      resolvedWorkingDirectory = process.cwd();
+    if (!resolvedWorkingDirectory && agentSessionDir) {
+      resolvedWorkingDirectory = this.normalizePath(agentSessionDir);
     }
 
-    if (resolvedWorkingDirectory.startsWith('~')) {
-      resolvedWorkingDirectory = resolvedWorkingDirectory.replace('~', os.homedir());
+    if (!resolvedWorkingDirectory) {
+      resolvedWorkingDirectory = this.normalizePath(process.cwd());
     }
 
     try {
@@ -434,8 +718,23 @@ export class TerminalService {
         lastActivity: new Date(),
         isActive: true,
         shell,
-        headless
+        headless,
+        allowedDirectories: this.resolveAllowedDirectories(
+          resolvedWorkingDirectory,
+          options.allowedDirectories,
+          agentSessionDir
+        ),
+        allowedCommands: options.allowedCommands && options.allowedCommands.length
+          ? Array.from(new Set(options.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
+          : undefined
       };
+
+      session.environmentVariables.AGLIT_ALLOWED_DIRECTORIES = session.allowedDirectories.join(path.delimiter);
+      if (session.allowedCommands?.length) {
+        session.environmentVariables.AGLIT_ALLOWED_COMMANDS = session.allowedCommands.join(',');
+      }
+      options.allowedDirectories = session.allowedDirectories;
+      options.allowedCommands = session.allowedCommands;
 
       // Store session
       this.sessions.set(sessionId, session);
@@ -512,9 +811,16 @@ export class TerminalService {
       console.log(`⚡ [TerminalService] Executing command in session ${sessionId}: ${command}`);
 
       // Check command security
-      if (!this.isCommandAllowed(command, options)) {
+      const commandSecurityOptions: TerminalSecurityOptions = {
+        allowedCommands: session.allowedCommands || options.allowedCommands
+      };
+
+      if (!this.isCommandAllowed(command, commandSecurityOptions)) {
         throw new Error(`Command not allowed: ${command}`);
       }
+
+      this.ensureWorkingDirectoryAllowed(session);
+      this.validateCommandPaths(command, session);
 
       // Create command history entry
       const commandEntry: CommandHistoryEntry = {
@@ -545,10 +851,7 @@ export class TerminalService {
           execResult = await this.executeInVisibleTerminal(command, sessionId, session, 20000);
         } else {
           // Use raw execution for headless mode
-          execResult = await this.executeRaw(command, 20000, {
-            cwd: session.workingDirectory,
-            env: session.environmentVariables
-          });
+          execResult = await this.executeSandboxedCommand(command, session, options, 20000);
         }
       }
 
@@ -635,28 +938,70 @@ export class TerminalService {
     command: string,
     options: TerminalSecurityOptions = {}
   ): Promise<TerminalExecutionResult> {
-    const {
-      allowedDirectories = [],
-      allowedCommands = [],
-      workingDirectory,
-      enableNetworking = false
-    } = options;
-
     const timeoutMs = 20000; // Universal 20-second timeout
 
-    // Validate command against allowed commands if specified
-    // if (allowedCommands.length > 0) {
-    //   const commandBase = command.split(' ')[0];
-    //   const isAllowed = allowedCommands.some(allowed =>
-    //     commandBase === allowed || command.startsWith(allowed + ' ')
-    //   );
+    const resolvedWorkingDirectory = options.workingDirectory
+      ? this.normalizePath(options.workingDirectory)
+      : process.cwd();
 
-    //   if (!isAllowed) {
-    //     throw new Error(`Command '${commandBase}' is not in the allowed commands list`);
-    //   }
-    // }
+    const allowedDirectories = this.resolveAllowedDirectories(
+      resolvedWorkingDirectory,
+      options.allowedDirectories
+    );
 
-    return await this.executeBasic(command, options);
+    const allowedCommands = options.allowedCommands && options.allowedCommands.length
+      ? Array.from(new Set(options.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
+      : undefined;
+
+    const pseudoSession: TerminalSession = {
+      sessionId: this.generateUniqueSessionId(),
+      workingDirectory: resolvedWorkingDirectory,
+      executionMode: 'unrestricted',
+      commandHistory: [],
+      environmentVariables: {
+        ...process.env,
+        ...(options.environmentVariables || {}),
+        HOME: resolvedWorkingDirectory,
+        PWD: resolvedWorkingDirectory,
+        AGLIT_ALLOWED_DIRECTORIES: allowedDirectories.join(path.delimiter),
+        AGLIT_ALLOWED_COMMANDS: allowedCommands?.join(',') || ''
+      },
+      agentId: undefined,
+      createdAt: new Date(),
+      lastActivity: new Date(),
+      isActive: true,
+      shell: this.getDefaultShell(),
+      headless: true,
+      allowedDirectories,
+      allowedCommands,
+      sandboxProfilePath: undefined
+    };
+
+    this.ensureWorkingDirectoryAllowed(pseudoSession);
+    this.validateCommandPaths(command, pseudoSession);
+
+    const commandSecurityOptions: TerminalSecurityOptions = {
+      allowedCommands: allowedCommands
+    };
+
+    if (!this.isCommandAllowed(command, commandSecurityOptions)) {
+      throw new Error(`Command not allowed: ${command}`);
+    }
+
+    options.allowedDirectories = allowedDirectories;
+    options.allowedCommands = allowedCommands;
+
+    try {
+      return await this.executeSandboxedCommand(command, pseudoSession, options, timeoutMs);
+    } finally {
+      if (pseudoSession.sandboxProfilePath) {
+        try {
+          await fs.unlink(pseudoSession.sandboxProfilePath);
+        } catch (error) {
+          console.warn(`⚠️ [TerminalService] Failed to remove temporary sandbox profile:`, error);
+        }
+      }
+    }
   }
 
 
@@ -804,7 +1149,9 @@ export class TerminalService {
     }
 
     // Resolve the path
-    const newPath = path.resolve(session.workingDirectory, directory);
+    const newPath = directory.startsWith('/')
+      ? this.normalizePath(directory)
+      : path.resolve(session.workingDirectory, directory);
 
     // Check if directory exists
     try {
@@ -814,6 +1161,10 @@ export class TerminalService {
       }
     } catch (error) {
       throw new Error(`Directory not found: ${newPath}`);
+    }
+
+    if (!this.isPathWithinAllowed(newPath, session.allowedDirectories || [])) {
+      throw new Error(`Directory change denied: ${newPath} is outside the allowed directories.`);
     }
 
     // Update session
@@ -849,7 +1200,9 @@ export class TerminalService {
         lastActivity: session.lastActivity.toISOString(),
         isActive: session.isActive,
         executionMode: session.executionMode,
-        headless: session.headless
+        headless: session.headless,
+        allowedDirectories: session.allowedDirectories,
+        allowedCommands: session.allowedCommands
       };
 
       const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
@@ -1093,6 +1446,14 @@ This README is generated once per session and provides guidance for analyzing te
 
       // Clean up session sandbox (legacy)
       await this.cleanupSessionSandbox(sessionId);
+
+      if (session.sandboxProfilePath) {
+        try {
+          await fs.unlink(session.sandboxProfilePath);
+        } catch (profileError) {
+          console.warn(`⚠️ [TerminalService] Failed to remove sandbox profile for ${sessionId}:`, profileError);
+        }
+      }
 
       // Mark session as inactive
       session.isActive = false;
@@ -1386,14 +1747,26 @@ This README is generated once per session and provides guidance for analyzing te
 
         const { spawn } = require('child_process');
 
+        let spawnCommand = session.shell || '/bin/bash';
+        let spawnArgs = ['-l'];
+
+        if (process.platform === 'darwin') {
+          const profilePath = await this.ensureSandboxProfile(session);
+          if (profilePath) {
+            spawnCommand = 'sandbox-exec';
+            spawnArgs = ['-f', profilePath, session.shell || '/bin/bash', '-l'];
+          }
+        }
+
         // Use non-interactive shell for better output capture
-        const shellProcess = spawn(session.shell || '/bin/bash', ['-l'], {
+        const shellProcess = spawn(spawnCommand, spawnArgs, {
           cwd: session.workingDirectory,
           env: {
             ...process.env,
             ...session.environmentVariables,
             PS1: '$ ',  // Simple prompt
-            TERM: 'xterm-256color'
+            TERM: 'xterm-256color',
+            AGLIT_SANDBOX_ALLOWED_DIRECTORIES: session.allowedDirectories?.join(path.delimiter) || ''
           },
           stdio: ['pipe', 'pipe', 'pipe']
         });

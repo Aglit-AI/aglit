@@ -1,0 +1,181 @@
+import { useMemo } from 'react';
+import ReactMarkdown, { Components } from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import remarkBreaks from 'remark-breaks';
+
+import { cn } from '../layouts/typography';
+
+export interface MarkdownRendererProps {
+  content: string;
+  className?: string;
+  components?: Components;
+  enableBreaks?: boolean;
+}
+
+const listClassName = 'list-disc pl-5 space-y-1';
+const orderedListClassName = 'list-decimal pl-5 space-y-1';
+const MARKDOWN_MIME_PATTERN = /markdown|commonmark|gfm|mkd|mkdown|mdown|text\/md/i;
+
+const baseComponents: Components = {
+  ul: ({ className, children, ...props }) => (
+    <ul className={cn(listClassName, className)} {...props}>
+      {children}
+    </ul>
+  ),
+  ol: ({ className, children, ...props }) => (
+    <ol className={cn(orderedListClassName, className)} {...props}>
+      {children}
+    </ol>
+  ),
+  li: ({ className, children, ...props }) => (
+    <li className={cn('marker:text-current', className)} {...props}>
+      {children}
+    </li>
+  ),
+  code: ({ inline, className, children, ...props }) => (
+    inline ? (
+      <code
+        className={cn(
+          'px-1 py-0.5 rounded bg-slate-800/10 dark:bg-slate-100/10 font-mono text-[0.85em]',
+          className
+        )}
+        {...props}
+      >
+        {children}
+      </code>
+    ) : (
+      <pre className="overflow-x-auto rounded-lg bg-slate-800/10 dark:bg-slate-900 p-3">
+        <code
+          className={cn('block w-full font-mono text-sm leading-relaxed', className)}
+          {...props}
+        >
+          {children}
+        </code>
+      </pre>
+    )
+  ),
+};
+
+export function MarkdownRenderer({
+  content,
+  className,
+  components,
+  enableBreaks = false,
+}: MarkdownRendererProps) {
+  const mergedComponents = useMemo<Components>(() => ({
+    ...baseComponents,
+    ...components,
+  }), [components]);
+
+  const remarkPlugins = enableBreaks ? [remarkGfm, remarkBreaks] : [remarkGfm];
+
+  return (
+    <div className={cn('markdown-content', className)}>
+      <ReactMarkdown remarkPlugins={remarkPlugins} components={mergedComponents}>
+        {content}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
+export default MarkdownRenderer;
+
+export function hasMarkdownMimeType(payload: unknown): boolean {
+  if (!payload) {
+    return false;
+  }
+
+  const seen = new Set<any>();
+  const queue: any[] = Array.isArray(payload) ? [...payload] : [payload];
+
+  const isMarkdownString = (value: string | undefined | null): boolean => {
+    if (!value) return false;
+    if (MARKDOWN_MIME_PATTERN.test(value)) return true;
+    const trimmed = value.trim();
+    if (/\.m(d|arkdown)$/i.test(trimmed)) return true;
+    if (/\.mdx$/i.test(trimmed)) return true;
+    return false;
+  };
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+
+    if (!current) {
+      continue;
+    }
+
+    if (typeof current === 'string') {
+      // Strings may carry filenames like readme.md
+      if (isMarkdownString(current)) {
+        return true;
+      }
+      continue;
+    }
+
+    if (typeof current !== 'object') {
+      continue;
+    }
+
+    if (seen.has(current)) {
+      continue;
+    }
+    seen.add(current);
+
+    const candidates: Array<string | undefined> = [
+      (current as any).mimeType,
+      (current as any).mediaType,
+      (current as any).contentType,
+      (current as any).type,
+      (current as any).format,
+      (current as any)._contentType,
+    ];
+
+    for (const candidate of candidates) {
+      if (isMarkdownString(candidate)) {
+        return true;
+      }
+    }
+
+    const possibleNames: Array<string | undefined> = [
+      (current as any).fileName,
+      (current as any).filename,
+      (current as any).name,
+    ];
+
+    for (const name of possibleNames) {
+      if (isMarkdownString(name)) {
+        return true;
+      }
+    }
+
+    const nestedKeys = [
+      'result',
+      'data',
+      'content',
+      'structuredContent',
+      'parts',
+      'items',
+      'values',
+      'outputs',
+      'payload',
+      'message',
+      'messages',
+      '_meta',
+    ];
+
+    for (const key of nestedKeys) {
+      const value = (current as any)[key];
+      if (!value) {
+        continue;
+      }
+
+      if (Array.isArray(value)) {
+        queue.push(...value);
+      } else {
+        queue.push(value);
+      }
+    }
+  }
+
+  return false;
+}

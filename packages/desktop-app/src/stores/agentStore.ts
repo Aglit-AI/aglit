@@ -50,6 +50,7 @@ export interface Agent {
   scope?: AgentScope; // Agent scope for organization (defaults to 'personal')
   picture?: string; // URL or path to agent profile picture
   categories?: string[]; // Array of category tags for the agent
+  startDirectory?: string; // Optional starting working directory for the agent
   isDefault?: boolean; // Whether this is a default/system agent
   tags?: string[]; // General purpose tags for the agent
   remoteAccessEnabled?: boolean; // Whether remote access is enabled for this agent
@@ -76,6 +77,7 @@ interface AgentState {
   setAgentScope: (id: string, scope: AgentScope) => void;
   setAgentPicture: (id: string, picture: string) => void;
   setAgentCategories: (id: string, categories: string[]) => void;
+  setAgentStartDirectory: (id: string, startDirectory?: string) => void;
   setAgentSecurityConfig: (id: string, securityConfig: AgentSecurityConfig) => void;
   setAgentRemoteAccess: (id: string, enabled: boolean, domain?: string, publicKey?: string) => void;
   refreshAgents: () => Promise<void>;
@@ -157,6 +159,112 @@ const getDefaultAgentById = async (agentId: string = 'd0a6b7c8-5f48-6db1-ce4f-1a
         delegate: {
           autoExecute: true,
           customDescription: 'Delegate tasks to specialized agents',
+          toolMetadata: {
+            id: 'delegate',
+            name: 'delegate',
+            description: 'Delegate to the Tool Builder agent for focused tool-creation workflows.',
+            providerId: 'system',
+            category: 'Delegation',
+            inputSchema: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                targetAgentId: {
+                  type: 'string',
+                  enum: ['tool-builder'],
+                  default: 'tool-builder',
+                  description: 'ID of the agent that will execute the delegated request.',
+                  'x-type': 'id',
+                },
+                targetAgentName: {
+                  type: 'string',
+                  enum: ['Tool Builder'],
+                  default: 'Tool Builder',
+                  description: 'Friendly name for the delegated agent.',
+                },
+                request: {
+                  type: 'string',
+                  minLength: 1,
+                  maxLength: 4000,
+                  description: 'Detailed instructions for the Tool Builder agent to execute.',
+                },
+                parentChatId: {
+                  type: 'string',
+                  minLength: 1,
+                  description: 'ID of the chat initiating the delegation.',
+                  'x-type': 'id',
+                },
+                userId: {
+                  type: 'string',
+                  description: 'User context for delegation.',
+                  'x-type': 'id',
+                },
+                reconnect: {
+                  type: 'boolean',
+                  description: 'Set to true when polling an existing delegated chat.',
+                  default: false,
+                },
+                delegatedChatId: {
+                  type: 'string',
+                  minLength: 1,
+                  description: 'Existing delegated chat ID to reconnect to.',
+                  'x-type': 'id',
+                },
+              },
+              required: ['targetAgentId', 'targetAgentName', 'parentChatId', 'request'],
+              allOf: [
+                {
+                  if: {
+                    properties: { reconnect: { const: true } },
+                    required: ['reconnect'],
+                  },
+                  then: {
+                    required: ['delegatedChatId'],
+                  },
+                },
+                {
+                  if: {
+                    properties: { delegatedChatId: { type: 'string' } },
+                    required: ['delegatedChatId'],
+                  },
+                  then: {
+                    required: ['reconnect'],
+                  },
+                },
+              ],
+            },
+            outputSchema: {
+              type: 'object',
+              properties: {
+                delegatedChatId: {
+                  type: 'string',
+                  description: 'Identifier of the delegated chat that was created or inspected.',
+                  'x-type': 'id',
+                },
+                parentChatId: {
+                  type: 'string',
+                  description: 'The parent chat for the delegation.',
+                  'x-type': 'id',
+                },
+                reconnectHint: {
+                  type: 'boolean',
+                  description: 'Indicates if the tool recommends reconnect usage.',
+                },
+                sleepSeconds: {
+                  type: 'number',
+                  description: 'Suggested delay before the next status check.',
+                },
+                isComplete: {
+                  type: 'boolean',
+                  description: 'Whether the delegated chat reports completion.',
+                },
+                messageCount: {
+                  type: 'number',
+                  description: 'Current message count in the delegated chat.',
+                },
+              },
+            },
+          },
         },
       },
       scope: 'local',
@@ -277,6 +385,9 @@ export const useAgentStore = create<AgentState>()(
       },
       setAgentCategories: (id: string, categories: string[]) => {
         set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, categories } : a)) }));
+      },
+      setAgentStartDirectory: (id: string, startDirectory?: string) => {
+        set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, startDirectory } : a)) }));
       },
       setAgentSecurityConfig: (id: string, securityConfig: AgentSecurityConfig) => {
         set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, securityConfig } : a)) }));

@@ -3,29 +3,20 @@
  * TypeScript interfaces for terminal profiles and access controls
  */
 
-// Terminal access controls interface
-export interface TerminalAccessControls {
-  allowedDirectories?: string[]; // Use ["*"] for all directories
-  allowedCommands?: string[]; // Use ["*"] for all commands
-  allowAllCommands: boolean;
-  restrictRootAccess?: boolean;
-  maxExecutionTime?: number; // in milliseconds
-  allowEnvironmentVariables?: string[];
-  allowedShellFeatures?: TerminalShellFeature[];
-  workingDirectoryRestriction?: 'none' | 'profile-only' | 'subdirectories-only';
+// Terminal security configuration interface shared across apps
+export interface TerminalSecuritySettings {
+  workingDirectory?: string;
+  allowedDirectories?: string[];
+  allowedCommands?: string[];
+  environmentVariables?: Record<string, string>;
+  shell?: string;
+  timeoutSeconds?: number;
+  maxProcesses?: number;
+  primaryProvider?: 'claude' | 'codex' | 'default';
 }
 
-// Terminal shell features that can be controlled
-export type TerminalShellFeature =
-  | 'file_redirection'
-  | 'pipe_operations'
-  | 'background_processes'
-  | 'shell_expansion'
-  | 'command_substitution'
-  | 'history_access'
-  | 'job_control'
-  | 'alias_creation'
-  | 'function_definition';
+// Legacy alias retained for backwards compatibility
+export type TerminalSandboxSettings = Pick<TerminalSecuritySettings, 'allowedDirectories' | 'allowedCommands'>;
 
 // Terminal Profile interface
 export interface TerminalProfile {
@@ -35,9 +26,9 @@ export interface TerminalProfile {
   createdAt: string;
   lastUsed?: string;
   isActive?: boolean;
-  defaultWorkingDirectory?: string;
   settings?: {
-    accessControls?: TerminalAccessControls;
+    securitySettings?: TerminalSecuritySettings;
+    sandbox?: TerminalSandboxSettings;
     shellPreferences?: {
       preferredShell?: string; // 'bash', 'zsh', 'sh'
       promptCustomization?: string;
@@ -94,7 +85,6 @@ export interface TerminalSecurityValidation {
 export interface CreateTerminalProfileRequest {
   name: string;
   description?: string;
-  defaultWorkingDirectory?: string;
   settings?: TerminalProfile['settings'];
 }
 
@@ -102,7 +92,6 @@ export interface CreateTerminalProfileRequest {
 export interface UpdateTerminalProfileRequest {
   name?: string;
   description?: string;
-  defaultWorkingDirectory?: string;
   settings?: TerminalProfile['settings'];
 }
 
@@ -131,57 +120,31 @@ export interface CloseTerminalSessionResponse {
 export interface TerminalSecurityPreset {
   name: string;
   description: string;
-  accessControls: TerminalAccessControls;
+  sandbox: TerminalSandboxSettings;
 }
 
 export const TERMINAL_SECURITY_PRESETS: TerminalSecurityPreset[] = [
   {
-    name: 'Docker Strict',
-    description: 'Maximum security with Docker container isolation and limited commands',
-    accessControls: {
-      allowAllCommands: false,
-      allowedCommands: ['ls', 'cat', 'echo', 'pwd', 'cd', 'mkdir', 'rmdir', 'cp', 'mv', 'grep', 'find', 'head', 'tail', 'wc'],
-      allowedDirectories: ['~'],
-      restrictRootAccess: true,
-      maxExecutionTime: 30000, // 30 seconds
-      allowedShellFeatures: ['file_redirection'],
-      workingDirectoryRestriction: 'profile-only'
+    name: 'Sandbox Strict',
+    description: 'Restrict execution to the project workspace and agent session with a limited command allowlist.',
+    sandbox: {
+      allowedDirectories: ['${workspace}', '${session}'],
+      allowedCommands: ['ls', 'cat', 'echo', 'pwd', 'cd', 'mkdir', 'rmdir', 'cp', 'mv', 'grep', 'find', 'head', 'tail', 'wc']
     }
   },
   {
-    name: 'Docker Moderate',
-    description: 'Balanced security with Docker container and reasonable directory access for development',
-    accessControls: {
-      allowAllCommands: false,
-      allowedCommands: ['*'], // Allow all commands, rely on Docker for security
-      allowedDirectories: ['~', '~/Documents', '~/Desktop', '~/Downloads', '/tmp'],
-      restrictRootAccess: true,
-      maxExecutionTime: 120000, // 2 minutes
-      allowedShellFeatures: ['file_redirection', 'pipe_operations', 'shell_expansion'],
-      workingDirectoryRestriction: 'subdirectories-only'
+    name: 'Sandbox Moderate',
+    description: 'Allow typical development commands inside the project workspace, agent session, and temporary storage.',
+    sandbox: {
+      allowedDirectories: ['${workspace}', '${session}', '/tmp'],
+      allowedCommands: ['ls', 'cat', 'echo', 'pwd', 'npm', 'yarn', 'pnpm', 'bun', 'git', 'node', 'grep', 'find']
     }
   },
   {
-    name: 'Unrestricted',
-    description: 'No containerization - direct system access (use with caution)',
-    accessControls: {
-      allowAllCommands: true,
-      allowedCommands: ['*'], // Allow all commands
-      allowedDirectories: ['*'], // Allow all directories
-      restrictRootAccess: false,
-      maxExecutionTime: 300000, // 5 minutes
-      allowedShellFeatures: [
-        'file_redirection',
-        'pipe_operations',
-        'background_processes',
-        'shell_expansion',
-        'command_substitution',
-        'history_access',
-        'job_control',
-        'alias_creation',
-        'function_definition'
-      ],
-      workingDirectoryRestriction: 'none'
+    name: 'Sandbox Permissive',
+    description: 'Allow all commands but keep filesystem access scoped to the workspace, session, and temp directories.',
+    sandbox: {
+      allowedDirectories: ['${workspace}', '${session}', '/tmp']
     }
   }
 ];

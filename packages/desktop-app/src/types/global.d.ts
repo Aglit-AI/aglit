@@ -24,6 +24,22 @@ declare global {
       onStream: (callback: (data: StreamData) => void) => void;
       removeStreamListener: () => void;
     };
+
+    agentSessions: {
+      executeOneShot: (args: {
+        agentId: string;
+        provider: string;
+        query: string;
+        sessionId?: string;
+        streamId: string;
+      }) => Promise<{ success: boolean; streamId: string }>;
+      onExecuteOneShotStream: (
+        streamId: string,
+        callback: (data: any) => void
+      ) => () => void;
+      removeExecuteOneShotListeners: (streamId: string) => void;
+      cancelExecuteOneShot: (streamId: string) => void;
+    };
   
     checkOllamaInstallation: () => Promise<{ installed: boolean, version?: string }>;
     installOllama: () => Promise<{ success: boolean, error?: string }>;

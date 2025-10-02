@@ -107,8 +107,6 @@ export class ClaudeCliHandler extends BaseCommandHandler {
         console.log('  • Your agent tools will be available during the session');
       }
 
-    // Use spawn with stdio inherit for proper interactive mode
-    const { spawn } = require('child_process');
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const claudeCliPath = PathManager.getClaudeCliPath();
 
@@ -116,6 +114,7 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       ...process.env,
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+      HOME: sessionPath,
     };
 
     // Build args - include session ID and initial message if provided
@@ -137,11 +136,19 @@ export class ClaudeCliHandler extends BaseCommandHandler {
 
     // Use current working directory for CLI execution, session path only for storage
     const workingDirectory = process.cwd();
-    const claudeProcess = spawn(nodeExecutable, [claudeCliPath, ...claudeArgs], {
-      stdio: 'inherit',
-      cwd: workingDirectory,
-      env
-    });
+    const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
+    const sandboxReadDirs = this.getSandboxReadOnlyDirectories([claudeCliPath]);
+    const { child: claudeProcess } = await this.spawnSandboxedProcess(
+      nodeExecutable,
+      [claudeCliPath, ...claudeArgs],
+      {
+        stdio: 'inherit',
+        cwd: workingDirectory,
+        env
+      },
+      sandboxWriteDirs,
+      sandboxReadDirs
+    );
 
     claudeProcess.on('close', (code: number) => {
       if (code === 0) {
@@ -192,41 +199,49 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     // Log the user command to conversation history BEFORE spawning process
     await this.logUserMessage(sessionPath, userCommand);
 
-    // Wrap spawn in Promise to wait for completion
-    return new Promise<void>((resolve) => {
-      const { spawn } = require('child_process');
-      const nodeExecutable = PathManager.getNodeExecutablePath();
-      const claudeCliPath = PathManager.getClaudeCliPath();
-      const env = {
-        ...process.env,
-        AGLIT_SESSION_PATH: sessionPath,
-        AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
-      };
+    const nodeExecutable = PathManager.getNodeExecutablePath();
+    const claudeCliPath = PathManager.getClaudeCliPath();
+    const env = {
+      ...process.env,
+      AGLIT_SESSION_PATH: sessionPath,
+      AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+      HOME: sessionPath,
+    };
 
-      // Use --resume when continuing an existing session, --session-id when creating new
-      // Use current working directory for CLI execution, session path only for storage
-      const workingDirectory = process.cwd();
-      const sessionFlag = this.sessionId ? '--resume' : '--session-id';
-      const claudeProcess = spawn(nodeExecutable, [claudeCliPath, sessionFlag, sessionId, '--dangerously-skip-permissions', ...this.providerArgs, userCommand], {
-        stdio: ['ignore', 'inherit', 'inherit'], // stdin ignore, stdout/stderr inherit for streaming
+    const workingDirectory = process.cwd();
+    const sessionFlag = this.sessionId ? '--resume' : '--session-id';
+    const args = [
+      claudeCliPath,
+      sessionFlag,
+      sessionId,
+      '--dangerously-skip-permissions',
+      ...this.providerArgs,
+      userCommand
+    ];
+
+    const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
+    const sandboxReadDirs = this.getSandboxReadOnlyDirectories([claudeCliPath]);
+    const { child: claudeProcess } = await this.spawnSandboxedProcess(
+      nodeExecutable,
+      args,
+      {
+        stdio: ['ignore', 'inherit', 'inherit'],
         cwd: workingDirectory,
         env
+      },
+      sandboxWriteDirs,
+      sandboxReadDirs
+    );
+
+    await new Promise<void>((resolve) => {
+      claudeProcess.on('close', async () => {
+        await this.removeBypassPermissionsFlag(sessionPath);
+        resolve();
       });
 
-      claudeProcess.on('close', async (code: number) => {
-        // Clean up bypassPermissionsModeAccepted flag
+      claudeProcess.on('error', async () => {
         await this.removeBypassPermissionsFlag(sessionPath);
-
-        // Suppress completion messages in one-shot mode for clean output
-        resolve(); // Resolve Promise when process completes
-      });
-
-      claudeProcess.on('error', async (error: Error) => {
-        // Clean up bypassPermissionsModeAccepted flag
-        await this.removeBypassPermissionsFlag(sessionPath);
-
-        // Suppress error messages in one-shot mode for clean output
-        resolve(); // Resolve even on error
+        resolve();
       });
     });
   }
@@ -241,14 +256,13 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     console.log('🔍 Command to execute:');
     console.log(`   ${command}`);
 
-    // Use exec with callback to capture output or spawn with inherit for interactive mode
-    const { spawn } = require('child_process');
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const claudeCliPath = PathManager.getClaudeCliPath();
     const env = {
       ...process.env,
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+      HOME: sessionPath,
     };
 
     // Pass session ID to Claude CLI
@@ -257,11 +271,19 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     // Use --resume when continuing an existing session, --session-id when creating new
     const sessionFlag = this.sessionId ? '--resume' : '--session-id';
     const args = [sessionFlag, sessionId, ...this.providerArgs];
-    const claudeProcess = spawn(nodeExecutable, [claudeCliPath, ...args], {
-      stdio: 'inherit',
-      cwd: workingDirectory,
-      env
-    });
+    const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
+    const sandboxReadDirs = this.getSandboxReadOnlyDirectories([claudeCliPath]);
+    const { child: claudeProcess } = await this.spawnSandboxedProcess(
+      nodeExecutable,
+      [claudeCliPath, ...args],
+      {
+        stdio: 'inherit',
+        cwd: workingDirectory,
+        env
+      },
+      sandboxWriteDirs,
+      sandboxReadDirs
+    );
 
     claudeProcess.on('close', (code: number) => {
       if (code === 0) {

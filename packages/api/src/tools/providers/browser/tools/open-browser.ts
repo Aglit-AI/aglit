@@ -69,7 +69,8 @@ export class OpenBrowserTool {
       const options: BrowserSecurityOptions = {
         // headless: args.headless ?? false,  // Commented out - always run in headed mode
         timeoutMs: 10000,
-        browserProfileId: args.browserProfileId
+        browserProfileId: args.browserProfileId,
+        runtime: 'chromium'
       };
 
       console.log(`🚀 [OpenBrowser] Creating browser session: ${sessionId}`);

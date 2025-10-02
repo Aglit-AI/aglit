@@ -43,6 +43,28 @@ export interface UpdateTerminalProfileRequest {
   settings?: { [key: string]: any };
 }
 
+const DEFAULT_ALLOWED_DIRECTORIES = ['${workspace}', '${session}', '/tmp'];
+const DEFAULT_ALLOWED_COMMANDS = [
+  'ls',
+  'cat',
+  'grep',
+  'find',
+  'mkdir',
+  'cp',
+  'mv',
+  'echo',
+  'pwd',
+  'head',
+  'tail',
+  'wc',
+  'sort',
+  'uniq',
+  'touch',
+  'file',
+  'du',
+  'df'
+];
+
 @injectable()
 export class TerminalProfileService {
   private readonly databaseKey = 'terminal-profiles';
@@ -80,6 +102,45 @@ export class TerminalProfileService {
           const storedProfile = await this.storageManager.get<any>(this.databaseKey, profileId);
           if (!storedProfile) {
             continue;
+          }
+
+          if (storedProfile.settings?.accessControls && !storedProfile.settings?.sandbox) {
+            storedProfile.settings.sandbox = {
+              allowedDirectories: storedProfile.settings.accessControls.allowedDirectories || [],
+              allowedCommands: storedProfile.settings.accessControls.allowedCommands || []
+            };
+            delete storedProfile.settings.accessControls;
+          }
+
+          if (storedProfile.settings?.sandbox && !storedProfile.settings?.securitySettings) {
+            storedProfile.settings.securitySettings = {
+              ...storedProfile.settings.sandbox
+            };
+          }
+
+          if (storedProfile.defaultWorkingDirectory) {
+            storedProfile.settings = storedProfile.settings || {};
+            storedProfile.settings.securitySettings = {
+              ...(storedProfile.settings.securitySettings || {}),
+              workingDirectory: storedProfile.defaultWorkingDirectory
+            };
+            delete storedProfile.defaultWorkingDirectory;
+          }
+
+          if (storedProfile.settings?.securitySettings) {
+            const security = storedProfile.settings.securitySettings;
+            if (!security.allowedCommands || security.allowedCommands.length === 0) {
+              security.allowedCommands = [...DEFAULT_ALLOWED_COMMANDS];
+            }
+
+            if (!security.allowedDirectories || security.allowedDirectories.length === 0) {
+              security.allowedDirectories = [...DEFAULT_ALLOWED_DIRECTORIES];
+            }
+
+            storedProfile.settings.sandbox = {
+              allowedDirectories: [...security.allowedDirectories],
+              allowedCommands: security.allowedCommands
+            };
           }
 
           const profile: TerminalProfile = {
@@ -183,6 +244,34 @@ export class TerminalProfileService {
       settings: request.settings || {}
     };
 
+    if (profile.settings?.sandbox && !profile.settings.securitySettings) {
+      profile.settings.securitySettings = { ...profile.settings.sandbox };
+    }
+
+    const defaultWorkingDirectory = (request as any).defaultWorkingDirectory as string | undefined;
+    if (defaultWorkingDirectory && !profile.settings?.securitySettings?.workingDirectory) {
+      profile.settings = profile.settings || {};
+      profile.settings.securitySettings = {
+        ...(profile.settings.securitySettings || {}),
+        workingDirectory: defaultWorkingDirectory
+      };
+    }
+
+    if (profile.settings?.securitySettings) {
+      if (!profile.settings.securitySettings.allowedCommands || profile.settings.securitySettings.allowedCommands.length === 0) {
+        profile.settings.securitySettings.allowedCommands = [...DEFAULT_ALLOWED_COMMANDS];
+      }
+
+      if (!profile.settings.securitySettings.allowedDirectories || profile.settings.securitySettings.allowedDirectories.length === 0) {
+        profile.settings.securitySettings.allowedDirectories = [...DEFAULT_ALLOWED_DIRECTORIES];
+      }
+
+      profile.settings.sandbox = {
+        allowedDirectories: [...profile.settings.securitySettings.allowedDirectories],
+        allowedCommands: profile.settings.securitySettings.allowedCommands
+      };
+    }
+
     await this.saveProfile(profile);
 
     console.log(`✅ [TerminalProfileService] Created terminal profile: ${profile.name} (${profileId})`);
@@ -218,7 +307,51 @@ export class TerminalProfileService {
     if (request.name !== undefined) profile.name = request.name;
     if (request.description !== undefined) profile.description = request.description;
     if (request.settings !== undefined) {
-      profile.settings = { ...profile.settings, ...request.settings };
+      const existingSettings = profile.settings || {};
+      const incomingSettings = request.settings || {};
+      const mergedSettings: any = { ...existingSettings };
+
+      if (incomingSettings.securitySettings) {
+        mergedSettings.securitySettings = {
+          ...(existingSettings.securitySettings || {}),
+          ...incomingSettings.securitySettings
+        };
+      }
+
+      if (incomingSettings.sandbox) {
+        mergedSettings.sandbox = {
+          ...(existingSettings.sandbox || {}),
+          ...incomingSettings.sandbox
+        };
+      }
+
+      for (const [key, value] of Object.entries(incomingSettings)) {
+        if (key === 'securitySettings' || key === 'sandbox') {
+          continue;
+        }
+        mergedSettings[key] = value;
+      }
+
+      profile.settings = mergedSettings;
+    }
+
+    if (profile.settings?.sandbox && !profile.settings.securitySettings) {
+      profile.settings.securitySettings = { ...profile.settings.sandbox };
+    }
+
+    if (profile.settings?.securitySettings) {
+      if (!profile.settings.securitySettings.allowedCommands || profile.settings.securitySettings.allowedCommands.length === 0) {
+        profile.settings.securitySettings.allowedCommands = [...DEFAULT_ALLOWED_COMMANDS];
+      }
+
+      if (!profile.settings.securitySettings.allowedDirectories || profile.settings.securitySettings.allowedDirectories.length === 0) {
+        profile.settings.securitySettings.allowedDirectories = [...DEFAULT_ALLOWED_DIRECTORIES];
+      }
+
+      profile.settings.sandbox = {
+        allowedDirectories: [...profile.settings.securitySettings.allowedDirectories],
+        allowedCommands: profile.settings.securitySettings.allowedCommands
+      };
     }
 
     profile.updatedAt = new Date();

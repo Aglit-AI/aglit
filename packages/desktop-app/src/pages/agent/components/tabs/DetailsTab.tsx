@@ -7,10 +7,12 @@ import { Agent } from '../../../../stores/agentStore';
 interface DetailsTabProps {
   item: Agent;
   formData: {
+    name: string;
     systemPrompt: string;
     shortDescription: string;
     picture: string;
     categories: string[];
+    startDirectory: string;
   };
   onFormChange: (field: string, value: string | string[]) => void;
   onSave: () => void;
@@ -138,6 +140,22 @@ export function DetailsTab({
               value={formData.systemPrompt}
               onChange={e => onFormChange('systemPrompt', e.target.value)}
               placeholder="Describe what this agent does, its purpose, and how it should behave..."
+              disabled={item?.isDefault || false}
+            />
+          </div>
+
+          {/* Start Directory */}
+          <div className="mb-6">
+            <h4 className={typography.subsectionHeader}>Start Directory</h4>
+            <p className={typography.small}>
+              Optional working directory used when this agent opens terminal sessions or executes shell-based tools
+            </p>
+            <input
+              type="text"
+              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
+              value={formData.startDirectory}
+              onChange={e => onFormChange('startDirectory', e.target.value)}
+              placeholder="~/Projects/my-app"
               disabled={item?.isDefault || false}
             />
           </div>

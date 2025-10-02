@@ -1,15 +1,13 @@
 import { ConversationSummary } from '@aglit-ai/types';
-import { Clock, MessageCircle } from 'lucide-react';
+import { MessageCircle } from 'lucide-react';
 import React from 'react';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 
 interface RecentConversationsPanelProps {
-  collapsed?: boolean;
   onConversationClick?: (conversationId: string, agentId: string) => void;
 }
 
 export function RecentConversationsPanel({
-  collapsed = false,
   onConversationClick
 }: RecentConversationsPanelProps) {
   const {
@@ -42,19 +40,6 @@ export function RecentConversationsPanel({
       onConversationClick(summary.id, summary.agentId);
     }
   };
-
-  if (collapsed) {
-    return (
-      <div className="flex flex-col items-center py-2">
-        <div className="rounded-lg p-2 text-slate-300">
-          <Clock size={16} />
-        </div>
-        {summaries.length > 0 && (
-          <div className="mt-1 h-1 w-1 rounded-full bg-blue-400"></div>
-        )}
-      </div>
-    );
-  }
 
   return (
     <div className="flex flex-col flex-1 overflow-hidden relative">

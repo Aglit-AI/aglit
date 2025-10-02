@@ -139,7 +139,7 @@ export function ToolConfigureDialog({
                       </span>
                     )}
                     {isFixed && (
-                      <span className="text-xs bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 px-2 py-1 rounded flex items-center gap-1">
+                      <span className="text-xs bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300 px-2 py-1 rounded flex items-center gap-1">
                         <Lock size={10} />
                         Fixed
                       </span>
@@ -156,7 +156,7 @@ export function ToolConfigureDialog({
                     className={`text-xs px-3 py-1 rounded transition-colors ${
                       isFixed
                         ? 'bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-300 hover:bg-red-200 dark:hover:bg-red-800'
-                        : 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 hover:bg-blue-200 dark:hover:bg-blue-800'
+                        : 'bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-200 dark:hover:bg-emerald-800'
                     }`}
                   >
                     {isFixed ? 'Unfix' : 'Fix Value'}
@@ -218,13 +218,13 @@ export function ToolConfigureDialog({
         </div>
 
         {Object.keys(fixedInputs).length > 0 && (
-          <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
-            <h4 className="text-sm font-medium text-blue-900 dark:text-blue-100 mb-2">
+          <div className="bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-lg p-4">
+            <h4 className="text-sm font-medium text-emerald-900 dark:text-emerald-100 mb-2">
               Active Fixed Inputs
             </h4>
             <div className="space-y-1">
               {Object.entries(fixedInputs).map(([key, value]) => (
-                <div key={key} className="text-xs text-blue-700 dark:text-blue-300">
+                <div key={key} className="text-xs text-emerald-700 dark:text-emerald-300">
                   <span className="font-mono">{key}</span>: <span className="font-mono">{JSON.stringify(value)}</span>
                 </div>
               ))}

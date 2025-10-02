@@ -24,7 +24,7 @@ export class MapsTool extends BaseAppleTool {
   }
 
   get categories(): string[] {
-    return ['Apple', 'macOS', 'System Integration'];
+    return ['Apple'];
   }
 
   get providerId(): string {

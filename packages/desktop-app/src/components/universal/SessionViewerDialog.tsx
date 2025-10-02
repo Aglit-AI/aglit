@@ -2,9 +2,8 @@ import { SessionConversation } from '@aglit-ai/types';
 import { X, MessageCircle, Wrench, ChevronDown, ChevronUp, Bot, Send } from 'lucide-react';
 import React, { useState, useRef, useEffect } from 'react';
 import ReactDOM from 'react-dom';
-import ReactMarkdown from 'react-markdown';
-import remarkBreaks from 'remark-breaks';
-import remarkGfm from 'remark-gfm';
+
+import MarkdownRenderer from './MarkdownRenderer';
 
 interface SessionViewerDialogProps {
   isOpen: boolean;
@@ -228,7 +227,12 @@ export function SessionViewerDialog({
             <h2 className="text-xl font-semibold text-white truncate">
               {session.title}
             </h2>
-            <div className="flex items-center gap-3 mt-2 text-sm text-slate-400">
+            <div className="mt-1 text-xs text-slate-500 flex flex-wrap items-center gap-2">
+              <span className="font-mono text-slate-400">Session ID: {session.id}</span>
+              <span>•</span>
+              <span>{formatTimestamp(session.startTime)}</span>
+            </div>
+            <div className="flex items-center gap-3 mt-3 text-sm text-slate-400">
               <span>{session.agentName}</span>
               <span>•</span>
               <span className="capitalize">{providerLabel}</span>
@@ -243,14 +247,6 @@ export function SessionViewerDialog({
             </div>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0 ml-4">
-            {isStreaming && onAbort && (
-              <button
-                onClick={onAbort}
-                className="px-3 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-500/30 hover:border-red-500/50 transition-colors text-sm font-medium"
-              >
-                Abort
-              </button>
-            )}
             <button
               onClick={onClose}
               className="p-2 rounded-lg hover:bg-slate-800 transition-colors"
@@ -304,11 +300,11 @@ export function SessionViewerDialog({
                             {formatTimestamp(message.timestamp)}
                           </span>
                         </div>
-                        <div className="text-sm text-slate-200 prose prose-invert prose-sm max-w-none">
-                          <ReactMarkdown remarkPlugins={[remarkBreaks, remarkGfm]}>
-                            {message.content}
-                          </ReactMarkdown>
-                        </div>
+                        <MarkdownRenderer
+                          content={message.content}
+                          className="text-sm text-slate-200 prose prose-invert prose-sm max-w-none"
+                          enableBreaks
+                        />
                       </div>
                     </div>
                   );
@@ -361,8 +357,12 @@ export function SessionViewerDialog({
 
                       {/* Result Preview - Collapsed mode */}
                       {!isToolExpanded && execution.result && (
-                        <div className="mt-2 text-xs text-slate-400 bg-slate-950/30 p-2 rounded border border-slate-700/50 whitespace-pre-wrap font-mono">
-                          {getResultPreview(execution.result)}
+                        <div className="mt-2 bg-slate-950/30 p-2 rounded border border-slate-700/50">
+                          <MarkdownRenderer
+                            content={getResultPreview(execution.result)}
+                            className="text-xs text-slate-300 prose prose-invert prose-sm max-w-none"
+                            enableBreaks
+                          />
                         </div>
                       )}
 
@@ -399,9 +399,11 @@ export function SessionViewerDialog({
                                     const textContent = getToolResultText(execution.result);
                                     if (textContent) {
                                       return (
-                                        <ReactMarkdown remarkPlugins={[remarkBreaks, remarkGfm]}>
-                                          {textContent}
-                                        </ReactMarkdown>
+                                        <MarkdownRenderer
+                                          content={textContent}
+                                          className="text-xs text-slate-300 prose prose-invert prose-sm max-w-none"
+                                          enableBreaks
+                                        />
                                       );
                                     }
                                     return (
@@ -437,9 +439,13 @@ export function SessionViewerDialog({
                             Streaming
                           </div>
                         </div>
-                        <pre className="text-xs text-emerald-100 bg-slate-950/40 border border-emerald-500/20 rounded-lg p-3 overflow-x-auto whitespace-pre-wrap font-mono">
-                          {streamingOutput}
-                        </pre>
+                        <div className="text-sm text-emerald-100 bg-slate-950/40 border border-emerald-500/20 rounded-lg p-3 overflow-x-auto max-w-none">
+                          <MarkdownRenderer
+                            content={streamingOutput}
+                            className="text-sm text-emerald-100 prose prose-invert prose-sm"
+                            enableBreaks
+                          />
+                        </div>
                       </>
                     ) : (
                       <div className="flex items-center gap-2">
@@ -497,19 +503,26 @@ export function SessionViewerDialog({
                   className="w-full h-28 pr-12 pl-4 py-3 bg-slate-800/60 border border-slate-600/50 rounded-lg text-slate-200 placeholder-slate-400/60 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
                   disabled={isSendingFollowUp || isStreaming}
                 />
-                <button
-                  onClick={onSendFollowUp}
-                  disabled={!canSendFollowUp || isSendingFollowUp || isStreaming}
-                  className="absolute bottom-3 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white shadow-[0_0_20px_rgba(59,130,246,0.35)] hover:shadow-[0_0_35px_rgba(59,130,246,0.55)] transition-all disabled:opacity-60 disabled:cursor-not-allowed"
-                  type="button"
-                  aria-label={isSendingFollowUp ? `${session.agentName} is thinking` : 'Send follow-up'}
-                >
-                  {isSendingFollowUp ? (
-                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  ) : (
+                {onAbort ? (
+                  <button
+                    onClick={onAbort}
+                    className="absolute bottom-3 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
+                    type="button"
+                    aria-label="Terminate request"
+                  >
+                    <X size={16} />
+                  </button>
+                ) : (
+                  <button
+                    onClick={onSendFollowUp}
+                    disabled={!canSendFollowUp || isSendingFollowUp || isStreaming}
+                    className="absolute bottom-3 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white shadow-[0_0_20px_rgba(59,130,246,0.35)] hover:shadow-[0_0_35px_rgba(59,130,246,0.55)] transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+                    type="button"
+                    aria-label="Send follow-up"
+                  >
                     <Send size={16} />
-                  )}
-                </button>
+                  </button>
+                )}
               </div>
               {followUpHelperText && (
                 <p className="text-xs text-slate-400">
@@ -519,21 +532,6 @@ export function SessionViewerDialog({
             </div>
           </div>
         )}
-
-        {/* Footer */}
-        <div className="flex items-center justify-between p-6 border-t border-slate-700 flex-shrink-0">
-          <div className="text-xs text-slate-500 flex items-center gap-2">
-            <span>Session ID: {session.id}</span>
-            <span>•</span>
-            <span>{formatTimestamp(session.startTime)}</span>
-          </div>
-          <button
-            onClick={onClose}
-            className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-sm font-medium transition-colors"
-          >
-            Close
-          </button>
-        </div>
       </div>
     </div>
   );
