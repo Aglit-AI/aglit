@@ -201,6 +201,7 @@ export function AgentSessionDialog({
       let streamedSessionId: string | null = null;
       let streamingAccumulator = '';
       let streamError: Error | null = null;
+      const suppressStreamingOutput = providerForRequest === 'codex';
 
       const processEvent = (event: any, { throwOnError }: { throwOnError: boolean }) => {
         if (!event || typeof event !== 'object') {
@@ -208,11 +209,13 @@ export function AgentSessionDialog({
         }
 
         if (event.type === 'output' || event.type === 'error_output') {
-          const chunk = typeof event.data === 'string'
-            ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-            : '';
-          streamingAccumulator += chunk;
-          setStreamingOutput(streamingAccumulator);
+          if (!suppressStreamingOutput) {
+            const chunk = typeof event.data === 'string'
+              ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+              : '';
+            streamingAccumulator += chunk;
+            setStreamingOutput(streamingAccumulator);
+          }
           setCurrentSession(prev => prev
             ? {
                 ...prev,

@@ -16,9 +16,11 @@ interface SessionHistoryEntry {
   status: 'active' | 'completed';
   startTime: string;
   url: string;
-  duration: string;
   profileId: string;
   folder?: string;
+  duration: string;
+  endTime?: string;
+  runtime?: string;
 }
 
 interface SessionHistoryTabProps {
@@ -37,6 +39,41 @@ function formatRelativeTime(dateString: string): string {
   const days = Math.floor(diffInSeconds / 86400);
   if (days < 7) return `${days} days ago`;
   return date.toLocaleDateString();
+}
+
+function formatDuration(startTime: string, endTime?: string, isActive?: boolean): string {
+  const start = new Date(startTime);
+  const end = endTime ? new Date(endTime) : new Date();
+
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    return isActive ? 'Active session' : 'Session completed';
+  }
+
+  const diffMs = Math.max(0, end.getTime() - start.getTime());
+  const totalSeconds = Math.floor(diffMs / 1000);
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  const totalHours = Math.floor(totalMinutes / 60);
+  const totalDays = Math.floor(totalHours / 24);
+
+  const parts: string[] = [];
+  if (totalDays > 0) {
+    parts.push(`${totalDays}d`);
+  }
+  const remainingHours = totalHours % 24;
+  if (remainingHours > 0) {
+    parts.push(`${remainingHours}h`);
+  }
+  const remainingMinutes = totalMinutes % 60;
+  if (remainingMinutes > 0 && parts.length < 2) {
+    parts.push(`${remainingMinutes}m`);
+  }
+
+  if (parts.length === 0) {
+    parts.push('<1m');
+  }
+
+  const label = parts.join(' ');
+  return isActive ? `Active for ${label}` : `Completed in ${label}`;
 }
 
 export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
@@ -62,15 +99,24 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
         });
 
         if (response.sessions) {
-          const sessionEntries: SessionHistoryEntry[] = response.sessions.map((session: any) => ({
-            id: session.sessionId || session.id,
-            status: session.isActive ? 'active' : 'completed',
-            startTime: session.createdAt || session.startTime,
-            url: session.currentUrl || session.url || 'https://google.com',
-            duration: session.isActive ? 'Current session' : 'Completed',
-            profileId: item.id,
-            folder: session.workingDirectory || session.folder
-          }));
+          const sessionEntries: SessionHistoryEntry[] = response.sessions.map((session: any) => {
+            const status: 'active' | 'completed' = session.status || (session.isActive ? 'active' : 'completed');
+            const startTime: string = session.createdAt || session.startTime || new Date().toISOString();
+            const endTime: string | undefined = session.endedAt || session.endTime;
+            const currentUrl: string = session.currentUrl || session.url || 'https://google.com';
+
+            return {
+              id: session.sessionId || session.id,
+              status,
+              startTime,
+              endTime,
+              url: currentUrl,
+              profileId: item.id,
+              folder: session.workingDirectory || session.folder || session.sessionPath || 'Browser Sessions',
+              runtime: session.runtime,
+              duration: formatDuration(startTime, endTime, status === 'active')
+            };
+          });
 
           setSessions(sessionEntries);
           return;
@@ -89,9 +135,9 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
           status: 'active',
           startTime: item.lastUsed || new Date().toISOString(),
           url: 'https://google.com', // Default URL from launch
-          duration: 'Active session',
           profileId: item.id,
-          folder: 'Default'
+          folder: 'Browser Sessions',
+          duration: formatDuration(item.lastUsed || new Date().toISOString(), undefined, true)
         });
       }
 
@@ -102,9 +148,9 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
           status: 'completed',
           startTime: item.lastUsed,
           url: 'Previously visited site',
-          duration: 'Session completed',
           profileId: item.id,
-          folder: 'Default'
+          folder: 'Browser Sessions',
+          duration: formatDuration(item.lastUsed, item.lastUsed, false)
         });
       }
 
@@ -153,7 +199,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
 
   // Group sessions by folder for organization
   const sessionsByFolder = currentSessions.reduce((acc, session) => {
-    const folder = session.folder || 'Unknown';
+    const folder = session.folder || 'Browser Sessions';
     if (!acc[folder]) {
       acc[folder] = [];
     }

@@ -1,5 +1,6 @@
 import { PathManager } from '@aglit-ai/types';
 import * as path from 'path';
+import * as os from 'os';
 import { BaseCommandHandler } from './base-handler';
 
 export class CodexCliHandler extends BaseCommandHandler {
@@ -238,8 +239,6 @@ done`;
       ...process.env,
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
-      HOME: sessionPath,
-      XDG_CONFIG_HOME: path.join(sessionPath, '.config'),
     };
 
     // Use current working directory for CLI execution, session path only for storage
@@ -254,7 +253,7 @@ done`;
       console.log('⚡ Prefilling Codex CLI with initial message. Conversation will stay interactive.');
     }
     const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
-    const sandboxReadDirs = this.getSandboxReadOnlyDirectories([codexCliPath]);
+    const sandboxReadDirs = this.getSandboxReadOnlyDirectories([path.dirname(codexCliPath)]);
     const { child: codexProcess } = await this.spawnSandboxedProcess(
       nodeExecutable,
       [codexCliPath, ...codexArgs],
@@ -301,15 +300,26 @@ done`;
       }
     }
 
-    codexProcess.on('close', (code: number) => {
-      if (code === 0) {
+    // Wait for the process to complete
+    await new Promise<void>((resolve) => {
+      codexProcess.on('close', (code: number, signal: string) => {
         if (this.verbose) {
-          console.log('\n✅ Codex CLI session ended successfully');
+          console.log(`\n📊 [Codex Process Closed] code: ${code}, signal: ${signal}`);
         }
-      } else if (code !== null) {
-        console.log(`\n⚠️  Codex CLI session ended with code ${code}`);
-      }
-      process.exit(code || 0);
+        if (code === 0) {
+          if (this.verbose) {
+            console.log('\n✅ Codex CLI session ended successfully');
+          }
+        } else if (code !== null) {
+          console.log(`\n⚠️  Codex CLI session ended with code ${code}`);
+        }
+        process.exit(code || 0);
+      });
+
+      codexProcess.on('error', (err: Error) => {
+        console.error('\n❌ Codex CLI process error:', err.message);
+        process.exit(1);
+      });
     });
   }
 
@@ -349,16 +359,17 @@ done`;
       ...process.env,
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
-      HOME: sessionPath,
-      XDG_CONFIG_HOME: path.join(sessionPath, '.config'),
     };
 
     const args = this.sessionId
       ? ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '-C', workingDirectory, 'resume', sessionId, userCommand]
       : ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', ...this.providerArgs, userCommand];
 
-    const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
-    const sandboxReadDirs = this.getSandboxReadOnlyDirectories([codexCliPath]);
+    const sandboxWriteDirs = Array.from(new Set([
+      ...this.getSandboxWriteDirectories(sessionPath),
+      path.join(os.homedir(), '.codex')
+    ]));
+    const sandboxReadDirs = this.getSandboxReadOnlyDirectories([path.dirname(codexCliPath)]);
     const { child: codexProcess } = await this.spawnSandboxedProcess(
       nodeExecutable,
       [codexCliPath, ...args],
@@ -397,13 +408,11 @@ done`;
       ...process.env,
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
-      HOME: sessionPath,
-      XDG_CONFIG_HOME: path.join(sessionPath, '.config'),
     };
 
     const prefillInitial = Boolean(this.initial);
     const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
-    const sandboxReadDirs = this.getSandboxReadOnlyDirectories([codexCliPath]);
+    const sandboxReadDirs = this.getSandboxReadOnlyDirectories([path.dirname(codexCliPath)]);
     const { child: codexProcess } = await this.spawnSandboxedProcess(
       nodeExecutable,
       [codexCliPath, ...this.providerArgs],
@@ -448,12 +457,21 @@ done`;
       }
     }
 
-    codexProcess.on('close', (code: number) => {
-      if (code === 0) {
-        console.log('\n✅ Codex CLI session ended successfully');
-      } else {
-        console.log(`\n⚠️  Codex CLI session ended with code ${code}`);
-      }
+    // Wait for the process to complete
+    await new Promise<void>((resolve) => {
+      codexProcess.on('close', (code: number) => {
+        if (code === 0) {
+          console.log('\n✅ Codex CLI session ended successfully');
+        } else {
+          console.log(`\n⚠️  Codex CLI session ended with code ${code}`);
+        }
+        process.exit(code || 0);
+      });
+
+      codexProcess.on('error', (err: Error) => {
+        console.error('\n❌ Codex CLI process error:', err.message);
+        process.exit(1);
+      });
     });
   }
 

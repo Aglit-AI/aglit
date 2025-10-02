@@ -1,99 +1,180 @@
-import React from 'react';
-import { Monitor } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, CheckCircle, Loader2, RotateCcw } from 'lucide-react';
 import { typography } from '../../../../components/layouts';
 
 interface BrowserProfile {
   id: string;
   name: string;
   description?: string;
-  isActive: boolean;
-  createdAt: string;
-  lastUsed?: string;
 }
 
 interface ProfileInfoTabProps {
   item: BrowserProfile;
+  onUpdateProfile?: (profileId: string, details: { name: string; description: string }) => Promise<void>;
 }
 
-function formatRelativeTime(dateString: string): string {
-  const date = new Date(dateString);
-  const now = new Date();
-  const diffInSeconds = Math.floor((now.getTime() - date.getTime()) / 1000);
+export function ProfileInfoTab({ item, onUpdateProfile }: ProfileInfoTabProps) {
+  const [profileName, setProfileName] = useState(item.name);
+  const [profileDescription, setProfileDescription] = useState(item.description ?? '');
+  const [saving, setSaving] = useState(false);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  if (diffInSeconds < 60) return 'Just now';
-  if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)} minutes ago`;
-  if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)} hours ago`;
+  const previousProfileIdRef = useRef<string | null>(null);
 
-  const days = Math.floor(diffInSeconds / 86400);
-  if (days < 7) return `${days} days ago`;
-  return date.toLocaleDateString();
-}
+  useEffect(() => {
+    const previousId = previousProfileIdRef.current;
+    const switchedProfiles = previousId !== null && previousId !== item.id;
 
-export function ProfileInfoTab({ item }: ProfileInfoTabProps) {
+    setProfileName(item.name);
+    setProfileDescription(item.description ?? '');
+
+    if (switchedProfiles) {
+      setSuccessMessage(null);
+    }
+    setErrorMessage(null);
+
+    previousProfileIdRef.current = item.id;
+  }, [item.id, item.name, item.description]);
+
+  const hasChanges = useMemo(() => {
+    const trimmedName = profileName.trim();
+    const trimmedDescription = profileDescription.trim();
+    const initialName = item.name.trim();
+    const initialDescription = (item.description ?? '').trim();
+    return trimmedName !== initialName || trimmedDescription !== initialDescription;
+  }, [profileName, profileDescription, item.name, item.description]);
+
+  const handleReset = () => {
+    setProfileName(item.name);
+    setProfileDescription(item.description ?? '');
+    setSuccessMessage(null);
+    setErrorMessage(null);
+  };
+
+  const handleSave = async () => {
+    if (!onUpdateProfile) {
+      return;
+    }
+
+    const trimmedName = profileName.trim();
+    const trimmedDescription = profileDescription.trim();
+
+    if (!trimmedName) {
+      setErrorMessage('Profile name is required.');
+      setSuccessMessage(null);
+      return;
+    }
+
+    if (!hasChanges) {
+      setSuccessMessage('No changes to save.');
+      setErrorMessage(null);
+      return;
+    }
+
+    setSaving(true);
+    setSuccessMessage(null);
+    setErrorMessage(null);
+
+    try {
+      await onUpdateProfile(item.id, {
+        name: trimmedName,
+        description: trimmedDescription
+      });
+      setProfileName(trimmedName);
+      setProfileDescription(trimmedDescription);
+      setSuccessMessage('Profile details updated.');
+    } catch (error) {
+      console.error('Failed to update browser profile details:', error);
+      setErrorMessage('Failed to update profile details. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className={typography.container}>
       <div className={typography.section}>
-        <div>
-          <div className={typography.fieldGrid}>
-            <div>
-              <span className={typography.fieldLabel}>Created:</span>
-              <div className={typography.fieldValue}>
-                {formatRelativeTime(item.createdAt)}
-              </div>
-            </div>
-            <div>
-              <span className={typography.fieldLabel}>Last Used:</span>
-              <div className={typography.fieldValue}>
-                {item.lastUsed ? formatRelativeTime(item.lastUsed) : 'Never'}
-              </div>
-            </div>
-            <div>
-              <span className={typography.fieldLabel}>Status:</span>
-              <div className={typography.fieldValue}>
-                {item.isActive ? (
-                  <span className={typography.status.success}>Active</span>
-                ) : (
-                  <span className={typography.status.neutral}>Inactive</span>
-                )}
-              </div>
-            </div>
-            <div>
-              <span className={typography.fieldLabel}>Profile ID:</span>
-              <div className="text-sm text-neutral-600 dark:text-neutral-400 font-mono">
-                {item.id}
-              </div>
-            </div>
+        <div className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
+              Profile Name
+            </label>
+            <input
+              type="text"
+              value={profileName}
+              onChange={event => {
+                setProfileName(event.target.value);
+                setSuccessMessage(null);
+                setErrorMessage(null);
+              }}
+              placeholder="e.g., Secure Browser Session"
+              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-neutral-50 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+            />
           </div>
-        </div>
 
-        <div>
-          <h3 className={typography.subsectionHeader}>
-            Description
-          </h3>
-          <div className={typography.card}>
-            <p className={typography.body}>
-              {item.description || 'No description provided for this browser profile.'}
-            </p>
+          <div>
+            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
+              Description
+            </label>
+            <textarea
+              value={profileDescription}
+              onChange={event => {
+                setProfileDescription(event.target.value);
+                setSuccessMessage(null);
+                setErrorMessage(null);
+              }}
+              placeholder="Describe when to use this browser profile"
+              rows={3}
+              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-neutral-50 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+            />
           </div>
-        </div>
 
-        <div>
-          <h3 className={typography.subsectionHeader}>
-            Browser Configuration
-          </h3>
-          <div className="grid grid-cols-2 gap-4">
-            <div className={typography.card}>
-              <div className={typography.small}>Session Type</div>
-              <div className={typography.mediumValue}>
-                Automated
-              </div>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            Use a clear name and description so teammates know which browsing rules and cookies apply when they launch this profile.
+          </p>
+
+          {errorMessage && (
+            <div className={`${typography.infoBox.amber} flex items-center gap-2`}>
+              <AlertCircle className="w-4 h-4" />
+              <span className={typography.small}>{errorMessage}</span>
             </div>
-            <div className={typography.card}>
-              <div className={typography.small}>Browser Engine</div>
-              <div className={typography.mediumValue}>
-                Chromium
-              </div>
+          )}
+
+          {successMessage && (
+            <div className={`${typography.infoBox.green} flex items-center gap-2`}>
+              <CheckCircle className="w-4 h-4" />
+              <span className={typography.small}>{successMessage}</span>
             </div>
+          )}
+
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={handleReset}
+              disabled={saving || !hasChanges}
+              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium border rounded-lg transition-colors ${
+                saving || !hasChanges
+                  ? 'border-neutral-200 text-neutral-400 cursor-not-allowed dark:border-neutral-700 dark:text-neutral-600'
+                  : 'border-neutral-300 text-neutral-600 hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-300 dark:hover:bg-neutral-700'
+              }`}
+            >
+              <RotateCcw className="w-4 h-4" />
+              Reset Changes
+            </button>
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving || !onUpdateProfile || !profileName.trim() || !hasChanges}
+              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg text-white transition-colors ${
+                saving || !onUpdateProfile || !profileName.trim() || !hasChanges
+                  ? 'bg-primary-400 cursor-not-allowed'
+                  : 'bg-primary-600 hover:bg-primary-700'
+              }`}
+            >
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
+              {saving ? 'Saving...' : 'Save Details'}
+            </button>
           </div>
         </div>
       </div>
