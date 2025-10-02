@@ -76,12 +76,15 @@ async function main() {
     ignore: SKIP_PATTERNS
   });
 
-  console.log(`📝 Processing ${files.length} files...`);
+  // Convert to array if it's an async iterable
+  const filesArray = Array.isArray(files) ? files : Array.from(files);
+
+  console.log(`📝 Processing ${filesArray.length} files...`);
 
   let success = 0;
   let failed = 0;
 
-  for (const file of files) {
+  for (const file of filesArray) {
     const relativePath = path.relative(DIST_DIR, file);
     process.stdout.write(`🔄 ${relativePath}...`);
 
