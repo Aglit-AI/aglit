@@ -5,6 +5,7 @@ import { TerminalSecuritySettings } from '../../../shared/types/terminal-types';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../../components/layouts';
 import api from '../../hooks/api';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
+import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
 
 // Terminal Profile interface extending BaseListItem
@@ -15,14 +16,22 @@ interface TerminalProfile extends BaseListItem {
   };
 }
 
-interface TerminalProfileTabProps {
+interface TerminalProfileInfoTabProps {
   item: TerminalProfile;
-  onUpdateSecurity?: (profileId: string, config: TerminalSecuritySettings) => Promise<void>;
   onUpdateProfile?: (profileId: string, details: { name: string; description: string }) => Promise<void>;
 }
 
-const TerminalProfileInfoTabContent = ({ item, onUpdateSecurity, onUpdateProfile }: TerminalProfileTabProps) => (
-  <ProfileInfoTab item={item} onUpdateSecurity={onUpdateSecurity} onUpdateProfile={onUpdateProfile} />
+interface TerminalSecurityTabProps {
+  item: TerminalProfile;
+  onUpdateSecurity?: (profileId: string, config: TerminalSecuritySettings) => Promise<void>;
+}
+
+const TerminalProfileInfoTabContent = ({ item, onUpdateProfile }: TerminalProfileInfoTabProps) => (
+  <ProfileInfoTab item={item} onUpdateProfile={onUpdateProfile} />
+);
+
+const TerminalSecuritySettingsTabContent = ({ item, onUpdateSecurity }: TerminalSecurityTabProps) => (
+  <SecuritySettingsTab item={item} onUpdateSecurity={onUpdateSecurity} />
 );
 
 const TerminalSessionHistoryTabContent = ({ item }: { item: TerminalProfile }) => (
@@ -406,8 +415,16 @@ export function TerminalPage() {
       icon: <Info size={16} />,
       component: TerminalProfileInfoTabContent,
       additionalProps: {
-        onUpdateSecurity: handleSecurityUpdate,
         onUpdateProfile: handleProfileDetailsUpdate
+      }
+    },
+    {
+      id: 'security',
+      label: 'Security',
+      icon: <Shield size={16} />,
+      component: TerminalSecuritySettingsTabContent,
+      additionalProps: {
+        onUpdateSecurity: handleSecurityUpdate
       }
     },
     {
@@ -416,7 +433,7 @@ export function TerminalPage() {
       icon: <History size={16} />,
       component: TerminalSessionHistoryTabContent,
     },
-  ], [handleSecurityUpdate, handleProfileDetailsUpdate]);
+  ], [handleProfileDetailsUpdate, handleSecurityUpdate]);
 
   // Actions for detail panel
   const actions: ActionConfig[] = selectedProfile ? [

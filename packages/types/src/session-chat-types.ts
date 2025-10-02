@@ -51,6 +51,8 @@ export interface ToolExecutionRecord {
   timestamp: Date;                     // When tool was executed
   filePath: string;                    // Path to the JSON file
   duration?: number;                   // Execution time in milliseconds (if available)
+  metadata?: Record<string, any>;      // Metadata captured alongside the tool execution
+  fullToolData?: any;                  // Original tool-use payload for debugging/JSON view
 }
 
 /**

@@ -205,6 +205,35 @@ export class BrowserProfileService {
     );
   }
 
+  /**
+   * Get a fallback browser profile when an agent does not have one configured.
+   * Prefers unrestricted profiles (no allowedOrigins) to ensure full web access.
+   */
+  public async getDefaultProfile(preference: 'unrestricted' | 'any' = 'unrestricted'): Promise<BrowserProfile | null> {
+    const profiles = await this.listProfiles();
+    if (profiles.length === 0) {
+      return null;
+    }
+
+    if (preference === 'unrestricted') {
+      const unrestricted = profiles.find(profile => {
+        const allowedOrigins = profile.settings?.securitySettings?.allowedOrigins;
+        return !allowedOrigins || allowedOrigins.length === 0;
+      });
+
+      if (unrestricted) {
+        return unrestricted;
+      }
+    }
+
+    return profiles[0];
+  }
+
+  public async getDefaultProfileId(preference: 'unrestricted' | 'any' = 'unrestricted'): Promise<string | undefined> {
+    const profile = await this.getDefaultProfile(preference);
+    return profile?.id;
+  }
+
   public async updateProfile(profileId: string, request: UpdateProfileRequest): Promise<BrowserProfile> {
     await this.ensureInitialized();
     const profile = this.profiles.get(profileId);

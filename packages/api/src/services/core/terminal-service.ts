@@ -1637,9 +1637,15 @@ This README is generated once per session and provides guidance for analyzing te
 
       // Create a new tmux session in the working directory
       await new Promise((resolve, reject) => {
-        exec(`tmux new-session -d -s "${tmuxSessionName}" -c "${workingDirectory}"`, (error: any, stdout: string, stderr: string) => {
+        exec(`tmux new-session -d -s "${tmuxSessionName}" -c "${workingDirectory}"`, (error: any, stdout: string) => {
           if (error) {
-            console.error(`❌ [TerminalService] tmux session creation failed:`, error.message);
+            const message = typeof error.message === 'string' ? error.message : String(error);
+            if (message.includes('duplicate session')) {
+              console.log(`ℹ️  [TerminalService] tmux session already exists, reusing: ${tmuxSessionName}`);
+              resolve(stdout);
+              return;
+            }
+            console.error(`❌ [TerminalService] tmux session creation failed:`, message);
             reject(error);
           } else {
             console.log(`✅ [TerminalService] tmux session created successfully`);

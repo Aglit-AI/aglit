@@ -1,9 +1,11 @@
 import { SessionConversation } from '@aglit-ai/types';
-import { X, MessageCircle, Wrench, ChevronDown, ChevronUp, Bot, Send } from 'lucide-react';
+import { X, MessageCircle, Wrench, ChevronDown, ChevronUp, Bot, Send, Terminal, Loader2 } from 'lucide-react';
 import React, { useState, useRef, useEffect } from 'react';
 import ReactDOM from 'react-dom';
 
 import MarkdownRenderer from './MarkdownRenderer';
+import api from '../../hooks/api';
+import { useToast } from '../../hooks/useToast';
 
 interface SessionViewerDialogProps {
   isOpen: boolean;
@@ -44,8 +46,10 @@ export function SessionViewerDialog({
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [showRawJson, setShowRawJson] = useState<Set<number>>(new Set());
+  const [openingTerminalSessionId, setOpeningTerminalSessionId] = useState<string | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const wasAtBottomRef = useRef(true);
+  const toast = useToast();
 
   // Track whether the user is near the bottom so we can resume auto-scroll when new content arrives
   useEffect(() => {
@@ -173,6 +177,56 @@ export function SessionViewerDialog({
 
   // Combine messages and tool executions into a unified timeline
   const timelineItems: Array<{ type: 'message' | 'tool'; timestamp: Date; data: any }> = [];
+
+  const getTerminalSessionInfo = (execution: any): { sessionId: string; headless?: boolean } | null => {
+    if (!execution) return null;
+
+    const metadataCandidates = [
+      execution.metadata,
+      execution.fullToolData?.metadata,
+      execution.fullToolData?.response?._meta,
+      execution.fullToolData?.response?.metadata
+    ].filter(Boolean);
+
+    for (const candidate of metadataCandidates) {
+      const sessionId = candidate?.sessionId || candidate?.session_id || candidate?.terminalSessionId;
+      if (sessionId) {
+        return {
+          sessionId,
+          headless: candidate?.isHeadless ?? candidate?.headless
+        };
+      }
+    }
+
+    const fallbackSessionId = execution.arguments?.sessionId || execution.fullToolData?.request?.arguments?.sessionId;
+    if (fallbackSessionId) {
+      return {
+        sessionId: fallbackSessionId,
+        headless: execution.metadata?.isHeadless ?? execution.metadata?.headless
+      };
+    }
+
+    return null;
+  };
+
+  const handleOpenTerminalWindow = async (sessionId: string) => {
+    if (!sessionId) return;
+
+    try {
+      setOpeningTerminalSessionId(sessionId);
+      await api.call({
+        method: 'POST',
+        path: `/terminal/sessions/${sessionId}/open-window`
+      });
+      toast.success('Terminal window opened');
+    } catch (error: any) {
+      const message = error?.message || 'Failed to open terminal window';
+      console.error('[SessionViewerDialog] Failed to open terminal window:', error);
+      toast.error(message);
+    } finally {
+      setOpeningTerminalSessionId(null);
+    }
+  };
 
   console.log('[SessionViewerDialog] Building timeline:', {
     messageCount: session.messages?.length || 0,
@@ -313,6 +367,9 @@ export function SessionViewerDialog({
                   const isToolExpanded = expandedTools.has(index);
                   const isRawJson = showRawJson.has(index);
                   const argsPreview = getArgsPreview(execution.arguments);
+                  const terminalInfo = getTerminalSessionInfo(execution);
+                  const canOpenTerminal = Boolean(terminalInfo?.sessionId);
+                  const isOpeningTerminal = terminalInfo?.sessionId === openingTerminalSessionId;
 
                   // Get result preview for collapsed view
                   const getResultPreview = (result: any): string => {
@@ -327,33 +384,57 @@ export function SessionViewerDialog({
                       key={`tool-${index}`}
                       className="max-w-[66%] p-4 rounded-lg bg-purple-500/10 border border-purple-500/20"
                     >
-                      <button
-                        onClick={() => toggleToolExpanded(index)}
-                        className="w-full text-left"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Wrench size={14} className="text-purple-400 flex-shrink-0" />
-                          <span className="text-sm font-semibold text-purple-300 flex-shrink-0">
-                            {execution.toolName}
-                          </span>
-                          {argsPreview && (
-                            <span className="text-xs text-slate-400 truncate min-w-0">
-                              ({argsPreview})
+                      <div className="flex items-start gap-3">
+                        <button
+                          onClick={() => toggleToolExpanded(index)}
+                          className="flex-1 text-left"
+                          type="button"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Wrench size={14} className="text-purple-400 flex-shrink-0" />
+                            <span className="text-sm font-semibold text-purple-300 flex-shrink-0">
+                              {execution.toolName}
                             </span>
-                          )}
-                          <span className="text-xs text-slate-500 ml-auto flex-shrink-0">
-                            {formatTimestamp(execution.timestamp)}
-                          </span>
-                          {execution.isError && (
-                            <span className="text-xs text-red-400 flex-shrink-0">Error</span>
-                          )}
-                          {isToolExpanded ? (
-                            <ChevronUp size={14} className="text-purple-400 flex-shrink-0" />
-                          ) : (
-                            <ChevronDown size={14} className="text-purple-400 flex-shrink-0" />
-                          )}
-                        </div>
-                      </button>
+                            {argsPreview && (
+                              <span className="text-xs text-slate-400 truncate min-w-0">
+                                ({argsPreview})
+                              </span>
+                            )}
+                            <span className="text-xs text-slate-500 ml-auto flex-shrink-0">
+                              {formatTimestamp(execution.timestamp)}
+                            </span>
+                            {execution.isError && (
+                              <span className="text-xs text-red-400 flex-shrink-0">Error</span>
+                            )}
+                            {isToolExpanded ? (
+                              <ChevronUp size={14} className="text-purple-400 flex-shrink-0" />
+                            ) : (
+                              <ChevronDown size={14} className="text-purple-400 flex-shrink-0" />
+                            )}
+                          </div>
+                        </button>
+                        {canOpenTerminal && (
+                          <button
+                            type="button"
+                            onClick={event => {
+                              event.stopPropagation();
+                              if (terminalInfo?.sessionId) {
+                                handleOpenTerminalWindow(terminalInfo.sessionId);
+                              }
+                            }}
+                            className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md border border-purple-500/30 bg-slate-900/70 text-purple-100 hover:border-purple-400/60 hover:text-purple-50 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                            disabled={isOpeningTerminal}
+                            title="Open the live terminal window for this session"
+                          >
+                            {isOpeningTerminal ? (
+                              <Loader2 size={14} className="animate-spin" />
+                            ) : (
+                              <Terminal size={14} />
+                            )}
+                            {isOpeningTerminal ? 'Opening…' : 'Open Terminal'}
+                          </button>
+                        )}
+                      </div>
 
                       {/* Result Preview - Collapsed mode */}
                       {!isToolExpanded && execution.result && (

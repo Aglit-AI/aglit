@@ -70,21 +70,32 @@ export class BrowserProvider implements ToolProvider {
       return userSpecifiedProfile;
     }
 
-    // If no agent context, fall back to default
-    if (!context?.agentId) {
-      return undefined;
+    let profileId: string | undefined;
+
+    if (context?.agentId) {
+      try {
+        // Lazily resolve AgentManagementService from the container
+        const agentManagementService = container.resolve('AgentManagementService') as AgentManagementService;
+        const agent = await agentManagementService.getAgent(context.agentId);
+        profileId = agent?.securityConfig?.browserProfileId;
+      } catch (error) {
+        console.warn(`⚠️ [BrowserProvider] Failed to get agent security config for ${context?.agentId}:`, error);
+        console.warn(`⚠️ [BrowserProvider] This might be because AgentManagementService is not yet registered`);
+      }
     }
 
-    try {
-      // Lazily resolve AgentManagementService from the container
-      const agentManagementService = container.resolve('AgentManagementService') as AgentManagementService;
-      const agent = await agentManagementService.getAgent(context.agentId);
-      return agent?.securityConfig?.browserProfileId;
-    } catch (error) {
-      console.warn(`⚠️ [BrowserProvider] Failed to get agent security config for ${context.agentId}:`, error);
-      console.warn(`⚠️ [BrowserProvider] This might be because AgentManagementService is not yet registered`);
-      return undefined;
+    if (!profileId) {
+      try {
+        profileId = await this.browserProfileService.getDefaultProfileId('unrestricted');
+        if (profileId) {
+          console.log(`🌐 [BrowserProvider] Using fallback browser profile ${profileId} for agent ${context?.agentId ?? 'unknown'}`);
+        }
+      } catch (fallbackError) {
+        console.warn('⚠️ [BrowserProvider] Failed to determine fallback browser profile:', fallbackError);
+      }
     }
+
+    return profileId;
   }
 
   /**
