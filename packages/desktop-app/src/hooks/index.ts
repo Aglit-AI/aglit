@@ -9,7 +9,6 @@ export {
   useAllTools,
   useUserContext,
   type UserTier,
-  type UserSubscription,
   canAccessPersonalAgents,
   canAccessTeamAgents,
   canAccessOrgAgents,

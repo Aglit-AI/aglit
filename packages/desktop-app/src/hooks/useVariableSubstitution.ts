@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { Chat } from '../../shared/types/message-types';
+import { Chat } from '@aglit-ai/types';
 
 /**
  * Hook for substituting context variables in text

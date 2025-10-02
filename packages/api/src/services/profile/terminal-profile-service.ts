@@ -72,8 +72,8 @@ const DEFAULT_ALLOWED_COMMANDS = [
 const MANAGED_TERMINAL_PROFILES = [
   {
     id: 'terminal-profile-session-sandboxed',
-    slug: 'session-sandboxed',
-    name: 'Session Sandboxed',
+    slug: 'session-sandbox',
+    name: 'Session Sandbox',
     description: 'Restricts execution to the current session directory.',
     securitySettings: {
       shell: 'bash',
@@ -81,6 +81,18 @@ const MANAGED_TERMINAL_PROFILES = [
       allowedDirectories: ['${session}', '/tmp'],
       timeoutSeconds: 600,
       maxProcesses: 5,
+      primaryProvider: 'default' as const
+    }
+  },
+  {
+    id: 'terminal-profile-no-sandbox',
+    slug: 'no-sandbox',
+    name: 'No Sandbox',
+    description: 'Provides unrestricted access to the local environment. Use with caution.',
+    securitySettings: {
+      shell: 'bash',
+      allowedCommands: ['*'],
+      allowedDirectories: ['*'],
       primaryProvider: 'default' as const
     }
   }
@@ -494,7 +506,7 @@ export class TerminalProfileService {
     const baseProfile = existingById || existingByNameEntry?.[1] || null;
     const now = new Date();
 
-    const securitySettings = {
+    const securitySettings: TerminalSecuritySettings = {
       ...definition.securitySettings,
       allowedCommands: [...(definition.securitySettings.allowedCommands || [])],
       allowedDirectories: [...(definition.securitySettings.allowedDirectories || [])]
@@ -502,7 +514,7 @@ export class TerminalProfileService {
 
     if (existingById) {
       const existingSecurity = existingById.settings?.securitySettings || {};
-      const definitionSecurity = definition.securitySettings;
+      const definitionSecurity = securitySettings;
       const metadata = existingById.settings?.metadata || {};
       const needsUpdate =
         existingById.name !== definition.name ||

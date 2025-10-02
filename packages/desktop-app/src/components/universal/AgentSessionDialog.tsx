@@ -20,6 +20,10 @@ interface AgentSessionDialogProps {
   initialMessage?: string;
   autoLaunch?: boolean;
   onAutoLaunchComplete?: () => void;
+  initialSession?: SessionConversation | null;
+  shouldPrefillInitialMessage?: boolean;
+  messagePlaceholder?: string;
+  maxMessageLines?: number;
 }
 
 export function AgentSessionDialog({
@@ -29,9 +33,13 @@ export function AgentSessionDialog({
   provider,
   initialMessage,
   autoLaunch = false,
-  onAutoLaunchComplete
+  onAutoLaunchComplete,
+  initialSession = null,
+  shouldPrefillInitialMessage = true,
+  messagePlaceholder,
+  maxMessageLines = 10
 }: AgentSessionDialogProps) {
-  const [message, setMessage] = useState(initialMessage || '');
+  const [message, setMessage] = useState(() => (shouldPrefillInitialMessage ? initialMessage || '' : ''));
   const [selectedProvider, setSelectedProvider] = useState<Provider>(provider);
   const [loading, setLoading] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -45,6 +53,7 @@ export function AgentSessionDialog({
   const codexStreamBufferRef = useRef('');
   const autoLaunchTriggeredRef = useRef(false);
   const activeStreamStorageKeyRef = useRef<string | null>(null);
+  const initialMessageRef = useRef(initialMessage || '');
 
   const { info } = useToast();
   const agents = useAgentStore(state => state.agents);
@@ -58,6 +67,13 @@ export function AgentSessionDialog({
       .split('\n')
       .filter(line => !STATUS_LINE_REGEX.test(line.trim()))
       .join('\n');
+
+  const normalizeProvider = useCallback((value: string | undefined): Provider => {
+    if (value && value.toLowerCase() === 'codex') {
+      return 'codex';
+    }
+    return 'claude';
+  }, []);
 
   useEffect(() => {
     autoLaunchTriggeredRef.current = false;
@@ -73,7 +89,9 @@ export function AgentSessionDialog({
 
     const normalizedInitial = typeof initialMessage === 'string' ? initialMessage : '';
 
-    setMessage(normalizedInitial);
+    initialMessageRef.current = normalizedInitial;
+
+    setMessage(shouldPrefillInitialMessage ? normalizedInitial : '');
     setSelectedProvider(provider);
     setSessionId(null);
     setCurrentSession(null);
@@ -81,7 +99,14 @@ export function AgentSessionDialog({
     setStreamingOutput('');
     setAbortController(null);
     setLoading(false);
-  }, [isOpen, provider, initialMessage]);
+
+    if (initialSession) {
+      setCurrentSession(initialSession);
+      setSessionId(initialSession.id);
+      setShowSessionViewer(true);
+      setSelectedProvider(normalizeProvider(initialSession.metadata?.provider));
+    }
+  }, [isOpen, provider, initialMessage, initialSession, normalizeProvider, shouldPrefillInitialMessage]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -137,6 +162,7 @@ export function AgentSessionDialog({
       sessionStorage.removeItem(activeStreamStorageKeyRef.current);
       activeStreamStorageKeyRef.current = null;
     }
+    initialMessageRef.current = '';
     onClose();
   }, [activeStreamId, onClose]);
 
@@ -170,15 +196,31 @@ export function AgentSessionDialog({
   const executeMessage = useCallback(async (overrideMessage?: string) => {
     const sourceMessage = typeof overrideMessage === 'string' ? overrideMessage : message;
     const trimmedMessage = sourceMessage.trim();
-    if (!trimmedMessage) return;
+    const trimmedInitialPrompt = initialMessageRef.current.trim();
+    const isFollowUp = Boolean(sessionId);
+
+    const shouldIncludeInitialPrompt = Boolean(!isFollowUp && trimmedInitialPrompt && (!shouldPrefillInitialMessage || trimmedInitialPrompt !== trimmedMessage));
+
+    const segments: string[] = [];
+    if (shouldIncludeInitialPrompt) {
+      segments.push(trimmedInitialPrompt);
+    }
+    if (trimmedMessage && !(shouldIncludeInitialPrompt && trimmedMessage === trimmedInitialPrompt)) {
+      segments.push(trimmedMessage);
+    }
+
+    const combinedMessage = segments.length > 0
+      ? segments.join('\n\n').trim()
+      : (trimmedMessage || trimmedInitialPrompt);
+
+    if (!combinedMessage) return;
 
     if (!overrideMessage) {
       setMessage('');
     }
-    const isFollowUp = Boolean(sessionId);
     const messageContent = isFollowUp
-      ? trimmedMessage
-      : ensureAskPrefix(agentName, trimmedMessage);
+      ? combinedMessage
+      : ensureAskPrefix(agentName, combinedMessage);
     const metadataProvider = currentSession?.metadata?.provider;
     const providerForRequest = metadataProvider === 'claude' || metadataProvider === 'codex'
       ? metadataProvider
@@ -261,6 +303,7 @@ export function AgentSessionDialog({
       setSessionId(effectiveSessionId);
       setCurrentSession(baseSession);
       setShowSessionViewer(true);
+      initialMessageRef.current = '';
       let streamedSessionId: string | null = null;
       let streamingAccumulator = '';
       let streamError: Error | null = null;
@@ -572,7 +615,7 @@ export function AgentSessionDialog({
         activeStreamStorageKeyRef.current = null;
       }
     }
-  }, [agentId, agentName, currentSession, message, selectedProvider, sessionId]);
+  }, [agentId, agentName, currentSession, message, selectedProvider, sessionId, shouldPrefillInitialMessage]);
 
   const handleClose = useCallback(() => {
     if (loading) {
@@ -635,10 +678,19 @@ export function AgentSessionDialog({
         onSendFollowUp={executeMessage}
         isSendingFollowUp={loading}
         followUpProvider={selectedProvider}
-        canSendFollowUp={Boolean(message.trim()) && !loading}
       />
     );
   }
+
+  const userMessageHasContent = Boolean(message.trim());
+  const initialPromptAvailable = Boolean(initialMessageRef.current.trim());
+  const allowInitialOnlySend = Boolean(!sessionId && initialPromptAvailable && !shouldPrefillInitialMessage);
+  const launchDisabled = loading || (!userMessageHasContent && !allowInitialOnlySend);
+  const computedPlaceholder = messagePlaceholder
+    ?? 'Example: Create a summary of the latest commits and propose follow-up tasks.';
+  const textareaStyle = maxMessageLines
+    ? { lineHeight: 1.5, maxHeight: `${(maxMessageLines * 1.5).toFixed(1)}rem` }
+    : { lineHeight: 1.5 };
 
   return (
     <Dialog
@@ -666,9 +718,10 @@ export function AgentSessionDialog({
                 executeMessage();
               }
             }}
-            placeholder="Example: Create a summary of the latest commits and propose follow-up tasks."
-            className="w-full h-40 px-4 py-3 bg-slate-800/60 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
+            placeholder={computedPlaceholder}
+            className="w-full px-4 py-3 bg-slate-800/60 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none overflow-y-auto"
             disabled={loading}
+            style={textareaStyle}
           />
           <p className="mt-2 text-xs text-blue-200/50">
             Press Cmd+Enter / Ctrl+Enter to launch immediately.
@@ -686,8 +739,8 @@ export function AgentSessionDialog({
           </button>
           <button
             type="button"
-            onClick={executeMessage}
-            disabled={loading || !message.trim()}
+            onClick={() => executeMessage()}
+            disabled={launchDisabled}
             className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {loading ? (

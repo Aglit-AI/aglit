@@ -10,10 +10,8 @@
     "experimentalDecorators": true,
     "emitDecoratorMetadata": true,
     "types": ["node"],
-    "baseUrl": ".",
-    "paths": {
-      "@shared/*": ["shared/*"]
-    }
+    "useUnknownInCatchVariables": false,
+    "baseUrl": "."
   },
   "exclude": [
     "node_modules",

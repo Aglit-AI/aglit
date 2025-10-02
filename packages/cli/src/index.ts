@@ -36,8 +36,16 @@ program
   .action(async (options) => {
     const { agent, provider, session, verbose, dryRun, args, start, oneShot, initial, debug } = options;
 
+    const normalizedSessionOption = typeof session === 'string' && session.trim().length > 0
+      ? session.trim()
+      : undefined;
+    const sessionFromEnv = !normalizedSessionOption && typeof process.env.AGLIT_SESSION_ID === 'string'
+      ? process.env.AGLIT_SESSION_ID.trim()
+      : undefined;
+    const effectiveSessionId = normalizedSessionOption || sessionFromEnv;
+
     if (verbose) {
-      console.log('🔧 [Aglit CLI] Starting with options:', { agent, provider, dryRun, oneShot, initial });
+      console.log('🔧 [Aglit CLI] Starting with options:', { agent, provider, dryRun, oneShot, initial, session: normalizedSessionOption, sessionEnv: sessionFromEnv });
     } else if (agent) {
       console.log(`Configuring ${provider} for agent ${agent}...`);
     } else {
@@ -84,7 +92,7 @@ program
 
     try {
       const Handler = handlers[provider];
-      const handler = new Handler({ installationInfo, verbose, dryRun, additionalArgs, autoStart: start, oneShot, initial, debug, sessionId: session });
+      const handler = new Handler({ installationInfo, verbose, dryRun, additionalArgs, autoStart: start, oneShot, initial, debug, sessionId: effectiveSessionId });
 
       if (agent) {
         if (verbose) {

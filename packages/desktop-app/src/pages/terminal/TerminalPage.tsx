@@ -1,7 +1,7 @@
-import { Info, Shield, Terminal, History, HelpCircle, Trash2 } from 'lucide-react';
+import { HelpCircle, History, Info, Shield, Terminal, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { TerminalSecuritySettings } from '../../../shared/types/terminal-types';
+import { TerminalSecuritySettings } from '@aglit-ai/types';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../../components/layouts';
 import api from '../../hooks/api';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
@@ -106,49 +106,12 @@ export function TerminalPage() {
     }
   }, [setLoading, setProfiles, setSelectedProfileId]);
 
-  const createDefaultContainerProfile = useCallback(async () => {
-    try {
-      // Check if we already have a containerized profile
-      const response = await api.call({ method: 'GET', path: '/terminals/profiles' });
-      const profileList = response.profiles || [];
 
-      const hasContainerProfile = profileList.some((profile: TerminalProfile) =>
-        profile.name.includes('Container') || profile.name.includes('Secure')
-      );
-
-      if (!hasContainerProfile) {
-        console.log('Creating default containerized terminal profile...');
-
-        await api.call({
-          method: 'POST',
-          path: '/terminals/profiles',
-          body: {
-            name: 'Secure Terminal ~',
-            description: 'Containerized terminal with balanced security for safe command execution',
-            settings: {
-              securitySettings: {
-                workingDirectory: '~',
-                allowedDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedDirectories || [])],
-                allowedCommands: [...DEFAULT_ALLOWED_COMMANDS]
-              }
-            }
-          }
-        });
-
-        console.log('✅ Created default containerized terminal profile');
-        // Refresh the list to show the new profile
-        await loadProfiles();
-      }
-    } catch (error) {
-      console.log('Note: Could not create default container profile (backend may not be running)');
-    }
-  }, [loadProfiles]);
 
   // Load profiles on component mount and create default containerized profile
   useEffect(() => {
     loadProfiles();
-    createDefaultContainerProfile();
-  }, [loadProfiles, createDefaultContainerProfile]);
+  }, [loadProfiles]);
 
   const handleCreateProfile = async () => {
     if (!newProfileName.trim()) {
@@ -534,12 +497,6 @@ export function TerminalPage() {
               Active session
             </div>
           )}
-          {(item.settings?.securitySettings || item.settings?.sandbox) && (
-            <div className={`text-xs mt-1 ${isSelected ? 'text-orange-300' : 'text-orange-600'}`}>
-              <Shield size={12} className="inline mr-1" />
-              Security configured
-            </div>
-          )}
         </div>
       </div>
     </div>
@@ -549,7 +506,7 @@ export function TerminalPage() {
     <div className="h-full">
       <TwoPaneLayout>
         <ListSidebar
-          title="Terminal Profiles"
+          title="Terminals"
           description="Create, secure, and launch predefined terminal environments for your agents."
           items={filteredProfiles}
           selectedId={selectedProfileId}

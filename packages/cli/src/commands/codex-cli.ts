@@ -1,4 +1,5 @@
 import { PathManager } from '@aglit-ai/types';
+import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { BaseCommandHandler } from './base-handler';
@@ -213,7 +214,7 @@ done`;
     if (this.oneShot) {
       if (typeof this.oneShot === 'string') {
         // Suppress one-shot mode banner - go straight to execution
-        await this.executeOneShot(command, this.oneShot, sessionPath, sessionId);
+        await this.executeOneShot(command, this.oneShot, sessionPath, sessionId, agentId);
         return;
       } else {
         console.log('\n⚡ One-shot mode: Codex CLI configured but not started interactively');
@@ -239,13 +240,21 @@ done`;
       ...process.env,
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+      AGLIT_SESSION_ID: sessionId,
     };
+
+    const codexResumeSessionId = this.sessionId
+      ? this.getStoredCodexSessionId(sessionPath, agentId)
+      : null;
+    if (this.sessionId && !codexResumeSessionId) {
+      this.warn(`Codex resume requested for session "${this.sessionId}" but no stored Codex session id was found.`);
+    }
 
     // Use current working directory for CLI execution, session path only for storage
     const workingDirectory = process.cwd();
     // Use 'codex resume <session-id>' when resuming, otherwise use regular 'codex'
-    const codexArgs = this.sessionId
-      ? ['resume', sessionId, ...this.providerArgs]
+    const codexArgs = codexResumeSessionId
+      ? ['resume', codexResumeSessionId, ...this.providerArgs]
       : [...this.providerArgs];
 
     const prefillInitial = Boolean(this.initial);
@@ -323,6 +332,40 @@ done`;
     });
   }
 
+  private getStoredCodexSessionId(sessionPath: string, agentId?: string): string | null {
+    const metadataPath = path.join(sessionPath, 'codex-session.json');
+
+    try {
+      if (!fs.existsSync(metadataPath)) {
+        return null;
+      }
+
+      const raw = fs.readFileSync(metadataPath, 'utf-8');
+      if (!raw.trim()) {
+        return null;
+      }
+
+      const parsed = JSON.parse(raw);
+      const storedSessionId = typeof parsed?.codexSessionId === 'string' ? parsed.codexSessionId.trim() : '';
+      if (!storedSessionId) {
+        return null;
+      }
+
+      if (agentId) {
+        const recordedAgentId = typeof parsed?.agentId === 'string' ? parsed.agentId.trim() : '';
+        if (recordedAgentId && recordedAgentId !== agentId) {
+          this.warn(`Codex session metadata belongs to agent "${recordedAgentId}" (expected "${agentId}").`);
+          return null;
+        }
+      }
+
+      return storedSessionId;
+    } catch (error) {
+      this.warn(`Failed to read Codex session metadata from ${metadataPath}: ${error instanceof Error ? error.message : error}`);
+      return null;
+    }
+  }
+
   async executeDirectly(): Promise<void> {
     this.log('Executing Codex CLI directly without agent configuration');
 
@@ -336,7 +379,7 @@ done`;
     if (typeof this.oneShot === 'string') {
       // Execute one-shot command directly
       console.log('\n⚡ One-shot mode: Executing command with Codex CLI...');
-      await this.executeOneShot(this.getCodexCliPath(), this.oneShot, sessionPath, sessionId);
+      await this.executeOneShot(this.getCodexCliPath(), this.oneShot, sessionPath, sessionId, 'default');
     } else if (this.autoStart && !this.oneShot) {
       // Start Codex CLI interactively
       await this.startCodexDirectly(sessionPath, sessionId);
@@ -345,7 +388,13 @@ done`;
     }
   }
 
-  private async executeOneShot(_baseCommand: string, userCommand: string, sessionPath: string, sessionId: string): Promise<void> {
+  private async executeOneShot(
+    _baseCommand: string,
+    userCommand: string,
+    sessionPath: string,
+    sessionId: string,
+    agentId?: string
+  ): Promise<void> {
     // Suppress all logging in one-shot mode for clean output
     if (this.dryRun) {
       console.log(`\n🔍 [Dry Run] Would execute: codex "${userCommand}"`);
@@ -359,10 +408,19 @@ done`;
       ...process.env,
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+      AGLIT_SESSION_ID: sessionId,
     };
 
-    const args = this.sessionId
-      ? ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '-C', workingDirectory, 'resume', sessionId, userCommand]
+    const codexResumeSessionId = this.sessionId
+      ? this.getStoredCodexSessionId(sessionPath, agentId)
+      : null;
+    if (this.sessionId && !codexResumeSessionId) {
+      const agentLabel = agentId ? ` for agent "${agentId}"` : '';
+      this.warn(`Codex resume requested for session "${this.sessionId}"${agentLabel} but no stored Codex session id was found.`);
+    }
+
+    const args = codexResumeSessionId
+      ? ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '-C', workingDirectory, 'resume', codexResumeSessionId, userCommand]
       : ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', ...this.providerArgs, userCommand];
 
     const sandboxWriteDirs = Array.from(new Set([
@@ -408,13 +466,21 @@ done`;
       ...process.env,
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+      AGLIT_SESSION_ID: sessionId,
     };
+
+    const codexResumeSessionId = this.sessionId
+      ? this.getStoredCodexSessionId(sessionPath)
+      : null;
+    if (this.sessionId && !codexResumeSessionId) {
+      this.warn(`Codex resume requested for session "${this.sessionId}" but no stored Codex session id was found.`);
+    }
 
     const prefillInitial = Boolean(this.initial);
     const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
     const sandboxReadDirs = this.getSandboxReadOnlyDirectories([path.dirname(codexCliPath)]);
-    const codexArgs = this.sessionId
-      ? ['resume', sessionId, ...this.providerArgs]
+    const codexArgs = codexResumeSessionId
+      ? ['resume', codexResumeSessionId, ...this.providerArgs]
       : [...this.providerArgs];
 
     const { child: codexProcess } = await this.spawnSandboxedProcess(

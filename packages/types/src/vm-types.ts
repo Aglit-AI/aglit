@@ -1,8 +1,10 @@
 // VM Types - 1:1 mapping to VBoxManage CLI output
 
 export interface AgentSecurityConfig {
-  mode: 'real-machine' | 'virtual-machine';
+  mode?: 'real-machine' | 'virtual-machine';
   vmProfileId?: string; // Reference to VM profile when mode is 'virtual-machine'
+  browserProfileId?: string;
+  terminalProfileId?: string;
 
   browserPreferences?: {
     userAgent?: string;

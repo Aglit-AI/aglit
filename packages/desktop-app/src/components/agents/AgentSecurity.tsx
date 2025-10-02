@@ -2,8 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { Globe, Save, Terminal } from 'lucide-react';
 
-import { AgentSecurityConfig } from '../../../shared/types/agent-types';
-import { TerminalProfile } from '../../../shared/types/terminal-types';
+import { AgentSecurityConfig, TerminalProfile } from '@aglit-ai/types';
 import api from '../../hooks/api';
 import { Agent } from '../../stores/agentStore';
 import { GradientButton } from '../universal/GradientButton';
@@ -28,6 +27,8 @@ interface AgentSecurityProps {
   disabled?: boolean;
 }
 
+const DEFAULT_BROWSER_PROFILE_ID = 'browser-profile-global';
+
 export function AgentSecurity({
   agent,
   onSecurityConfigChange,
@@ -40,6 +41,7 @@ export function AgentSecurity({
   const [terminalProfiles, setTerminalProfiles] = useState<TerminalProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [autoDefaultApplied, setAutoDefaultApplied] = useState(false);
 
   // Guard clause for undefined agent
   if (!agent) {
@@ -58,6 +60,33 @@ export function AgentSecurity({
   useEffect(() => {
     loadProfiles();
   }, []);
+
+  useEffect(() => {
+    setAutoDefaultApplied(false);
+  }, [agent?.id]);
+
+  useEffect(() => {
+    if (loading || autoDefaultApplied) {
+      return;
+    }
+
+    if (agent.securityConfig?.browserProfileId) {
+      return;
+    }
+
+    const defaultProfile = browserProfiles.find((profile) => profile.id === DEFAULT_BROWSER_PROFILE_ID) || browserProfiles[0];
+    if (!defaultProfile) {
+      return;
+    }
+
+    const updatedConfig = {
+      ...(agent.securityConfig || {}),
+      browserProfileId: defaultProfile.id,
+    };
+
+    onSecurityConfigChange(updatedConfig);
+    setAutoDefaultApplied(true);
+  }, [agent.securityConfig, autoDefaultApplied, browserProfiles, loading, onSecurityConfigChange]);
 
   const loadProfiles = async () => {
     try {
@@ -158,11 +187,11 @@ export function AgentSecurity({
           Select which browser profile to use for web automation tasks
         </p>
         <select
-          value={(agent.securityConfig || {}).browserProfileId || ''}
+          value={agent.securityConfig?.browserProfileId ?? browserProfiles.find((profile) => profile.id === DEFAULT_BROWSER_PROFILE_ID)?.id ?? browserProfiles[0]?.id ?? ''}
           onChange={(e) => handleBrowserProfileChange(e.target.value)}
           className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+          disabled={disabled || browserProfiles.length === 0}
         >
-          <option value="">Default Browser Profile</option>
           {browserProfiles.map((profile) => (
             <option key={profile.id} value={profile.id}>
               {profile.name}{profile.description ? ` • ${profile.description}` : ''}

@@ -1,10 +1,11 @@
 /// <reference types="react" />
 /// <reference types="vite/client" />
 
-import { StreamData, ChatMessage as ImportedChatMessage } from '../../shared/types/api';
+import { StreamData, ChatMessage as ImportedChatMessage } from '@aglit-ai/types';
 
 declare global {
   interface ElectronAPI {
+    invoke?: (channel: string, ...args: any[]) => Promise<any>;
     sendChatMessage: (args: { messages: {role:'user'|'assistant'|'system', content:string}[], provider?: string, model?: string }) => Promise<unknown>;
     chat: (args: { provider: 'openai'|'anthropic'|'ollama', messages: {role:'user'|'assistant'|'system', content:string}[], model?: string }) => Promise<unknown>;
     onChatStream: (callback: (data: StreamData) => void) => void;

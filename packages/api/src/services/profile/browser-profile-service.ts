@@ -7,7 +7,7 @@ const MANAGED_BROWSER_PROFILES = [
   {
     id: 'browser-profile-localhost',
     slug: 'localhost',
-    name: 'Local Browser Profile',
+    name: 'Localhost Sandbox',
     description: 'Restricted to localhost endpoints only',
     settings: {
       securitySettings: {
@@ -25,7 +25,7 @@ const MANAGED_BROWSER_PROFILES = [
   {
     id: 'browser-profile-global',
     slug: 'global',
-    name: 'Global Browser Profile',
+    name: 'No Sandbox',
     description: 'Full internet access with no restrictions',
     settings: {
       securitySettings: {}

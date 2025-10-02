@@ -5,7 +5,7 @@ import { GradientButton } from '../../../../components/universal/GradientButton'
 import { Agent } from '../../../../stores/agentStore';
 import { AgentToolSelection } from '../../../../components/agents/AgentToolSelection';
 import { MCPTool } from '../../../../types/toolTypes';
-import { AgentToolContext } from '../../../../../shared/types/agent-types';
+import { AgentToolContext } from '@aglit-ai/types';
 
 interface ToolsTabProps {
   item: Agent;

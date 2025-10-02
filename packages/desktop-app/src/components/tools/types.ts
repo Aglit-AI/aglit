@@ -31,9 +31,9 @@ export interface ToolListItem {
   id: string;
   name: string;
   description?: string;
-  shortDescription: string;
-  categories: string[];
-  providerId: string;
+  shortDescription?: string;
+  categories?: string[];
+  providerId?: string;
   requiresAuth?: boolean;
   inputSchema?: any;
   outputSchema?: any;
@@ -45,6 +45,9 @@ export interface ToolListItem {
   body?: ToolBody;
   isCustom?: boolean;
   isDraft?: boolean;
+  security?: Record<string, unknown>;
+  isDefault?: boolean;
+  tags?: string[];
 }
 
 export type ToolFormErrors = Partial<Record<keyof ToolFormState, string>>;

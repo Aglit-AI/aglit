@@ -11,10 +11,7 @@
     "jsx": "react",
     "lib": ["ES2020", "DOM", "DOM.Iterable"],
     "types": ["node", "react", "react-dom"],
-    "baseUrl": ".",
-    "paths": {
-      "@shared/*": ["shared/*"]
-    }
+    "baseUrl": "."
   },
   "exclude": [
     "node_modules",

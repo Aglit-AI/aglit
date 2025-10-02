@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-import { AgentId, Chat, Message } from '../components/types';
+import { AgentId, Chat, Message } from '@aglit-ai/types';
 import api from '../hooks/api';
 
 // Default user ID for now - in a real app this would come from authentication
@@ -77,8 +77,6 @@ interface ChatState {
   chats: Chat[];
   currentChatId: string | null;
   currentView: View;
-  isStreamingChats: boolean;
-  chatStreamActive: boolean;
   showHiddenMessages: boolean;
 
   // Essential actions only
@@ -95,8 +93,6 @@ interface ChatState {
   deleteChat: (chatId: string) => Promise<void>;
   getChat: (chatId: string) => Chat | undefined;
   listChats: () => Promise<void>;
-  startChatStream: () => void;
-  stopChatStream: () => void;
   addMessageToChat: (chatId: string, message: Message) => Promise<void>;
   syncMessageToBackend: (chatId: string, messageIndex: number, message: Message) => Promise<void>;
   updateMessageInChat: (
@@ -121,8 +117,6 @@ export const useChatStateStore = create<ChatState>()(
       chats: [],
       currentChatId: null,
       currentView: 'home',
-      isStreamingChats: false,
-      chatStreamActive: false,
       showHiddenMessages: false,
 
       // Essential actions only
@@ -434,177 +428,6 @@ export const useChatStateStore = create<ChatState>()(
         } catch (error) {
           console.error('Failed to load chats from backend:', error);
         }
-      },
-
-      startChatStream: () => {
-        const state = get();
-        if (state.isStreamingChats) {
-          return; // Already streaming
-        }
-
-        try {
-          // Use API service for streaming
-          api.startChatStream().then(() => {
-          }).catch((error: any) => {
-            console.error('Failed to start chat stream:', error);
-          });
-
-          // Set up listener for streaming data (this needs to be exposed by the API service)
-          // For now, we'll handle this separately
-          if (window.electronAPI && window.electronAPI.onChatStream) {
-            window.electronAPI.onChatStream((eventData: any) => {
-              try {
-
-              if (eventData.type === 'chats') {
-                // Initial chat list
-                const chats = eventData.chats
-                  .map((chat: any) => ({
-                    ...chat,
-                    createdAt: new Date(chat.createdAt),
-                    updatedAt: new Date(chat.updatedAt),
-                  }))
-                  .sort((a: any, b: any) => b.createdAt.getTime() - a.createdAt.getTime());
-                set({ chats });
-                console.log(`🔄 [CHAT STREAM] Received initial chat list: ${chats.length} chats`);
-              } else if (
-                eventData.type === 'chat_created' ||
-                eventData.type === 'delegated_chat_created'
-              ) {
-                // New chat created
-                const payload = eventData.data;
-                const rawChat =
-                  eventData.type === 'delegated_chat_created' && payload?.delegatedChat
-                    ? payload.delegatedChat
-                    : payload;
-                const newChat = {
-                  ...rawChat,
-                  createdAt: new Date(rawChat.createdAt),
-                  updatedAt: new Date(rawChat.updatedAt),
-                };
-
-                set(state => {
-                  // Check if chat already exists to avoid duplicates
-                  const exists = state.chats.some(chat => chat.id === newChat.id);
-                  if (exists) return state;
-
-                  const newChats = [newChat, ...state.chats].sort(
-                    (a, b) => b.createdAt.getTime() - a.createdAt.getTime()
-                  );
-
-                  console.log(`🔄 [CHAT STREAM] Added new ${eventData.type}: ${newChat.title}`);
-                  return { chats: newChats };
-                });
-
-                // Auto-start delegated chat processing when created
-                if (eventData.type === 'delegated_chat_created') {
-                  // Defer import to avoid circular deps without using top-level await here
-                  (async () => {
-                    try {
-                      const messageStore = await import('./messageStore');
-                      const { triggerAIResponse, isStreaming } =
-                        messageStore.useMessageStore.getState();
-                      if (!isStreaming(newChat.id)) {
-                        console.log(`🚀 [CHAT STREAM] Auto-starting delegated chat: ${newChat.id}`);
-                        triggerAIResponse(newChat.id).catch(err =>
-                          console.warn('Failed to auto-start delegated chat processing:', err)
-                        );
-                      }
-                    } catch (e) {
-                      console.warn('Delegated chat auto-start failed:', e);
-                    }
-                  })();
-                }
-              } else if (eventData.type === 'chat_updated') {
-                // Chat updated
-                const updatedChat = {
-                  ...eventData.data,
-                  createdAt: new Date(eventData.data.createdAt),
-                  updatedAt: new Date(eventData.data.updatedAt),
-                };
-
-                set(state => {
-                  const chatIndex = state.chats.findIndex(chat => chat.id === updatedChat.id);
-                  if (chatIndex === -1) return state;
-
-                  const newChats = [...state.chats];
-                  newChats[chatIndex] = updatedChat;
-
-                  return { chats: newChats };
-                });
-              } else if (eventData.type === 'message_added') {
-                // New message added to a chat
-                const { chatId, message } = eventData.data;
-                set(state => {
-                  const chatIndex = state.chats.findIndex(chat => chat.id === chatId);
-                  if (chatIndex === -1) return state; // Chat not found
-
-                  const targetChat = state.chats[chatIndex];
-                  const messageWithTimestamp = {
-                    ...message,
-                    createdAt: message.createdAt ? new Date(message.createdAt) : new Date(),
-                    updatedAt: message.updatedAt ? new Date(message.updatedAt) : new Date(),
-                  };
-
-                  // Check if message already exists to avoid duplicates
-                  const messageExists = targetChat.messages.some(
-                    m =>
-                      m.id === message.id ||
-                      (m.content === message.content &&
-                        m.from?.id === message.from?.id &&
-                        m.type === message.type)
-                  );
-
-                  if (messageExists) return state;
-
-                  const newChats = [...state.chats];
-                  newChats[chatIndex] = {
-                    ...targetChat,
-                    messages: [...targetChat.messages, messageWithTimestamp],
-                    updatedAt: new Date(),
-                  };
-
-                  console.log(
-                    `🔄 [CHAT STREAM] Added message to chat ${chatId}: ${message.type} from ${message.from?.name}`
-                  );
-                  return { chats: newChats };
-                });
-              } else if (eventData.type === 'chat_deleted') {
-                // Chat deleted
-                const { chatId } = eventData.data;
-                set(state => ({
-                  chats: state.chats.filter(chat => chat.id !== chatId),
-                  currentChatId: state.currentChatId === chatId ? null : state.currentChatId,
-                  currentView: state.currentChatId === chatId ? 'home' : state.currentView,
-                }));
-
-                console.log(`🔄 [CHAT STREAM] Deleted chat: ${chatId}`);
-              }
-              } catch (error) {
-                console.error('Error processing chat stream event:', error);
-              }
-            });
-
-            // Start the IPC streaming
-            api.startChatStream().then(() => {
-              set({ isStreamingChats: true });
-              console.log('🔄 [CHAT STREAM] Started IPC streaming chat updates');
-            }).catch((error: any) => {
-              console.error('Failed to start IPC chat stream:', error);
-              set({ isStreamingChats: false });
-            });
-          }
-        } catch (error) {
-          console.error('Failed to start chat stream:', error);
-        }
-      },
-
-      stopChatStream: () => {
-        // Remove IPC listener if available
-        if (window.electronAPI && window.electronAPI.removeChatStreamListener) {
-          window.electronAPI.removeChatStreamListener();
-        }
-        set({ isStreamingChats: false, chatStreamActive: false });
-        console.log('🔄 [CHAT STREAM] Stopped IPC streaming chat updates');
       },
 
       addMessageToChat: async (chatId: string, message: Message) => {

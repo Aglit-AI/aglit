@@ -2,12 +2,12 @@ import { useCallback, useState } from 'react';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import {
+import type {
   AgentConfig,
   AgentContextsResponse,
   AgentToolContext,
   AgentToolsListResponse
-} from '../../shared/types/agent-types';
+} from '@aglit-ai/types';
 import api from './api';
 
 // Query keys for caching

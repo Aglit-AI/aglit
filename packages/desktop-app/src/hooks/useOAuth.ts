@@ -1,10 +1,10 @@
 import { useCallback, useState } from 'react';
 
-import {
+import type {
   ConnectionsResponse,
   ProvidersResponse,
   RevokeConnectionResponse,
-} from '../../shared/types/agent-types';
+} from '@aglit-ai/types';
 import { MCPConnection, MCPProvider } from '../types/toolTypes';
 import api from './api';
 

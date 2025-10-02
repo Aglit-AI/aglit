@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
-import { ExtendedJSONSchema } from '../../shared/types/api';
-import { AgentId, Message, MessageType, Participant } from '../components/types';
+import { ExtendedJSONSchema } from '@aglit-ai/types';
+import { AgentId, Chat, Message, MessageType, Participant } from '@aglit-ai/types';
 import { DEFAULT_MODEL, DEFAULT_MODEL_OPTIONS } from '../config/constants';
 import api from '../hooks/api';
 import { useAgentStore } from './agentStore';
@@ -22,7 +22,7 @@ const substituteVariables = (content: string, contextVariables: Record<string, a
 };
 
 // Shared helper function for building model requests
-const buildModelRequestHelper = async (chat: any, agentId: string) => {
+const buildModelRequestHelper = async (chat: Chat, agentId: string) => {
   const agentStore = useAgentStore.getState();
   const agent = agentStore.agents.find(a => a.id === agentId);
 
@@ -128,14 +128,17 @@ Remember: Always work towards completing this specific user request. In delegati
   };
 
   // Get filtered messages - exclude loading messages, empty messages; include hidden tool results for model context
-  const filteredMessages = chat.messages.filter(
-    (m: any) =>
-      !m.isLoading &&
-      (!m.isHiddenFromUser || m.type === 'tool') &&
-      m.content &&
-      m.content.trim().length > 0 // Filter out empty messages
-  );
-  const userMessages = filteredMessages.filter((msg: any) => msg.from?.id === 'user');
+  const filteredMessages = chat.messages.filter((message): message is Message => {
+    if (message.isLoading) {
+      return false;
+    }
+    if (message.isHiddenFromUser && message.type !== 'tool') {
+      return false;
+    }
+    const content = message.content ?? '';
+    return content.trim().length > 0;
+  });
+  const userMessages = filteredMessages.filter(msg => msg.from?.id === 'user');
 
   const systemPrompt = buildSystemPrompt(
     agentDescription,

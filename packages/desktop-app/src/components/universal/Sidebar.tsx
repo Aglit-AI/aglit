@@ -23,11 +23,10 @@ import { useUserContext } from '../../hooks/useUser';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { View, useChatStateStore } from '../../stores/chatStateStore';
-import { useMessageStore } from '../../stores/messageStore';
 import { useThemeStore } from '../../stores/themeStore';
+import { AgentSessionDialog } from './AgentSessionDialog';
 import { ConfirmDialog, Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
-import { SessionViewerDialog } from './SessionViewerDialog';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
 
 interface SidebarProps {
@@ -81,8 +80,21 @@ export function Sidebar({
   const [editingTitle, setEditingTitle] = React.useState('');
   const [llmProvider, setLlmProvider] = React.useState<'anthropic' | 'openai' | null>(null);
   const [isSavingProvider, setIsSavingProvider] = React.useState(false);
-  const [showSessionViewer, setShowSessionViewer] = React.useState(false);
-  const [currentSession, setCurrentSession] = React.useState<SessionConversation | null>(null);
+  const [sessionDialogState, setSessionDialogState] = React.useState<{
+    isOpen: boolean;
+    session: SessionConversation | null;
+    agentId: string | null;
+    provider: 'claude' | 'codex';
+  }>({
+    isOpen: false,
+    session: null,
+    agentId: null,
+    provider: 'claude'
+  });
+  const profilePicture =
+    user && typeof (user as any).profilePicture === 'string'
+      ? ((user as any).profilePicture as string)
+      : undefined;
 
   const isActiveView = (view: View) => currentView === view && currentView !== 'chat';
 
@@ -203,7 +215,7 @@ export function Sidebar({
     setIsSigningIn(true);
     try {
       // Get OAuth URL from the backend
-      const response = await window.electronAPI.invoke('api', {
+      const response = await api.call<{ authUrl?: string }>({
         method: 'GET',
         path: '/oauth/google/auth-url',
       });
@@ -215,8 +227,8 @@ export function Sidebar({
       console.log('🔐 Opening OAuth URL:', response.authUrl);
 
       // Open OAuth URL in system browser
-      if (window.electronAPI?.invoke) {
-        await window.electronAPI.invoke('openExternal', response.authUrl);
+      if (window.electronAPI?.openExternal) {
+        await window.electronAPI.openExternal(response.authUrl);
       } else {
         window.open(response.authUrl, '_blank');
       }
@@ -242,7 +254,7 @@ export function Sidebar({
 
       try {
         // Check if user is authenticated via OAuth router
-        const response = await window.electronAPI.invoke('api', {
+        const response = await api.call<{ user?: UserType }>({
           method: 'GET',
           path: '/oauth/user',
         });
@@ -269,7 +281,7 @@ export function Sidebar({
   const handleSignOut = async () => {
     try {
       // Call the proper logout API endpoint
-      await window.electronAPI.invoke('api', {
+      await api.call({
         method: 'POST',
         path: '/oauth/logout',
       });
@@ -342,7 +354,7 @@ export function Sidebar({
     const checkAuthStatus = async () => {
       try {
         // Check if user is authenticated via OAuth router
-        const response = await window.electronAPI.invoke('api', {
+        const response = await api.call<{ user?: UserType }>({
           method: 'GET',
           path: '/oauth/user',
         });
@@ -424,10 +436,10 @@ export function Sidebar({
             <button
               onClick={() => onNavigate?.('terminal')}
               className={`${navButtonClass('terminal')} hover:-translate-y-[1px]`}
-              title={collapsed ? 'Terminal' : undefined}
+              title={collapsed ? 'Terminals' : undefined}
             >
               <Terminal size={16} className="transition-transform duration-300 group-hover:scale-110" />
-              {!collapsed && 'Terminal'}
+              {!collapsed && 'Terminals'}
             </button>
           </nav>
 
@@ -447,8 +459,14 @@ export function Sidebar({
                     });
 
                     if (result.success && result.conversation) {
-                      setCurrentSession(result.conversation);
-                      setShowSessionViewer(true);
+                      const providerLabel = result.conversation.metadata?.provider?.toLowerCase();
+                      const normalizedProvider = providerLabel === 'codex' ? 'codex' : 'claude';
+                      setSessionDialogState({
+                        isOpen: true,
+                        session: result.conversation,
+                        agentId: result.conversation.agentId || agentId,
+                        provider: normalizedProvider
+                      });
                     }
                   } catch (error) {
                     console.error('Failed to load conversation:', error);
@@ -523,14 +541,14 @@ export function Sidebar({
         {/* User Profile Header */}
         <div className="flex items-center gap-3 mb-6 pb-6 border-b border-blue-400/20">
           <div className="w-12 h-12 rounded-full overflow-hidden bg-gradient-to-r from-blue-500 to-cyan-500 flex items-center justify-center text-white font-medium text-lg">
-            {user?.profilePicture ? (
+            {profilePicture ? (
               <img
-                src={user.profilePicture}
-                alt={`${user.firstName} ${user.lastName}`}
+                src={profilePicture}
+                alt={`${user?.firstName ?? ''} ${user?.lastName ?? ''}`.trim() || 'User profile picture'}
                 className="w-full h-full object-cover"
               />
             ) : (
-              user ? `${user.firstName?.charAt(0)}${user.lastName?.charAt(0)}` : 'G'
+              user ? `${user.firstName?.charAt(0) ?? ''}${user.lastName?.charAt(0) ?? ''}` : 'G'
             )}
           </div>
           <div>
@@ -858,14 +876,22 @@ export function Sidebar({
       </Dialog>
 
       {/* Session Viewer Dialog */}
-      <SessionViewerDialog
-        isOpen={showSessionViewer}
-        onClose={() => {
-          setShowSessionViewer(false);
-          setCurrentSession(null);
-        }}
-        session={currentSession}
-      />
+      {sessionDialogState.agentId && (
+        <AgentSessionDialog
+          isOpen={sessionDialogState.isOpen}
+          onClose={() =>
+            setSessionDialogState({
+              isOpen: false,
+              session: null,
+              agentId: null,
+              provider: 'claude'
+            })
+          }
+          agentId={sessionDialogState.agentId}
+          provider={sessionDialogState.provider}
+          initialSession={sessionDialogState.session}
+        />
+      )}
     </>
   );
 }

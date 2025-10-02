@@ -39,6 +39,8 @@ interface ToolTestModalProps {
   hideBrowserAndTerminalProfiles?: boolean; // Hide browser/terminal profiles for agent-based testing
 }
 
+const DEFAULT_BROWSER_PROFILE_ID = 'browser-profile-global';
+
 export function ToolTestModal({
   tool,
   isOpen,
@@ -79,7 +81,8 @@ export function ToolTestModal({
         method: 'GET',
         path: '/browser-profiles'
       });
-      setBrowserProfiles(browserData.profiles || []);
+      const profiles: BrowserProfile[] = browserData.profiles || [];
+      setBrowserProfiles(profiles);
 
       // Load terminal profiles
       const terminalData = await api.call({
@@ -89,10 +92,11 @@ export function ToolTestModal({
       setTerminalProfiles(terminalData.profiles || []);
 
       // Set default selections to active profiles if available
-      const activeBrowser = browserData.profiles?.find((p: BrowserProfile) => p.isActive);
-      if (activeBrowser) {
-        setSelectedBrowserProfile(activeBrowser.id);
-      }
+      const activeBrowser = profiles.find((p: BrowserProfile) => p.isActive);
+      const defaultBrowser = activeBrowser
+        || profiles.find((p) => p.id === DEFAULT_BROWSER_PROFILE_ID)
+        || profiles[0];
+      setSelectedBrowserProfile(defaultBrowser?.id ?? '');
 
       const activeTerminal = terminalData.profiles?.find((p: TerminalProfile) => p.isActive);
       if (activeTerminal) {
@@ -394,9 +398,8 @@ export function ToolTestModal({
                                 value={selectedBrowserProfile}
                                 onChange={(e) => setSelectedBrowserProfile(e.target.value)}
                                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
-                                disabled={loadingProfiles}
+                                disabled={loadingProfiles || browserProfiles.length === 0}
                               >
-                                <option value="">Default Browser Profile</option>
                                 {browserProfiles.map((profile) => (
                                   <option key={profile.id} value={profile.id}>
                                     {profile.name} {profile.isActive ? '(Active)' : ''}
