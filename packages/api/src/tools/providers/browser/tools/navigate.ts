@@ -174,11 +174,121 @@ Session: ${metadata.sessionId}`;
       };
 
     } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+
+      // Check if browser was closed - if so, reopen and retry
+      if (errorMessage.includes('Target page, context or browser has been closed')) {
+        console.log(`🔄 [Navigate] Browser was closed, reopening session and retrying...`);
+
+        try {
+          // Get agent ID and session ID from context
+          const agentId = args.agentId || context?.agentId;
+          const requestedSessionId = args.sessionId || context?.sessionId;
+          let sessionId = this.browserService.resolveSessionIdForAgent(agentId, requestedSessionId);
+          if (!sessionId) {
+            sessionId = this.browserService.generateSessionId();
+          }
+
+          // Close the old session if it exists
+          await this.browserService.closeSession(sessionId).catch(() => {
+            // Ignore errors if session already closed
+          });
+
+          // Create a new session (will restore last URL automatically)
+          const newSession = await this.browserService.getOrCreateSession(sessionId, {
+            browserProfileId: args.browserProfileId
+          }, agentId);
+
+          // Navigate to the requested URL
+          await newSession.page.goto(args.url, {
+            waitUntil: 'commit',
+            timeout: 15000
+          });
+
+          const title = await newSession.page.title();
+          const currentUrl = newSession.page.url();
+
+          console.log(`✅ [Navigate] Navigation completed after reopening: ${title}`);
+
+          // Trigger background capture
+          (async () => {
+            try {
+              await this.browserService.saveFullPageCapture(sessionId, args.url);
+              await this.browserService.takeTraceSnapshot(sessionId);
+            } catch (captureError) {
+              console.warn(`⚠️ [Navigate] Background capture failed:`, captureError);
+            }
+          })();
+
+          const { metadata, preview: metadataPreview } = await this.browserService.getMetadataWithPreview(newSession.sessionId);
+          const stats = metadata.sessionStats;
+          const consoleErrorCount = metadata.pageOverview?.activity?.consoleLogs?.filter((log: any) => log.type === 'error').length || 0;
+
+          const baseText = `Navigation completed (reopened session)
+
+Title: ${title}
+URL: ${currentUrl}
+
+Data captured:
+- Screenshot: ${metadata.screenshotPath ? path.basename(metadata.screenshotPath) : 'screenshot.png'}
+- Console logs: ${stats.consoleLogs} entries${consoleErrorCount > 0 ? ` (${consoleErrorCount} errors)` : ''}
+- Network requests: captured via tracing
+- Page metadata: page-metadata.json
+
+Session: ${metadata.sessionId}`;
+
+          const contentText = metadataPreview ? `${baseText}\n\n${metadataPreview}` : baseText;
+
+          return {
+            content: [{
+              type: 'text',
+              text: contentText
+            }],
+            isError: false,
+            metadata,
+            _meta: {
+              metadata,
+              action: 'navigate',
+              sessionId: metadata.sessionId,
+              agentId: metadata.agentId,
+              url: currentUrl,
+              title,
+              timestamp: metadata.timestamp,
+              humanReadableContent: metadata.humanReadableContent,
+              pageText: metadata.pageOverview?.pageText,
+              stats: {
+                consoleLogs: stats.consoleLogs,
+                consoleErrors: consoleErrorCount,
+                networkRequests: 'captured_via_tracing',
+                viewport: metadata.pageOverview?.page?.viewport
+              },
+              paths: {
+                sessionPath: metadata.paths.session.sessionPath,
+                screenshotPath: metadata.screenshotPath,
+                consoleLogsPath: metadata.consoleLogsPath,
+                networkRequestsPath: metadata.networkRequestsPath,
+                pageMetadataPath: metadata.paths.session.pageMetadataPath
+              }
+            }
+          };
+        } catch (retryError) {
+          console.error(`❌ [Navigate] Error after reopening session: ${retryError}`);
+          return {
+            content: [{
+              type: 'text',
+              text: `Error during navigation (retry failed): ${retryError instanceof Error ? retryError.message : retryError}`
+            }],
+            isError: true
+          };
+        }
+      }
+
+      // For other errors, return error as before
       console.error(`❌ [Navigate] Error: ${error}`);
       return {
         content: [{
           type: 'text',
-          text: `Error during navigation: ${error instanceof Error ? error.message : error}`
+          text: `Error during navigation: ${errorMessage}`
         }],
         isError: true
       };
