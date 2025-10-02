@@ -244,7 +244,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setShowSessionDialog(true);
     } catch (error) {
       console.error('❌ [HomePage] Failed to open session dialog:', error);
-      setSessionProvider(prev => prev);
       setSessionAgentId(agentId);
       setSessionInitialMessage(starterMessage);
       setSessionAutoLaunch(Boolean(starterMessage?.trim()));

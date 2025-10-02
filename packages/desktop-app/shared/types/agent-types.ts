@@ -80,6 +80,7 @@ export interface AgentTool {
   description: string;
   providerId?: string;
   category?: string;
+  tags?: string[];
   inputSchema?: ExtendedJSONSchema;
   outputSchema?: ExtendedJSONSchema;
 }
@@ -120,7 +121,8 @@ export interface AgentConfig {
 
   // Agent metadata
   name?: string;
-  description?: string;
+  systemPrompt?: string;
+  shortDescription?: string;
   examplePhrases?: string[]; // Example phrases to show in carousel
   hidden?: boolean; // Whether this agent should be hidden from UI
   picture?: string; // URL or path to agent profile picture

@@ -434,7 +434,16 @@ export function SessionViewerDialog({
         </div>
 
         {/* Content */}
-        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto p-6">
+        <div
+          ref={scrollContainerRef}
+          className="flex-1 overflow-y-auto p-6"
+          style={{
+            WebkitOverflowScrolling: 'touch',
+            backfaceVisibility: 'hidden',
+            transform: 'translateZ(0)',
+            willChange: 'transform',
+          }}
+        >
           {filteredTimeline.length > 0 ? (
             <div className="space-y-4">
               {filteredTimeline.map((item, index) => {
@@ -641,36 +650,36 @@ export function SessionViewerDialog({
               {isStreaming && (
                 <div className="flex justify-start">
                   <div className="max-w-[66%] p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-                    {sanitizedStreamingOutput.trim() ? (
-                      <>
-                        <div className="flex items-center gap-2 mb-2">
-                          <Bot size={14} className="text-emerald-400" />
-                          <span className="text-xs font-semibold uppercase text-emerald-300">
-                            {session.agentName}
-                          </span>
-                          <div className="flex items-center gap-1 text-xs text-emerald-400">
-                            <span className="w-2 h-2 bg-emerald-400 rounded-full animate-pulse"></span>
-                            Streaming
-                          </div>
-                        </div>
-                        <div className="text-sm text-emerald-100 bg-slate-950/40 border border-emerald-500/20 rounded-lg p-3 overflow-x-auto max-w-none">
-                          <MarkdownRenderer
-                            content={sanitizedStreamingOutput}
-                            className="text-sm text-emerald-100 prose prose-invert prose-sm"
-                            enableBreaks
-                          />
-                        </div>
-                      </>
-                    ) : (
-                      <div className="flex items-center gap-2">
-                        <div className="flex gap-1">
-                          <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></span>
-                          <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
-                          <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
-                        </div>
-                        <span className="text-sm text-emerald-300">{session.agentName} is thinking...</span>
-                      </div>
-                    )}
+                    <div className="flex items-center gap-2 mb-2">
+                      <Bot size={14} className="text-emerald-400" />
+                      <span className="text-xs font-semibold uppercase text-emerald-300">
+                        {session.agentName}
+                      </span>
+                      <span className="text-xs text-emerald-200/80">thinking…</span>
+                      <span className="flex gap-1 ml-auto">
+                        <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></span>
+                        <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
+                        <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
+                      </span>
+                    </div>
+                    <div
+                      ref={node => {
+                        if (node) {
+                          node.scrollTop = node.scrollHeight;
+                        }
+                      }}
+                      className="text-sm text-emerald-100 bg-slate-950/40 border border-emerald-500/20 rounded-lg p-3 overflow-x-auto overflow-y-auto max-w-none max-h-32"
+                    >
+                      {sanitizedStreamingOutput.trim() ? (
+                        <MarkdownRenderer
+                          content={sanitizedStreamingOutput}
+                          className="text-sm text-emerald-100 prose prose-invert prose-sm leading-relaxed"
+                          enableBreaks
+                        />
+                      ) : (
+                        <div className="text-sm italic text-emerald-200/70">Awaiting response…</div>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}

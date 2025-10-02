@@ -56,7 +56,6 @@ export function Sidebar({
     listChats,
   } = useChatStateStore();
   const { agents, currentAgentId, setCurrentAgent } = useAgentStore();
-  const { isStreaming } = useMessageStore();
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
   const { subscription } = useUserContext();
   const [showDeleteModal, setShowDeleteModal] = React.useState(false);
