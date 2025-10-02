@@ -222,6 +222,24 @@ Remember: Always work towards completing this specific user request. In delegati
             content = `Tool ${toolResponse.toolName} failed: ${result.content?.[0]?.text || 'Unknown error'}`;
             console.log('🔧 [buildModelRequest] Tool execution error, using error content');
           }
+
+          const sessionContext = result.sessionContext as
+            | { sessionId?: string; url?: string }
+            | undefined;
+          const toolMeta = result.toolMeta as { sessionId?: string; url?: string } | undefined;
+          const sessionIdForPrompt =
+            (sessionContext?.sessionId && String(sessionContext.sessionId)) ||
+            (result.sessionId && String(result.sessionId)) ||
+            (toolMeta?.sessionId && String(toolMeta.sessionId));
+
+          if (sessionIdForPrompt) {
+            const details: string[] = [`Active browser session: ${sessionIdForPrompt}`];
+            const lastUrl = sessionContext?.url || toolMeta?.url;
+            if (lastUrl) {
+              details.push(`Last URL: ${lastUrl}`);
+            }
+            content = `${content}\n${details.join(' | ')}`;
+          }
         } else if ('error' in toolResponse) {
           // JSON-RPC error response
           content = `Tool execution error: ${toolResponse.error.message}`;

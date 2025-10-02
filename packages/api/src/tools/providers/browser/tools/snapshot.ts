@@ -94,6 +94,9 @@ export class SnapshotTool {
       // Extract detailed page overview
       console.log(`🔍 [Snapshot] Extracting page overview...`);
       const pageOverview = await this.browserService.extractPageOverview(sessionId);
+      const humanReadableContent = typeof pageOverview?.pageText === 'string'
+        ? pageOverview.pageText.slice(0, 2000)
+        : undefined;
 
       const structure = pageOverview?.structure ?? {
         headings: [],
@@ -185,7 +188,8 @@ This snapshot contains:
           snapshot: snapshotSummary,
           sessionId,
           capturePath,
-          timestamp: snapshotSummary.timestamp
+          timestamp: snapshotSummary.timestamp,
+          humanReadableContent
         }
       };
 

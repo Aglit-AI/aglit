@@ -1,16 +1,15 @@
+import { PathManager } from '@aglit-ai/types';
 import { exec, execFile } from 'child_process';
 import * as fs from 'fs';
-import * as path from 'path';
-import * as os from 'os';
 import * as http from 'http';
+import * as path from 'path';
 import type { Browser, BrowserContext, ElectronApplication, Page } from 'playwright';
+import { container, inject, injectable } from 'tsyringe';
 import { promisify } from 'util';
-import { inject, injectable, container } from 'tsyringe';
-import { FileStorageManager } from './file-storage-manager';
-import { BrowserProfileService } from '../profile/browser-profile-service';
-import { SessionManager } from './session-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
-import { PathManager } from '@aglit-ai/types';
+import { BrowserProfileService } from '../profile/browser-profile-service';
+import { FileStorageManager } from './file-storage-manager';
+import { SessionManager } from './session-manager';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -118,6 +117,7 @@ export interface BrowserToolMetadata {
   title: string;
   timestamp: string;
   pageOverview: any;
+  humanReadableContent?: string;
   sessionStats: any;
   pageMetadata: {
     title: string;
@@ -1137,7 +1137,6 @@ app.on('window-all-closed', () => {
       });
 
       // Wait for page to stabilize
-      await session.page.waitForTimeout(2000);
 
       const title = await session.page.title();
       const currentUrl = session.page.url();
@@ -2914,6 +2913,23 @@ Remember: This data persists until the browser session is closed. Use it to unde
       console.warn(`⚠️ [BrowserService] Failed to generate page overview for metadata: ${error}`);
     }
 
+    let humanReadableContent: string | undefined;
+    try {
+      humanReadableContent = await this.getAccessibilityPreview(session.page);
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Accessibility snapshot failed: ${error}`);
+    }
+
+    if (!humanReadableContent) {
+      try {
+        const fallbackText = await session.page.locator('body').innerText().catch(() => '');
+        humanReadableContent = this.sanitizeHumanReadableContent(fallbackText);
+      } catch (error) {
+        console.warn(`⚠️ [BrowserService] Failed to capture human readable content: ${error}`);
+        humanReadableContent = undefined;
+      }
+    }
+
     const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
     const sessionPaths: BrowserSessionPathDetails = {
       sessionPath,
@@ -2961,6 +2977,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       title,
       timestamp,
       pageOverview,
+      humanReadableContent,
       sessionStats,
       pageMetadata,
       paths: {
@@ -2975,6 +2992,210 @@ Remember: This data persists until the browser session is closed. Use it to unde
     };
 
     return metadata;
+  }
+
+  private sanitizeHumanReadableContent(value?: string | null): string | undefined {
+    if (!value) {
+      return undefined;
+    }
+
+    let text = value
+      .replace(/\r\n?/g, '\n')
+      .replace(/<\/(p|div|li|br|tr|table|h[1-6])>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\u00a0/g, ' ');
+
+    text = text
+      .split('\n')
+      .map(line => line.trim())
+      .filter(line => line.length > 0)
+      .join('\n');
+
+    text = text.replace(/[ \t]{2,}/g, ' ');
+
+    if (!text) {
+      return undefined;
+    }
+
+    if (text.length > 800) {
+      text = text.slice(0, 800).trim();
+      if (!/[.!?…]$/.test(text)) {
+        text += '…';
+      }
+    }
+
+    return text;
+  }
+
+  private async getAccessibilityPreview(page: Page): Promise<string | undefined> {
+    try {
+      const snapshot = await page.accessibility.snapshot({ interestingOnly: true });
+      if (!snapshot) {
+        return undefined;
+      }
+
+      const collectText = (node: any, results: string[]): void => {
+        if (!node) {
+          return;
+        }
+
+        const parts: string[] = [];
+        if (typeof node.name === 'string') {
+          parts.push(node.name.trim());
+        }
+        if (typeof node.value === 'string') {
+          parts.push(node.value.trim());
+        }
+        if (typeof node.description === 'string') {
+          parts.push(node.description.trim());
+        }
+
+        const text = parts.filter(Boolean).join(' ').trim();
+        if (text) {
+          results.push(text);
+        }
+
+        if (Array.isArray(node.children)) {
+          for (const child of node.children) {
+            collectText(child, results);
+          }
+        }
+      };
+
+      const results: string[] = [];
+      collectText(snapshot, results);
+
+      const combined = results
+        .map(segment => segment.replace(/[\s\u00a0]+/g, ' ').trim())
+        .filter(Boolean)
+        .join('\n');
+
+      return this.sanitizeHumanReadableContent(combined);
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Accessibility snapshot processing failed: ${error}`);
+      throw error;
+    }
+  }
+
+  private async buildFallbackMetadata(session: BrowserSession): Promise<BrowserToolMetadata> {
+    const timestamp = new Date().toISOString();
+
+    let title = '';
+    try {
+      title = await session.page.title();
+    } catch {
+      title = '';
+    }
+
+    let currentUrl = '';
+    try {
+      currentUrl = session.page.url();
+    } catch {
+      currentUrl = '';
+    }
+
+    let viewport: ReturnType<Page['viewportSize']>;
+    try {
+      viewport = session.page.viewportSize();
+    } catch {
+      viewport = null;
+    }
+
+    const sessionStats = this.getSessionStats(session.sessionId);
+    const sessionPath = this.getSessionFolderPath(session.sessionId, session.agentId);
+    const sessionPaths: BrowserSessionPathDetails = {
+      sessionPath,
+      screenshotPath: path.join(sessionPath, 'screenshot.png'),
+      networkRequestsPath: path.join(sessionPath, 'network-requests'),
+      consoleLogsPath: path.join(sessionPath, 'console-logs.json'),
+      pageMetadataPath: path.join(sessionPath, 'page-metadata.json'),
+      userActionsPath: path.join(sessionPath, 'user-actions.json')
+    };
+
+    return {
+      sessionId: session.sessionId,
+      agentId: session.agentId,
+      url: currentUrl,
+      title,
+      timestamp,
+      pageOverview: null,
+      humanReadableContent: undefined,
+      sessionStats,
+      pageMetadata: {
+        title,
+        url: currentUrl,
+        timestamp,
+        viewport,
+        sessionId: session.sessionId,
+        agentId: session.agentId
+      },
+      paths: {
+        session: sessionPaths,
+        capture: undefined
+      },
+      capturePath: undefined,
+      screenshotPath: sessionPaths.screenshotPath,
+      indexHtmlPath: undefined,
+      networkRequestsPath: sessionPaths.networkRequestsPath,
+      consoleLogsPath: sessionPaths.consoleLogsPath
+    };
+  }
+
+  async getMetadataWithPreview(sessionId: string, capturePath?: string): Promise<{ metadata: BrowserToolMetadata; preview: string }>
+  {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+
+    let metadata: BrowserToolMetadata;
+    try {
+      metadata = await this.generateToolMetadata(sessionId, capturePath);
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Falling back to minimal metadata for ${sessionId}:`, error);
+      metadata = await this.buildFallbackMetadata(session);
+    }
+
+    const preview = this.formatMetadataPreview(metadata);
+    return { metadata, preview };
+  }
+
+  /**
+   * Produce a human-friendly preview string for tool responses.
+   */
+  formatMetadataPreview(metadata?: BrowserToolMetadata | null): string {
+    if (!metadata) {
+      return '';
+    }
+
+    const lines: string[] = [];
+    lines.push('---');
+    lines.push('Metadata Overview:');
+
+    const sessionPath = metadata.paths?.session?.sessionPath ?? 'Unavailable';
+    lines.push(`Session Path at: ${sessionPath}`);
+
+    const capturePath = metadata.capturePath ?? metadata.paths?.capture?.capturePath;
+    if (capturePath) {
+      lines.push(`Capture Path: ${capturePath}`);
+    }
+
+    lines.push(`Screenshot at: ${metadata.screenshotPath ?? 'Unavailable'}`);
+    lines.push(`Console Logs at: ${metadata.consoleLogsPath ?? 'Unavailable'}`);
+    lines.push(`Network Logs at: ${metadata.networkRequestsPath ?? 'Unavailable'}`);
+
+    const pageMetadataPath = metadata.paths?.session?.pageMetadataPath ?? metadata.paths?.capture?.pageMetadataPath;
+    if (pageMetadataPath) {
+      lines.push(`Page Metadata at: ${pageMetadataPath}`);
+    }
+
+    if (metadata.humanReadableContent) {
+      lines.push('');
+      lines.push('Human-readable Preview:');
+      lines.push(metadata.humanReadableContent);
+    }
+
+    return lines.join('\n');
   }
 
   private async ensureCaptureArtifacts(

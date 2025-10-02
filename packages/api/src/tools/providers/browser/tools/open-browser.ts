@@ -40,10 +40,6 @@ export class OpenBrowserTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: {
-          type: 'string',
-          description: 'Optional session ID. If not provided, generates unique session ID.'
-        },
         // headless: {  // Commented out - always run in headed mode
         //   type: 'boolean',
         //   description: 'Run browser in headless mode',
@@ -51,7 +47,7 @@ export class OpenBrowserTool {
         // },
         url: {
           type: 'string',
-          description: 'Optional URL to navigate to immediately after opening browser'
+          description: 'URL to navigate to immediately after opening browser'
         },
         startInFocus: {
           type: 'boolean',
@@ -59,7 +55,7 @@ export class OpenBrowserTool {
           default: false
         }
       },
-      required: []
+      required: ['url']
     };
   }
 
@@ -126,15 +122,26 @@ export class OpenBrowserTool {
         }
       }
 
+      const { metadata, preview: metadataPreview } = await this.browserService.getMetadataWithPreview(session.sessionId);
+
+      const baseText = `🎯 Browser session opened successfully!
+
+**Session ID**: ${sessionId}${navigationText}`;
+
+      let contentText = baseText;
+      if (metadataPreview) {
+        contentText = `${baseText}\n\n${metadataPreview}`;
+      }
+
       return {
         content: [{
           type: 'text',
-          text: `🎯 Browser session opened successfully!
-
-**Session ID**: ${sessionId}${navigationText}`
+          text: contentText
         }],
         isError: false,
+        metadata,
         _meta: {
+          metadata,
           sessionId,
           agentId: session.agentId,
           wasExistingSession: !!existingSession,

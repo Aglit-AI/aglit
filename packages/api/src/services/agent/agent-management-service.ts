@@ -254,9 +254,9 @@ const BROWSER_EXPLORER: AgentConfig = {
   name: 'Browser Explorer',
   shortDescription: 'Web browsing, research, and automated interactions',
   examplePhrases: [
-    'find the latest tech news on Hacker News',
     'what are the trending stocks today?',
-    'search for React tutorials on YouTube',
+    'play the lastest Black Pink song on YouTube',
+    'narrate the trending news articles on Yahoo in a British accent'
   ],
   systemPrompt:
     'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
