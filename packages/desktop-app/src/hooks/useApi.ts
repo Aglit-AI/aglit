@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { Chat, Message } from '../components/types';
+import { Chat, Message } from '@aglit-ai/types/message-types';
 import api from './api';
 
 /**

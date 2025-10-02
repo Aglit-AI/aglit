@@ -1,4 +1,3 @@
-import { Chat, Message } from '../components/types';
 import { getApiUrl } from '../config/api';
 
 // Extend Window interface for stream handling
@@ -37,7 +36,7 @@ class UnifiedAPIService {
    * Generic method to call IPC endpoint (Electron) or REST endpoint (web)
    * Respects environment mode - no fallback behavior for security
    */
-  async call<T>(request: APIRequest): Promise<T> {
+  async call<T = any>(request: APIRequest): Promise<T> {
     // Use IPC in Electron environment
     if (this.isElectron() && !request.rawResponse) {
       const electronAPI = window.electronAPI as any;
@@ -64,15 +63,14 @@ class UnifiedAPIService {
         }
       }
 
-      const headers = {
-        'Content-Type': 'application/json',
-        ...request.headers,
-      };
-
-      // Avoid sending Content-Type when explicitly removed
-      if (!request.body && headers['Content-Type']) {
-        delete headers['Content-Type'];
-      }
+      const headers: Record<string, string> = request.body
+        ? {
+            'Content-Type': 'application/json',
+            ...request.headers,
+          }
+        : {
+            ...(request.headers || {}),
+          };
 
       const response = await fetch(this.getApiUrl(resolvedPath), {
         method: request.method,
@@ -120,6 +118,13 @@ class UnifiedAPIService {
     return optionalFeaturePaths.some(optionalPath => path.includes(optionalPath));
   }
 
+  resolveUrl(path: string): string {
+    if (/^https?:\/\//i.test(path)) {
+      return path;
+    }
+    return this.getApiUrl(path);
+  }
+
   /**
    * Get environment information (isElectron, hasIPC, etc.)
    */
@@ -131,24 +136,6 @@ class UnifiedAPIService {
     };
   }
 
-
-  // Chat streaming - special handling since it's not a simple REST call
-  async startChatStream(): Promise<any> {
-    // This method handles chat streaming setup
-    // In IPC mode, this sets up the streaming listener
-    // In REST mode, this would connect to SSE endpoint
-    if (this.isElectron()) {
-      // For IPC mode, we don't actually need to "start" a stream
-      // The generic 'api' handler will handle streaming requests
-      return { success: true };
-    } else {
-      // For web mode, connect to SSE endpoint
-      return this.call<any>({
-        method: 'GET',
-        path: '/chats/stream'
-      });
-    }
-  }
 
   // Special streaming method that needs custom SSE handling
   async streamChat(chatId: string, requestBody: any, agentId: string): Promise<any> {
@@ -282,18 +269,31 @@ class UnifiedAPIService {
     });
   }
 
-  async showNotification(message: string, type?: string): Promise<{ success: boolean }> {
+  async showNotification(
+    title: string,
+    body: string,
+    silent: boolean = false
+  ): Promise<{ success: boolean }> {
     return await this.call<{ success: boolean }>({
       method: 'POST',
       path: '/system/notification',
-      body: { message, type }
+      body: { title, body, silent }
     });
   }
 
-  async stopStream(): Promise<{ success: boolean }> {
+  async stopStream(chatId?: string): Promise<{ success: boolean }> {
     return await this.call<{ success: boolean }>({
       method: 'POST',
-      path: '/chats/stop-stream'
+      path: '/chats/stop-stream',
+      body: chatId ? { chatId } : undefined,
+    });
+  }
+
+  async executeAgentTool(agentId: string, payload: { params: { name: string; arguments: any } }): Promise<any> {
+    return await this.call({
+      method: 'POST',
+      path: `/agents/${agentId}/tools/execute`,
+      body: payload,
     });
   }
 }
