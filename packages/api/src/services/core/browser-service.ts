@@ -542,6 +542,24 @@ export class BrowserService {
       }
     }
 
+    // Check if we're reopening a previously closed session
+    const sessionPath = this.getSessionFolderPath(sessionId, agentId);
+    const hasExistingData = fs.existsSync(sessionPath);
+    let lastUrl: string | undefined;
+
+    if (hasExistingData) {
+      try {
+        const metadataPath = path.join(sessionPath, 'page-metadata.json');
+        if (fs.existsSync(metadataPath)) {
+          const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
+          lastUrl = metadata.url;
+          console.log(`🔄 [BrowserService] Reopening session ${sessionId} with last URL: ${lastUrl}`);
+        }
+      } catch (error) {
+        console.warn(`⚠️ [BrowserService] Failed to load session metadata: ${error}`);
+      }
+    }
+
     console.log(`🚀 [BrowserService] Creating new ${runtime} session: ${sessionId} (agent: ${agentId})`);
 
     const {
@@ -697,6 +715,14 @@ export class BrowserService {
       await this.setupNativeTracing(session);
 
       console.log(`📋 [BrowserService] Session created with on-demand trace analysis mode`);
+
+      // Navigate to last URL if reopening a previous session
+      if (lastUrl) {
+        console.log(`🌐 [BrowserService] Restoring session to last URL: ${lastUrl}`);
+        page.goto(lastUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs }).catch(error => {
+          console.warn(`⚠️ [BrowserService] Failed to restore last URL: ${error}`);
+        });
+      }
 
       if (shouldBackground) {
         await this.ensureBrowserStaysBackgrounded(previousFrontmostProcess);
