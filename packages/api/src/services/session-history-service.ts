@@ -367,17 +367,29 @@ export class SessionHistoryService {
           timestamp = new Date();
         }
 
+        const rawResponse = data.response ?? {};
+        const resultPayload =
+          rawResponse && typeof rawResponse === 'object' && 'content' in rawResponse
+            ? rawResponse.content
+            : rawResponse;
+        const metadata = data.metadata || rawResponse?.metadata || rawResponse?._meta;
+        const isError =
+          typeof rawResponse?.isError === 'boolean'
+            ? rawResponse.isError
+            : Boolean(data.isError);
+
         executions.push({
           id: file.replace('.json', ''),
           toolName: data.request?.toolName || 'unknown',
           arguments: data.request?.arguments || {},
-          result: data.response?.content || data.response,
-          isError: data.response?.isError || false,
+          result: resultPayload,
+          isError,
           timestamp,
           filePath,
+          metadata,
           // Store full tool data (request + response) for raw JSON view
           fullToolData: data
-        } as any);
+        });
       } catch (error) {
         console.warn(`⚠️  [SessionHistoryService] Failed to parse tool execution file ${file}:`, error);
       }
@@ -442,8 +454,17 @@ export class SessionHistoryService {
     // Try to get title from first user message
     const firstUserMessage = messages.find(m => m.role === 'user');
     if (firstUserMessage) {
-      const words = firstUserMessage.content.split(' ').slice(0, 6);
-      return words.join(' ') + (firstUserMessage.content.split(' ').length > 6 ? '...' : '');
+      const askPrefixPattern = /^ask\s+[^,]+,\s*/i;
+      const originalContent = firstUserMessage.content?.trim() ?? '';
+      const contentWithoutPrefix = originalContent.replace(askPrefixPattern, '').trim();
+      const baseContent = contentWithoutPrefix || originalContent;
+      const tokens = baseContent.split(/\s+/).filter(token => token.length > 0);
+      if (tokens.length > 0) {
+        const words = tokens.slice(0, 6);
+        const preview = words.join(' ');
+        const capitalizedPreview = preview.charAt(0).toUpperCase() + preview.slice(1);
+        return tokens.length > 6 ? `${capitalizedPreview}...` : capitalizedPreview;
+      }
     }
 
     // Fallback: Use first tool execution

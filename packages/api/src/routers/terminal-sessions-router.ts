@@ -245,6 +245,40 @@ export function createTerminalSessionsRouter(deps: TerminalSessionsRouterDepende
     }
   };
 
+  // Open a visible terminal window for an existing session
+  const openWindowHandler = async (req: Request, res: Response) => {
+    const { sessionId } = req.params;
+
+    try {
+      const session = deps.terminalService.getSession(sessionId);
+      if (!session) {
+        return res.status(404).json({ error: 'Session not found' });
+      }
+
+      if (session.executionMode === 'container') {
+        const containerSession = session.containerSession;
+        if (!containerSession) {
+          return res.status(400).json({ error: 'Terminal container session not available' });
+        }
+
+        const backend = await deps.terminalService.getContainerManager().getBackend();
+        await backend.openTerminalWindow(containerSession.containerId, session.agentId || 'Terminal Session', sessionId);
+      } else {
+        await deps.terminalService.openVisibleTerminal(session.workingDirectory, sessionId);
+        session.headless = false;
+      }
+
+      return res.json({
+        success: true,
+        sessionId
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to open terminal window';
+      console.error('Open terminal window error:', error);
+      return res.status(500).json({ error: message });
+    }
+  };
+
   // Register routes
   baseRouter.registerRoutes([
     {
@@ -276,6 +310,11 @@ export function createTerminalSessionsRouter(deps: TerminalSessionsRouterDepende
       path: '/:sessionId',
       method: 'DELETE',
       handler: closeSessionHandler
+    },
+    {
+      path: '/:sessionId/open-window',
+      method: 'POST',
+      handler: openWindowHandler
     }
   ]);
 
