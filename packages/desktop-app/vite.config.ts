@@ -36,6 +36,9 @@ export default defineConfig(({ mode }) => ({
       usePolling: true,
       interval: 100,
     },
+    fs: {
+      allow: [path.resolve(__dirname, '..')]
+    },
     proxy: {
       '/api': {
         target: `http://localhost:${process.env.SERVER_PORT || '49117'}`,

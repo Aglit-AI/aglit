@@ -3,19 +3,20 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container, inject, injectable } from 'tsyringe';
-import { ChatService } from '../services/legacy/chat-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { OAuthManager } from './auth/oauth-manager';
-import { truncateToolOutput } from '../utils/tool-output-truncator';
-// Import all tool providers statically
+import { ChatService } from '../services/legacy/chat-service';
 import { AgentBuilderProvider } from '../tools/providers/agent-builder/agent-builder-provider';
 import { AppleProvider } from '../tools/providers/apple/apple-provider';
+import { BrowserBuilderProvider } from '../tools/providers/browser-builder/browser-builder-provider';
 import { BrowserProvider } from '../tools/providers/browser/browser-provider';
 import { GitHubProvider } from '../tools/providers/github/github-provider';
 import { GoogleProvider } from '../tools/providers/google/google-provider';
 import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p';
+import { TerminalBuilderProvider } from '../tools/providers/terminal-builder/terminal-builder-provider';
 import { TerminalProvider } from '../tools/providers/terminal/terminal-provider';
 import { UserToolsProvider } from '../tools/providers/user-tools/user-tools-provider';
+import { truncateToolOutput } from '../utils/tool-output-truncator';
+import { OAuthManager } from './auth/oauth-manager';
 
 export interface Tool {
   id: string;
@@ -142,6 +143,8 @@ export class ToolRegistry {
         AppleProvider,
         TerminalProvider,
         AgentBuilderProvider,
+        BrowserBuilderProvider,
+        TerminalBuilderProvider,
         SystemToolsProvider3P,
         UserToolsProvider,
       ];

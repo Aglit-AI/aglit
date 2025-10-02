@@ -117,53 +117,86 @@ export interface AgentToolContext {
   category?: string;
 }
 
-// Access control configuration for agents
+/**
+ * Restricts agent usage to specific teammates or domains.
+ */
 export interface AgentAccessControl {
+  /** Explicit list of email addresses allowed to run or edit the agent. */
   allowedEmails: string[];
+  /**
+   * Domain allowlist (e.g., `example.com`). Users matching one of these domains
+   * can interact with the agent unless explicitly restricted elsewhere.
+   */
   allowedDomains: string[];
 }
 
-// API key for agent access
+/**
+ * API credential issued for a given agent.
+ */
 export interface ApiKey {
+  /** Unique identifier for this API key record. */
   id: string;
+  /** Human-friendly label shown in the UI. */
   name: string;
+  /** The actual secret value used for authentication. */
   key: string;
+  /** ISO timestamp when the key was created. */
   createdAt: string;
+  /** ISO timestamp of the most recent usage, if available. */
   lastUsed?: string;
 }
 
+/**
+ * Persisted configuration for an agent, including metadata, tools, and security posture.
+ */
 export interface AgentConfig {
+  /** Stable identifier for the agent (UUID). */
   id: string;
+  /** Ordered list of tool IDs enabled for this agent. */
   toolIds: ToolIdentifier[];
 
-  // Consolidated tool context structure
+  /** Per-tool configuration overrides scoped to this agent. */
   toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>>;
 
-  // Security configuration
+  /** Security policy controlling what the agent is permitted to do. */
   securityConfig?: AgentSecurityConfig;
 
-  // Access control configuration
+  /** Optional allowlist restrictions for agent access. */
   accessControl?: AgentAccessControl;
 
-  // Remote access configuration
+  /** Whether remote desktop access is enabled for this agent. */
   remoteAccessEnabled?: boolean;
+  /** Domain associated with remote access sessions. */
   remoteAccessDomain?: string;
+  /** Public key used to secure remote access. */
   remoteAccessPublicKey?: string;
 
-  // Agent metadata
+  /** Display name presented in the UI. */
   name?: string;
+  /** System prompt/persona instructions delivered to the LLM. */
   systemPrompt?: string;
+  /** Short description used in lists and metadata. */
   shortDescription?: string;
-  examplePhrases?: string[]; // Example phrases to show in carousel
-  hidden?: boolean; // Whether this agent should be hidden from UI
-  picture?: string; // URL or path to agent profile picture
-  categories?: string[]; // Array of category tags for the agent
-  startDirectory?: string; // Optional starting working directory for tools & terminals
-  isDefault?: boolean; // Whether this is a default/system agent
-  tags?: string[]; // General purpose tags for the agent
-  // Versioning metadata
+  /** Example user phrases shown in quick-start carousels. */
+  examplePhrases?: string[];
+  /** When true, hide this agent from standard UI listings. */
+  hidden?: boolean;
+  /** Optional avatar for the agent. */
+  picture?: string;
+  /** Category tags applied to the agent. */
+  categories?: string[];
+  /** Default working directory for filesystem-aware tools and terminal sessions. */
+  startDirectory?: string;
+  /** Indicates whether the agent shipped with the product (immutable). */
+  isDefault?: boolean;
+  /** Arbitrary labels used for search/filtering. */
+  tags?: string[];
+
+  /** Version number managed by backend versioning infrastructure. */
   version?: number;
+  /** ISO timestamp when the agent was created. */
   createdAt?: string;
+  /** ISO timestamp of the last update. */
   updatedAt?: string;
 }
 
@@ -399,47 +432,4 @@ export interface CompareVersionsRequest {
 export interface CompareVersionsResponse {
   agentId: string;
   delta: AgentVersionDelta;
-}
-
-// Agent Evaluations Types
-export interface EvaluationPrompt {
-  id: string;
-  prompt: string;
-  expectedBehavior: string;
-  tags: string[];
-}
-
-export interface AgentEvaluation {
-  id: string;
-  name: string;
-  description: string;
-  prompts: EvaluationPrompt[];
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface EvaluationResult {
-  id: string;
-  evaluationId: string;
-  agentVersion: number;
-  promptId: string;
-  chatId: string;
-  status: 'success' | 'failure' | 'pending' | 'timeout';
-  executedAt: string;
-  completionType?: 'conversation_complete';
-  executionTimeMs?: number;
-  failureReason?: string;
-}
-
-export interface EvaluationSummary {
-  evaluationId: string;
-  agentVersion: number;
-  totalPrompts: number;
-  successCount: number;
-  failureCount: number;
-  pendingCount: number;
-  timeoutCount: number;
-  successRate: number;
-  averageExecutionTimeMs: number;
-  executedAt: string;
 }

@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle, Loader2, RotateCcw } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, CheckCircle } from 'lucide-react';
 import { typography } from '../../../../components/layouts';
 
 interface BrowserProfile {
@@ -11,9 +11,22 @@ interface BrowserProfile {
 interface ProfileInfoTabProps {
   item: BrowserProfile;
   onUpdateProfile?: (profileId: string, details: { name: string; description: string }) => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
+  resetSignal?: number;
+  saveSignal?: number;
+  disabled?: boolean;
 }
 
-export function ProfileInfoTab({ item, onUpdateProfile }: ProfileInfoTabProps) {
+export function ProfileInfoTab({
+  item,
+  onUpdateProfile,
+  onDirtyChange,
+  onSavingChange,
+  resetSignal,
+  saveSignal,
+  disabled = false
+}: ProfileInfoTabProps) {
   const [profileName, setProfileName] = useState(item.name);
   const [profileDescription, setProfileDescription] = useState(item.description ?? '');
   const [saving, setSaving] = useState(false);
@@ -37,22 +50,57 @@ export function ProfileInfoTab({ item, onUpdateProfile }: ProfileInfoTabProps) {
     previousProfileIdRef.current = item.id;
   }, [item.id, item.name, item.description]);
 
-  const hasChanges = useMemo(() => {
-    const trimmedName = profileName.trim();
-    const trimmedDescription = profileDescription.trim();
-    const initialName = item.name.trim();
-    const initialDescription = (item.description ?? '').trim();
-    return trimmedName !== initialName || trimmedDescription !== initialDescription;
-  }, [profileName, profileDescription, item.name, item.description]);
+  const currentSnapshot = useMemo(() => {
+    return JSON.stringify({
+      name: profileName.trim(),
+      description: profileDescription.trim(),
+    });
+  }, [profileName, profileDescription]);
 
-  const handleReset = () => {
+  const initialSnapshot = useMemo(() => {
+    return JSON.stringify({
+      name: item.name.trim(),
+      description: (item.description ?? '').trim(),
+    });
+  }, [item.name, item.description]);
+
+  const hasChanges = currentSnapshot !== initialSnapshot;
+
+  const handleReset = useCallback(() => {
     setProfileName(item.name);
     setProfileDescription(item.description ?? '');
     setSuccessMessage(null);
     setErrorMessage(null);
-  };
+  }, [item.description, item.name]);
+
+  const lastResetSignalRef = useRef<number | undefined>(resetSignal);
+  const lastSaveSignalRef = useRef<number | undefined>(saveSignal);
+
+  useEffect(() => {
+    if (resetSignal === undefined) {
+      return;
+    }
+
+    if (lastResetSignalRef.current === undefined) {
+      lastResetSignalRef.current = resetSignal;
+      return;
+    }
+
+    if (resetSignal !== lastResetSignalRef.current) {
+      handleReset();
+      lastResetSignalRef.current = resetSignal;
+    }
+  }, [resetSignal, handleReset]);
+
+  useEffect(() => {
+    onDirtyChange?.(hasChanges);
+  }, [hasChanges, onDirtyChange]);
 
   const handleSave = async () => {
+    if (disabled) {
+      return;
+    }
+
     if (!onUpdateProfile) {
       return;
     }
@@ -73,6 +121,7 @@ export function ProfileInfoTab({ item, onUpdateProfile }: ProfileInfoTabProps) {
     }
 
     setSaving(true);
+    onSavingChange?.(true);
     setSuccessMessage(null);
     setErrorMessage(null);
 
@@ -89,8 +138,28 @@ export function ProfileInfoTab({ item, onUpdateProfile }: ProfileInfoTabProps) {
       setErrorMessage('Failed to update profile details. Please try again.');
     } finally {
       setSaving(false);
+      onSavingChange?.(false);
     }
   };
+
+  useEffect(() => {
+    if (saveSignal === undefined || disabled) {
+      return;
+    }
+
+    if (lastSaveSignalRef.current === undefined) {
+      lastSaveSignalRef.current = saveSignal;
+      return;
+    }
+
+    if (saveSignal !== lastSaveSignalRef.current) {
+      lastSaveSignalRef.current = saveSignal;
+      handleSave().catch(error => {
+        console.error('Failed to save browser profile details from footer:', error);
+      });
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saveSignal, disabled]);
 
   return (
     <div className={typography.container}>
@@ -109,7 +178,9 @@ export function ProfileInfoTab({ item, onUpdateProfile }: ProfileInfoTabProps) {
                 setErrorMessage(null);
               }}
               placeholder="e.g., Secure Browser Session"
-              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-neutral-50 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-neutral-50 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:cursor-not-allowed disabled:bg-neutral-200 dark:disabled:bg-neutral-800"
+              disabled={disabled}
+              readOnly={disabled}
             />
           </div>
 
@@ -126,7 +197,9 @@ export function ProfileInfoTab({ item, onUpdateProfile }: ProfileInfoTabProps) {
               }}
               placeholder="Describe when to use this browser profile"
               rows={3}
-              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-neutral-50 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-neutral-50 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:cursor-not-allowed disabled:bg-neutral-200 dark:disabled:bg-neutral-800"
+              disabled={disabled}
+              readOnly={disabled}
             />
           </div>
 
@@ -134,48 +207,19 @@ export function ProfileInfoTab({ item, onUpdateProfile }: ProfileInfoTabProps) {
             Use a clear name and description so teammates know which browsing rules and cookies apply when they launch this profile.
           </p>
 
-          {errorMessage && (
-            <div className={`${typography.infoBox.amber} flex items-center gap-2`}>
-              <AlertCircle className="w-4 h-4" />
-              <span className={typography.small}>{errorMessage}</span>
-            </div>
-          )}
-
-          {successMessage && (
+          {!disabled && successMessage && (
             <div className={`${typography.infoBox.green} flex items-center gap-2`}>
               <CheckCircle className="w-4 h-4" />
               <span className={typography.small}>{successMessage}</span>
             </div>
           )}
 
-          <div className="flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={handleReset}
-              disabled={saving || !hasChanges}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium border rounded-lg transition-colors ${
-                saving || !hasChanges
-                  ? 'border-neutral-200 text-neutral-400 cursor-not-allowed dark:border-neutral-700 dark:text-neutral-600'
-                  : 'border-neutral-300 text-neutral-600 hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-300 dark:hover:bg-neutral-700'
-              }`}
-            >
-              <RotateCcw className="w-4 h-4" />
-              Reset Changes
-            </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={saving || !onUpdateProfile || !profileName.trim() || !hasChanges}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg text-white transition-colors ${
-                saving || !onUpdateProfile || !profileName.trim() || !hasChanges
-                  ? 'bg-primary-400 cursor-not-allowed'
-                  : 'bg-primary-600 hover:bg-primary-700'
-              }`}
-            >
-              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
-              {saving ? 'Saving...' : 'Save Details'}
-            </button>
-          </div>
+          {!disabled && errorMessage && (
+            <div className={`${typography.infoBox.amber} flex items-center gap-2`}>
+              <AlertCircle className="w-4 h-4" />
+              <span className={typography.small}>{errorMessage}</span>
+            </div>
+          )}
         </div>
       </div>
     </div>

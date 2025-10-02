@@ -1307,7 +1307,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           return sessionIds;
         };
 
-        const getNewCodexSessionIdFromHistory = (initialSize: number): string | null => {
+        const getLatestCodexSessionIdFromHistory = (initialSize: number): string | null => {
           try {
             if (!fs.existsSync(codexHistoryPath)) {
               return null;
@@ -1354,6 +1354,42 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         storedCodexSessionId = effectiveProvider === 'codex' ? loadStoredCodexSessionId() : null;
 
         if (effectiveProvider === 'codex') {
+          const fsSync = require('fs');
+          const candidateBases = new Set<string>();
+
+          const appInstall = PathManager.getAppInstallationPath();
+          if (appInstall) {
+            candidateBases.add(appInstall);
+          }
+
+          if (typeof process.env.AGLIT_AI_PATH === 'string') {
+            candidateBases.add(process.env.AGLIT_AI_PATH);
+          }
+
+          try {
+            const workspaceRoot = (PathManager as any).findWorkspaceRoot?.();
+            if (workspaceRoot) {
+              candidateBases.add(workspaceRoot);
+            }
+          } catch (_) {
+            /* no-op */
+          }
+
+          candidateBases.add(process.cwd());
+          candidateBases.add(path.resolve(process.cwd(), '..'));
+
+          const fallbackCodexPaths: string[] = [];
+          for (const base of candidateBases) {
+            fallbackCodexPaths.push(path.join(base, 'node_modules/@openai/codex/bin/codex.js'));
+            fallbackCodexPaths.push(path.join(base, 'node_modules/.bin/codex'));
+          }
+
+          const resolvedFallback = fallbackCodexPaths.find(candidate => candidate && fsSync.existsSync(candidate));
+          if (resolvedFallback && !fsSync.existsSync(cliPath)) {
+            console.warn('⚠️ [AgentRouter] Codex CLI not found at primary path, using fallback:', resolvedFallback);
+            cliPath = resolvedFallback;
+          }
+
           if (storedCodexSessionId) {
             console.log('🔁 [AgentRouter] Resuming Codex session:', storedCodexSessionId);
             args.push('resume', storedCodexSessionId, originalQuery);
@@ -1361,6 +1397,11 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             console.log('🆕 [AgentRouter] Creating new Codex session');
             args.push(originalQuery);
           }
+
+          console.log('🧭 [AgentRouter] Codex session mapping', {
+            aglitSessionId: actualSessionId,
+            codexSessionId: storedCodexSessionId ?? null
+          });
         }
 
         // Log the user's message to conversation.jsonl
@@ -1445,7 +1486,19 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           }
         };
 
-        console.log('🔧 [AgentRouter] Executing:', nodeExecutable, cliPath, args.join(' '));
+        if (effectiveProvider === 'codex') {
+          const previewPrompt = typeof originalQuery === 'string'
+            ? originalQuery.replace(/\s+/g, ' ').slice(0, 200)
+            : '';
+          console.log('🔧 [AgentRouter] Executing Codex command', {
+            command: [nodeExecutable, cliPath, ...args].join(' '),
+            aglitSessionId: actualSessionId,
+            codexSessionId: storedCodexSessionId ?? null,
+            promptPreview: previewPrompt
+          });
+        } else {
+          console.log('🔧 [AgentRouter] Executing:', nodeExecutable, cliPath, args.join(' '));
+        }
         console.log('\n========== ONE-SHOT TERMINAL OUTPUT START ==========');
 
         // Send start event
@@ -2156,9 +2209,10 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           if (effectiveProvider === 'codex') {
             try {
               if (!storedCodexSessionId) {
-                const historySessionId = getNewCodexSessionIdFromHistory(codexHistoryInitialSize);
+                const historySessionId = getLatestCodexSessionIdFromHistory(codexHistoryInitialSize);
                 if (historySessionId) {
                   storedCodexSessionId = historySessionId;
+                  console.log('🆔 [AgentRouter] Derived Codex session ID from history:', storedCodexSessionId);
                 }
               }
 
@@ -2171,7 +2225,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
                 fs.writeFileSync(codexSessionInfoPath, JSON.stringify(metadata, null, 2), 'utf-8');
                 console.log('📝 [AgentRouter] Persisted Codex session ID:', storedCodexSessionId);
               } else {
-                console.warn('⚠️ [AgentRouter] Unable to resolve Codex session ID from history');
+                console.warn('⚠️ [AgentRouter] Unable to determine Codex session ID');
               }
             } catch (persistError) {
               console.warn('⚠️ [AgentRouter] Failed to persist Codex session metadata:', persistError);

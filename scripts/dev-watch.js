@@ -160,6 +160,10 @@ async function main() {
   log('🚀 Starting Development Watch with Dependency Management', colors.bright);
 
   try {
+    await runCommand('node', ['scripts/sync-agent-interface.js'], ROOT_DIR, 'AGENT-INTERFACE-SYNC');
+    await runCommand('node', ['scripts/sync-tool-interface.js'], ROOT_DIR, 'TOOL-INTERFACE-SYNC');
+    await runCommand('node', ['scripts/sync-task-interface.js'], ROOT_DIR, 'TASK-INTERFACE-SYNC');
+
     // Build packages (reduced verbosity)
     log('📦 Building packages...', colors.yellow);
     await runCommand('npm', ['run', 'build', '--workspace=@aglit-ai/types'], ROOT_DIR, 'TYPES-BUILD');
@@ -169,6 +173,10 @@ async function main() {
     // Start watchers with dependency order
     log('🎯 Starting development watchers...', colors.yellow);
     const watchers = [];
+
+    watchers.push(runCommandBackground('node', ['scripts/sync-agent-interface.js', '--watch'], ROOT_DIR, 'AGENT-INTERFACE-WATCH'));
+    watchers.push(runCommandBackground('node', ['scripts/sync-tool-interface.js', '--watch'], ROOT_DIR, 'TOOL-INTERFACE-WATCH'));
+    watchers.push(runCommandBackground('node', ['scripts/sync-task-interface.js', '--watch'], ROOT_DIR, 'TASK-INTERFACE-WATCH'));
 
     // Start watchers with reduced startup logging
     watchers.push(runCommandBackground('npm', ['run', 'watch', '--workspace=@aglit-ai/types'], ROOT_DIR, 'TYPES-WATCH'));

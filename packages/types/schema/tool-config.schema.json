@@ -1,0 +1,128 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ToolBuilderRequest",
+  "description": "Inputs accepted by the Create Tool and Update Tool operations.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "toolId": {
+      "type": "string",
+      "description": "Existing tool identifier (required for update_tool)."
+    },
+    "name": {
+      "type": "string",
+      "description": "Display name for the tool."
+    },
+    "description": {
+      "type": "string",
+      "description": "Detailed explanation of tool behaviour."
+    },
+    "category": {
+      "type": "string",
+      "description": "Tool category (for example browser, api, automation)."
+    },
+    "type": {
+      "type": "string",
+      "enum": ["script", "web_automation"],
+      "description": "Implementation style for create_tool (script or web_automation)."
+    },
+    "script": {
+      "$ref": "#/definitions/ScriptConfig"
+    },
+    "webAutomation": {
+      "$ref": "#/definitions/WebAutomationConfig"
+    },
+    "implementationFiles": {
+      "type": "array",
+      "description": "Files to write under implementation/ when updating a tool.",
+      "items": {
+        "$ref": "#/definitions/ImplementationFile"
+      }
+    },
+    "mainScript": {
+      "type": "string",
+      "description": "Content for main.sh when updating a tool."
+    },
+    "createBackup": {
+      "type": "boolean",
+      "description": "Whether to create a backup before applying updates (default true)."
+    }
+  },
+  "definitions": {
+    "ScriptConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "language": {
+          "type": "string",
+          "description": "Script language used for execution (default javascript)."
+        },
+        "code": {
+          "type": "string",
+          "description": "Complete script source code to execute."
+        },
+        "parameters": {
+          "type": "object",
+          "description": "JSON schema describing the script inputs."
+        },
+        "outputs": {
+          "type": "object",
+          "description": "JSON schema describing the script outputs."
+        },
+        "maxTimeout": {
+          "type": "number",
+          "description": "Maximum execution time in milliseconds (default 30000)."
+        }
+      },
+      "required": ["code"]
+    },
+    "WebAutomationConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "wapActions": {
+          "type": "array",
+          "description": "Recorded Web Agent Protocol actions.",
+          "items": {
+            "type": "object"
+          }
+        },
+        "replayMode": {
+          "type": "string",
+          "description": "Replay strategy (exact or smart)."
+        },
+        "parameters": {
+          "type": "object",
+          "description": "JSON schema describing dynamic inputs."
+        },
+        "selectors": {
+          "type": "object",
+          "description": "Selector overrides for replay."
+        },
+        "baseUrl": {
+          "type": "string",
+          "description": "Base URL used for automation."
+        },
+        "maxTimeout": {
+          "type": "number",
+          "description": "Maximum execution time in milliseconds (default 60000)."
+        }
+      },
+      "required": ["wapActions"]
+    },
+    "ImplementationFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path inside implementation/ (e.g. utils/helpers.ts)."
+        },
+        "content": {
+          "type": "string",
+          "description": "File contents."
+        }
+      }
+    }
+  }
+}

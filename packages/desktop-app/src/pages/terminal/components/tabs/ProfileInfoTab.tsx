@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle, Loader2, AlertCircle, RotateCcw } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, CheckCircle } from 'lucide-react';
 
 import { typography } from '../../../../components/layouts';
 
@@ -15,9 +15,22 @@ interface TerminalProfile {
 interface ProfileInfoTabProps {
   item: TerminalProfile;
   onUpdateProfile?: (profileId: string, details: { name: string; description: string }) => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
+  resetSignal?: number;
+  saveSignal?: number;
+  disabled?: boolean;
 }
 
-export function ProfileInfoTab({ item, onUpdateProfile }: ProfileInfoTabProps) {
+export function ProfileInfoTab({
+  item,
+  onUpdateProfile,
+  onDirtyChange,
+  onSavingChange,
+  resetSignal,
+  saveSignal,
+  disabled = false
+}: ProfileInfoTabProps) {
   const [profileName, setProfileName] = useState(item.name);
   const [profileDescription, setProfileDescription] = useState(item.description ?? '');
   const [detailsSaving, setDetailsSaving] = useState(false);
@@ -25,6 +38,7 @@ export function ProfileInfoTab({ item, onUpdateProfile }: ProfileInfoTabProps) {
   const [detailsError, setDetailsError] = useState<string | null>(null);
 
   const previousProfileIdRef = useRef<string | null>(null);
+  const lastSaveSignalRef = useRef<number | undefined>(saveSignal);
 
   useEffect(() => {
     const previousId = previousProfileIdRef.current;
@@ -41,22 +55,34 @@ export function ProfileInfoTab({ item, onUpdateProfile }: ProfileInfoTabProps) {
     previousProfileIdRef.current = item.id;
   }, [item.id, item.name, item.description]);
 
-  const hasDetailsChanges = useMemo(() => {
-    const trimmedName = profileName.trim();
-    const trimmedDescription = profileDescription.trim();
-    const initialName = item.name.trim();
-    const initialDescription = (item.description ?? '').trim();
-    return trimmedName !== initialName || trimmedDescription !== initialDescription;
-  }, [profileName, profileDescription, item.name, item.description]);
+  const currentSnapshot = useMemo(() => {
+    return JSON.stringify({
+      name: profileName.trim(),
+      description: profileDescription.trim(),
+    });
+  }, [profileName, profileDescription]);
 
-  const handleDetailsReset = () => {
+  const initialSnapshot = useMemo(() => {
+    return JSON.stringify({
+      name: item.name.trim(),
+      description: (item.description ?? '').trim(),
+    });
+  }, [item.name, item.description]);
+
+  const hasDetailsChanges = currentSnapshot !== initialSnapshot;
+
+  const handleDetailsReset = useCallback(() => {
     setProfileName(item.name);
     setProfileDescription(item.description ?? '');
     setDetailsSuccess(null);
     setDetailsError(null);
-  };
+  }, [item.description, item.name]);
 
-  const handleDetailsSave = async () => {
+  const handleDetailsSave = useCallback(async () => {
+    if (disabled) {
+      return;
+    }
+
     if (!onUpdateProfile) {
       return;
     }
@@ -77,6 +103,7 @@ export function ProfileInfoTab({ item, onUpdateProfile }: ProfileInfoTabProps) {
     }
 
     setDetailsSaving(true);
+    onSavingChange?.(true);
     setDetailsSuccess(null);
     setDetailsError(null);
 
@@ -93,8 +120,55 @@ export function ProfileInfoTab({ item, onUpdateProfile }: ProfileInfoTabProps) {
       setDetailsError('Failed to update profile details. Please try again.');
     } finally {
       setDetailsSaving(false);
+      onSavingChange?.(false);
     }
-  };
+  }, [disabled, hasDetailsChanges, item.description, item.id, onSavingChange, onUpdateProfile, profileDescription, profileName]);
+
+  const lastResetSignalRef = useRef<number | undefined>(resetSignal);
+
+  useEffect(() => {
+    if (resetSignal === undefined) {
+      return;
+    }
+
+    if (lastResetSignalRef.current === undefined) {
+      lastResetSignalRef.current = resetSignal;
+      return;
+    }
+
+    if (resetSignal !== lastResetSignalRef.current) {
+      handleDetailsReset();
+      lastResetSignalRef.current = resetSignal;
+    }
+  }, [resetSignal, handleDetailsReset]);
+
+  useEffect(() => {
+    if (saveSignal === undefined || disabled) {
+      return;
+    }
+
+    if (lastSaveSignalRef.current === undefined) {
+      lastSaveSignalRef.current = saveSignal;
+      return;
+    }
+
+    if (saveSignal !== lastSaveSignalRef.current) {
+      lastSaveSignalRef.current = saveSignal;
+      handleDetailsSave().catch(error => {
+        console.error('Failed to save terminal profile details from footer:', error);
+      });
+    }
+  }, [saveSignal, disabled, handleDetailsSave]);
+
+  useEffect(() => {
+    onDirtyChange?.(hasDetailsChanges);
+  }, [hasDetailsChanges, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onSavingChange?.(false);
+    };
+  }, [onSavingChange]);
 
   return (
     <div className={typography.container}>
@@ -113,7 +187,9 @@ export function ProfileInfoTab({ item, onUpdateProfile }: ProfileInfoTabProps) {
                 setDetailsError(null);
               }}
               placeholder="e.g., Secure Terminal"
-              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-neutral-50 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-neutral-50 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:cursor-not-allowed disabled:bg-neutral-200 dark:disabled:bg-neutral-800"
+              disabled={disabled}
+              readOnly={disabled}
             />
           </div>
 
@@ -130,55 +206,28 @@ export function ProfileInfoTab({ item, onUpdateProfile }: ProfileInfoTabProps) {
               }}
               placeholder="Describe how this profile should be used"
               rows={3}
-              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-neutral-50 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-neutral-50 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:cursor-not-allowed disabled:bg-neutral-200 dark:disabled:bg-neutral-800"
+              disabled={disabled}
+              readOnly={disabled}
             />
             <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
               This description helps teammates understand when to choose this profile.
             </p>
           </div>
 
-          {detailsError && (
+          {!disabled && detailsError && (
             <div className={`${typography.infoBox.amber} flex items-center gap-2`}>
               <AlertCircle className="w-4 h-4" />
               <span className={typography.small}>{detailsError}</span>
             </div>
           )}
 
-          {detailsSuccess && (
+          {!disabled && detailsSuccess && (
             <div className={`${typography.infoBox.green} flex items-center gap-2`}>
               <CheckCircle className="w-4 h-4" />
               <span className={typography.small}>{detailsSuccess}</span>
             </div>
           )}
-
-          <div className="flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={handleDetailsReset}
-              disabled={detailsSaving || !hasDetailsChanges}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium border rounded-lg transition-colors ${
-                detailsSaving || !hasDetailsChanges
-                  ? 'border-neutral-200 text-neutral-400 cursor-not-allowed dark:border-neutral-700 dark:text-neutral-600'
-                  : 'border-neutral-300 text-neutral-600 hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-300 dark:hover:bg-neutral-700'
-              }`}
-            >
-              <RotateCcw className="w-4 h-4" />
-              Reset Changes
-            </button>
-            <button
-              type="button"
-              onClick={handleDetailsSave}
-              disabled={detailsSaving || !onUpdateProfile || !profileName.trim() || !hasDetailsChanges}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg text-white transition-colors ${
-                detailsSaving || !onUpdateProfile || !profileName.trim() || !hasDetailsChanges
-                  ? 'bg-primary-400 cursor-not-allowed'
-                  : 'bg-primary-600 hover:bg-primary-700'
-              }`}
-            >
-              {detailsSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
-              {detailsSaving ? 'Saving...' : 'Save Details'}
-            </button>
-          </div>
         </div>
       </div>
     </div>

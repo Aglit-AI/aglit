@@ -1,7 +1,7 @@
 import analyticsService from '@/analytics';
-import { SessionConversation } from '@aglit-ai/types';
+import { AgentConfig, SessionConversation } from '@aglit-ai/types';
 import { Send } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
@@ -9,6 +9,7 @@ import { useAgentStore } from '../../stores/agentStore';
 import { ensureAskPrefix } from '../../utils/messagePrefix';
 import { Dialog } from './Dialog';
 import { SessionViewerDialog } from './SessionViewerDialog';
+import { EnhancementSummaryCard } from './EnhancementSummaryCard';
 
 type Provider = 'claude' | 'codex';
 
@@ -24,6 +25,14 @@ interface AgentSessionDialogProps {
   shouldPrefillInitialMessage?: boolean;
   messagePlaceholder?: string;
   maxMessageLines?: number;
+  enhancementTarget?: {
+    id: string;
+    name: string;
+    description?: string | null;
+    version?: number | null;
+    updatedAt?: string | null;
+    summaryTitle?: string;
+  } | null;
 }
 
 export function AgentSessionDialog({
@@ -37,7 +46,8 @@ export function AgentSessionDialog({
   initialSession = null,
   shouldPrefillInitialMessage = true,
   messagePlaceholder,
-  maxMessageLines = 10
+  maxMessageLines = 10,
+  enhancementTarget = null
 }: AgentSessionDialogProps) {
   const [message, setMessage] = useState(() => (shouldPrefillInitialMessage ? initialMessage || '' : ''));
   const [selectedProvider, setSelectedProvider] = useState<Provider>(provider);
@@ -54,6 +64,15 @@ export function AgentSessionDialog({
   const autoLaunchTriggeredRef = useRef(false);
   const activeStreamStorageKeyRef = useRef<string | null>(null);
   const initialMessageRef = useRef(initialMessage || '');
+  const targetRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [targetInfo, setTargetInfo] = useState<{
+    id: string;
+    name: string;
+    description?: string | null;
+    version?: number | null;
+    updatedAt?: string | null;
+  } | null>(null);
+  const [recentTargetUpdate, setRecentTargetUpdate] = useState<{ version: number; timestamp: number } | null>(null);
 
   const { info } = useToast();
   const agents = useAgentStore(state => state.agents);
@@ -74,6 +93,66 @@ export function AgentSessionDialog({
     }
     return 'claude';
   }, []);
+
+  const enhancementSummaryTitle = useMemo(() => {
+    if (enhancementTarget?.summaryTitle) {
+      return enhancementTarget.summaryTitle;
+    }
+    return enhancementTarget ? 'Launch Enhanced Agent' : 'Launch Session';
+  }, [enhancementTarget]);
+
+  const refreshTargetInfo = useCallback(async () => {
+    if (!isOpen || !enhancementTarget) {
+      return;
+    }
+
+    try {
+      const agent = await api.call<AgentConfig | undefined>({
+        method: 'GET',
+        path: `/agents/${enhancementTarget.id}`
+      });
+
+      if (!agent) {
+        return;
+      }
+
+      setTargetInfo(prev => {
+        const previousVersion = prev?.version ?? enhancementTarget.version ?? null;
+        const nextVersion = typeof agent.version === 'number' ? agent.version : null;
+
+        if (nextVersion !== null) {
+          if (previousVersion === null || nextVersion > previousVersion) {
+            setRecentTargetUpdate({ version: nextVersion, timestamp: Date.now() });
+          }
+        }
+
+        return {
+          id: enhancementTarget.id,
+          name: agent.name || enhancementTarget.name,
+          description: agent.shortDescription || agent.description || enhancementTarget.description,
+          version: nextVersion,
+          updatedAt: agent.updatedAt || enhancementTarget.updatedAt || null
+        };
+      });
+    } catch (error) {
+      console.error('❌ [AgentSessionDialog] Failed to refresh enhancement target info:', error);
+    }
+  }, [enhancementTarget, isOpen]);
+
+  const scheduleTargetRefresh = useCallback((delay = 0) => {
+    if (!enhancementTarget || !isOpen) {
+      return;
+    }
+
+    if (targetRefreshTimeoutRef.current) {
+      return;
+    }
+
+    targetRefreshTimeoutRef.current = setTimeout(() => {
+      targetRefreshTimeoutRef.current = null;
+      void refreshTargetInfo();
+    }, delay);
+  }, [enhancementTarget, isOpen, refreshTargetInfo]);
 
   useEffect(() => {
     autoLaunchTriggeredRef.current = false;
@@ -100,13 +179,37 @@ export function AgentSessionDialog({
     setAbortController(null);
     setLoading(false);
 
+    if (enhancementTarget) {
+      setTargetInfo({
+        id: enhancementTarget.id,
+        name: enhancementTarget.name,
+        description: enhancementTarget.description,
+        version: enhancementTarget.version ?? null,
+        updatedAt: enhancementTarget.updatedAt ?? null
+      });
+      setRecentTargetUpdate(null);
+      scheduleTargetRefresh();
+    } else {
+      setTargetInfo(null);
+      setRecentTargetUpdate(null);
+    }
+
     if (initialSession) {
       setCurrentSession(initialSession);
       setSessionId(initialSession.id);
       setShowSessionViewer(true);
       setSelectedProvider(normalizeProvider(initialSession.metadata?.provider));
     }
-  }, [isOpen, provider, initialMessage, initialSession, normalizeProvider, shouldPrefillInitialMessage]);
+  }, [
+    enhancementTarget,
+    initialMessage,
+    initialSession,
+    isOpen,
+    normalizeProvider,
+    provider,
+    scheduleTargetRefresh,
+    shouldPrefillInitialMessage
+  ]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -163,6 +266,12 @@ export function AgentSessionDialog({
       activeStreamStorageKeyRef.current = null;
     }
     initialMessageRef.current = '';
+    setTargetInfo(null);
+    setRecentTargetUpdate(null);
+    if (targetRefreshTimeoutRef.current) {
+      clearTimeout(targetRefreshTimeoutRef.current);
+      targetRefreshTimeoutRef.current = null;
+    }
     onClose();
   }, [activeStreamId, onClose]);
 
@@ -303,6 +412,9 @@ export function AgentSessionDialog({
       setSessionId(effectiveSessionId);
       setCurrentSession(baseSession);
       setShowSessionViewer(true);
+      if (enhancementTarget) {
+        scheduleTargetRefresh();
+      }
       initialMessageRef.current = '';
       let streamedSessionId: string | null = null;
       let streamingAccumulator = '';
@@ -402,6 +514,9 @@ export function AgentSessionDialog({
               lastActivity: new Date()
             };
           });
+          if (enhancementTarget) {
+            scheduleTargetRefresh(400);
+          }
           return;
         }
 
@@ -440,6 +555,9 @@ export function AgentSessionDialog({
           setStreamingOutput('');
           if (activeStreamStorageKeyRef.current) {
             sessionStorage.removeItem(activeStreamStorageKeyRef.current);
+          }
+          if (enhancementTarget) {
+            scheduleTargetRefresh(250);
           }
           return;
         }
@@ -587,6 +705,9 @@ export function AgentSessionDialog({
         } else {
           console.warn('⚠️ [AgentSessionDialog] Session reload failed, keeping streaming data');
         }
+        if (enhancementTarget) {
+          scheduleTargetRefresh(250);
+        }
       } catch (loadError) {
         console.error('❌ [AgentSessionDialog] Error loading session transcript:', loadError);
       }
@@ -614,8 +735,21 @@ export function AgentSessionDialog({
         sessionStorage.removeItem(activeStreamStorageKeyRef.current);
         activeStreamStorageKeyRef.current = null;
       }
+      if (enhancementTarget) {
+        scheduleTargetRefresh(300);
+      }
     }
-  }, [agentId, agentName, currentSession, message, selectedProvider, sessionId, shouldPrefillInitialMessage]);
+  }, [
+    agentId,
+    agentName,
+    currentSession,
+    enhancementTarget,
+    message,
+    scheduleTargetRefresh,
+    selectedProvider,
+    sessionId,
+    shouldPrefillInitialMessage
+  ]);
 
   const handleClose = useCallback(() => {
     if (loading) {
@@ -636,6 +770,23 @@ export function AgentSessionDialog({
       onAutoLaunchComplete?.();
     }
   }, [autoLaunch, executeMessage, initialMessage, isOpen, loading, onAutoLaunchComplete]);
+
+  useEffect(() => {
+    if (!recentTargetUpdate) return;
+    const timeout = setTimeout(() => {
+      setRecentTargetUpdate(null);
+    }, 15000);
+    return () => clearTimeout(timeout);
+  }, [recentTargetUpdate]);
+
+  useEffect(() => {
+    return () => {
+      if (targetRefreshTimeoutRef.current) {
+        clearTimeout(targetRefreshTimeoutRef.current);
+        targetRefreshTimeoutRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen) {
@@ -664,6 +815,18 @@ export function AgentSessionDialog({
 
   if (!isOpen) return null;
 
+  const enhancementSummaryData = targetInfo
+    ? {
+        title: enhancementSummaryTitle,
+        name: targetInfo.name,
+        version: targetInfo.version ?? null,
+        description: targetInfo.description ?? null,
+        updatedAt: targetInfo.updatedAt ?? null,
+        recentVersion: recentTargetUpdate?.version ?? null,
+        recentUpdateAt: recentTargetUpdate?.timestamp ?? null
+      }
+    : null;
+
   if (showSessionViewer && currentSession) {
     return (
       <SessionViewerDialog
@@ -678,6 +841,7 @@ export function AgentSessionDialog({
         onSendFollowUp={executeMessage}
         isSendingFollowUp={loading}
         followUpProvider={selectedProvider}
+        enhancementSummary={enhancementSummaryData}
       />
     );
   }
@@ -691,21 +855,44 @@ export function AgentSessionDialog({
   const textareaStyle = maxMessageLines
     ? { lineHeight: 1.5, maxHeight: `${(maxMessageLines * 1.5).toFixed(1)}rem` }
     : { lineHeight: 1.5 };
+  const enhancementSummaryCard = enhancementSummaryData ? (
+    <EnhancementSummaryCard
+      title={enhancementSummaryData.title}
+      name={enhancementSummaryData.name}
+      version={enhancementSummaryData.version}
+      description={enhancementSummaryData.description}
+      updatedAt={enhancementSummaryData.updatedAt}
+      recentVersion={enhancementSummaryData.recentVersion}
+      recentUpdateAt={enhancementSummaryData.recentUpdateAt}
+      className="w-full"
+    />
+  ) : null;
 
   return (
     <Dialog
       isOpen
       onClose={handleClose}
-      title={`Launch Session: ${agentName}`}
+      title={enhancementTarget ? 'Launch Enhanced Agent' : `Launch Session: ${agentName}`}
       maxWidth="3xl"
       showCloseButton={!loading}
     >
       <div className="space-y-6">
-        <div className="space-y-2">
-          <h3 className="text-lg font-semibold text-blue-100">What should {agentName} work on?</h3>
-          <p className="text-sm text-blue-200/70 leading-relaxed">
-            Describe the task to start a new session. You can send follow-ups later without leaving this dialog, and reuse the same session ID across Codex and Claude.
-          </p>
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="space-y-2 max-w-xl">
+            <h3 className="text-lg font-semibold text-blue-100">
+              {enhancementTarget ? 'Tell the builder what to enhance' : `What should ${agentName} work on?`}
+            </h3>
+            <p className="text-sm text-blue-200/70 leading-relaxed">
+              {enhancementTarget
+                ? 'Provide context and desired improvements. The builder will review the current configuration, adjust tooling, and suggest updates.'
+                : 'Describe the task to start a new session. You can send follow-ups later without leaving this dialog, and reuse the same session ID across Codex and Claude.'}
+            </p>
+          </div>
+          {enhancementSummaryCard ? (
+            <div className="w-full lg:max-w-xs">
+              {enhancementSummaryCard}
+            </div>
+          ) : null}
         </div>
 
         <div>

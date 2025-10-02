@@ -11,7 +11,9 @@ import {
   VersionChange
 } from '@aglit-ai/types';
 import { JSONRPCResponse } from '@modelcontextprotocol/sdk/types.js';
+import fs from 'fs';
 import path from 'path';
+import { AGENT_INTERFACE_REFERENCE } from '../../generated/agent-interface-reference';
 import { ToolRegistry } from '../../tools/tool-registry';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -28,8 +30,45 @@ const DEFAULT_SYSTEM_TOOL_CONTEXT: Record<string, AgentToolContext> = {
 const SESSION_SANDBOXED_TERMINAL_PROFILE_ID = 'terminal-profile-session-sandboxed';
 const LOCALHOST_BROWSER_PROFILE_ID = 'browser-profile-localhost';
 
+const AGENT_BUILDER_ID = 'agent-builder';
+
+const buildAgentInterfaceSection = (): string => [
+  '## Agent Interface Types',
+  'Always reference the canonical agent interface definitions when reasoning about agent configuration.',
+  '```typescript',
+  AGENT_INTERFACE_REFERENCE.trim(),
+  '```'
+].join('\n');
+
+const ensureAgentInterfaceSection = (systemPrompt: string | undefined): string => {
+  const prompt = (systemPrompt || '').trimEnd();
+  const section = buildAgentInterfaceSection();
+  const header = '## Agent Interface Types';
+
+  const headerIndex = prompt.indexOf(header);
+  if (headerIndex === -1) {
+    return prompt ? `${prompt}\n\n${section}` : section;
+  }
+
+  const fenceStart = prompt.indexOf('```typescript', headerIndex);
+  if (fenceStart !== -1) {
+    const fenceEnd = prompt.indexOf('```', fenceStart + '```typescript'.length);
+    if (fenceEnd !== -1) {
+      const before = prompt.slice(0, headerIndex).trimEnd();
+      const after = prompt.slice(fenceEnd + 3).trimStart();
+      const rebuilt = before ? `${before}\n\n${section}` : section;
+      return after ? `${rebuilt}\n\n${after}` : rebuilt;
+    }
+  }
+
+  const before = prompt.slice(0, headerIndex).trimEnd();
+  const after = prompt.slice(headerIndex + header.length).trimStart();
+  const rebuilt = before ? `${before}\n\n${section}` : section;
+  return after ? `${rebuilt}\n\n${after}` : rebuilt;
+};
+
 const AGENT_BUILDER: AgentConfig = {
-  id: 'agent-builder',
+  id: AGENT_BUILDER_ID,
   name: 'Agent Builder',
   shortDescription: 'Design, test, and validate AI agents with specialized tools',
   examplePhrases: [
@@ -495,10 +534,15 @@ export class AgentManagementService {
       ...agent.toolIdToAgentSpecificToolContext,
     };
 
+    const systemPrompt = agent.id === AGENT_BUILDER_ID
+      ? ensureAgentInterfaceSection(agent.systemPrompt)
+      : agent.systemPrompt;
+
     return {
       ...agent,
       toolIds,
       toolIdToAgentSpecificToolContext,
+      systemPrompt,
     };
   }
 

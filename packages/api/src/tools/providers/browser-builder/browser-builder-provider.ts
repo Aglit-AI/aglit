@@ -1,0 +1,76 @@
+import { CallToolResult } from '@aglit-ai/types';
+import { inject, injectable } from 'tsyringe';
+
+import { Tool, ToolExecutionContext, ToolProvider } from '../../tool-registry';
+import { BrowserProfileService } from '../../../services/profile/browser-profile-service';
+import { BaseBrowserBuilderTool } from './base-browser-builder-tool';
+import { GetBrowserProfileTool } from './tools/get-browser-profile';
+import { UpdateBrowserProfileTool } from './tools/update-browser-profile';
+
+@injectable()
+export class BrowserBuilderProvider implements ToolProvider {
+  public readonly name = 'BrowserBuilder';
+  public readonly requiresAuth = false;
+
+  private tools = new Map<string, BaseBrowserBuilderTool>();
+
+  constructor(
+    @inject('BrowserProfileService') private browserProfileService?: BrowserProfileService,
+  ) {
+    this.registerTools([
+      GetBrowserProfileTool,
+      UpdateBrowserProfileTool,
+    ]);
+  }
+
+  private registerTools(toolClasses: Array<new () => BaseBrowserBuilderTool>): void {
+    for (const ToolClass of toolClasses) {
+      const toolInstance = new ToolClass();
+      toolInstance.setDependencies(this.browserProfileService);
+
+      this.tools.set(toolInstance.id, toolInstance);
+      this.tools.set(toolInstance.name, toolInstance);
+
+      console.log(`✅ [BrowserBuilderProvider] Registered tool: ${toolInstance.name} (${toolInstance.id})`);
+    }
+  }
+
+  public updateDependencies(browserProfileService?: BrowserProfileService): void {
+    this.browserProfileService = browserProfileService;
+    for (const tool of this.tools.values()) {
+      tool.setDependencies(browserProfileService);
+    }
+  }
+
+  getTools(): Tool[] {
+    const uniqueTools = Array.from(new Set(this.tools.values()));
+
+    return uniqueTools.map(tool => ({
+      id: tool.id,
+      name: tool.name,
+      description: tool.description,
+      shortDescription: (tool as any).shortDescription || tool.description,
+      categories: (tool as any).categories || ['Profiles'],
+      providerId: (tool as any).providerId || this.name,
+      inputSchema: tool.inputSchema,
+      outputSchema: tool.outputSchema,
+    }));
+  }
+
+  async executeTool(
+    toolName: string,
+    args: Record<string, any>,
+    _userConnection?: any,
+    context?: ToolExecutionContext,
+  ): Promise<CallToolResult> {
+    const tool = this.tools.get(toolName);
+
+    if (!tool) {
+      throw new Error(`Unknown browser builder tool: ${toolName}`);
+    }
+
+    tool.setDependencies(this.browserProfileService);
+
+    return tool.execute(args, context);
+  }
+}

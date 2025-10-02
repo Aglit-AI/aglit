@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Shield, X } from 'lucide-react';
 import { typography } from '../../../../components/layouts';
 import api from '../../../../hooks/api';
@@ -25,9 +25,22 @@ interface BrowserProfile {
 interface SecuritySettingsTabProps {
   item: BrowserProfile;
   onUpdate?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
+  resetSignal?: number;
+  saveSignal?: number;
+  disabled?: boolean;
 }
 
-export function SecuritySettingsTab({ item, onUpdate }: SecuritySettingsTabProps) {
+export function SecuritySettingsTab({
+  item,
+  onUpdate,
+  onDirtyChange,
+  onSavingChange,
+  resetSignal,
+  saveSignal,
+  disabled = false
+}: SecuritySettingsTabProps) {
   const securitySettings = item.settings?.securitySettings;
   const networkAccessControls = item.settings?.networkAccessControls;
 
@@ -100,16 +113,19 @@ export function SecuritySettingsTab({ item, onUpdate }: SecuritySettingsTabProps
 
   // Helper functions for editing
   const startEditing = () => {
+    if (disabled) {
+      return;
+    }
     setEditingOrigins([...allowedOrigins]);
     setIsEditing(true);
     setPendingInput('');
   };
 
-  const cancelEditing = () => {
+  const cancelEditing = useCallback(() => {
     setIsEditing(false);
     setEditingOrigins([]);
     setPendingInput('');
-  };
+  }, []);
 
   const removeOrigin = (index: number) => {
     setEditingOrigins(prev => prev.filter((_, i) => i !== index));
@@ -148,7 +164,11 @@ export function SecuritySettingsTab({ item, onUpdate }: SecuritySettingsTabProps
   };
 
   const saveChanges = async () => {
+    if (disabled) {
+      return;
+    }
     setIsSaving(true);
+    onSavingChange?.(true);
     try {
       const sanitizedOrigins = editingOrigins
         .map(origin => origin.trim())
@@ -180,8 +200,81 @@ export function SecuritySettingsTab({ item, onUpdate }: SecuritySettingsTabProps
       // TODO: Show error notification
     } finally {
       setIsSaving(false);
+      onSavingChange?.(false);
     }
   };
+
+  const normalizedAllowedOrigins = useMemo(() => {
+    return allowedOrigins.map(origin => origin.trim()).filter(Boolean).sort((a, b) => a.localeCompare(b));
+  }, [allowedOrigins]);
+
+  const normalizedEditingOrigins = useMemo(() => {
+    return editingOrigins.map(origin => origin.trim()).filter(Boolean).sort((a, b) => a.localeCompare(b));
+  }, [editingOrigins]);
+
+  const hasPendingChanges = useMemo(() => {
+    if (!isEditing) {
+      return false;
+    }
+
+    if (pendingInput.trim().length > 0) {
+      return true;
+    }
+
+    return JSON.stringify(normalizedEditingOrigins) !== JSON.stringify(normalizedAllowedOrigins);
+  }, [isEditing, normalizedAllowedOrigins, normalizedEditingOrigins, pendingInput]);
+
+  useEffect(() => {
+    onDirtyChange?.(hasPendingChanges);
+  }, [hasPendingChanges, onDirtyChange]);
+
+  const lastResetSignalRef = useRef<number | undefined>(resetSignal);
+  const lastSaveSignalRef = useRef<number | undefined>(saveSignal);
+
+  useEffect(() => {
+    if (resetSignal === undefined) {
+      return;
+    }
+
+    if (lastResetSignalRef.current === undefined) {
+      lastResetSignalRef.current = resetSignal;
+      return;
+    }
+
+    if (resetSignal !== lastResetSignalRef.current) {
+      cancelEditing();
+      lastResetSignalRef.current = resetSignal;
+    }
+  }, [resetSignal, cancelEditing]);
+
+  useEffect(() => {
+    cancelEditing();
+  }, [item.id, cancelEditing]);
+
+  useEffect(() => {
+    if (disabled) {
+      cancelEditing();
+    }
+  }, [disabled, cancelEditing]);
+
+  useEffect(() => {
+    if (saveSignal === undefined || disabled) {
+      return;
+    }
+
+    if (lastSaveSignalRef.current === undefined) {
+      lastSaveSignalRef.current = saveSignal;
+      return;
+    }
+
+    if (saveSignal !== lastSaveSignalRef.current) {
+      lastSaveSignalRef.current = saveSignal;
+      saveChanges().catch(error => {
+        console.error('Failed to save browser security settings from footer:', error);
+      });
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saveSignal, disabled]);
 
   if (!hasRestrictions && !isEditing) {
     return (
@@ -195,13 +288,15 @@ export function SecuritySettingsTab({ item, onUpdate }: SecuritySettingsTabProps
             This browser profile allows access to all websites and origins.
             No specific restrictions are configured.
           </p>
-          <button
-            onClick={startEditing}
-            className="mt-4 px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-lg transition-colors flex items-center gap-2"
-          >
-            <Shield size={16} />
-            Add Security Settings
-          </button>
+          {!disabled && (
+            <button
+              onClick={startEditing}
+              className="mt-4 px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-lg transition-colors flex items-center gap-2"
+            >
+              <Shield size={16} />
+              Add Security Settings
+            </button>
+          )}
         </div>
       </div>
     );
@@ -216,7 +311,7 @@ export function SecuritySettingsTab({ item, onUpdate }: SecuritySettingsTabProps
               <Shield size={20} className="text-red-500" />
               Security Configuration
             </h3>
-            {!isEditing && (hasRestrictions || allowedOrigins.length > 0) && (
+            {!disabled && !isEditing && (hasRestrictions || allowedOrigins.length > 0) && (
               <button
                 onClick={startEditing}
                 className="px-3 py-1 text-sm bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-700 dark:hover:bg-neutral-600 text-neutral-700 dark:text-neutral-300 rounded-lg transition-colors"
@@ -245,11 +340,14 @@ export function SecuritySettingsTab({ item, onUpdate }: SecuritySettingsTabProps
                                 value={origin}
                                 onChange={(event) => updateOrigin(index, event.target.value)}
                                 placeholder="https://example.com or https://*.example.com"
-                                className={`flex-1 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 ${originErrors[index] ? 'border-red-400 focus:ring-red-500 focus:border-red-500 dark:border-red-500' : 'border-neutral-300 dark:border-neutral-600'}`}
+                                className={`flex-1 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 disabled:bg-neutral-200 dark:disabled:bg-neutral-800 disabled:cursor-not-allowed ${originErrors[index] ? 'border-red-400 focus:ring-red-500 focus:border-red-500 dark:border-red-500' : 'border-neutral-300 dark:border-neutral-600'}`}
+                                disabled={disabled}
+                                readOnly={disabled}
                               />
                               <button
                                 onClick={() => removeOrigin(index)}
-                                className="px-2 py-2 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors"
+                                className="px-2 py-2 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                disabled={disabled}
                                 title="Remove origin"
                               >
                                 <X size={14} />
@@ -285,20 +383,23 @@ export function SecuritySettingsTab({ item, onUpdate }: SecuritySettingsTabProps
                         }}
                         placeholder="https://app.example.com\nhttps://*.example.com\nhttp://localhost:*"
                         rows={3}
-                        className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100"
+                        className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 disabled:bg-neutral-200 dark:disabled:bg-neutral-800 disabled:cursor-not-allowed"
+                        disabled={disabled}
                       />
                       <div className="flex items-start justify-between gap-2">
                         <p className={`${typography.small} flex-1`}>
                           Enter one origin per line or separate them with commas. Existing entries and duplicates are ignored automatically.
                         </p>
-                        <button
-                          onClick={addPendingOrigins}
-                          disabled={!pendingInput.trim()}
-                          className="shrink-0 px-3 py-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors flex items-center gap-1"
-                        >
-                          <Plus size={16} />
-                          Add Origins
-                        </button>
+                        {!disabled && (
+                          <button
+                            onClick={addPendingOrigins}
+                            disabled={!pendingInput.trim()}
+                            className="shrink-0 px-3 py-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors flex items-center gap-1"
+                          >
+                            <Plus size={16} />
+                            Add Origins
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -310,22 +411,17 @@ export function SecuritySettingsTab({ item, onUpdate }: SecuritySettingsTabProps
                       </div>
                     )}
 
-                    <div className="flex justify-end gap-2 pt-2 border-t border-neutral-200 dark:border-neutral-700">
-                      <button
-                        onClick={cancelEditing}
-                        disabled={isSaving}
-                        className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 disabled:opacity-50 rounded-lg transition-colors"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        onClick={saveChanges}
-                        disabled={isSaving || hasValidationErrors}
-                        className="px-4 py-2 text-sm font-medium text-white bg-sky-600 hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
-                      >
-                        {isSaving ? 'Saving...' : 'Save Changes'}
-                      </button>
-                    </div>
+                    {!disabled && (
+                      <div className="flex justify-end gap-2 pt-2 border-t border-neutral-200 dark:border-neutral-700">
+                        <button
+                          onClick={cancelEditing}
+                          disabled={isSaving}
+                          className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 disabled:opacity-50 rounded-lg transition-colors"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className={typography.cardBordered}>
@@ -385,4 +481,3 @@ export function SecuritySettingsTab({ item, onUpdate }: SecuritySettingsTabProps
     </div>
   );
 }
-

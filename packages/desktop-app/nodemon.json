@@ -11,7 +11,9 @@
     ".coverage/**/*",
     "coverage/**/*",
     "../api/dist/**/*",
-    "../types/dist/**/*"
+    "../types/dist/**/*",
+    "../api/src/generated/**/*",
+    "../types/src/generated/**/*"
   ],
   "delay": 1500,
   "env": {
