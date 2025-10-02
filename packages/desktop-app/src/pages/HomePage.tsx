@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import analyticsService from '@/analytics';
 import { AgentSessionDialog } from '@/components/universal/AgentSessionDialog';
@@ -92,7 +92,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const [agentDescription, setAgentDescription] = useState('');
   const [showSessionDialog, setShowSessionDialog] = useState(false);
   const [sessionAgentId, setSessionAgentId] = useState('');
-  const [sessionProvider, setSessionProvider] = useState<'claude' | 'codex'>('claude');
+  const [sessionProvider, setSessionProvider] = useState<'claude' | 'codex'>('codex');
+  const preferredProviderRef = useRef<'claude' | 'codex'>('codex');
   const [sessionInitialMessage, setSessionInitialMessage] = useState('');
   const [sessionAutoLaunch, setSessionAutoLaunch] = useState(false);
 
@@ -203,15 +204,24 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       });
 
       if (settingsResponse.success && settingsResponse.settings.llmProvider) {
-        return settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+        const resolved = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+        if (preferredProviderRef.current !== resolved) {
+          preferredProviderRef.current = resolved;
+          setSessionProvider(resolved);
+        }
+        return resolved;
       }
 
-      return sessionProvider;
+      return preferredProviderRef.current;
     } catch (error) {
       console.error('❌ [HomePage] Failed to resolve preferred provider:', error);
-      return sessionProvider;
+      return preferredProviderRef.current;
     }
-  }, [sessionProvider]);
+  }, []);
+
+  useEffect(() => {
+    void fetchPreferredProvider();
+  }, [fetchPreferredProvider]);
 
   const handleLaunchAgent = async (agentId: string, starterMessage = '') => {
     try {

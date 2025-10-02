@@ -729,6 +729,27 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
 
+  const fetchPreferredProvider = useCallback(async (): Promise<SessionProvider> => {
+    try {
+      const response = await api.call<{
+        success: boolean;
+        settings: { llmProvider?: 'anthropic' | 'openai' };
+      }>({
+        method: 'GET',
+        path: '/system/user-settings',
+      });
+
+      if (response.success && response.settings.llmProvider) {
+        return response.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+      }
+
+      return enhanceSessionProvider;
+    } catch (error) {
+      console.error('❌ [AgentsPage] Failed to resolve preferred provider:', error);
+      return enhanceSessionProvider;
+    }
+  }, [enhanceSessionProvider]);
+
   // Details tab state
   const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [detailsFormData, setDetailsFormData] = useState<AgentDetailsFormData>({
@@ -1334,23 +1355,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         securityConfig: agentConfig?.securityConfig ?? current.securityConfig,
       });
 
-      let provider: SessionProvider = 'claude';
-
-      try {
-        const settingsResponse = await api.call<{
-          success: boolean;
-          settings: { llmProvider?: 'anthropic' | 'openai' };
-        }>({
-          method: 'GET',
-          path: '/system/user-settings',
-        });
-
-        if (settingsResponse.success && settingsResponse.settings.llmProvider) {
-          provider = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
-        }
-      } catch (fetchError) {
-        console.warn('Failed to load LLM provider preference for enhancement session:', fetchError);
-      }
+      const provider = await fetchPreferredProvider();
 
       setEnhanceSessionInitialMessage(prompt);
       setEnhanceSessionProvider(provider);
@@ -1363,6 +1368,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     agentConfig,
     current,
     detailsFormData,
+    fetchPreferredProvider,
     enhancedTools,
     selected,
     toast,
