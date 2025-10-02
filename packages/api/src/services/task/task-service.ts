@@ -1,0 +1,239 @@
+import { randomUUID } from 'crypto';
+import { inject, injectable } from 'tsyringe';
+
+import {
+  CreateTaskRequest,
+  Task,
+  TaskId,
+  TaskRun,
+  TaskRunDetail,
+  TaskRunListResponse,
+  TaskRunResponse,
+  TaskStatus,
+  UpdateTaskRequest
+} from '@aglit-ai/types';
+
+import { FileStorageManager } from '../core/file-storage-manager';
+
+const TASK_DATABASE = 'tasks';
+const TASK_KEY_PREFIX = 'task:';
+const RUN_KEY_PREFIX = 'run:';
+
+function ensureTaskId(id: string): TaskId {
+  return id as TaskId;
+}
+
+@injectable()
+export class TaskService {
+  constructor(
+    @inject('StorageManager') private readonly storageManager: FileStorageManager
+  ) {}
+
+  private getTaskKey(taskId: string): string {
+    return `${TASK_KEY_PREFIX}${taskId}`;
+  }
+
+  private getRunsDatabase(taskId: string): string {
+    return `task-runs/${taskId}`;
+  }
+
+  private getRunKey(runId: string): string {
+    return `${RUN_KEY_PREFIX}${runId}`;
+  }
+
+  private sortTasks(tasks: Task[]): Task[] {
+    return [...tasks].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  private sortRuns(runs: TaskRun[]): TaskRun[] {
+    return [...runs].sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
+  }
+
+  async listTasks(): Promise<Task[]> {
+    const keys = await this.storageManager.list(TASK_DATABASE, TASK_KEY_PREFIX);
+    const tasks: Task[] = [];
+
+    for (const key of keys) {
+      const task = await this.storageManager.get<Task>(TASK_DATABASE, key);
+      if (task) {
+        tasks.push(task);
+      }
+    }
+
+    return this.sortTasks(tasks);
+  }
+
+  async getTask(taskId: string): Promise<Task | null> {
+    return await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId));
+  }
+
+  private createDefaultTrigger(): CreateTaskRequest['trigger'] {
+    const now = new Date();
+    const isoDate = now.toISOString().slice(0, 10);
+
+    return {
+      type: 'time',
+      frequency: 'once',
+      startDate: isoDate,
+      timeOfDay: '09:00',
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+    };
+  }
+
+  private createDefaultSequence(): CreateTaskRequest['sequence'] {
+    const nodeId = randomUUID();
+    return {
+      nodes: [
+        {
+          id: nodeId,
+          type: 'ask-llm',
+          label: 'Ask AI',
+          description: 'Send a prompt to an agent',
+          config: {
+            agentId: '',
+            promptTemplate: 'Describe the task that should be performed.',
+            inputVariables: [],
+            handoffStrategy: 'append-to-chat'
+          }
+        }
+      ],
+      edges: []
+    };
+  }
+
+  async createTask(payload: CreateTaskRequest): Promise<Task> {
+    const id = randomUUID();
+    const now = new Date().toISOString();
+
+    const task: Task = {
+      id: ensureTaskId(id),
+      name: payload.name || 'Untitled Task',
+      description: payload.description || '',
+      status: payload.status ?? 'draft',
+      trigger: payload.trigger ?? this.createDefaultTrigger(),
+      sequence: payload.sequence ?? this.createDefaultSequence(),
+      createdAt: now,
+      updatedAt: now,
+      lastRunAt: undefined,
+      nextRunAt: undefined
+    };
+
+    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), task);
+    return task;
+  }
+
+  async updateTask(taskId: string, updates: UpdateTaskRequest): Promise<Task> {
+    const existing = await this.getTask(taskId);
+
+    if (!existing) {
+      throw new Error(`Task not found: ${taskId}`);
+    }
+
+    const now = new Date().toISOString();
+
+    const merged: Task = {
+      ...existing,
+      ...updates,
+      // nextRunAt is allowed to be explicitly cleared with null
+      nextRunAt:
+        updates.nextRunAt === undefined
+          ? existing.nextRunAt
+          : updates.nextRunAt ?? undefined,
+      trigger: updates.trigger ?? existing.trigger,
+      sequence: updates.sequence ?? existing.sequence,
+      status: (updates.status ?? existing.status) as TaskStatus,
+      updatedAt: now
+    };
+
+    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(taskId), merged);
+    return merged;
+  }
+
+  async deleteTask(taskId: string): Promise<void> {
+    await this.storageManager.delete(TASK_DATABASE, this.getTaskKey(taskId));
+
+    const runsDb = this.getRunsDatabase(taskId);
+    const runKeys = await this.storageManager.list(runsDb, RUN_KEY_PREFIX);
+    await Promise.all(runKeys.map(key => this.storageManager.delete(runsDb, key)));
+  }
+
+  async listTaskRuns(taskId: string): Promise<TaskRun[]> {
+    const runsDb = this.getRunsDatabase(taskId);
+    const keys = await this.storageManager.list(runsDb, RUN_KEY_PREFIX);
+    const runs: TaskRun[] = [];
+
+    for (const key of keys) {
+      const run = await this.storageManager.get<TaskRun>(runsDb, key);
+      if (run) {
+        runs.push(run);
+      }
+    }
+
+    return this.sortRuns(runs);
+  }
+
+  async getTaskRun(taskId: string, runId: string): Promise<TaskRunDetail | null> {
+    const runsDb = this.getRunsDatabase(taskId);
+    const run = await this.storageManager.get<TaskRunDetail>(runsDb, this.getRunKey(runId));
+    return run ?? null;
+  }
+
+  async recordTaskRun(
+    taskId: string,
+    partialRun: Partial<TaskRunDetail> & Pick<TaskRunDetail, 'status'>
+  ): Promise<TaskRunDetail> {
+    const task = await this.getTask(taskId);
+    if (!task) {
+      throw new Error(`Task not found: ${taskId}`);
+    }
+
+    const runId = partialRun.id ?? randomUUID();
+    const now = new Date().toISOString();
+
+    const run: TaskRunDetail = {
+      id: runId,
+      taskId: ensureTaskId(taskId),
+      startedAt: partialRun.startedAt ?? now,
+      finishedAt: partialRun.finishedAt,
+      status: partialRun.status,
+      summary: partialRun.summary,
+      errorDetails: partialRun.errorDetails,
+      triggerSnapshot: partialRun.triggerSnapshot,
+      actionSnapshot: partialRun.actionSnapshot,
+      logs: partialRun.logs ?? []
+    };
+
+    const runsDb = this.getRunsDatabase(taskId);
+    await this.storageManager.put(runsDb, this.getRunKey(runId), run);
+
+    const updatedTask: Task = {
+      ...task,
+      lastRunAt: run.finishedAt ?? run.startedAt,
+      updatedAt: now
+    };
+
+    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(taskId), updatedTask);
+
+    return run;
+  }
+
+  async getTaskRunList(taskId: string): Promise<TaskRunListResponse> {
+    const runs = await this.listTaskRuns(taskId);
+    return {
+      taskId: ensureTaskId(taskId),
+      runs
+    };
+  }
+
+  async getTaskRunDetail(taskId: string, runId: string): Promise<TaskRunResponse | null> {
+    const run = await this.getTaskRun(taskId, runId);
+    if (!run) {
+      return null;
+    }
+
+    return {
+      taskId: ensureTaskId(taskId),
+      run
+    };
+  }
+}

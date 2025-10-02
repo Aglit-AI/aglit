@@ -12,15 +12,16 @@ export { createModelRouter } from './routers/legacy/model-router';
 export { createMCPHttpRouter } from './routers/mcp-http-router';
 // MCP SDK OAuth integration completed - files removed
 export { createProxyRouter } from './routers/proxy-router';
-export { createSetupRouter } from './routers/setup-router';
-export { createUserOAuthRouter } from './routers/user-oauth-router';
-export { createSubscriptionRouter } from './routers/subscription-router';
-export { createSystemRouter } from './routers/system-router';
 export { createRemoteAccessRouter } from './routers/remote-access-router';
 export { createSessionHistoryRouter } from './routers/session-history-router';
+export { createSetupRouter } from './routers/setup-router';
+export { createSubscriptionRouter } from './routers/subscription-router';
+export { createSystemRouter } from './routers/system-router';
+export { createTaskRouter } from './routers/task-router';
 export { createTerminalProfileRouter } from './routers/terminal-profile-router';
 export { createTerminalSessionsRouter } from './routers/terminal-sessions-router';
 export { createToolProvidersRouter } from './routers/tool-providers-router';
+export { createUserOAuthRouter } from './routers/user-oauth-router';
 export { createUserToolsRouter as createUserRouter } from './routers/user-tools-router';
 export { createVMInstallationRouter, createVMProfileRouter, createVMRouter } from './routers/vm-router';
 
@@ -32,7 +33,6 @@ export { ApiKeyOAuthProvider } from './services/auth/api-key-oauth-provider';
 export { ApiKeyService } from './services/auth/api-key-service';
 export { AutoUpdaterService } from './services/core/auto-updater-service';
 export { BrowserService } from './services/core/browser-service';
-export { SessionHistoryService } from './services/session-history-service';
 export { SessionManager } from './services/core/session-manager';
 export { TerminalService } from './services/core/terminal-service';
 export { AgentChatService } from './services/legacy/agent-chat-service';
@@ -42,10 +42,12 @@ export { ProxyService } from './services/legacy/proxy-service';
 export { BrowserProfileService } from './services/profile/browser-profile-service';
 export { TerminalProfileService } from './services/profile/terminal-profile-service';
 export { OAuthCredentialService } from './services/remote/oauth-credential-service';
+export { SessionHistoryService } from './services/session-history-service';
 export { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';
-export { UserInformationService } from './services/user/user-information-service';
-export { UserToolsService } from './services/tool/user-tools-service';
+export { TaskService } from './services/task/task-service';
 export { ToolsProviderService } from './services/tool/tools-provider-service';
+export { UserToolsService } from './services/tool/user-tools-service';
+export { UserInformationService } from './services/user/user-information-service';
 export { VMProfileService } from './services/vm-profile-service';
 export { VMService } from './services/vm-service';
 // RSA services
@@ -65,8 +67,12 @@ export { StorageFactory } from './services/core/storage-factory';
 
 
 // Export tools and utilities
+export { BrowserBuilderProvider } from './tools/providers/browser-builder/browser-builder-provider';
 export { BrowserProvider } from './tools/providers/browser/browser-provider';
+
 export { OAuthManager } from './tools/auth/oauth-manager';
+export { TerminalBuilderProvider } from './tools/providers/terminal-builder/terminal-builder-provider';
+export { TerminalProvider } from './tools/providers/terminal/terminal-provider';
 export { ToolRegistry } from './tools/tool-registry';
 export { BaseRouter } from './utils/base-router';
 export { RouteRegistry } from './utils/route-registry';

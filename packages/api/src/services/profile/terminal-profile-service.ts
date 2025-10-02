@@ -24,6 +24,7 @@ export interface TerminalProfile {
   updatedAt: Date;
   lastUsed?: Date;
   isActive: boolean;
+  version?: number;
   settings: {
     securitySettings?: TerminalSecuritySettings;
     metadata?: {
@@ -82,7 +83,8 @@ const MANAGED_TERMINAL_PROFILES = [
       timeoutSeconds: 600,
       maxProcesses: 5,
       primaryProvider: 'default' as const
-    }
+    },
+    version: 1
   },
   {
     id: 'terminal-profile-no-sandbox',
@@ -94,7 +96,8 @@ const MANAGED_TERMINAL_PROFILES = [
       allowedCommands: ['*'],
       allowedDirectories: ['*'],
       primaryProvider: 'default' as const
-    }
+    },
+    version: 1
   }
 ] as const;
 
@@ -190,6 +193,8 @@ export class TerminalProfileService {
             lastUsed: storedProfile.lastUsed ? new Date(storedProfile.lastUsed) : undefined
           };
 
+          profile.version = typeof storedProfile.version === 'number' ? storedProfile.version : 1;
+
           this.profiles.set(profileId, profile);
         } catch (error) {
           console.error(`Failed to load terminal profile ${profileId}:`, error);
@@ -226,7 +231,8 @@ export class TerminalProfileService {
         ...profile,
         createdAt: profile.createdAt.toISOString(),
         updatedAt: profile.updatedAt.toISOString(),
-        lastUsed: profile.lastUsed ? profile.lastUsed.toISOString() : undefined
+        lastUsed: profile.lastUsed ? profile.lastUsed.toISOString() : undefined,
+        version: profile.version ?? 1
       };
 
       await this.storageManager.put(this.databaseKey, profile.id, serializedProfile);
@@ -281,6 +287,7 @@ export class TerminalProfileService {
       createdAt: now,
       updatedAt: now,
       isActive: false,
+      version: 1,
       settings: request.settings || {}
     };
 
@@ -318,6 +325,7 @@ export class TerminalProfileService {
     }
 
     await this.saveProfile(profile);
+    this.profiles.set(profileId, profile);
 
     console.log(`✅ [TerminalProfileService] Created terminal profile: ${profile.name} (${profileId})`);
 
@@ -404,6 +412,7 @@ export class TerminalProfileService {
       };
     }
 
+    profile.version = (profile.version ?? 1) + 1;
     profile.updatedAt = new Date();
 
     await this.saveProfile(profile);
@@ -541,6 +550,9 @@ export class TerminalProfileService {
       updatedAt: now,
       lastUsed: baseProfile?.lastUsed,
       isActive: baseProfile?.isActive ?? false,
+      version: baseProfile
+        ? (baseProfile.version ?? 1) + 1
+        : definition.version ?? 1,
       settings: {
         ...(baseProfile?.settings || {}),
         securitySettings,
@@ -563,6 +575,7 @@ export class TerminalProfileService {
     }
 
     await this.saveProfile(managedProfile);
+    this.profiles.set(managedProfile.id, managedProfile);
   }
 
   private async removeProfileInternal(profileId: string, profile: TerminalProfile): Promise<void> {

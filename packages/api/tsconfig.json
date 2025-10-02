@@ -17,7 +17,8 @@
     "types": ["node", "react", "react-dom"],
     "paths": {
       "@aglit-ai/shared-ui": ["../shared-ui/src"],
-      "@aglit-ai/types": ["../types/src"],
+      "@aglit-ai/types": ["../types/dist/index"],
+      "@aglit-ai/types/*": ["../types/dist/*"],
       "@/*": ["./src/*"],
       "@modelcontextprotocol/sdk/server": [
         "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/server/index"

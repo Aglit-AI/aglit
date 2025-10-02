@@ -1,0 +1,101 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AgentConfigReference",
+  "description": "Simplified agent configuration used by the Agent Builder and related tooling.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "Stable identifier for the agent (UUID string)."
+    },
+    "name": {
+      "type": "string",
+      "description": "Human friendly name displayed in the product."
+    },
+    "shortDescription": {
+      "type": "string",
+      "description": "Short marketing-style summary shown in lists."
+    },
+    "systemPrompt": {
+      "type": "string",
+      "description": "Primary system instructions that define the agent's behaviour."
+    },
+    "toolIds": {
+      "type": "array",
+      "description": "Tools the agent can call. NOTE: values must always be plain string tool IDs (for example \"google_drive_list\").",
+      "items": {
+        "type": "string"
+      }
+    },
+    "toolIdToAgentSpecificToolContext": {
+      "type": "object",
+      "description": "Per-tool overrides applied when the agent uses a tool.",
+      "additionalProperties": {
+        "$ref": "#/definitions/AgentToolSettings"
+      }
+    },
+    "categories": {
+      "type": "array",
+      "description": "Optional categories used to group the agent in the catalog.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "picture": {
+      "type": "string",
+      "description": "Optional image URL or data URI used as the agent avatar."
+    },
+    "examplePhrases": {
+      "type": "array",
+      "description": "Example utterances that help users understand how to engage the agent.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "startDirectory": {
+      "type": "string",
+      "description": "Default working directory for filesystem-aware tools."
+    },
+    "version": {
+      "type": "number",
+      "description": "Read-only version number populated by the backend."
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO timestamp when the agent was created."
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO timestamp when the agent was last updated."
+    }
+  },
+  "required": ["id", "toolIds"],
+  "definitions": {
+    "AgentToolSettings": {
+      "type": "object",
+      "description": "Overrides applied to a specific tool when this agent invokes it.",
+      "additionalProperties": false,
+      "properties": {
+        "customDescription": {
+          "type": "string",
+          "description": "Optional helper text shown to the model when this tool is available."
+        },
+        "fixedInputs": {
+          "type": "object",
+          "description": "Pre-filled arguments appended when the tool runs."
+        },
+        "autoExecute": {
+          "type": "boolean",
+          "description": "Allow the tool to run without explicit user confirmation."
+        },
+        "securitySettings": {
+          "type": "object",
+          "description": "Extra flags or security controls specific to the tool."
+        }
+      }
+    }
+  }
+}

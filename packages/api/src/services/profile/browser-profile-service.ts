@@ -20,7 +20,8 @@ const MANAGED_BROWSER_PROFILES = [
           'https://*.local:*'
         ]
       }
-    }
+    },
+    version: 1
   },
   {
     id: 'browser-profile-global',
@@ -29,7 +30,8 @@ const MANAGED_BROWSER_PROFILES = [
     description: 'Full internet access with no restrictions',
     settings: {
       securitySettings: {}
-    }
+    },
+    version: 1
   }
 ] as const;
 
@@ -45,6 +47,7 @@ export interface BrowserProfile {
   updatedAt: Date;
   lastUsed?: Date;
   isActive: boolean;
+  version?: number;
   settings: {
     securitySettings?: BrowserSecuritySettings;
     // Future extensibility for profile-specific settings
@@ -119,6 +122,8 @@ export class BrowserProfileService {
             lastUsed: storedProfile.lastUsed ? new Date(storedProfile.lastUsed) : undefined
           };
 
+          profile.version = typeof storedProfile.version === 'number' ? storedProfile.version : 1;
+
           this.profiles.set(profileId, profile);
         } catch (error) {
           console.error(`Failed to load profile ${profileId}:`, error);
@@ -151,7 +156,8 @@ export class BrowserProfileService {
         ...profile,
         createdAt: profile.createdAt.toISOString(),
         updatedAt: profile.updatedAt.toISOString(),
-        lastUsed: profile.lastUsed ? profile.lastUsed.toISOString() : undefined
+        lastUsed: profile.lastUsed ? profile.lastUsed.toISOString() : undefined,
+        version: profile.version ?? 1
       };
 
       await this.storageManager.put(this.databaseKey, profile.id, serializedProfile);
@@ -207,10 +213,12 @@ export class BrowserProfileService {
       createdAt: now,
       updatedAt: now,
       isActive: false,
+      version: 1,
       settings: request.settings || {}
     };
 
     await this.saveProfile(profile);
+    this.profiles.set(profileId, profile);
 
     console.log(`✅ [BrowserProfileService] Created profile: ${profile.name} (${profileId})`);
 
@@ -275,10 +283,27 @@ export class BrowserProfileService {
     if (request.name !== undefined) profile.name = request.name;
     if (request.description !== undefined) profile.description = request.description;
     if (request.settings !== undefined) {
-      profile.settings = { ...profile.settings, ...request.settings };
+      const mergedSettings = { ...profile.settings, ...request.settings };
+
+      if (request.settings.securitySettings) {
+        mergedSettings.securitySettings = {
+          ...(profile.settings?.securitySettings || {}),
+          ...request.settings.securitySettings
+        };
+      }
+
+      if (request.settings.metadata) {
+        mergedSettings.metadata = {
+          ...(profile.settings?.metadata || {}),
+          ...request.settings.metadata
+        };
+      }
+
+      profile.settings = mergedSettings;
     }
 
     profile.updatedAt = new Date();
+    profile.version = (profile.version ?? 1) + 1;
 
     await this.saveProfile(profile);
 
@@ -426,6 +451,9 @@ export class BrowserProfileService {
       updatedAt: now,
       lastUsed: baseProfile?.lastUsed,
       isActive: baseProfile?.isActive ?? false,
+      version: baseProfile
+        ? (baseProfile.version ?? 1) + 1
+        : definition.version ?? 1,
       settings: {
         ...(definition.settings || {}),
         ...(baseProfile?.settings || {}),
@@ -448,5 +476,6 @@ export class BrowserProfileService {
     }
 
     await this.saveProfile(managedProfile);
+    this.profiles.set(managedProfile.id, managedProfile);
   }
 }

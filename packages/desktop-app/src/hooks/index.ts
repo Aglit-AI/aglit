@@ -29,6 +29,16 @@ export {
   useGetAgentContexts,
 } from './useAgents';
 
+// Task management hooks
+export {
+  useTasks,
+  useCreateTask,
+  useUpdateTask,
+  useDeleteTask,
+  useTaskRuns,
+  useRecordTaskRun,
+} from './useTasks';
+
 // Re-export types from the original location for backward compatibility
 export type {
   MCPConnection,

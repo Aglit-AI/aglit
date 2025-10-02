@@ -13,8 +13,8 @@
     "paths": {
       "@aglit-ai/api": ["../api/src"],
       "@aglit-ai/api/*": ["../api/src/*"],
-      "@aglit-ai/types": ["../types/src"],
-      "@aglit-ai/types/*": ["../types/src/*"],
+      "@aglit-ai/types": ["../types/dist/index"],
+      "@aglit-ai/types/*": ["../types/dist/*"],
       "@electron/*": ["electron/*"],
       "@modelcontextprotocol/sdk/server": [
         "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/server/index"

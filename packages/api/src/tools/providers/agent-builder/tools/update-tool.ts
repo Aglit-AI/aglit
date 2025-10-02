@@ -1,4 +1,4 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { CallToolResult, ExtendedJSONSchema, ToolBuilderRequest, UPDATE_TOOL_INPUT_SCHEMA } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../../tool-registry';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 import * as fs from 'fs';
@@ -34,43 +34,7 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
   }
 
   get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        toolId: {
-          type: 'string',
-          description: 'Tool ID (directory name in ~/.aglit-ai/tools/)'
-        },
-        mainScript: {
-          type: 'string',
-          description: 'Updated main.sh script content (optional)'
-        },
-        implementationFiles: {
-          type: 'array',
-          description: 'Implementation files to update or create',
-          items: {
-            type: 'object',
-            properties: {
-              path: {
-                type: 'string',
-                description: 'Relative path within implementation/ (e.g. utils.ts)'
-              },
-              content: {
-                type: 'string',
-                description: 'File contents'
-              }
-            },
-            required: ['path', 'content']
-          }
-        },
-        createBackup: {
-          type: 'boolean',
-          description: 'Create backup before updating (default: true)',
-          default: true
-        }
-      },
-      required: ['toolId']
-    };
+    return UPDATE_TOOL_INPUT_SCHEMA as unknown as ExtendedJSONSchema;
   }
 
   get outputSchema() {
@@ -88,7 +52,7 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
 
   async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
-      const { toolId, mainScript, implementationFiles, createBackup = true } = args;
+      const { toolId, mainScript, implementationFiles, createBackup = true } = args as ToolBuilderRequest;
 
       if (!toolId) {
         return this.createErrorResult('toolId is required');

@@ -15,6 +15,7 @@ import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { useToastStore } from './hooks/useToast';
 import { useSubscriptionSync } from './hooks/useUser';
 import { AgentsPage } from './pages/agent/AgentsPage';
+import { TasksPage } from './pages/task/TasksPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { HomePage } from './pages/HomePage';
 import { TerminalPage } from './pages/terminal/TerminalPage';
@@ -307,6 +308,11 @@ export default function App() {
                   {currentView === 'agents' && (
                     <div className="absolute inset-0 animate-page-transition">
                       <AgentsPage />
+                    </div>
+                  )}
+                  {currentView === 'tasks' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <TasksPage />
                     </div>
                   )}
                   {currentView === 'tools' && (

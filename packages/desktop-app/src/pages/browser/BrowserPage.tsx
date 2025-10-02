@@ -1,8 +1,8 @@
-import { Edit3, Globe, History, Info, Shield, Trash2 } from 'lucide-react';
+import { Edit3, Globe, History, Info, RotateCcw, Shield, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { OnlineStatusIndicator } from '../../components/agents/OnlineStatusIndicator';
-import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../../components/layouts';
+import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, PageFooter, TabConfig, TwoPaneLayout, type FooterAction } from '../../components/layouts';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
@@ -24,13 +24,63 @@ interface BrowserProfile extends BaseListItem {
   };
 }
 
+const isDefaultProfile = (profile: BrowserProfile) => profile.isDefault === true;
 
-const ProfileInfoTabContent = ({ item, onUpdateProfile }: { item: BrowserProfile; onUpdateProfile?: (profileId: string, details: { name: string; description: string }) => Promise<void> }) => (
-  <ProfileInfoTab item={item} onUpdateProfile={onUpdateProfile} />
+
+const ProfileInfoTabContent = ({
+  item,
+  onUpdateProfile,
+  onDirtyChange,
+  onSavingChange,
+  resetSignal,
+  saveSignal,
+  disabled
+}: {
+  item: BrowserProfile;
+  onUpdateProfile?: (profileId: string, details: { name: string; description: string }) => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
+  resetSignal?: number;
+  saveSignal?: number;
+  disabled?: boolean;
+}) => (
+  <ProfileInfoTab
+    item={item}
+    onUpdateProfile={onUpdateProfile}
+    onDirtyChange={onDirtyChange}
+    onSavingChange={onSavingChange}
+    resetSignal={resetSignal}
+    saveSignal={saveSignal}
+    disabled={disabled}
+  />
 );
 
-const SecuritySettingsTabContent = ({ item, onUpdate }: { item: BrowserProfile; onUpdate?: () => void }) => (
-  <SecuritySettingsTab item={item} onUpdate={onUpdate} />
+const SecuritySettingsTabContent = ({
+  item,
+  onUpdate,
+  onDirtyChange,
+  onSavingChange,
+  resetSignal,
+  saveSignal,
+  disabled
+}: {
+  item: BrowserProfile;
+  onUpdate?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
+  resetSignal?: number;
+  saveSignal?: number;
+  disabled?: boolean;
+}) => (
+  <SecuritySettingsTab
+    item={item}
+    onUpdate={onUpdate}
+    onDirtyChange={onDirtyChange}
+    onSavingChange={onSavingChange}
+    resetSignal={resetSignal}
+    saveSignal={saveSignal}
+    disabled={disabled}
+  />
 );
 
 const SessionHistoryTabContent = ({ item }: { item: BrowserProfile }) => (
@@ -56,6 +106,13 @@ export function BrowserPage() {
   const [editProfileDescription, setEditProfileDescription] = useState('');
   const [editProfileCategory, setEditProfileCategory] = useState('');
   const [newProfileCategory, setNewProfileCategory] = useState('');
+  const [profileInfoDirty, setProfileInfoDirty] = useState(false);
+  const [securityDirty, setSecurityDirty] = useState(false);
+  const [profileInfoSaving, setProfileInfoSaving] = useState(false);
+  const [securitySaving, setSecuritySaving] = useState(false);
+  const [profileSaveSignal, setProfileSaveSignal] = useState(0);
+  const [securitySaveSignal, setSecuritySaveSignal] = useState(0);
+  const [resetSignal, setResetSignal] = useState(0);
 
   const loadProfiles = useCallback(async () => {
     try {
@@ -93,6 +150,7 @@ export function BrowserPage() {
 
   // Get selected profile
   const selectedProfile = profiles.find(profile => profile.id === selectedProfileId) || null;
+  const isSelectedProfileDefault = selectedProfile ? isDefaultProfile(selectedProfile) : false;
 
   // Filtering logic
   const filteredProfiles = profiles.filter(profile => {
@@ -152,6 +210,22 @@ export function BrowserPage() {
     }
   }, [profiles, setProfiles]);
 
+  const handleProfileInfoDirtyChange = useCallback((dirty: boolean) => {
+    setProfileInfoDirty(dirty);
+  }, []);
+
+  const handleSecurityDirtyChange = useCallback((dirty: boolean) => {
+    setSecurityDirty(dirty);
+  }, []);
+
+  const handleProfileInfoSavingChange = useCallback((saving: boolean) => {
+    setProfileInfoSaving(saving);
+  }, []);
+
+  const handleSecuritySavingChange = useCallback((saving: boolean) => {
+    setSecuritySaving(saving);
+  }, []);
+
   const tabs: TabConfig[] = useMemo(() => [
     {
       id: 'info',
@@ -159,7 +233,12 @@ export function BrowserPage() {
       icon: <Info size={16} />,
       component: ProfileInfoTabContent,
       additionalProps: {
-        onUpdateProfile: handleProfileDetailsUpdate
+        onUpdateProfile: handleProfileDetailsUpdate,
+        onDirtyChange: handleProfileInfoDirtyChange,
+        onSavingChange: handleProfileInfoSavingChange,
+        resetSignal,
+        saveSignal: profileSaveSignal,
+        disabled: isSelectedProfileDefault
       }
     },
     {
@@ -169,6 +248,11 @@ export function BrowserPage() {
       component: SecuritySettingsTabContent,
       additionalProps: {
         onUpdate: loadProfiles,
+        onDirtyChange: handleSecurityDirtyChange,
+        onSavingChange: handleSecuritySavingChange,
+        resetSignal,
+        saveSignal: securitySaveSignal,
+        disabled: isSelectedProfileDefault
       },
     },
     {
@@ -177,7 +261,7 @@ export function BrowserPage() {
       icon: <History size={16} />,
       component: SessionHistoryTabContent,
     },
-  ], [handleProfileDetailsUpdate, loadProfiles]);
+  ], [handleProfileDetailsUpdate, handleProfileInfoDirtyChange, handleSecurityDirtyChange, loadProfiles, resetSignal]);
 
   // Action handlers
   const handleLaunchProfile = async (profileId: string) => {
@@ -341,26 +425,8 @@ export function BrowserPage() {
     }
   };
 
-  // Check if a profile is a default profile (cannot be edited or deleted)
-  const isDefaultProfile = (profile: BrowserProfile) => {
-    return profile.isDefault === true;
-  };
-
   // Actions for detail panel
   const actions: ActionConfig[] = selectedProfile ? [
-    {
-      id: 'delete',
-      label: 'Delete Profile',
-      variant: 'destructive',
-      icon: <Trash2 size={16} />,
-      onClick: () => {
-        if (confirm(`Are you sure you want to delete "${selectedProfile.name}"? This action cannot be undone.`)) {
-          // TODO: Implement delete browser profile functionality
-          console.log('Delete browser profile:', selectedProfile.id);
-        }
-      },
-      disabled: isDefaultProfile(selectedProfile)
-    },
     {
       id: 'launch',
       label: launchingProfiles.has(selectedProfile.id) ? 'Launching...' : 'Launch',
@@ -368,6 +434,59 @@ export function BrowserPage() {
       icon: <Globe size={16} />,
       loading: launchingProfiles.has(selectedProfile.id),
       onClick: () => handleLaunchProfile(selectedProfile.id)
+    }
+  ] : [];
+
+  const hasUnsavedChanges = profileInfoDirty || securityDirty;
+
+  useEffect(() => {
+    setProfileInfoDirty(false);
+    setSecurityDirty(false);
+    setResetSignal(prev => prev + 1);
+  }, [selectedProfile?.id]);
+
+  const handleFooterReset = useCallback(() => {
+    setResetSignal(prev => prev + 1);
+    setProfileInfoDirty(false);
+    setSecurityDirty(false);
+  }, []);
+
+  const handleFooterSave = useCallback(() => {
+    if (!hasUnsavedChanges || isSelectedProfileDefault || profileInfoSaving || securitySaving) {
+      return;
+    }
+    setProfileSaveSignal(prev => prev + 1);
+    setSecuritySaveSignal(prev => prev + 1);
+  }, [hasUnsavedChanges, isSelectedProfileDefault, profileInfoSaving, securitySaving]);
+
+  const leftFooterActions: FooterAction[] = selectedProfile ? [
+    {
+      id: 'reset',
+      label: 'Reset Changes',
+      variant: 'secondary',
+      icon: <RotateCcw size={16} />,
+      onClick: handleFooterReset,
+      disabled: !hasUnsavedChanges || profileInfoSaving || securitySaving || isSelectedProfileDefault
+    },
+    {
+      id: 'delete',
+      label: 'Delete Profile',
+      variant: 'danger',
+      icon: <Trash2 size={16} />,
+      onClick: () => { void handleDeleteProfile(); },
+      disabled: isSelectedProfileDefault || profileInfoSaving || securitySaving,
+      tooltip: isSelectedProfileDefault ? 'Default profiles cannot be deleted' : undefined
+    }
+  ] : [];
+
+  const rightFooterActions: FooterAction[] = selectedProfile ? [
+    {
+      id: 'save',
+      label: 'Save Changes',
+      variant: 'primary',
+      onClick: handleFooterSave,
+      disabled: !hasUnsavedChanges || isSelectedProfileDefault,
+      loading: profileInfoSaving || securitySaving
     }
   ] : [];
 
@@ -437,40 +556,53 @@ export function BrowserPage() {
           noResultsDescription="Try a different search term"
         />
 
-        <DetailPanel
-          item={selectedProfile}
-          tabs={tabs}
-          actions={actions}
-          title={selectedProfile ? (
-            <div className="flex items-center gap-2">
-              <span>{selectedProfile.name}</span>
-              {!isDefaultProfile(selectedProfile) && (
-                <div className="flex items-center">
-                  <button
-                    onClick={handleEditProfile}
-                    className="p-1 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
-                    title="Edit profile"
-                  >
-                    <Edit3 size={14} />
-                  </button>
-                  <button
-                    onClick={handleDeleteProfile}
-                    className="p-1 text-neutral-400 hover:text-red-600 dark:text-neutral-500 dark:hover:text-red-400 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
-                    title="Delete profile"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              )}
+        <div className="flex-1 flex flex-col min-h-0">
+          <DetailPanel
+            item={selectedProfile}
+            tabs={tabs}
+            actions={actions}
+            title={selectedProfile ? (
+              <div className="flex items-center gap-2">
+                <span>{selectedProfile.name}</span>
+                {!isDefaultProfile(selectedProfile) && (
+                  <div className="flex items-center">
+                    <button
+                      onClick={handleEditProfile}
+                      className="p-1 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
+                      title="Edit profile"
+                    >
+                      <Edit3 size={14} />
+                    </button>
+                    <button
+                      onClick={handleDeleteProfile}
+                      className="p-1 text-neutral-400 hover:text-red-600 dark:text-neutral-500 dark:hover:text-red-400 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
+                      title="Delete profile"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : undefined}
+            subtitle={selectedProfile?.description || 'Browser automation profile'}
+            emptyStateTitle="Select a browser profile to view details"
+            emptyStateDescription="Create a new profile or choose one from the list"
+            headerPaddingClassName="px-6 sm:px-8 lg:px-12"
+            tabPaddingClassName="px-6 sm:px-8 lg:px-12"
+            contentPaddingClassName="px-6 sm:px-8 lg:px-12"
+          />
+
+          {(leftFooterActions.length > 0 || rightFooterActions.length > 0) && (
+            <div className="h-[70px] border-t border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900">
+              <PageFooter
+                leftActions={leftFooterActions}
+                rightActions={rightFooterActions}
+                className="h-full"
+                paddingClassName="px-6 sm:px-8 lg:px-12"
+              />
             </div>
-          ) : undefined}
-          subtitle={selectedProfile?.description || 'Browser automation profile'}
-          emptyStateTitle="Select a browser profile to view details"
-          emptyStateDescription="Create a new profile or choose one from the list"
-          headerPaddingClassName="px-6 sm:px-8 lg:px-12"
-          tabPaddingClassName="px-6 sm:px-8 lg:px-12"
-          contentPaddingClassName="px-6 sm:px-8 lg:px-12"
-        />
+          )}
+        </div>
       </TwoPaneLayout>
 
       {/* Create Profile Modal */}

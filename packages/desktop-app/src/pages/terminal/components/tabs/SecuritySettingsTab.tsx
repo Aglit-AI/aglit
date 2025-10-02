@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle, HelpCircle, Loader2, RotateCcw } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, CheckCircle, HelpCircle, RotateCcw } from 'lucide-react';
 
 import { typography } from '../../../../components/layouts';
 import { TerminalSecuritySettings } from '@aglit-ai/types';
@@ -16,6 +16,11 @@ interface TerminalProfile {
 interface SecuritySettingsTabProps {
   item: TerminalProfile;
   onUpdateSecurity?: (profileId: string, config: TerminalSecuritySettings) => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
+  resetSignal?: number;
+  saveSignal?: number;
+  disabled?: boolean;
 }
 
 const DEFAULT_ALLOWED_DIRECTORIES = ['${workspace}', '${session}', '/tmp'];
@@ -40,7 +45,15 @@ const DEFAULT_ALLOWED_COMMANDS = [
   'df'
 ];
 
-export function SecuritySettingsTab({ item, onUpdateSecurity }: SecuritySettingsTabProps) {
+export function SecuritySettingsTab({
+  item,
+  onUpdateSecurity,
+  onDirtyChange,
+  onSavingChange,
+  resetSignal,
+  saveSignal,
+  disabled = false
+}: SecuritySettingsTabProps) {
   const currentSecurity = useMemo(
     () => item.settings?.securitySettings || item.settings?.sandbox,
     [item.settings?.securitySettings, item.settings?.sandbox]
@@ -52,38 +65,51 @@ export function SecuritySettingsTab({ item, onUpdateSecurity }: SecuritySettings
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const initialCommandsRef = useRef('');
+  const initialDirectoriesRef = useRef(DEFAULT_ALLOWED_DIRECTORIES.join('\n'));
+  const lastSaveSignalRef = useRef<number | undefined>(saveSignal);
+
   useEffect(() => {
-    if (currentSecurity?.allowedCommands?.length) {
-      if (currentSecurity.allowedCommands.includes('*')) {
-        setCommandsInput('*');
-      } else {
-        setCommandsInput(currentSecurity.allowedCommands.join('\n'));
+    const commandsString = (() => {
+      if (currentSecurity?.allowedCommands?.length) {
+        if (currentSecurity.allowedCommands.includes('*')) {
+          return '*';
+        }
+        return currentSecurity.allowedCommands.join('\n');
       }
-    } else {
-      setCommandsInput(DEFAULT_ALLOWED_COMMANDS.join('\n'));
-    }
+      return DEFAULT_ALLOWED_COMMANDS.join('\n');
+    })();
 
     const directories = currentSecurity?.allowedDirectories?.length
       ? currentSecurity.allowedDirectories
       : DEFAULT_ALLOWED_DIRECTORIES;
-    setDirectoriesInput(directories.join('\n'));
+    const directoriesString = directories.join('\n');
+
+    setCommandsInput(commandsString);
+    setDirectoriesInput(directoriesString);
     setSuccessMessage(null);
     setErrorMessage(null);
+    initialCommandsRef.current = commandsString;
+    initialDirectoriesRef.current = directoriesString;
   }, [currentSecurity?.allowedCommands, currentSecurity?.allowedDirectories, item.id]);
 
-  const handleResetDefaults = () => {
+  const handleResetDefaults = useCallback(() => {
+    if (disabled) {
+      return;
+    }
     setCommandsInput(DEFAULT_ALLOWED_COMMANDS.join('\n'));
     setDirectoriesInput(DEFAULT_ALLOWED_DIRECTORIES.join('\n'));
     setSuccessMessage(null);
     setErrorMessage(null);
-  };
+  }, [disabled]);
 
-  const handleSave = async () => {
-    if (!onUpdateSecurity) {
+  const handleSave = useCallback(async () => {
+    if (disabled || !onUpdateSecurity) {
       return;
     }
 
     setSaving(true);
+    onSavingChange?.(true);
     setSuccessMessage(null);
     setErrorMessage(null);
 
@@ -120,12 +146,15 @@ export function SecuritySettingsTab({ item, onUpdateSecurity }: SecuritySettings
     try {
       await onUpdateSecurity(item.id, config);
       setSuccessMessage('Security settings updated.');
+      initialCommandsRef.current = commandsInput;
+      initialDirectoriesRef.current = directoriesInput;
     } catch (error) {
       setErrorMessage('Failed to update security settings. Please try again.');
     } finally {
       setSaving(false);
+      onSavingChange?.(false);
     }
-  };
+  }, [commandsInput, currentSecurity?.workingDirectory, directoriesInput, disabled, item.id, onSavingChange, onUpdateSecurity]);
 
   const securitySummary = useMemo(() => {
     const commandList = currentSecurity?.allowedCommands;
@@ -144,6 +173,68 @@ export function SecuritySettingsTab({ item, onUpdateSecurity }: SecuritySettings
 
     return { commandLabel, directoryLabel };
   }, [currentSecurity?.allowedCommands, currentSecurity?.allowedDirectories]);
+
+  const normalizeMultiline = useCallback((value: string) => {
+    return value
+      .split('\n')
+      .map(line => line.trim())
+      .filter(Boolean);
+  }, []);
+
+  const hasPendingChanges = useMemo(() => {
+    const currentCommands = normalizeMultiline(initialCommandsRef.current);
+    const nextCommands = normalizeMultiline(commandsInput);
+    const currentDirectories = normalizeMultiline(initialDirectoriesRef.current);
+    const nextDirectories = normalizeMultiline(directoriesInput);
+
+    return (
+      JSON.stringify(nextCommands) !== JSON.stringify(currentCommands) ||
+      JSON.stringify(nextDirectories) !== JSON.stringify(currentDirectories)
+    );
+  }, [commandsInput, directoriesInput, normalizeMultiline]);
+
+  useEffect(() => {
+    onDirtyChange?.(hasPendingChanges);
+  }, [hasPendingChanges, onDirtyChange]);
+
+  const lastResetSignalRef = useRef<number | undefined>(resetSignal);
+
+  useEffect(() => {
+    if (resetSignal === undefined) {
+      return;
+    }
+
+    if (lastResetSignalRef.current === undefined) {
+      lastResetSignalRef.current = resetSignal;
+      return;
+    }
+
+    if (resetSignal !== lastResetSignalRef.current) {
+      setCommandsInput(initialCommandsRef.current);
+      setDirectoriesInput(initialDirectoriesRef.current);
+      setSuccessMessage(null);
+      setErrorMessage(null);
+      lastResetSignalRef.current = resetSignal;
+    }
+  }, [resetSignal]);
+
+  useEffect(() => {
+    if (saveSignal === undefined || disabled) {
+      return;
+    }
+
+    if (lastSaveSignalRef.current === undefined) {
+      lastSaveSignalRef.current = saveSignal;
+      return;
+    }
+
+    if (saveSignal !== lastSaveSignalRef.current) {
+      lastSaveSignalRef.current = saveSignal;
+      handleSave().catch(error => {
+        console.error('Failed to save terminal security settings from footer:', error);
+      });
+    }
+  }, [saveSignal, disabled, handleSave]);
 
   return (
     <div className={typography.container}>
@@ -173,7 +264,8 @@ export function SecuritySettingsTab({ item, onUpdateSecurity }: SecuritySettings
                 }}
                 placeholder="ls\nnpm\ngit"
                 rows={4}
-                className="w-full px-3 py-2 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                className="w-full px-3 py-2 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:bg-neutral-200 dark:disabled:bg-neutral-800 disabled:cursor-not-allowed"
+                disabled={disabled}
               />
               <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">
                 Leave blank to keep the default safe commands and list additional binaries to expand the allowlist.
@@ -193,7 +285,8 @@ export function SecuritySettingsTab({ item, onUpdateSecurity }: SecuritySettings
                 }}
                 placeholder={'${workspace}\n${session}\n/tmp'}
                 rows={4}
-                className="w-full px-3 py-2 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                className="w-full px-3 py-2 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:bg-neutral-200 dark:disabled:bg-neutral-800 disabled:cursor-not-allowed"
+                disabled={disabled}
               />
               <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1 flex flex-wrap items-center gap-2">
                 <span className="flex items-center gap-1">
@@ -225,14 +318,14 @@ export function SecuritySettingsTab({ item, onUpdateSecurity }: SecuritySettings
               </p>
             </div>
 
-            {errorMessage && (
+            {!disabled && errorMessage && (
               <div className={`${typography.infoBox.amber} flex items-center gap-2`}>
                 <AlertCircle className="w-4 h-4" />
                 <span className={typography.small}>{errorMessage}</span>
               </div>
             )}
 
-            {successMessage && (
+            {!disabled && successMessage && (
               <div className={`${typography.infoBox.green} flex items-center gap-2`}>
                 <CheckCircle className="w-4 h-4" />
                 <span className={typography.small}>{successMessage}</span>
@@ -243,28 +336,15 @@ export function SecuritySettingsTab({ item, onUpdateSecurity }: SecuritySettings
               <button
                 type="button"
                 onClick={handleResetDefaults}
-                disabled={saving}
+                disabled={saving || disabled}
                 className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium border rounded-lg transition-colors ${
-                  saving
+                  saving || disabled
                     ? 'border-neutral-200 text-neutral-400 cursor-not-allowed dark:border-neutral-700 dark:text-neutral-600'
                     : 'border-neutral-300 text-neutral-600 hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-300 dark:hover:bg-neutral-700'
                 }`}
               >
                 <RotateCcw className="w-4 h-4" />
                 Restore Defaults
-              </button>
-              <button
-                type="button"
-                onClick={handleSave}
-                disabled={saving || !onUpdateSecurity}
-                className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg text-white transition-colors ${
-                  saving || !onUpdateSecurity
-                    ? 'bg-primary-400 cursor-not-allowed'
-                    : 'bg-primary-600 hover:bg-primary-700'
-                }`}
-              >
-                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
-                {saving ? 'Saving...' : 'Save Security Rules'}
               </button>
             </div>
           </div>

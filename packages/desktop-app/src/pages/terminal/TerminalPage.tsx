@@ -1,8 +1,8 @@
-import { HelpCircle, History, Info, Shield, Terminal, Trash2 } from 'lucide-react';
+import { HelpCircle, History, Info, RotateCcw, Shield, Terminal, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { TerminalSecuritySettings } from '@aglit-ai/types';
-import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../../components/layouts';
+import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, PageFooter, TabConfig, TwoPaneLayout, type FooterAction } from '../../components/layouts';
 import api from '../../hooks/api';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
@@ -23,19 +23,45 @@ interface TerminalProfile extends BaseListItem {
 interface TerminalProfileInfoTabProps {
   item: TerminalProfile;
   onUpdateProfile?: (profileId: string, details: { name: string; description: string }) => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
+  resetSignal?: number;
+  onSavingChange?: (saving: boolean) => void;
+  saveSignal?: number;
+  disabled?: boolean;
 }
 
 interface TerminalSecurityTabProps {
   item: TerminalProfile;
   onUpdateSecurity?: (profileId: string, config: TerminalSecuritySettings) => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
+  resetSignal?: number;
+  onSavingChange?: (saving: boolean) => void;
+  saveSignal?: number;
+  disabled?: boolean;
 }
 
-const TerminalProfileInfoTabContent = ({ item, onUpdateProfile }: TerminalProfileInfoTabProps) => (
-  <ProfileInfoTab item={item} onUpdateProfile={onUpdateProfile} />
+const TerminalProfileInfoTabContent = ({ item, onUpdateProfile, onDirtyChange, onSavingChange, resetSignal, saveSignal, disabled }: TerminalProfileInfoTabProps) => (
+  <ProfileInfoTab
+    item={item}
+    onUpdateProfile={onUpdateProfile}
+    onDirtyChange={onDirtyChange}
+    onSavingChange={onSavingChange}
+    resetSignal={resetSignal}
+    saveSignal={saveSignal}
+    disabled={disabled}
+  />
 );
 
-const TerminalSecuritySettingsTabContent = ({ item, onUpdateSecurity }: TerminalSecurityTabProps) => (
-  <SecuritySettingsTab item={item} onUpdateSecurity={onUpdateSecurity} />
+const TerminalSecuritySettingsTabContent = ({ item, onUpdateSecurity, onDirtyChange, onSavingChange, resetSignal, saveSignal, disabled }: TerminalSecurityTabProps) => (
+  <SecuritySettingsTab
+    item={item}
+    onUpdateSecurity={onUpdateSecurity}
+    onDirtyChange={onDirtyChange}
+    onSavingChange={onSavingChange}
+    resetSignal={resetSignal}
+    saveSignal={saveSignal}
+    disabled={disabled}
+  />
 );
 
 const TerminalSessionHistoryTabContent = ({ item }: { item: TerminalProfile }) => (
@@ -84,6 +110,13 @@ export function TerminalPage() {
   }));
   const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
   const [executionMode, setExecutionMode] = useState<'container' | 'unrestricted'>('unrestricted');
+  const [profileInfoDirty, setProfileInfoDirty] = useState(false);
+  const [securityDirty, setSecurityDirty] = useState(false);
+  const [profileInfoSaving, setProfileInfoSaving] = useState(false);
+  const [securitySaving, setSecuritySaving] = useState(false);
+  const [profileSaveSignal, setProfileSaveSignal] = useState(0);
+  const [securitySaveSignal, setSecuritySaveSignal] = useState(0);
+  const [resetSignal, setResetSignal] = useState(0);
 
   const loadProfiles = useCallback(async () => {
     try {
@@ -338,6 +371,7 @@ export function TerminalPage() {
 
   // Get selected profile
   const selectedProfile = profiles.find(profile => profile.id === selectedProfileId) || null;
+  const isSelectedProfileManaged = Boolean(selectedProfile?.settings?.metadata?.managed);
 
   // Filtering logic
   const filteredProfiles = profiles.filter(profile => {
@@ -375,6 +409,22 @@ export function TerminalPage() {
     { id: 'inactive', label: 'Inactive', count: counts.inactive },
   ];
 
+  const handleProfileInfoDirtyChange = useCallback((dirty: boolean) => {
+    setProfileInfoDirty(dirty);
+  }, []);
+
+  const handleSecurityDirtyChange = useCallback((dirty: boolean) => {
+    setSecurityDirty(dirty);
+  }, []);
+
+  const handleProfileInfoSavingChange = useCallback((saving: boolean) => {
+    setProfileInfoSaving(saving);
+  }, []);
+
+  const handleSecuritySavingChange = useCallback((saving: boolean) => {
+    setSecuritySaving(saving);
+  }, []);
+
   const tabs: TabConfig[] = useMemo(() => [
     {
       id: 'info',
@@ -382,7 +432,12 @@ export function TerminalPage() {
       icon: <Info size={16} />,
       component: TerminalProfileInfoTabContent,
       additionalProps: {
-        onUpdateProfile: handleProfileDetailsUpdate
+        onUpdateProfile: handleProfileDetailsUpdate,
+        onDirtyChange: handleProfileInfoDirtyChange,
+        onSavingChange: handleProfileInfoSavingChange,
+        resetSignal,
+        saveSignal: profileSaveSignal,
+        disabled: isSelectedProfileManaged
       }
     },
     {
@@ -391,7 +446,12 @@ export function TerminalPage() {
       icon: <Shield size={16} />,
       component: TerminalSecuritySettingsTabContent,
       additionalProps: {
-        onUpdateSecurity: handleSecurityUpdate
+        onUpdateSecurity: handleSecurityUpdate,
+        onDirtyChange: handleSecurityDirtyChange,
+        onSavingChange: handleSecuritySavingChange,
+        resetSignal,
+        saveSignal: securitySaveSignal,
+        disabled: isSelectedProfileManaged
       }
     },
     {
@@ -400,7 +460,18 @@ export function TerminalPage() {
       icon: <History size={16} />,
       component: TerminalSessionHistoryTabContent,
     },
-  ], [handleProfileDetailsUpdate, handleSecurityUpdate]);
+  ], [
+    handleProfileDetailsUpdate,
+    handleProfileInfoDirtyChange,
+    handleProfileInfoSavingChange,
+    handleSecurityDirtyChange,
+    handleSecuritySavingChange,
+    handleSecurityUpdate,
+    resetSignal,
+    profileSaveSignal,
+    securitySaveSignal,
+    isSelectedProfileManaged
+  ]);
 
   // Actions for detail panel
   const actions: ActionConfig[] = selectedProfile
@@ -412,20 +483,64 @@ export function TerminalPage() {
           icon: <Terminal size={16} />,
           loading: launchingProfiles.has(selectedProfile.id),
           onClick: () => handleLaunchProfile(selectedProfile.id)
-        },
-        ...(!selectedProfile.settings?.metadata?.managed
-          ? [
-              {
-                id: 'delete',
-                label: 'Delete Profile',
-                variant: 'secondary',
-                icon: <Trash2 size={16} className="text-red-500" />,
-                onClick: () => handleDeleteProfile(selectedProfile.id)
-              }
-            ]
-          : [])
+        }
       ]
     : [];
+
+  const hasUnsavedChanges = profileInfoDirty || securityDirty;
+
+  useEffect(() => {
+    setProfileInfoDirty(false);
+    setSecurityDirty(false);
+    setResetSignal(prev => prev + 1);
+  }, [selectedProfile?.id]);
+
+  const handleFooterReset = useCallback(() => {
+    setResetSignal(prev => prev + 1);
+    setProfileInfoDirty(false);
+    setSecurityDirty(false);
+  }, []);
+
+  const handleFooterSave = useCallback(() => {
+    if (!hasUnsavedChanges || isSelectedProfileManaged || profileInfoSaving || securitySaving) {
+      return;
+    }
+    setProfileSaveSignal(prev => prev + 1);
+    setSecuritySaveSignal(prev => prev + 1);
+  }, [hasUnsavedChanges, isSelectedProfileManaged, profileInfoSaving, securitySaving]);
+
+  const leftFooterActions: FooterAction[] = selectedProfile
+    ? [
+        {
+          id: 'reset',
+          label: 'Reset Changes',
+          variant: 'secondary',
+          icon: <RotateCcw size={16} />,
+          onClick: handleFooterReset,
+          disabled: !hasUnsavedChanges || profileInfoSaving || securitySaving || isSelectedProfileManaged
+        },
+        {
+          id: 'delete',
+          label: 'Delete Profile',
+          variant: 'danger',
+          icon: <Trash2 size={16} />,
+          onClick: () => { void handleDeleteProfile(selectedProfile.id); },
+          disabled: isSelectedProfileManaged || profileInfoSaving || securitySaving,
+          tooltip: isSelectedProfileManaged ? 'Managed profiles cannot be deleted' : undefined
+        }
+      ]
+    : [];
+
+  const rightFooterActions: FooterAction[] = selectedProfile ? [
+    {
+      id: 'save',
+      label: 'Save Changes',
+      variant: 'primary',
+      onClick: handleFooterSave,
+      disabled: !hasUnsavedChanges || isSelectedProfileManaged,
+      loading: profileInfoSaving || securitySaving
+    }
+  ] : [];
 
   // Security mode toggle component
   const securityToggle = (
@@ -525,16 +640,29 @@ export function TerminalPage() {
           emptyStateDescription="Create your first terminal profile"
         />
 
-        <DetailPanel
-          item={selectedProfile}
-          tabs={tabs}
-          actions={actions}
-          title={selectedProfile?.name}
-          subtitle={selectedProfile?.description || 'Terminal execution profile'}
-          emptyStateTitle="Select a terminal profile to view details"
-          emptyStateDescription="Create a new profile or choose one from the list"
-          headerContent={selectedProfile ? securityToggle : undefined}
-        />
+        <div className="flex-1 flex flex-col min-h-0">
+          <DetailPanel
+            item={selectedProfile}
+            tabs={tabs}
+            actions={actions}
+            title={selectedProfile?.name}
+            subtitle={selectedProfile?.description || 'Terminal execution profile'}
+            emptyStateTitle="Select a terminal profile to view details"
+            emptyStateDescription="Create a new profile or choose one from the list"
+            headerContent={selectedProfile ? securityToggle : undefined}
+          />
+
+          {(leftFooterActions.length > 0 || rightFooterActions.length > 0) && (
+            <div className="h-[70px] border-t border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900">
+              <PageFooter
+                leftActions={leftFooterActions}
+                rightActions={rightFooterActions}
+                className="h-full"
+                paddingClassName="px-6 sm:px-8 lg:px-12"
+              />
+            </div>
+          )}
+        </div>
       </TwoPaneLayout>
 
       {/* Create Profile Modal */}

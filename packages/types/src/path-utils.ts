@@ -246,12 +246,22 @@ export class PathManager {
    */
   static getCodexCliPath(): string {
     const appPath = this.getAppInstallationPath();
+    const workspaceRoot = this.findWorkspaceRoot();
 
-    // Try different path patterns based on deployment scenario
-    const candidatePaths = [
-      path.join(appPath, 'node_modules/@openai/codex/bin/codex.js'),  // Development: monorepo structure
-      path.join(appPath, 'node_modules/.bin/codex'), // Binary symlink
-    ];
+    const basePaths = new Set<string>();
+    basePaths.add(appPath);
+    if (workspaceRoot) {
+      basePaths.add(workspaceRoot);
+    }
+
+    // Always include current working directory as a last-gasp fallback in dev shells
+    basePaths.add(process.cwd());
+
+    const candidatePaths: string[] = [];
+    for (const basePath of basePaths) {
+      candidatePaths.push(path.join(basePath, 'node_modules/@openai/codex/bin/codex.js'));
+      candidatePaths.push(path.join(basePath, 'node_modules/.bin/codex'));
+    }
 
     // Try each candidate path and return the first one that exists
     try {

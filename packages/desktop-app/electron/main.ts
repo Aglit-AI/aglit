@@ -56,6 +56,7 @@ import {
   createTerminalProfileRouter,
   createTerminalSessionsRouter,
   createToolProvidersRouter,
+  createTaskRouter,
   createUserOAuthRouter,
   createUserRouter,
   createVMInstallationRouter,
@@ -74,6 +75,7 @@ import {
   SessionManager,
   setupCSRFMiddleware,
   StorageManager,
+  TaskService,
   TerminalProfileService,
   TerminalService,
   ToolRegistry,
@@ -816,6 +818,14 @@ Disallow: /
       });
       console.log('✅ Session history router created');
 
+      // Create and mount the tasks router
+      console.log('🔧 Creating tasks router...');
+      const taskService = container.resolve(TaskService);
+      const taskRouter = createTaskRouter({
+        taskService
+      });
+      console.log('✅ Tasks router created');
+
       // Create and mount the VM routers
       const vmRouter = createVMRouter({
         vmService,
@@ -1163,6 +1173,7 @@ Disallow: /
 
       // validateAndMountRouter('/mcp', mcpRouterInstance, 'MCP'); // Direct MCP path for external clients
       validateAndMountRouter('/agents', agentRouter, 'Agents');
+      validateAndMountRouter('/tasks', taskRouter, 'Tasks');
       validateAndMountRouter('/user', userRouter, 'User');
       validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
       validateAndMountRouter('/subscriptions', subscriptionRouter, 'Subscription');

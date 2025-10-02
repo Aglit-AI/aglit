@@ -141,6 +141,7 @@ class AnalyticsService {
     const routeTitles: Record<string, string> = {
       '/home': 'Home',
       '/agents': 'Agents',
+      '/tasks': 'Tasks',
       '/tools': 'Tools',
       '/browser': 'Browser',
       '/terminal': 'Terminal',

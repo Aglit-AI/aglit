@@ -17,6 +17,7 @@ import {
   ToolListItem,
   ToolMetaInfo,
 } from '../../components/tools/types';
+import { TOOL_INTERFACE_REFERENCE } from '../../prompts/toolInterfaceReference';
 import api from '../../hooks/api';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { useToast } from '../../hooks/useToast';
@@ -142,6 +143,8 @@ const buildToolEnhancementPrompt = ({
 
   return [
     'You are the Tool Builder. Help me improve the existing tool below. Review the current implementation details, schemas, and metadata, then recommend concrete enhancements. Ask clarifying questions if any requirements are missing.',
+    'Tool interface reference (source of truth for tool builder inputs):',
+    TOOL_INTERFACE_REFERENCE,
     'Current tool configuration snapshot:',
     prettyJson(snapshot),
     'Focus on strengthening reliability, completeness, and developer experience. Suggest updated code, schemas, or setup steps as needed.',
@@ -611,12 +614,26 @@ export function ToolsPage() {
   }, [formState, initialFormState]);
 
   // Check if details form has changes (similar to AgentsPage)
-  const hasDetailsChanges = selectedTool && (
-    detailsFormData.name !== (selectedTool.name || '') ||
-    detailsFormData.shortDescription !== (selectedTool.shortDescription || '') ||
-    detailsFormData.description !== (selectedTool.description || '') ||
-    detailsFormData.category !== (selectedTool.categories?.[0] || '')
-  );
+  const currentDetailsSnapshot = useMemo(() => {
+    return JSON.stringify({
+      name: detailsFormData.name || '',
+      shortDescription: detailsFormData.shortDescription || '',
+      description: detailsFormData.description || '',
+      category: detailsFormData.category || '',
+    });
+  }, [detailsFormData]);
+
+  const savedDetailsSnapshot = useMemo(() => {
+    if (!selectedTool) return null;
+    return JSON.stringify({
+      name: selectedTool.name || '',
+      shortDescription: selectedTool.shortDescription || '',
+      description: selectedTool.description || '',
+      category: selectedTool.categories?.[0] || '',
+    });
+  }, [selectedTool]);
+
+  const hasDetailsChanges = Boolean(savedDetailsSnapshot && currentDetailsSnapshot !== savedDetailsSnapshot);
 
   // Combined unsaved changes state
   const hasAnyUnsavedChanges = hasChanges || hasDetailsChanges || detailsSaveStatus === 'saving';

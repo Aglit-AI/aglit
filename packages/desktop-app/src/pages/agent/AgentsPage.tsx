@@ -33,6 +33,7 @@ import { DetailsTab } from './components/tabs/DetailsTab';
 import { SecurityTab } from './components/tabs/SecurityTab';
 import { ToolsTab } from './components/tabs/ToolsTab';
 import { VersionsTab } from './components/tabs/VersionsTab';
+import { AGENT_INTERFACE_REFERENCE } from '../../prompts/agentInterfaceReference';
 
 type AgentCategoryTab = 'all' | 'Default' | 'Development' | 'Research' | 'Productivity' | 'System' | 'Uncategorized';
 
@@ -109,6 +110,8 @@ const buildAgentEnhancementPrompt = ({
 
   return [
     'You are the Agent Builder. Help me improve the existing agent below without recreating it from scratch. Review the configuration and propose concrete updates that will make the agent more capable, safer, and easier to maintain. Ask clarifying questions before making major changes if something is unclear.',
+    'Agent interface reference (do not paraphrase; use this as the source of truth for field names and semantics):',
+    AGENT_INTERFACE_REFERENCE.trim(),
     'Current agent configuration:',
     prettyJson(snapshot),
     'Focus on refining the system prompt, adjusting tool usage, and identifying missing capabilities or risks. Provide updated configuration suggestions and explanations for your recommendations.',
@@ -578,12 +581,15 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
   // Check if tools selection has changed from saved state
   const hasToolsChanges = useMemo(() => {
     if (!agentConfig) return false;
-    const currentSelectedTools = Object.keys(selected).filter(toolId => selected[toolId]);
-    const savedTools = agentConfig.toolIds || [];
 
-    // Compare arrays - check if they have the same length and same contents
-    if (currentSelectedTools.length !== savedTools.length) return true;
-    return !currentSelectedTools.every(tool => savedTools.includes(tool as ToolName));
+    const currentSelectedTools = Object.entries(selected)
+      .filter(([, isSelected]) => Boolean(isSelected))
+      .map(([toolId]) => toolId)
+      .sort();
+
+    const savedTools = [...(agentConfig.toolIds || [])].sort();
+
+    return JSON.stringify(currentSelectedTools) !== JSON.stringify(savedTools);
   }, [selected, agentConfig]);
 
   // Check if tool contexts have changed
@@ -775,16 +781,34 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
   }, []);
 
   // Check if details form has changes (after all useState declarations)
-  const normalizedFormStartDirectory = detailsFormData.startDirectory.trim();
+  const detailsComparisonSource = agentConfig ?? current;
 
-  const hasDetailsChanges = current && (
-    detailsFormData.name !== (current.name || '') ||
-    detailsFormData.systemPrompt !== (current.systemPrompt || '') ||
-    detailsFormData.shortDescription !== (current.shortDescription || '') ||
-    detailsFormData.picture !== (current.picture || '') ||
-    JSON.stringify(detailsFormData.categories) !== JSON.stringify(current.categories || []) ||
-    normalizedFormStartDirectory !== (current.startDirectory ? current.startDirectory.trim() : '')
-  );
+  const currentDetailsSnapshot = useMemo(() => {
+    return JSON.stringify({
+      name: detailsFormData.name || '',
+      systemPrompt: detailsFormData.systemPrompt || '',
+      shortDescription: detailsFormData.shortDescription || '',
+      picture: detailsFormData.picture || '',
+      categories: [...(detailsFormData.categories || [])],
+      startDirectory: detailsFormData.startDirectory.trim(),
+    });
+  }, [detailsFormData]);
+
+  const savedDetailsSnapshot = useMemo(() => {
+    if (!detailsComparisonSource) return null;
+    return JSON.stringify({
+      name: detailsComparisonSource.name || '',
+      systemPrompt: detailsComparisonSource.systemPrompt || '',
+      shortDescription: detailsComparisonSource.shortDescription || '',
+      picture: detailsComparisonSource.picture || '',
+      categories: [...(detailsComparisonSource.categories || [])],
+      startDirectory: detailsComparisonSource.startDirectory
+        ? detailsComparisonSource.startDirectory.trim()
+        : '',
+    });
+  }, [detailsComparisonSource]);
+
+  const hasDetailsChanges = savedDetailsSnapshot !== null && currentDetailsSnapshot !== savedDetailsSnapshot;
 
   // Combined unsaved changes state (after all useState declarations)
   const hasAnyUnsavedChanges = hasUnsavedChanges || hasDetailsChanges || detailsSaveStatus === 'saving';
@@ -1816,6 +1840,13 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         initialMessage={enhanceSessionInitialMessage}
         shouldPrefillInitialMessage={false}
         messagePlaceholder="help me point the electron path to my project, or give it access to the browser tools, and etc."
+        enhancementTarget={current ? {
+          id: current.id,
+          name: current.name || 'Untitled Agent',
+          description: current.shortDescription || current.description || agentConfig?.shortDescription || agentConfig?.description || null,
+          version: agentConfig?.version ?? null,
+          updatedAt: agentConfig?.updatedAt ?? null
+        } : null}
       />
 
       {/* Tool Test Modal */}

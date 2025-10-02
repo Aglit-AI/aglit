@@ -10,6 +10,7 @@ import {
   Download,
   Globe,
   Home,
+  CalendarClock,
   Settings,
   Terminal,
   User,
@@ -416,6 +417,14 @@ export function Sidebar({
                 )}
               </div>
               {!collapsed && 'Agents'}
+            </button>
+            <button
+              onClick={() => onNavigate?.('tasks')}
+              className={`${navButtonClass('tasks')} hover:-translate-y-[1px]`}
+              title={collapsed ? 'Tasks' : undefined}
+            >
+              <CalendarClock size={16} className="transition-transform duration-300 group-hover:scale-110" />
+              {!collapsed && 'Tasks'}
             </button>
             <button
               onClick={() => onNavigate?.('tools')}

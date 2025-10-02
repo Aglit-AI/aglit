@@ -26,6 +26,11 @@ export type {
 
 // Agent types
 export * from './agent-types';
+export * from './generated/agent-interface';
+export * from './generated/tool-builder-input';
+
+// Task types
+export * from './task-types';
 
 // Drive types
 export * from './drive-types';

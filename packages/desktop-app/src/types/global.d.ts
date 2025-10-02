@@ -3,6 +3,11 @@
 
 import { StreamData, ChatMessage as ImportedChatMessage } from '@aglit-ai/types';
 
+declare module '*?raw' {
+  const content: string;
+  export default content;
+}
+
 declare global {
   interface ElectronAPI {
     invoke?: (channel: string, ...args: any[]) => Promise<any>;

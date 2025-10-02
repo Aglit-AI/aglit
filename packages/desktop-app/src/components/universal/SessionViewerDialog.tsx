@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import MarkdownRenderer from './MarkdownRenderer';
+import { EnhancementSummaryCard } from './EnhancementSummaryCard';
 
 interface SessionViewerDialogProps {
   isOpen: boolean;
@@ -21,6 +22,15 @@ interface SessionViewerDialogProps {
   providerOptions?: Array<{ value: 'claude' | 'codex'; label: string }>;
   followUpHelperText?: string;
   viewMode?: 'full' | 'latest';
+  enhancementSummary?: {
+    title?: string;
+    name: string;
+    version?: number | null;
+    description?: string | null;
+    updatedAt?: string | null;
+    recentVersion?: number | null;
+    recentUpdateAt?: number | null;
+  } | null;
 }
 
 export function SessionViewerDialog({
@@ -38,7 +48,8 @@ export function SessionViewerDialog({
   onFollowUpProviderChange,
   providerOptions,
   followUpHelperText,
-  viewMode = 'full'
+  viewMode = 'full',
+  enhancementSummary = null
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [showRawJson, setShowRawJson] = useState<Set<number>>(new Set());
@@ -253,35 +264,51 @@ export function SessionViewerDialog({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
       <div className="relative w-full max-w-4xl max-h-[90vh] m-4 bg-slate-900 rounded-2xl shadow-2xl border border-slate-700 flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-slate-700 flex-shrink-0">
-          <div className="flex-1 min-w-0">
-            <h2 className="text-xl font-semibold text-white truncate">
-              {session.title}
-            </h2>
-            <div className="mt-1 text-xs text-slate-500 flex flex-wrap items-center gap-2">
-              <span className="font-mono text-slate-400">Session ID: {session.id}</span>
-              <span>•</span>
-              <span>{formatTimestamp(session.startTime)}</span>
+        <div className="p-6 border-b border-slate-700 flex-shrink-0">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div className="flex-1 min-w-0">
+              <h2 className="text-xl font-semibold text-white truncate">
+                {session.title}
+              </h2>
+              <div className="mt-1 text-xs text-slate-500 flex flex-wrap items-center gap-2">
+                <span className="font-mono text-slate-400">Session ID: {session.id}</span>
+                <span>•</span>
+                <span>{formatTimestamp(session.startTime)}</span>
+              </div>
+              <div className="flex items-center gap-3 mt-3 text-sm text-slate-400">
+                <span>{session.agentName}</span>
+                <span>•</span>
+                <span className="capitalize">{providerLabel}</span>
+                <span>•</span>
+                <span className="capitalize">{modelLabel}</span>
+              </div>
+              <p className="mt-2 text-[11px] leading-relaxed text-amber-200/80 max-w-xl">
+                Data will be sent to your AI provider to help process the request.
+              </p>
             </div>
-            <div className="flex items-center gap-3 mt-3 text-sm text-slate-400">
-              <span>{session.agentName}</span>
-              <span>•</span>
-              <span className="capitalize">{providerLabel}</span>
-              <span>•</span>
-              <span className="capitalize">{modelLabel}</span>
+            <div className="flex w-full flex-col gap-3 lg:w-72 lg:flex-shrink-0 lg:items-end">
+              <div className="flex justify-end">
+                <button
+                  onClick={onClose}
+                  className="p-2 rounded-lg hover:bg-slate-800 transition-colors"
+                  aria-label="Close"
+                >
+                  <X size={20} className="text-slate-400" />
+                </button>
+              </div>
+              {enhancementSummary ? (
+                <EnhancementSummaryCard
+                  title={enhancementSummary.title ?? 'Enhancing Agent'}
+                  name={enhancementSummary.name}
+                  version={enhancementSummary.version}
+                  description={enhancementSummary.description}
+                  updatedAt={enhancementSummary.updatedAt}
+                  recentVersion={enhancementSummary.recentVersion}
+                  recentUpdateAt={enhancementSummary.recentUpdateAt}
+                  className="w-full"
+                />
+              ) : null}
             </div>
-            <p className="mt-2 text-[11px] leading-relaxed text-amber-200/80 max-w-xl">
-              Data will be sent to your AI provider to help process the request.
-            </p>
-          </div>
-          <div className="flex items-center gap-2 flex-shrink-0 ml-4">
-            <button
-              onClick={onClose}
-              className="p-2 rounded-lg hover:bg-slate-800 transition-colors"
-              aria-label="Close"
-            >
-              <X size={20} className="text-slate-400" />
-            </button>
           </div>
         </div>
 
