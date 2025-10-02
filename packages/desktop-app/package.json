@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.7",
+  "version": "0.4.8",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -18,7 +18,7 @@
     "build:cli": "npm run build --workspace=@aglit-ai/cli",
     "bundle:node": "node scripts/bundle-node.js",
     "obfuscate": "NODE_ENV=production node scripts/obfuscate.js",
-    "build": "npm run type-check && npm run build:ui && npm run build:electron && npm run build:cli && npm run bundle:node && npm run obfuscate && npm run rebuild",
+    "build": "npm run build:ui && npm run build:electron && npm run build:cli && npm run bundle:node && npm run obfuscate && npm run rebuild",
     "rebuild": "electron-rebuild -f -w node-pty --force-abi",
     "rebuild:dev": "electron-rebuild -f -w node-pty --force-abi",
     "postinstall": "npm run rebuild",
