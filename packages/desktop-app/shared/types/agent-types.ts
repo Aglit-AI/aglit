@@ -122,7 +122,6 @@ export interface AgentConfig {
   name?: string;
   description?: string;
   examplePhrases?: string[]; // Example phrases to show in carousel
-  model?: string;
   hidden?: boolean; // Whether this agent should be hidden from UI
   picture?: string; // URL or path to agent profile picture
   categories?: string[]; // Array of category tags for the agent
@@ -195,7 +194,6 @@ export interface AgentMetadata {
   name: string;
   description?: string;
   examplePhrases?: string[];
-  model?: string;
   picture?: string;
   categories?: string[];
 }

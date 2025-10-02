@@ -4,8 +4,8 @@ import { Building, Check, Crown, LogIn, Settings, Star, Users } from 'lucide-rea
 import api from '../../hooks/api';
 import { useAuth } from '../../hooks/useAuth';
 import { UserTier, useSubscriptionSync } from '../../hooks/useUser';
-import { GradientButton } from './GradientButton';
 import { Dialog } from './Dialog';
+import { GradientButton } from './GradientButton';
 
 // Plan type as string literals
 type Plan = 'Free' | 'Pro' | 'Business' | 'Enterprise';
@@ -39,10 +39,9 @@ const planOptions: PlanOption[] = [
     price: '$0/month',
     description: 'Basic features for quick trials',
     features: [
-      'Tool creation',
-      'Agent creation',
-      'Tool management',
-      'No commercial or business use allowed'
+      'For personal use only',
+      'Agents can be used, but only in limited contexts',
+      'No commercialization allowed'
     ],
     icon: <Star className="h-6 w-6" />,
     gradient: 'from-gray-400 to-gray-500'
@@ -51,12 +50,11 @@ const planOptions: PlanOption[] = [
     id: 'Pro',
     name: 'Pro Plan',
     tier: 'pro',
-    price: '$10/month',
+    price: '$5/month',
     description: 'For individual creators and power users',
     features: [
-      'Access your agents anywhere',
-      'Coming Soon: Cloud storage',
-      'Coming Soon: Cross-device sync',
+      'Agents can be enabled for use anywhere',
+      'No monetization or commercialization rights'
     ],
     icon: <Crown className="h-6 w-6" />,
     gradient: 'from-blue-400 to-indigo-500',
@@ -66,12 +64,10 @@ const planOptions: PlanOption[] = [
     id: 'Business',
     name: 'Business Plan',
     tier: 'business',
-    price: '$20/month',
+    price: '$20/month per seat',
     description: 'For teams applying agents in their business',
     features: [
-      'Agent and tool shared across members',
-      'Secure team management',
-      'License to commercialize agents'
+      'Agents can be used for internal business purposes only'
     ],
     icon: <Users className="h-6 w-6" />,
     gradient: 'from-purple-400 to-pink-500'
@@ -80,13 +76,11 @@ const planOptions: PlanOption[] = [
     id: 'Enterprise',
     name: 'Enterprise Plan',
     tier: 'enterprise',
-    price: 'Inquire',
-    description: 'Comprehensive solution for large organizations.',
+    price: '$50/month per seat',
+    description: 'Comprehensive solution for large organizations. Minimum of 20 seats and 1 year commitment',
     features: [
+      'Full rights to resell, license, or embed agents into commercial offerings',
       'Self hosting and on premise management',
-      'Secure org management',
-      'Feature prioritization',
-      'Custom agents and integrations'
     ],
     icon: <Building className="h-6 w-6" />,
     gradient: 'from-amber-400 to-orange-500'
@@ -102,11 +96,15 @@ export function UpgradePlanDialog({
   children
 }: UpgradePlanDialogProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const [isProcessingCheckout, setIsProcessingCheckout] = useState(false);
+  const [checkoutPlan, setCheckoutPlan] = useState<string | null>(null);
   const { user, isAuthenticated, signIn, isSigningIn } = useAuth();
   const { syncNow, isLoading: isSyncing } = useSubscriptionSync();
 
   const openDialog = async () => {
     setIsOpen(true);
+    setIsProcessingCheckout(false);
+    setCheckoutPlan(null);
     // Sync subscription status when dialog opens to ensure we have latest data
     if (isAuthenticated) {
       try {
@@ -127,7 +125,11 @@ export function UpgradePlanDialog({
       }
     }
   };
-  const closeDialog = () => setIsOpen(false);
+  const closeDialog = () => {
+    setIsOpen(false);
+    setIsProcessingCheckout(false);
+    setCheckoutPlan(null);
+  };
 
   // Check if user already has an active subscription for the requested tier
   const hasActiveSubscription = currentTier !== 'free';
@@ -317,6 +319,8 @@ To manage payment methods or cancel your subscription, please contact support@ag
                       onClick={async () => {
                         try {
                           console.log(`🔄 [UpgradePlanDialog] Attempting to upgrade from ${currentPlan} to ${plan.id}`);
+                          setIsProcessingCheckout(true);
+                          setCheckoutPlan(plan.name);
 
                           // Always use checkout flow for both new subscriptions and upgrades
                           const response = await api.call<{ url?: string; errorCode?: string; error?: string; requiresReauth?: boolean; message?: string }>({
@@ -328,12 +332,16 @@ To manage payment methods or cancel your subscription, please contact support@ag
                           if (response.url) {
                             // Open Stripe checkout in new window
                             window.open(response.url, '_blank');
-                            closeDialog();
+                            // Don't close dialog - keep it open while user completes checkout
                           } else if (response.errorCode === 'INVALID_UPGRADE') {
                             alert(`You cannot upgrade to ${plan.name} because you already have this plan or a higher tier. Please refresh the page to see your current subscription status.`);
+                            setIsProcessingCheckout(false);
+                            setCheckoutPlan(null);
                           } else {
                             console.error('No checkout URL returned:', response);
                             alert('Failed to create checkout session. Please try again.');
+                            setIsProcessingCheckout(false);
+                            setCheckoutPlan(null);
                           }
                         } catch (error: any) {
                           console.error('Failed to create checkout:', error);
@@ -359,6 +367,8 @@ To manage payment methods or cancel your subscription, please contact support@ag
                             // Handle other errors
                             alert(error?.message || 'Failed to create checkout. Please try again.');
                           }
+                          setIsProcessingCheckout(false);
+                          setCheckoutPlan(null);
                         }
                       }}
                     >
@@ -373,6 +383,8 @@ To manage payment methods or cancel your subscription, please contact support@ag
                       onClick={async () => {
                         try {
                           console.log(`🔽 [UpgradePlanDialog] Attempting to downgrade from ${currentPlan} to ${plan.id}`);
+                          setIsProcessingCheckout(true);
+                          setCheckoutPlan(plan.name);
 
                           // Use checkout flow for downgrades too
                           const response = await api.call<{ url?: string; errorCode?: string; error?: string; requiresReauth?: boolean; message?: string }>({
@@ -384,12 +396,16 @@ To manage payment methods or cancel your subscription, please contact support@ag
                           if (response.url) {
                             // Open Stripe checkout in new window
                             window.open(response.url, '_blank');
-                            closeDialog();
+                            // Don't close dialog - keep it open while user completes checkout
                           } else if (response.errorCode === 'INVALID_UPGRADE') {
                             alert(`You cannot downgrade to ${plan.name} at this time. Please contact support@aglit.ai for assistance with plan changes.`);
+                            setIsProcessingCheckout(false);
+                            setCheckoutPlan(null);
                           } else {
                             console.error('No checkout URL returned:', response);
                             alert('Failed to create checkout session. Please try again.');
+                            setIsProcessingCheckout(false);
+                            setCheckoutPlan(null);
                           }
                         } catch (error: any) {
                           console.error('Failed to create checkout:', error);
@@ -411,6 +427,8 @@ To manage payment methods or cancel your subscription, please contact support@ag
                           } else {
                             alert(error?.message || 'Failed to create checkout. Please try again.');
                           }
+                          setIsProcessingCheckout(false);
+                          setCheckoutPlan(null);
                         }
                       }}
                     >
@@ -428,6 +446,25 @@ To manage payment methods or cancel your subscription, please contact support@ag
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Checkout Processing Overlay */}
+      {isProcessingCheckout && checkoutPlan && (
+        <div className="mt-6 p-6 bg-blue-500/10 border-2 border-blue-400/30 rounded-xl">
+          <div className="flex items-center gap-4">
+            <div className="animate-spin">
+              <Crown className="h-6 w-6 text-blue-400" />
+            </div>
+            <div className="flex-1">
+              <h3 className="text-lg font-bold text-blue-100 mb-1">
+                Processing {checkoutPlan} Upgrade
+              </h3>
+              <p className="text-sm text-blue-100/70">
+                Please complete the checkout in the new window. This dialog will remain open until you finish or close it.
+              </p>
+            </div>
+          </div>
         </div>
       )}
 

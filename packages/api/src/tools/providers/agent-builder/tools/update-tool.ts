@@ -3,10 +3,6 @@ import { ToolExecutionContext } from '../../../tool-registry';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 import * as fs from 'fs';
 import * as path from 'path';
-import { promisify } from 'util';
-import { exec } from 'child_process';
-
-const execAsync = promisify(exec);
 
 /**
  * Tool for updating existing custom tools in ~/.aglit-ai/tools/<tool-id>/
@@ -50,11 +46,21 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
           description: 'Updated main.sh script content (optional)'
         },
         implementationFiles: {
-          type: 'object',
+          type: 'array',
           description: 'Implementation files to update or create',
-          additionalProperties: {
-            type: 'string',
-            description: 'File content'
+          items: {
+            type: 'object',
+            properties: {
+              path: {
+                type: 'string',
+                description: 'Relative path within implementation/ (e.g. utils.ts)'
+              },
+              content: {
+                type: 'string',
+                description: 'File contents'
+              }
+            },
+            required: ['path', 'content']
           }
         },
         createBackup: {
@@ -138,17 +144,21 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
       }
 
       // Update implementation files if provided
-      if (implementationFiles && typeof implementationFiles === 'object') {
+      if (Array.isArray(implementationFiles) && implementationFiles.length > 0) {
         const implDir = path.join(toolPath, 'implementation');
         fs.mkdirSync(implDir, { recursive: true });
 
-        for (const [filename, content] of Object.entries(implementationFiles)) {
-          if (typeof content === 'string') {
-            const filePath = path.join(implDir, filename);
-            fs.writeFileSync(filePath, content, { mode: 0o755 });
-            updatedFiles.push(`implementation/${filename}`);
-            this.logExecution(`Updated implementation/${filename}`);
+        for (const file of implementationFiles) {
+          if (!file || typeof file.path !== 'string') {
+            continue;
           }
+
+          const sanitizedPath = file.path.replace(/\\/g, '/').replace(/^\/+/, '');
+          const filePath = path.join(implDir, sanitizedPath);
+          fs.mkdirSync(path.dirname(filePath), { recursive: true });
+          fs.writeFileSync(filePath, typeof file.content === 'string' ? file.content : '', { mode: 0o644 });
+          updatedFiles.push(`implementation/${sanitizedPath}`);
+          this.logExecution(`Updated implementation/${sanitizedPath}`);
         }
       }
 

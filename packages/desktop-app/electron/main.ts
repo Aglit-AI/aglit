@@ -1368,9 +1368,10 @@ Disallow: /
               query: string;
               sessionId?: string;
               streamId?: string;
+              model?: string;
             }
           ) => {
-            const { agentId, provider, query, sessionId, streamId } = args || {};
+            const { agentId, provider, query, sessionId, streamId, model } = args || {};
 
             if (!agentId || !provider || !query) {
               throw new Error('agentId, provider, and query are required');
@@ -1456,9 +1457,22 @@ Disallow: /
               }
             };
 
+            const requestBody: Record<string, any> = {
+              provider,
+              query,
+            };
+
+            if (sessionId) {
+              requestBody.sessionId = sessionId;
+            }
+
+            if (model) {
+              requestBody.model = model;
+            }
+
             const req: any = Object.assign(requestEmitter, {
               params: { agentId },
-              body: { provider, query, sessionId },
+              body: requestBody,
               method: 'POST',
               path: routePath,
               headers: {},

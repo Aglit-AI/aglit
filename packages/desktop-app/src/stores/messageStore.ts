@@ -79,7 +79,7 @@ const buildModelRequestHelper = async (chat: any, agentId: string) => {
 
   const toolDescriptions = await getAgentToolDescriptions(agentId);
   const agentDescription = agent.systemPrompt || 'You are a helpful AI assistant.';
-  const model = agent.model || DEFAULT_MODEL;
+  const model = DEFAULT_MODEL;
 
   // Build system prompt
   const buildSystemPrompt = (

@@ -51,7 +51,6 @@ export interface AgentConfig {
   name?: string;
   systemPrompt?: string;
   shortDescription?: string;
-  model?: string;
   hidden?: boolean; // Whether this agent should be hidden from UI
   picture?: string; // URL or path to agent profile picture
   categories?: string[]; // Array of category tags for the agent
@@ -124,7 +123,6 @@ export interface AgentMetadata {
   name: string;
   systemPrompt?: string;
   shortDescription?: string;
-  model?: string;
   picture?: string;
   categories?: string[];
 }

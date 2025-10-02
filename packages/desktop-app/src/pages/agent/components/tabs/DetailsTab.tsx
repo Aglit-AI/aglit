@@ -19,7 +19,6 @@ interface DetailsTabProps {
   onRevert: () => void;
   saveStatus: 'idle' | 'saving' | 'saved';
   onSystemPromptChange: (systemPrompt: string) => void;
-  onModelChange: (model: string) => void;
 }
 
 export function DetailsTab({
@@ -30,7 +29,6 @@ export function DetailsTab({
   onRevert,
   saveStatus,
   onSystemPromptChange,
-  onModelChange,
 }: DetailsTabProps) {
   const hasChanges = true; // TODO: Implement change detection
 

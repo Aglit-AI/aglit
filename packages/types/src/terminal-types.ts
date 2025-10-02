@@ -18,6 +18,11 @@ export interface TerminalSecuritySettings {
 // Legacy alias retained for backwards compatibility
 export type TerminalSandboxSettings = Pick<TerminalSecuritySettings, 'allowedDirectories' | 'allowedCommands'>;
 
+export interface TerminalProfileMetadata {
+  managed?: boolean;
+  slug?: string;
+}
+
 // Terminal Profile interface
 export interface TerminalProfile {
   id: string;
@@ -40,6 +45,7 @@ export interface TerminalProfile {
       temperature?: number; // Temperature for analysis tasks
       maxTokens?: number; // Max tokens for responses
     };
+    metadata?: TerminalProfileMetadata;
     [key: string]: any;
   };
 }

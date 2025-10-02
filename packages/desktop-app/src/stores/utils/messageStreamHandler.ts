@@ -280,8 +280,6 @@ export class MessageStreamHandler {
               content: hiddenEnvelope,
             });
 
-            }
-
             // Do not auto-continue after delegate; it manages child flow
             if (action.tool === 'delegate') {
               useMessageStore.getState().removeInFlightTool(targetChatId, toolKey);

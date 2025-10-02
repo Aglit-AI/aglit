@@ -26,6 +26,10 @@ export interface TerminalProfile {
   isActive: boolean;
   settings: {
     securitySettings?: TerminalSecuritySettings;
+    metadata?: {
+      managed?: boolean;
+      slug?: string;
+    };
     // Future extensibility for profile-specific settings
     [key: string]: any;
   };
@@ -64,6 +68,25 @@ const DEFAULT_ALLOWED_COMMANDS = [
   'du',
   'df'
 ];
+
+const MANAGED_TERMINAL_PROFILES = [
+  {
+    id: 'terminal-profile-session-sandboxed',
+    slug: 'session-sandboxed',
+    name: 'Session Sandboxed',
+    description: 'Restricts execution to the current session directory.',
+    securitySettings: {
+      shell: 'bash',
+      allowedCommands: [...DEFAULT_ALLOWED_COMMANDS],
+      allowedDirectories: ['${session}', '/tmp'],
+      timeoutSeconds: 600,
+      maxProcesses: 5,
+      primaryProvider: 'default' as const
+    }
+  }
+] as const;
+
+const DEPRECATED_TERMINAL_PROFILE_NAMES = ['Default Global'];
 
 @injectable()
 export class TerminalProfileService {
@@ -434,39 +457,111 @@ export class TerminalProfileService {
   }
 
   private async createDefaultProfilesIfNeeded(): Promise<void> {
-    if (this.profiles.size > 0) {
-      return;
-    }
-
-    console.log('🔧 [TerminalProfileService] Creating default terminal profiles...');
-
     try {
-      const now = new Date();
+      const existingProfiles = Array.from(this.profiles.values());
 
-      const defaultProfile: TerminalProfile = {
-        id: randomUUID(),
-        name: 'Default Terminal Profile',
-        description: 'Full access terminal profile for trusted environments',
-        createdAt: now,
-        updatedAt: now,
-        isActive: false,
-        settings: {
-          securitySettings: {
-            shell: 'bash',
-            allowedCommands: ['*'],
-            allowedDirectories: ['*'],
-            timeoutSeconds: 600,
-            maxProcesses: 10,
-            primaryProvider: 'default'
-          }
+      // Remove deprecated default profiles (e.g., Default Global)
+      const deprecatedProfiles = existingProfiles.filter(profile =>
+        DEPRECATED_TERMINAL_PROFILE_NAMES.includes(profile.name)
+      );
+
+      for (const profile of deprecatedProfiles) {
+        if (profile.isActive) {
+          console.warn(`⚠️ [TerminalProfileService] Skipping removal of active deprecated profile: ${profile.name}`);
+          continue;
         }
-      };
 
-      await this.saveProfile(defaultProfile);
+        await this.removeProfileInternal(profile.id, profile);
+        console.log(`🧹 [TerminalProfileService] Removed deprecated terminal profile: ${profile.name} (${profile.id})`);
+      }
 
-      console.log('✅ [TerminalProfileService] Default terminal profiles created successfully');
+      for (const definition of MANAGED_TERMINAL_PROFILES) {
+        await this.ensureManagedProfile(definition);
+      }
+
+      console.log('✅ [TerminalProfileService] Default terminal profiles ensured');
     } catch (error) {
       console.error('❌ [TerminalProfileService] Failed to create default terminal profiles:', error);
     }
+  }
+
+  private async ensureManagedProfile(definition: typeof MANAGED_TERMINAL_PROFILES[number]): Promise<void> {
+    const existingById = this.profiles.get(definition.id) || null;
+    const existingByNameEntry = Array.from(this.profiles.entries()).find(([, profile]) =>
+      profile.name?.toLowerCase() === definition.name.toLowerCase()
+    );
+
+    const baseProfile = existingById || existingByNameEntry?.[1] || null;
+    const now = new Date();
+
+    const securitySettings = {
+      ...definition.securitySettings,
+      allowedCommands: [...(definition.securitySettings.allowedCommands || [])],
+      allowedDirectories: [...(definition.securitySettings.allowedDirectories || [])]
+    };
+
+    if (existingById) {
+      const existingSecurity = existingById.settings?.securitySettings || {};
+      const definitionSecurity = definition.securitySettings;
+      const metadata = existingById.settings?.metadata || {};
+      const needsUpdate =
+        existingById.name !== definition.name ||
+        existingById.description !== definition.description ||
+        metadata.slug !== definition.slug ||
+        metadata.managed !== true ||
+        existingSecurity.shell !== definitionSecurity.shell ||
+        existingSecurity.timeoutSeconds !== definitionSecurity.timeoutSeconds ||
+        existingSecurity.maxProcesses !== definitionSecurity.maxProcesses ||
+        existingSecurity.primaryProvider !== definitionSecurity.primaryProvider ||
+        JSON.stringify(existingSecurity.allowedCommands || []) !== JSON.stringify(definitionSecurity.allowedCommands || []) ||
+        JSON.stringify(existingSecurity.allowedDirectories || []) !== JSON.stringify(definitionSecurity.allowedDirectories || []);
+
+      if (!needsUpdate) {
+        return;
+      }
+    }
+
+    const managedProfile: TerminalProfile = {
+      id: definition.id,
+      name: definition.name,
+      description: definition.description,
+      createdAt: baseProfile?.createdAt || now,
+      updatedAt: now,
+      lastUsed: baseProfile?.lastUsed,
+      isActive: baseProfile?.isActive ?? false,
+      settings: {
+        ...(baseProfile?.settings || {}),
+        securitySettings,
+        sandbox: {
+          allowedDirectories: [...(securitySettings.allowedDirectories || [])],
+          allowedCommands: [...(securitySettings.allowedCommands || [])]
+        },
+        metadata: {
+          ...(baseProfile?.settings?.metadata || {}),
+          managed: true,
+          slug: definition.slug
+        }
+      }
+    };
+
+    if (!existingById && existingByNameEntry && existingByNameEntry[0] !== definition.id) {
+      const [legacyId] = existingByNameEntry;
+      this.profiles.delete(legacyId);
+      await this.storageManager.delete(this.databaseKey, legacyId);
+    }
+
+    await this.saveProfile(managedProfile);
+  }
+
+  private async removeProfileInternal(profileId: string, profile: TerminalProfile): Promise<void> {
+    this.profiles.delete(profileId);
+    await this.storageManager.delete(this.databaseKey, profileId);
+    await this.saveMetadata();
+
+    this.notifyListeners({
+      type: 'profile_deleted',
+      profileId,
+      profile
+    });
   }
 }

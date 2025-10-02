@@ -369,6 +369,27 @@ export function ToolsPage() {
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
 
+  const fetchPreferredProvider = useCallback(async (): Promise<SessionProvider> => {
+    try {
+      const response = await api.call<{
+        success: boolean;
+        settings: { llmProvider?: 'anthropic' | 'openai' };
+      }>({
+        method: 'GET',
+        path: '/system/user-settings',
+      });
+
+      if (response.success && response.settings.llmProvider) {
+        return response.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+      }
+
+      return enhanceSessionProvider;
+    } catch (error) {
+      console.error('❌ [ToolsPage] Failed to resolve preferred provider:', error);
+      return enhanceSessionProvider;
+    }
+  }, [enhanceSessionProvider]);
+
   // Details form state (similar to AgentsPage)
   const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [detailsFormData, setDetailsFormData] = useState<DetailsFormData>({
@@ -1060,23 +1081,7 @@ export function ToolsPage() {
         meta: currentMeta,
       });
 
-      let provider: SessionProvider = 'claude';
-
-      try {
-        const settingsResponse = await api.call<{
-          success: boolean;
-          settings: { llmProvider?: 'anthropic' | 'openai' };
-        }>({
-          method: 'GET',
-          path: '/system/user-settings',
-        });
-
-        if (settingsResponse.success && settingsResponse.settings.llmProvider) {
-          provider = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
-        }
-      } catch (fetchError) {
-        console.warn('Failed to load LLM provider preference for tool enhancement session:', fetchError);
-      }
+      const provider = await fetchPreferredProvider();
 
       setEnhanceSessionInitialMessage(prompt);
       setEnhanceSessionProvider(provider);
@@ -1085,7 +1090,7 @@ export function ToolsPage() {
       console.error('Failed to prepare tool enhancement session:', error);
       toast.error('Unable to start enhancement session. Please try again.');
     }
-  }, [currentMeta, detailsFormData, formState, selectedTool, toast]);
+  }, [currentMeta, detailsFormData, fetchPreferredProvider, formState, selectedTool, toast]);
 
   // Actions for detail panel
   const actions: ActionConfig[] = selectedTool ? [
@@ -1216,7 +1221,7 @@ export function ToolsPage() {
         className={`w-full px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
           isSelected
             ? 'sidebar-selected text-white shadow-lg'
-            : 'bg-slate-900/45 border border-white/14 hover:bg-slate-900/60 text-slate-100'
+            : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
         }`}
         onClick={onClick}
       >
@@ -1225,7 +1230,7 @@ export function ToolsPage() {
             className={`p-2 rounded-lg flex-shrink-0 ${
               isSelected
                 ? 'bg-white/15 text-white'
-                : 'bg-slate-900/45 text-slate-100'
+                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
             }`}
           >
             {getToolIcon(item)}

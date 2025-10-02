@@ -1,6 +1,6 @@
 import { SessionConversation } from '@aglit-ai/types';
 import { X, MessageCircle, Wrench, ChevronDown, ChevronUp, Bot, Send, Terminal, Loader2 } from 'lucide-react';
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import ReactDOM from 'react-dom';
 
 import MarkdownRenderer from './MarkdownRenderer';
@@ -51,9 +51,20 @@ export function SessionViewerDialog({
   const [terminalSessionStatus, setTerminalSessionStatus] = useState<'unknown' | 'checking' | 'available' | 'missing'>('unknown');
   const [sessionClosedDialogOpen, setSessionClosedDialogOpen] = useState(false);
   const [sessionClosedId, setSessionClosedId] = useState<string | null>(null);
+  const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const wasAtBottomRef = useRef(true);
   const toast = useToast();
+
+  const STATUS_LINE_REGEX = /^\s*\[[^\]]*\]\s*(tokens used:|thinking)/i;
+
+  const filterStatusLines = (value: string): string =>
+    value
+      .split('\n')
+      .filter(line => !STATUS_LINE_REGEX.test(line.trim()))
+      .join('\n');
+
+  const sanitizedStreamingOutput = filterStatusLines(streamingOutput);
 
   // Track whether the user is near the bottom so we can resume auto-scroll when new content arrives
   useEffect(() => {
@@ -96,6 +107,39 @@ export function SessionViewerDialog({
       }
     });
   }, [session?.messages, session?.toolExecutions, streamingOutput, isOpen]);
+
+  useEffect(() => {
+    if (!session?.messages) {
+      setCollapsedMessages({});
+      return;
+    }
+
+    setCollapsedMessages(prev => {
+      const next: Record<string, boolean> = {};
+      session.messages.forEach((message, idx) => {
+        const timestamp = message.timestamp instanceof Date
+          ? message.timestamp.toISOString()
+          : String(message.timestamp);
+        const key = `${timestamp}-${idx}`;
+        const shouldCollapse = message.role === 'assistant'
+          && typeof message.content === 'string'
+          && message.content.length > 400;
+        if (prev.hasOwnProperty(key)) {
+          next[key] = prev[key];
+        } else {
+          next[key] = shouldCollapse;
+        }
+      });
+      return next;
+    });
+  }, [session?.messages]);
+
+  const toggleMessageCollapsed = useCallback((key: string) => {
+    setCollapsedMessages(prev => ({
+      ...prev,
+      [key]: !prev[key]
+    }));
+  }, []);
 
   const formatTimestamp = (date: Date) => {
     return new Date(date).toLocaleString();
@@ -321,15 +365,8 @@ export function SessionViewerDialog({
 
   let filteredTimeline = timelineItems;
 
-  if (viewMode === 'latest' && timelineItems.length > 0) {
-    const lastUserMessage = [...timelineItems]
-      .reverse()
-      .find(item => item.type === 'message' && item.data.role === 'user');
-
-    const cutoffTime = lastUserMessage ? lastUserMessage.timestamp.getTime() : Number.NEGATIVE_INFINITY;
-
-    filteredTimeline = timelineItems.filter(item => item.timestamp.getTime() >= cutoffTime);
-  }
+  // Always show the full conversation timeline so nothing important is hidden
+  filteredTimeline = timelineItems;
 
   console.log('[SessionViewerDialog] Timeline items:', timelineItems.length, 'filtered:', filteredTimeline.length, 'mode:', viewMode);
 
@@ -358,6 +395,9 @@ export function SessionViewerDialog({
               <span>•</span>
               <span className="capitalize">{modelLabel}</span>
             </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-amber-200/80 max-w-xl">
+              Data will be sent to your AI provider. Avoid asking requests that may involve sensitive data unless you&apos;ve explicitly opted out from the provider storing data.
+            </p>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0 ml-4">
             {headerTerminalInfo?.sessionId && terminalSessionStatus !== 'missing' && (
@@ -402,6 +442,20 @@ export function SessionViewerDialog({
                   const message = item.data;
                   const isUserMessage = message.role === 'user';
                   const isAssistantMessage = message.role === 'assistant';
+                  const timestamp = message.timestamp instanceof Date
+                    ? message.timestamp.toISOString()
+                    : String(message.timestamp);
+                  const messageKey = `${timestamp}-${index}`;
+                  const shouldAllowCollapse = Boolean(
+                    message.role === 'assistant' &&
+                    typeof message.content === 'string' &&
+                    message.content.length > 400
+                  );
+                  const isCollapsed = shouldAllowCollapse && collapsedMessages[messageKey];
+
+                  const renderedContent = typeof message.content === 'string'
+                    ? filterStatusLines(message.content)
+                    : message.content;
 
                   return (
                     <div
@@ -436,11 +490,35 @@ export function SessionViewerDialog({
                             {formatTimestamp(message.timestamp)}
                           </span>
                         </div>
-                        <MarkdownRenderer
-                          content={message.content}
-                          className="text-sm text-slate-200 prose prose-invert prose-sm max-w-none"
-                          enableBreaks
-                        />
+                        <div className={`relative ${isCollapsed ? 'max-h-40 overflow-hidden' : ''}`}>
+                          <MarkdownRenderer
+                            content={renderedContent}
+                            className="text-sm text-slate-200 prose prose-invert prose-sm max-w-none"
+                            enableBreaks
+                          />
+                          {isCollapsed && (
+                            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-slate-900 via-slate-900/70 to-transparent" />
+                          )}
+                        </div>
+                        {shouldAllowCollapse && (
+                          <div className="flex justify-end mt-2">
+                            <button
+                              type="button"
+                              onClick={() => toggleMessageCollapsed(messageKey)}
+                              className="text-xs text-blue-300 hover:text-blue-200 transition-colors inline-flex items-center gap-1"
+                            >
+                              {isCollapsed ? (
+                                <>
+                                  <ChevronDown size={12} /> Expand
+                                </>
+                              ) : (
+                                <>
+                                  <ChevronUp size={12} /> Collapse
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -563,7 +641,7 @@ export function SessionViewerDialog({
               {isStreaming && (
                 <div className="flex justify-start">
                   <div className="max-w-[66%] p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-                    {streamingOutput.trim() ? (
+                    {sanitizedStreamingOutput.trim() ? (
                       <>
                         <div className="flex items-center gap-2 mb-2">
                           <Bot size={14} className="text-emerald-400" />
@@ -577,7 +655,7 @@ export function SessionViewerDialog({
                         </div>
                         <div className="text-sm text-emerald-100 bg-slate-950/40 border border-emerald-500/20 rounded-lg p-3 overflow-x-auto max-w-none">
                           <MarkdownRenderer
-                            content={streamingOutput}
+                            content={sanitizedStreamingOutput}
                             className="text-sm text-emerald-100 prose prose-invert prose-sm"
                             enableBreaks
                           />
@@ -642,17 +720,17 @@ export function SessionViewerDialog({
                 {onAbort ? (
                   <button
                     onClick={onAbort}
-                    className="absolute bottom-3 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
+                    className="absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
                     type="button"
                     aria-label="Terminate request"
                   >
-                    <X size={16} />
+                    <span className="h-3 w-3 rounded-sm bg-white" />
                   </button>
                 ) : (
                   <button
                     onClick={onSendFollowUp}
                     disabled={!canSendFollowUp || isSendingFollowUp || isStreaming}
-                    className="absolute bottom-3 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white shadow-[0_0_20px_rgba(59,130,246,0.35)] hover:shadow-[0_0_35px_rgba(59,130,246,0.55)] transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+                    className="absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white shadow-[0_0_20px_rgba(59,130,246,0.35)] hover:shadow-[0_0_35px_rgba(59,130,246,0.55)] transition-all disabled:opacity-60 disabled:cursor-not-allowed"
                     type="button"
                     aria-label="Send follow-up"
                   >

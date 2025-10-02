@@ -1005,6 +1005,14 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
   const stripAnsi = (value: string): string => value.replace(ansiRegex, '');
 
+  const STATUS_LINE_REGEX = /^\s*\[[^\]]*\]\s*(tokens used:|thinking)/i;
+
+  const removeStatusLines = (value: string): string =>
+    value
+      .split(/\r?\n/)
+      .filter(line => !STATUS_LINE_REGEX.test(line.trim()))
+      .join('\n');
+
   const extractFinalCodexMessage = (rawOutput: string): string => {
     if (!rawOutput) {
       return '';
@@ -1074,7 +1082,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
     try {
       const { agentId } = req.params;
-      const { provider, query, sessionId } = req.body;
+      const { provider, query, sessionId, model } = req.body;
 
       if (!provider || !query) {
         console.log('❌ [AgentRouter] Missing provider or query');
@@ -1084,11 +1092,21 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         return;
       }
 
+      if (!['claude', 'codex'].includes(provider)) {
+        console.log('❌ [AgentRouter] Invalid provider specified:', provider);
+        res.write(`data: ${JSON.stringify({ type: 'error', error: 'Provider must be "claude" or "codex"' })}\n\n`);
+        res.end();
+        return;
+      }
+
       // Use provided sessionId or generate one
       const actualSessionId = sessionId || crypto.randomUUID();
 
       console.log('🚀 [AgentRouter] Executing one-shot for agent:', agentId);
-      console.log('🚀 [AgentRouter] Provider:', provider);
+      console.log('🚀 [AgentRouter] Provider (requested):', provider);
+      if (model) {
+        console.log('🚀 [AgentRouter] Model (requested):', model);
+      }
       console.log('🚀 [AgentRouter] Session ID:', actualSessionId);
       console.log('🚀 [AgentRouter] Query:', query);
 
@@ -1106,6 +1124,97 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
         if (!sessionDirectoryAlreadyExisted) {
           fs.mkdirSync(sessionPath, { recursive: true });
+        }
+
+        const sessionConfigPath = path.join(sessionPath, 'session-config.json');
+        type SessionConfig = {
+          provider: 'claude' | 'codex';
+          model?: string | null;
+          createdAt: string;
+          updatedAt: string;
+        };
+
+        const normalizeModel = (value: unknown): string | undefined => {
+          if (typeof value !== 'string') {
+            return undefined;
+          }
+          const trimmed = value.trim();
+          return trimmed.length > 0 ? trimmed : undefined;
+        };
+
+        const requestedModel = normalizeModel(model);
+
+        let effectiveProvider = provider as 'claude' | 'codex';
+        let effectiveModel = requestedModel;
+
+        const persistSessionConfig = (config: SessionConfig) => {
+          const payload: SessionConfig = {
+            ...config,
+            updatedAt: new Date().toISOString()
+          };
+          fs.writeFileSync(sessionConfigPath, JSON.stringify(payload, null, 2), 'utf-8');
+          return payload;
+        };
+
+        let sessionConfig: SessionConfig | null = null;
+
+        if (fs.existsSync(sessionConfigPath)) {
+          try {
+            const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
+            const parsed = JSON.parse(rawConfig) as Partial<SessionConfig>;
+
+            if (parsed.provider && ['claude', 'codex'].includes(parsed.provider)) {
+              if (parsed.provider !== effectiveProvider) {
+                console.log(
+                  `ℹ️ [AgentRouter] Enforcing existing session provider ${parsed.provider} (requested ${effectiveProvider})`
+                );
+              }
+              effectiveProvider = parsed.provider as 'claude' | 'codex';
+            }
+
+            if (typeof parsed.model === 'string' && parsed.model.trim().length > 0) {
+              effectiveModel = parsed.model.trim();
+            } else if (effectiveModel) {
+              parsed.model = effectiveModel;
+            }
+
+            const createdAt = typeof parsed.createdAt === 'string' ? parsed.createdAt : new Date().toISOString();
+
+            sessionConfig = persistSessionConfig({
+              provider: effectiveProvider,
+              model: parsed.model ?? null,
+              createdAt,
+              updatedAt: createdAt
+            });
+          } catch (configError) {
+            console.warn('⚠️ [AgentRouter] Failed to read session-config.json, regenerating:', configError);
+            const createdAt = new Date().toISOString();
+            sessionConfig = persistSessionConfig({
+              provider: effectiveProvider,
+              model: effectiveModel ?? null,
+              createdAt,
+              updatedAt: createdAt
+            });
+          }
+        } else {
+          const createdAt = new Date().toISOString();
+          sessionConfig = persistSessionConfig({
+            provider: effectiveProvider,
+            model: effectiveModel ?? null,
+            createdAt,
+            updatedAt: createdAt
+          });
+        }
+
+        if (effectiveModel && effectiveModel !== requestedModel) {
+          console.log(
+            `ℹ️ [AgentRouter] Enforcing existing session model ${effectiveModel}${requestedModel ? ` (requested ${requestedModel})` : ''}`
+          );
+        }
+
+        console.log('🚀 [AgentRouter] Provider (effective):', effectiveProvider);
+        if (effectiveModel) {
+          console.log('🚀 [AgentRouter] Model (effective):', effectiveModel);
         }
 
         const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
@@ -1126,15 +1235,15 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         let cliPath: string;
         let args: string[];
 
-        if (provider === 'claude') {
+        if (effectiveProvider === 'claude') {
           cliPath = PathManager.getClaudeCliPath();
           const sessionFlag = hasConversationHistory ? '--resume' : '--session-id';
           args = [sessionFlag, actualSessionId, '--dangerously-skip-permissions', query];
-        } else if (provider === 'codex') {
+        } else if (effectiveProvider === 'codex') {
           cliPath = PathManager.getCodexCliPath();
           args = ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox'];
         } else {
-          throw new Error(`Unknown provider: ${provider}`);
+          throw new Error(`Unknown provider: ${effectiveProvider}`);
         }
 
         const appPath = PathManager.getAppInstallationPath();
@@ -1211,7 +1320,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         };
 
         let codexHistoryInitialSize = 0;
-        if (provider === 'codex') {
+        if (effectiveProvider === 'codex') {
           try {
             codexHistoryInitialSize = fs.existsSync(codexHistoryPath)
               ? fs.statSync(codexHistoryPath).size
@@ -1222,9 +1331,9 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           }
         }
 
-        storedCodexSessionId = provider === 'codex' ? loadStoredCodexSessionId() : null;
+        storedCodexSessionId = effectiveProvider === 'codex' ? loadStoredCodexSessionId() : null;
 
-        if (provider === 'codex') {
+        if (effectiveProvider === 'codex') {
           if (storedCodexSessionId) {
             console.log('🔁 [AgentRouter] Resuming Codex session:', storedCodexSessionId);
             args.push('resume', storedCodexSessionId, originalQuery);
@@ -1240,15 +1349,16 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           content: query,
           timestamp: new Date().toISOString(),
           metadata: {
-            provider,
-            mode: 'one-shot'
+            provider: effectiveProvider,
+            mode: 'one-shot',
+            ...(effectiveModel ? { model: effectiveModel } : {})
           }
         };
         fs.appendFileSync(conversationLogPath, JSON.stringify(userLogEntry) + '\n', 'utf-8');
         console.log('📝 [AgentRouter] Logged user message to conversation.jsonl');
 
         // Configure .claude.json for this session (if using Claude)
-        if (provider === 'claude') {
+        if (effectiveProvider === 'claude') {
           const claudeConfigPath = path.join(os.homedir(), '.claude.json');
           let config: any = { projects: {} };
 
@@ -1331,7 +1441,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           NODE_NO_READLINE: '1'
         };
 
-        if (provider === 'codex') {
+        if (effectiveProvider === 'codex') {
           try {
             const codexServerName = `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
             const spawnSync = require('child_process').spawnSync;
@@ -1534,7 +1644,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           console.warn('⚠️ [AgentRouter] Failed to setup file watcher:', watchError);
         }
 
-        const isCodexProvider = provider === 'codex';
+        const isCodexProvider = effectiveProvider === 'codex';
         let codexLineBuffer = '';
         let codexPendingTool: CodexToolExecutionState | null = null;
 
@@ -1637,7 +1747,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
               response: normalizedResponse,
               isError: Boolean(toolState.isError || normalizedResponse.isError),
               metadata: {
-                provider: 'codex',
+                provider: effectiveProvider,
                 callId: toolState.id,
                 startedAt: toolState.startedAtIso,
                 completedAt: toolState.completedAtIso,
@@ -1680,11 +1790,12 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           if (!isCodexProvider) return;
 
           const trimmedLine = rawLine.trim();
+          const sanitizedLine = stripAnsi(trimmedLine);
           if (!trimmedLine) {
             return;
           }
 
-          const toolStartMatch = trimmedLine.match(/^\[(.+?)\]\s+tool\s+([A-Za-z0-9_.-]+)\((.*)\)$/);
+          const toolStartMatch = sanitizedLine.match(/^\[(.+?)\]\s+tool\s+([A-Za-z0-9_.-]+)\((.*)\)$/);
           if (toolStartMatch) {
             if (codexPendingTool && codexPendingTool.collectingResult && codexPendingTool.resultLines.length > 0) {
               const pendingResult = safeParseJson(codexPendingTool.resultLines.join('\n'));
@@ -1718,7 +1829,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           }
 
           if (codexPendingTool && !codexPendingTool.collectingResult) {
-            const toolResultHeaderMatch = trimmedLine.match(/^\[(.+?)\]\s+([A-Za-z0-9_.-]+)\((.*)\)\s+(success|error)[^:]*:/i);
+            const toolResultHeaderMatch = sanitizedLine.match(/^\[(.+?)\]\s+([A-Za-z0-9_.-]+)\((.*)\)\s+(success|error)[^:]*:/i);
             if (toolResultHeaderMatch && toolResultHeaderMatch[2] === codexPendingTool.toolName) {
               codexPendingTool.completedAtIso = parseCodexTimestamp(toolResultHeaderMatch[1]);
               codexPendingTool.isError = toolResultHeaderMatch[4].toLowerCase() !== 'success';
@@ -1731,10 +1842,10 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           if (codexPendingTool && codexPendingTool.waitingForResult) {
             codexPendingTool.waitingForResult = false;
             codexPendingTool.collectingResult = true;
-            codexPendingTool.resultLines = trimmedLine ? [rawLine] : [];
+            codexPendingTool.resultLines = sanitizedLine ? [sanitizedLine] : [];
 
-            if (trimmedLine.startsWith('{') || trimmedLine.startsWith('[')) {
-              const immediateParse = safeParseJson(trimmedLine);
+            if (sanitizedLine.startsWith('{') || sanitizedLine.startsWith('[')) {
+              const immediateParse = safeParseJson(sanitizedLine);
               if (immediateParse !== null) {
                 finalizeCodexTool(codexPendingTool, immediateParse);
                 codexPendingTool = null;
@@ -1750,7 +1861,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           }
 
           if (codexPendingTool && codexPendingTool.collectingResult) {
-            if (trimmedLine === '') {
+            if (sanitizedLine === '') {
               const textResult = codexPendingTool.resultLines.join('\n').trim();
               finalizeCodexTool(codexPendingTool, textResult || {
                 content: [{ type: 'text', text: '' }],
@@ -1760,7 +1871,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
               return;
             }
 
-            codexPendingTool.resultLines.push(rawLine);
+            codexPendingTool.resultLines.push(sanitizedLine);
             const joined = codexPendingTool.resultLines.join('\n');
             const parsed = safeParseJson(joined);
             if (parsed !== null) {
@@ -1786,18 +1897,25 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
         // Stream stdout chunks in real-time
         childProcess.stdout.on('data', (data: Buffer) => {
-          const chunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-          console.log(`📤 [One-shot/stdout] ${chunk}`);
+          const rawChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+          const chunk = isCodexProvider ? stripAnsi(rawChunk) : rawChunk;
+          const cleanedChunk = removeStatusLines(chunk);
+          console.log(`📤 [One-shot/stdout] ${cleanedChunk}`);
 
-          // Accumulate output for logging
-          assistantOutput += chunk;
+          // Accumulate output for logging without status lines
+          assistantOutput += cleanedChunk;
 
           if (isCodexProvider) {
-            processCodexChunk(chunk);
+            if (cleanedChunk) {
+              processCodexChunk(cleanedChunk);
+              if (cleanedChunk.trim()) {
+                safeWrite({ type: 'output', data: cleanedChunk });
+              }
+            }
           }
 
-          if (!isCodexProvider) {
-            safeWrite({ type: 'output', data: chunk });
+          if (!isCodexProvider && cleanedChunk) {
+            safeWrite({ type: 'output', data: cleanedChunk });
           }
         });
 
@@ -1812,7 +1930,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
         // Clean up function for bypassPermissionsModeAccepted flag
         const cleanupBypassFlag = () => {
-          if (provider === 'claude') {
+          if (effectiveProvider === 'claude') {
             try {
               const claudeConfigPath = path.join(os.homedir(), '.claude.json');
               if (fs.existsSync(claudeConfigPath)) {
@@ -1897,14 +2015,14 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             const finalMessage = extractFinalCodexMessage(assistantOutput);
             if (finalMessage) {
               assistantResponse = finalMessage;
-              const finalForEvent = finalMessage.replace(/[\s\u00A0]+$/, '');
+              const finalForEvent = removeStatusLines(finalMessage).replace(/[\s\u00A0]+$/, '');
               if (finalForEvent.trim()) {
                 safeWrite({ type: 'output', data: `${finalForEvent}\n` });
               }
             }
           }
 
-          const assistantResponseForLog = assistantResponse.replace(/[\s\u00A0]+$/, '');
+          const assistantResponseForLog = removeStatusLines(assistantResponse).replace(/[\s\u00A0]+$/, '');
 
           if (assistantResponseForLog.trim()) {
             try {
@@ -1917,10 +2035,11 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
                 content: assistantResponseForLog,
                 timestamp: assistantTimestamp,
                 metadata: {
-                  provider,
+                  provider: effectiveProvider,
                   mode: 'one-shot',
                   exitCode: code,
-                  duration
+                  duration,
+                  ...(effectiveModel ? { model: effectiveModel } : {})
                 }
               };
               fs.appendFileSync(conversationLogPath, JSON.stringify(assistantLogEntry) + '\n', 'utf-8');
@@ -1930,7 +2049,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             }
           }
 
-          if (provider === 'codex') {
+          if (effectiveProvider === 'codex') {
             try {
               if (!storedCodexSessionId) {
                 const historySessionId = getNewCodexSessionIdFromHistory(codexHistoryInitialSize);
@@ -1961,7 +2080,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             exitCode: code,
             duration,
             sessionId: actualSessionId,
-            codexSessionId: provider === 'codex' ? storedCodexSessionId : undefined,
+            codexSessionId: effectiveProvider === 'codex' ? storedCodexSessionId : undefined,
             agentId
           });
 

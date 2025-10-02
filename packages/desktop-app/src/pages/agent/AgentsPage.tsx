@@ -98,7 +98,6 @@ const buildAgentEnhancementPrompt = ({
       systemPrompt: agent.systemPrompt,
       picture: agent.picture,
     },
-    model: agent.model,
     securityConfig: securityConfig ?? agent.securityConfig,
     remoteAccess: {
       enabled: agent.remoteAccessEnabled,
@@ -146,7 +145,6 @@ interface DetailsTabContentProps {
   onRevert: () => void;
   saveStatus: 'idle' | 'saving' | 'saved';
   onSystemPromptChange: (systemPrompt: string) => void;
-  onModelChange: (model: string) => void;
 }
 
 const DetailsTabContent = ({
@@ -157,7 +155,6 @@ const DetailsTabContent = ({
   onRevert,
   saveStatus,
   onSystemPromptChange,
-  onModelChange,
 }: DetailsTabContentProps) => (
   <DetailsTab
     item={item}
@@ -167,7 +164,6 @@ const DetailsTabContent = ({
     onRevert={onRevert}
     saveStatus={saveStatus}
     onSystemPromptChange={onSystemPromptChange}
-    onModelChange={onModelChange}
   />
 );
 
@@ -753,10 +749,6 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
 
   const handleDetailsSystemPromptChange = useCallback((systemPrompt: string) => {
     setDetailsFormData(prev => ({ ...prev, systemPrompt }));
-  }, []);
-
-  const handleDetailsModelChange = useCallback((model: string) => {
-    console.log('Model change:', model);
   }, []);
 
   // Check if details form has changes (after all useState declarations)
@@ -1480,7 +1472,6 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         onRevert: handleDetailsRevert,
         saveStatus: detailsSaveStatus,
         onSystemPromptChange: handleDetailsSystemPromptChange,
-        onModelChange: handleDetailsModelChange,
       },
     },
     {
@@ -1533,7 +1524,6 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     handleDetailsRevert,
     detailsSaveStatus,
     handleDetailsSystemPromptChange,
-    handleDetailsModelChange,
     enhancedTools,
     toolsLoading,
     toolsError,

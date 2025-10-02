@@ -3,6 +3,36 @@ import { inject, injectable } from 'tsyringe';
 
 import { FileStorageManager } from '../core/file-storage-manager';
 
+const MANAGED_BROWSER_PROFILES = [
+  {
+    id: 'browser-profile-localhost',
+    slug: 'localhost',
+    name: 'Local Browser Profile',
+    description: 'Restricted to localhost endpoints only',
+    settings: {
+      securitySettings: {
+        allowedOrigins: [
+          'http://localhost:*',
+          'https://localhost:*',
+          'http://127.0.0.1:*',
+          'https://127.0.0.1:*',
+          'http://*.local:*',
+          'https://*.local:*'
+        ]
+      }
+    }
+  },
+  {
+    id: 'browser-profile-global',
+    slug: 'global',
+    name: 'Global Browser Profile',
+    description: 'Full internet access with no restrictions',
+    settings: {
+      securitySettings: {}
+    }
+  }
+] as const;
+
 export interface BrowserSecuritySettings {
   allowedOrigins?: string[]; // e.g., ["https://company.com", "https://*.trusted.com"] - empty = allow all
 }
@@ -351,64 +381,72 @@ export class BrowserProfileService {
   }
 
   private async createDefaultProfilesIfNeeded(): Promise<void> {
-    if (this.profiles.size > 0) {
-      return;
-    }
-
-    if (this.profiles.size > 0) {
-      return; // Profiles already exist
-    }
-
-    console.log('🔧 [BrowserProfileService] Creating default browser profiles...');
-
     try {
-      // Create Local Browser Profile (localhost only)
-      const now = new Date();
+      for (const definition of MANAGED_BROWSER_PROFILES) {
+        await this.ensureManagedProfile(definition);
+      }
 
-      const localProfile: BrowserProfile = {
-        id: randomUUID(),
-        name: 'Local Browser Profile',
-        description: 'Restricted to localhost endpoints only',
-        createdAt: now,
-        updatedAt: now,
-        isActive: false,
-        settings: {
-          securitySettings: {
-            allowedOrigins: [
-              'http://localhost:*',
-              'https://localhost:*',
-              'http://127.0.0.1:*',
-              'https://127.0.0.1:*',
-              'http://*.local:*',
-              'https://*.local:*'
-            ]
-          }
-        }
-      };
-
-      const globalProfile: BrowserProfile = {
-        id: randomUUID(),
-        name: 'Global Browser Profile',
-        description: 'Full internet access with no restrictions',
-        createdAt: now,
-        updatedAt: now,
-        isActive: false,
-        settings: {
-          securitySettings: {}
-        }
-      };
-
-      await this.saveProfile(localProfile);
-      await this.saveProfile(globalProfile);
-
-      console.log('✅ [BrowserProfileService] Default browser profiles created:', {
-        localProfileId: localProfile.id,
-        globalProfileId: globalProfile.id
-      });
-
-      console.log('✅ [BrowserProfileService] Default browser profiles created successfully');
+      console.log('✅ [BrowserProfileService] Default browser profiles ensured');
     } catch (error) {
       console.error('❌ [BrowserProfileService] Failed to create default profiles:', error);
     }
+  }
+
+  private async ensureManagedProfile(definition: typeof MANAGED_BROWSER_PROFILES[number]): Promise<void> {
+    const normalizedName = definition.name.toLowerCase();
+    const existingById = this.profiles.get(definition.id) || null;
+    const existingByNameEntry = Array.from(this.profiles.entries()).find(([, profile]) =>
+      profile.name?.toLowerCase() === normalizedName
+    );
+
+    const now = new Date();
+    const baseProfile = existingById || existingByNameEntry?.[1] || null;
+
+    if (existingById) {
+      const existingSecurity = existingById.settings?.securitySettings || {};
+      const definitionSecurity = (definition.settings?.securitySettings || {}) as BrowserSecuritySettings;
+      const metadata = existingById.settings?.metadata || {};
+      const needsUpdate =
+        existingById.name !== definition.name ||
+        existingById.description !== definition.description ||
+        metadata.slug !== definition.slug ||
+        metadata.managed !== true ||
+        JSON.stringify(existingSecurity.allowedOrigins || []) !== JSON.stringify(definitionSecurity.allowedOrigins || []);
+
+      if (!needsUpdate) {
+        return;
+      }
+    }
+
+    const managedProfile: BrowserProfile = {
+      id: definition.id,
+      name: definition.name,
+      description: definition.description,
+      createdAt: baseProfile?.createdAt || now,
+      updatedAt: now,
+      lastUsed: baseProfile?.lastUsed,
+      isActive: baseProfile?.isActive ?? false,
+      settings: {
+        ...(definition.settings || {}),
+        ...(baseProfile?.settings || {}),
+        securitySettings: {
+          ...(definition.settings?.securitySettings || {}),
+        },
+        metadata: {
+          ...(baseProfile?.settings?.metadata || {}),
+          managed: true,
+          slug: definition.slug,
+        },
+      },
+    };
+
+    // Remove legacy profile with different ID to avoid duplicates
+    if (!existingById && existingByNameEntry && existingByNameEntry[0] !== definition.id) {
+      const [legacyId] = existingByNameEntry;
+      this.profiles.delete(legacyId);
+      await this.storageManager.delete(this.databaseKey, legacyId);
+    }
+
+    await this.saveProfile(managedProfile);
   }
 }

@@ -125,20 +125,21 @@ Examples:
       createGitTag(newVersion);
 
       console.log(`
-🎉 Release prepared! Next steps:
+🎉 Release v${newVersion} prepared!
 
-1. Push to remote to trigger GitHub Actions:
-   npm run release:push
+Next steps:
+1. Build and package the desktop app:
+   cd packages/desktop-app && npm run package
 
-2. Or push manually:
-   git push origin master
-   git push origin --tags
+2. Test the built application locally
 
-3. GitHub Actions will automatically:
-   - Build desktop app for all platforms
-   - Create signed releases
-   - Publish to aglit-ai/desktop-app-release repository
-   - Update electron-updater feeds
+3. Push version tag to remote:
+   git push origin master && git push origin v${newVersion}
+
+4. Manual deployment:
+   - Upload builds to distribution platform
+   - Update release notes
+   - Notify users of new version
 `);
       break;
 

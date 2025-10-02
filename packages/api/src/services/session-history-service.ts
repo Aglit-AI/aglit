@@ -542,8 +542,29 @@ export class SessionHistoryService {
 
   /**
    * Extract provider from conversation.jsonl metadata
-   */
+  */
   private async extractLLMInfo(sessionPath: string): Promise<{ provider: string; model?: string }> {
+    const sessionConfigPath = path.join(sessionPath, 'session-config.json');
+
+    if (fs.existsSync(sessionConfigPath)) {
+      try {
+        const configRaw = fs.readFileSync(sessionConfigPath, 'utf-8');
+        const config = JSON.parse(configRaw) as { provider?: string; model?: string | null };
+
+        if (config.provider && typeof config.provider === 'string') {
+          const provider = config.provider.trim();
+          if (provider === 'claude' || provider === 'codex') {
+            const model = typeof config.model === 'string' && config.model.trim().length > 0
+              ? config.model.trim()
+              : undefined;
+            return { provider, ...(model ? { model } : {}) };
+          }
+        }
+      } catch (configError) {
+        console.warn('⚠️  [SessionHistoryService] Failed to read session-config.json:', configError);
+      }
+    }
+
     const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
 
     if (fs.existsSync(conversationLogPath)) {

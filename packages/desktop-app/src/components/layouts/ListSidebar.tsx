@@ -21,7 +21,7 @@ const DefaultListItem = React.memo(function DefaultListItem<T extends BaseListIt
       className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
         isSelected
           ? 'sidebar-selected text-white shadow-lg'
-          : 'bg-slate-900/45 border border-white/14 hover:bg-slate-900/60 text-slate-100'
+          : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
       }`}
       onClick={onClick}
     >
@@ -31,7 +31,7 @@ const DefaultListItem = React.memo(function DefaultListItem<T extends BaseListIt
             className={`p-2 rounded-lg ${
               isSelected
                 ? 'bg-white/15 text-white'
-                : 'bg-slate-900/45 text-slate-100'
+                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
             }`}
           >
             {icon}

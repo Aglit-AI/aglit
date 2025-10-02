@@ -1,7 +1,6 @@
 import React from 'react';
 
 import {
-  Bell,
   Bot,
   CheckCircle,
   ChevronLeft,
@@ -11,13 +10,13 @@ import {
   Download,
   Globe,
   Home,
-  Terminal,
   Settings,
+  Terminal,
   User,
   Wrench
 } from 'lucide-react';
 
-import { User as UserType } from '@aglit-ai/types';
+import { SessionConversation, User as UserType } from '@aglit-ai/types';
 import api from '../../hooks/api';
 import { useAutoUpdater } from '../../hooks/useAutoUpdater';
 import { useUserContext } from '../../hooks/useUser';
@@ -26,11 +25,10 @@ import { useAgentStore } from '../../stores/agentStore';
 import { View, useChatStateStore } from '../../stores/chatStateStore';
 import { useMessageStore } from '../../stores/messageStore';
 import { useThemeStore } from '../../stores/themeStore';
-import { Dialog, ConfirmDialog } from './Dialog';
-import { UpgradePlanDialog } from './UpgradePlanDialog';
+import { ConfirmDialog, Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { SessionViewerDialog } from './SessionViewerDialog';
-import { SessionConversation } from '@aglit-ai/types';
+import { UpgradePlanDialog } from './UpgradePlanDialog';
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -571,7 +569,7 @@ export function Sidebar({
                     </p>
                     <p className="text-xs text-blue-100/60">
                       {subscription.plan === 'Free'
-                        ? 'Upgrade to unlock premium features and agent publishing'
+                        ? 'Upgrade to unlock premium features and rights to commercialize'
                         : 'Access to premium features and agent publishing'
                       }
                     </p>

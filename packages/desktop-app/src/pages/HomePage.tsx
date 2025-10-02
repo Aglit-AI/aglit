@@ -49,17 +49,24 @@ function ExamplePhraseCarousel({
 
   if (!phrases || phrases.length === 0) return null;
 
-  const prefixedPhrase = ensureAskPrefix(agentName, phrases[currentIndex] ?? '');
+  const normalizedPhrase = (phrases?.[currentIndex] ?? '').trim();
+  const displayPhrase = normalizedPhrase
+    ? normalizedPhrase.charAt(0).toUpperCase() + normalizedPhrase.slice(1)
+    : '';
 
   return (
     <div className="overflow-hidden w-full">
       <p
-        onClick={() => onPhraseClick(agentId, prefixedPhrase)}
+        onClick={() => {
+          if (displayPhrase) {
+            onPhraseClick(agentId, displayPhrase);
+          }
+        }}
         className={`text-xs italic text-blue-200/70 cursor-pointer hover:text-blue-200 hover:underline transition-all duration-400 line-clamp-2 w-full ${
           isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'
         }`}
       >
-        "{prefixedPhrase}"
+        "{displayPhrase}"
       </p>
     </div>
   );
@@ -87,6 +94,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const [sessionAgentId, setSessionAgentId] = useState('');
   const [sessionProvider, setSessionProvider] = useState<'claude' | 'codex'>('claude');
   const [sessionInitialMessage, setSessionInitialMessage] = useState('');
+  const [sessionAutoLaunch, setSessionAutoLaunch] = useState(false);
 
   // Toast notifications
   useEffect(() => {
@@ -184,11 +192,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     onNavigateToAgents?.();
   };
 
-  const handleLaunchAgent = async (agentId: string, starterMessage = '') => {
+  const fetchPreferredProvider = useCallback(async (): Promise<'claude' | 'codex'> => {
     try {
-      const agent = agents.find(a => a.id === agentId);
-      const agentName = agent?.name || agentId;
-
       const settingsResponse = await api.call<{
         success: boolean;
         settings: { llmProvider?: 'anthropic' | 'openai' };
@@ -197,9 +202,23 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         path: '/system/user-settings',
       });
 
-      const preferredProvider = settingsResponse.success && settingsResponse.settings.llmProvider === 'anthropic'
-        ? 'claude'
-        : 'codex';
+      if (settingsResponse.success && settingsResponse.settings.llmProvider) {
+        return settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+      }
+
+      return sessionProvider;
+    } catch (error) {
+      console.error('❌ [HomePage] Failed to resolve preferred provider:', error);
+      return sessionProvider;
+    }
+  }, [sessionProvider]);
+
+  const handleLaunchAgent = async (agentId: string, starterMessage = '') => {
+    try {
+      const agent = agents.find(a => a.id === agentId);
+      const agentName = agent?.name || agentId;
+
+      const preferredProvider = await fetchPreferredProvider();
 
       analyticsService.trackEvent('agent_launched', {
         agent_id: agentId,
@@ -211,12 +230,14 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setSessionProvider(preferredProvider);
       setSessionAgentId(agentId);
       setSessionInitialMessage(starterMessage);
+      setSessionAutoLaunch(Boolean(starterMessage?.trim()));
       setShowSessionDialog(true);
     } catch (error) {
       console.error('❌ [HomePage] Failed to open session dialog:', error);
-      setSessionProvider('claude');
+      setSessionProvider(prev => prev);
       setSessionAgentId(agentId);
       setSessionInitialMessage(starterMessage);
+      setSessionAutoLaunch(Boolean(starterMessage?.trim()));
       setShowSessionDialog(true);
     }
   };
@@ -241,19 +262,13 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
 
       // Get user's LLM provider preference
-      const settingsResponse = await api.call<{
-        success: boolean;
-        settings: { llmProvider?: 'anthropic' | 'openai' };
-      }>({
-        method: 'GET',
-        path: '/system/user-settings',
-      });
+      const preferredProvider = await fetchPreferredProvider();
 
-      if (!settingsResponse.success || !settingsResponse.settings.llmProvider) {
+      if (!preferredProvider) {
         throw new Error('LLM provider not configured. Please complete setup in Settings.');
       }
 
-      const provider = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+      const provider = preferredProvider;
 
       // Get available terminal profiles
       const profilesResponse = await api.call<{ profiles: any[] }>({
@@ -262,7 +277,15 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       });
 
 
-      const profileId = profilesResponse.profiles?.[0]?.id;
+      const profiles = profilesResponse.profiles || [];
+      const selectProfile = (name: string) => profiles.find((profile: any) =>
+        typeof profile?.name === 'string' && profile.name.toLowerCase() === name.toLowerCase()
+      );
+
+      const sandboxProfile = selectProfile('Session Sandboxed');
+      const globalProfile = selectProfile('Default Global');
+
+      const profileId = sandboxProfile?.id || globalProfile?.id || profiles[0]?.id;
       if (!profileId) {
         throw new Error('No terminal profiles available');
       }
@@ -307,55 +330,15 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
 
       // Get user's LLM provider preference
-      const settingsResponse = await api.call<{
-        success: boolean;
-        settings: { llmProvider?: 'anthropic' | 'openai' };
-      }>({
-        method: 'GET',
-        path: '/system/user-settings',
-      });
-
-      if (!settingsResponse.success || !settingsResponse.settings.llmProvider) {
-        throw new Error('LLM provider not configured. Please complete setup in Settings.');
-      }
-
-      const provider = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
-
-      // Get available terminal profiles
-      const profilesResponse = await api.call<{ profiles: any[] }>({
-        method: 'GET',
-        path: '/terminals/profiles'
-      });
-
-
-      const profileId = profilesResponse.profiles?.[0]?.id;
-      if (!profileId) {
-        throw new Error('No terminal profiles available');
-      }
-
       const toolBuilderId = TOOL_BUILDER_ID; // Tool Builder UUID
       const toolBuilderName = agents.find(agent => agent.id === toolBuilderId)?.name || 'Tool Builder';
-      const query = `I want to build a tool. Here's what it should do:\n\n${toolDescription}`;
+      const query = ` ${toolDescription}`;
       const prefixedQuery = ensureAskPrefix(toolBuilderName, query);
-      const escapedQuery = prefixedQuery.replace(/'/g, "'\\''");
-      const command = `aglit -p ${provider} -a ${toolBuilderId} -i '${escapedQuery}'`;
-
-
-      // Launch terminal with aglit CLI command for tool-builder
-      const result = await api.call({
-        method: 'POST',
-        path: '/terminals/profiles/:profileId/launch',
-        params: { profileId },
-        body: {
-          executionMode: 'unrestricted',
-          autoRunCommand: command,
-          agentId: toolBuilderId
-        }
-      });
-
 
       setShowBuildToolDialog(false);
       setToolDescription('');
+
+      await handleLaunchAgent(toolBuilderId, prefixedQuery);
     } catch (error) {
       console.error('❌ [HomePage] Failed to build tool:', error);
     }
@@ -369,7 +352,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   ];
 
   return (
-    <div className="relative flex h-full flex-col overflow-y-auto bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 dark:from-slate-950 dark:via-slate-900 dark:to-neutral-950 justify-center">
+    <div className="relative flex h-full flex-col overflow-y-auto bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 dark:from-slate-950 dark:via-slate-900 dark:to-neutral-950 justify-center items-center">
       {/* Epic animated mesh background - Fixed position for smooth scrolling */}
       <div className="fixed inset-0 overflow-hidden pointer-events-none" style={{ willChange: 'transform' }}>
         {/* Large animated orbs */}
@@ -407,7 +390,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       </div>
 
       {/* Content Container - Centered */}
-      <div className="relative z-10 flex flex-col items-center justify-center flex-1 w-full">
+      <div className="relative z-10 mx-auto flex w-full flex-1 flex-col items-center justify-center px-4 sm:px-8 lg:px-12 max-w-6xl">
         {/* Hero Section */}
         <div className="mx-auto flex flex-col items-center justify-center gap-4 p-4 sm:px-8 lg:px-12 py-8">
           <div className="text-center space-y-4 w-full max-w-5xl">
@@ -482,7 +465,15 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
         <section className="px-6 flex-1 pb-3">
           <div className="relative -mx-6 sm:-mx-10 lg:-mx-16">
-            <div className="flex gap-6 overflow-x-auto overflow-y-visible px-6 pb-12 pt-8 sm:px-10 lg:px-16 scrollbar-hide" style={{ willChange: 'scroll-position', transform: 'translateZ(0)' }}>
+            <div
+              className="flex gap-6 overflow-x-auto overflow-y-visible px-6 pb-12 pt-8 sm:px-10 lg:px-16 scrollbar-hide"
+              style={{
+                willChange: 'scroll-position',
+                transform: 'translateZ(0)',
+                WebkitMaskImage: 'linear-gradient(to right, rgba(0,0,0,0) 0, rgba(0,0,0,1) 32px, rgba(0,0,0,1) calc(100% - 32px), rgba(0,0,0,0) 100%)',
+                maskImage: 'linear-gradient(to right, rgba(0,0,0,0) 0, rgba(0,0,0,1) 32px, rgba(0,0,0,1) calc(100% - 32px), rgba(0,0,0,0) 100%)'
+              }}
+            >
               {featuredAgents.length === 0 ? (
                 <div className="flex min-h-[200px] w-full items-center justify-center rounded-3xl border border-dashed border-blue-400/30 bg-slate-800/40 backdrop-blur-sm p-6 text-center text-sm text-blue-100/70">
                   <div className="space-y-2 max-w-md">
@@ -693,10 +684,13 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         onClose={() => {
           setShowSessionDialog(false);
           setSessionInitialMessage('');
+          setSessionAutoLaunch(false);
         }}
         agentId={sessionAgentId}
         provider={sessionProvider}
         initialMessage={sessionInitialMessage}
+        autoLaunch={sessionAutoLaunch}
+        onAutoLaunchComplete={() => setSessionAutoLaunch(false)}
       />
     </div>
   );

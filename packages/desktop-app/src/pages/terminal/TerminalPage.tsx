@@ -1,4 +1,4 @@
-import { Info, Shield, Terminal, History, HelpCircle } from 'lucide-react';
+import { Info, Shield, Terminal, History, HelpCircle, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { TerminalSecuritySettings } from '../../../shared/types/terminal-types';
@@ -13,6 +13,10 @@ interface TerminalProfile extends BaseListItem {
   settings?: {
     securitySettings?: TerminalSecuritySettings;
     sandbox?: TerminalSecuritySettings; // legacy fallback
+    metadata?: {
+      managed?: boolean;
+      slug?: string;
+    };
   };
 }
 
@@ -436,16 +440,29 @@ export function TerminalPage() {
   ], [handleProfileDetailsUpdate, handleSecurityUpdate]);
 
   // Actions for detail panel
-  const actions: ActionConfig[] = selectedProfile ? [
-    {
-      id: 'launch',
-      label: launchingProfiles.has(selectedProfile.id) ? 'Launching...' : 'Launch Terminal',
-      variant: 'primary',
-      icon: <Terminal size={16} />,
-      loading: launchingProfiles.has(selectedProfile.id),
-      onClick: () => handleLaunchProfile(selectedProfile.id)
-    }
-  ] : [];
+  const actions: ActionConfig[] = selectedProfile
+    ? [
+        {
+          id: 'launch',
+          label: launchingProfiles.has(selectedProfile.id) ? 'Launching...' : 'Launch Terminal',
+          variant: 'primary',
+          icon: <Terminal size={16} />,
+          loading: launchingProfiles.has(selectedProfile.id),
+          onClick: () => handleLaunchProfile(selectedProfile.id)
+        },
+        ...(!selectedProfile.settings?.metadata?.managed
+          ? [
+              {
+                id: 'delete',
+                label: 'Delete Profile',
+                variant: 'secondary',
+                icon: <Trash2 size={16} className="text-red-500" />,
+                onClick: () => handleDeleteProfile(selectedProfile.id)
+              }
+            ]
+          : [])
+      ]
+    : [];
 
   // Security mode toggle component
   const securityToggle = (

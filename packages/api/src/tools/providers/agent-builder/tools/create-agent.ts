@@ -82,11 +82,6 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
               }
             }
           }
-        },
-        model: {
-          type: 'string',
-          description: 'Model to use for this agent (optional)',
-          default: 'qwen3:4b-instruct'
         }
       },
       required: ['name', 'description', 'toolIds'] as string[]
@@ -111,8 +106,7 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
         name,
         description,
         toolIds,
-        toolConfigurations = [],
-        model = 'qwen3:4b-instruct'
+        toolConfigurations = []
       } = args;
       const legacyToolContext = args.toolIdToAgentSpecificToolContext;
 
@@ -181,7 +175,6 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
         id: agentId,
         name,
         description,
-        model,
         toolIds: validTools,
         toolIdToAgentSpecificToolContext: normalizedContext
       };
@@ -189,8 +182,7 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
       this.logExecution('Creating new agent', {
         agentId,
         name,
-        toolCount: validTools.length,
-        model
+        toolCount: validTools.length
       });
 
       // Save to agent management service
@@ -200,7 +192,6 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
       const validation = {
         toolsValidated: validTools.length,
         autoExecuteConfigured: Object.values(normalizedContext).filter(ctx => ctx.autoExecute).length,
-        modelSupported: true, // Note: Model validation requires ModelManagementService DI
         agentIdGenerated: true,
         toolConfigurationsProcessed: Object.keys(normalizedContext).length,
         invalidToolConfigurations: invalidToolContextEntries
