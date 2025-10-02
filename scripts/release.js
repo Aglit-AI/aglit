@@ -106,6 +106,27 @@ function pushToRemote(specificTag) {
   }
 }
 
+function triggerWorkflow(version, draft = false) {
+  try {
+    console.log(`🚀 Triggering GitHub workflow for v${version}...`);
+    execSync(
+      `gh workflow run manual-release.yml --field version=v${version} --field draft=${draft}`,
+      { stdio: 'inherit' }
+    );
+    console.log(`✅ Workflow triggered successfully`);
+    console.log(`\n📊 Monitor progress:`);
+    console.log(`   gh run list --workflow=manual-release.yml --limit=1`);
+    console.log(`   gh run watch`);
+    console.log(`\n🎉 Once complete, view release at:`);
+    console.log(`   https://github.com/Aglit-AI/desktop-app-release/releases`);
+  } catch (error) {
+    console.error('❌ Failed to trigger workflow:', error.message);
+    console.error('You can manually trigger it with:');
+    console.error(`   gh workflow run manual-release.yml --field version=v${version} --field draft=${draft}`);
+    process.exit(1);
+  }
+}
+
 function incrementVersion(version, type) {
   const parts = version.split('.').map(Number);
 
@@ -143,12 +164,16 @@ Commands:
   major       Increment major version (x.0.0)
   version     Set specific version
   current     Show current version
+  deploy      Full deploy: bump, push, and trigger workflow
+  workflow    Trigger workflow for specific version
 
 Examples:
   node scripts/release.js patch
   node scripts/release.js minor
   node scripts/release.js version 1.2.3
   node scripts/release.js current
+  node scripts/release.js deploy patch
+  node scripts/release.js workflow 0.4.17
 `);
     process.exit(0);
   }
@@ -213,6 +238,32 @@ Examples:
       console.log(`🚀 Setting version to ${specifiedVersion}`);
       updateVersion(specifiedVersion);
       createGitTag(specifiedVersion);
+      break;
+
+    case 'deploy':
+      const deployType = args[1] || 'patch';
+      if (!['patch', 'minor', 'major'].includes(deployType)) {
+        console.error('❌ Deploy type must be patch, minor, or major');
+        process.exit(1);
+      }
+
+      const deployVersion = incrementVersion(currentVersion, deployType);
+      console.log(`🚀 Full deploy: ${deployVersion} (${deployType} update)`);
+
+      updateVersion(deployVersion);
+      const deployFinalVersion = createGitTag(deployVersion);
+      pushToRemote(deployFinalVersion);
+      triggerWorkflow(deployFinalVersion, false);
+      break;
+
+    case 'workflow':
+      const workflowVersion = args[1];
+      if (!workflowVersion) {
+        console.error('❌ Please specify a version number');
+        process.exit(1);
+      }
+      const isDraft = args[2] === '--draft';
+      triggerWorkflow(workflowVersion, isDraft);
       break;
 
     default:
