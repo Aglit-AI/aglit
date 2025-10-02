@@ -51,8 +51,8 @@ export class OpenBrowserTool {
         },
         startInFocus: {
           type: 'boolean',
-          description: 'Launch the browser window in the foreground for interactive recording (defaults to false)',
-          default: false
+          description: 'Launch the browser window in the foreground. Set to false for background automation to avoid distracting the user (recommended for AI agents). Defaults to true.',
+          default: true
         }
       },
       required: ['url']
@@ -72,7 +72,7 @@ export class OpenBrowserTool {
         timeoutMs: 10000,
         browserProfileId: args.browserProfileId,
         runtime: 'chromium',
-        startInFocus: Boolean(args.startInFocus)
+        startInFocus: args.startInFocus !== undefined ? Boolean(args.startInFocus) : true
       };
 
       console.log(`🚀 [OpenBrowser] Creating browser session: ${sessionId}`);
