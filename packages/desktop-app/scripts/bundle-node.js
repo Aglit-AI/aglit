@@ -129,7 +129,12 @@ function extractAndInstall(archivePath, platformConfig) {
 
     // Find the extracted node binary
     const extractedDir = path.join(extractDir, `node-${NODE_VERSION}-${process.platform}-x64`);
-    const sourceBinary = path.join(extractedDir, 'bin', platformConfig.executable);
+
+    // On Windows, node.exe is in root; on Unix it's in bin/
+    const sourceBinary = process.platform === 'win32'
+      ? path.join(extractedDir, platformConfig.executable)
+      : path.join(extractedDir, 'bin', platformConfig.executable);
+
     const targetBinary = path.join(RUNTIME_DIR, platformConfig.executable);
 
     // Copy the node binary to runtime directory
