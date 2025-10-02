@@ -7,8 +7,8 @@ import { AgentSecurityConfig, AgentToolContext, ToolName } from '../../../shared
 import { EnableAgentModal } from '../../components/agents/EnableAgentModal';
 import { AgentStatusIndicator } from '../../components/agents/OnlineStatusIndicator';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FilterPills, FooterAction, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
-import { EnhanceModal } from '../../components/universal/EnhanceModal';
 import { GradientButton } from '../../components/universal/GradientButton';
+import { AgentSessionDialog } from '../../components/universal/AgentSessionDialog';
 import { ToolTestModal } from '../../components/tools/ToolTestModal';
 import { API_CONFIG } from '../../config/api';
 import api from '../../hooks/api';
@@ -35,6 +35,86 @@ import { VersionsTab } from './components/tabs/VersionsTab';
 
 type AgentCategoryTab = 'all' | 'Default' | 'Development' | 'Research' | 'Productivity' | 'System' | 'Uncategorized';
 
+type SessionProvider = 'claude' | 'codex';
+
+const AGENT_BUILDER_AGENT_ID = 'agent-builder';
+
+const prettyJson = (value: unknown) => {
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch (error) {
+    console.error('Failed to stringify value for enhancement prompt', error, value);
+    return String(value);
+  }
+};
+
+interface AgentEnhancementPromptArgs {
+  agent: Agent;
+  formData: AgentDetailsFormData;
+  selectedTools: Record<string, boolean>;
+  tools: MCPTool[];
+  toolContexts: Partial<Record<string, AgentToolContext>>;
+  securityConfig?: AgentSecurityConfig;
+}
+
+const buildAgentEnhancementPrompt = ({
+  agent,
+  formData,
+  selectedTools,
+  tools,
+  toolContexts,
+  securityConfig,
+}: AgentEnhancementPromptArgs) => {
+  const enabledTools = Object.entries(selectedTools)
+    .filter(([, enabled]) => enabled)
+    .map(([toolId]) => {
+      const tool = tools.find(t => t.id === toolId);
+      const context = toolContexts[toolId] || {};
+      return {
+        id: toolId,
+        name: tool?.name || toolId,
+        description: tool?.description,
+        providerId: tool?.providerId,
+        categories: tool?.categories,
+        context,
+        inputSchema: tool?.inputSchema,
+        outputSchema: tool?.outputSchema,
+      };
+    });
+
+  const snapshot = {
+    agentId: agent.id,
+    currentDraft: {
+      name: formData.name,
+      shortDescription: formData.shortDescription,
+      categories: formData.categories,
+      systemPrompt: formData.systemPrompt,
+      picture: formData.picture,
+    },
+    savedConfiguration: {
+      name: agent.name,
+      shortDescription: agent.shortDescription,
+      categories: agent.categories,
+      systemPrompt: agent.systemPrompt,
+      picture: agent.picture,
+    },
+    model: agent.model,
+    securityConfig: securityConfig ?? agent.securityConfig,
+    remoteAccess: {
+      enabled: agent.remoteAccessEnabled,
+      domain: agent.remoteAccessDomain,
+    },
+    enabledTools,
+  };
+
+  return [
+    'You are the Agent Builder. Help me improve the existing agent below without recreating it from scratch. Review the configuration and propose concrete updates that will make the agent more capable, safer, and easier to maintain. Ask clarifying questions before making major changes if something is unclear.',
+    'Current agent configuration:',
+    prettyJson(snapshot),
+    'Focus on refining the system prompt, adjusting tool usage, and identifying missing capabilities or risks. Provide updated configuration suggestions and explanations for your recommendations.',
+  ].join('\n\n');
+};
+
 // Extend Agent to match BaseListItem interface for the list sidebar
 interface AgentListItem extends Agent, Omit<BaseListItem, 'id' | 'name'> {
   description: string; // shortDescription mapped to description
@@ -51,6 +131,7 @@ type AgentDetailsFormData = {
   shortDescription: string;
   picture: string;
   categories: string[];
+  startDirectory: string;
 };
 
 type AgentDetailsFormField = keyof AgentDetailsFormData;
@@ -306,11 +387,12 @@ export function AgentsPage() {
   const updateAgentMutation = useUpdateAgent();
 
   // Get additional methods from the store
-  const setAgentDescription = useAgentStore(state => state.setAgentDescription);
-  const setAgentShortDescription = useAgentStore(state => state.setAgentShortDescription);
-  const setAgentPicture = useAgentStore(state => state.setAgentPicture);
-  const setAgentCategories = useAgentStore(state => state.setAgentCategories);
-  const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConfig);
+const setAgentDescription = useAgentStore(state => state.setAgentDescription);
+const setAgentShortDescription = useAgentStore(state => state.setAgentShortDescription);
+const setAgentPicture = useAgentStore(state => state.setAgentPicture);
+const setAgentCategories = useAgentStore(state => state.setAgentCategories);
+const setAgentStartDirectory = useAgentStore(state => state.setAgentStartDirectory);
+const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConfig);
   const setAgentRemoteAccess = useAgentStore(state => state.setAgentRemoteAccess);
 
   // Count agents by category
@@ -646,17 +728,20 @@ export function AgentsPage() {
   // Clone Agent Modal state
   const [showCloneModal, setShowCloneModal] = useState(false);
 
-  // Enhance Modal state
-  const [showEnhanceModal, setShowEnhanceModal] = useState(false);
+  // Enhance session state
+  const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
+  const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
+  const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
 
   // Details tab state
   const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
-  const [detailsFormData, setDetailsFormData] = useState({
+  const [detailsFormData, setDetailsFormData] = useState<AgentDetailsFormData>({
     name: '',
     systemPrompt: '',
     shortDescription: '',
     picture: '',
     categories: [] as string[],
+    startDirectory: '',
   });
 
   const handleDetailsFormChange = useCallback<AgentDetailsChangeHandler>((field, value) => {
@@ -675,12 +760,15 @@ export function AgentsPage() {
   }, []);
 
   // Check if details form has changes (after all useState declarations)
+  const normalizedFormStartDirectory = detailsFormData.startDirectory.trim();
+
   const hasDetailsChanges = current && (
     detailsFormData.name !== (current.name || '') ||
     detailsFormData.systemPrompt !== (current.systemPrompt || '') ||
     detailsFormData.shortDescription !== (current.shortDescription || '') ||
     detailsFormData.picture !== (current.picture || '') ||
-    JSON.stringify(detailsFormData.categories) !== JSON.stringify(current.categories || [])
+    JSON.stringify(detailsFormData.categories) !== JSON.stringify(current.categories || []) ||
+    normalizedFormStartDirectory !== (current.startDirectory ? current.startDirectory.trim() : '')
   );
 
   // Combined unsaved changes state (after all useState declarations)
@@ -695,6 +783,7 @@ export function AgentsPage() {
         shortDescription: current.shortDescription || '',
         picture: current.picture || '',
         categories: current.categories || [],
+        startDirectory: current.startDirectory || '',
       });
     }
   }, [current]);
@@ -946,6 +1035,7 @@ export function AgentsPage() {
       shortDescription: agentConfig.shortDescription || '',
       picture: agentConfig.picture || '',
       categories: agentConfig.categories || [],
+      startDirectory: agentConfig.startDirectory || '',
     });
 
     // Update the agent in the store with the loaded data
@@ -958,6 +1048,9 @@ export function AgentsPage() {
     if (agentConfig.systemPrompt) {
       setAgentDescription(currentAgentId, agentConfig.systemPrompt);
     }
+    if (agentConfig.startDirectory !== undefined) {
+      setAgentStartDirectory(currentAgentId, agentConfig.startDirectory);
+    }
   }, [
     currentAgentId,
     agentConfig,
@@ -966,6 +1059,7 @@ export function AgentsPage() {
     setAgentTools,
     renameAgent,
     setAgentDescription,
+    setAgentStartDirectory,
   ]);
 
   const handleToggle = useCallback((name: string) => {
@@ -1082,7 +1176,8 @@ export function AgentsPage() {
           systemPrompt: current.systemPrompt || '',
           shortDescription: current.shortDescription || '',
           picture: current.picture || '',
-          categories: current.categories || []
+          categories: current.categories || [],
+          startDirectory: current.startDirectory || '',
         });
       }
       setDetailsSaveStatus('idle');
@@ -1099,12 +1194,14 @@ export function AgentsPage() {
     setDetailsSaveStatus('saving');
 
     try {
+      const trimmedStartDirectory = detailsFormData.startDirectory.trim();
       const updates = {
         name: detailsFormData.name.trim() || current.name,
         systemPrompt: detailsFormData.systemPrompt,
         shortDescription: detailsFormData.shortDescription,
         picture: detailsFormData.picture,
         categories: detailsFormData.categories,
+        startDirectory: trimmedStartDirectory || undefined,
       };
 
       const updatedAgent = await updateAgentMutation.mutateAsync({
@@ -1118,6 +1215,7 @@ export function AgentsPage() {
       setAgentShortDescription(current.id, updatedAgent.shortDescription || updates.shortDescription);
       setAgentPicture(current.id, updatedAgent.picture || updates.picture);
       setAgentCategories(current.id, updatedAgent.categories || updates.categories || []);
+      setAgentStartDirectory(current.id, updatedAgent.startDirectory ?? updates.startDirectory);
 
       setDetailsFormData({
         name: updatedAgent.name || updates.name || '',
@@ -1125,6 +1223,7 @@ export function AgentsPage() {
         shortDescription: updatedAgent.shortDescription || updates.shortDescription || '',
         picture: updatedAgent.picture || updates.picture || '',
         categories: updatedAgent.categories || updates.categories || [],
+        startDirectory: updatedAgent.startDirectory ?? updates.startDirectory ?? '',
       });
 
       // Refresh cached agent data to keep derived state in sync
@@ -1144,6 +1243,7 @@ export function AgentsPage() {
     setAgentShortDescription,
     setAgentPicture,
     setAgentCategories,
+    setAgentStartDirectory,
     updateAgentMutation,
     refetchAgentConfig,
   ]);
@@ -1156,6 +1256,7 @@ export function AgentsPage() {
       shortDescription: agentConfig.shortDescription || '',
       picture: agentConfig.picture || '',
       categories: agentConfig.categories || [],
+      startDirectory: agentConfig.startDirectory || '',
     });
     setDetailsSaveStatus('idle');
   }, [current, agentConfig]);
@@ -1220,6 +1321,62 @@ export function AgentsPage() {
     }
   };
 
+  const handleEnhanceAgent = useCallback(async () => {
+    if (!current) {
+      toast.error('Select an agent to enhance first.');
+      return;
+    }
+
+    if (current.isDefault) {
+      toast.info('Default agents cannot be enhanced.');
+      return;
+    }
+
+    try {
+      const prompt = buildAgentEnhancementPrompt({
+        agent: current,
+        formData: detailsFormData,
+        selectedTools: selected,
+        tools: enhancedTools,
+        toolContexts: toolIdToAgentSpecificToolContext,
+        securityConfig: agentConfig?.securityConfig ?? current.securityConfig,
+      });
+
+      let provider: SessionProvider = 'claude';
+
+      try {
+        const settingsResponse = await api.call<{
+          success: boolean;
+          settings: { llmProvider?: 'anthropic' | 'openai' };
+        }>({
+          method: 'GET',
+          path: '/system/user-settings',
+        });
+
+        if (settingsResponse.success && settingsResponse.settings.llmProvider) {
+          provider = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+        }
+      } catch (fetchError) {
+        console.warn('Failed to load LLM provider preference for enhancement session:', fetchError);
+      }
+
+      setEnhanceSessionInitialMessage(prompt);
+      setEnhanceSessionProvider(provider);
+      setShowEnhanceSessionDialog(true);
+    } catch (error) {
+      console.error('Failed to prepare agent enhancement session:', error);
+      toast.error('Unable to start enhancement session. Please try again.');
+    }
+  }, [
+    agentConfig,
+    current,
+    detailsFormData,
+    enhancedTools,
+    selected,
+    toast,
+    toolIdToAgentSpecificToolContext,
+  ]);
+
   const handleTestTool = useCallback((tool: MCPTool) => {
     openToolTestModal(tool);
   }, []);
@@ -1270,7 +1427,7 @@ export function AgentsPage() {
       label: 'Enhance',
       variant: 'secondary',
       icon: <Sparkles size={16} />,
-      onClick: () => setShowEnhanceModal(true),
+      onClick: () => { void handleEnhanceAgent(); },
       disabled: current.isDefault
     }
   ] : [];
@@ -1643,16 +1800,13 @@ export function AgentsPage() {
         </div>
       )}
 
-      {/* Enhance Modal */}
-      {current && (
-        <EnhanceModal
-          isOpen={showEnhanceModal}
-          onClose={() => setShowEnhanceModal(false)}
-          itemType="agent"
-          itemId={current.id}
-          itemName={current.name}
-        />
-      )}
+      <AgentSessionDialog
+        isOpen={showEnhanceSessionDialog}
+        onClose={() => setShowEnhanceSessionDialog(false)}
+        agentId={AGENT_BUILDER_AGENT_ID}
+        provider={enhanceSessionProvider}
+        initialMessage={enhanceSessionInitialMessage}
+      />
 
       {/* Tool Test Modal */}
       <ToolTestModal

@@ -6,6 +6,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
 import { AgentManagementService } from '../../../services/agent/agent-management-service';
+import { ChatService } from '../../../services/legacy/chat-service';
 import { Tool, ToolExecutionContext, ToolProvider } from '../../tool-registry';
 
 @injectable()
@@ -14,7 +15,8 @@ export class SystemToolsProvider3P implements ToolProvider {
   requiresAuth = false;
 
   constructor(
-    @inject('AgentManagementService') private agentService: AgentManagementService
+    @inject('AgentManagementService') private agentService: AgentManagementService,
+    @inject('ChatService') private chatService: ChatService
   ) {
   }
 
@@ -25,7 +27,7 @@ export class SystemToolsProvider3P implements ToolProvider {
         name: 'get_system_prompt',
         description: 'Get the current system prompt for the agent. You MUST invoke this first to get context as to how to perform. You ABSOLUTELY HAVE TO CALL THIS TOOL FIRST!!! IMPORTANT!!!',
         shortDescription: 'Get agent system prompt and context',
-        categories: ['System', 'Utilities', 'Core'],
+        categories: ['System'],
         providerId: 'system',
         inputSchema: {
           type: 'object',
@@ -41,11 +43,91 @@ export class SystemToolsProvider3P implements ToolProvider {
         }
       },
       {
+        id: 'delegate',
+        name: 'delegate',
+        description: 'Delegate a task to another agent. Provide the target agent ID, the parent chat ID, and a concise request. After starting delegation, wait at least 20 seconds before polling status and reconnect using the delegate tool with reconnect=true.',
+        shortDescription: 'Delegate work to another agent and poll status later',
+        categories: ['System'],
+        providerId: 'system',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            targetAgentId: {
+              type: 'string',
+              description: 'ID of the agent that should handle the delegated task',
+              'x-type': 'id'
+            },
+            targetAgentName: {
+              type: 'string',
+              description: 'Optional friendly name for the delegated agent'
+            },
+            request: {
+              type: 'string',
+              description: 'Detailed instructions for the delegated agent'
+            },
+            parentChatId: {
+              type: 'string',
+              description: 'ID of the chat requesting delegation',
+              'x-type': 'id'
+            },
+            userId: {
+              type: 'string',
+              description: 'User ID that owns the chat (defaults to default-user if omitted)',
+              default: 'default-user',
+              'x-type': 'id'
+            },
+            reconnect: {
+              type: 'boolean',
+              description: 'Set to true to poll an existing delegated chat instead of creating a new one',
+              default: false
+            },
+            delegatedChatId: {
+              type: 'string',
+              description: 'Existing delegated chat ID to poll when reconnecting',
+              'x-type': 'id'
+            }
+          },
+          required: ['parentChatId'],
+          additionalProperties: false
+        },
+        outputSchema: {
+          type: 'object',
+          properties: {
+            delegatedChatId: {
+              type: 'string',
+              description: 'Identifier of the delegated chat that was created or inspected',
+              'x-type': 'id'
+            },
+            parentChatId: {
+              type: 'string',
+              description: 'Parent chat associated with this delegation',
+              'x-type': 'id'
+            },
+            reconnectHint: {
+              type: 'boolean',
+              description: 'Whether the tool recommends reconnecting instead of creating a new delegation'
+            },
+            sleepSeconds: {
+              type: 'number',
+              description: 'Suggested delay before checking status again'
+            },
+            isComplete: {
+              type: 'boolean',
+              description: 'Whether the delegated chat appears to have finished processing'
+            },
+            messageCount: {
+              type: 'number',
+              description: 'Number of messages currently present in the delegated chat'
+            }
+          }
+        }
+      },
+      {
         id: 'conversation_complete',
         name: 'conversation_complete',
         description: 'Mark a conversation as successfully completed with results. MUST include the entire conversation history for debugging purposes.',
         shortDescription: 'Mark conversation as complete with results',
-        categories: ['System', 'Utilities', 'Core'],
+        categories: ['System'],
         providerId: 'system',
         inputSchema: {
           type: 'object',
@@ -97,6 +179,9 @@ export class SystemToolsProvider3P implements ToolProvider {
     switch (toolName) {
       case 'get_system_prompt':
         return this.getSystemPrompt(args, context);
+
+      case 'delegate':
+        return this.delegateTask(args);
 
       case 'conversation_complete':
         return this.conversationComplete(args, context);
@@ -210,6 +295,188 @@ export class SystemToolsProvider3P implements ToolProvider {
         content: [{
           type: 'text',
           text: `Failed to complete conversation: ${error}`
+        }],
+        isError: true
+      };
+    }
+  }
+
+
+  private async delegateTask(
+    args: Record<string, any>
+  ): Promise<CallToolResult> {
+    try {
+      if (!this.chatService) {
+        throw new Error('ChatService is not available');
+      }
+
+      const {
+        targetAgentId,
+        targetAgentName,
+        request,
+        parentChatId,
+        userId: rawUserId,
+        reconnect,
+        delegatedChatId
+      } = args || {};
+
+      const userId = typeof rawUserId === 'string' && rawUserId.trim().length > 0 ? rawUserId.trim() : 'default-user';
+
+      if (!parentChatId || typeof parentChatId !== 'string') {
+        return {
+          content: [{
+            type: 'text',
+            text: 'delegate requires parentChatId so the delegated chat can be linked back to the requesting conversation.'
+          }],
+          isError: true
+        };
+      }
+
+      if (reconnect) {
+        if (!delegatedChatId || typeof delegatedChatId !== 'string') {
+          return {
+            content: [{
+              type: 'text',
+              text: 'To reconnect, provide delegatedChatId along with reconnect=true so the existing delegation can be inspected.'
+            }],
+            isError: true
+          };
+        }
+
+        const delegatedChat = await this.chatService.getChat(userId, delegatedChatId);
+        if (!delegatedChat) {
+          return {
+            content: [{
+              type: 'text',
+              text: `No delegated chat found for ID ${delegatedChatId}. Ensure the chat still exists and the correct userId is supplied.`
+            }],
+            isError: true
+          };
+        }
+
+        const messageCount = delegatedChat.messages?.length || 0;
+        const latestAssistantMessage = delegatedChat.messages
+          ?.slice()
+          .reverse()
+          .find(msg => msg.from?.id === 'assistant' && typeof msg.content === 'string');
+        const latestPreview = latestAssistantMessage?.content
+          ? latestAssistantMessage.content.slice(0, 600)
+          : 'No assistant messages yet.';
+
+        const hasCompletion = delegatedChat.messages?.some(msg =>
+          Array.isArray(msg.toolExecutions) &&
+          msg.toolExecutions.some((exec: any) => exec?.toolName === 'conversation_complete')
+        ) || false;
+
+        const reconnectTextLines = [
+          `🔄 Reconnected to delegated chat ${delegatedChatId}.`,
+          `• Messages so far: ${messageCount}.`,
+          hasCompletion
+            ? '✅ The delegated chat has already called conversation_complete and appears finished.'
+            : '⏳ The delegated chat is still active. Continue waiting and avoid frequent polling. Sleep at least 20 seconds before the next status check.',
+          '',
+          'Latest assistant message preview:',
+          latestPreview
+        ];
+
+        return {
+          content: [{
+            type: 'text',
+            text: reconnectTextLines.join('\n')
+          }],
+          isError: false,
+          data: {
+            delegatedChatId,
+            parentChatId,
+            reconnectHint: true,
+            sleepSeconds: 20,
+            isComplete: hasCompletion,
+            messageCount
+          },
+          _meta: {
+            delegatedChatId,
+            parentChatId,
+            reconnect: true,
+            recommendedSleepSeconds: 20
+          }
+        };
+      }
+
+      if (!targetAgentId || typeof targetAgentId !== 'string') {
+        return {
+          content: [{
+            type: 'text',
+            text: 'delegate requires targetAgentId when creating a new delegation.'
+          }],
+          isError: true
+        };
+      }
+
+      if (!request || typeof request !== 'string' || request.trim().length === 0) {
+        return {
+          content: [{
+            type: 'text',
+            text: 'Provide a non-empty request describing the work that should be delegated.'
+          }],
+          isError: true
+        };
+      }
+
+      const agentConfig = await this.agentService.getAgent(targetAgentId);
+      const agentDisplayName = targetAgentName || agentConfig?.name || targetAgentId;
+
+      const delegatedChat = await this.chatService.createDelegatedChat(
+        userId,
+        parentChatId,
+        agentDisplayName,
+        request,
+        targetAgentId
+      );
+
+      const responseLines = [
+        `🚀 Delegation started with agent "${agentDisplayName}" (${targetAgentId}).`,
+        `• Delegated chat ID: ${delegatedChat.id}.`,
+        '• Sleep for at least 20 seconds before polling for updates to avoid interrupting the delegated agent.',
+        '• When you need status, call this tool again with reconnect=true and the delegatedChatId to resume monitoring.',
+        '',
+        'Example reconnect payload:',
+        '```json',
+        JSON.stringify({
+          reconnect: true,
+          delegatedChatId: delegatedChat.id,
+          parentChatId,
+          userId
+        }, null, 2),
+        '```'
+      ];
+
+      return {
+        content: [{
+          type: 'text',
+          text: responseLines.join('\n')
+        }],
+        isError: false,
+        data: {
+          delegatedChatId: delegatedChat.id,
+          parentChatId,
+          reconnectHint: true,
+          sleepSeconds: 20
+        },
+        _meta: {
+          delegatedChatId: delegatedChat.id,
+          parentChatId,
+          targetAgentId,
+          recommendedSleepSeconds: 20,
+          reconnect: false
+        }
+      };
+    } catch (error) {
+      console.error('❌ [SystemToolsProvider] delegate error:', error);
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        content: [{
+          type: 'text',
+          text: `Failed to delegate task: ${message}`
         }],
         isError: true
       };

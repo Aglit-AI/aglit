@@ -388,10 +388,10 @@ h6 {
 }
 
 .glass-light {
-  background: rgba(37, 99, 235, 0.1);
+  background: rgba(59, 130, 246, 0.16);
   backdrop-filter: blur(20px);
-  border: 1px solid rgba(56, 189, 248, 0.2);
-  box-shadow: 0 8px 32px rgba(37, 99, 235, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  box-shadow: 0 10px 36px rgba(37, 99, 235, 0.14);
 }
 
 /* Primary gradient tint used for hero elements */

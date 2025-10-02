@@ -54,10 +54,18 @@ export interface ActionConfig {
 }
 
 // List sidebar props
+export interface ListSidebarSection<T extends BaseListItem> {
+  id: string;
+  label: string;
+  description?: string;
+  items: T[];
+}
+
 export interface ListSidebarProps<T extends BaseListItem> {
   title: string;
   description?: string;
-  items: T[];
+  items?: T[];
+  sections?: ListSidebarSection<T>[];
   selectedId: string | null;
   onSelect: (id: string) => void;
   loading?: boolean;

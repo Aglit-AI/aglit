@@ -1,4 +1,5 @@
 import { PathManager } from '@aglit-ai/types';
+import * as path from 'path';
 import { BaseCommandHandler } from './base-handler';
 
 export class CodexCliHandler extends BaseCommandHandler {
@@ -230,8 +231,6 @@ done`;
       console.log('  • Your agent tools will be available during the session');
     }
 
-    // Use spawn with stdio inherit for proper interactive mode
-    const { spawn } = require('child_process');
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const codexCliPath = PathManager.getCodexCliPath();
 
@@ -239,6 +238,8 @@ done`;
       ...process.env,
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+      HOME: sessionPath,
+      XDG_CONFIG_HOME: path.join(sessionPath, '.config'),
     };
 
     // Use current working directory for CLI execution, session path only for storage
@@ -252,38 +253,52 @@ done`;
     if (prefillInitial) {
       console.log('⚡ Prefilling Codex CLI with initial message. Conversation will stay interactive.');
     }
-    const codexProcess = spawn(nodeExecutable, [codexCliPath, ...codexArgs], {
-      stdio: prefillInitial ? ['pipe', 'inherit', 'inherit'] : 'inherit',
-      cwd: workingDirectory,
-      env
-    });
+    const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
+    const sandboxReadDirs = this.getSandboxReadOnlyDirectories([codexCliPath]);
+    const { child: codexProcess } = await this.spawnSandboxedProcess(
+      nodeExecutable,
+      [codexCliPath, ...codexArgs],
+      {
+        stdio: prefillInitial ? ['pipe', 'inherit', 'inherit'] : 'inherit',
+        cwd: workingDirectory,
+        env
+      },
+      sandboxWriteDirs,
+      sandboxReadDirs
+    );
 
     if (prefillInitial && codexProcess.stdin) {
-      const initialMessage = this.initial?.endsWith('\n') ? this.initial : `${this.initial}\n`;
-      const userInput = process.stdin;
+      const stdinStream = codexProcess.stdin as (NodeJS.WritableStream & {
+        destroyed?: boolean;
+        setDefaultEncoding?: (encoding: BufferEncoding) => void;
+      }) | null;
+      if (stdinStream) {
+        const initialMessage = this.initial?.endsWith('\n') ? this.initial : `${this.initial}\n`;
+        const userInput = process.stdin;
 
-      // Forward subsequent user input directly to Codex CLI
-      userInput.resume();
-      userInput.setEncoding('utf8');
-      userInput.pipe(codexProcess.stdin);
+        // Forward subsequent user input directly to Codex CLI
+        userInput.resume();
+        userInput.setEncoding('utf8');
+        userInput.pipe(stdinStream);
 
-      // Seed the interactive session with the provided initial message
-      codexProcess.stdin.setDefaultEncoding('utf8');
-      if (!codexProcess.stdin.destroyed) {
-        codexProcess.stdin.write(initialMessage);
+        // Seed the interactive session with the provided initial message
+        stdinStream.setDefaultEncoding?.('utf8');
+        stdinStream.write(initialMessage, 'utf8');
+
+        const cleanup = () => {
+          try {
+            userInput.unpipe(stdinStream);
+          } catch (_) {
+            /* no-op */
+          }
+        };
+
+        codexProcess.on('close', cleanup);
+        codexProcess.on('exit', cleanup);
+        stdinStream.on('error', cleanup);
+      } else {
+        console.warn('⚠️ Unable to prefill Codex CLI input; stdin is not available.');
       }
-
-      const cleanup = () => {
-        try {
-          userInput.unpipe(codexProcess.stdin);
-        } catch (_) {
-          /* no-op */
-        }
-      };
-
-      codexProcess.on('close', cleanup);
-      codexProcess.on('exit', cleanup);
-      codexProcess.stdin.on('error', cleanup);
     }
 
     codexProcess.on('close', (code: number) => {
@@ -327,40 +342,38 @@ done`;
       return;
     }
 
-    // Wrap spawn in Promise to wait for completion
-    return new Promise<void>((resolve) => {
-      const { spawn } = require('child_process');
-      const nodeExecutable = PathManager.getNodeExecutablePath();
-      const codexCliPath = PathManager.getCodexCliPath();
-      // Use current working directory for CLI execution, session path only for storage
-      const workingDirectory = process.cwd();
-      const env = {
-        ...process.env,
-        AGLIT_SESSION_PATH: sessionPath,
-        AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
-      };
+    const nodeExecutable = PathManager.getNodeExecutablePath();
+    const codexCliPath = PathManager.getCodexCliPath();
+    const workingDirectory = process.cwd();
+    const env = {
+      ...process.env,
+      AGLIT_SESSION_PATH: sessionPath,
+      AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+      HOME: sessionPath,
+      XDG_CONFIG_HOME: path.join(sessionPath, '.config'),
+    };
 
-      // Use 'codex exec resume <session-id> <prompt>' when resuming, 'codex exec <prompt>' when creating new
-      // Global flags like --skip-git-repo-check must come before the subcommand
-      const args = this.sessionId
-        ? ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '-C', workingDirectory, 'resume', sessionId, userCommand]
-        : ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', ...this.providerArgs, userCommand];
+    const args = this.sessionId
+      ? ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '-C', workingDirectory, 'resume', sessionId, userCommand]
+      : ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', ...this.providerArgs, userCommand];
 
-      const codexProcess = spawn(nodeExecutable, [codexCliPath, ...args], {
-        stdio: ['ignore', 'inherit', 'inherit'], // stdin ignore, stdout/stderr inherit for streaming
+    const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
+    const sandboxReadDirs = this.getSandboxReadOnlyDirectories([codexCliPath]);
+    const { child: codexProcess } = await this.spawnSandboxedProcess(
+      nodeExecutable,
+      [codexCliPath, ...args],
+      {
+        stdio: ['ignore', 'inherit', 'inherit'],
         cwd: workingDirectory,
         env
-      });
+      },
+      sandboxWriteDirs,
+      sandboxReadDirs
+    );
 
-      codexProcess.on('close', (code: number) => {
-        // Suppress completion messages in one-shot mode for clean output
-        resolve(); // Resolve Promise when process completes
-      });
-
-      codexProcess.on('error', (error: Error) => {
-        // Suppress error messages in one-shot mode for clean output
-        resolve(); // Resolve even on error
-      });
+    await new Promise<void>((resolve) => {
+      codexProcess.on('close', () => resolve());
+      codexProcess.on('error', () => resolve());
     });
   }
 
@@ -376,8 +389,6 @@ done`;
     console.log('🔍 Command to execute:');
     console.log(`   ${command}`);
 
-    // Use spawn with stdio inherit for proper interactive mode
-    const { spawn } = require('child_process');
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const codexCliPath = PathManager.getCodexCliPath();
     // Use current working directory for CLI execution, session path only for storage
@@ -386,39 +397,55 @@ done`;
       ...process.env,
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+      HOME: sessionPath,
+      XDG_CONFIG_HOME: path.join(sessionPath, '.config'),
     };
 
     const prefillInitial = Boolean(this.initial);
-    const codexProcess = spawn(nodeExecutable, [codexCliPath, ...this.providerArgs], {
-      stdio: prefillInitial ? ['pipe', 'inherit', 'inherit'] : 'inherit',
-      cwd: workingDirectory,
-      env
-    });
+    const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
+    const sandboxReadDirs = this.getSandboxReadOnlyDirectories([codexCliPath]);
+    const { child: codexProcess } = await this.spawnSandboxedProcess(
+      nodeExecutable,
+      [codexCliPath, ...this.providerArgs],
+      {
+        stdio: prefillInitial ? ['pipe', 'inherit', 'inherit'] : 'inherit',
+        cwd: workingDirectory,
+        env
+      },
+      sandboxWriteDirs,
+      sandboxReadDirs
+    );
 
     if (prefillInitial && codexProcess.stdin) {
-      const initialMessage = this.initial?.endsWith('\n') ? this.initial : `${this.initial}\n`;
-      const userInput = process.stdin;
+      const stdinStream = codexProcess.stdin as (NodeJS.WritableStream & {
+        destroyed?: boolean;
+        setDefaultEncoding?: (encoding: BufferEncoding) => void;
+      }) | null;
+      if (stdinStream) {
+        const initialMessage = this.initial?.endsWith('\n') ? this.initial : `${this.initial}\n`;
+        const userInput = process.stdin;
 
-      userInput.resume();
-      userInput.setEncoding('utf8');
-      userInput.pipe(codexProcess.stdin);
+        userInput.resume();
+        userInput.setEncoding('utf8');
+        userInput.pipe(stdinStream);
 
-      codexProcess.stdin.setDefaultEncoding('utf8');
-      if (!codexProcess.stdin.destroyed) {
-        codexProcess.stdin.write(initialMessage);
+        stdinStream.setDefaultEncoding?.('utf8');
+        stdinStream.write(initialMessage, 'utf8');
+
+        const cleanup = () => {
+          try {
+            userInput.unpipe(stdinStream);
+          } catch (_) {
+            /* no-op */
+          }
+        };
+
+        codexProcess.on('close', cleanup);
+        codexProcess.on('exit', cleanup);
+        stdinStream.on('error', cleanup);
+      } else {
+        console.warn('⚠️ Unable to prefill Codex CLI input; stdin is not available.');
       }
-
-      const cleanup = () => {
-        try {
-          userInput.unpipe(codexProcess.stdin);
-        } catch (_) {
-          /* no-op */
-        }
-      };
-
-      codexProcess.on('close', cleanup);
-      codexProcess.on('exit', cleanup);
-      codexProcess.stdin.on('error', cleanup);
     }
 
     codexProcess.on('close', (code: number) => {

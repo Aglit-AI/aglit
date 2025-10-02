@@ -471,44 +471,16 @@ export function UpgradeButton({
         {children || 'Update Plan'}
       </GradientButton>
 
-      <UpgradePlanDialog
-        currentTier={currentTier}
-        className=""
-        size="md"
-        variant="primary"
+      <Dialog
+        isOpen={isOpen}
+        onClose={() => setIsOpen(false)}
+        title="Upgrade Your Plan"
+        maxWidth="4xl"
       >
-        {/* Hidden - dialog will be shown programmatically */}
-      </UpgradePlanDialog>
-
-      {/* Dialog overlay when opened */}
-      {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
-          <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-4xl w-full mx-4 max-h-[90vh] overflow-y-auto">
-            {/* Reuse the dialog content from UpgradePlanDialog but with manual control */}
-            <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
-              <div>
-                <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
-                  Upgrade Your Plan
-                </h2>
-                <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                  Choose the plan that best fits your needs
-                </p>
-              </div>
-              <button
-                onClick={() => setIsOpen(false)}
-                className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-              >
-                <X className="h-5 w-5 text-gray-500 dark:text-gray-400" />
-              </button>
-            </div>
-            <div className="p-6">
-              <p className="text-center text-gray-600 dark:text-gray-400">
-                Upgrade dialog content will be implemented here
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
+        <p className="text-center text-blue-100/70">
+          Upgrade dialog content will be implemented here.
+        </p>
+      </Dialog>
     </>
   );
 }

@@ -35,8 +35,9 @@ export function AgentSessionDialog({
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
   const [streamingOutput, setStreamingOutput] = useState('');
   const [abortController, setAbortController] = useState<AbortController | null>(null);
-  const pendingInitialMessageRef = useRef<string | null>(null);
-  const [initialPreview, setInitialPreview] = useState<string | null>(null);
+  const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
+  const streamCleanupRef = useRef<(() => void) | null>(null);
+  const cancelRequestedRef = useRef(false);
 
   const { info } = useToast();
   const agents = useAgentStore(state => state.agents);
@@ -46,7 +47,16 @@ export function AgentSessionDialog({
   useEffect(() => {
     if (!isOpen) return;
 
-    setMessage('');
+    if (streamCleanupRef.current) {
+      streamCleanupRef.current();
+      streamCleanupRef.current = null;
+    }
+    setActiveStreamId(null);
+    cancelRequestedRef.current = false;
+
+    const normalizedInitial = typeof initialMessage === 'string' ? initialMessage : '';
+
+    setMessage(normalizedInitial);
     setSelectedProvider(provider);
     setSessionId(null);
     setCurrentSession(null);
@@ -54,17 +64,18 @@ export function AgentSessionDialog({
     setStreamingOutput('');
     setAbortController(null);
     setLoading(false);
-    const trimmedInitial = initialMessage?.trim() ?? '';
-    if (trimmedInitial) {
-      pendingInitialMessageRef.current = initialMessage;
-      setInitialPreview(initialMessage);
-    } else {
-      pendingInitialMessageRef.current = null;
-      setInitialPreview(null);
-    }
   }, [isOpen, provider, initialMessage]);
 
   const resetAndClose = useCallback(() => {
+    if (streamCleanupRef.current) {
+      streamCleanupRef.current();
+      streamCleanupRef.current = null;
+    }
+    if (activeStreamId && window.electronAPI?.agentSessions) {
+      window.electronAPI.agentSessions.removeExecuteOneShotListeners(activeStreamId);
+    }
+    setActiveStreamId(null);
+
     setMessage('');
     setSessionId(null);
     setCurrentSession(null);
@@ -73,49 +84,62 @@ export function AgentSessionDialog({
     setAbortController(null);
     setLoading(false);
     onClose();
-  }, [onClose]);
+  }, [activeStreamId, onClose]);
 
   const handleCancel = useCallback(() => {
     console.log('🛑 [AgentSessionDialog] Cancelling active request');
+
+    cancelRequestedRef.current = true;
 
     if (abortController) {
       abortController.abort();
     }
 
+    if (activeStreamId && window.electronAPI?.agentSessions) {
+      window.electronAPI.agentSessions.cancelExecuteOneShot(activeStreamId);
+      window.electronAPI.agentSessions.removeExecuteOneShotListeners(activeStreamId);
+    }
+
+    if (streamCleanupRef.current) {
+      streamCleanupRef.current();
+      streamCleanupRef.current = null;
+    }
+
+    setActiveStreamId(null);
+
     setAbortController(null);
     setLoading(false);
     setStreamingOutput('');
     info('Session request cancelled');
-  }, [abortController, info]);
+  }, [abortController, activeStreamId, info]);
 
   const executeMessage = useCallback(async (overrideMessage?: string) => {
-    let sourceMessage = overrideMessage ?? message;
-    if (!overrideMessage) {
-      const trimmedInput = sourceMessage.trim();
-      if (!trimmedInput && pendingInitialMessageRef.current) {
-        sourceMessage = pendingInitialMessageRef.current;
-      }
-    }
-
+    const sourceMessage = typeof overrideMessage === 'string' ? overrideMessage : message;
     const trimmedMessage = sourceMessage.trim();
     if (!trimmedMessage) return;
 
-    setMessage('');
     if (!overrideMessage) {
-      pendingInitialMessageRef.current = null;
-      setInitialPreview(null);
+      setMessage('');
     }
-    const prefixedMessage = ensureAskPrefix(agentName, trimmedMessage);
+    const isFollowUp = Boolean(sessionId);
+    const messageContent = isFollowUp
+      ? trimmedMessage
+      : ensureAskPrefix(agentName, trimmedMessage);
     const providerForRequest = selectedProvider;
     const existingSessionId = sessionId;
     const effectiveSessionId = existingSessionId || crypto.randomUUID();
 
     try {
+      if (streamCleanupRef.current) {
+        streamCleanupRef.current();
+        streamCleanupRef.current = null;
+      }
+
+      cancelRequestedRef.current = false;
+
       setLoading(true);
       setStreamingOutput('');
-
-      const controller = new AbortController();
-      setAbortController(controller);
+      setAbortController(null);
 
       analyticsService.trackEvent('agent_one_shot_launched', {
         agent_id: agentId,
@@ -144,7 +168,7 @@ export function AgentSessionDialog({
               ...(currentSession.messages || []),
               {
                 role: 'user',
-                content: prefixedMessage,
+                content: messageContent,
                 timestamp: new Date()
               }
             ],
@@ -157,11 +181,11 @@ export function AgentSessionDialog({
             sessionPath: '',
             startTime: new Date(),
             lastActivity: new Date(),
-            title: prefixedMessage.substring(0, 60) + (prefixedMessage.length > 60 ? '...' : ''),
+            title: messageContent.substring(0, 60) + (messageContent.length > 60 ? '...' : ''),
             messages: [
               {
                 role: 'user',
-                content: prefixedMessage,
+                content: messageContent,
                 timestamp: new Date()
               }
             ],
@@ -174,145 +198,224 @@ export function AgentSessionDialog({
       setSessionId(effectiveSessionId);
       setCurrentSession(baseSession);
       setShowSessionViewer(true);
-
-      const url = `http://localhost:49117/agents/${agentId}/execute-one-shot`;
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          provider: providerForRequest,
-          query: prefixedMessage,
-          sessionId: effectiveSessionId
-        }),
-        signal: controller.signal
-      });
-
-      if (!response.ok || !response.body) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
       let streamedSessionId: string | null = null;
       let streamingAccumulator = '';
+      let streamError: Error | null = null;
 
-      console.log('📡 [AgentSessionDialog] Reading SSE stream');
-
-      while (true) {
-        const { done, value } = await reader.read();
-
-        if (done) {
-          console.log('📡 [AgentSessionDialog] Stream ended');
-          break;
+      const processEvent = (event: any, { throwOnError }: { throwOnError: boolean }) => {
+        if (!event || typeof event !== 'object') {
+          return;
         }
 
-        buffer += decoder.decode(value, { stream: true });
-        const segments = buffer.split('\n\n');
-        buffer = segments.pop() || '';
-
-        for (const segment of segments) {
-          const trimmedSegment = segment.trim();
-          if (!trimmedSegment.startsWith('data: ')) {
-            continue;
-          }
-
-          const payload = trimmedSegment.slice(6);
-          if (!payload) {
-            continue;
-          }
-
-          try {
-            const event = JSON.parse(payload);
-
-            if (event.type === 'output' || event.type === 'error_output') {
-              const chunk = typeof event.data === 'string'
-                ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-                : '';
-              streamingAccumulator += chunk;
-              setStreamingOutput(streamingAccumulator);
-              setCurrentSession(prev => prev
-                ? {
-                    ...prev,
-                    lastActivity: new Date()
-                  }
-                : prev);
-            } else if (event.type === 'tool_start') {
-              console.log('🔧 [AgentSessionDialog] Tool execution started:', event.data);
-              setCurrentSession(prev => {
-                if (!prev) return prev;
-
-                const toolExecutions = prev.toolExecutions ? [...prev.toolExecutions] : [];
-                const alreadyTracked = toolExecutions.some(tool => tool.id === event.data.id);
-
-                if (!alreadyTracked) {
-                  toolExecutions.push({
-                    id: event.data.id,
-                    toolName: event.data.toolName,
-                    arguments: event.data.arguments,
-                    result: null,
-                    isError: false,
-                    timestamp: new Date(event.data.timestamp),
-                    filePath: '',
-                    duration: undefined
-                  });
-                }
-
-                return {
-                  ...prev,
-                  toolExecutions,
-                  lastActivity: new Date()
-                };
-              });
-            } else if (event.type === 'tool_complete') {
-              console.log('✅ [AgentSessionDialog] Tool execution completed:', event.data);
-              setCurrentSession(prev => {
-                if (!prev) return prev;
-                const toolExecutions = prev.toolExecutions ? [...prev.toolExecutions] : [];
-                const index = toolExecutions.findIndex(tool => tool.id === event.data.id);
-
-                if (index !== -1) {
-                  toolExecutions[index] = {
-                    ...toolExecutions[index],
-                    result: event.data.result,
-                    isError: event.data.isError,
-                    fullToolData: event.data.fullToolData
-                  } as any;
-                } else {
-                  toolExecutions.push({
-                    id: event.data.id,
-                    toolName: event.data.toolName,
-                    arguments: event.data.arguments,
-                    result: event.data.result,
-                    isError: event.data.isError,
-                    timestamp: new Date(event.data.timestamp),
-                    filePath: '',
-                    duration: undefined,
-                    fullToolData: event.data.fullToolData
-                  } as any);
-                }
-
-                return {
-                  ...prev,
-                  toolExecutions,
-                  lastActivity: new Date()
-                };
-              });
-            } else if (event.type === 'complete') {
-              streamedSessionId = event.sessionId;
-              console.log('✅ [AgentSessionDialog] Session completed', event);
-              if (providerForRequest === 'codex') {
-                setStreamingOutput('');
+        if (event.type === 'output' || event.type === 'error_output') {
+          const chunk = typeof event.data === 'string'
+            ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+            : '';
+          streamingAccumulator += chunk;
+          setStreamingOutput(streamingAccumulator);
+          setCurrentSession(prev => prev
+            ? {
+                ...prev,
+                lastActivity: new Date()
               }
-            } else if (event.type === 'error') {
-              throw new Error(event.error);
+            : prev);
+          return;
+        }
+
+        if (event.type === 'tool_start') {
+          console.log('🔧 [AgentSessionDialog] Tool execution started:', event.data);
+          setCurrentSession(prev => {
+            if (!prev) return prev;
+
+            const toolExecutions = prev.toolExecutions ? [...prev.toolExecutions] : [];
+            const alreadyTracked = toolExecutions.some(tool => tool.id === event.data.id);
+
+            if (!alreadyTracked) {
+              toolExecutions.push({
+                id: event.data.id,
+                toolName: event.data.toolName,
+                arguments: event.data.arguments,
+                result: null,
+                isError: false,
+                timestamp: new Date(event.data.timestamp),
+                filePath: '',
+                duration: undefined
+              });
             }
-          } catch (error) {
-            console.warn('⚠️ [AgentSessionDialog] Failed to parse SSE event:', segment, error);
+
+            return {
+              ...prev,
+              toolExecutions,
+              lastActivity: new Date()
+            };
+          });
+          return;
+        }
+
+        if (event.type === 'tool_complete') {
+          console.log('✅ [AgentSessionDialog] Tool execution completed:', event.data);
+          setCurrentSession(prev => {
+            if (!prev) return prev;
+            const toolExecutions = prev.toolExecutions ? [...prev.toolExecutions] : [];
+            const index = toolExecutions.findIndex(tool => tool.id === event.data.id);
+
+            if (index !== -1) {
+              toolExecutions[index] = {
+                ...toolExecutions[index],
+                result: event.data.result,
+                isError: event.data.isError,
+                fullToolData: event.data.fullToolData
+              } as any;
+            } else {
+              toolExecutions.push({
+                id: event.data.id,
+                toolName: event.data.toolName,
+                arguments: event.data.arguments,
+                result: event.data.result,
+                isError: event.data.isError,
+                timestamp: new Date(event.data.timestamp),
+                filePath: '',
+                duration: undefined,
+                fullToolData: event.data.fullToolData
+              } as any);
+            }
+
+            return {
+              ...prev,
+              toolExecutions,
+              lastActivity: new Date()
+            };
+          });
+          return;
+        }
+
+        if (event.type === 'complete') {
+          streamedSessionId = event.sessionId;
+          console.log('✅ [AgentSessionDialog] Session completed', event);
+          if (providerForRequest === 'codex') {
+            setStreamingOutput('');
+          }
+          return;
+        }
+
+        if (event.type === 'error') {
+          const errorMessage = typeof event.error === 'string' ? event.error : 'Unknown error';
+          const errorObject = new Error(errorMessage);
+          streamError = errorObject;
+          if (throwOnError) {
+            throw errorObject;
           }
         }
+      };
+
+      const electronAPI = typeof window !== 'undefined' ? window.electronAPI : undefined;
+      const hasIpcExecuteOneShot = Boolean(electronAPI?.agentSessions?.executeOneShot);
+
+      if (hasIpcExecuteOneShot) {
+        const streamId = `agents:execute-one-shot:${crypto.randomUUID()}`;
+        setActiveStreamId(streamId);
+
+        const unsubscribe = electronAPI!.agentSessions.onExecuteOneShotStream(
+          streamId,
+          (payload: any) => {
+            try {
+              processEvent(payload, { throwOnError: false });
+            } catch (eventError) {
+              console.warn('⚠️ [AgentSessionDialog] IPC stream event handling error:', eventError);
+            }
+          }
+        );
+
+        streamCleanupRef.current = () => {
+          electronAPI!.agentSessions.removeExecuteOneShotListeners(streamId);
+          if (typeof unsubscribe === 'function') {
+            unsubscribe();
+          }
+        };
+
+        try {
+          await electronAPI!.agentSessions.executeOneShot({
+            agentId,
+            provider: providerForRequest,
+            query: messageContent,
+            sessionId: effectiveSessionId,
+            streamId
+          });
+        } finally {
+          if (streamCleanupRef.current) {
+            streamCleanupRef.current();
+            streamCleanupRef.current = null;
+          }
+          setActiveStreamId(null);
+        }
+
+        if (streamError) {
+          throw streamError;
+        }
+      } else {
+        const controller = new AbortController();
+        setAbortController(controller);
+
+        const url = `http://localhost:49117/agents/${agentId}/execute-one-shot`;
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+        body: JSON.stringify({
+          provider: providerForRequest,
+          query: messageContent,
+          sessionId: effectiveSessionId
+        }),
+          signal: controller.signal
+        });
+
+        if (!response.ok || !response.body) {
+          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        console.log('📡 [AgentSessionDialog] Reading SSE stream');
+
+        while (true) {
+          const { done, value } = await reader.read();
+
+          if (done) {
+            console.log('📡 [AgentSessionDialog] Stream ended');
+            break;
+          }
+
+          buffer += decoder.decode(value, { stream: true });
+          const segments = buffer.split('\n\n');
+          buffer = segments.pop() || '';
+
+          for (const segment of segments) {
+            const trimmedSegment = segment.trim();
+            if (!trimmedSegment.startsWith('data: ')) {
+              continue;
+            }
+
+            const payload = trimmedSegment.slice(6);
+            if (!payload) {
+              continue;
+            }
+
+            try {
+              const event = JSON.parse(payload);
+              processEvent(event, { throwOnError: true });
+            } catch (parseError) {
+              console.warn('⚠️ [AgentSessionDialog] Failed to parse SSE event:', segment, parseError);
+            }
+          }
+        }
+      }
+
+      if (cancelRequestedRef.current) {
+        console.log('🛑 [AgentSessionDialog] Stream cancelled by user');
+        return;
       }
 
       const finalSessionId = streamedSessionId || effectiveSessionId;
@@ -347,8 +450,14 @@ export function AgentSessionDialog({
     } finally {
       setLoading(false);
       setAbortController(null);
+      setActiveStreamId(null);
       setStreamingOutput('');
       setMessage('');
+      if (streamCleanupRef.current) {
+        streamCleanupRef.current();
+        streamCleanupRef.current = null;
+      }
+      cancelRequestedRef.current = false;
     }
   }, [agentId, agentName, currentSession, message, selectedProvider, sessionId]);
 
@@ -415,12 +524,6 @@ export function AgentSessionDialog({
             Describe the task to start a new session. You can send follow-ups later without leaving this dialog, and reuse the same session ID across Codex and Claude.
           </p>
         </div>
-
-        {initialPreview && (
-          <div className="rounded-lg border border-blue-400/20 bg-slate-800/40 px-4 py-3 text-sm text-blue-100 whitespace-pre-wrap">
-            {initialPreview}
-          </div>
-        )}
 
         <div>
           <textarea

@@ -8,6 +8,7 @@ import { container } from 'tsyringe';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { TerminalProfileService, TerminalSecuritySettings } from '../services/profile/terminal-profile-service';
 import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
+import { AgentManagementService } from '../services/agent/agent-management-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 
 const execAsync = promisify(exec);
@@ -15,6 +16,7 @@ const execAsync = promisify(exec);
 export interface TerminalProfileRouterDependencies {
   terminalProfileService: TerminalProfileService;
   terminalService: TerminalService;
+  agentManagementService: AgentManagementService;
 }
 
 /**
@@ -247,16 +249,25 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
   // Create a new terminal profile
   const createProfileHandler = async (req: Request, res: Response) => {
     try {
-      const { name, description, settings } = req.body;
+      const { name, description, settings, defaultWorkingDirectory } = req.body;
 
       if (!name || typeof name !== 'string' || name.trim() === '') {
         return res.status(400).json({ error: 'Terminal profile name is required' });
       }
 
+      const normalizedSettings = settings ? { ...settings } : {};
+      if (typeof defaultWorkingDirectory === 'string' && defaultWorkingDirectory.trim()) {
+        const trimmedDir = defaultWorkingDirectory.trim();
+        normalizedSettings.securitySettings = {
+          ...(normalizedSettings.securitySettings || {}),
+          workingDirectory: trimmedDir
+        };
+      }
+
       const profile = await deps.terminalProfileService.createProfile({
         name: name.trim(),
         description: description || '',
-        settings: settings || {}
+        settings: normalizedSettings
       });
 
       res.status(201).json({ profile });
@@ -270,12 +281,32 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
   const updateProfileHandler = async (req: Request, res: Response) => {
     try {
       const { profileId } = req.params;
-      const { name, description, settings } = req.body;
+      const { name, description, settings, defaultWorkingDirectory } = req.body;
 
       const updateData: any = {};
       if (name !== undefined) updateData.name = name;
       if (description !== undefined) updateData.description = description;
-      if (settings !== undefined) updateData.settings = settings;
+      let normalizedSettings = settings !== undefined ? { ...settings } : undefined;
+
+      if (defaultWorkingDirectory !== undefined) {
+        const trimmedDir = typeof defaultWorkingDirectory === 'string'
+          ? defaultWorkingDirectory.trim()
+          : '';
+        const workingDirValue = trimmedDir || undefined;
+
+        if (!normalizedSettings) {
+          normalizedSettings = {};
+        }
+
+        normalizedSettings.securitySettings = {
+          ...(normalizedSettings.securitySettings || {}),
+          workingDirectory: workingDirValue
+        };
+      }
+
+      if (normalizedSettings !== undefined) {
+        updateData.settings = normalizedSettings;
+      }
 
       const profile = await deps.terminalProfileService.updateProfile(profileId, updateData);
       res.json({ profile });
@@ -445,6 +476,18 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
 
       console.log(`🧭 [TerminalProfileRouter] Session owner agent: ${agentId}`);
 
+      let agentStartDirectory: string | undefined;
+      try {
+        const agentConfig = await deps.agentManagementService.getAgent(agentId);
+        agentStartDirectory = agentConfig?.startDirectory;
+        if (agentStartDirectory) {
+          console.log(`📁 [TerminalProfileRouter] Agent start directory: ${agentStartDirectory}`);
+        }
+      } catch (agentError) {
+        const message = agentError instanceof Error ? agentError.message : String(agentError);
+        console.warn(`⚠️ [TerminalProfileRouter] Unable to fetch agent start directory for ${agentId}: ${message}`);
+      }
+
       // Determine execution mode: container by default for security, unrestricted if explicitly requested
       const selectedExecutionMode: 'container' | 'unrestricted' = executionMode === 'container' ? 'container' : 'unrestricted';
 
@@ -470,14 +513,29 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       logCheckpoint('execution-mode-ready');
 
       // Prepare terminal options from profile settings
+      const normalizedRequestDir = typeof workingDirectory === 'string' && workingDirectory.trim().length > 0
+        ? workingDirectory
+        : undefined;
+      const profileWorkingDirectory = typeof securitySettings.workingDirectory === 'string' && securitySettings.workingDirectory.trim().length > 0
+        ? securitySettings.workingDirectory
+        : undefined;
+      const effectiveWorkingDirectory = normalizedRequestDir
+        || profileWorkingDirectory
+        || agentStartDirectory
+        || process.cwd();
+
       const options: TerminalSecurityOptions = {
         allowedCommands: securitySettings.allowedCommands,
         allowedDirectories: securitySettings.allowedDirectories,
         enableNetworking: true, // Default to true for terminal access
-        workingDirectory: workingDirectory || securitySettings.workingDirectory || process.cwd(),
+        workingDirectory: effectiveWorkingDirectory,
         environmentVariables: securitySettings.environmentVariables || {},
         executionMode: selectedExecutionMode
       };
+
+      if (!options.allowedDirectories || options.allowedDirectories.length === 0) {
+        options.allowedDirectories = [options.workingDirectory || process.cwd()];
+      }
 
 
       // Generate unique session ID while associating with profile

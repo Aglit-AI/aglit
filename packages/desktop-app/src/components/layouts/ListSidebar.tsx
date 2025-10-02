@@ -21,7 +21,7 @@ const DefaultListItem = React.memo(function DefaultListItem<T extends BaseListIt
       className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
         isSelected
           ? 'sidebar-selected text-white shadow-lg'
-          : 'bg-slate-900/55 border border-white/10 hover:bg-slate-900/70 text-slate-200'
+          : 'bg-slate-900/45 border border-white/14 hover:bg-slate-900/60 text-slate-100'
       }`}
       onClick={onClick}
     >
@@ -31,7 +31,7 @@ const DefaultListItem = React.memo(function DefaultListItem<T extends BaseListIt
             className={`p-2 rounded-lg ${
               isSelected
                 ? 'bg-white/15 text-white'
-                : 'bg-slate-900/60 text-slate-200'
+                : 'bg-slate-900/45 text-slate-100'
             }`}
           >
             {icon}
@@ -72,7 +72,7 @@ const DefaultListItem = React.memo(function DefaultListItem<T extends BaseListIt
                   className={`text-xs px-2 py-0.5 rounded-full ${
                     isSelected
                       ? 'bg-white/20 text-white'
-                      : 'bg-slate-900/60 text-slate-200'
+                      : 'bg-slate-900/50 text-slate-100'
                   }`}
                 >
                   +{item.tags.length - 2}
@@ -104,7 +104,8 @@ const DefaultListItem = React.memo(function DefaultListItem<T extends BaseListIt
 export function ListSidebar<T extends BaseListItem>({
   title,
   description,
-  items,
+  items = [],
+  sections,
   selectedId,
   onSelect,
   loading = false,
@@ -140,17 +141,34 @@ export function ListSidebar<T extends BaseListItem>({
 
   const itemHeight = measuredHeight || ITEM_HEIGHT;
   const itemGap = ITEM_GAP;
-  const shouldVirtualize = items.length > 15;
+  const sectionData = React.useMemo(() => {
+    if (!sections || sections.length === 0) return [];
+    return sections
+      .map(section => ({
+        ...section,
+        items: section.items ?? []
+      }))
+      .filter(section => section.items.length > 0);
+  }, [sections]);
+
+  const hasSections = sectionData.length > 0;
+  const allItems = React.useMemo(() => {
+    if (hasSections) {
+      return sectionData.flatMap(section => section.items);
+    }
+    return items;
+  }, [hasSections, sectionData, items]);
+
+  const shouldVirtualize = !hasSections && allItems.length > 15;
   const virtualizationEnabled = shouldVirtualize && hasMeasurements;
 
   const {
     containerRef,
     virtualItems,
-    visibleItems,
     beforeHeight,
     afterHeight,
     isVirtualized
-  } = useVirtualization(items, {
+  } = useVirtualization(allItems, {
     itemHeight,
     itemGap,
     overscan: 3, // Render 3 extra items above/below visible area for smoother scrolling
@@ -181,7 +199,7 @@ export function ListSidebar<T extends BaseListItem>({
     if (!hasMeasurements && shouldVirtualize) {
       setHasMeasurements(true);
     }
-  }, [virtualItems, items, shouldVirtualize, hasMeasurements]);
+  }, [virtualItems, allItems, shouldVirtualize, hasMeasurements]);
 
   const defaultRenderItem = React.useCallback((item: T, isSelected: boolean, onClick: () => void) => (
     <DefaultListItem
@@ -195,11 +213,11 @@ export function ListSidebar<T extends BaseListItem>({
   // Use stable click handlers to prevent unnecessary re-renders
   const clickHandlers = React.useMemo(() => {
     const handlers = new Map<string, () => void>();
-    items.forEach(item => {
+    allItems.forEach(item => {
       handlers.set(item.id, () => onSelect(item.id));
     });
     return handlers;
-  }, [items, onSelect]);
+  }, [allItems, onSelect]);
 
   const itemRenderer = renderItem || defaultRenderItem;
 
@@ -272,7 +290,7 @@ export function ListSidebar<T extends BaseListItem>({
             <div className="w-4 h-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
             Loading...
           </div>
-        ) : visibleItems.length === 0 ? (
+        ) : allItems.length === 0 ? (
           <div className="flex-1 flex items-center justify-center text-center px-6">
             <div>
               <div className="text-neutral-500 dark:text-neutral-400 text-sm mb-2">
@@ -294,7 +312,7 @@ export function ListSidebar<T extends BaseListItem>({
               <VirtualizedContainer beforeHeight={beforeHeight} afterHeight={afterHeight}>
                 <div className="flex flex-col gap-2">
                   {virtualItems.map(virtualItem => {
-                    const item = items[virtualItem.index];
+                    const item = allItems[virtualItem.index];
                     const isSelected = selectedId === item.id;
                     return (
                       <div
@@ -314,9 +332,39 @@ export function ListSidebar<T extends BaseListItem>({
                   })}
                 </div>
               </VirtualizedContainer>
+            ) : hasSections ? (
+              <div className="space-y-4">
+                {sectionData.map(section => (
+                  <div key={section.id}>
+                    <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wider mb-2 px-1">
+                      {section.label}
+                    </div>
+                    {section.description && (
+                      <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mb-2 px-1 leading-relaxed">
+                        {section.description}
+                      </div>
+                    )}
+                    <div className="flex flex-col gap-2">
+                      {section.items.map((item, index) => {
+                        const isSelected = selectedId === item.id;
+                        return (
+                          <div
+                            key={item.id}
+                            data-virtualized-item
+                            data-item-index={index}
+                            style={{ width: '100%' }}
+                          >
+                            {itemRenderer(item, isSelected, clickHandlers.get(item.id)!)}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
             ) : (
               <div className="flex flex-col gap-2">
-                {items.map((item, index) => {
+                {allItems.map((item, index) => {
                   const isSelected = selectedId === item.id;
                   return (
                     <div

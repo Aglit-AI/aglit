@@ -1027,6 +1027,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       console.log('🚀 [AgentRouter] Session ID:', actualSessionId);
       console.log('🚀 [AgentRouter] Query:', query);
 
+      const originalQuery: string = query;
+
       // Execute CLI with streaming output
       await new Promise<void>((resolve) => {
         const { spawn } = require('child_process');
@@ -1041,7 +1043,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           args = ['--dangerously-skip-permissions', query];
         } else if (provider === 'codex') {
           cliPath = PathManager.getCodexCliPath();
-          args = ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', query];
+          args = ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox'];
         } else {
           throw new Error(`Unknown provider: ${provider}`);
         }
@@ -1055,6 +1057,70 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         const fs = require('fs');
         if (!fs.existsSync(sessionPath)) {
           fs.mkdirSync(sessionPath, { recursive: true });
+        }
+
+        const codexSessionInfoPath = path.join(sessionPath, 'codex-session.json');
+        const codexHistoryPath = path.join(os.homedir(), '.codex', 'history.jsonl');
+        let storedCodexSessionId: string | null = null;
+
+        const loadStoredCodexSessionId = (): string | null => {
+          try {
+            if (fs.existsSync(codexSessionInfoPath)) {
+              const raw = fs.readFileSync(codexSessionInfoPath, 'utf-8');
+              const parsed = JSON.parse(raw);
+              const candidate = typeof parsed?.codexSessionId === 'string' ? parsed.codexSessionId.trim() : '';
+              if (candidate) {
+                return candidate;
+              }
+            }
+          } catch (error) {
+            console.warn('⚠️ [AgentRouter] Failed to read Codex session info file:', error);
+          }
+          return null;
+        };
+
+        const findCodexSessionIdInHistory = (searchText: string): string | null => {
+          try {
+            if (!fs.existsSync(codexHistoryPath)) {
+              return null;
+            }
+
+            const historyContent = fs.readFileSync(codexHistoryPath, 'utf-8');
+            if (!historyContent.trim()) {
+              return null;
+            }
+
+            const lines = historyContent.trim().split(/\r?\n/);
+            for (let index = lines.length - 1; index >= 0; index -= 1) {
+              const line = lines[index].trim();
+              if (!line) continue;
+
+              try {
+                const record = JSON.parse(line);
+                if (record && typeof record.text === 'string' && record.text === searchText && typeof record.session_id === 'string') {
+                  return record.session_id;
+                }
+              } catch (parseError) {
+                console.warn('⚠️ [AgentRouter] Failed to parse Codex history line:', parseError);
+              }
+            }
+          } catch (error) {
+            console.warn('⚠️ [AgentRouter] Failed to read Codex history:', error);
+          }
+
+          return null;
+        };
+
+        storedCodexSessionId = provider === 'codex' ? loadStoredCodexSessionId() : null;
+
+        if (provider === 'codex') {
+          if (storedCodexSessionId) {
+            console.log('🔁 [AgentRouter] Resuming Codex session:', storedCodexSessionId);
+            args.push('resume', storedCodexSessionId, originalQuery);
+          } else {
+            console.log('🆕 [AgentRouter] Creating new Codex session');
+            args.push(originalQuery);
+          }
         }
 
         // Log the user's message to conversation.jsonl
@@ -1677,12 +1743,35 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             }
           }
 
+          if (provider === 'codex') {
+            try {
+              const historySessionId = findCodexSessionIdInHistory(originalQuery);
+              if (historySessionId) {
+                storedCodexSessionId = historySessionId;
+              }
+
+              if (storedCodexSessionId) {
+                const metadata = {
+                  codexSessionId: storedCodexSessionId,
+                  updatedAt: new Date().toISOString()
+                };
+                fs.writeFileSync(codexSessionInfoPath, JSON.stringify(metadata, null, 2), 'utf-8');
+                console.log('📝 [AgentRouter] Persisted Codex session ID:', storedCodexSessionId);
+              } else {
+                console.warn('⚠️ [AgentRouter] Unable to resolve Codex session ID from history');
+              }
+            } catch (persistError) {
+              console.warn('⚠️ [AgentRouter] Failed to persist Codex session metadata:', persistError);
+            }
+          }
+
           safeWrite({
             type: 'complete',
             success: code === 0,
             exitCode: code,
             duration,
             sessionId: actualSessionId,
+            codexSessionId: provider === 'codex' ? storedCodexSessionId : undefined,
             agentId
           });
 

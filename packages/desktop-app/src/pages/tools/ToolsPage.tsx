@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { Code, Copy, FileText, Globe, History, Play, Plus, Search, Settings, Shield, SlidersHorizontal, Sparkles, Terminal, Trash2, Zap } from 'lucide-react';
+import { Code, Copy, FileText, Globe, History, Play, Settings, Shield, SlidersHorizontal, Sparkles, Terminal, Trash2, Zap } from 'lucide-react';
 
-import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FilterPills, FooterAction, ListSidebar, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
-import { GradientButton } from '../../components/universal/GradientButton';
+import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FooterAction, ListSidebar, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
 import { ImplementationTab } from '../../components/tools/tabs/ImplementationTab';
 import { InputParametersTab } from '../../components/tools/tabs/InputParametersTab';
 import { OutputStructureTab } from '../../components/tools/tabs/OutputStructureTab';
@@ -18,9 +17,9 @@ import {
   ToolListItem,
   ToolMetaInfo,
 } from '../../components/tools/types';
-import { EnhanceModal } from '../../components/universal/EnhanceModal';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
+import { AgentSessionDialog } from '../../components/universal/AgentSessionDialog';
 import {
   CustomToolApiModel,
   createDraftTool,
@@ -57,6 +56,96 @@ type DetailsFormData = {
 };
 
 type ToolFieldChangeHandler = <K extends keyof ToolFormState>(field: K, value: ToolFormState[K]) => void;
+
+type SessionProvider = 'claude' | 'codex';
+
+const TOOL_BUILDER_AGENT_ID = 'tool-builder';
+
+const prettyJson = (value: unknown) => {
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch (error) {
+    console.error('Failed to stringify tool enhancement payload', error, value);
+    return String(value);
+  }
+};
+
+const parseJsonMaybe = (value?: string) => {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  try {
+    return JSON.parse(trimmed);
+  } catch (error) {
+    console.warn('Unable to parse JSON string for tool enhancement prompt, returning raw text.', error);
+    return trimmed;
+  }
+};
+
+interface ToolEnhancementPromptArgs {
+  tool: ExtendedToolListItem;
+  details: DetailsFormData;
+  formState: ToolFormState | null;
+  meta: ToolMetaInfo | null;
+}
+
+const buildToolEnhancementPrompt = ({
+  tool,
+  details,
+  formState,
+  meta,
+}: ToolEnhancementPromptArgs) => {
+  const inputSchemaCandidate = formState?.inputSchemaText ? parseJsonMaybe(formState.inputSchemaText) : null;
+  const outputSchemaCandidate = formState?.outputSchemaText ? parseJsonMaybe(formState.outputSchemaText) : null;
+  const testCasesCandidate = formState?.testCasesText ? parseJsonMaybe(formState.testCasesText) : null;
+
+  const snapshot = {
+    toolId: tool.id,
+    isCustom: tool.isCustom ?? false,
+    original: {
+      name: tool.name,
+      shortDescription: tool.shortDescription,
+      description: tool.description,
+      category: tool.categories?.[0],
+      providerId: tool.providerId,
+      type: tool.type,
+      body: tool.body,
+      inputSchema: tool.inputSchema,
+      outputSchema: tool.outputSchema,
+      testCases: tool.testCases,
+      metadata: tool.metadata,
+    },
+    currentDraft: {
+      name: details.name,
+      shortDescription: details.shortDescription,
+      description: details.description,
+      category: details.category,
+      type: formState?.type ?? tool.type,
+      language: formState?.language,
+      setup: formState?.setup,
+      codeFilePath: formState?.codeFilePath || meta?.codeFilePath || tool.codeFilePath,
+      browserStartUrl: formState?.browserStartUrl,
+      browserWorkflow: formState?.browserWorkflow,
+      maxTimeout: formState?.maxTimeout,
+      inputSchema: inputSchemaCandidate ?? tool.inputSchema ?? null,
+      outputSchema: outputSchemaCandidate ?? tool.outputSchema ?? null,
+      testCases: testCasesCandidate ?? tool.testCases ?? null,
+    },
+    meta: meta?.metadata,
+    timestamps: {
+      createdAt: meta?.createdAt || tool.createdAt,
+      updatedAt: meta?.updatedAt,
+    },
+  };
+
+  return [
+    'You are the Tool Builder. Help me improve the existing tool below. Review the current implementation details, schemas, and metadata, then recommend concrete enhancements. Ask clarifying questions if any requirements are missing.',
+    'Current tool configuration snapshot:',
+    prettyJson(snapshot),
+    'Focus on strengthening reliability, completeness, and developer experience. Suggest updated code, schemas, or setup steps as needed.',
+  ].join('\n\n');
+};
 
 interface DetailsTabContentProps {
   item: ExtendedToolListItem;
@@ -276,7 +365,9 @@ export function ToolsPage() {
   const [isTesting, setIsTesting] = useState(false);
   const [isTestModalOpen, setIsTestModalOpen] = useState(false);
   const [isMcpSettingsOpen, setIsMcpSettingsOpen] = useState(false);
-  const [showEnhanceModal, setShowEnhanceModal] = useState(false);
+  const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
+  const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
+  const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
 
   // Details form state (similar to AgentsPage)
   const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -447,6 +538,14 @@ export function ToolsPage() {
 
     return { groups, sortedCategories };
   }, [filteredTools]);
+
+  const sidebarSections = useMemo(() => {
+    return groupedTools.sortedCategories.map(category => ({
+      id: category,
+      label: category,
+      items: groupedTools.groups[category]
+    }));
+  }, [groupedTools]);
 
   const categoriesAndCounts = useMemo(() => {
     // Collect all unique categories from tools
@@ -876,7 +975,13 @@ export function ToolsPage() {
     setIsMcpSettingsOpen(true);
   };
 
-  const handleExecuteToolFromModal = async (tool: any, parameters: Record<string, any>, browserProfileId?: string, terminalProfileId?: string) => {
+  const handleExecuteToolFromModal = async (
+    tool: any,
+    parameters: Record<string, any>,
+    browserProfileId?: string,
+    terminalProfileId?: string,
+    sessionId?: string
+  ) => {
     console.log('Executing tool:', tool.name, 'with params:', parameters, 'browser profile:', browserProfileId, 'terminal profile:', terminalProfileId);
 
     try {
@@ -887,6 +992,26 @@ export function ToolsPage() {
           arguments: parameters
         }
       };
+
+      if (sessionId && sessionId.trim()) {
+        body._meta = { ...(body._meta || {}), sessionId: sessionId.trim() };
+        body.params.context = { ...(body.params.context || {}), sessionId: sessionId.trim() };
+
+        // Ensure tools that expect sessionId as an argument receive it when defined in their schema
+        if ((tool?.inputSchema as any)?.properties?.sessionId) {
+          body.params.arguments = { ...body.params.arguments, sessionId: sessionId.trim() };
+        }
+
+        if ((tool?.inputSchema as any)?.properties?.context?.properties?.sessionId) {
+          body.params.arguments = {
+            ...body.params.arguments,
+            context: {
+              ...(body.params.arguments.context || {}),
+              sessionId: sessionId.trim()
+            }
+          };
+        }
+      }
 
       // Add profile information if provided
       if (browserProfileId || terminalProfileId) {
@@ -916,6 +1041,52 @@ export function ToolsPage() {
     count: categoriesAndCounts.counts[categoryId] || 0,
   }));
 
+  const handleEnhanceTool = useCallback(async () => {
+    if (!selectedTool) {
+      toast.error('Select a tool to enhance first.');
+      return;
+    }
+
+    if (selectedTool.isDefault) {
+      toast.info('Default tools cannot be enhanced.');
+      return;
+    }
+
+    try {
+      const prompt = buildToolEnhancementPrompt({
+        tool: selectedTool,
+        details: detailsFormData,
+        formState,
+        meta: currentMeta,
+      });
+
+      let provider: SessionProvider = 'claude';
+
+      try {
+        const settingsResponse = await api.call<{
+          success: boolean;
+          settings: { llmProvider?: 'anthropic' | 'openai' };
+        }>({
+          method: 'GET',
+          path: '/system/user-settings',
+        });
+
+        if (settingsResponse.success && settingsResponse.settings.llmProvider) {
+          provider = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+        }
+      } catch (fetchError) {
+        console.warn('Failed to load LLM provider preference for tool enhancement session:', fetchError);
+      }
+
+      setEnhanceSessionInitialMessage(prompt);
+      setEnhanceSessionProvider(provider);
+      setShowEnhanceSessionDialog(true);
+    } catch (error) {
+      console.error('Failed to prepare tool enhancement session:', error);
+      toast.error('Unable to start enhancement session. Please try again.');
+    }
+  }, [currentMeta, detailsFormData, formState, selectedTool, toast]);
+
   // Actions for detail panel
   const actions: ActionConfig[] = selectedTool ? [
     {
@@ -931,7 +1102,7 @@ export function ToolsPage() {
       label: 'Enhance',
       variant: 'secondary',
       icon: <Sparkles size={16} />,
-      onClick: () => setShowEnhanceModal(true),
+      onClick: () => { void handleEnhanceTool(); },
       disabled: selectedTool.isDefault
     }
   ] : [];
@@ -1042,11 +1213,10 @@ export function ToolsPage() {
 
     return (
       <div
-        key={item.id}
         className={`w-full px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
           isSelected
             ? 'sidebar-selected text-white shadow-lg'
-            : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
+            : 'bg-slate-900/45 border border-white/14 hover:bg-slate-900/60 text-slate-100'
         }`}
         onClick={onClick}
       >
@@ -1055,7 +1225,7 @@ export function ToolsPage() {
             className={`p-2 rounded-lg flex-shrink-0 ${
               isSelected
                 ? 'bg-white/15 text-white'
-                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
+                : 'bg-slate-900/45 text-slate-100'
             }`}
           >
             {getToolIcon(item)}
@@ -1077,6 +1247,8 @@ export function ToolsPage() {
     );
   }, [formState]);
 
+  const showCreateButton = filter === 'all' || filter === 'custom';
+
   // Header actions for the sidebar (MCP settings gear icon)
   const headerActions = (
     <button
@@ -1092,103 +1264,29 @@ export function ToolsPage() {
   return (
     <div className="h-full">
       <TwoPaneLayout>
-        {/* Custom Grouped Tools Sidebar */}
-        <div className="flex flex-col h-full flex-shrink-0 border-r border-primary-200/30 dark:border-primary-700/20 overflow-hidden">
-          {/* Header */}
-          <div className="px-4 pt-6 pb-3 border-b border-primary-200/30 dark:border-primary-700/20">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
-                  Tools
-                </div>
-                {headerActions}
-              </div>
-              {(filter === 'all' || filter === 'custom') && (
-                <GradientButton onClick={handleCreateTool} variant="primary-light">
-                  <Plus size={16} /> Create
-                </GradientButton>
-              )}
-            </div>
-            <div className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
-              Browse and test available tools for agents including browser automation and custom code
-            </div>
-          </div>
-
-          {/* Search */}
-          <div className="px-4 pt-3 pb-2">
-            <div className="relative">
-              <Search
-                size={16}
-                className="absolute left-3 top-1/2 transform -translate-y-1/2 text-neutral-400 dark:text-neutral-500"
-              />
-              <input
-                type="text"
-                placeholder="Search tools..."
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
-              />
-            </div>
-          </div>
-
-          {/* Filters */}
-          {filters.length > 0 && (
-            <div className="px-4 pb-4">
-              <FilterPills
-                filters={filters}
-                activeFilter={filter}
-                onFilterChange={(filterId) => setFilter(filterId as ToolFilter)}
-              />
-            </div>
-          )}
-
-          {/* Error Banner */}
-          {error && (
-            <div className="mx-4 my-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
-              <p className="text-red-800 dark:text-red-200 text-xs">{error}</p>
-            </div>
-          )}
-
-          {/* Grouped Tool List */}
-          <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-6">
-            {loading ? (
-              <div className="flex items-center justify-center h-full text-sm text-neutral-500 dark:text-neutral-400">
-                <div className="w-4 h-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                Loading...
-              </div>
-            ) : filteredTools.length === 0 ? (
-              <div className="flex items-center justify-center text-center h-full">
-                <div>
-                  <div className="text-neutral-500 dark:text-neutral-400 text-sm mb-2">
-                    No tools match your filters
-                  </div>
-                  <div className="text-xs text-neutral-400 dark:text-neutral-500 mb-4">
-                    Adjust search or filters to find tools
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {groupedTools.sortedCategories.map(category => (
-                  <div key={category}>
-                    {/* Category Header */}
-                    <div className="text-xs font-semibold text-neutral-600 dark:text-neutral-400 uppercase tracking-wider mb-2 px-1">
-                      {category}
-                    </div>
-                    {/* Tools in Category */}
-                    <div className="space-y-2">
-                      {groupedTools.groups[category].map(tool => (
-                        <div key={tool.id}>
-                          {renderListItem(tool, selectedToolId === tool.id, () => setSelectedToolId(tool.id))}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+        <ListSidebar
+          title="Tools"
+          description="Browse and test available tools for agents including browser automation and custom code"
+          sections={sidebarSections}
+          selectedId={selectedToolId}
+          onSelect={setSelectedToolId}
+          loading={loading}
+          error={error}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder="Search tools..."
+          filters={filters}
+          activeFilter={filter}
+          onFilterChange={(filterId) => setFilter(filterId as ToolFilter)}
+          onCreateAction={showCreateButton ? handleCreateTool : undefined}
+          createButtonText="Create"
+          headerActions={headerActions}
+          renderItem={renderListItem}
+          emptyStateTitle="No tools match your filters"
+          emptyStateDescription="Adjust search or filters to find tools"
+          noResultsTitle="No tools match your filters"
+          noResultsDescription="Adjust search or filters to find tools"
+        />
 
         {/* Detail panel with footer */}
         <div className="flex-1 flex flex-col min-h-0">
@@ -1249,16 +1347,13 @@ export function ToolsPage() {
         onClose={() => setIsMcpSettingsOpen(false)}
       />
 
-      {/* Enhance Modal */}
-      {selectedTool && (
-        <EnhanceModal
-          isOpen={showEnhanceModal}
-          onClose={() => setShowEnhanceModal(false)}
-          itemType="tool"
-          itemId={selectedTool.id}
-          itemName={selectedTool.name}
-        />
-      )}
+      <AgentSessionDialog
+        isOpen={showEnhanceSessionDialog}
+        onClose={() => setShowEnhanceSessionDialog(false)}
+        agentId={TOOL_BUILDER_AGENT_ID}
+        provider={enhanceSessionProvider}
+        initialMessage={enhanceSessionInitialMessage}
+      />
     </div>
   );
 }

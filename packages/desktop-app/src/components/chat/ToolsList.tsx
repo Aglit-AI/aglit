@@ -22,6 +22,25 @@ interface ToolsListProps {
   className?: string;
 }
 
+const providerGroupMap: Record<string, string> = {
+  system: 'system',
+  agentbuilder: 'system',
+  'user-tools': 'system',
+  'user_tools': 'system',
+  'tool-builder': 'system',
+  toolbuilder: 'system',
+  apple: 'apple',
+  'apple-provider': 'apple',
+  'browser-provider': 'macos',
+  'terminal-provider': 'macos',
+};
+
+const normalizeProviderId = (providerId?: string): string => {
+  const raw = providerId || 'other';
+  const normalized = raw.toLowerCase();
+  return providerGroupMap[normalized] || raw;
+};
+
 export function ToolsList({
   tools,
   selectedTools = {},
@@ -41,17 +60,14 @@ export function ToolsList({
   const [isTestModalOpen, setIsTestModalOpen] = useState(false);
 
   // Group tools by provider
-  const grouped = tools.reduce(
-    (acc, tool) => {
-      const providerId = tool.providerId || 'other';
-      if (!acc[providerId]) {
-        acc[providerId] = [];
-      }
-      acc[providerId].push(tool);
-      return acc;
-    },
-    {} as Record<string, MCPTool[]>
-  );
+  const grouped = tools.reduce((acc, tool) => {
+    const providerId = normalizeProviderId(tool.providerId);
+    if (!acc[providerId]) {
+      acc[providerId] = [];
+    }
+    acc[providerId].push(tool);
+    return acc;
+  }, {} as Record<string, MCPTool[]>);
 
   const toggleProvider = (providerId: string) => {
     setCollapsedProviders(prev => ({
@@ -65,7 +81,13 @@ export function ToolsList({
     setIsTestModalOpen(true);
   };
 
-  const handleExecuteTool = async (tool: MCPTool, parameters: Record<string, any>) => {
+  const handleExecuteTool = async (
+    tool: MCPTool,
+    _parameters: Record<string, any>,
+    _browserProfileId?: string,
+    _terminalProfileId?: string,
+    _sessionId?: string
+  ) => {
     if (onTestTool) {
       return await onTestTool(tool);
     }

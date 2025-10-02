@@ -55,6 +55,7 @@ export interface AgentConfig {
   hidden?: boolean; // Whether this agent should be hidden from UI
   picture?: string; // URL or path to agent profile picture
   categories?: string[]; // Array of category tags for the agent
+  startDirectory?: string; // Optional starting working directory for agent workflows
   // Versioning metadata
   version?: number;
   createdAt?: string;

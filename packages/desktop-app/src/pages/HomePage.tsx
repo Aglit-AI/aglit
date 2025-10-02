@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import analyticsService from '@/analytics';
-import { Dialog } from '@/components/universal/Dialog';
 import { AgentSessionDialog } from '@/components/universal/AgentSessionDialog';
+import { Dialog } from '@/components/universal/Dialog';
 import api from '@/hooks/api';
 import { useToast } from '@/hooks/useToast';
 import { useAgentStore } from '@/stores/agentStore';
@@ -67,8 +67,8 @@ function ExamplePhraseCarousel({
 }
 
 export function HomePage({ onNavigateToAgents }: HomePageProps) {
-  const AGENT_BUILDER_ID = 'af7b3c4d-2e15-4a8f-9b1c-8d4e5f6a7b8c';
-  const TOOL_BUILDER_ID = 'e1b7c8d9-6059-7ec2-df50-2b8c9d0e1f2a';
+  const AGENT_BUILDER_ID = 'agent-builder';
+  const TOOL_BUILDER_ID = 'tool-builder';
 
   const agents = useAgentStore(state => state.agents);
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);

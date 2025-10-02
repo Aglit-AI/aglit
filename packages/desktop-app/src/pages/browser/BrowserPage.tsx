@@ -1,9 +1,8 @@
-import { Edit3, Globe, History, Info, Plus, Search, Shield, Trash2 } from 'lucide-react';
+import { Edit3, Globe, History, Info, Shield, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { OnlineStatusIndicator } from '../../components/agents/OnlineStatusIndicator';
-import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FilterPills, ListSidebar, TabConfig, TwoPaneLayout } from '../../components/layouts';
-import { GradientButton } from '../../components/universal/GradientButton';
+import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../../components/layouts';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
@@ -111,15 +110,6 @@ export function BrowserPage() {
 
     return true;
   });
-
-  // Group filtered profiles by category (simple grouping for consistency)
-  const groupedProfiles = useMemo(() => {
-    const groups: Record<string, BrowserProfile[]> = {
-      'Browser Profiles': filteredProfiles
-    };
-
-    return { groups, sortedCategories: ['Browser Profiles'] };
-  }, [filteredProfiles]);
 
   // Filter pills configuration
   const filters: FilterPill[] = [
@@ -343,34 +333,31 @@ export function BrowserPage() {
   ] : [];
 
   // Custom list item renderer to include browser-specific icon
-  const renderListItem = (item: BrowserProfile, isSelected: boolean, onClick: () => void) => (
+  const renderListItem = useCallback((item: BrowserProfile, isSelected: boolean, onClick: () => void) => (
     <div
-      key={item.id}
-      className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
+      onClick={onClick}
+      className={`relative px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
         isSelected
           ? 'sidebar-selected text-white shadow-lg'
-          : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
+          : 'bg-slate-900/45 border border-white/14 hover:bg-slate-900/60 text-slate-100'
       }`}
-      onClick={onClick}
     >
-      <div className="flex items-start gap-3 relative">
-        {/* Online Status Indicator - Fixed top-right */}
-        {item.isActive && (
-          <div className="absolute top-0 right-0">
-            <OnlineStatusIndicator isOnline={true} size="sm" />
-          </div>
-        )}
-
+      {item.isActive && (
+        <div className="absolute top-3 right-3">
+          <OnlineStatusIndicator isOnline size="sm" />
+        </div>
+      )}
+      <div className="flex items-start gap-3 pr-6">
         <div
           className={`p-2 rounded-lg ${
             isSelected
               ? 'bg-white/15 text-white'
-              : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
+              : 'bg-slate-900/45 text-slate-100'
           }`}
         >
           <Globe className="w-5 h-5" />
         </div>
-        <div className="flex-1 min-w-0 pr-6">
+        <div className="flex-1 min-w-0">
           <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
             {item.name}
           </div>
@@ -384,96 +371,32 @@ export function BrowserPage() {
         </div>
       </div>
     </div>
-  );
+  ), []);
 
   return (
     <div className="h-full">
       <TwoPaneLayout>
-        {/* Custom Grouped Browser Sidebar */}
-        <div className="flex flex-col h-full flex-shrink-0 border-r border-primary-200/30 dark:border-primary-700/20 overflow-hidden">
-          {/* Header */}
-          <div className="px-4 pt-6 pb-3 border-b border-primary-200/30 dark:border-primary-700/20">
-            <div className="flex items-center justify-between mb-3">
-              <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
-                Browsers
-              </div>
-              <GradientButton onClick={() => setShowCreateModal(true)} variant="primary-light">
-                <Plus size={16} /> Create
-              </GradientButton>
-            </div>
-            <div className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
-              Manage browser profiles and security settings for automated browser tasks
-            </div>
-          </div>
-
-          {/* Search */}
-          <div className="px-4 pt-3 pb-2">
-            <div className="relative">
-              <Search
-                size={16}
-                className="absolute left-3 top-1/2 transform -translate-y-1/2 text-neutral-400 dark:text-neutral-500"
-              />
-              <input
-                type="text"
-                placeholder="Search profiles..."
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
-              />
-            </div>
-          </div>
-
-          {/* Filters */}
-          {filters.length > 0 && (
-            <div className="px-4 pb-4">
-              <FilterPills
-                filters={filters}
-                activeFilter={filter}
-                onFilterChange={(filterId) => setFilter(filterId as typeof filter)}
-              />
-            </div>
-          )}
-
-          {/* Grouped Profile List */}
-          <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-6">
-            {loading ? (
-              <div className="flex items-center justify-center h-full text-sm text-neutral-500 dark:text-neutral-400">
-                <div className="w-4 h-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                Loading...
-              </div>
-            ) : filteredProfiles.length === 0 ? (
-              <div className="flex items-center justify-center text-center h-full">
-                <div>
-                  <div className="text-neutral-500 dark:text-neutral-400 text-sm mb-2">
-                    No browser profiles yet
-                  </div>
-                  <div className="text-xs text-neutral-400 dark:text-neutral-500 mb-4">
-                    Create your first browser profile
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {groupedProfiles.sortedCategories.map(category => (
-                  <div key={category}>
-                    {/* Category Header */}
-                    <div className="text-xs font-semibold text-neutral-600 dark:text-neutral-400 uppercase tracking-wider mb-2 px-1">
-                      {category}
-                    </div>
-                    {/* Profiles in Category */}
-                    <div className="space-y-2">
-                      {groupedProfiles.groups[category].map(profile => (
-                        <div key={profile.id}>
-                          {renderListItem(profile, selectedProfileId === profile.id, () => setSelectedProfileId(profile.id))}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+        <ListSidebar
+          title="Browsers"
+          description="Manage browser profiles and security settings for automated browser tasks"
+          items={filteredProfiles}
+          selectedId={selectedProfileId}
+          onSelect={setSelectedProfileId}
+          loading={loading}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder="Search profiles..."
+          filters={filters}
+          activeFilter={filter}
+          onFilterChange={(filterId) => setFilter(filterId as typeof filter)}
+          onCreateAction={() => setShowCreateModal(true)}
+          createButtonText="Create"
+          renderItem={renderListItem}
+          emptyStateTitle="No browser profiles yet"
+          emptyStateDescription="Create your first browser profile"
+          noResultsTitle="No profiles match your search"
+          noResultsDescription="Try a different search term"
+        />
 
         <DetailPanel
           item={selectedProfile}

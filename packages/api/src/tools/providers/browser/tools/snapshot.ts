@@ -89,6 +89,14 @@ export class SnapshotTool {
       console.log(`🔍 [Snapshot] Extracting page overview...`);
       const pageOverview = await this.browserService.extractPageOverview(sessionId);
 
+      const structure = pageOverview?.structure ?? {
+        headings: [],
+        links: [],
+        forms: [],
+        buttons: [],
+        images: []
+      };
+
       // Take trace snapshot
       console.log(`🎬 [Snapshot] Taking trace snapshot...`);
       await this.browserService.takeTraceSnapshot(sessionId);
@@ -114,11 +122,11 @@ export class SnapshotTool {
         page: {
           url: currentUrl,
           title: title,
-          headings: pageOverview.structure.headings.length,
-          links: pageOverview.structure.links.length,
-          forms: pageOverview.structure.forms.length,
-          buttons: pageOverview.structure.buttons.length,
-          images: pageOverview.structure.images.length
+          headings: structure.headings.length,
+          links: structure.links.length,
+          forms: structure.forms.length,
+          buttons: structure.buttons.length,
+          images: structure.images.length
         },
         activity: {
           networkRequests: sessionStats.networkRequests,

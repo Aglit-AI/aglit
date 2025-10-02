@@ -4,6 +4,7 @@ import * as path from 'path';
 import 'reflect-metadata';
 import { container } from 'tsyringe';
 import * as url from 'url';
+import { EventEmitter } from 'events';
 // Conditional Electron imports - only when running in Electron context
 let BrowserWindow: any, Menu: any, Notification: any, app: any, ipcMain: any, BrowserView: any;
 
@@ -30,6 +31,7 @@ import {
   AutoUpdaterService,
   // Utils
   BaseRouter,
+  RouteRegistry,
   BrowserProfileService,
   // Tools
   BrowserProvider,
@@ -141,6 +143,10 @@ const isDev = (() => {
 let mainWindow: any = null;
 const browserViews = new Map<string, any>();
 let autoUpdaterService: AutoUpdaterService | null = null;
+const activeExecuteOneShotStreams = new Map<string, {
+  abort: () => void;
+  cleanup: () => void;
+}>();
 
 // Global function to create browser views from tools (no longer needed for external browser approach)
 /*
@@ -794,7 +800,8 @@ Disallow: /
       // Create and mount the terminal profile router
       const terminalProfileRouter = createTerminalProfileRouter({
         terminalProfileService,
-        terminalService
+        terminalService,
+        agentManagementService
       });
 
       // Create and mount the terminal sessions router
@@ -1331,6 +1338,212 @@ Disallow: /
                 success: false,
                 error: error instanceof Error ? error.message : 'Unknown error',
               };
+            }
+          });
+
+          // Enable execute-one-shot streaming over IPC
+          ipcMain.removeAllListeners('agents:execute-one-shot:cancel');
+          ipcMain.on('agents:execute-one-shot:cancel', (_cancelEvent: any, payload: { streamId?: string }) => {
+            const streamId = payload?.streamId;
+            if (!streamId) {
+              return;
+            }
+
+            const stream = activeExecuteOneShotStreams.get(streamId);
+            if (stream) {
+              try {
+                stream.abort();
+              } catch (abortError) {
+                console.warn('⚠️ [IPC] Failed to abort execute-one-shot stream:', abortError);
+              }
+            }
+          });
+
+          ipcMain.removeHandler('agents:execute-one-shot');
+          ipcMain.handle('agents:execute-one-shot', async (
+            ipcEvent: any,
+            args: {
+              agentId: string;
+              provider: string;
+              query: string;
+              sessionId?: string;
+              streamId?: string;
+            }
+          ) => {
+            const { agentId, provider, query, sessionId, streamId } = args || {};
+
+            if (!agentId || !provider || !query) {
+              throw new Error('agentId, provider, and query are required');
+            }
+
+            const routePath = `/agents/${agentId}/execute-one-shot`;
+            const registry = RouteRegistry.getInstance();
+            const routeMatch = registry.getRouteWithParams('POST', routePath);
+
+            if (!routeMatch) {
+              throw new Error(`execute-one-shot route not found for ${routePath}`);
+            }
+
+            const { route } = routeMatch;
+            const webContents = ipcEvent.sender;
+            const resolvedStreamId = streamId || `agents:execute-one-shot:${Date.now().toString(16)}`;
+
+            const requestEmitter = new EventEmitter();
+            const responseEmitter = new EventEmitter();
+
+            let responsePayload: any = null;
+            let headersSent = false;
+            let writableEnded = false;
+            let streamBuffer = '';
+
+            const sendToRenderer = (payload: any) => {
+              if (!resolvedStreamId) {
+                return;
+              }
+
+              if (webContents?.isDestroyed?.()) {
+                return;
+              }
+
+              try {
+                webContents.send(resolvedStreamId, payload);
+              } catch (sendError) {
+                console.warn('⚠️ [IPC] Failed to deliver one-shot stream payload:', sendError);
+              }
+            };
+
+            const flushStreamBuffer = () => {
+              if (!streamBuffer) {
+                return;
+              }
+
+              const segments = streamBuffer.split('\n\n');
+              streamBuffer = segments.pop() || '';
+
+              for (const segment of segments) {
+                const trimmed = segment.trim();
+                if (!trimmed || !trimmed.startsWith('data: ')) {
+                  continue;
+                }
+
+                const payload = trimmed.slice(6);
+
+                try {
+                  sendToRenderer(JSON.parse(payload));
+                } catch (parseError) {
+                  console.warn('⚠️ [IPC] Failed to parse SSE payload for execute-one-shot stream:', parseError);
+                  sendToRenderer({ type: 'raw', data: payload });
+                }
+              }
+            };
+
+            const destroyHandler = () => {
+              const stream = activeExecuteOneShotStreams.get(resolvedStreamId);
+              if (stream) {
+                stream.abort();
+              }
+            };
+
+            const cleanup = () => {
+              const existing = activeExecuteOneShotStreams.get(resolvedStreamId);
+              if (!existing) {
+                return;
+              }
+
+              activeExecuteOneShotStreams.delete(resolvedStreamId);
+              if (webContents && !webContents.isDestroyed?.()) {
+                webContents.removeListener('destroyed', destroyHandler);
+              }
+            };
+
+            const req: any = Object.assign(requestEmitter, {
+              params: { agentId },
+              body: { provider, query, sessionId },
+              method: 'POST',
+              path: routePath,
+              headers: {},
+              query: {},
+            });
+
+            const res: any = Object.assign(responseEmitter, {
+              status: (_code: number) => res,
+              json: (data: any) => {
+                headersSent = true;
+                responsePayload = data;
+                writableEnded = true;
+                responseEmitter.emit('close');
+                return res;
+              },
+              setHeader: () => res,
+              write: (chunk: any) => {
+                if (route.streaming) {
+                  headersSent = true;
+                  const text = typeof chunk === 'string'
+                    ? chunk
+                    : chunk?.toString?.() || '';
+                  streamBuffer += text;
+                  flushStreamBuffer();
+                }
+                return res;
+              },
+              end: () => {
+                if (route.streaming && streamBuffer) {
+                  streamBuffer += '\n\n';
+                  flushStreamBuffer();
+                }
+                writableEnded = true;
+                responseEmitter.emit('close');
+                return res;
+              },
+            });
+
+            Object.defineProperty(res, 'headersSent', {
+              get: () => headersSent,
+            });
+
+            Object.defineProperty(res, 'writableEnded', {
+              get: () => writableEnded,
+            });
+
+            if (webContents && webContents.once) {
+              webContents.once('destroyed', destroyHandler);
+            }
+
+            activeExecuteOneShotStreams.set(resolvedStreamId, {
+              abort: () => {
+                try {
+                  requestEmitter.emit('aborted');
+                  if (!writableEnded) {
+                    responseEmitter.emit('close');
+                  }
+                } finally {
+                  cleanup();
+                }
+              },
+              cleanup,
+            });
+
+            try {
+              await route.handler(req, res);
+
+              if (route.streaming) {
+                return { success: true, streamId: resolvedStreamId };
+              }
+
+              return responsePayload ?? { success: true };
+            } catch (handlerError) {
+              console.error('❌ [IPC] execute-one-shot handler failed:', handlerError);
+
+              if (route.streaming) {
+                sendToRenderer({
+                  type: 'error',
+                  error: handlerError instanceof Error ? handlerError.message : 'Unknown error'
+                });
+              }
+
+              throw handlerError;
+            } finally {
+              cleanup();
             }
           });
 

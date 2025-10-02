@@ -87,6 +87,7 @@ export interface AgentConfig {
   hidden?: boolean; // Whether this agent should be hidden from UI
   picture?: string; // URL or path to agent profile picture
   categories?: string[]; // Array of category tags for the agent
+  startDirectory?: string; // Optional starting working directory for tools & terminals
   isDefault?: boolean; // Whether this is a default/system agent
   tags?: string[]; // General purpose tags for the agent
   // Versioning metadata

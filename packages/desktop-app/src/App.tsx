@@ -16,6 +16,7 @@ import { useSubscriptionSync } from './hooks/useUser';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { HomePage } from './pages/HomePage';
+import { TerminalPage } from './pages/terminal/TerminalPage';
 import { ToolsPage } from './pages/tools/ToolsPage';
 import { VMPage } from './pages/vm/VMPage';
 import { View, useChatStateStore } from './stores/chatStateStore';
@@ -303,13 +304,11 @@ export default function App() {
                       <BrowserPage />
                     </div>
                   )}
-                  {/* Temporarily hidden - Terminal page
                   {currentView === 'terminal' && (
                     <div className="absolute inset-0 animate-page-transition">
                       <TerminalPage />
                     </div>
                   )}
-                  */}
                   {currentView === 'virtual-machine' && (
                     <div className="absolute inset-0 animate-page-transition">
                       <VMPage />

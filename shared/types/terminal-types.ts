@@ -3,33 +3,20 @@
  * TypeScript interfaces for terminal profiles and access controls
  */
 
-// Terminal access controls interface
-export interface TerminalAccessControls {
+// Terminal security configuration interface shared across apps
+export interface TerminalSecuritySettings {
+  workingDirectory?: string;
   allowedDirectories?: string[];
-  blockedDirectories?: string[];
   allowedCommands?: string[];
-  blockedCommands?: string[];
-  allowAllCommands: boolean;
-  restrictRootAccess?: boolean;
-  maxExecutionTime?: number; // in milliseconds
-  allowEnvironmentVariables?: string[];
-  blockedEnvironmentVariables?: string[];
-  useRestrictedShell?: boolean; // rbash integration
-  allowedShellFeatures?: TerminalShellFeature[];
-  workingDirectoryRestriction?: 'none' | 'profile-only' | 'subdirectories-only';
+  environmentVariables?: Record<string, string>;
+  shell?: string;
+  timeoutSeconds?: number;
+  maxProcesses?: number;
+  primaryProvider?: 'claude' | 'codex' | 'default';
 }
 
-// Terminal shell features that can be controlled
-export type TerminalShellFeature =
-  | 'file_redirection'
-  | 'pipe_operations'
-  | 'background_processes'
-  | 'shell_expansion'
-  | 'command_substitution'
-  | 'history_access'
-  | 'job_control'
-  | 'alias_creation'
-  | 'function_definition';
+// Legacy alias retained for backwards compatibility
+export type TerminalSandboxSettings = Pick<TerminalSecuritySettings, 'allowedDirectories' | 'allowedCommands'>;
 
 // Terminal Profile interface
 export interface TerminalProfile {
@@ -39,9 +26,9 @@ export interface TerminalProfile {
   createdAt: string;
   lastUsed?: string;
   isActive?: boolean;
-  defaultWorkingDirectory?: string;
   settings?: {
-    accessControls?: TerminalAccessControls;
+    securitySettings?: TerminalSecuritySettings;
+    sandbox?: TerminalSandboxSettings;
     shellPreferences?: {
       preferredShell?: string; // 'bash', 'zsh', 'rbash', 'sh'
       promptCustomization?: string;
@@ -98,7 +85,6 @@ export interface TerminalSecurityValidation {
 export interface CreateTerminalProfileRequest {
   name: string;
   description?: string;
-  defaultWorkingDirectory?: string;
   settings?: TerminalProfile['settings'];
 }
 
@@ -106,7 +92,6 @@ export interface CreateTerminalProfileRequest {
 export interface UpdateTerminalProfileRequest {
   name?: string;
   description?: string;
-  defaultWorkingDirectory?: string;
   settings?: TerminalProfile['settings'];
 }
 
@@ -135,60 +120,32 @@ export interface CloseTerminalSessionResponse {
 export interface TerminalSecurityPreset {
   name: string;
   description: string;
-  accessControls: TerminalAccessControls;
+  sandbox: TerminalSandboxSettings;
 }
 
 export const TERMINAL_SECURITY_PRESETS: TerminalSecurityPreset[] = [
   {
     name: 'Strict',
     description: 'Maximum security with restricted access to system directories and limited commands',
-    accessControls: {
-      allowAllCommands: false,
-      allowedCommands: ['ls', 'cat', 'echo', 'pwd', 'cd', 'mkdir', 'rmdir', 'cp', 'mv', 'grep', 'find', 'head', 'tail', 'wc'],
-      blockedDirectories: ['/etc', '/sys', '/proc', '/dev', '/var', '/usr', '/bin', '/sbin', '/root'],
-      restrictRootAccess: true,
-      maxExecutionTime: 30000, // 30 seconds
-      useRestrictedShell: true,
-      allowedShellFeatures: ['file_redirection'],
-      workingDirectoryRestriction: 'profile-only',
-      blockedEnvironmentVariables: ['PATH', 'LD_LIBRARY_PATH', 'LD_PRELOAD']
+    sandbox: {
+      allowedDirectories: ['${workspace}', '${session}'],
+      allowedCommands: ['ls', 'cat', 'echo', 'pwd', 'cd', 'mkdir', 'rmdir', 'cp', 'mv', 'grep', 'find', 'head', 'tail', 'wc']
     }
   },
   {
     name: 'Moderate',
     description: 'Balanced security with reasonable restrictions for development work',
-    accessControls: {
-      allowAllCommands: false,
-      blockedCommands: ['rm -rf', 'sudo', 'su', 'chmod 777', 'chown', 'mount', 'umount', 'fdisk', 'mkfs'],
-      allowedDirectories: ['~', '~/Documents', '~/Desktop', '~/Downloads', '/tmp'],
-      restrictRootAccess: true,
-      maxExecutionTime: 120000, // 2 minutes
-      useRestrictedShell: false,
-      allowedShellFeatures: ['file_redirection', 'pipe_operations', 'shell_expansion'],
-      workingDirectoryRestriction: 'subdirectories-only'
+    sandbox: {
+      allowedDirectories: ['${workspace}', '${session}', '/tmp'],
+      allowedCommands: ['ls', 'cat', 'echo', 'pwd', 'npm', 'yarn', 'pnpm', 'git', 'node', 'bun', 'grep', 'find']
     }
   },
   {
     name: 'Permissive',
     description: 'Minimal restrictions for advanced users and system administration',
-    accessControls: {
-      allowAllCommands: true,
-      blockedCommands: ['rm -rf /', 'mkfs', 'dd if=/dev/zero'],
-      restrictRootAccess: false,
-      maxExecutionTime: 300000, // 5 minutes
-      useRestrictedShell: false,
-      allowedShellFeatures: [
-        'file_redirection',
-        'pipe_operations',
-        'background_processes',
-        'shell_expansion',
-        'command_substitution',
-        'history_access',
-        'job_control',
-        'alias_creation',
-        'function_definition'
-      ],
-      workingDirectoryRestriction: 'none'
+    sandbox: {
+      allowedDirectories: ['${workspace}', '${session}', '/tmp'],
+      allowedCommands: undefined
     }
   }
 ];

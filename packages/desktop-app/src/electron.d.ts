@@ -32,6 +32,22 @@ interface ElectronAPI {
     removeStreamListener: () => void;
   };
 
+  agentSessions: {
+    executeOneShot: (args: {
+      agentId: string;
+      provider: string;
+      query: string;
+      sessionId?: string;
+      streamId: string;
+    }) => Promise<{ success: boolean; streamId: string }>;
+    onExecuteOneShotStream: (
+      streamId: string,
+      callback: (data: any) => void
+    ) => () => void;
+    removeExecuteOneShotListeners: (streamId: string) => void;
+    cancelExecuteOneShot: (streamId: string) => void;
+  };
+
   checkOllamaInstallation: () => Promise<any>;
   installOllama: () => Promise<any>;
   downloadOllamaModels: (priorityModels: string[]) => Promise<any>;

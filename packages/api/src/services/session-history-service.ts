@@ -15,6 +15,11 @@ import {
 } from '@aglit-ai/types';
 import { AgentManagementService } from './agent/agent-management-service';
 
+interface ConversationCacheEntry {
+  conversation: SessionConversation;
+  lastModified: number;
+}
+
 /**
  * Service for scanning filesystem session directories and reconstructing
  * conversation history from tool execution logs and conversation.jsonl files.
@@ -22,7 +27,7 @@ import { AgentManagementService } from './agent/agent-management-service';
 @injectable()
 export class SessionHistoryService {
   private lastScanTime: Date | null = null;
-  private conversationCache: Map<string, SessionConversation> = new Map();
+  private conversationCache: Map<string, ConversationCacheEntry> = new Map();
   private agentNameCache: Map<string, string> = new Map();
   private userAgentCacheLoaded = false;
 
@@ -94,18 +99,19 @@ export class SessionHistoryService {
    */
   async getConversationById(sessionId: string, agentId: string): Promise<SessionConversation | null> {
     const cacheKey = `${agentId}:${sessionId}`;
-
-    // Check cache first
-    if (this.conversationCache.has(cacheKey)) {
-      return this.conversationCache.get(cacheKey)!;
-    }
-
-    // Build session path
     const sessionPath = this.storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId]);
 
     if (!fs.existsSync(sessionPath)) {
       console.warn(`⚠️  [SessionHistoryService] Session not found: ${sessionPath}`);
+      this.conversationCache.delete(cacheKey);
       return null;
+    }
+
+    const lastModified = this.getSessionLastModified(sessionPath);
+    const cachedEntry = this.conversationCache.get(cacheKey);
+
+    if (cachedEntry && cachedEntry.lastModified >= lastModified) {
+      return cachedEntry.conversation;
     }
 
     const metadata = await this.parseSessionMetadata(sessionPath, agentId, sessionId);
@@ -115,7 +121,9 @@ export class SessionHistoryService {
     });
 
     if (conversation) {
-      this.conversationCache.set(cacheKey, conversation);
+      this.conversationCache.set(cacheKey, { conversation, lastModified });
+    } else {
+      this.conversationCache.delete(cacheKey);
     }
 
     return conversation;
@@ -193,6 +201,47 @@ export class SessionHistoryService {
     };
   }
 
+  private getSessionLastModified(sessionPath: string): number {
+    let lastModified = 0;
+
+    try {
+      const sessionStat = fs.statSync(sessionPath);
+      lastModified = Math.max(lastModified, sessionStat.mtimeMs);
+    } catch (_) {
+      // Ignore errors; lastModified will remain 0
+    }
+
+    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+    try {
+      if (fs.existsSync(conversationLogPath)) {
+        const conversationStat = fs.statSync(conversationLogPath);
+        lastModified = Math.max(lastModified, conversationStat.mtimeMs);
+      }
+    } catch (_) {
+      // Ignore errors reading conversation log
+    }
+
+    const toolUsePath = path.join(sessionPath, 'tool-use');
+    if (fs.existsSync(toolUsePath)) {
+      try {
+        const entries = fs.readdirSync(toolUsePath);
+        for (const entry of entries) {
+          const entryPath = path.join(toolUsePath, entry);
+          try {
+            const entryStat = fs.statSync(entryPath);
+            lastModified = Math.max(lastModified, entryStat.mtimeMs);
+          } catch (_) {
+            // Ignore individual file errors
+          }
+        }
+      } catch (_) {
+        // Ignore directory read errors
+      }
+    }
+
+    return lastModified;
+  }
+
   /**
    * Reconstruct a conversation from session metadata
    */
@@ -200,10 +249,34 @@ export class SessionHistoryService {
     metadata: SessionMetadata,
     options: { includeMessages: boolean; includeToolExecutions: boolean }
   ): Promise<SessionConversation | null> {
-    const { sessionId, agentId, sessionPath, createdAt } = metadata;
+    const {
+      sessionId,
+      agentId,
+      sessionPath,
+      createdAt,
+      hasConversationLog,
+      hasToolUseData,
+      hasTerminalData
+    } = metadata;
+
+    // Skip storage-only folders that only contain captured browser artifacts
+    if (!hasConversationLog && !hasToolUseData && !hasTerminalData) {
+      console.log(
+        `ℹ️  [SessionHistoryService] Skipping session ${sessionId} - no conversation, tool executions, or terminal data present`
+      );
+      return null;
+    }
 
     // Always load messages for title generation, even if not requested
     const allMessages = await this.loadConversationMessages(sessionPath, []);
+
+    // Guard against empty conversation logs that were created but never populated
+    if (allMessages.length === 0 && !hasToolUseData && !hasTerminalData) {
+      console.log(
+        `ℹ️  [SessionHistoryService] Skipping session ${sessionId} - conversation log is empty and no supporting tool or terminal data found`
+      );
+      return null;
+    }
 
     // Load tool executions
     const toolExecutions = options.includeToolExecutions

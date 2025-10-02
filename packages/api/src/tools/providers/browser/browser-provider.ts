@@ -11,6 +11,7 @@ import { TypeTool } from './tools/type';
 import { CloseBrowserTool } from './tools/close-browser';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript';
 import { OpenBrowserTool } from './tools/open-browser';
+import { OpenElectronTool } from './tools/open-electron';
 import { ListTabsTool } from './tools/list-tabs';
 import { OpenTabTool } from './tools/open-tab';
 import { CloseTabTool } from './tools/close-tab';
@@ -39,6 +40,7 @@ export class BrowserProvider implements ToolProvider {
     // Register all browser tools
     this.registerTools([
       OpenBrowserTool,
+      OpenElectronTool,
       NavigateTool,
       ClickTool,
       TypeTool,

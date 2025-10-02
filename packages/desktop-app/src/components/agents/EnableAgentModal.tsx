@@ -12,9 +12,9 @@ import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { useThemeStore } from '../../stores/themeStore';
 import { copyToClipboard, truncateUrl } from '../../utils/urlUtils';
+import { AgentSessionDialog } from '../universal/AgentSessionDialog';
 import { FlexibleTabs } from '../universal/FlexibleTabs';
 import { GradientButton } from '../universal/GradientButton';
-import { AgentSessionDialog } from '../universal/AgentSessionDialog';
 import { TabContent } from '../universal/TabContent';
 import { McpConfigManager } from './McpConfigManager';
 

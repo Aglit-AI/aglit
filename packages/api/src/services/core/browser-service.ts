@@ -3,13 +3,14 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import * as http from 'http';
-import { Browser, BrowserContext, chromium, Page } from 'playwright';
+import type { Browser, BrowserContext, ElectronApplication, Page } from 'playwright';
 import { promisify } from 'util';
 import { inject, injectable, container } from 'tsyringe';
 import { FileStorageManager } from './file-storage-manager';
 import { BrowserProfileService } from '../profile/browser-profile-service';
 import { SessionManager } from './session-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
+import { PathManager } from '@aglit-ai/types';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -19,6 +20,7 @@ export interface BrowserSecurityOptions {
   // headless?: boolean;  // Commented out - always run in headed mode
   timeoutMs?: number;
   browserProfileId?: string;
+  runtime?: 'chromium' | 'electron';
 }
 
 export interface BrowserSession {
@@ -33,6 +35,8 @@ export interface BrowserSession {
   agentId: string;
   createdAt: Date;
   traceDumpInterval?: NodeJS.Timeout;  // Periodic trace dump timer
+  runtime: 'chromium' | 'electron';
+  electronApp?: ElectronApplication;
 }
 
 export interface NetworkLogEntry {
@@ -125,6 +129,7 @@ export class BrowserService {
   private sessions: Map<string, BrowserSession> = new Map();
   private storageManager: FileStorageManager;
   private defaultSessionId = 'default';
+  private playwrightModule: typeof import('playwright') | null = null;
 
   // Memory management constants
   private static readonly MAX_TRACE_FILES = 50;        // Max trace files to keep
@@ -148,6 +153,83 @@ export class BrowserService {
   ) {
     this.storageManager = storageManager;
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
+  }
+
+  private getPlaywrightModule(): typeof import('playwright') {
+    if (this.playwrightModule) {
+      return this.playwrightModule;
+    }
+
+    this.playwrightModule = this.resolvePlaywrightModule();
+    return this.playwrightModule;
+  }
+
+  private resolvePlaywrightModule(): typeof import('playwright') {
+    const visited = new Set<string>();
+    const candidates: string[] = [];
+
+    if (process.env.AGLIT_PLAYWRIGHT_PATH) {
+      candidates.push(process.env.AGLIT_PLAYWRIGHT_PATH);
+    }
+
+    const appPath = PathManager.getAppInstallationPath();
+    const workspaceRoot = PathManager.findWorkspaceRoot?.() ?? null;
+
+    const candidatePaths = [
+      path.join(appPath, 'packages/desktop-app/node_modules/playwright'),
+      path.join(appPath, 'desktop-app/node_modules/playwright'),
+      path.join(appPath, 'node_modules/playwright'),
+      path.join(appPath, 'resources/app/node_modules/playwright'),
+      path.join(appPath, 'app/node_modules/playwright'),
+      path.join(appPath, 'app.asar.unpacked/node_modules/playwright'),
+      path.join(appPath, 'app.asar/node_modules/playwright'),
+      path.join(appPath, '..', 'node_modules/playwright')
+    ];
+
+    for (const candidate of candidatePaths) {
+      candidates.push(candidate);
+    }
+
+    if (workspaceRoot) {
+      candidates.push(path.join(workspaceRoot, 'packages/desktop-app/node_modules/playwright'));
+      candidates.push(path.join(workspaceRoot, 'node_modules/playwright'));
+    }
+
+    for (const candidate of candidates) {
+      if (!candidate) {
+        continue;
+      }
+
+      const normalized = path.resolve(candidate);
+      if (visited.has(normalized)) {
+        continue;
+      }
+      visited.add(normalized);
+
+      if (!fs.existsSync(normalized)) {
+        continue;
+      }
+
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const module = require(normalized);
+        console.log(`🔍 [BrowserService] Using Playwright module at ${normalized}`);
+        return module;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code !== 'MODULE_NOT_FOUND') {
+          console.warn(`⚠️ [BrowserService] Failed to load Playwright from ${normalized}:`, error);
+        }
+      }
+    }
+
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const module = require('playwright');
+      console.log('🔍 [BrowserService] Falling back to default Playwright module resolution');
+      return module;
+    } catch (error) {
+      throw new Error(`Unable to locate a Playwright installation for browser automation: ${error instanceof Error ? error.message : error}`);
+    }
   }
 
   private async resolveAgentName(agentId: string): Promise<string> {
@@ -248,36 +330,51 @@ export class BrowserService {
     if (!agentId) {
       throw new Error('Agent ID is required for browser session management');
     }
-    const existingSession = this.sessions.get(sessionId);
+
+    let existingSession = this.sessions.get(sessionId);
+    const requestedRuntime = options.runtime;
+    const runtime = requestedRuntime ?? existingSession?.runtime ?? 'chromium';
+
     if (existingSession) {
-      // Update agentId if it's different from the requesting agent
-      if (existingSession.agentId !== agentId) {
-        console.log(`🔧 [BrowserService] Updating session ${sessionId} agentId: ${existingSession.agentId} → ${agentId}`);
-        existingSession.agentId = agentId;
+      const existingRuntime = existingSession.runtime ?? 'chromium';
+
+      if (requestedRuntime && requestedRuntime !== existingRuntime) {
+        console.log(`🔁 [BrowserService] Closing session ${sessionId} for runtime switch: ${existingRuntime} → ${requestedRuntime}`);
+        await this.closeSession(sessionId).catch((closeError) => {
+          console.warn(`⚠️ [BrowserService] Failed to close session during runtime switch: ${closeError}`);
+        });
+        existingSession = undefined;
+      } else {
+        if (existingRuntime !== runtime) {
+          existingSession.runtime = runtime;
+        }
+
+        if (existingSession.agentId !== agentId) {
+          console.log(`🔧 [BrowserService] Updating session ${sessionId} agentId: ${existingSession.agentId} → ${agentId}`);
+          existingSession.agentId = agentId;
+        }
+
+        console.log(`🔗 [BrowserService] Reusing existing ${existingRuntime} session: ${sessionId} (agent: ${agentId})`);
+        return existingSession;
       }
-      console.log(`🔗 [BrowserService] Reusing existing session: ${sessionId} (agent: ${agentId})`);
-      return existingSession;
     }
 
-    console.log(`🚀 [BrowserService] Creating new browser session: ${sessionId} (agent: ${agentId})`);
+    console.log(`🚀 [BrowserService] Creating new ${runtime} session: ${sessionId} (agent: ${agentId})`);
 
     const {
-      // headless = false,  // Commented out - always run in headed mode
       browserProfileId,
-      timeoutMs = 30000
+      timeoutMs = 30000,
+      allowedOrigins: optionsAllowedOrigins
     } = options;
 
-    // Get browser profile configuration
-    let browserProfile = null;
-    let allowedOrigins = options.allowedOrigins;
+    let allowedOrigins = optionsAllowedOrigins;
 
     if (browserProfileId) {
       try {
-        browserProfile = await this.browserProfileService.getProfile(browserProfileId);
+        const browserProfile = await this.browserProfileService.getProfile(browserProfileId);
         if (browserProfile) {
           console.log(`🎯 [BrowserService] Using browser profile: ${browserProfile.name} (${browserProfileId})`);
           await this.browserProfileService.markProfileAsUsed(browserProfileId);
-          // Override allowed origins from profile settings
           allowedOrigins = browserProfile.settings.securitySettings?.allowedOrigins || allowedOrigins;
         } else {
           console.warn(`⚠️ [BrowserService] Browser profile not found: ${browserProfileId}, using default settings`);
@@ -287,43 +384,79 @@ export class BrowserService {
       }
     }
 
-    // Allocate debugging port
-    const debuggingPort = this.getNextDebuggingPort();
-    this.sessionPorts.set(sessionId, debuggingPort);
+    let debuggingPort: number | undefined;
+    if (runtime === 'chromium') {
+      debuggingPort = this.getNextDebuggingPort();
+      this.sessionPorts.set(sessionId, debuggingPort);
+    }
 
-    // Prepare session profile directory (persistent if profile specified, temporary otherwise)
     const sessionProfilePath = await this.prepareSessionProfile(sessionId, agentId, browserProfileId);
 
-    const previousFrontmostProcess = await this.getFrontmostProcessName();
-    if (previousFrontmostProcess) {
+    const previousFrontmostProcess = runtime === 'chromium'
+      ? await this.getFrontmostProcessName()
+      : null;
+    if (previousFrontmostProcess && runtime === 'chromium') {
       console.log(`🌓 [BrowserService] Preserving focus for process: ${previousFrontmostProcess}`);
     }
 
     try {
-      const chromePath = this.getChromePath();
-      const commonArgs = [
-        '--disable-background-timer-throttling',
-        '--disable-backgrounding-occluded-windows',
-        '--disable-renderer-backgrounding'
-      ];
-
       let browser: Browser | undefined;
       let context: BrowserContext;
       let page: Page;
+      let electronApp: ElectronApplication | undefined;
 
-      if (process.platform === 'darwin') {
-        try {
-          ({ browser, context, page } = await this.launchMacBackgroundChrome({
-            chromePath,
-            sessionProfilePath,
-            debuggingPort,
-            timeoutMs,
-            commonArgs,
-            previousFrontmostProcess
-          }));
-        } catch (macLaunchError) {
-          console.warn(`⚠️ [BrowserService] Background launch failed on macOS, falling back to standard launch:`, macLaunchError);
-          context = await chromium.launchPersistentContext(sessionProfilePath, {
+      const playwrightModule = this.getPlaywrightModule();
+
+      if (runtime === 'electron') {
+        ({ context, page, electronApp } = await this.launchElectronSession({
+          sessionProfilePath,
+          timeoutMs,
+          electronLauncher: playwrightModule._electron
+        }));
+      } else {
+        const chromePath = this.getChromePath();
+        const commonArgs = [
+          '--disable-background-timer-throttling',
+          '--disable-backgrounding-occluded-windows',
+          '--disable-renderer-backgrounding'
+        ];
+
+        const chromiumLauncher = playwrightModule.chromium;
+        if (!chromiumLauncher) {
+          throw new Error('Chromium launcher not available in the Playwright module. Please ensure Playwright is installed correctly.');
+        }
+
+        if (process.platform === 'darwin') {
+          try {
+            ({ browser, context, page } = await this.launchMacBackgroundChrome({
+              chromePath,
+              sessionProfilePath,
+              debuggingPort: debuggingPort!,
+              timeoutMs,
+              commonArgs,
+              previousFrontmostProcess,
+              chromiumLauncher
+            }));
+          } catch (macLaunchError) {
+            console.warn(`⚠️ [BrowserService] Background launch failed on macOS, falling back to standard launch:`, macLaunchError);
+            context = await chromiumLauncher.launchPersistentContext(sessionProfilePath, {
+              executablePath: chromePath,
+              headless: false,
+              args: [`--remote-debugging-port=${debuggingPort}`, ...commonArgs],
+              viewport: { width: 1280, height: 720 },
+              timeout: timeoutMs,
+              recordVideo: {
+                dir: path.join(sessionProfilePath, 'recordings')
+              }
+            });
+            page = context.pages()[0] || await context.newPage();
+            const fallbackBrowser = context.browser();
+            if (fallbackBrowser) {
+              browser = fallbackBrowser;
+            }
+          }
+        } else {
+          context = await chromiumLauncher.launchPersistentContext(sessionProfilePath, {
             executablePath: chromePath,
             headless: false,
             args: [`--remote-debugging-port=${debuggingPort}`, ...commonArgs],
@@ -334,27 +467,10 @@ export class BrowserService {
             }
           });
           page = context.pages()[0] || await context.newPage();
-          const fallbackBrowser = context.browser();
-          if (fallbackBrowser) {
-            browser = fallbackBrowser;
+          const launchedBrowser = context.browser();
+          if (launchedBrowser) {
+            browser = launchedBrowser;
           }
-        }
-      } else {
-        context = await chromium.launchPersistentContext(sessionProfilePath, {
-          executablePath: chromePath,
-          headless: false,  // Always run in headed (visible) mode
-          args: [`--remote-debugging-port=${debuggingPort}`, ...commonArgs],
-          viewport: { width: 1280, height: 720 },
-          timeout: timeoutMs,
-          recordVideo: {
-            dir: path.join(sessionProfilePath, 'recordings')
-            // Size will match the viewport automatically
-          }
-        });
-        page = context.pages()[0] || await context.newPage();
-        const launchedBrowser = context.browser();
-        if (launchedBrowser) {
-          browser = launchedBrowser;
         }
       }
 
@@ -362,7 +478,6 @@ export class BrowserService {
       context.setDefaultNavigationTimeout(timeoutMs);
       page.setDefaultTimeout(timeoutMs);
 
-      // Create session object
       const session: BrowserSession = {
         browser,
         context,
@@ -372,14 +487,14 @@ export class BrowserService {
         networkLogs: [],
         consoleLogs: [],
         userActions: [],
-        agentId: agentId,
-        createdAt: new Date()
+        agentId,
+        createdAt: new Date(),
+        runtime,
+        electronApp
       };
 
-      // Store session
       this.sessions.set(sessionId, session);
 
-      // Initialize session folder with claude.md and agents.md
       const agentName = await this.resolveAgentName(agentId);
       await this.sessionManager.initializeSession({
         agentId,
@@ -388,29 +503,32 @@ export class BrowserService {
         tools: ['browser']
       });
 
-      // Set up logging
       await this.setupConsoleLogging(session);
-
-      // Start native Playwright tracing for comprehensive interaction capture
       await this.setupNativeTracing(session);
 
-      // Periodic trace dumps disabled to prevent flickering and reduce CPU usage
-      // Traces will be captured on-demand when browser_analyze tool is used
       console.log(`📋 [BrowserService] Session created with on-demand trace analysis mode`);
 
-      await this.ensureBrowserStaysBackgrounded(previousFrontmostProcess);
-
-      // Set up domain blocking if configured
-      if (options.allowedOrigins) {
-        await this.setupNetworkBlocking(session, options.allowedOrigins);
+      if (runtime === 'chromium') {
+        await this.ensureBrowserStaysBackgrounded(previousFrontmostProcess);
       }
 
-      console.log(`✅ [BrowserService] Browser session ready: ${sessionId} (port: ${debuggingPort})`);
+      if (allowedOrigins && allowedOrigins.length > 0) {
+        await this.setupNetworkBlocking(session, allowedOrigins);
+      }
+
+      if (runtime === 'chromium') {
+        console.log(`✅ [BrowserService] Browser session ready: ${sessionId} (port: ${debuggingPort})`);
+      } else {
+        console.log(`✅ [BrowserService] Electron session ready: ${sessionId}`);
+      }
+
       return session;
 
     } catch (error) {
-      console.error(`❌ [BrowserService] Failed to create session: ${error}`);
-      this.sessionPorts.delete(sessionId);
+      console.error(`❌ [BrowserService] Failed to create ${runtime} session: ${error}`);
+      if (runtime === 'chromium') {
+        this.sessionPorts.delete(sessionId);
+      }
       throw error;
     }
   }
@@ -447,9 +565,10 @@ export class BrowserService {
     timeoutMs: number;
     commonArgs: string[];
     previousFrontmostProcess: string | null;
+    chromiumLauncher: typeof import('playwright')['chromium'];
   }): Promise<{ browser: Browser; context: BrowserContext; page: Page }>
   {
-    const { chromePath, sessionProfilePath, debuggingPort, timeoutMs, commonArgs, previousFrontmostProcess } = params;
+    const { chromePath, sessionProfilePath, debuggingPort, timeoutMs, commonArgs, previousFrontmostProcess, chromiumLauncher } = params;
 
     if (process.platform !== 'darwin') {
       throw new Error('launchMacBackgroundChrome can only be used on macOS');
@@ -484,7 +603,7 @@ export class BrowserService {
 
     const waitTimeout = Math.max(timeoutMs, 45000);
     const wsEndpoint = await this.waitForChromeReady(debuggingPort, waitTimeout);
-    const browser = await chromium.connectOverCDP(wsEndpoint);
+    const browser = await chromiumLauncher.connectOverCDP(wsEndpoint);
 
     let context = browser.contexts()[0];
     if (!context) {
@@ -507,6 +626,85 @@ export class BrowserService {
     page.setDefaultTimeout(timeoutMs);
 
     return { browser, context, page };
+  }
+
+  private async launchElectronSession(params: {
+    sessionProfilePath: string;
+    timeoutMs: number;
+    startUrl?: string;
+    electronLauncher: typeof import('playwright')['_electron'];
+  }): Promise<{ context: BrowserContext; page: Page; electronApp: ElectronApplication }>
+  {
+    const { sessionProfilePath, timeoutMs, startUrl, electronLauncher } = params;
+
+    if (!electronLauncher) {
+      throw new Error('Playwright Electron launcher is not available. Ensure the Playwright Electron package is installed.');
+    }
+
+    const runnerDirectory = path.join(sessionProfilePath, 'electron-runner');
+    await fs.promises.mkdir(runnerDirectory, { recursive: true });
+
+    const mainScriptPath = path.join(runnerDirectory, 'main.js');
+    await fs.promises.writeFile(mainScriptPath, this.getElectronBootstrapScript(), 'utf-8');
+
+    const resolvedStartUrl = startUrl && startUrl.length > 0 ? startUrl : 'about:blank';
+
+    try {
+      const electronApp = await electronLauncher.launch({
+        args: [mainScriptPath],
+        cwd: runnerDirectory,
+        timeout: timeoutMs,
+        env: {
+          ...process.env,
+          PLAYWRIGHT_ELECTRON_START_URL: resolvedStartUrl
+        }
+      });
+
+      const page = await electronApp.firstWindow();
+      if (!page) {
+        throw new Error('Electron application did not create a window');
+      }
+
+      try {
+        await page.setViewportSize({ width: 1280, height: 720 });
+      } catch (viewportError) {
+        console.warn(`⚠️ [BrowserService] Unable to set Electron viewport size: ${viewportError}`);
+      }
+
+      const context = page.context();
+      return { context, page, electronApp };
+    } catch (error) {
+      console.error('❌ [BrowserService] Failed to launch Electron session:', error);
+      throw error;
+    }
+  }
+
+  private getElectronBootstrapScript(): string {
+    return `const { app, BrowserWindow } = require('electron');
+
+const startUrl = process.env.PLAYWRIGHT_ELECTRON_START_URL || 'about:blank';
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 720,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: false
+    }
+  });
+
+  const targetUrl = startUrl && startUrl.length > 0 ? startUrl : 'about:blank';
+  win.loadURL(targetUrl);
+}
+
+app.whenReady().then(createWindow);
+
+app.on('window-all-closed', () => {
+  app.quit();
+});
+`;
   }
 
   /**
@@ -1842,17 +2040,32 @@ Remember: This data persists until the browser session is closed. Use it to unde
     // Filter sessions that are associated with this profile
     // Sessions created via browser profile launch include the profileId in their sessionId
     const profileSessions = Array.from(this.sessions.values())
-      .filter(session => session.sessionId.startsWith(profileId))
-      .map(session => ({
-        sessionId: session.sessionId,
-        agentId: session.agentId,
-        browserProfileId: session.browserProfileId,
-        createdAt: session.createdAt,
-        currentUrl: session.page.url(),
-        networkRequests: 'captured_via_tracing',
-        consoleLogs: session.consoleLogs.length,
-        isActive: true // All sessions in memory are active
-      }));
+      .filter(session => {
+        if (session.browserProfileId) {
+          return session.browserProfileId === profileId;
+        }
+        return session.sessionId.startsWith(profileId);
+      })
+      .map(session => {
+        let currentUrl = 'about:blank';
+        try {
+          currentUrl = session.page.url();
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.warn(`⚠️ [BrowserService] Failed to read URL for session ${session.sessionId}: ${message}`);
+        }
+
+        return {
+          sessionId: session.sessionId,
+          agentId: session.agentId,
+          browserProfileId: session.browserProfileId,
+          createdAt: session.createdAt,
+          currentUrl,
+          networkRequests: 'captured_via_tracing',
+          consoleLogs: session.consoleLogs.length,
+          isActive: !session.page.isClosed()
+        };
+      });
 
     return profileSessions;
   }
@@ -1877,7 +2090,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
       // Save final trace data before closing context
       await this.saveTraceData(sessionId);
 
-      if (session.browser) {
+      if (session.electronApp) {
+        await session.electronApp.close();
+      } else if (session.browser) {
         await session.browser.close();
       } else {
         await session.context.close();
@@ -2558,6 +2773,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
       throw new Error(`Session not found: ${sessionId}`);
     }
 
+    if (session.runtime === 'electron') {
+      throw new Error('Electron runtime does not support opening additional tabs.');
+    }
+
     // Create new page
     const newPage = await session.context.newPage();
 
@@ -2591,6 +2810,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const session = this.getSession(sessionId);
     if (!session) {
       throw new Error(`Session not found: ${sessionId}`);
+    }
+
+    if (session.runtime === 'electron') {
+      throw new Error('Electron runtime does not support closing individual tabs. Use close_browser instead.');
     }
 
     const allPages = session.context.pages();
