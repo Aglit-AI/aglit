@@ -60,10 +60,21 @@ export class SwitchTabTool {
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const sessionId = context?.sessionId;
-      if (!sessionId) {
-        throw new Error('sessionId is required via MCP context to switch tabs.');
+      const agentId = args.agentId || context?.agentId;
+      if (!agentId) {
+        throw new Error('Agent ID is required via MCP context to switch tabs.');
       }
+
+      const requestedSessionId = args.sessionId || context?.sessionId;
+      const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
+      if (!session) {
+        const missingIdText = requestedSessionId
+          ? `Browser session not found: ${requestedSessionId}.`
+          : 'No active browser session found for this agent.';
+        throw new Error(`${missingIdText} Use 'open_browser' or 'navigate' before switching tabs.`);
+      }
+
+      const sessionId = session.sessionId;
 
       const result = await this.browserService.switchToPage(sessionId, args.tabIndex);
 

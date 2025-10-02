@@ -52,6 +52,11 @@ export class OpenBrowserTool {
         url: {
           type: 'string',
           description: 'Optional URL to navigate to immediately after opening browser'
+        },
+        startInFocus: {
+          type: 'boolean',
+          description: 'Launch the browser window in the foreground for interactive recording (defaults to false)',
+          default: false
         }
       },
       required: []
@@ -70,7 +75,8 @@ export class OpenBrowserTool {
         // headless: args.headless ?? false,  // Commented out - always run in headed mode
         timeoutMs: 10000,
         browserProfileId: args.browserProfileId,
-        runtime: 'chromium'
+        runtime: 'chromium',
+        startInFocus: Boolean(args.startInFocus)
       };
 
       console.log(`🚀 [OpenBrowser] Creating browser session: ${sessionId}`);
@@ -131,7 +137,8 @@ export class OpenBrowserTool {
         _meta: {
           sessionId,
           agentId: session.agentId,
-          wasExistingSession: !!existingSession
+          wasExistingSession: !!existingSession,
+          startInFocus: options.startInFocus
         }
       };
 

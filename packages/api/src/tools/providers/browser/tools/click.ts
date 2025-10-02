@@ -71,27 +71,33 @@ export class ClickTool {
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const sessionId = context?.sessionId;
-      if (!sessionId) {
+      const agentId = args.agentId || context?.agentId;
+      if (!agentId) {
         return {
           content: [{
             type: 'text',
-            text: 'sessionId is required in context. This should be provided automatically by the MCP server.'
+            text: 'Agent ID is required to route browser clicks. This should be provided automatically by the MCP server.'
           }],
           isError: true
         };
       }
 
-      const session = this.browserService.getSession(sessionId);
+      const requestedSessionId = args.sessionId || context?.sessionId;
+      const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
       if (!session) {
+        const missingIdText = requestedSessionId
+          ? `Browser session not found: ${requestedSessionId}.`
+          : 'No active browser session found for this agent.';
         return {
           content: [{
             type: 'text',
-            text: `❌ Browser session not found: ${sessionId}. Use \`open_browser\` first to create a session.`
+            text: `❌ ${missingIdText} Use \`open_browser\` to start a session before clicking.`
           }],
           isError: true
         };
       }
+
+      const sessionId = session.sessionId;
 
       console.log(`🖱️ [Click] Clicking at coordinates (${args.x}, ${args.y}) (session: ${sessionId})`);
 

@@ -69,10 +69,17 @@ export class NavigateTool {
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const sessionId = args.sessionId || context?.sessionId || 'default';
-
       // Get agent ID from context for proper session management
       const agentId = args.agentId || context?.agentId;
+      if (!agentId) {
+        throw new Error('Agent ID is required for browser session management');
+      }
+
+      const requestedSessionId = args.sessionId || context?.sessionId;
+      let sessionId = this.browserService.resolveSessionIdForAgent(agentId, requestedSessionId);
+      if (!sessionId) {
+        sessionId = this.browserService.generateSessionId();
+      }
 
       // Get or create session (always use getOrCreateSession to handle agent ID updates)
       const session = await this.browserService.getOrCreateSession(sessionId, {
@@ -80,7 +87,7 @@ export class NavigateTool {
         browserProfileId: args.browserProfileId
       }, agentId);
 
-      console.log(`🌐 [Navigate] Navigating to: ${args.url} (session: ${sessionId})`);
+      console.log(`🌐 [Navigate] Navigating to: ${args.url} (session: ${session.sessionId})`);
 
       const timeoutMs = 15000;
 
@@ -109,7 +116,7 @@ export class NavigateTool {
       })();
 
       // Generate minimal metadata without waiting for full capture
-      const metadata = await this.browserService.generateToolMetadata(sessionId);
+      const metadata = await this.browserService.generateToolMetadata(session.sessionId);
 
       // Create clean, concise summary for LLM (full data in _meta)
       const stats = metadata.sessionStats;

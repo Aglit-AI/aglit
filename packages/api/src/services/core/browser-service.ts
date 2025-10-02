@@ -21,6 +21,8 @@ export interface BrowserSecurityOptions {
   timeoutMs?: number;
   browserProfileId?: string;
   runtime?: 'chromium' | 'electron';
+  electronMainPath?: string;
+  startInFocus?: boolean;
 }
 
 export interface BrowserSession {
@@ -37,6 +39,7 @@ export interface BrowserSession {
   traceDumpInterval?: NodeJS.Timeout;  // Periodic trace dump timer
   runtime: 'chromium' | 'electron';
   electronApp?: ElectronApplication;
+  debuggingPort?: number;
 }
 
 interface BrowserProfileSessionRecord {
@@ -157,6 +160,7 @@ export class BrowserService {
   private static nextAvailablePort = BrowserService.REMOTE_DEBUG_PORT;
   private sessionPorts: Map<string, number> = new Map();
   private profileSessionHistory: Map<string, Map<string, BrowserProfileSessionRecord>> = new Map();
+  private agentActiveSessions: Map<string, string> = new Map();
 
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager,
@@ -333,6 +337,102 @@ export class BrowserService {
     return `session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
   }
 
+  private getSessionTimestamp(session: BrowserSession): number {
+    if (!session?.createdAt) {
+      return 0;
+    }
+
+    const createdAt = session.createdAt instanceof Date
+      ? session.createdAt
+      : new Date(session.createdAt);
+
+    const timestamp = createdAt.getTime();
+    return Number.isFinite(timestamp) ? timestamp : 0;
+  }
+
+  private findLatestSessionId(agentId: string): string | undefined {
+    let latestSessionId: string | undefined;
+    let latestTimestamp = -Infinity;
+
+    for (const session of this.sessions.values()) {
+      if (session.agentId !== agentId) {
+        continue;
+      }
+
+      const timestamp = this.getSessionTimestamp(session);
+      if (timestamp > latestTimestamp) {
+        latestTimestamp = timestamp;
+        latestSessionId = session.sessionId;
+      }
+    }
+
+    return latestSessionId;
+  }
+
+  private updateAgentActiveSession(agentId: string | undefined, sessionId: string): void {
+    if (!agentId || !sessionId) {
+      return;
+    }
+    this.agentActiveSessions.set(agentId, sessionId);
+  }
+
+  private refreshAgentActiveSession(agentId: string): void {
+    const latest = this.findLatestSessionId(agentId);
+    if (latest) {
+      this.agentActiveSessions.set(agentId, latest);
+    } else {
+      this.agentActiveSessions.delete(agentId);
+    }
+  }
+
+  getLatestSessionIdForAgent(agentId: string): string | undefined {
+    if (!agentId) {
+      return undefined;
+    }
+
+    const stored = this.agentActiveSessions.get(agentId);
+    if (stored && this.sessions.has(stored)) {
+      return stored;
+    }
+
+    const latest = this.findLatestSessionId(agentId);
+    if (latest) {
+      this.agentActiveSessions.set(agentId, latest);
+      return latest;
+    }
+
+    this.agentActiveSessions.delete(agentId);
+    return undefined;
+  }
+
+  resolveSessionIdForAgent(agentId?: string, requestedSessionId?: string): string | undefined {
+    if (requestedSessionId) {
+      if (agentId) {
+        this.agentActiveSessions.set(agentId, requestedSessionId);
+      }
+      return requestedSessionId;
+    }
+
+    if (!agentId) {
+      return undefined;
+    }
+
+    return this.getLatestSessionIdForAgent(agentId);
+  }
+
+  getSessionForAgent(agentId: string, requestedSessionId?: string): BrowserSession | undefined {
+    const resolvedSessionId = this.resolveSessionIdForAgent(agentId, requestedSessionId);
+    if (!resolvedSessionId) {
+      return undefined;
+    }
+
+    const session = this.sessions.get(resolvedSessionId);
+    if (session) {
+      this.updateAgentActiveSession(agentId, session.sessionId);
+    }
+    return session;
+  }
+
   /**
    * Get the next available debugging port
    */
@@ -437,6 +537,7 @@ export class BrowserService {
         }
 
         console.log(`🔗 [BrowserService] Reusing existing ${existingRuntime} session: ${sessionId} (agent: ${agentId})`);
+        this.updateAgentActiveSession(agentId, sessionId);
         return existingSession;
       }
     }
@@ -446,7 +547,9 @@ export class BrowserService {
     const {
       browserProfileId,
       timeoutMs = 30000,
-      allowedOrigins: optionsAllowedOrigins
+      allowedOrigins: optionsAllowedOrigins,
+      electronMainPath,
+      startInFocus = false
     } = options;
 
     let allowedOrigins = optionsAllowedOrigins;
@@ -474,10 +577,11 @@ export class BrowserService {
 
     const sessionProfilePath = await this.prepareSessionProfile(sessionId, agentId, browserProfileId);
 
-    const previousFrontmostProcess = runtime === 'chromium'
+    const shouldBackground = runtime === 'chromium' && !startInFocus;
+    const previousFrontmostProcess = shouldBackground
       ? await this.getFrontmostProcessName()
       : null;
-    if (previousFrontmostProcess && runtime === 'chromium') {
+    if (previousFrontmostProcess && shouldBackground) {
       console.log(`🌓 [BrowserService] Preserving focus for process: ${previousFrontmostProcess}`);
     }
 
@@ -493,7 +597,8 @@ export class BrowserService {
         ({ context, page, electronApp } = await this.launchElectronSession({
           sessionProfilePath,
           timeoutMs,
-          electronLauncher: playwrightModule._electron
+          electronLauncher: playwrightModule._electron,
+          electronMainPath
         }));
       } else {
         const chromePath = this.getChromePath();
@@ -508,7 +613,7 @@ export class BrowserService {
           throw new Error('Chromium launcher not available in the Playwright module. Please ensure Playwright is installed correctly.');
         }
 
-        if (process.platform === 'darwin') {
+        if (process.platform === 'darwin' && !startInFocus) {
           try {
             ({ browser, context, page } = await this.launchMacBackgroundChrome({
               chromePath,
@@ -572,10 +677,12 @@ export class BrowserService {
         agentId,
         createdAt: new Date(),
         runtime,
-        electronApp
+        electronApp,
+        debuggingPort
       };
 
       this.sessions.set(sessionId, session);
+      this.updateAgentActiveSession(agentId, sessionId);
       this.registerProfileSessionStart(session);
 
       const agentName = await this.resolveAgentName(agentId);
@@ -591,7 +698,7 @@ export class BrowserService {
 
       console.log(`📋 [BrowserService] Session created with on-demand trace analysis mode`);
 
-      if (runtime === 'chromium') {
+      if (shouldBackground) {
         await this.ensureBrowserStaysBackgrounded(previousFrontmostProcess);
       }
 
@@ -716,31 +823,55 @@ export class BrowserService {
     timeoutMs: number;
     startUrl?: string;
     electronLauncher: typeof import('playwright')['_electron'];
+    electronMainPath?: string;
   }): Promise<{ context: BrowserContext; page: Page; electronApp: ElectronApplication }>
   {
-    const { sessionProfilePath, timeoutMs, startUrl, electronLauncher } = params;
+    const { sessionProfilePath, timeoutMs, startUrl, electronLauncher, electronMainPath } = params;
 
     if (!electronLauncher) {
       throw new Error('Playwright Electron launcher is not available. Ensure the Playwright Electron package is installed.');
     }
 
-    const runnerDirectory = path.join(sessionProfilePath, 'electron-runner');
-    await fs.promises.mkdir(runnerDirectory, { recursive: true });
+    const envVars: Record<string, string> = {};
+    for (const [key, value] of Object.entries(process.env)) {
+      if (typeof value === 'string') {
+        envVars[key] = value;
+      }
+    }
+    let launchArgs: string[];
+    let workingDirectory: string;
 
-    const mainScriptPath = path.join(runnerDirectory, 'main.js');
-    await fs.promises.writeFile(mainScriptPath, this.getElectronBootstrapScript(), 'utf-8');
+    const launchingBundle = !!electronMainPath;
 
-    const resolvedStartUrl = startUrl && startUrl.length > 0 ? startUrl : 'about:blank';
+    if (launchingBundle) {
+      const resolvedMainPath = this.resolveElectronEntryPath(electronMainPath);
+      if (!fs.existsSync(resolvedMainPath)) {
+        throw new Error(`Electron main entry not found at ${resolvedMainPath}. Make sure the bundle is built.`);
+      }
+
+      launchArgs = [resolvedMainPath];
+      workingDirectory = path.dirname(resolvedMainPath);
+      console.log(`🛠️ [BrowserService] Launching Electron bundle from ${resolvedMainPath}`);
+    } else {
+      const runnerDirectory = path.join(sessionProfilePath, 'electron-runner');
+      await fs.promises.mkdir(runnerDirectory, { recursive: true });
+
+      const mainScriptPath = path.join(runnerDirectory, 'main.js');
+      await fs.promises.writeFile(mainScriptPath, this.getElectronBootstrapScript(), 'utf-8');
+
+      const resolvedStartUrl = startUrl && startUrl.length > 0 ? startUrl : 'about:blank';
+      envVars.PLAYWRIGHT_ELECTRON_START_URL = resolvedStartUrl;
+
+      launchArgs = [mainScriptPath];
+      workingDirectory = runnerDirectory;
+    }
 
     try {
       const electronApp = await electronLauncher.launch({
-        args: [mainScriptPath],
-        cwd: runnerDirectory,
+        args: launchArgs,
+        cwd: workingDirectory,
         timeout: timeoutMs,
-        env: {
-          ...process.env,
-          PLAYWRIGHT_ELECTRON_START_URL: resolvedStartUrl
-        }
+        env: envVars
       });
 
       const page = await electronApp.firstWindow();
@@ -748,10 +879,12 @@ export class BrowserService {
         throw new Error('Electron application did not create a window');
       }
 
-      try {
-        await page.setViewportSize({ width: 1280, height: 720 });
-      } catch (viewportError) {
-        console.warn(`⚠️ [BrowserService] Unable to set Electron viewport size: ${viewportError}`);
+      if (!launchingBundle) {
+        try {
+          await page.setViewportSize({ width: 1280, height: 720 });
+        } catch (viewportError) {
+          console.warn(`⚠️ [BrowserService] Unable to set Electron viewport size: ${viewportError}`);
+        }
       }
 
       const context = page.context();
@@ -760,6 +893,33 @@ export class BrowserService {
       console.error('❌ [BrowserService] Failed to launch Electron session:', error);
       throw error;
     }
+  }
+
+  private resolveElectronEntryPath(entryPath: string): string {
+    if (path.isAbsolute(entryPath)) {
+      return entryPath;
+    }
+
+    const candidates: string[] = [];
+    const workspaceRoot = PathManager.findWorkspaceRoot?.() ?? null;
+
+    if (workspaceRoot) {
+      candidates.push(path.resolve(workspaceRoot, entryPath));
+    }
+
+    candidates.push(path.resolve(process.cwd(), entryPath));
+
+    const appPath = PathManager.getAppInstallationPath();
+    candidates.push(path.resolve(appPath, entryPath));
+
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+
+    // Fallback to workspace root if available, otherwise absolute from cwd
+    return workspaceRoot ? path.resolve(workspaceRoot, entryPath) : path.resolve(entryPath);
   }
 
   private getElectronBootstrapScript(): string {
@@ -841,6 +1001,58 @@ app.on('window-all-closed', () => {
 
   private async delay(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  private async isChromeListening(port: number): Promise<boolean> {
+    try {
+      await this.fetchJson(`http://127.0.0.1:${port}/json/version`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async killProcessesOnPort(port: number): Promise<void> {
+    if (process.platform === 'win32') {
+      return;
+    }
+
+    try {
+      const { stdout } = await execAsync(`lsof -ti tcp:${port}`);
+      const pids = stdout.split(/\s+/).map(pid => pid.trim()).filter(Boolean);
+
+      for (const pid of pids) {
+        try {
+          process.kill(Number(pid), 'SIGKILL');
+          console.log(`🛑 [BrowserService] Killed lingering Chrome process PID ${pid} on port ${port}`);
+        } catch (killError) {
+          console.warn(`⚠️ [BrowserService] Failed to kill process ${pid} on port ${port}:`, killError);
+        }
+      }
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Unable to enumerate processes on port ${port}:`, error);
+    }
+  }
+
+  private async ensureChromeTerminated(session: BrowserSession): Promise<void> {
+    if (session.runtime !== 'chromium' || !session.debuggingPort) {
+      return;
+    }
+
+    const port = session.debuggingPort;
+    const timeoutMs = 4000;
+    const deadline = Date.now() + timeoutMs;
+
+    while (Date.now() < deadline) {
+      const stillRunning = await this.isChromeListening(port);
+      if (!stillRunning) {
+        return;
+      }
+      await this.delay(200);
+    }
+
+    console.warn(`⚠️ [BrowserService] Chrome still listening on port ${port} after close attempt. Forcing termination.`);
+    await this.killProcessesOnPort(port);
   }
 
   /**
@@ -2222,8 +2434,25 @@ Remember: This data persists until the browser session is closed. Use it to unde
         await session.context.close();
       }
 
+      await this.ensureChromeTerminated(session);
+
       this.sessions.delete(sessionId);
       this.sessionPorts.delete(sessionId);
+      if (session.agentId) {
+        this.refreshAgentActiveSession(session.agentId);
+      }
+
+      if (session.browserProfileId) {
+        const profileId = session.browserProfileId;
+        const hasRemainingSession = Array.from(this.sessions.values()).some(active => active.browserProfileId === profileId);
+        if (!hasRemainingSession) {
+          try {
+            await this.browserProfileService.markProfileAsInactive(profileId);
+          } catch (profileError) {
+            console.warn(`⚠️ [BrowserService] Failed to mark profile ${profileId} inactive:`, profileError);
+          }
+        }
+      }
 
       console.log(`🔄 [BrowserService] Closed session: ${sessionId}`);
     } catch (error) {
@@ -2240,6 +2469,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     // Reset port counter
     BrowserService.nextAvailablePort = BrowserService.REMOTE_DEBUG_PORT;
+    this.agentActiveSessions.clear();
     console.log(`🔄 [BrowserService] All sessions closed, port counter reset`);
   }
 
