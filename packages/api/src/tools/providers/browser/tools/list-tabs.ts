@@ -49,16 +49,33 @@ export class ListTabsTool {
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const sessionId = context?.sessionId;
-      if (!sessionId) {
+      const agentId = args.agentId || context?.agentId;
+      if (!agentId) {
         return {
           content: [{
             type: 'text',
-            text: 'sessionId is required in context. This should be provided automatically by the MCP server.'
+            text: 'Agent ID is required to list browser tabs. This should be provided automatically by the MCP server.'
           }],
           isError: true
         };
       }
+
+      const requestedSessionId = args.sessionId || context?.sessionId;
+      const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
+      if (!session) {
+        const missingIdText = requestedSessionId
+          ? `Browser session not found: ${requestedSessionId}.`
+          : 'No active browser session found for this agent.';
+        return {
+          content: [{
+            type: 'text',
+            text: `❌ ${missingIdText} Use 'open_browser' or 'navigate' before listing tabs.`
+          }],
+          isError: true
+        };
+      }
+
+      const sessionId = session.sessionId;
 
       const tabs = await this.browserService.getAllPages(sessionId);
 

@@ -1001,6 +1001,71 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
   };
 
 
+  const ansiRegex = /[\u001B\u009B][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
+
+  const stripAnsi = (value: string): string => value.replace(ansiRegex, '');
+
+  const extractFinalCodexMessage = (rawOutput: string): string => {
+    if (!rawOutput) {
+      return '';
+    }
+
+    const normalized = rawOutput.replace(/\r/g, '');
+    const lines = normalized.split('\n');
+    let lastPromptIndex = -1;
+
+    for (let index = 0; index < lines.length; index += 1) {
+      const sanitized = stripAnsi(lines[index]).trim();
+      if (sanitized.endsWith('codex')) {
+        lastPromptIndex = index;
+      }
+    }
+
+    if (lastPromptIndex === -1) {
+      return stripAnsi(normalized).trim();
+    }
+
+    const collected: string[] = [];
+    let collecting = false;
+
+    for (let cursor = lastPromptIndex + 1; cursor < lines.length; cursor += 1) {
+      const originalLine = lines[cursor];
+      const sanitized = stripAnsi(originalLine);
+      const trimmed = sanitized.trim();
+
+      if (!collecting) {
+        if (!trimmed) {
+          continue;
+        }
+
+        if (/^\[/.test(trimmed)) {
+          break;
+        }
+
+        if (/^-+$/.test(trimmed)) {
+          continue;
+        }
+
+        collected.push(sanitized.trimEnd());
+        collecting = true;
+        continue;
+      }
+
+      if (/^\[/.test(trimmed)) {
+        break;
+      }
+
+      collected.push(sanitized.trimEnd());
+    }
+
+    if (collected.length === 0) {
+      return stripAnsi(normalized).trim();
+    }
+
+    const result = collected.join('\n');
+    return result.replace(/[\s\u00A0]+$/, '');
+  };
+
   // Execute one-shot command handler with streaming
   const executeOneShotHandler = async (req: Request, res: Response) => {
     console.log('🎯 [AgentRouter] executeOneShotHandler (streaming) called');
@@ -1722,8 +1787,9 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             processCodexChunk(chunk);
           }
 
-          // Send chunk as SSE event
-          safeWrite({ type: 'output', data: chunk });
+          if (!isCodexProvider) {
+            safeWrite({ type: 'output', data: chunk });
+          }
         });
 
         // Stream stderr chunks in real-time
@@ -1816,7 +1882,22 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           console.log('\n========== ONE-SHOT TERMINAL OUTPUT END ==========');
           console.log(`✅ [AgentRouter] Completed in ${duration}ms with exit code ${code}`);
 
-          if (assistantOutput.trim()) {
+          let assistantResponse = assistantOutput;
+
+          if (isCodexProvider) {
+            const finalMessage = extractFinalCodexMessage(assistantOutput);
+            if (finalMessage) {
+              assistantResponse = finalMessage;
+              const finalForEvent = finalMessage.replace(/[\s\u00A0]+$/, '');
+              if (finalForEvent.trim()) {
+                safeWrite({ type: 'output', data: `${finalForEvent}\n` });
+              }
+            }
+          }
+
+          const assistantResponseForLog = assistantResponse.replace(/[\s\u00A0]+$/, '');
+
+          if (assistantResponseForLog.trim()) {
             try {
               const assistantTimestamp = latestToolTimestamp
                 ? new Date(latestToolTimestamp.getTime() + 1000).toISOString()
@@ -1824,7 +1905,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
               const assistantLogEntry = {
                 role: 'assistant',
-                content: assistantOutput.trim(),
+                content: assistantResponseForLog,
                 timestamp: assistantTimestamp,
                 metadata: {
                   provider,

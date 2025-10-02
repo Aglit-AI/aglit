@@ -54,10 +54,21 @@ export class OpenTabTool {
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const sessionId = context?.sessionId;
-      if (!sessionId) {
-        throw new Error('sessionId is required via MCP context to open a new tab.');
+      const agentId = args.agentId || context?.agentId;
+      if (!agentId) {
+        throw new Error('Agent ID is required via MCP context to open a new tab.');
       }
+
+      const requestedSessionId = args.sessionId || context?.sessionId;
+      const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
+      if (!session) {
+        const missingIdText = requestedSessionId
+          ? `Browser session not found: ${requestedSessionId}.`
+          : 'No active browser session found for this agent.';
+        throw new Error(`${missingIdText} Use 'open_browser' or 'navigate' before opening new tabs.`);
+      }
+
+      const sessionId = session.sessionId;
 
       const result = await this.browserService.createNewPage(sessionId, args.url);
 

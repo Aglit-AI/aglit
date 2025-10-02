@@ -51,11 +51,14 @@ export class StartRecordingTool {
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const sessionId = context?.sessionId;
-      if (!sessionId) {
-        throw new Error('sessionId is required via MCP context to start recording.');
-      }
       const agentId = args.agentId || context?.agentId;
+      if (!agentId) {
+        throw new Error('Agent ID is required via MCP context to start recording.');
+      }
+
+      const requestedSessionId = args.sessionId || context?.sessionId;
+      const resolvedSessionId = this.browserService.resolveSessionIdForAgent(agentId, requestedSessionId);
+      const sessionId = resolvedSessionId || this.browserService.generateSessionId();
 
       console.log(`🎥 [StartRecording] Starting video recording for session: ${sessionId}`);
 

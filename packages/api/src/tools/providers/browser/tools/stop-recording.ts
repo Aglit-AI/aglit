@@ -51,9 +51,15 @@ export class StopRecordingTool {
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const sessionId = context?.sessionId;
+      const agentId = args.agentId || context?.agentId;
+      if (!agentId) {
+        throw new Error('Agent ID is required via MCP context to stop recording.');
+      }
+
+      const requestedSessionId = args.sessionId || context?.sessionId;
+      const sessionId = this.browserService.resolveSessionIdForAgent(agentId, requestedSessionId);
       if (!sessionId) {
-        throw new Error('sessionId is required via MCP context to stop recording.');
+        throw new Error('No active browser session found to stop recording. Use start_recording first.');
       }
 
       console.log(`🛑 [StopRecording] Stopping video recording for session: ${sessionId}`);

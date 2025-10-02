@@ -113,28 +113,34 @@ All browser windows have been closed and resources cleaned up.`
 
       } else {
         // Close specific session
-        const sessionId = context?.sessionId;
-        if (!sessionId) {
-          return {
-            content: [{
-              type: 'text',
-              text: 'sessionId is required in MCP context to close a browser session. Provide closeAll=true to close all sessions.'
-            }],
-            isError: true
-          };
-        }
-        console.log(`🔄 [CloseBrowser] Closing browser session: ${sessionId}`);
+        const agentId = args.agentId || context?.agentId;
+        const requestedSessionId = args.sessionId || context?.sessionId;
 
-        const session = this.browserService.getSession(sessionId);
+        let session = agentId
+          ? this.browserService.getSessionForAgent(agentId, requestedSessionId)
+          : requestedSessionId
+            ? this.browserService.getSession(requestedSessionId)
+            : undefined;
+
+        if (!session && requestedSessionId) {
+          session = this.browserService.getSession(requestedSessionId);
+        }
+
         if (!session) {
+          const missingIdText = requestedSessionId
+            ? `Browser session not found: ${requestedSessionId}.`
+            : 'No active browser session found for this agent.';
           return {
             content: [{
               type: 'text',
-              text: `❌ Browser session not found: ${sessionId}. It may have already been closed.`
+              text: `❌ ${missingIdText} It may have already been closed.`
             }],
             isError: true
           };
         }
+
+        const sessionId = session.sessionId;
+        console.log(`🔄 [CloseBrowser] Closing browser session: ${sessionId}`);
 
         // Get session info before closing
         const sessionStats = this.browserService.getSessionStats(sessionId);

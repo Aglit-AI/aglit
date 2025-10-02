@@ -78,21 +78,27 @@ export class TypeTool {
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const sessionId = context?.sessionId;
-      if (!sessionId) {
-        throw new Error('sessionId is required via MCP context to type into the browser.');
+      const agentId = args.agentId || context?.agentId;
+      if (!agentId) {
+        throw new Error('Agent ID is required to type into the browser session.');
       }
 
-      const session = this.browserService.getSession(sessionId);
+      const requestedSessionId = args.sessionId || context?.sessionId;
+      const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
       if (!session) {
+        const missingIdText = requestedSessionId
+          ? `Browser session not found: ${requestedSessionId}.`
+          : 'No active browser session found for this agent.';
         return {
           content: [{
             type: 'text',
-            text: `❌ Browser session not found: ${sessionId}. Use \`navigate\` first to create a session.`
+            text: `❌ ${missingIdText} Use \`navigate\` or \`open_browser\` to create a session before typing.`
           }],
           isError: true
         };
       }
+
+      const sessionId = session.sessionId;
 
       console.log(`⌨️ [Type] Typing text: "${args.text}" (session: ${sessionId})`);
 

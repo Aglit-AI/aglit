@@ -54,21 +54,27 @@ export class SnapshotTool {
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const sessionId = context?.sessionId;
-      if (!sessionId) {
-        throw new Error('sessionId is required via MCP context to capture a snapshot.');
+      const agentId = args.agentId || context?.agentId;
+      if (!agentId) {
+        throw new Error('Agent ID is required via MCP context to capture a snapshot.');
       }
 
-      const session = this.browserService.getSession(sessionId);
+      const requestedSessionId = args.sessionId || context?.sessionId;
+      const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
       if (!session) {
+        const missingIdText = requestedSessionId
+          ? `Browser session not found: ${requestedSessionId}.`
+          : 'No active browser session found for this agent.';
         return {
           content: [{
             type: 'text',
-            text: `❌ Browser session not found: ${sessionId}. Use \`open_browser\` or \`navigate\` first to create a session.`
+            text: `❌ ${missingIdText} Use 'open_browser' or 'navigate' to create a session before taking a snapshot.`
           }],
           isError: true
         };
       }
+
+      const sessionId = session.sessionId;
 
       const { description } = args;
 

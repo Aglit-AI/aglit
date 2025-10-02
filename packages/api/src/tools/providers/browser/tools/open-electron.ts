@@ -20,11 +20,11 @@ export class OpenElectronTool {
   }
 
   get description(): string {
-    return 'Open a new Electron-based browser session. Useful for testing or automating desktop-style browsing flows using an embedded Chromium runtime.';
+    return 'Open a new Electron-based browser session using a bundled Electron main script. Ideal for exercising the desktop application in an automated environment.';
   }
 
   get shortDescription(): string {
-    return 'Launch Electron browser sessions';
+    return 'Launch Electron desktop bundles';
   }
 
   get categories(): string[] {
@@ -43,9 +43,9 @@ export class OpenElectronTool {
           type: 'string',
           description: 'Optional session ID. Generates a new session when omitted.'
         },
-        url: {
+        mainEntryPath: {
           type: 'string',
-          description: 'Optional URL to open immediately after the Electron window launches.'
+          description: 'Path to the Electron main bundle to execute (e.g. packages/desktop-app/dist-electron/desktop-app/electron/main.js).'
         }
       },
       required: []
@@ -53,12 +53,8 @@ export class OpenElectronTool {
   }
 
   validateArgs(args: any): void {
-    if (args.url) {
-      try {
-        new URL(args.url);
-      } catch {
-        throw new Error('url must be a valid URL when provided');
-      }
+    if (args.mainEntryPath && typeof args.mainEntryPath !== 'string') {
+      throw new Error('mainEntryPath must be a string when provided');
     }
   }
 
@@ -83,40 +79,23 @@ export class OpenElectronTool {
         sessionId,
         {
           runtime: 'electron',
-          timeoutMs: 15000
+          timeoutMs: 15000,
+          electronMainPath: args.mainEntryPath
         },
         agentId
       );
 
-      let navigationText = '';
-      if (args.url) {
-        try {
-          console.log(`🌐 [OpenElectron] Navigating Electron window to: ${args.url}`);
-          session.page.goto(args.url, {
-            waitUntil: 'domcontentloaded',
-            timeout: 15000
-          }).then(() => {
-            console.log(`✅ [OpenElectron] Navigation completed: ${args.url}`);
-          }).catch(navError => {
-            console.error(`❌ [OpenElectron] Navigation error: ${navError}`);
-          });
-          navigationText = `\n\nNavigating to: ${args.url}`;
-        } catch (navError) {
-          console.error(`❌ [OpenElectron] Navigation start error: ${navError}`);
-          navigationText = `\n\n⚠️ Failed to navigate to ${args.url}: ${navError instanceof Error ? navError.message : navError}`;
-        }
-      }
-
       return {
         content: [{
           type: 'text',
-          text: `🎯 Electron session opened successfully!\n\n**Session ID**: ${sessionId}${navigationText}`
+          text: `🎯 Electron session opened successfully!\n\n**Session ID**: ${sessionId}${args.mainEntryPath ? `\n**Main Entry**: ${args.mainEntryPath}` : ''}`
         }],
         isError: false,
         _meta: {
           sessionId,
           agentId: session.agentId,
           runtime: 'electron',
+          mainEntryPath: args.mainEntryPath,
           wasExistingSession: !!existingSession
         }
       };

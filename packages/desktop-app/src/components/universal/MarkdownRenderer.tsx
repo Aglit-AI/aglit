@@ -17,6 +17,11 @@ const orderedListClassName = 'list-decimal pl-5 space-y-1';
 const MARKDOWN_MIME_PATTERN = /markdown|commonmark|gfm|mkd|mkdown|mdown|text\/md/i;
 
 const baseComponents: Components = {
+  p: ({ className, children, ...props }) => (
+    <p className={cn('leading-relaxed', className)} {...props}>
+      {children}
+    </p>
+  ),
   ul: ({ className, children, ...props }) => (
     <ul className={cn(listClassName, className)} {...props}>
       {children}
@@ -32,28 +37,49 @@ const baseComponents: Components = {
       {children}
     </li>
   ),
-  code: ({ inline, className, children, ...props }) => (
-    inline ? (
-      <code
-        className={cn(
-          'px-1 py-0.5 rounded bg-slate-800/10 dark:bg-slate-100/10 font-mono text-[0.85em]',
-          className
-        )}
-        {...props}
-      >
-        {children}
-      </code>
-    ) : (
-      <pre className="overflow-x-auto rounded-lg bg-slate-800/10 dark:bg-slate-900 p-3">
+  pre: ({ className, children, ...props }) => (
+    <pre
+      className={cn(
+        'overflow-x-auto rounded-lg bg-slate-800/10 dark:bg-slate-900 p-3',
+        className
+      )}
+      {...props}
+    >
+      {children}
+    </pre>
+  ),
+  code: ({ node, inline, className, children, ...props }) => {
+    const childArray = Array.isArray(children) ? children : [children];
+    const rawContent = childArray.filter(Boolean).map(String).join('');
+    const startLine = (node as any)?.position?.start?.line;
+    const endLine = (node as any)?.position?.end?.line;
+
+    const hasValidPosition = typeof startLine === 'number' && typeof endLine === 'number';
+    const inferredInline = hasValidPosition ? startLine === endLine : !rawContent.includes('\n');
+    const isInline = (typeof inline === 'boolean' ? inline : undefined) ?? inferredInline;
+
+    const content = isInline ? rawContent : rawContent.replace(/\n$/, '');
+
+    if (isInline) {
+      return (
         <code
-          className={cn('block w-full font-mono text-sm leading-relaxed', className)}
+          className={cn(
+            'px-1 py-0.5 rounded bg-slate-800/10 dark:bg-slate-100/10 font-mono text-[0.85em]',
+            className
+          )}
           {...props}
         >
-          {children}
+          {content}
         </code>
-      </pre>
-    )
-  ),
+      );
+    }
+
+    return (
+      <code className={cn('block w-full font-mono text-sm leading-relaxed', className)} {...props}>
+        {content}
+      </code>
+    );
+  },
 };
 
 export function MarkdownRenderer({

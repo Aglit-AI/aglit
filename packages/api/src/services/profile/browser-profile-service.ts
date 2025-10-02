@@ -273,6 +273,26 @@ export class BrowserProfileService {
     console.log(`✅ [BrowserProfileService] Marked profile as used: ${profile.name} (${profileId})`);
   }
 
+  public async markProfileAsInactive(profileId: string): Promise<void> {
+    await this.ensureInitialized();
+    const profile = this.profiles.get(profileId);
+    if (!profile) {
+      console.warn(`⚠️ [BrowserProfileService] Profile not found while marking inactive: ${profileId}`);
+      return;
+    }
+
+    if (!profile.isActive) {
+      return;
+    }
+
+    profile.isActive = false;
+    profile.updatedAt = new Date();
+
+    await this.saveProfile(profile);
+
+    console.log(`ℹ️ [BrowserProfileService] Marked profile as inactive: ${profile.name} (${profileId})`);
+  }
+
 
   public getProfileDataDirectory(profileId: string): string {
     void this.ensureInitialized();

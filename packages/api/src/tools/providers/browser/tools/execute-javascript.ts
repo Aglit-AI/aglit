@@ -16,7 +16,7 @@ export class ExecuteJavaScriptTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Execute JavaScript code in the browser context and return results';
+    return 'Execute JavaScript code in the browser context and capture console output and return values';
   }
 
   get shortDescription(): string {
@@ -36,7 +36,7 @@ export class ExecuteJavaScriptTool extends BaseTool {
     return {
       type: 'object' as const,
       properties: {
-        code: { type: 'string', description: 'JavaScript code to execute in browser context' },
+        code: { type: 'string', description: 'JavaScript code to execute in the browser context' },
         context: { type: 'object', description: 'Optional context variables to make available in the execution environment' },
         timeout: { type: 'number', description: 'Execution timeout in milliseconds (1000-60000)', default: 10000, minimum: 1000, maximum: 60000 }
       },
@@ -52,29 +52,38 @@ export class ExecuteJavaScriptTool extends BaseTool {
     };
 
     try {
-      const sessionId = context?.sessionId;
-      if (!sessionId) {
+      const agentId = args.agentId || context?.agentId;
+      if (!agentId) {
         return {
           content: [{
             type: 'text',
-            text: 'sessionId is required in context. This should be provided automatically by the MCP server.'
+            text: 'Agent ID is required to execute JavaScript in the browser session.'
           }],
           isError: true
         };
       }
 
-      const session = this.browserService.getSession(sessionId);
+      const requestedSessionId = args.sessionId || context?.sessionId;
+      const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
       if (!session) {
+        const missingIdText = requestedSessionId
+          ? `Browser session not found: ${requestedSessionId}.`
+          : 'No active browser session found for this agent.';
         return {
           content: [{
             type: 'text',
-            text: `Browser session not found: ${sessionId}. Use \`open_browser\` or \`navigate\` to create a valid session.`
+            text: `${missingIdText} Use \`open_browser\` or \`navigate\` to create a session before executing JavaScript.`
           }],
           isError: true
         };
       }
+
+      const sessionId = session.sessionId;
 
       const { code, context: userContext = {}, timeout = 10000 } = params;
+      const serializedUserCode = JSON.stringify(code);
+      const functionWrapperBody = ['return (async () => {', code, '})();'].join('\n');
+      const serializedWrapperBody = JSON.stringify(functionWrapperBody);
 
       if (!code || typeof code !== 'string') {
         return {
@@ -168,9 +177,19 @@ export class ExecuteJavaScriptTool extends BaseTool {
             let error;
 
             try {
-              result = eval(\`(function() {
-                \${${JSON.stringify(code)}}
-              })()\`);
+              const userCode = ${serializedUserCode};
+              try {
+                result = eval(userCode);
+              } catch (expressionError) {
+                const isSyntaxError = expressionError && expressionError.name === 'SyntaxError';
+                if (!isSyntaxError) {
+                  throw expressionError;
+                }
+
+                const wrappedBody = ${serializedWrapperBody};
+                const userFunction = new Function('context', 'utils', wrappedBody);
+                result = userFunction(context, utils);
+              }
 
               // Handle promises
               if (result && typeof result.then === 'function') {
@@ -195,7 +214,7 @@ export class ExecuteJavaScriptTool extends BaseTool {
               }
             } catch (executionError) {
               success = false;
-              error = executionError.message || executionError;
+              error = executionError && executionError.message ? executionError.message : executionError;
               result = null;
             } finally {
               // Restore original console
@@ -275,13 +294,11 @@ export class ExecuteJavaScriptTool extends BaseTool {
         summaryLines.push(`error: ${error}`);
       }
 
-      if (logs.length > 0) {
-        summaryLines.push('logs:');
-        summaryLines.push(...logs.map(entry => `  ${entry}`));
-      }
-
       const summaryText = summaryLines.join('\n');
-      const resultText = `Result:\n${resultPreview}`;
+      const resultText = `Return Value:\n${resultPreview}`;
+      const logText = logs.length > 0
+        ? `Console Logs:\n${logs.join('\n')}`
+        : undefined;
 
       console.log('🔧 [EXECUTE-JAVASCRIPT] Browser execution completed:', {
         success,
@@ -289,11 +306,18 @@ export class ExecuteJavaScriptTool extends BaseTool {
         logCount: logs.length
       });
 
+      const responseSections = [summaryText, resultText];
+      if (logText) {
+        responseSections.push(logText);
+      }
+
+      const combinedText = responseSections.join('\n\n');
+
       return {
         content: [
           {
             type: 'text',
-            text: `${summaryText}\n\n${resultText}`
+            text: combinedText
           }
         ],
         isError: !success,
