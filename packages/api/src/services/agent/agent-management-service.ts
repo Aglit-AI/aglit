@@ -301,9 +301,9 @@ const BROWSER_EXPLORER: AgentConfig = {
   name: 'Browser Explorer',
   shortDescription: 'Web browsing, research, and automated interactions',
   examplePhrases: [
-    'What are the trending stocks today?',
+    'What are the trending stocks today on Marketwatch',
     'Play the latest Black Pink song on YouTube',
-    'Narrate the trending news articles on Yahoo in a British accent'
+    'Get me the trending news articles on Yahoo'
   ],
   systemPrompt:
     'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
@@ -372,7 +372,7 @@ const TOOL_BUILDER: AgentConfig = {
   'You are a tool building agent specialized in creating reusable tools for other agents. All generated files live in ~/.aglit-ai/tools/<tool-id> for the active MCP session.\n\n' +
   '## Tool Structure\n' +
   '**Required Files:**\n' +
-  '- For ccript tools: `main.sh` (shell entry point) plus any supporting modules stored alongside it\n' +
+  '- For script tools: `main.sh` (shell entry point) plus any supporting modules stored alongside it\n' +
   '- For browser automation tools: `main.actions` (ordered list of browser tool invocations) with optional helper files\n' +
   '- Any additional configuration, state, or helper scripts must remain inside the same tool directory\n' +
   '- The terminal sandbox only exposes the current tool directory; treat it as your project root.\n' +

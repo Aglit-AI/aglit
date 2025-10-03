@@ -15,6 +15,7 @@ export interface TerminalSecuritySettings {
   timeoutSeconds?: number; // Command timeout
   maxProcesses?: number; // Maximum concurrent processes
   primaryProvider?: LLMProvider; // Primary LLM provider for file analysis
+  executionMode?: 'container' | 'unrestricted';
 }
 
 export interface TerminalProfile {
@@ -80,6 +81,7 @@ const MANAGED_TERMINAL_PROFILES = [
     description: 'Restricts execution to the current session directory.',
     securitySettings: {
       shell: 'bash',
+      executionMode: 'container' as const,
       allowedCommands: [...DEFAULT_ALLOWED_COMMANDS],
       allowedReadDirectories: ['${session}', '/tmp'],
       allowedWriteDirectories: ['${session}', '/tmp'],
@@ -96,6 +98,7 @@ const MANAGED_TERMINAL_PROFILES = [
     description: 'Provides unrestricted access to the local environment. Use with caution.',
     securitySettings: {
       shell: 'bash',
+      executionMode: 'unrestricted' as const,
       allowedCommands: ['*'],
       allowedReadDirectories: ['*'],
       allowedWriteDirectories: ['*'],
@@ -110,6 +113,7 @@ const MANAGED_TERMINAL_PROFILES = [
     description: 'Read access to the developer home with writes constrained to session and tool output directories.',
     securitySettings: {
       shell: 'bash',
+      executionMode: 'container' as const,
       allowedCommands: [...DEFAULT_ALLOWED_COMMANDS, 'rm'],
       allowedReadDirectories: ['~', '${session}', '/tmp'],
       allowedWriteDirectories: ['${session}', '${session_tools}', '/tmp'],

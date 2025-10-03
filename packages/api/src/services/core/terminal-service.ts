@@ -353,66 +353,7 @@ export class TerminalService {
   }
 
   private async ensureSandboxProfile(session: TerminalSession): Promise<string | null> {
-    if (process.platform !== 'darwin') {
-      return null;
-    }
-
-    const combinedDirectories = this.getCombinedDirectories(session);
-    if (!combinedDirectories.length) {
-      return null;
-    }
-
-    if (combinedDirectories.includes('*')) {
-      return null;
-    }
-
-    if (session.sandboxProfilePath && (await this.fileExists(session.sandboxProfilePath))) {
-      return session.sandboxProfilePath;
-    }
-
-    const profileLines: string[] = [
-      '(version 1)',
-      '(deny default)',
-      '(allow process*)',
-      '(allow network*)',
-      '(allow mach-lookup)'
-    ];
-
-    TerminalService.SYSTEM_DEVICE_PATHS.forEach(device => {
-      profileLines.push(`(allow file-read* (literal "${this.escapeForSandbox(device)}"))`);
-    });
-
-    TerminalService.SYSTEM_TMP_PATHS.forEach(tmp => {
-      profileLines.push(`(allow file-read* (subpath "${this.escapeForSandbox(this.normalizePath(tmp))}"))`);
-      profileLines.push(`(allow file-write* (subpath "${this.escapeForSandbox(this.normalizePath(tmp))}"))`);
-    });
-
-    TerminalService.SYSTEM_READONLY_PATHS.forEach(dir => {
-      profileLines.push(`(allow file-read* (subpath "${this.escapeForSandbox(this.normalizePath(dir))}"))`);
-    });
-
-    const readSet = new Set(session.allowedReadDirectories || []);
-    const writeSet = new Set(session.allowedWriteDirectories || []);
-
-    for (const dir of writeSet) {
-      readSet.add(dir);
-    }
-
-    for (const dir of readSet) {
-      const normalized = this.normalizePath(dir);
-      profileLines.push(`(allow file-read* (subpath "${this.escapeForSandbox(normalized)}"))`);
-    }
-
-    for (const dir of writeSet) {
-      const normalized = this.normalizePath(dir);
-      profileLines.push(`(allow file-write* (subpath "${this.escapeForSandbox(normalized)}"))`);
-    }
-
-    const profileContent = profileLines.join('\n') + '\n';
-    const profilePath = path.join(os.tmpdir(), `aglit-terminal-${session.sessionId}.sb`);
-    await fs.writeFile(profilePath, profileContent, 'utf-8');
-    session.sandboxProfilePath = profilePath;
-    return profilePath;
+    return null;
   }
 
   private async wrapCommandInSandbox(command: string, session: TerminalSession): Promise<string> {
@@ -420,14 +361,7 @@ export class TerminalService {
       return command;
     }
 
-    const profilePath = await this.ensureSandboxProfile(session);
-    if (!profilePath) {
-      return command;
-    }
-
-    const workingDirEscaped = this.escapeForSandbox(session.workingDirectory);
-    const commandEscaped = command.replace(/"/g, '\\"');
-    return `sandbox-exec -f "${this.escapeForSandbox(profilePath)}" /bin/bash -lc "cd \"${workingDirEscaped}\" && ${commandEscaped}"`;
+    return command;
   }
 
   private async executeSandboxedCommand(
@@ -818,6 +752,21 @@ export class TerminalService {
       // Store session
       this.sessions.set(sessionId, session);
 
+      // If container mode, create container session immediately before opening terminal
+      if (executionMode === 'container') {
+        try {
+          const backend = await this.containerManager.getBackend();
+          session.containerSession = await backend.createSession(sessionId, session.workingDirectory, options);
+          console.log(`🐋 [TerminalService] Created container session: ${session.containerSession.containerId}`);
+        } catch (containerError) {
+          // Clean up the session we just created
+          this.sessions.delete(sessionId);
+          const message = containerError instanceof Error ? containerError.message : String(containerError);
+          console.error(`❌ [TerminalService] Failed to create container for session: ${message}`);
+          throw new Error(`Failed to create container session: ${message}`);
+        }
+      }
+
       // OPTIMIZATION: Parallelize all I/O operations to avoid blocking
       const asyncOperations: Promise<void>[] = [];
 
@@ -843,22 +792,70 @@ export class TerminalService {
         })
       );
 
-      // Open visible terminal window if not headless (non-blocking)
+      // Open visible terminal window if not headless
       if (!headless) {
         console.log(`🖥️ [TerminalService] Opening visible terminal window for session: ${sessionId}`);
-        asyncOperations.push(
-          this.openVisibleTerminal(session.workingDirectory, sessionId)
-            .then(() => console.log(`✅ [TerminalService] Visible terminal window opened for session: ${sessionId}`))
-            .catch(terminalError => {
-              console.warn(`⚠️ [TerminalService] Failed to open terminal window (session still created):`, terminalError);
-            })
-        );
+
+        if (executionMode === 'container') {
+          // For container mode, container session MUST exist at this point
+          if (!session.containerSession) {
+            this.sessions.delete(sessionId);
+            throw new Error('Container session was not created - cannot open terminal');
+          }
+
+          // Use the container backend's terminal opening method
+          asyncOperations.push(
+            (async () => {
+              try {
+                const backend = await this.containerManager.getBackend();
+                const agentName = agentId ? await this.resolveAgentName(agentId) : 'Terminal';
+                await backend.openTerminalWindow(
+                  session.containerSession!.containerId,
+                  agentName,
+                  sessionId,
+                  options
+                );
+                console.log(`✅ [TerminalService] Container terminal window opened for session: ${sessionId}`);
+              } catch (terminalError) {
+                // For container mode, terminal failure is critical - cleanup and rethrow
+                this.sessions.delete(sessionId);
+                const message = terminalError instanceof Error ? terminalError.message : String(terminalError);
+                console.error(`❌ [TerminalService] Failed to open container terminal: ${message}`);
+                throw new Error(`Failed to open container terminal: ${message}`);
+              }
+            })()
+          );
+        } else if (executionMode === 'unrestricted') {
+          // For unrestricted mode, use regular tmux terminal
+          asyncOperations.push(
+            this.openVisibleTerminal(session.workingDirectory, sessionId)
+              .then(() => console.log(`✅ [TerminalService] Visible terminal window opened for session: ${sessionId}`))
+              .catch(terminalError => {
+                console.warn(`⚠️ [TerminalService] Failed to open terminal window (session still created):`, terminalError);
+              })
+          );
+        } else {
+          // Unknown execution mode - fail explicitly
+          this.sessions.delete(sessionId);
+          throw new Error(`Unknown execution mode: ${executionMode}`);
+        }
       }
 
-      // Fire and forget all async operations - don't wait for them
-      Promise.allSettled(asyncOperations).then(() => {
-        console.log(`✅ [TerminalService] All async session operations completed for: ${sessionId}`);
-      });
+      // For container mode with visible terminal, wait for terminal to open or fail
+      if (executionMode === 'container' && !headless) {
+        try {
+          await Promise.all(asyncOperations);
+          console.log(`✅ [TerminalService] Container session fully initialized: ${sessionId}`);
+        } catch (error) {
+          // Terminal opening failed, session already cleaned up in the catch block above
+          throw error;
+        }
+      } else {
+        // Fire and forget all async operations for other modes
+        Promise.allSettled(asyncOperations).then(() => {
+          console.log(`✅ [TerminalService] All async session operations completed for: ${sessionId}`);
+        });
+      }
 
       console.log(`✅ [TerminalService] Terminal session ready: ${sessionId}`);
       return session;
@@ -1865,14 +1862,6 @@ This README is generated once per session and provides guidance for analyzing te
 
         let spawnCommand = session.shell || '/bin/bash';
         let spawnArgs = ['-l'];
-
-        if (process.platform === 'darwin') {
-          const profilePath = await this.ensureSandboxProfile(session);
-          if (profilePath) {
-            spawnCommand = 'sandbox-exec';
-            spawnArgs = ['-f', profilePath, session.shell || '/bin/bash', '-l'];
-          }
-        }
 
         // Use non-interactive shell for better output capture
         const shellProcess = spawn(spawnCommand, spawnArgs, {

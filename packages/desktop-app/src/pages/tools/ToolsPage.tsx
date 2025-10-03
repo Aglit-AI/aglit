@@ -145,6 +145,20 @@ const buildToolEnhancementPrompt = ({
     },
   };
 
+  const storagePath = snapshot.meta?.storagePath || (snapshot.meta as any)?.storagePath || null;
+  const entryPointCandidate =
+    snapshot.meta?.entryPoint ||
+    (snapshot.currentDraft.codeFilePath ? snapshot.currentDraft.codeFilePath : null);
+
+  const implementationPaths: string[] = [];
+  if (storagePath) {
+    const basePath = `~/.aglit-ai/tools/${storagePath}`;
+    if (entryPointCandidate) {
+      implementationPaths.push(`${basePath}/${entryPointCandidate}`);
+    }
+    implementationPaths.push(`${basePath}/metadata.json`);
+  }
+
   const parts = [
     'You are the Tool Builder. Help me improve the existing tool below.',
     'Review the current implementation details, schemas, and metadata, then recommend concrete enhancements. Ask clarifying questions if any requirements are missing.',
@@ -156,7 +170,20 @@ const buildToolEnhancementPrompt = ({
   ];
 
   if (userQuery) {
-    parts.push(`## User's Request\n\n${userQuery}`);
+    const userRequestSection = [
+      '',
+      '',
+      '---',
+      "### User's Request",
+      implementationPaths.length
+        ? ['Implementation paths:', ...implementationPaths.map(pathStr => `- ${pathStr}`), ''].join('\n')
+        : '',
+      `Request: ${userQuery}`
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    parts.push(userRequestSection);
   }
 
   return parts.join('\n\n');

@@ -1444,6 +1444,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           }
 
           try {
+            const previewType = typeof event?.type === 'string' ? event.type : 'unknown';
+            console.log('[One-shot][SSE]', previewType, JSON.stringify(event).slice(0, 200));
             res.write(`data: ${JSON.stringify(event)}\n\n`);
           } catch (writeError) {
             console.warn('⚠️ [AgentRouter] Failed to send SSE event:', writeError);
@@ -1625,14 +1627,87 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           }
         }
 
-        const childProcess = spawn(nodeExecutable, [cliPath, ...args], {
-          cwd: sessionPath,
-          env,
-          stdio: ['pipe', 'pipe', 'pipe']
-        });
+        const usePtyForClaude = effectiveProvider === 'claude';
+        const { EventEmitter } = require('events');
+
+        let childProcess: any;
+        let childExitCode: number | null = null;
+        let childExitSignal: string | null = null;
+
+        if (usePtyForClaude) {
+          const pty = require('node-pty');
+          const cols = Number(process.stdout?.columns) || Number(process.env.COLUMNS) || 120;
+          const rows = Number(process.stdout?.rows) || Number(process.env.LINES) || 30;
+          const ptyProcess = pty.spawn(nodeExecutable, [cliPath, ...args], {
+            cwd: sessionPath,
+            env,
+            cols,
+            rows,
+            name: 'xterm-256color'
+          });
+
+          const stdoutEmitter = new EventEmitter();
+          (stdoutEmitter as any).setEncoding = () => { /* no-op */ };
+
+          const stderrEmitter = new EventEmitter();
+          (stderrEmitter as any).setEncoding = () => { /* no-op */ };
+
+          ptyProcess.onData((chunk: string) => {
+            stdoutEmitter.emit('data', chunk);
+          });
+
+          ptyProcess.onExit(({ exitCode, signal }: { exitCode: number; signal: number | string }) => {
+            childExitCode = typeof exitCode === 'number' ? exitCode : null;
+            childExitSignal = typeof signal === 'string' ? signal : null;
+            stdoutEmitter.emit('end');
+            stdoutEmitter.emit('close');
+            stderrEmitter.emit('close');
+          });
+
+          ptyProcess.on('error', (err: Error) => {
+            stdoutEmitter.emit('error', err);
+            stderrEmitter.emit('error', err);
+          });
+
+          childProcess = {
+            stdout: stdoutEmitter,
+            stderr: stderrEmitter,
+            stdin: null,
+            kill: (signal: NodeJS.Signals = 'SIGTERM') => {
+              try {
+                ptyProcess.kill(signal);
+              } catch (error) {
+                console.warn('⚠️ [AgentRouter] Failed to terminate PTY Claude process:', error);
+              }
+            },
+            on: (event: string, handler: (...args: any[]) => void) => {
+              if (event === 'close') {
+                ptyProcess.onExit(({ exitCode, signal }: { exitCode: number; signal: number | string }) => {
+                  childExitCode = typeof exitCode === 'number' ? exitCode : null;
+                  childExitSignal = typeof signal === 'string' ? signal : null;
+                  handler(childExitCode ?? 0);
+                });
+              } else if (event === 'error') {
+                ptyProcess.on('error', handler);
+              }
+            },
+            get exitCode() {
+              return childExitCode;
+            },
+            get signalCode() {
+              return childExitSignal;
+            }
+          };
+        } else {
+          childProcess = spawn(nodeExecutable, [cliPath, ...args], {
+            cwd: sessionPath,
+            env,
+            stdio: ['pipe', 'pipe', 'pipe']
+          });
+        }
 
         const terminateChild = (signal: NodeJS.Signals = 'SIGTERM') => {
-          if (childProcess.exitCode !== null || childProcess.signalCode !== null) {
+          if (childExitCode !== null || childExitSignal !== null) {
             return;
           }
 
@@ -1659,7 +1734,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           terminateChild('SIGTERM');
 
           terminationTimeout = setTimeout(() => {
-            if (childProcess.exitCode === null && childProcess.signalCode === null) {
+            if (childExitCode === null && childExitSignal === null) {
               console.log('🛑 [AgentRouter] Force killing CLI process after disconnect');
               terminateChild('SIGKILL');
             }
@@ -1669,16 +1744,18 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         req.on('aborted', handleClientDisconnect);
         res.on('close', handleClientDisconnect);
 
-        // Set streams to raw mode to avoid buffering
-        if (childProcess.stdout) {
-          childProcess.stdout.setEncoding('utf8');
-        }
-        if (childProcess.stderr) {
-          childProcess.stderr.setEncoding('utf8');
-        }
+        if (!usePtyForClaude) {
+          // Set streams to raw mode to avoid buffering
+          if (childProcess.stdout) {
+            childProcess.stdout.setEncoding('utf8');
+          }
+          if (childProcess.stderr) {
+            childProcess.stderr.setEncoding('utf8');
+          }
 
-        // Close stdin so the CLI can't place the parent terminal into raw mode
-        childProcess.stdin?.end();
+          // Close stdin so the CLI can't place the parent terminal into raw mode
+          childProcess.stdin?.end();
+        }
 
         // Watch for tool-use/*.json files to stream tool execution events in real-time
         const toolUseDir = path.join(sessionPath, 'tool-use');
@@ -1768,6 +1845,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         let codexLineBuffer = '';
         let codexPendingTool: CodexToolExecutionState | null = null;
         let lastClaudeThinkingSnapshot = '';
+        let claudeLastFlush = Date.now();
+        let pendingClaudeSnapshot: string | null = null;
 
         const safeParseJson = (value: string) => {
           try {
@@ -2017,59 +2096,86 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         };
 
         // Stream stdout chunks in real-time
-        childProcess.stdout.on('data', (data: Buffer) => {
-          const rawChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-          const chunk = stripAnsi(rawChunk);
-          const cleanedChunk = removeStatusLines(chunk);
-          console.log(`📤 [One-shot/stdout] ${cleanedChunk}`);
+        const handleStdoutChunk = (rawChunk: string) => {
+          const strippedChunk = stripAnsi(rawChunk);
+          if (!strippedChunk.trim()) {
+            return;
+          }
 
-          // Accumulate output for logging without status lines
-          assistantOutput += cleanedChunk;
+          if (!isClaudeProvider) {
+            console.log('📤 [One-shot/stdout RAW]', rawChunk.replace(/\n/g, '\\n'));
+            console.log('📤 [One-shot/stdout Clean]', strippedChunk.replace(/\n/g, '\\n'));
+          }
 
           if (isCodexProvider) {
-            if (cleanedChunk) {
-              processCodexChunk(cleanedChunk);
-              if (cleanedChunk.trim()) {
-                safeWrite({ type: 'output', data: cleanedChunk });
+            assistantOutput += strippedChunk;
+            if (strippedChunk) {
+              processCodexChunk(strippedChunk);
+              if (strippedChunk.trim()) {
+                safeWrite({ type: 'output', data: strippedChunk });
               }
             }
+            return;
           }
 
           if (isClaudeProvider) {
-            const claudeSnapshot = removeStatusLines(assistantOutput.replace(/\r/g, '')).trimEnd();
-            if (claudeSnapshot && claudeSnapshot !== lastClaudeThinkingSnapshot) {
-              lastClaudeThinkingSnapshot = claudeSnapshot;
-              safeWrite({ type: 'thinking', data: claudeSnapshot });
+            const cleaned = removeStatusLines(strippedChunk).trim();
+            if (!cleaned) {
+              return;
             }
+
+            const suppressedFragments = ['bypass permissions on', 'Auto-updating'];
+            if (suppressedFragments.some(fragment => cleaned.includes(fragment))) {
+              return;
+            }
+
+            pendingClaudeSnapshot = cleaned;
+            const now = Date.now();
+            if (!lastClaudeThinkingSnapshot || now - claudeLastFlush >= 5000) {
+              lastClaudeThinkingSnapshot = cleaned;
+              claudeLastFlush = now;
+              pendingClaudeSnapshot = null;
+              safeWrite({ type: 'thinking_full_replace', data: cleaned, provider: effectiveProvider });
+            }
+            return;
           }
 
-          if (!isCodexProvider && cleanedChunk) {
-            safeWrite({ type: 'output', data: cleanedChunk });
+          assistantOutput += strippedChunk;
+          if (strippedChunk.trim()) {
+            safeWrite({ type: 'output', data: strippedChunk });
           }
-        });
+        };
+
+        if (usePtyForClaude) {
+          childProcess.stdout.on('data', (data: string) => handleStdoutChunk(data));
+        } else if (childProcess.stdout) {
+          childProcess.stdout.on('data', (data: Buffer) => handleStdoutChunk(data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n')));
+        }
 
         // Stream stderr chunks in real-time
-        childProcess.stderr.on('data', (data: Buffer) => {
-          const chunk = stripAnsi(
-            data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-          );
-          console.log(`⚠️ [One-shot/stderr] ${chunk}`);
+        if (!usePtyForClaude && childProcess.stderr) {
+          childProcess.stderr.on('data', (data: Buffer) => {
+            const rawErrorChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+            const chunk = stripAnsi(rawErrorChunk);
+            console.log('⚠️ [One-shot/stderr RAW]', rawErrorChunk.replace(/\n/g, '\\n'));
+            console.log('⚠️ [One-shot/stderr Clean]', chunk.replace(/\n/g, '\\n'));
 
-          // Check if this is thinking output (extended thinking from Claude)
-          // Extended thinking typically comes through stderr and contains thinking-related markers
-          const lowerChunk = chunk.toLowerCase();
-          const isThinking = lowerChunk.includes('thinking') ||
-                            lowerChunk.includes('tokens used') ||
-                            chunk.trim().startsWith('[') && chunk.includes('thinking');
+            // Check if this is thinking output (extended thinking from Claude)
+            // Extended thinking typically comes through stderr and contains thinking-related markers
+            const lowerChunk = chunk.toLowerCase();
+            const isThinking = lowerChunk.includes('thinking') ||
+                              lowerChunk.includes('tokens used') ||
+                              chunk.trim().startsWith('[') && chunk.includes('thinking');
 
-          if (isThinking) {
-            // Send as thinking event for the frontend to display in collapsed section
-            safeWrite({ type: 'thinking', data: chunk });
-          } else {
-            // Send other stderr as error output
-            safeWrite({ type: 'error_output', data: chunk });
-          }
-        });
+            if (isThinking) {
+              // Send as thinking event for the frontend to display in collapsed section
+              safeWrite({ type: 'thinking', data: chunk });
+            } else {
+              // Send other stderr as error output
+              safeWrite({ type: 'error_output', data: chunk });
+            }
+          });
+        }
 
         // Clean up function for bypassPermissionsModeAccepted flag
         const cleanupBypassFlag = () => {
@@ -2120,6 +2226,13 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
         // Handle completion
         childProcess.on('close', (code: number) => {
+          if (typeof code === 'number') {
+            childExitCode = code;
+          }
+          if (!usePtyForClaude && typeof childProcess.signalCode === 'string') {
+            childExitSignal = childProcess.signalCode;
+          }
+
           const duration = Date.now() - startTime;
 
           if (isCodexProvider) {
@@ -2133,6 +2246,15 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
               finalizeCodexTool(codexPendingTool, parsed ?? codexPendingTool.resultLines.join('\n'));
               codexPendingTool = null;
             }
+          }
+
+          if (isClaudeProvider && pendingClaudeSnapshot) {
+            const snapshot = removeStatusLines(pendingClaudeSnapshot).trim();
+            if (snapshot && snapshot !== lastClaudeThinkingSnapshot) {
+              lastClaudeThinkingSnapshot = snapshot;
+              safeWrite({ type: 'thinking_full_replace', data: snapshot, provider: effectiveProvider });
+            }
+            pendingClaudeSnapshot = null;
           }
 
           cleanupResources();
@@ -2149,8 +2271,10 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             return;
           }
 
+          const effectiveExitCode = childExitCode ?? code ?? 0;
+
           console.log('\n========== ONE-SHOT TERMINAL OUTPUT END ==========');
-          console.log(`✅ [AgentRouter] Completed in ${duration}ms with exit code ${code}`);
+          console.log(`✅ [AgentRouter] Completed in ${duration}ms with exit code ${effectiveExitCode}`);
 
           let assistantResponse = assistantOutput;
 
@@ -2163,6 +2287,11 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
                 safeWrite({ type: 'output', data: `${finalForEvent}\n` });
               }
             }
+          }
+
+          if (isClaudeProvider && lastClaudeThinkingSnapshot) {
+            assistantResponse = lastClaudeThinkingSnapshot;
+            safeWrite({ type: 'thinking_full_replace', data: lastClaudeThinkingSnapshot, provider: effectiveProvider });
           }
 
           const assistantResponseForLog = removeStatusLines(assistantResponse).replace(/[\s\u00A0]+$/, '');
@@ -2180,7 +2309,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
                 metadata: {
                   provider: effectiveProvider,
                   mode: 'one-shot',
-                  exitCode: code,
+                  exitCode: effectiveExitCode,
                   duration,
                   ...(effectiveModel ? { model: effectiveModel } : {})
                 }
@@ -2194,8 +2323,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
           safeWrite({
             type: 'complete',
-            success: code === 0,
-            exitCode: code,
+            success: effectiveExitCode === 0,
+            exitCode: effectiveExitCode,
             duration,
             sessionId: actualSessionId,
             agentId

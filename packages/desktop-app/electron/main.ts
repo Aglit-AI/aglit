@@ -1196,6 +1196,29 @@ Disallow: /
 
       console.log('✅ All routers mounted successfully');
 
+      // Provide direct cleanup endpoint for bundled CLI expectations
+      expressApp.post('/cleanup', async (req: any, res: any) => {
+        try {
+          const browserProvider = container.resolve(BrowserProvider);
+          if (browserProvider && typeof browserProvider.cleanup === 'function') {
+            await browserProvider.cleanup();
+          }
+
+          res.json({
+            success: true,
+            message: 'Global cleanup completed',
+            timestamp: new Date().toISOString()
+          });
+        } catch (error: any) {
+          console.warn('⚠️ [Main] Fallback cleanup handler failed:', error);
+          res.status(500).json({
+            success: false,
+            error: error?.message || 'Failed to perform cleanup',
+            timestamp: new Date().toISOString()
+          });
+        }
+      });
+
       // Register global IPC handler for all routers
       BaseRouter.registerGlobalIPCHandler();
 

@@ -6,6 +6,7 @@
 // Terminal security configuration interface shared across apps
 export interface TerminalSecuritySettings {
   workingDirectory?: string;
+  executionMode?: 'container' | 'unrestricted';
   allowedReadDirectories?: string[];
   allowedWriteDirectories?: string[];
   allowedCommands?: string[];

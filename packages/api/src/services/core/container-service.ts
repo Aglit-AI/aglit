@@ -46,8 +46,15 @@ export class DockerContainerBackend implements ContainerBackend {
   private cleanupTimeout = 300000; // 5 minutes
   private cleanupTimers: Map<string, NodeJS.Timeout> = new Map();
   private restrictedContainers: Set<string> = new Set();
-  private readonly sandboxBinDir = '/workspace/.aglit-sandbox/bin';
+  // Sandbox directory inside container (mounted from ~/.aglit-ai/container-sandboxes)
+  private readonly sandboxBinDir = '/root/.aglit-sandbox/bin';
   private startPromise: Promise<void> | null = null;
+
+  private getSandboxHostPath(): string {
+    const os = require('os');
+    const path = require('path');
+    return path.join(os.homedir(), '.aglit-ai', 'container-sandboxes');
+  }
 
   async isAvailable(): Promise<boolean> {
     try {
@@ -148,6 +155,7 @@ export class DockerContainerBackend implements ContainerBackend {
 
     try {
       const homeDir = require('os').homedir();
+
       const dockerCommand = [
         'docker run -d',
         '--name', containerId,
@@ -156,9 +164,8 @@ export class DockerContainerBackend implements ContainerBackend {
         '-v', `${homeDir}/.anthropic:/root/.anthropic:ro`,
         '--tmpfs', '/tmp:rw,size=50m',
         '-w /workspace',
-        '--cap-drop=ALL',
         'alpine:latest',
-        'sh -c "apk add --no-cache bash nodejs npm curl > /dev/null 2>&1 && npm install -g @anthropic-ai/claude-cli > /dev/null 2>&1 && cd /workspace && exec tail -f /dev/null"'
+        'sh -c "apk add --no-cache bash coreutils findutils grep util-linux file >/dev/null 2>&1 && exec tail -f /dev/null"'
       ];
 
       await execAsync(dockerCommand.join(' '));
@@ -179,14 +186,37 @@ export class DockerContainerBackend implements ContainerBackend {
   }
 
   /**
+   * Check if a container is actually running
+   */
+  private async isContainerRunning(containerId: string): Promise<boolean> {
+    try {
+      const { stdout } = await execAsync(`docker inspect -f '{{.State.Running}}' ${containerId}`);
+      return stdout.trim() === 'true';
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Get a container from the pool or create a new one
    */
   private async getPoolContainer(sessionId: string, workingDirectory: string): Promise<ContainerSession> {
-    // Try to get from pool first
+    // Try to get from pool first, but verify containers are actually running
     const availableContainers = Array.from(this.containerPool.values()).filter(c => !c.isActive);
 
-    if (availableContainers.length > 0) {
-      const container = availableContainers[0];
+    for (const container of availableContainers) {
+      // Verify container is actually running before using it
+      const isRunning = await this.isContainerRunning(container.containerId);
+
+      if (!isRunning) {
+        console.warn(`⚠️ [DockerBackend] Pool container ${container.containerId} is not running, removing from pool`);
+        this.containerPool.delete(container.containerId);
+        // Try to clean up the dead container
+        this.immediateCleanup(container.containerId).catch(console.error);
+        continue;
+      }
+
+      // Container is healthy, use it
       container.sessionId = sessionId;
       container.isActive = true;
 
@@ -201,8 +231,8 @@ export class DockerContainerBackend implements ContainerBackend {
       return container;
     }
 
-    // Pool is empty, create new container immediately
-    console.log(`🚀 [DockerBackend] Pool empty, creating new container for session ${sessionId}`);
+    // Pool is empty or all containers were dead, create new container immediately
+    console.log(`🚀 [DockerBackend] Pool empty or unhealthy, creating new container for session ${sessionId}`);
     return await this.createNewContainer(sessionId, workingDirectory);
   }
 
@@ -213,6 +243,7 @@ export class DockerContainerBackend implements ContainerBackend {
     const containerId = `terminal-${sessionId}-${Date.now()}`;
 
     const homeDir = require('os').homedir();
+
     const dockerCommand = [
       'docker run -d',
       '--name', containerId,
@@ -221,9 +252,8 @@ export class DockerContainerBackend implements ContainerBackend {
       '-v', `${homeDir}/.anthropic:/root/.anthropic:ro`,
       '--tmpfs', '/tmp:rw,size=50m',
       '-w /workspace',
-      '--cap-drop=ALL',
       'alpine:latest',
-      'sh -c "apk add --no-cache bash nodejs npm curl > /dev/null 2>&1 && npm install -g @anthropic-ai/claude-cli > /dev/null 2>&1 && cd /workspace && exec tail -f /dev/null"'
+      'sh -c "apk add --no-cache bash coreutils findutils grep util-linux file >/dev/null 2>&1 && exec tail -f /dev/null"'
     ];
 
     await execAsync(dockerCommand.join(' '));
@@ -258,7 +288,7 @@ export class DockerContainerBackend implements ContainerBackend {
     if (!restricted) {
       // Remove sandbox directory to restore default PATH behaviour
       try {
-        await execAsync(`docker exec ${containerId} bash -c 'rm -rf ${this.sandboxBinDir}'`);
+        await execAsync(`docker exec ${containerId} /bin/sh -c 'rm -rf ${this.sandboxBinDir}'`);
       } catch (error) {
         console.warn(`⚠️ [DockerBackend] Failed to reset sandbox PATH for ${containerId}: ${error}`);
       }
@@ -275,25 +305,15 @@ export class DockerContainerBackend implements ContainerBackend {
       )
     );
 
-    const commandList = commands.join('\n');
-    const script = `
-set -e
-SANDBOX_DIR=${this.sandboxBinDir}
-mkdir -p "$SANDBOX_DIR"
-rm -f "$SANDBOX_DIR"/*
-while read -r cmd; do
-  [ -z "$cmd" ] && continue
-  path=$(command -v "$cmd" 2>/dev/null)
-  if [ -n "$path" ]; then
-    ln -sf "$path" "$SANDBOX_DIR/$cmd"
-  fi
-done <<'EOF'
-${commandList}
-EOF
-`; // newline intentionally left for readability
+    const commandList = commands.join(' ');
+    // Build script - use single quotes to preserve shell variables like $cmd and $path
+    // We need to escape single quotes in the path if any exist
+    const safeSandboxPath = this.sandboxBinDir.replace(/'/g, "'\\''");
+    const script = `mkdir -p '${safeSandboxPath}' && rm -f '${safeSandboxPath}'/* && for cmd in ${commandList}; do path=$(command -v "$cmd" 2>/dev/null) || continue; ln -sf "$path" '${safeSandboxPath}'/"$cmd"; done && chmod -R 755 '${safeSandboxPath}'`;
 
     try {
-      await execAsync(`docker exec ${containerId} bash -lc ${JSON.stringify(script)}`);
+      // Use single quotes for the script to prevent host shell from expanding variables
+      await execAsync(`docker exec ${containerId} /bin/sh -c '${script.replace(/'/g, "'\\''")}'`);
       this.restrictedContainers.add(containerId);
       console.log(`🛡️ [DockerBackend] Applied command allowlist to ${containerId}: ${commands.join(', ')}`);
     } catch (error) {
@@ -306,12 +326,13 @@ EOF
     const startTime = Date.now();
 
     try {
-      // Start pre-warming containers if pool is low
+      // Start pre-warming containers; don't await to keep creation fast
       this.prewarmContainers(workingDirectory).catch(console.error);
 
-      // Get container from pool or create new one
+      // Get container from pool or create a new one immediately
       const containerSession = await this.getPoolContainer(sessionId, workingDirectory);
 
+      // Apply allowlist if needed (noop for unrestricted sessions)
       await this.configureCommandAllowlist(containerSession.containerId, securityOptions);
 
       const duration = Date.now() - startTime;
@@ -320,7 +341,7 @@ EOF
       return containerSession;
     } catch (error) {
       console.error(`❌ [DockerBackend] Failed to create session: ${error}`);
-      throw new Error(`Failed to create Docker container: ${error}`);
+      throw new Error(`Failed to create Docker container: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -328,12 +349,13 @@ EOF
     const startTime = Date.now();
 
     try {
-      const escapedCommand = command.replace(/"/g, '\\"');
-      const pathPrefix = this.restrictedContainers.has(containerId)
-        ? `export PATH=${this.sandboxBinDir} && `
+      const pathExport = this.restrictedContainers.has(containerId)
+        ? `export PATH=${this.sandboxBinDir}`
         : '';
-      const restrictedCommand = `docker exec ${containerId} bash -c "cd /workspace && ${pathPrefix}${escapedCommand}"`;
-      const result = await execAsync(restrictedCommand);
+      const shellSteps = [pathExport, 'cd /workspace', command].filter(Boolean).join(' && ');
+      const execCommand = `docker exec ${containerId} /bin/sh -lc ${JSON.stringify(shellSteps)}`;
+
+      const result = await execAsync(execCommand);
       const duration = Date.now() - startTime;
 
       return {
@@ -344,10 +366,13 @@ EOF
       };
     } catch (error: any) {
       const duration = Date.now() - startTime;
+      const stderr = error?.stderr || error?.message || String(error);
+      const code = typeof error?.code === 'number' ? error.code : 1;
+
       return {
-        output: '',
-        error: error.message,
-        exitCode: error.code || 1,
+        output: error?.stdout || '',
+        error: stderr,
+        exitCode: code,
         duration
       };
     }
@@ -359,35 +384,48 @@ EOF
     sessionId: string,
     securityOptions?: ContainerSecurityOptions
   ): Promise<void> {
-    const restricted = this.isRestricted(securityOptions);
-    const pathExport = restricted ? `export PATH=${this.sandboxBinDir}; ` : '';
-    const innerCommand = `${pathExport}cd /workspace; ${pathExport}echo \"🌐 Terminal Profile: ${profileName} (Container)\"; ${pathExport}echo \"⚡ Session: ${sessionId}\"; ${pathExport}echo \"🐋 Container: ${containerId}\"; ${pathExport}exec bash`;
-    const dockerExecCommand = `docker exec -it ${containerId} bash -lc ${JSON.stringify(innerCommand)}`;
+    // Ensure allowlist is applied before opening interactive shell
+    await this.configureCommandAllowlist(containerId, securityOptions);
+
+    const pathExport = this.restrictedContainers.has(containerId)
+      ? `export PATH=${this.sandboxBinDir}`
+      : '';
+
+    const innerParts = [pathExport, 'cd /workspace', 'exec bash'].filter(Boolean);
+    const innerCommand = innerParts.join(' && ');
+    const attachCommand = `docker exec -it ${containerId} /bin/sh -lc ${JSON.stringify(innerCommand)}`;
+
+    const banner = [
+      `echo "🌐 Terminal Profile: ${profileName} (Container)"`,
+      `echo "⚡ Session: ${sessionId}"`,
+      `echo "🐋 Container: ${containerId}"`
+    ].join(' && ');
+
+    const hostCommand = `${banner} && ${attachCommand}`;
 
     if (process.platform === 'darwin') {
-      const escapedCommand = dockerExecCommand.replace(/"/g, '\\"');
-      const terminalCommand = `osascript -e 'tell application "Terminal" to do script "${escapedCommand}"' -e 'tell application "Terminal" to activate'`;
+      const terminalCommand = `osascript -e 'tell application "Terminal" to do script ${JSON.stringify(hostCommand)}' -e 'tell application "Terminal" to activate'`;
       await execAsync(terminalCommand);
     } else if (process.platform === 'win32') {
-      const terminalCommand = `start cmd /k "${dockerExecCommand}"`;
+      const terminalCommand = `start cmd /k "${hostCommand.replace(/"/g, '""')}"`;
       await execAsync(terminalCommand);
     } else {
       const terminals = ['gnome-terminal', 'konsole', 'xfce4-terminal', 'xterm'];
-      let foundTerminal = false;
+      let launched = false;
 
       for (const terminal of terminals) {
         try {
           await execAsync(`which ${terminal}`);
-          const terminalCommand = `${terminal} -e "${dockerExecCommand}"`;
+          const terminalCommand = `${terminal} -e bash -lc ${JSON.stringify(`${hostCommand}; exec bash`)}`;
           await execAsync(terminalCommand);
-          foundTerminal = true;
+          launched = true;
           break;
         } catch {
-          // Terminal not found, try next
+          // Try the next available terminal
         }
       }
 
-      if (!foundTerminal) {
+      if (!launched) {
         throw new Error('No suitable terminal emulator found');
       }
     }
@@ -396,19 +434,17 @@ EOF
   }
 
   async destroySession(containerId: string): Promise<void> {
-    // Find session and mark as inactive
-    const sessionId = Array.from(this.assignedContainers.entries())
-      .find(([, cId]) => cId === containerId)?.[0];
+    // Find session mapping for reference
+    const sessionEntry = Array.from(this.assignedContainers.entries()).find(([, id]) => id === containerId);
 
-    if (sessionId) {
-      // Remove from assigned containers
+    if (sessionEntry) {
+      const [sessionId] = sessionEntry;
       this.assignedContainers.delete(sessionId);
+      this.restrictedContainers.delete(containerId);
 
-      // Schedule delayed cleanup
       this.scheduleContainerCleanup(containerId);
       console.log(`⏰ [DockerBackend] Scheduled cleanup for container ${containerId} in ${this.cleanupTimeout / 1000}s`);
     } else {
-      // Immediate cleanup for unknown containers
       await this.immediateCleanup(containerId);
     }
   }
@@ -417,13 +453,11 @@ EOF
    * Schedule container cleanup with timeout
    */
   private scheduleContainerCleanup(containerId: string): void {
-    // Clear existing timer if any
     const existingTimer = this.cleanupTimers.get(containerId);
     if (existingTimer) {
       clearTimeout(existingTimer);
     }
 
-    // Set new cleanup timer
     const timer = setTimeout(async () => {
       await this.immediateCleanup(containerId);
       this.cleanupTimers.delete(containerId);
@@ -448,22 +482,19 @@ EOF
 
   async cleanupAllSessions(): Promise<void> {
     try {
-      // Clear all cleanup timers
       for (const timer of this.cleanupTimers.values()) {
         clearTimeout(timer);
       }
       this.cleanupTimers.clear();
 
-      // Stop and remove all terminal containers (including pool containers)
       const { stdout } = await execAsync('docker ps -a --filter "name=terminal-" --format "{{.Names}}"');
-      const containerNames = stdout.trim().split('\n').filter(name => name);
+      const containerNames = stdout.trim().split('\n').filter(Boolean);
 
-      const cleanupPromises = containerNames.map(containerName => this.immediateCleanup(containerName));
-      await Promise.all(cleanupPromises);
+      await Promise.all(containerNames.map(name => this.immediateCleanup(name)));
 
-      // Clear all tracking maps
       this.containerPool.clear();
       this.assignedContainers.clear();
+      this.restrictedContainers.clear();
 
       console.log(`🐋 [DockerBackend] Cleaned up ${containerNames.length} containers and cleared pool`);
     } catch (error) {
