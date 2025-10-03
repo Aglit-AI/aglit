@@ -231,12 +231,12 @@ export class UserToolsProvider implements ToolProvider {
                 `ID: ${tool.id}\n` +
                 `Description: ${tool.tool.description}\n` +
                 `Type: ${tool.tool.type}\n` +
-                `Category: ${tool.tool.category}\n` +
+                `Categories: ${(tool.tool.categories || []).join(', ') || 'custom'}\n` +
                 `Created: ${tool.createdAt}\n` +
                 `Updated: ${tool.updatedAt}\n` +
                 `Test Cases: ${tool.testCases.length} defined\n\n` +
                 `Input Schema: ${JSON.stringify(tool.tool.inputSchema, null, 2)}\n\n` +
-                `Body: ${JSON.stringify(tool.tool.body, null, 2)}`
+                `Output Schema: ${JSON.stringify(tool.tool.outputSchema, null, 2)}`
         }],
         isError: false,
         _meta: {

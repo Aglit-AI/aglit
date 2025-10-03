@@ -57,131 +57,144 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
 
   async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
-      const { toolId, mainScript, implementationFiles, type, createBackup = true } = args as ToolBuilderRequest;
+      const request = args as ToolBuilderRequest;
+      const { toolId, name, description, categories, type, inputSchema, outputSchema } = request;
 
       if (!toolId) {
         return this.createErrorResult('toolId is required');
       }
 
       const toolPath = resolveToolDirectory(toolId, context?.sessionId);
-
       if (!toolPath) {
         return this.createErrorResult(`Tool not found: ${toolId}. Looked for session-specific directory but could not resolve it.`);
       }
 
+      const metadataPath = path.join(toolPath, 'metadata.json');
+      let metadata: Record<string, any> = {};
+      if (fs.existsSync(metadataPath)) {
+        try {
+          metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
+        } catch (error) {
+          this.logExecution(`Warning: Could not parse existing metadata.json: ${error}`);
+          metadata = {};
+        }
+      }
+
       const updatedFiles: string[] = [];
-      let backupPath = '';
+      const metadataUpdates: Record<string, any> = {};
 
-      // Create backup if requested
-      if (createBackup) {
-        const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-        backupPath = path.join(toolPath, `backup-${timestamp}`);
-        fs.mkdirSync(backupPath, { recursive: true });
-
-        const entryPoint = resolveEntryPoint(toolPath);
-        if (entryPoint && fs.existsSync(entryPoint.absolutePath)) {
-          const backupEntryPath = path.join(backupPath, entryPoint.relativePath);
-          fs.mkdirSync(path.dirname(backupEntryPath), { recursive: true });
-          fs.copyFileSync(entryPoint.absolutePath, backupEntryPath);
+      const assignString = (key: string, value?: string) => {
+        if (typeof value === 'string' && value.trim().length > 0) {
+          metadataUpdates[key] = value.trim();
         }
+      };
 
-        // Backup remaining files (shallow copy of directory structure)
-        const entries = fs.readdirSync(toolPath, { withFileTypes: true });
-        for (const entry of entries) {
-          if (entry.name === path.basename(backupPath)) {
-            continue;
-          }
-          const source = path.join(toolPath, entry.name);
-          const destination = path.join(backupPath, entry.name);
-
-          if (entry.isDirectory()) {
-            fs.cpSync(source, destination, { recursive: true });
-          } else if (entry.isFile()) {
-            fs.mkdirSync(path.dirname(destination), { recursive: true });
-            fs.copyFileSync(source, destination);
-          }
-        }
-
-        this.logExecution(`Created backup at ${backupPath}`);
+      assignString('name', name);
+      assignString('description', description);
+      if (Array.isArray(categories) && categories.length > 0) {
+        metadataUpdates.categories = categories.filter(cat => typeof cat === 'string' && cat.trim().length > 0);
       }
 
-      // Update primary entry script if provided
-      if (mainScript) {
-        const entryPoint = resolveEntryPoint(toolPath);
+      if (inputSchema && typeof inputSchema === 'object') {
+        metadataUpdates.inputSchema = inputSchema;
+      }
 
-        if (!entryPoint) {
-          let defaultFile = 'main.sh';
-          if (type == 'web_automation') {
-            defaultFile = 'main.actions';
-          }
+      if (outputSchema && typeof outputSchema === 'object') {
+        metadataUpdates.outputSchema = outputSchema;
+      }
 
-          const defaultPath = path.join(toolPath, defaultFile);
-          if (defaultFile.endsWith('.sh')) {
-            fs.writeFileSync(defaultPath, mainScript, { mode: 0o755, encoding: 'utf-8' });
-          } else {
-            fs.writeFileSync(defaultPath, mainScript, { encoding: 'utf-8' });
-          }
-          updatedFiles.push(defaultFile);
-          this.logExecution(`Created default ${defaultFile} for ${toolId}`);
+      const ensureFile = (relative: string, content: string, mode?: number) => {
+        const targetPath = path.join(toolPath, relative);
+        if (!fs.existsSync(targetPath)) {
+          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+          fs.writeFileSync(targetPath, content, mode ? { encoding: 'utf-8', mode } : 'utf-8');
+          updatedFiles.push(relative);
+          this.logExecution(`Created ${relative} for ${toolId}`);
+        }
+      };
+
+      if (typeof type !== 'undefined') {
+        if (type !== 'script' && type !== 'actions') {
+          return this.createErrorResult('type must be "script" or "actions" when provided.');
+        }
+        metadataUpdates.type = type;
+
+        if (type === 'script') {
+          ensureFile('main.sh', '#!/bin/bash\n\n# TODO: implement your tool logic here.\n', 0o755);
+          metadataUpdates.entryPoint = 'main.sh';
+          metadataUpdates.language = metadata.language || 'bash';
         } else {
-          const isShell = entryPoint.type === 'main-sh';
-          if (isShell) {
-            fs.writeFileSync(entryPoint.absolutePath, mainScript, { mode: 0o755, encoding: 'utf-8' });
-          } else {
-            fs.writeFileSync(entryPoint.absolutePath, mainScript, 'utf-8');
-          }
-          updatedFiles.push(entryPoint.relativePath);
-          this.logExecution(`Updated ${entryPoint.relativePath} for ${toolId}`);
+          ensureFile('main.actions', JSON.stringify({ version: 1, actions: [] }, null, 2) + '\n');
+          metadataUpdates.entryPoint = 'main.actions';
+        }
+      } else if (!metadata.entryPoint) {
+        const detected = resolveEntryPoint(toolPath);
+        if (detected) {
+          metadataUpdates.entryPoint = detected.relativePath;
         }
       }
 
-      // Update implementation files if provided
-      if (Array.isArray(implementationFiles) && implementationFiles.length > 0) {
-        for (const file of implementationFiles) {
-          if (!file || typeof file.path !== 'string') {
-            continue;
-          }
+      metadata = { ...metadata, ...metadataUpdates };
 
-          const sanitizedPath = file.path.replace(/\\/g, '/').replace(/^\.+\/+/, '').replace(/^\/+/, '');
-          if (!sanitizedPath) {
-            continue;
-          }
+      // Persist updated metadata
+      fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2), 'utf-8');
+      updatedFiles.push('metadata.json');
+      this.logExecution(`Updated metadata.json for ${toolId}`);
 
-          const targetPath = path.join(toolPath, sanitizedPath);
-          const normalized = path.normalize(targetPath);
-          const isInsideTool = normalized === toolPath || normalized.startsWith(`${toolPath}${path.sep}`);
-          if (!isInsideTool) {
-            this.logExecution(`Skipped unsafe path outside tool directory: ${sanitizedPath}`);
-            continue;
-          }
+      // Sync changes with stored user tool definitions when available
+      if (this.userToolsService && typeof this.userToolsService.updateCustomTool === 'function') {
+        try {
+          const existingRecord = await this.userToolsService.getCustomTool?.('default-user', toolId);
+          if (existingRecord?.tool) {
+            const existingCategories = Array.isArray(existingRecord.tool.categories)
+              ? existingRecord.tool.categories
+              : (typeof (existingRecord.tool as any).category === 'string'
+                ? [(existingRecord.tool as any).category]
+                : []);
 
-          fs.mkdirSync(path.dirname(normalized), { recursive: true });
-          fs.writeFileSync(normalized, typeof file.content === 'string' ? file.content : '', { mode: 0o644, encoding: 'utf-8' });
-          updatedFiles.push(sanitizedPath);
-          this.logExecution(`Updated ${sanitizedPath}`);
+            const normalizedCategories = Array.isArray(categories) && categories.length > 0
+              ? categories.filter(cat => typeof cat === 'string' && cat.trim().length > 0)
+              : existingCategories;
+
+            const updatePayload = {
+              tool: {
+                ...existingRecord.tool,
+                name: name?.trim() || existingRecord.tool.name,
+                description: description?.trim() || existingRecord.tool.description,
+                categories: normalizedCategories.length > 0 ? normalizedCategories : existingRecord.tool.categories || ['custom'],
+                inputSchema: inputSchema || existingRecord.tool.inputSchema,
+                outputSchema: outputSchema || existingRecord.tool.outputSchema,
+              },
+              testCases: existingRecord.testCases || [],
+            };
+
+            delete (updatePayload.tool as any).category;
+
+            await this.userToolsService.updateCustomTool('default-user', toolId, updatePayload);
+            this.logExecution(`Synchronized custom tool record for ${toolId}`);
+          }
+        } catch (syncError) {
+          this.logExecution(`Warning: Failed to synchronize custom tool record: ${syncError}`);
         }
       }
 
       const result = {
         success: true,
         toolId,
-        updatedFiles,
-        backupPath: backupPath || undefined
+        updatedFiles
       };
 
       touchToolIndexEntry(toolId);
 
       this.logExecution('Tool updated successfully', {
         toolId,
-        filesUpdated: updatedFiles.length,
-        hasBackup: !!backupPath
+        filesUpdated: updatedFiles.length
       });
 
       return this.createSuccessResult(
         result,
         `Tool "${toolId}" updated successfully!\n\n` +
         `Updated files:\n${updatedFiles.map(f => `  - ${f}`).join('\n')}\n\n` +
-        (backupPath ? `Backup created at: ${backupPath}\n\n` : '') +
         `Tool location: ${toolPath}`
       );
     } catch (error) {

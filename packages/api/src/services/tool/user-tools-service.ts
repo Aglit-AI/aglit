@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { inject, injectable, delay } from 'tsyringe';
 
-import { CodeToolBody, ToolBody, ToolInterface, ToolType } from '@aglit-ai/types';
+import { ToolBuilderRequest } from '@aglit-ai/types';
 
 import { OAuthManager } from '../../tools/auth/oauth-manager';
 import { ToolRegistry } from '../../tools/tool-registry';
@@ -11,9 +11,20 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { ToolsProviderService } from './tools-provider-service';
 import { ensureToolDirectory, getToolIndexEntry, resolveToolDirectory } from '../../utils/tool-filesystem';
 
+type StoredToolDefinition = {
+  id: string;
+  name: string;
+  description: string;
+  categories: string[];
+  inputSchema: Record<string, unknown>;
+  outputSchema: Record<string, unknown>;
+  type: 'script' | 'actions';
+  [key: string]: unknown;
+};
+
 interface StoredCustomToolRecord {
   id: string;
-  tool: ToolInterface;
+  tool: StoredToolDefinition;
   createdAt: string;
   updatedAt: string;
   testCases: any[];
@@ -40,7 +51,7 @@ interface VersionedToolMetadata {
 
 export interface CustomToolApiModel {
   id: string;
-  tool: ToolInterface;
+  tool: StoredToolDefinition;
   createdAt: string;
   updatedAt: string;
   testCases: any[];
@@ -239,32 +250,10 @@ export class UserToolsService {
 
   // Removed legacy file system scanning methods - now using StorageManager directly
 
-  private getCodeFileExtension(language?: string): string {
-    const normalized = (language || '').toLowerCase();
-    if (normalized.includes('typescript') || normalized === 'ts') return 'ts';
-    if (normalized.includes('javascript') || normalized.includes('node') || normalized === 'js') return 'js';
-    if (normalized.includes('python') || normalized === 'py') return 'py';
-    if (normalized.includes('bash') || normalized.includes('shell') || normalized === 'sh') return 'sh';
-    return 'ts';
-  }
-
-  // Code is now stored directly in tool body JSON - these methods are no longer needed
-  // Kept as no-ops for backwards compatibility
-
-  private coerceToolType(rawType: any): ToolType {
-    if (!rawType) return 'code';
-    return String(rawType).toLowerCase() === 'browser' ? 'browser' : 'code';
-  }
-
-  private ensureToolId(tool: ToolInterface, fallbackId: string): ToolInterface {
-    if (tool.id && tool.id.length > 0) return tool;
-    return { ...tool, id: fallbackId };
-  }
-
   private parseIncomingTool(
     payload: any,
     existing?: StoredCustomToolRecord,
-  ): { tool: ToolInterface; testCases: any[] } {
+  ): { tool: StoredToolDefinition; testCases: any[] } {
     const incomingTool = payload?.tool;
     if (!incomingTool || typeof incomingTool !== 'object') {
       throw new Error('Tool definition is required');
@@ -275,25 +264,46 @@ export class UserToolsService {
       throw new Error('Tool name is required');
     }
 
-    const type = this.coerceToolType(incomingTool.type);
-    const body = this.parseIncomingBody(type, incomingTool.body, existing);
+    const rawType = (incomingTool.type || existing?.tool.type || 'script') as string;
+    const normalizedType = rawType.toLowerCase();
+    const type: 'script' | 'actions' = normalizedType === 'actions'
+      || normalizedType === 'web_automation'
+      || normalizedType === 'browser'
+      ? 'actions'
+      : 'script';
 
-    const rawCategory = (incomingTool.category || 'custom').trim();
-    const normalizedCategory = rawCategory
-      ? rawCategory.toLowerCase() === 'custom'
-        ? 'custom'
-        : rawCategory
-      : 'custom';
+    const categoriesFromPayload = Array.isArray(incomingTool.categories)
+      ? incomingTool.categories
+          .map((value: any) => (typeof value === 'string' ? value.trim() : ''))
+          .filter((value: string) => value.length > 0)
+      : [];
 
-    const tool: ToolInterface = {
+    const fallbackCategory = typeof incomingTool.category === 'string'
+      ? incomingTool.category.trim()
+      : '';
+
+    const existingCategories = Array.isArray(existing?.tool?.categories)
+      ? existing.tool.categories
+      : (typeof (existing as any)?.tool?.category === 'string'
+        ? [(existing as any).tool.category.trim()]
+        : []);
+
+    const categories = categoriesFromPayload.length > 0
+      ? categoriesFromPayload
+      : (fallbackCategory ? [fallbackCategory] : existingCategories);
+
+    const normalizedCategories = (categories.length > 0 ? categories : ['custom']).map((category: string) =>
+      category.toLowerCase() === 'custom' ? 'custom' : category
+    );
+
+    const tool: StoredToolDefinition = {
       id: existing?.tool.id || incomingTool.id || '',
       name,
       description: (incomingTool.description || '').trim(),
-      category: normalizedCategory,
-      inputSchema: incomingTool.inputSchema,
-      outputSchema: incomingTool.outputSchema,
+      categories: normalizedCategories,
+      inputSchema: (incomingTool.inputSchema && typeof incomingTool.inputSchema === 'object') ? incomingTool.inputSchema : {},
+      outputSchema: (incomingTool.outputSchema && typeof incomingTool.outputSchema === 'object') ? incomingTool.outputSchema : {},
       type,
-      body,
     };
 
     const testCases = Array.isArray(payload?.testCases) ? payload.testCases : [];
@@ -301,111 +311,15 @@ export class UserToolsService {
     return { tool, testCases };
   }
 
-  private parseIncomingBody(
-    type: ToolType,
-    body: any,
-    existing?: StoredCustomToolRecord,
-  ): ToolBody {
-    if (type === 'code') {
-      const filePath = (body?.filePath || body?.codeFilePath || '').trim();
-      if (!filePath) {
-        throw new Error('Code tools require a filePath pointing to the implementation script');
-      }
-
-      return {
-        kind: 'code' as const,
-        filePath,
-        language: body?.language || 'bash',
-        documentation: body?.documentation || '',
-        maxTimeout: body?.maxTimeout,
-      };
-    }
-
-    if (!body?.workflow) {
-      throw new Error('Browser tools require a workflow definition');
-    }
-
-    return {
-      kind: 'browser',
-      workflow: body.workflow,
-      startUrl: body.startUrl || '',
-      replayMode: body.replayMode,
-      documentation: body.documentation || '',
-    };
-  }
-
-  private persistBody(
-    toolId: string,
-    tool: ToolInterface,
-    existing?: StoredCustomToolRecord,
-  ): ToolInterface {
-    if (tool.type === 'code') {
-      const codeBody = tool.body as CodeToolBody;
-      const rawPath = (codeBody.filePath || '').trim();
-
-      const resolved = this.resolveImplementationPath(toolId, rawPath || (existing?.tool.body as CodeToolBody | undefined)?.filePath);
-
-      return {
-        ...tool,
-        id: toolId,
-        body: {
-          ...codeBody,
-          filePath: resolved.relativePath,
-        },
-      };
-    }
-
-    return { ...tool, id: toolId };
-  }
-
-  private resolveImplementationPath(toolId: string, providedPath?: string) {
-    if (!providedPath) {
-      throw new Error('Implementation file path is required for code tools');
-    }
-
-    let resolved = resolveToolDirectory(toolId);
-    if (!resolved) {
-      const indexEntry = getToolIndexEntry(toolId);
-      const ensured = ensureToolDirectory(toolId, indexEntry?.sessionId);
-      resolved = ensured.toolPath;
-    }
-    const baseDir = resolved || path.join(process.env.HOME || process.env.USERPROFILE || '', '.aglit-ai', 'tools', toolId);
-    const normalizedBase = path.normalize(baseDir);
-
-    if (!fs.existsSync(normalizedBase) || !fs.statSync(normalizedBase).isDirectory()) {
-      throw new Error(`Tool directory not found: ${normalizedBase}`);
-    }
-
-    const candidate = path.normalize(
-      path.isAbsolute(providedPath) ? providedPath : path.join(normalizedBase, providedPath),
-    );
-
-    const isWithinBase =
-      candidate === normalizedBase || candidate.startsWith(`${normalizedBase}${path.sep}`);
-
-    if (!isWithinBase) {
-      throw new Error('Implementation file must reside inside the tool directory');
-    }
-
-    if (!fs.existsSync(candidate)) {
-      fs.mkdirSync(path.dirname(candidate), { recursive: true });
-    }
-
-    const stats = fs.existsSync(candidate) ? fs.statSync(candidate) : null;
-    if (stats && !stats.isFile()) {
-      throw new Error(`Implementation path must point to a file: ${path.relative(normalizedBase, candidate)}`);
-    }
-
-    const relativePath = path.relative(normalizedBase, candidate);
-
-    return { absolutePath: candidate, relativePath };
-  }
-
   private toApiModel(record: StoredCustomToolRecord): CustomToolApiModel {
-    const codeBody = record.tool.body as any;
-    if (codeBody?.filePath) {
-      console.log('[USER-TOOLS] toApiModel returning code path:', codeBody.filePath);
-    }
+    const normalizedCategories = (Array.isArray(record.tool.categories) ? record.tool.categories : [])
+      .map(value => (typeof value === 'string' ? value.trim() : ''))
+      .filter((value): value is string => value.length > 0);
+
+    const tool: StoredToolDefinition = {
+      ...record.tool,
+      categories: normalizedCategories.length > 0 ? normalizedCategories : ['custom'],
+    };
 
     const indexEntry = getToolIndexEntry(record.id || record.tool.id || '');
     const storage = indexEntry
@@ -417,7 +331,7 @@ export class UserToolsService {
 
     return {
       id: record.id,
-      tool: record.tool,
+      tool,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
       testCases: record.testCases,
@@ -436,14 +350,17 @@ export class UserToolsService {
   ): StoredCustomToolRecord {
     const { tool, testCases } = this.parseIncomingTool(payload, existing);
     const toolId = explicitId || existing?.id || `custom_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-    const persistedTool = this.persistBody(toolId, tool, existing);
-
     const createdAt = existing?.createdAt || new Date().toISOString();
     const updatedAt = new Date().toISOString();
 
+    const storedTool: StoredToolDefinition = {
+      ...tool,
+      id: toolId,
+    };
+
     return {
       id: toolId,
-      tool: this.ensureToolId(persistedTool, toolId),
+      tool: storedTool,
       testCases: Array.isArray(testCases) ? testCases : [],
       createdAt,
       updatedAt,

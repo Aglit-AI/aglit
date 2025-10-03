@@ -102,20 +102,20 @@ const generateOutputs = () => {
 
   const baseSchema = JSON.parse(JSON.stringify(schema));
   const createSchema = JSON.parse(JSON.stringify(schema));
-  createSchema.required = ['name', 'description', 'category', 'type'];
+  createSchema.required = ['name', 'description', 'categories', 'inputSchema', 'outputSchema', 'type'];
   createSchema.additionalProperties = false;
   if (createSchema.properties) {
     delete createSchema.properties.toolId;
     if (createSchema.properties.type) {
-      createSchema.properties.type.enum = ['script', 'web_automation'];
+      createSchema.properties.type.enum = ['script', 'actions'];
     }
   }
 
   const updateSchema = JSON.parse(JSON.stringify(schema));
-  updateSchema.required = ['toolId'];
+  updateSchema.required = ['toolId', 'name', 'description', 'inputSchema', 'outputSchema'];
   updateSchema.additionalProperties = false;
   if (updateSchema.properties && updateSchema.properties.type) {
-    updateSchema.properties.type.enum = ['script', 'web_automation'];
+    updateSchema.properties.type.enum = ['script', 'actions'];
   }
 
   const typePayload = `${header}${typeBlocks.join('\n\n')}\n\n` +

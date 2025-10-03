@@ -21,7 +21,7 @@ describe('ExecuteAppleScriptTool', () => {
       expect(tool.id).toBe('execute_applescript');
       expect(tool.name).toBe('Execute Apple Script');
       expect(tool.description).toContain('Execute custom Apple Script code');
-      expect(tool.category).toBe('Apple');
+    expect(Array.isArray(tool.categories) ? tool.categories : []).toContain('Apple');
     });
 
     it('should have proper input schema', () => {

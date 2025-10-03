@@ -31,14 +31,22 @@ export class GitHubProvider implements ToolProvider {
     return [
       this.githubOperationsTool.getToolDefinition(),
       this.enhancedPRTool.getToolDefinition()
-    ].map(tool => ({
-      ...tool,
-      shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
-      categories: tool.category ? [tool.category] : ['GitHub'],
-      providerId: 'GitHub',
-      // Remove the old category field
-      category: undefined
-    }));
+    ].map(tool => {
+      const categories = Array.isArray((tool as any).categories) && (tool as any).categories.length > 0
+        ? (tool as any).categories
+        : (tool as any).category
+          ? [(tool as any).category]
+          : ['GitHub'];
+
+      const { category, ...rest } = tool as any;
+
+      return {
+        ...rest,
+        categories,
+        shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
+        providerId: 'GitHub'
+      } as Tool;
+    });
   }
 
   async executeTool(

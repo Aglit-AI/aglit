@@ -33,7 +33,7 @@ export function ToolConfigureDialog({
   useEffect(() => {
     if (tool) {
       // Use provider name as default category for 3P MCP tools
-      const defaultCategory = tool.providerId || tool.category || '';
+      const defaultCategory = tool.providerId || (Array.isArray(tool.categories) && tool.categories.length > 0 ? tool.categories[0] : '');
 
       setLocalToolContext({
         customDescription: toolContext.customDescription || '',
@@ -52,7 +52,7 @@ export function ToolConfigureDialog({
   };
 
   const handleReset = () => {
-    const defaultCategory = tool?.providerId || tool?.category || '';
+    const defaultCategory = tool?.providerId || (Array.isArray(tool?.categories) && tool?.categories?.length ? tool?.categories[0] : '');
 
     setLocalToolContext({
       customDescription: toolContext.customDescription || '',

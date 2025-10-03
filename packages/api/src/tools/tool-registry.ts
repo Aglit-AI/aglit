@@ -446,26 +446,25 @@ export class ToolRegistry {
         if (customTool) {
           console.log(`🔧 [ToolRegistry] Found custom tool: ${params.name}`);
 
-          // Execute custom tool based on type
-          if (customTool.tool.type === 'code' && customTool.tool.body?.kind === 'code') {
-            const codeBody = customTool.tool.body as any;
-            const scriptPathRaw = (codeBody.filePath || '').trim();
+          const storageRoot = this.storageManager?.userDataPath || path.join(os.homedir(), '.aglit-ai');
+          const resolvedDirectory = resolveToolDirectory(customTool.id, params.context?.sessionId);
+          const toolDirectory = resolvedDirectory || path.join(storageRoot, 'tools', customTool.id);
+          const normalizedToolDir = path.normalize(toolDirectory);
+          const metadataPath = path.join(toolDirectory, 'metadata.json');
+          let toolMetadata: Record<string, any> = {};
 
-            if (!scriptPathRaw) {
-              return {
-                content: [{
-                  type: 'text',
-                  text: `Custom tool "${customTool.tool.name}" is missing its implementation file path.`,
-                  mimeType: 'text/markdown'
-                }],
-                isError: true
-              };
+          if (fs.existsSync(metadataPath)) {
+            try {
+              toolMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8')) || {};
+            } catch (metadataError) {
+              console.warn(`⚠️ [ToolRegistry] Failed to parse metadata for custom tool ${customTool.tool.name}:`, metadataError);
             }
+          }
 
-            const storageRoot = this.storageManager?.userDataPath || path.join(os.homedir(), '.aglit-ai');
-            const resolvedDirectory = resolveToolDirectory(customTool.id, params.context?.sessionId);
-            const toolDirectory = resolvedDirectory || path.join(storageRoot, 'tools', customTool.id);
+          const toolType = (customTool.tool.type || '').toString().toLowerCase();
 
+          // Execute custom tool based on type
+          if (toolType === 'code' || toolType === 'script') {
             if (!fs.existsSync(toolDirectory) || !fs.statSync(toolDirectory).isDirectory()) {
               console.warn(`⚠️ [ToolRegistry] Code custom tool directory not found: ${toolDirectory}`);
               return {
@@ -478,45 +477,50 @@ export class ToolRegistry {
               };
             }
 
-            const normalizedToolDir = path.normalize(toolDirectory);
-            const candidatePath = path.normalize(
-              path.isAbsolute(scriptPathRaw)
-                ? scriptPathRaw
-                : path.join(normalizedToolDir, scriptPathRaw),
-            );
-
-            const isWithinToolDir =
-              candidatePath === normalizedToolDir || candidatePath.startsWith(`${normalizedToolDir}${path.sep}`);
-
-            if (!isWithinToolDir) {
-              return {
-                content: [{
-                  type: 'text',
-                  text: `Implementation file for "${customTool.tool.name}" must live inside its tool directory. Received path: ${scriptPathRaw}`,
-                  mimeType: 'text/markdown'
-                }],
-                isError: true
-              };
-            }
-
-            if (!fs.existsSync(candidatePath) || !fs.statSync(candidatePath).isFile()) {
-              return {
-                content: [{
-                  type: 'text',
-                  text: `Implementation file not found for "${customTool.tool.name}": ${path.relative(normalizedToolDir, candidatePath)}`,
-                  mimeType: 'text/markdown'
-                }],
-                isError: true
-              };
-            }
-
-            // Note: File paths from path.relative are safe and don't need sanitization
-            // They cannot contain newlines or control characters
             const escapeArg = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
-            const relativeScriptPath = path.relative(normalizedToolDir, candidatePath) || path.basename(candidatePath);
+
+            const candidateEntries = [
+              typeof toolMetadata.entryPoint === 'string' ? toolMetadata.entryPoint.trim() : '',
+              'main.sh',
+              'main.py',
+              'main.js',
+              'main.ts'
+            ].filter(entry => entry.length > 0);
+
+            let scriptAbsolute: string | undefined;
+            for (const candidate of candidateEntries) {
+              const absoluteCandidate = path.isAbsolute(candidate)
+                ? path.normalize(candidate)
+                : path.join(normalizedToolDir, candidate);
+
+              if (
+                (absoluteCandidate === normalizedToolDir || absoluteCandidate.startsWith(`${normalizedToolDir}${path.sep}`)) &&
+                fs.existsSync(absoluteCandidate) &&
+                fs.statSync(absoluteCandidate).isFile()
+              ) {
+                scriptAbsolute = absoluteCandidate;
+                break;
+              }
+            }
+
+            if (!scriptAbsolute) {
+              const options = candidateEntries.map(entry => `\`${entry}\``).join(', ');
+              return {
+                content: [{
+                  type: 'text',
+                  text: `Custom tool "${customTool.tool.name}" is missing an executable entry script. Checked: ${options}`,
+                  mimeType: 'text/markdown'
+                }],
+                isError: true
+              };
+            }
+
+            const relativeScriptPath = path.relative(normalizedToolDir, scriptAbsolute) || path.basename(scriptAbsolute);
             const normalizedRelativePath = relativeScriptPath.split(path.sep).join(path.posix.sep);
 
-            const inferredLanguage = (codeBody.language || path.extname(candidatePath).replace('.', '')).toLowerCase();
+            const inferredLanguage = (typeof toolMetadata.language === 'string' && toolMetadata.language.trim().length > 0)
+              ? toolMetadata.language.trim().toLowerCase()
+              : path.extname(scriptAbsolute).replace('.', '').toLowerCase();
             let shellCommand = '';
 
             switch (inferredLanguage) {

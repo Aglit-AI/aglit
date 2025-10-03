@@ -1764,8 +1764,10 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         }
 
         const isCodexProvider = effectiveProvider === 'codex';
+        const isClaudeProvider = effectiveProvider === 'claude';
         let codexLineBuffer = '';
         let codexPendingTool: CodexToolExecutionState | null = null;
+        let lastClaudeThinkingSnapshot = '';
 
         const safeParseJson = (value: string) => {
           try {
@@ -2017,7 +2019,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         // Stream stdout chunks in real-time
         childProcess.stdout.on('data', (data: Buffer) => {
           const rawChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-          const chunk = isCodexProvider ? stripAnsi(rawChunk) : rawChunk;
+          const chunk = stripAnsi(rawChunk);
           const cleanedChunk = removeStatusLines(chunk);
           console.log(`📤 [One-shot/stdout] ${cleanedChunk}`);
 
@@ -2033,6 +2035,14 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             }
           }
 
+          if (isClaudeProvider) {
+            const claudeSnapshot = removeStatusLines(assistantOutput.replace(/\r/g, '')).trimEnd();
+            if (claudeSnapshot && claudeSnapshot !== lastClaudeThinkingSnapshot) {
+              lastClaudeThinkingSnapshot = claudeSnapshot;
+              safeWrite({ type: 'thinking', data: claudeSnapshot });
+            }
+          }
+
           if (!isCodexProvider && cleanedChunk) {
             safeWrite({ type: 'output', data: cleanedChunk });
           }
@@ -2040,11 +2050,25 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
         // Stream stderr chunks in real-time
         childProcess.stderr.on('data', (data: Buffer) => {
-          const chunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+          const chunk = stripAnsi(
+            data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+          );
           console.log(`⚠️ [One-shot/stderr] ${chunk}`);
 
-          // Send error chunk as SSE event
-          safeWrite({ type: 'error_output', data: chunk });
+          // Check if this is thinking output (extended thinking from Claude)
+          // Extended thinking typically comes through stderr and contains thinking-related markers
+          const lowerChunk = chunk.toLowerCase();
+          const isThinking = lowerChunk.includes('thinking') ||
+                            lowerChunk.includes('tokens used') ||
+                            chunk.trim().startsWith('[') && chunk.includes('thinking');
+
+          if (isThinking) {
+            // Send as thinking event for the frontend to display in collapsed section
+            safeWrite({ type: 'thinking', data: chunk });
+          } else {
+            // Send other stderr as error output
+            safeWrite({ type: 'error_output', data: chunk });
+          }
         });
 
         // Clean up function for bypassPermissionsModeAccepted flag

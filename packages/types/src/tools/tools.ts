@@ -5,7 +5,7 @@ export interface ExtendedTool {
   id: string;
   name: string;
   description: string;
-  category: string;
+  categories: string[];
   providerId: string;
   requiresAuth: boolean;
   inputSchema?: ToolInputSchema;
