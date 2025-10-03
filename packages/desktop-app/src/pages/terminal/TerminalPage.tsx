@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { TerminalSecuritySettings } from '@aglit-ai/types';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, PageFooter, TabConfig, TwoPaneLayout, type FooterAction } from '../../components/layouts';
 import api from '../../hooks/api';
+import { useToast } from '../../hooks/useToast';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
@@ -95,6 +96,22 @@ const DEFAULT_SECURITY_CONFIG: TerminalSecuritySettings = {
   allowedCommands: [...DEFAULT_ALLOWED_COMMANDS]
 };
 
+const profileRequiresDocker = (profile: TerminalProfile | null | undefined): boolean => {
+  if (!profile) return false;
+  const security = profile.settings?.securitySettings || profile.settings?.sandbox;
+  if (!security) return false;
+
+  const commands = Array.isArray(security.allowedCommands) ? security.allowedCommands : [];
+  const readDirs = Array.isArray(security.allowedReadDirectories) ? security.allowedReadDirectories : [];
+  const writeDirs = Array.isArray(security.allowedWriteDirectories) ? security.allowedWriteDirectories : [];
+
+  const hasCommandRestrictions = commands.length > 0 && !commands.includes('*');
+  const hasReadRestrictions = readDirs.length > 0 && !readDirs.includes('*');
+  const hasWriteRestrictions = writeDirs.length > 0 && !writeDirs.includes('*');
+
+  return hasCommandRestrictions || hasReadRestrictions || hasWriteRestrictions;
+};
+
 export function TerminalPage() {
   const [profiles, setProfiles] = useState<TerminalProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -119,6 +136,8 @@ export function TerminalPage() {
   const [profileSaveSignal, setProfileSaveSignal] = useState(0);
   const [securitySaveSignal, setSecuritySaveSignal] = useState(0);
   const [resetSignal, setResetSignal] = useState(0);
+  const [dockerError, setDockerError] = useState<string | null>(null);
+  const toast = useToast();
 
   const loadProfiles = useCallback(async () => {
     try {
@@ -222,12 +241,16 @@ export function TerminalPage() {
       setShowCreateModal(false);
     } catch (error) {
       console.error('Failed to create terminal profile:', error);
+      toast.error('Failed to create terminal profile. Please try again.');
     }
   };
 
   const handleLaunchProfile = async (profileId: string) => {
     try {
       console.log('Launching terminal profile:', profileId);
+      const profileForLaunch = profiles.find(profile => profile.id === profileId) || null;
+      const requiresDockerForLaunch = profileRequiresDocker(profileForLaunch);
+      setDockerError(null);
 
       // Set loading state for this profile
       setLaunchingProfiles(prev => new Set(prev).add(profileId));
@@ -248,11 +271,24 @@ export function TerminalPage() {
         console.log('Session ID:', response.session?.sessionId);
         // Refresh profiles to get updated lastUsed time
         await loadProfiles();
+        toast.success(requiresDockerForLaunch ? 'Terminal launched inside Docker container.' : 'Terminal launched successfully.');
+        setDockerError(null);
       } else {
         console.error('❌ Failed to launch terminal profile:', response.error || 'Unknown error');
+        toast.error(response.message || 'Failed to launch terminal profile.');
+        setDockerError(response.message || 'Docker is required for this terminal profile.');
       }
     } catch (error) {
       console.error('Failed to launch terminal profile:', error);
+      const message = error instanceof Error ? error.message : String(error);
+      const normalized = message.toLowerCase();
+      if (normalized.includes('docker') || normalized.includes('container')) {
+        toast.error('Docker is required for this terminal profile. Please start Docker Desktop and try again.');
+        setDockerError('Docker daemon is not available. Please start Docker Desktop and try again.');
+      } else {
+        toast.error('Failed to launch terminal profile. Please try again.');
+        setDockerError('Failed to launch terminal profile. Please try again.');
+      }
     } finally {
       // Remove loading state for this profile
       setLaunchingProfiles(prev => {
@@ -273,6 +309,7 @@ export function TerminalPage() {
         }
       } catch (error) {
         console.error('Failed to delete terminal profile:', error);
+        toast.error('Failed to delete terminal profile.');
       }
     }
   };
@@ -396,6 +433,17 @@ export function TerminalPage() {
 
   // Get selected profile
   const selectedProfile = profiles.find(profile => profile.id === selectedProfileId) || null;
+  const requiresDocker = profileRequiresDocker(selectedProfile);
+
+  useEffect(() => {
+    if (requiresDocker) {
+      setExecutionMode('container');
+    }
+  }, [requiresDocker]);
+
+  useEffect(() => {
+    setDockerError(null);
+  }, [selectedProfileId]);
   const isSelectedProfileManaged = Boolean(selectedProfile?.settings?.metadata?.managed);
 
   // Filtering logic
@@ -503,7 +551,11 @@ export function TerminalPage() {
     ? [
         {
           id: 'launch',
-          label: launchingProfiles.has(selectedProfile.id) ? 'Launching...' : 'Launch Terminal',
+          label: launchingProfiles.has(selectedProfile.id)
+            ? 'Launching...'
+            : requiresDocker
+              ? 'Launch Terminal (Docker)'
+              : 'Launch Terminal',
           variant: 'primary',
           icon: <Terminal size={16} />,
           loading: launchingProfiles.has(selectedProfile.id),
@@ -570,27 +622,32 @@ export function TerminalPage() {
   // Security mode toggle component
   const securityToggle = (
     <div className="flex items-center gap-3 mb-4 p-3 bg-neutral-50 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
-      <Shield size={16} className={executionMode === 'container' ? 'text-green-600' : 'text-orange-600'} />
+      <Shield size={16} className={requiresDocker || executionMode === 'container' ? 'text-green-600' : 'text-orange-600'} />
       <div className="flex-1">
         <div className="font-medium text-sm text-neutral-900 dark:text-neutral-100">
-          Security: {executionMode === 'container' ? 'Container Isolation' : 'Unrestricted Access'}
+          Security: {requiresDocker || executionMode === 'container' ? 'Container Isolation' : 'Unrestricted Access'}
         </div>
         <div className="text-xs text-neutral-600 dark:text-neutral-400">
-          {executionMode === 'container'
-            ? 'Commands run in isolated container with filesystem protection'
-            : 'Full system access - use with caution'
-          }
+          {requiresDocker || executionMode === 'container'
+            ? 'Commands run in isolated Docker container with filesystem and command allowlists'
+            : 'Full system access - use with caution'}
         </div>
+        {requiresDocker && (
+          <div className="mt-2 inline-flex items-center gap-2 text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/30 px-2 py-1 rounded-full">
+            Requires Docker
+          </div>
+        )}
       </div>
       <button
         onClick={() => setExecutionMode(prev => prev === 'container' ? 'unrestricted' : 'container')}
+        disabled={requiresDocker}
         className={`px-3 py-1 text-xs rounded-full transition-colors ${
-          executionMode === 'container'
-            ? 'bg-green-100 text-green-800 hover:bg-green-200 dark:bg-green-900 dark:text-green-200'
+          requiresDocker || executionMode === 'container'
+            ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
             : 'bg-orange-100 text-orange-800 hover:bg-orange-200 dark:bg-orange-900 dark:text-orange-200'
-        }`}
+        } ${requiresDocker ? 'cursor-not-allowed opacity-60' : ''}`}
       >
-        Switch to {executionMode === 'container' ? 'Unrestricted' : 'Container'}
+        {requiresDocker ? 'Docker Required' : `Switch to ${executionMode === 'container' ? 'Unrestricted' : 'Container'}`}
       </button>
     </div>
   );
@@ -617,8 +674,11 @@ export function TerminalPage() {
           <Terminal className="w-5 h-5" />
         </div>
         <div className="flex-1 min-w-0">
-          <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
-            {item.name}
+          <div className={`flex items-center gap-2 font-medium truncate ${isSelected ? 'text-white' : ''}`}>
+            <span className="truncate">{item.name}</span>
+            {profileRequiresDocker(item) && (
+              <span className={`${isSelected ? 'bg-white/20 text-white' : 'bg-blue-100 text-blue-700'} text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full`}>Requires Docker</span>
+            )}
           </div>
           <div
             className={`text-xs leading-relaxed line-clamp-2 ${
@@ -674,7 +734,16 @@ export function TerminalPage() {
             subtitle={selectedProfile?.description || 'Terminal execution profile'}
             emptyStateTitle="Select a terminal profile to view details"
             emptyStateDescription="Create a new profile or choose one from the list"
-            headerContent={selectedProfile ? securityToggle : undefined}
+            headerContent={selectedProfile ? (
+              <div className="space-y-3">
+                {dockerError && (
+                  <div className="text-xs px-3 py-2 rounded-lg bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-100 border border-red-200 dark:border-red-800">
+                    {dockerError}
+                  </div>
+                )}
+                {securityToggle}
+              </div>
+            ) : undefined}
           />
 
           {(leftFooterActions.length > 0 || rightFooterActions.length > 0) && (

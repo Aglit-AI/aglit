@@ -264,13 +264,8 @@ export class UserToolsService {
       throw new Error('Tool name is required');
     }
 
-    const rawType = (incomingTool.type || existing?.tool.type || 'script') as string;
-    const normalizedType = rawType.toLowerCase();
-    const type: 'script' | 'actions' = normalizedType === 'actions'
-      || normalizedType === 'web_automation'
-      || normalizedType === 'browser'
-      ? 'actions'
-      : 'script';
+    const typeSource = (incomingTool.type ?? existing?.tool.type ?? 'script').toString().trim().toLowerCase();
+    const type: 'script' | 'actions' = typeSource === 'actions' ? 'actions' : 'script';
 
     const categoriesFromPayload = Array.isArray(incomingTool.categories)
       ? incomingTool.categories

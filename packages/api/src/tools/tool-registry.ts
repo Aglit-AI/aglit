@@ -1096,13 +1096,8 @@ export class ToolRegistry {
         // Use secure escaping with sanitization
         const escaped = this.escapeShellArg(value);
 
-        // First positional argument without flag (common pattern)
-        if (cliParts.length === 0 && !key.startsWith('_')) {
-          cliParts.push(escaped);
-        } else {
-          // Named arguments: --key 'value'
-          cliParts.push(`--${key} ${escaped}`);
-        }
+        // Named arguments: --key 'value'
+        cliParts.push(`--${key} ${escaped}`);
       } else if (typeof value === 'number') {
         // Numbers are safe to use directly
         if (Number.isFinite(value)) {

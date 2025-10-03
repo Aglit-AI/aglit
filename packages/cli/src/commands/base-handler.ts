@@ -27,6 +27,7 @@ export interface HandlerOptions {
   initial?: string;
   debug?: boolean;
   sessionId?: string;
+  headless?: boolean;
 }
 
 type CliBackupServerInfo = {
@@ -75,6 +76,7 @@ export abstract class BaseCommandHandler {
   protected initial: string | undefined;
   protected debug: boolean;
   protected sessionId: string | undefined;
+  protected headless: boolean;
   protected providerArgs: string[];
   protected provider?: string;
   protected model?: string;
@@ -87,26 +89,6 @@ export abstract class BaseCommandHandler {
     codex: false,
     claude: false
   };
-  private static readonly SANDBOX_SYSTEM_READONLY_PATHS: string[] = [
-    '/bin',
-    '/sbin',
-    '/usr',
-    '/System',
-    '/Library',
-    '/Applications',
-    '/private/var',
-    '/private/etc'
-  ];
-
-  private static readonly SANDBOX_DEVICE_LITERALS: string[] = [
-    '/dev/null',
-    '/dev/urandom',
-    '/dev/random',
-    '/dev/dtracehelper'
-  ];
-
-  private static readonly SANDBOX_TMP_PATHS: string[] = ['/tmp', '/private/tmp'];
-
   constructor(options: HandlerOptions) {
     this.installationInfo = options.installationInfo;
     this.verbose = options.verbose || false;
@@ -117,6 +99,7 @@ export abstract class BaseCommandHandler {
     this.initial = options.initial;
     this.debug = Boolean(options.debug);
     this.sessionId = options.sessionId;
+    this.headless = Boolean(options.headless);
     if (this.debug && !this.verbose) {
       this.verbose = true;
     }
@@ -745,55 +728,6 @@ export abstract class BaseCommandHandler {
     return path.resolve(result);
   }
 
-  private async createSandboxProfile(writeDirs: string[], readOnlyDirs: string[]): Promise<string> {
-    const lines: string[] = [
-      '(version 1)',
-      '(deny default)',
-      '(allow process*)',
-      '(allow network*)',
-      '(allow mach-lookup)'
-    ];
-
-    BaseCommandHandler.SANDBOX_DEVICE_LITERALS.forEach(device => {
-      lines.push(`(allow file-read* (literal "${device}"))`);
-    });
-
-    BaseCommandHandler.SANDBOX_TMP_PATHS.forEach(tmpPath => {
-      const normalized = this.normalizePath(tmpPath);
-      lines.push(`(allow file-read* (subpath "${normalized}"))`);
-      lines.push(`(allow file-write* (subpath "${normalized}"))`);
-    });
-
-    BaseCommandHandler.SANDBOX_SYSTEM_READONLY_PATHS.forEach(dir => {
-      const normalized = this.normalizePath(dir);
-      lines.push(`(allow file-read* (subpath "${normalized}"))`);
-    });
-
-    readOnlyDirs
-      .map(dir => this.normalizePath(dir))
-      .filter(Boolean)
-      .forEach(dir => {
-        lines.push(`(allow file-read* (subpath "${dir}"))`);
-      });
-
-    writeDirs
-      .map(dir => this.normalizePath(dir))
-      .filter(Boolean)
-      .forEach(dir => {
-        lines.push(`(allow file-read* (subpath "${dir}"))`);
-        lines.push(`(allow file-write* (subpath "${dir}"))`);
-      });
-
-    const profilePath = path.join(os.tmpdir(), `aglit-cli-sandbox-${randomUUID()}.sb`);
-    const profileContent = lines.join('\n') + '\n';
-    if (this.debug || this.verbose) {
-      console.log('🔒 [Sandbox Profile]:', profilePath);
-      console.log(profileContent);
-    }
-    await fs.promises.writeFile(profilePath, profileContent, 'utf-8');
-    return profilePath;
-  }
-
   protected async spawnSandboxedProcess(
     executable: string,
     args: string[],
@@ -802,47 +736,21 @@ export abstract class BaseCommandHandler {
     readOnlyDirs: string[] = []
   ): Promise<{ child: import('child_process').ChildProcess; cleanup: () => Promise<void> }> {
     const { spawn } = require('child_process');
-
-    // Disable sandbox for Codex CLI (it requires direct TTY access)
-    if (process.platform !== 'darwin' || this.provider === 'codex') {
-      const child = spawn(executable, args, options);
-      return {
-        child,
-        cleanup: async () => {}
-      };
-    }
-
-    const profilePath = await this.createSandboxProfile(writeDirs, readOnlyDirs);
-    const sandboxArgs = ['-f', profilePath, executable, ...args];
     if (this.verbose || this.debug) {
-      console.log('🚀 [Spawning sandbox process]');
-      console.log('   Command: sandbox-exec', sandboxArgs.join(' '));
+      console.log('🚀 [Spawning process]');
+      console.log('   Command:', [executable, ...args].join(' '));
       console.log('   Options:', JSON.stringify(options, null, 2));
     }
-    const child = spawn('sandbox-exec', sandboxArgs, options);
+
+    const child = spawn(executable, args, options);
     if (this.verbose || this.debug) {
       console.log('✅ [Process spawned] PID:', child.pid);
     }
 
-    let cleaned = false;
-    const cleanup = async () => {
-      if (cleaned) {
-        return;
-      }
-      cleaned = true;
-      try {
-        await fs.promises.unlink(profilePath);
-      } catch (error) {
-        if (this.verbose) {
-          console.warn(`⚠️  [${this.constructor.name}] Failed to remove sandbox profile ${profilePath}:`, error);
-        }
-      }
+    return {
+      child,
+      cleanup: async () => {}
     };
-
-    child.on('exit', cleanup);
-    child.on('error', cleanup);
-
-    return { child, cleanup };
   }
 
   protected getSandboxWriteDirectories(sessionPath: string): string[] {
@@ -894,6 +802,15 @@ export abstract class BaseCommandHandler {
    * Creates: ~/.aglit-ai/agents/<agent-id>/sessions/<session-id>/
    */
   protected getSessionPath(agentId: string, sessionId: string, createIfMissing: boolean = true): string {
+    const overridePath = process.env.AGLIT_SESSION_PATH_OVERRIDE;
+    if (overridePath && overridePath.trim()) {
+      const normalizedOverride = this.normalizePath(overridePath);
+      if (createIfMissing && normalizedOverride && !fs.existsSync(normalizedOverride)) {
+        fs.mkdirSync(normalizedOverride, { recursive: true });
+      }
+      return normalizedOverride;
+    }
+
     const basePath = path.join(os.homedir(), '.aglit-ai', 'agents', agentId, 'sessions', sessionId);
 
     // Only create directory if requested (not when resuming existing session)
@@ -1108,6 +1025,10 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
       model?: string;
     }
   ): Promise<void> {
+    if (process.env.AGLIT_DISABLE_CONVERSATION_LOG === '1') {
+      return;
+    }
+
     if (!sessionPath || !content) {
       return; // Skip empty messages
     }

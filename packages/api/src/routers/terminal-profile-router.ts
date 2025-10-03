@@ -407,15 +407,26 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       const hasWriteRestrictions = rawWriteDirectories.length > 0 && !rawWriteDirectories.includes('*');
       const hasDirectoryRestrictions = hasReadRestrictions || hasWriteRestrictions;
 
+      // Determine execution mode: prefer profile setting, then request body, then infer from restrictions
+      const profileExecutionMode = securitySettings.executionMode as 'container' | 'unrestricted' | undefined;
+      const requestExecutionMode = executionMode as 'container' | 'unrestricted' | undefined;
+
       let selectedExecutionMode: 'container' | 'unrestricted';
-      if (hasCommandRestrictions || hasDirectoryRestrictions) {
-        if (executionMode === 'unrestricted') {
+      if (profileExecutionMode) {
+        // Profile explicitly specifies execution mode - use it
+        selectedExecutionMode = profileExecutionMode;
+        console.log(`🔐 [TerminalProfileRouter] Using execution mode from profile: ${selectedExecutionMode}`);
+      } else if (hasCommandRestrictions || hasDirectoryRestrictions) {
+        // Profile has restrictions but no explicit mode - require container
+        if (requestExecutionMode === 'unrestricted') {
           console.warn('⚠️ [TerminalProfileRouter] Ignoring explicit unrestricted execution mode because profile has security restrictions.');
         }
         selectedExecutionMode = 'container';
-      } else if (executionMode === 'container') {
+      } else if (requestExecutionMode === 'container') {
+        // Request explicitly asks for container mode
         selectedExecutionMode = 'container';
       } else {
+        // Default to unrestricted
         selectedExecutionMode = 'unrestricted';
       }
 
@@ -459,7 +470,8 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         enableNetworking: true, // Default to true for terminal access
         workingDirectory: effectiveWorkingDirectory,
         environmentVariables: securitySettings.environmentVariables || {},
-        executionMode: selectedExecutionMode
+        executionMode: selectedExecutionMode,
+        headless: false // Open visible terminal window
       };
 
       if (!options.allowedReadDirectories || options.allowedReadDirectories.length === 0) {
@@ -482,54 +494,32 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       const resolvedWorkingDirectory = session.workingDirectory;
       logCheckpoint('session-ready');
 
-      // Open terminal window using container isolation when necessary
+      // Terminal window is already opened by terminal service (via headless: false option)
       try {
         // Determine security mode based on execution mode
         const isContainerMode = selectedExecutionMode === 'container';
         const securityModeLabel = isContainerMode ? 'Container' : 'Unrestricted';
 
-        if (isContainerMode) {
-          // For container mode, open a terminal that connects to the Docker container
-          if (launchCommand) {
-            console.warn('⚠️ [TerminalProfileRouter] autoRunCommand ignored in container execution mode.');
-          }
-          const containerSession = session.containerSession;
-          if (containerSession) {
-            const backend = await deps.terminalService.getContainerManager().getBackend();
-            await backend.openTerminalWindow(containerSession.containerId, profile.name, sessionId, options);
-          } else {
-            throw new Error('Container session not available');
-          }
-        } else {
-          const commandSegments = [
-            `echo "🌐 Terminal Profile: ${profile.name} (${securityModeLabel})"`,
-            `echo "⚡ Session: ${sessionId}"`
-          ];
-
-          if (launchCommand) {
-            commandSegments.push(launchCommand);
-          }
-
-          const initialCommand = commandSegments.join(' && ');
-          await openTerminalWindow(resolvedWorkingDirectory, initialCommand);
-
-          if (launchCommand) {
-            logCheckpoint('auto-command-scheduled');
-          }
+        // If there's a launch command, execute it through the terminal service
+        if (launchCommand) {
+          console.log(`🚀 [TerminalProfileRouter] Executing launch command: ${launchCommand}`);
+          // Non-blocking command execution
+          deps.terminalService.executeCommandInSession(sessionId, launchCommand, options)
+            .then(() => console.log(`✅ [TerminalProfileRouter] Launch command executed`))
+            .catch((cmdError) => console.warn(`⚠️ [TerminalProfileRouter] Launch command failed: ${cmdError}`));
         }
 
-        console.log(`✅ [TerminalProfileRouter] Terminal window opened for profile: ${profile.name}`);
+        console.log(`✅ [TerminalProfileRouter] Terminal window already opened by terminal service for profile: ${profile.name}`);
         logCheckpoint('terminal-window-opened');
 
-        // Send welcome message via PTY showing the actual execution mode
-        // OPTIMIZATION: Fire-and-forget to avoid blocking response
+        // Send welcome message via terminal service showing the actual execution mode
         const executionModeInfo = isContainerMode ? 'Container isolation enabled' : 'Unrestricted access';
-        const welcomePtyCommand = `echo "🔒 Terminal Profile: ${profile.name}" && echo "📁 Working directory: ${resolvedWorkingDirectory}" && echo "⚡ Session: ${sessionId}" && echo "🛡️ ${executionModeInfo}"`;
+        const welcomeCommand = `echo "🔒 Terminal Profile: ${profile.name}" && echo "📁 Working directory: ${resolvedWorkingDirectory}" && echo "⚡ Session: ${sessionId}" && echo "🛡️ ${executionModeInfo}"`;
 
-        // Non-blocking welcome message - don't wait for it to complete
-        deps.terminalService.executeCommandInSession(sessionId, welcomePtyCommand, options)
-          .then(() => console.log(`📝 [TerminalProfileRouter] Welcome message sent via PTY`))
-          .catch((ptyError) => console.warn(`⚠️ [TerminalProfileRouter] Failed to send welcome message via PTY: ${ptyError}`));
+        // Non-blocking welcome message
+        deps.terminalService.executeCommandInSession(sessionId, welcomeCommand, options)
+          .then(() => console.log(`📝 [TerminalProfileRouter] Welcome message sent`))
+          .catch((welcomeError) => console.warn(`⚠️ [TerminalProfileRouter] Failed to send welcome message: ${welcomeError}`));
       } catch (terminalError) {
         const errorMessage = terminalError instanceof Error ? terminalError.message : String(terminalError);
 

@@ -83,16 +83,16 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     }
 
     if (this.oneShot) {
-      if (typeof this.oneShot === 'string') {
-        // Suppress one-shot mode banner - go straight to execution
-        await this.executeOneShot(command, this.oneShot, sessionPath, sessionId);
-        return;
-      } else {
-        console.log('\n⚡ One-shot mode: Claude CLI configured but not started interactively');
-        console.log('💡 To start Claude CLI manually when ready, run:');
-        console.log(`   ${command}`);
-        console.log(`🎯 Your agent "${serverName}" is ready and configured`);
-        return;
+        if (typeof this.oneShot === 'string') {
+          // Suppress one-shot mode banner - go straight to execution
+          await this.executeOneShot(command, this.oneShot, sessionPath, sessionId);
+          return;
+        } else {
+          console.log('\n⚡ One-shot mode: Claude CLI configured but not started interactively');
+          console.log('💡 To start Claude CLI manually when ready, run:');
+          console.log(`   ${command}`);
+          console.log(`🎯 Your agent "${serverName}" is ready and configured`);
+          return;
       }
     }
 
@@ -115,7 +115,6 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       AGLIT_SESSION_ID: sessionId,
-      HOME: sessionPath,
     };
 
     // Build args - include session ID and initial message if provided
@@ -207,7 +206,6 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       AGLIT_SESSION_ID: sessionId,
-      HOME: sessionPath,
     };
 
     const workingDirectory = process.cwd();
@@ -223,11 +221,44 @@ export class ClaudeCliHandler extends BaseCommandHandler {
 
     const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
     const sandboxReadDirs = this.getSandboxReadOnlyDirectories([claudeCliPath]);
+
+    if (this.headless) {
+      const pty = require('node-pty');
+      const columns = Number(process.stdout?.columns) || Number(process.env.COLUMNS) || 120;
+      const rows = Number(process.stdout?.rows) || Number(process.env.LINES) || 30;
+
+      await new Promise<void>((resolve) => {
+        const ptyProcess = pty.spawn(nodeExecutable, args, {
+          cwd: workingDirectory,
+          env,
+          cols: columns,
+          rows,
+          name: 'xterm-256color'
+        });
+
+        ptyProcess.onData((chunk: string) => {
+          process.stdout.write(chunk);
+        });
+
+        ptyProcess.onExit(async () => {
+          await this.removeBypassPermissionsFlag(sessionPath);
+          resolve();
+        });
+
+        ptyProcess.on('error', async () => {
+          await this.removeBypassPermissionsFlag(sessionPath);
+          resolve();
+        });
+      });
+
+      return;
+    }
+
     const { child: claudeProcess } = await this.spawnSandboxedProcess(
       nodeExecutable,
       args,
       {
-        stdio: ['ignore', 'inherit', 'inherit'],
+        stdio: 'inherit',
         cwd: workingDirectory,
         env
       },
@@ -265,7 +296,6 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       AGLIT_SESSION_ID: sessionId,
-      HOME: sessionPath,
     };
 
     // Pass session ID to Claude CLI

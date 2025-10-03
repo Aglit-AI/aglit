@@ -450,6 +450,34 @@ export function AgentSessionDialog({
           return;
         }
 
+        if (event.type === 'thinking_full_replace') {
+          const normalizedChunk = typeof event.data === 'string'
+            ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+            : '';
+
+          if (!normalizedChunk.trim()) {
+            setCurrentSession(prev => prev
+              ? { ...prev, lastActivity: new Date() }
+              : prev);
+            return;
+          }
+
+          streamingAccumulator = normalizedChunk;
+          setStreamingOutput(filterStatusLines(streamingAccumulator));
+
+          const kind: ThinkingLogEntry['kind'] = normalizedChunk.toLowerCase().includes('tokens used')
+            ? 'status'
+            : 'thinking';
+
+          setThinkingLog([{ id: typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-replacement`, text: normalizedChunk, timestamp: new Date(), kind }]);
+
+          setCurrentSession(prev => prev
+            ? { ...prev, lastActivity: new Date() }
+            : prev);
+
+          return;
+        }
+
         if (event.type === 'thinking') {
           const normalizedChunk = typeof event.data === 'string'
             ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
@@ -463,8 +491,8 @@ export function AgentSessionDialog({
           }
 
           if (providerForRequest === 'claude') {
-            streamingAccumulator = normalizedChunk;
-            setStreamingOutput(filterStatusLines(streamingAccumulator));
+            // Claude now uses thinking_full_replace; ignore legacy streaming chunks.
+            return;
           }
 
           const kind: ThinkingLogEntry['kind'] = normalizedChunk.toLowerCase().includes('tokens used')
@@ -852,13 +880,27 @@ export function AgentSessionDialog({
     if (!isOpen) return;
 
     const trimmedInitial = (initialMessage || '').trim();
+    const providerReady = selectedProvider === provider;
+    if (!providerReady) {
+      return;
+    }
+
     if (autoLaunch && trimmedInitial && !autoLaunchTriggeredRef.current && !loading) {
       autoLaunchTriggeredRef.current = true;
       setMessage('');
       executeMessage(trimmedInitial);
       onAutoLaunchComplete?.();
     }
-  }, [autoLaunch, executeMessage, initialMessage, isOpen, loading, onAutoLaunchComplete]);
+  }, [
+    autoLaunch,
+    executeMessage,
+    initialMessage,
+    isOpen,
+    loading,
+    onAutoLaunchComplete,
+    provider,
+    selectedProvider
+  ]);
 
   useEffect(() => {
     if (!recentTargetUpdate) return;
