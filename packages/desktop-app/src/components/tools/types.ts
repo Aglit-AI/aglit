@@ -12,6 +12,7 @@ export interface ToolFormState {
   language: string;
   setup: string;
   codeFilePath: string;
+  implementationContent: string;
   browserStartUrl: string;
   browserWorkflow: string;
   maxTimeout: string;

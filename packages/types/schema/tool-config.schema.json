@@ -34,14 +34,14 @@
     },
     "implementationFiles": {
       "type": "array",
-      "description": "Files to write under implementation/ when updating a tool.",
+      "description": "Files to write inside the tool directory when updating a tool.",
       "items": {
         "$ref": "#/definitions/ImplementationFile"
       }
     },
     "mainScript": {
       "type": "string",
-      "description": "Content for main.sh when updating a tool."
+      "description": "Content for the tool's entry script (main.js, main.sh, or main.actions)."
     },
     "createBackup": {
       "type": "boolean",
@@ -116,7 +116,7 @@
       "properties": {
         "path": {
           "type": "string",
-          "description": "Relative path inside implementation/ (e.g. utils/helpers.ts)."
+          "description": "Relative path inside the tool directory (e.g. support/helpers.ts)."
         },
         "content": {
           "type": "string",

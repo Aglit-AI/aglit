@@ -34,14 +34,14 @@ interface PlanOption {
 const planOptions: PlanOption[] = [
   {
     id: 'Free',
-    name: 'Free Plan',
+    name: 'Free Trial',
     tier: 'free',
     price: '$0/month',
     description: 'Basic features for quick trials',
     features: [
-      'For personal use only',
-      'Agents can be used, but only in limited contexts',
-      'No commercialization allowed'
+      'For testing only',
+      'No commercialization allowed',
+      'Trial expires in 2 weeks'
     ],
     icon: <Star className="h-6 w-6" />,
     gradient: 'from-gray-400 to-gray-500'
@@ -54,7 +54,7 @@ const planOptions: PlanOption[] = [
     description: 'For individual creators and power users',
     features: [
       'Agents can be enabled for use anywhere',
-      'No monetization or commercialization rights'
+      'No commercialization allowed',
     ],
     icon: <Crown className="h-6 w-6" />,
     gradient: 'from-blue-400 to-indigo-500',
@@ -67,7 +67,8 @@ const planOptions: PlanOption[] = [
     price: '$20/month per seat',
     description: 'For teams applying agents in their business',
     features: [
-      'Agents can be used for internal business purposes only'
+      'Agents can be used for internal business purposes only',
+      'No commercialization allowed',
     ],
     icon: <Users className="h-6 w-6" />,
     gradient: 'from-purple-400 to-pink-500'

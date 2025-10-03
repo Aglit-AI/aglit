@@ -4,6 +4,8 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { randomUUID } from 'crypto';
+import { ensureToolDirectory, sanitizeSessionId, ToolDirectoryInfo } from '../../../../utils/tool-filesystem';
 
 type WriteToolResult = {
   toolId: string;
@@ -16,7 +18,7 @@ type WriteToolResult = {
 };
 
 /**
- * Tool for creating runnable custom tools under ~/.aglit-ai/tools/<tool-id>/
+ * Tool for creating runnable custom tools under ~/.aglit-ai/tools/<session-id>/<tool-id>/
  * Supports script-based tools (Node.js) and web automation workflows.
  */
 export class CreateToolTool extends BaseAgentBuilderTool {
@@ -29,7 +31,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Create a new tool under ~/.aglit-ai/tools/<tool-id>/. For scripts supply JavaScript code; for browser automations provide recorded WAP actions. Always test the generated files afterwards.';
+    return 'Create a new tool under ~/.aglit-ai/tools/<session-id>/<tool-id>/. For scripts supply JavaScript code for main.js; for browser automations provide recorded WAP actions to seed main.actions. Always test the generated files afterwards.';
   }
 
   get shortDescription(): string {
@@ -64,7 +66,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
     };
   }
 
-  async execute(rawArgs: Record<string, any>, _context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(rawArgs: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       const args = rawArgs as ToolBuilderRequest;
       const { name, description, category, type, script, webAutomation } = args;
@@ -81,13 +83,21 @@ export class CreateToolTool extends BaseAgentBuilderTool {
         return this.createErrorResult('webAutomation.wapActions must contain recorded actions when type=web_automation.');
       }
 
+      const existingToolSummary = await this.getExistingToolSummary();
+      const normalizedName = name.trim().toLowerCase();
+      if (existingToolSummary.names.has(normalizedName)) {
+        return this.createErrorResult(`A custom tool named "${name}" already exists. Choose a different name.`);
+      }
+
       const creation = this.writeToolFiles({
         name,
         description,
         category,
         type,
         script,
-        webAutomation
+        webAutomation,
+        sessionId: context?.sessionId,
+        existingToolIds: existingToolSummary.ids
       });
 
       const messageParts = [
@@ -122,14 +132,17 @@ export class CreateToolTool extends BaseAgentBuilderTool {
     type: string;
     script?: ToolBuilderRequest['script'];
     webAutomation?: ToolBuilderRequest['webAutomation'];
+    sessionId?: string;
+    existingToolIds: Set<string>;
   }): WriteToolResult {
     const homeDir = os.homedir();
     const toolsRoot = path.join(homeDir, '.aglit-ai', 'tools');
     fs.mkdirSync(toolsRoot, { recursive: true });
 
-    const toolId = this.generateToolId(params.name, toolsRoot);
-    const toolPath = path.join(toolsRoot, toolId);
-    fs.mkdirSync(toolPath, { recursive: true });
+    const toolId = this.generateToolId(params.name, toolsRoot, params.sessionId, params.existingToolIds);
+    params.existingToolIds.add(toolId);
+    const preparedDir: ToolDirectoryInfo = ensureToolDirectory(toolId, params.sessionId);
+    const { toolPath, sessionId } = preparedDir;
 
     const createdFiles: string[] = [];
     const notes: string[] = [];
@@ -139,7 +152,9 @@ export class CreateToolTool extends BaseAgentBuilderTool {
       name: params.name,
       description: params.description,
       category: params.category,
-      type: params.type
+      type: params.type,
+      sessionId,
+      storagePath: `${sessionId}/${toolId}`,
     };
 
     if (params.type === 'script') {
@@ -147,70 +162,61 @@ export class CreateToolTool extends BaseAgentBuilderTool {
         throw new Error('Script configuration missing - provide script.code when type=script.');
       }
       const scriptConfig = params.script;
-      const implementationDir = path.join(toolPath, 'implementation');
-      fs.mkdirSync(implementationDir, { recursive: true });
-
-      const mainJsPath = path.join(implementationDir, 'main.js');
-      fs.writeFileSync(mainJsPath, `${scriptConfig.code}\n`, 'utf-8');
-      createdFiles.push('implementation/main.js');
-
       const mainShPath = path.join(toolPath, 'main.sh');
-      fs.writeFileSync(mainShPath, this.buildLauncherScript('node "$SCRIPT_DIR/implementation/main.js" "$@"'), { mode: 0o755 });
+      fs.writeFileSync(mainShPath, `${scriptConfig.code}\n`, { encoding: 'utf-8', mode: 0o755 });
       createdFiles.push('main.sh');
       entryPoint = 'main.sh';
 
       metadata = {
         ...metadata,
+        entryPoint,
         inputSchema: sanitizeSchema(scriptConfig.parameters) || { type: 'object', properties: {} },
         outputSchema: sanitizeSchema(scriptConfig.outputs) || { type: 'object', properties: {} },
-        language: scriptConfig.language || 'javascript',
+        language: scriptConfig.language || 'bash',
         maxTimeout: scriptConfig.maxTimeout || 30000
       };
 
-      notes.push('Edit implementation/main.js to customize behaviour. main.sh already invokes it with Node.js.');
+      notes.push('Edit main.sh to customize behaviour. It is executable and runs directly from the tool directory.');
     } else {
       if (!params.webAutomation) {
         throw new Error('webAutomation configuration missing - provide wapActions when type=web_automation.');
       }
       const automationConfig = params.webAutomation;
-      const workflowPath = path.join(toolPath, 'workflow.json');
-      const workflowPayload = {
-        actions: automationConfig.wapActions,
-        replayMode: automationConfig.replayMode || 'smart',
+      const actionsPath = path.join(toolPath, 'main.actions');
+      const actionsPayload = {
+        version: 1,
+        description: params.description,
+        actions: automationConfig.wapActions || [],
         parameters: sanitizeSchema(automationConfig.parameters) || { type: 'object', properties: {} },
         selectors: automationConfig.selectors || {},
         baseUrl: automationConfig.baseUrl || '',
-        maxTimeout: automationConfig.maxTimeout || 60000
+        maxTimeout: automationConfig.maxTimeout || 60000,
+        notes: [
+          'Each action receives (inputs, history). Reference previous results via history[index].output.*',
+          'Populate the actions array with browser tool invocations and provide required inputs.'
+        ]
       };
-      fs.writeFileSync(workflowPath, JSON.stringify(workflowPayload, null, 2), 'utf-8');
-      createdFiles.push('workflow.json');
-
-      const mainShPath = path.join(toolPath, 'main.sh');
-      const scriptBody = [
-        'WORKFLOW_FILE="$SCRIPT_DIR/workflow.json"',
-        'echo "Replay the workflow defined in $WORKFLOW_FILE using your preferred browser automation runner."',
-        'echo "This scaffold does not execute actions automatically."'
-      ].join('\n');
-      fs.writeFileSync(mainShPath, this.buildLauncherScript(scriptBody, false), { mode: 0o755 });
-      createdFiles.push('main.sh');
-      entryPoint = 'main.sh';
+      fs.writeFileSync(actionsPath, JSON.stringify(actionsPayload, null, 2), 'utf-8');
+      createdFiles.push('main.actions');
+      entryPoint = 'main.actions';
 
       metadata = {
         ...metadata,
-        workflowPath: 'workflow.json',
-        replayMode: workflowPayload.replayMode,
-        baseUrl: workflowPayload.baseUrl,
-        maxTimeout: workflowPayload.maxTimeout
+        entryPoint,
+        actionsPath: 'main.actions',
+        replayMode: actionsPayload.actions?.length ? (automationConfig.replayMode || 'smart') : undefined,
+        baseUrl: actionsPayload.baseUrl,
+        maxTimeout: actionsPayload.maxTimeout
       };
 
-      notes.push('Implement browser automation by consuming workflow.json inside main.sh or replace the entrypoint with your own runner.');
+      notes.push('Populate main.actions with browser tool calls. Each action can reference prior outputs via the history object.');
     }
 
     const metadataPath = path.join(toolPath, 'metadata.json');
     fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2), 'utf-8');
     createdFiles.push('metadata.json');
 
-    notes.push('Run update_tool to iterate on main.sh or implementation files.');
+    notes.push('Use update_tool to iterate on the entry script or supporting assets within this folder.');
 
     return {
       toolId,
@@ -222,32 +228,52 @@ export class CreateToolTool extends BaseAgentBuilderTool {
       notes
     };
   }
-
-  private buildLauncherScript(command: string, setEpipe = true): string {
-    const header = ['#!/bin/bash'];
-    header.push('set -euo pipefail');
-    if (setEpipe) {
-      header.push('IFS=$\'\n\'');
-    }
-    header.push('SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"');
-    header.push(command);
-    return `${header.join('\n')}\n`;
-  }
-
-  private generateToolId(name: string, toolsRoot: string): string {
-    const base = name
+  private generateToolId(name: string, toolsRoot: string, sessionId: string | undefined, existingToolIds: Set<string>): string {
+    const sanitizedName = name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
       || 'tool';
 
-    let candidate = base;
-    let counter = 1;
-    while (fs.existsSync(path.join(toolsRoot, candidate))) {
-      counter += 1;
-      candidate = `${base}-${counter}`;
-    }
+    const namespace = sanitizedName ? `${sanitizedName}-` : '';
+    const searchRoot = sessionId ? path.join(toolsRoot, sanitizeSessionId(sessionId)) : toolsRoot;
+    fs.mkdirSync(searchRoot, { recursive: true });
+
+    let candidate = '';
+    do {
+      candidate = `${namespace}${randomUUID()}`;
+    } while (
+      existingToolIds.has(candidate) ||
+      fs.existsSync(path.join(searchRoot, candidate))
+    );
+
     return candidate;
+  }
+
+  private async getExistingToolSummary(): Promise<{ ids: Set<string>; names: Set<string> }> {
+    const ids = new Set<string>();
+    const names = new Set<string>();
+
+    if (!this.userToolsService || typeof this.userToolsService.getCustomTools !== 'function') {
+      return { ids, names };
+    }
+
+    try {
+      const tools = await this.userToolsService.getCustomTools('default-user');
+      for (const tool of tools) {
+        if (tool?.id) {
+          ids.add(tool.id);
+        }
+        const toolName = tool?.tool?.name;
+        if (toolName && typeof toolName === 'string') {
+          names.add(toolName.trim().toLowerCase());
+        }
+      }
+    } catch (error) {
+      console.warn('[CreateToolTool] Failed to load existing tool summary:', error);
+    }
+
+    return { ids, names };
   }
 }
 

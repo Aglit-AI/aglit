@@ -283,7 +283,7 @@ export function SchemaEditor({
               }`}
             >
               <Eye size={16} />
-              Visual Editor
+              Visual
             </button>
             <button
               onClick={() => setViewMode('json')}
@@ -294,7 +294,7 @@ export function SchemaEditor({
               }`}
             >
               <Code size={16} />
-              JSON Editor
+              JSON
             </button>
           </div>
         </div>

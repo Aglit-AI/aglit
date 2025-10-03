@@ -3,10 +3,15 @@ import { ToolExecutionContext } from '../../../tool-registry';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 import * as fs from 'fs';
 import * as path from 'path';
+import {
+  resolveEntryPoint,
+  resolveToolDirectory,
+  touchToolIndexEntry
+} from '../../../../utils/tool-filesystem';
 
 /**
- * Tool for updating existing custom tools in ~/.aglit-ai/tools/<tool-id>/
- * Supports updating main.sh and implementation files with backup
+ * Tool for updating existing custom tools in ~/.aglit-ai/tools/<session-id>/<tool-id>/
+ * Supports updating the entry script and additional assets with backup support.
  */
 export class UpdateToolTool extends BaseAgentBuilderTool {
   get id(): string {
@@ -18,7 +23,7 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Update an existing custom tool at ~/.aglit-ai/tools/<tool-id>/. Can update main.sh script and implementation files. Automatically creates backups before updating. Perfect for iterating on Doordash tools, fixing bugs, or adding new features.';
+    return 'Update an existing custom tool at ~/.aglit-ai/tools/<session-id>/<tool-id>/. Can update the entry script and supporting files. Automatically creates backups before updating. Perfect for iterating on Doordash tools, fixing bugs, or adding new features.';
   }
 
   get shortDescription(): string {
@@ -58,13 +63,10 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
         return this.createErrorResult('toolId is required');
       }
 
-      const homeDir = process.env.HOME || process.env.USERPROFILE || '';
-      const toolsDir = path.join(homeDir, '.aglit-ai', 'tools');
-      const toolPath = path.join(toolsDir, toolId);
+      const toolPath = resolveToolDirectory(toolId, context?.sessionId);
 
-      // Verify tool exists
-      if (!fs.existsSync(toolPath)) {
-        return this.createErrorResult(`Tool not found: ${toolId}. Path: ${toolPath}`);
+      if (!toolPath) {
+        return this.createErrorResult(`Tool not found: ${toolId}. Looked for session-specific directory but could not resolve it.`);
       }
 
       const updatedFiles: string[] = [];
@@ -76,53 +78,91 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
         backupPath = path.join(toolPath, `backup-${timestamp}`);
         fs.mkdirSync(backupPath, { recursive: true });
 
-        // Backup main.sh
-        const mainShPath = path.join(toolPath, 'main.sh');
-        if (fs.existsSync(mainShPath)) {
-          fs.copyFileSync(mainShPath, path.join(backupPath, 'main.sh'));
+        // Backup primary entry point (main.js, main.sh, or main.actions)
+        const entryPoint = resolveEntryPoint(toolPath);
+        if (entryPoint && fs.existsSync(entryPoint.absolutePath)) {
+          const backupEntryPath = path.join(backupPath, entryPoint.relativePath);
+          fs.mkdirSync(path.dirname(backupEntryPath), { recursive: true });
+          fs.copyFileSync(entryPoint.absolutePath, backupEntryPath);
         }
 
-        // Backup implementation directory
-        const implDir = path.join(toolPath, 'implementation');
-        if (fs.existsSync(implDir)) {
-          const backupImplDir = path.join(backupPath, 'implementation');
-          fs.mkdirSync(backupImplDir, { recursive: true });
-          const files = fs.readdirSync(implDir);
-          for (const file of files) {
-            fs.copyFileSync(
-              path.join(implDir, file),
-              path.join(backupImplDir, file)
-            );
+        // Backup remaining files (shallow copy of directory structure)
+        const entries = fs.readdirSync(toolPath, { withFileTypes: true });
+        for (const entry of entries) {
+          if (entry.name === path.basename(backupPath)) {
+            continue;
+          }
+          const source = path.join(toolPath, entry.name);
+          const destination = path.join(backupPath, entry.name);
+
+          if (entry.isDirectory()) {
+            fs.cpSync(source, destination, { recursive: true });
+          } else if (entry.isFile()) {
+            fs.mkdirSync(path.dirname(destination), { recursive: true });
+            fs.copyFileSync(source, destination);
           }
         }
 
         this.logExecution(`Created backup at ${backupPath}`);
       }
 
-      // Update main.sh if provided
+      // Update primary entry script if provided
       if (mainScript) {
-        const mainShPath = path.join(toolPath, 'main.sh');
-        fs.writeFileSync(mainShPath, mainScript, { mode: 0o755 });
-        updatedFiles.push('main.sh');
-        this.logExecution(`Updated main.sh for ${toolId}`);
+        const entryPoint = resolveEntryPoint(toolPath);
+
+        if (!entryPoint) {
+          const trimmed = mainScript.trim();
+          let defaultFile = 'main.js';
+          if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+            defaultFile = 'main.actions';
+          } else if (trimmed.startsWith('#!') || trimmed.includes('bash')) {
+            defaultFile = 'main.sh';
+          }
+
+          const defaultPath = path.join(toolPath, defaultFile);
+          if (defaultFile.endsWith('.sh')) {
+            fs.writeFileSync(defaultPath, mainScript, { mode: 0o755, encoding: 'utf-8' });
+          } else {
+            fs.writeFileSync(defaultPath, mainScript, { encoding: 'utf-8' });
+          }
+          updatedFiles.push(defaultFile);
+          this.logExecution(`Created default ${defaultFile} for ${toolId}`);
+        } else {
+          const isShell = entryPoint.type === 'main-sh';
+          if (isShell) {
+            fs.writeFileSync(entryPoint.absolutePath, mainScript, { mode: 0o755, encoding: 'utf-8' });
+          } else {
+            fs.writeFileSync(entryPoint.absolutePath, mainScript, 'utf-8');
+          }
+          updatedFiles.push(entryPoint.relativePath);
+          this.logExecution(`Updated ${entryPoint.relativePath} for ${toolId}`);
+        }
       }
 
       // Update implementation files if provided
       if (Array.isArray(implementationFiles) && implementationFiles.length > 0) {
-        const implDir = path.join(toolPath, 'implementation');
-        fs.mkdirSync(implDir, { recursive: true });
-
         for (const file of implementationFiles) {
           if (!file || typeof file.path !== 'string') {
             continue;
           }
 
-          const sanitizedPath = file.path.replace(/\\/g, '/').replace(/^\/+/, '');
-          const filePath = path.join(implDir, sanitizedPath);
-          fs.mkdirSync(path.dirname(filePath), { recursive: true });
-          fs.writeFileSync(filePath, typeof file.content === 'string' ? file.content : '', { mode: 0o644 });
-          updatedFiles.push(`implementation/${sanitizedPath}`);
-          this.logExecution(`Updated implementation/${sanitizedPath}`);
+          const sanitizedPath = file.path.replace(/\\/g, '/').replace(/^\.+\/+/, '').replace(/^\/+/, '');
+          if (!sanitizedPath) {
+            continue;
+          }
+
+          const targetPath = path.join(toolPath, sanitizedPath);
+          const normalized = path.normalize(targetPath);
+          const isInsideTool = normalized === toolPath || normalized.startsWith(`${toolPath}${path.sep}`);
+          if (!isInsideTool) {
+            this.logExecution(`Skipped unsafe path outside tool directory: ${sanitizedPath}`);
+            continue;
+          }
+
+          fs.mkdirSync(path.dirname(normalized), { recursive: true });
+          fs.writeFileSync(normalized, typeof file.content === 'string' ? file.content : '', { mode: 0o644, encoding: 'utf-8' });
+          updatedFiles.push(sanitizedPath);
+          this.logExecution(`Updated ${sanitizedPath}`);
         }
       }
 
@@ -132,6 +172,8 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
         updatedFiles,
         backupPath: backupPath || undefined
       };
+
+      touchToolIndexEntry(toolId);
 
       this.logExecution('Tool updated successfully', {
         toolId,

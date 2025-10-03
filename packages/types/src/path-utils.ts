@@ -12,22 +12,26 @@ export class PathManager {
   static findWorkspaceRoot(): string | null {
     let currentDir = process.cwd();
 
+    let fallbackCandidate: string | null = null;
+
     while (currentDir !== path.dirname(currentDir)) {
       try {
-        const fs = require('fs');
         const hasPackages = fs.existsSync(path.join(currentDir, 'packages'));
-        const hasPackageJson = fs.existsSync(path.join(currentDir, 'package.json'));
+        const packageJsonPath = path.join(currentDir, 'package.json');
+        const hasPackageJson = fs.existsSync(packageJsonPath);
 
         if (hasPackages && hasPackageJson) {
-          // Additional verification: check if this looks like our workspace
-          const packageJsonPath = path.join(currentDir, 'package.json');
           const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+          const workspacesField = packageJson.workspaces;
+          const hasWorkspaces = Array.isArray(workspacesField) ||
+            (typeof workspacesField === 'object' && workspacesField !== null);
 
-          // Check for workspace indicators
-          if (packageJson.workspaces || packageJson.name?.includes('enterprise') ||
-              (packageJson.scripts && Object.keys(packageJson.scripts).some(script =>
-                script.includes('workspace') || script.includes('package')))) {
+          if (hasWorkspaces) {
             return currentDir;
+          }
+
+          if (!fallbackCandidate) {
+            fallbackCandidate = currentDir;
           }
         }
       } catch (error) {
@@ -37,7 +41,7 @@ export class PathManager {
       currentDir = path.dirname(currentDir);
     }
 
-    return null;
+    return fallbackCandidate;
   }
 
   /**

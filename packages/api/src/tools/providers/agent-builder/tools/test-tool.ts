@@ -1,16 +1,16 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../../tool-registry';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
-import * as fs from 'fs';
-import * as path from 'path';
 import { promisify } from 'util';
 import { exec } from 'child_process';
+import { resolveEntryPoint, resolveToolDirectory } from '../../../../utils/tool-filesystem';
 
 const execAsync = promisify(exec);
 
 /**
- * Tool for testing custom tools in ~/.aglit-ai/tools/<tool-id>/
- * Executes main.sh with provided arguments and captures output
+ * Tool for testing custom tools in ~/.aglit-ai/tools/<session-id>/<tool-id>/
+ * Executes the tool's entry script (main.sh) with provided arguments and captures output.
+ * Declarative main.actions flows are surfaced for manual replay instead of direct execution.
  */
 export class TestToolTool extends BaseAgentBuilderTool {
   get id(): string {
@@ -22,7 +22,7 @@ export class TestToolTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Test an existing custom tool by executing its main.sh script with provided arguments. Captures stdout, stderr, and exit code. Perfect for validating Doordash tools, debugging issues, or verifying tool behavior before deployment.';
+    return 'Test an existing custom tool by executing its entry script (main.sh) with provided arguments. Declarative main.actions flows are surfaced with guidance for manual replay instead of direct execution. Captures stdout, stderr, and exit code to validate behaviour before deployment.';
   }
 
   get shortDescription(): string {
@@ -43,7 +43,7 @@ export class TestToolTool extends BaseAgentBuilderTool {
       properties: {
         toolId: {
           type: 'string',
-          description: 'Tool ID (directory name in ~/.aglit-ai/tools/)'
+          description: 'Tool ID (folder name under ~/.aglit-ai/tools/<session-id>/)'
         },
         action: {
           type: 'string',
@@ -87,22 +87,32 @@ export class TestToolTool extends BaseAgentBuilderTool {
         return this.createErrorResult('toolId is required');
       }
 
-      const homeDir = process.env.HOME || process.env.USERPROFILE || '';
-      const toolsDir = path.join(homeDir, '.aglit-ai', 'tools');
-      const toolPath = path.join(toolsDir, toolId);
-      const mainShPath = path.join(toolPath, 'main.sh');
+      const toolPath = resolveToolDirectory(toolId, context?.sessionId);
 
-      // Verify tool exists
-      if (!fs.existsSync(toolPath)) {
-        return this.createErrorResult(`Tool not found: ${toolId}. Path: ${toolPath}`);
+      if (!toolPath) {
+        return this.createErrorResult(`Tool not found: ${toolId}. Could not resolve session-scoped directory.`);
       }
 
-      if (!fs.existsSync(mainShPath)) {
-        return this.createErrorResult(`main.sh not found for tool: ${toolId}. Path: ${mainShPath}`);
+      const entryPoint = resolveEntryPoint(toolPath);
+      if (!entryPoint) {
+        return this.createErrorResult(`Entry point not found for tool: ${toolId}. Expected main.sh or main.actions within ${toolPath}.`);
+      }
+
+      if (entryPoint.type === 'main-actions') {
+        return this.createErrorResult(
+          'main.actions workflows are declarative and not directly executable. Use the browser tool suite to replay these actions instead of test_tool.'
+        );
       }
 
       // Build command
-      let command = `cd "${toolPath}" && ./main.sh`;
+      let command = `cd "${toolPath}" && `;
+      if (entryPoint.type === 'main-sh') {
+        command += `./${entryPoint.relativePath}`;
+      } else if (entryPoint.type === 'main-js') {
+        command += `node ${entryPoint.relativePath}`;
+      } else {
+        command += `./${entryPoint.relativePath}`;
+      }
 
       if (action) {
         command += ` ${action}`;

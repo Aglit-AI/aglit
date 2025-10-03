@@ -1,6 +1,5 @@
 import { Request, Response } from 'express';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { inject, injectable, delay } from 'tsyringe';
 
@@ -10,6 +9,7 @@ import { OAuthManager } from '../../tools/auth/oauth-manager';
 import { ToolRegistry } from '../../tools/tool-registry';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { ToolsProviderService } from './tools-provider-service';
+import { ensureToolDirectory, getToolIndexEntry, resolveToolDirectory } from '../../utils/tool-filesystem';
 
 interface StoredCustomToolRecord {
   id: string;
@@ -46,6 +46,10 @@ export interface CustomToolApiModel {
   testCases: any[];
   version: number;
   isLatest: boolean;
+  storage?: {
+    sessionId?: string;
+    relativePath?: string;
+  };
 }
 
 const HIDDEN_TOOLS = new Set(['get_system_prompt', 'conversation_complete']);
@@ -359,7 +363,13 @@ export class UserToolsService {
       throw new Error('Implementation file path is required for code tools');
     }
 
-    const baseDir = path.join(os.homedir(), '.aglit-ai', 'tools', toolId);
+    let resolved = resolveToolDirectory(toolId);
+    if (!resolved) {
+      const indexEntry = getToolIndexEntry(toolId);
+      const ensured = ensureToolDirectory(toolId, indexEntry?.sessionId);
+      resolved = ensured.toolPath;
+    }
+    const baseDir = resolved || path.join(process.env.HOME || process.env.USERPROFILE || '', '.aglit-ai', 'tools', toolId);
     const normalizedBase = path.normalize(baseDir);
 
     if (!fs.existsSync(normalizedBase) || !fs.statSync(normalizedBase).isDirectory()) {
@@ -377,8 +387,13 @@ export class UserToolsService {
       throw new Error('Implementation file must reside inside the tool directory');
     }
 
-    if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
-      throw new Error(`Implementation file not found: ${path.relative(normalizedBase, candidate)}`);
+    if (!fs.existsSync(candidate)) {
+      fs.mkdirSync(path.dirname(candidate), { recursive: true });
+    }
+
+    const stats = fs.existsSync(candidate) ? fs.statSync(candidate) : null;
+    if (stats && !stats.isFile()) {
+      throw new Error(`Implementation path must point to a file: ${path.relative(normalizedBase, candidate)}`);
     }
 
     const relativePath = path.relative(normalizedBase, candidate);
@@ -392,6 +407,14 @@ export class UserToolsService {
       console.log('[USER-TOOLS] toApiModel returning code path:', codeBody.filePath);
     }
 
+    const indexEntry = getToolIndexEntry(record.id || record.tool.id || '');
+    const storage = indexEntry
+      ? {
+          sessionId: indexEntry.sessionId,
+          relativePath: indexEntry.relativePath,
+        }
+      : undefined;
+
     return {
       id: record.id,
       tool: record.tool,
@@ -400,6 +423,7 @@ export class UserToolsService {
       testCases: record.testCases,
       version: record.version || 0,
       isLatest: record.isLatest || true,
+      storage,
     };
   }
 
