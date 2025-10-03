@@ -90,7 +90,8 @@ const DEFAULT_ALLOWED_COMMANDS = [
 ];
 
 const DEFAULT_SECURITY_CONFIG: TerminalSecuritySettings = {
-  allowedDirectories: ['${workspace}', '${session}', '/tmp'],
+  allowedReadDirectories: ['${workspace}', '${session}', '/tmp'],
+  allowedWriteDirectories: ['${workspace}', '${session}', '/tmp'],
   allowedCommands: [...DEFAULT_ALLOWED_COMMANDS]
 };
 
@@ -105,7 +106,8 @@ export function TerminalPage() {
   const [newProfileDescription, setNewProfileDescription] = useState('');
   const [newProfileWorkingDir, setNewProfileWorkingDir] = useState('');
   const [securityConfig, setSecurityConfig] = useState<TerminalSecuritySettings>(() => ({
-    allowedDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedDirectories || [])],
+    allowedReadDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || [])],
+    allowedWriteDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || [])],
     allowedCommands: [...(DEFAULT_SECURITY_CONFIG.allowedCommands || [])]
   }));
   const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
@@ -152,13 +154,23 @@ export function TerminalPage() {
     }
 
     try {
-      const sanitizedDirectories = Array.from(
-        new Set((securityConfig.allowedDirectories || []).map(dir => dir.trim()).filter(Boolean))
+      const sanitizedReadDirectories = Array.from(
+        new Set((securityConfig.allowedReadDirectories || []).map(dir => dir.trim()).filter(Boolean))
       );
 
-      if (sanitizedDirectories.length === 0) {
-        sanitizedDirectories.push(...DEFAULT_SECURITY_CONFIG.allowedDirectories);
+      const sanitizedWriteDirectories = Array.from(
+        new Set((securityConfig.allowedWriteDirectories || []).map(dir => dir.trim()).filter(Boolean))
+      );
+
+      if (sanitizedReadDirectories.length === 0) {
+        sanitizedReadDirectories.push(...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || []));
       }
+
+      if (sanitizedWriteDirectories.length === 0) {
+        sanitizedWriteDirectories.push(...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || []));
+      }
+
+      const mergedReadDirectories = Array.from(new Set([...sanitizedReadDirectories, ...sanitizedWriteDirectories]));
 
       const sanitizedCommands = securityConfig.allowedCommands
         ? Array.from(new Set(securityConfig.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
@@ -184,7 +196,8 @@ export function TerminalPage() {
         settings: {
           securitySettings: {
             ...(workingDirectory ? { workingDirectory } : {}),
-            allowedDirectories: sanitizedDirectories,
+            allowedReadDirectories: mergedReadDirectories,
+            allowedWriteDirectories: sanitizedWriteDirectories,
             allowedCommands: effectiveCommands
           }
         }
@@ -202,7 +215,8 @@ export function TerminalPage() {
       setNewProfileDescription('');
       setNewProfileWorkingDir('');
       setSecurityConfig({
-        allowedDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedDirectories || [])],
+        allowedReadDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || [])],
+        allowedWriteDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || [])],
         allowedCommands: [...(DEFAULT_SECURITY_CONFIG.allowedCommands || [])]
       });
       setShowCreateModal(false);
@@ -264,13 +278,23 @@ export function TerminalPage() {
   };
 
   const handleSecurityUpdate = useCallback(async (profileId: string, config: TerminalSecuritySettings) => {
-    const sanitizedDirectories = Array.from(
-      new Set((config.allowedDirectories || []).map(dir => dir.trim()).filter(Boolean))
+    const sanitizedReadDirectories = Array.from(
+      new Set((config.allowedReadDirectories || []).map(dir => dir.trim()).filter(Boolean))
     );
 
-    if (sanitizedDirectories.length === 0) {
-      sanitizedDirectories.push(...DEFAULT_SECURITY_CONFIG.allowedDirectories);
+    const sanitizedWriteDirectories = Array.from(
+      new Set((config.allowedWriteDirectories || []).map(dir => dir.trim()).filter(Boolean))
+    );
+
+    if (sanitizedReadDirectories.length === 0) {
+      sanitizedReadDirectories.push(...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || []));
     }
+
+    if (sanitizedWriteDirectories.length === 0) {
+      sanitizedWriteDirectories.push(...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || []));
+    }
+
+    const mergedReadDirectories = Array.from(new Set([...sanitizedReadDirectories, ...sanitizedWriteDirectories]));
 
     const sanitizedCommands = config.allowedCommands
       ? Array.from(new Set(config.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
@@ -292,7 +316,8 @@ export function TerminalPage() {
 
     const securityPayload: TerminalSecuritySettings = {
       ...(workingDirectory ? { workingDirectory } : {}),
-      allowedDirectories: sanitizedDirectories,
+      allowedReadDirectories: mergedReadDirectories,
+      allowedWriteDirectories: sanitizedWriteDirectories,
       allowedCommands: effectiveCommands
     };
 
@@ -751,53 +776,103 @@ export function TerminalPage() {
                     </p>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
-                      Allowed Directories (one per line)
-                    </label>
-                    <textarea
-                      value={(securityConfig.allowedDirectories || []).join('\n')}
-                      onChange={e =>
-                        setSecurityConfig(prev => ({
-                          ...prev,
-                          allowedDirectories: e.target.value
-                            .split('\n')
-                            .map(dir => dir.trim())
-                            .filter(Boolean)
-                        }))
-                      }
-                      placeholder={'${workspace}\n${session}\n/tmp'}
-                      rows={3}
-                      className="w-full px-2 py-1 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
-                    />
-                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1 flex flex-wrap items-center gap-2">
-                      <span className="flex items-center gap-1">
-                        Use <code className="font-mono">{'${workspace}'}</code>
-                        <span className="group relative inline-flex items-center">
-                          <HelpCircle
-                            className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
-                            aria-label="Workspace placeholder information"
-                          />
-                          <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 px-2 py-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 shadow-lg z-10">
-                            Expands to the root of your current project workspace.
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
+                        Allowed Read Directories (one per line)
+                      </label>
+                      <textarea
+                        value={(securityConfig.allowedReadDirectories || []).join('\n')}
+                        onChange={e =>
+                          setSecurityConfig(prev => ({
+                            ...prev,
+                            allowedReadDirectories: e.target.value
+                              .split('\n')
+                              .map(dir => dir.trim())
+                              .filter(Boolean)
+                          }))
+                        }
+                        placeholder={'${workspace}\n${session}\n~\n/tmp'}
+                        rows={3}
+                        className="w-full px-2 py-1 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+                      />
+                      <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1 flex flex-wrap items-center gap-2">
+                        <span className="flex items-center gap-1">
+                          Use <code className="font-mono">{'${workspace}'}</code>
+                          <span className="group relative inline-flex items-center">
+                            <HelpCircle
+                              className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
+                              aria-label="Workspace placeholder information"
+                            />
+                            <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 px-2 py-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 shadow-lg z-10">
+                              Expands to the root of your current project workspace.
+                            </span>
                           </span>
                         </span>
-                      </span>
-                      <span>for the project directory and</span>
-                      <span className="flex items-center gap-1">
-                        <code className="font-mono">{'${session}'}</code>
-                        <span className="group relative inline-flex items-center">
-                          <HelpCircle
-                            className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
-                            aria-label="Session placeholder information"
-                          />
-                          <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 px-2 py-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 shadow-lg z-10">
-                            Resolves to the isolated storage directory for this agent session.
+                        <span>and</span>
+                        <span className="flex items-center gap-1">
+                          <code className="font-mono">{'${session}'}</code>
+                          <span className="group relative inline-flex items-center">
+                            <HelpCircle
+                              className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
+                              aria-label="Session placeholder information"
+                            />
+                            <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 px-2 py-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 shadow-lg z-10">
+                              Resolves to the isolated storage directory for this agent session.
+                            </span>
                           </span>
                         </span>
-                      </span>
-                      <span>for the agent session folder.</span>
-                    </p>
+                        <span>placeholders to scope what the agent may inspect.</span>
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
+                        Allowed Write Directories (one per line)
+                      </label>
+                      <textarea
+                        value={(securityConfig.allowedWriteDirectories || []).join('\n')}
+                        onChange={e =>
+                          setSecurityConfig(prev => ({
+                            ...prev,
+                            allowedWriteDirectories: e.target.value
+                              .split('\n')
+                              .map(dir => dir.trim())
+                              .filter(Boolean)
+                          }))
+                        }
+                        placeholder={'${session}\n${session_tools}\n/tmp'}
+                        rows={3}
+                        className="w-full px-2 py-1 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+                      />
+                      <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1 flex flex-wrap items-center gap-2">
+                        <span className="flex items-center gap-1">
+                          <code className="font-mono">{'${session}'}</code>
+                          <span className="group relative inline-flex items-center">
+                            <HelpCircle
+                              className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
+                              aria-label="Session placeholder information"
+                            />
+                            <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 px-2 py-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 shadow-lg z-10">
+                              Resolves to the isolated storage directory for this agent session.
+                            </span>
+                          </span>
+                        </span>
+                        <span className="flex items-center gap-1">
+                          <code className="font-mono">{'${session_tools}'}</code>
+                          <span className="group relative inline-flex items-center">
+                            <HelpCircle
+                              className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
+                              aria-label="Tool directory placeholder information"
+                            />
+                            <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 px-2 py-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 shadow-lg z-10">
+                              Points to ~/.aglit-ai/tools/&lt;session-id&gt; for the active session.
+                            </span>
+                          </span>
+                        </span>
+                        <span>so Only trusted output locations gain write access.</span>
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>

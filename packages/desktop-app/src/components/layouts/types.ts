@@ -36,7 +36,7 @@ export interface TabConfig {
   id: string;
   label: string;
   icon?: React.ReactNode;
-  component: React.ComponentType<{ item: any; [key: string]: any }>;
+  component: React.ComponentType<any>;
   badge?: string | number;
   additionalProps?: Record<string, any>;
 }
@@ -110,6 +110,7 @@ export interface DetailPanelProps<T> {
   subtitle?: string;
   quickActions?: QuickAction[];
   renderHeader?: (item: T) => React.ReactNode;
+  headerContent?: React.ReactNode;
   headerPaddingClassName?: string;
   tabPaddingClassName?: string;
   contentPaddingClassName?: string;
@@ -133,6 +134,5 @@ export interface DefaultListItemProps<T extends BaseListItem> {
   isSelected: boolean;
   onClick: () => void;
   icon?: React.ReactNode;
-  showStatus?: boolean;
   showTags?: boolean;
 }

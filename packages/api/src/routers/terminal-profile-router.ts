@@ -526,15 +526,20 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
 
       const options: TerminalSecurityOptions = {
         allowedCommands: securitySettings.allowedCommands,
-        allowedDirectories: securitySettings.allowedDirectories,
+        allowedReadDirectories: securitySettings.allowedReadDirectories,
+        allowedWriteDirectories: securitySettings.allowedWriteDirectories,
         enableNetworking: true, // Default to true for terminal access
         workingDirectory: effectiveWorkingDirectory,
         environmentVariables: securitySettings.environmentVariables || {},
         executionMode: selectedExecutionMode
       };
 
-      if (!options.allowedDirectories || options.allowedDirectories.length === 0) {
-        options.allowedDirectories = [options.workingDirectory || process.cwd()];
+      if (!options.allowedReadDirectories || options.allowedReadDirectories.length === 0) {
+        options.allowedReadDirectories = [options.workingDirectory || process.cwd()];
+      }
+
+      if (!options.allowedWriteDirectories || options.allowedWriteDirectories.length === 0) {
+        options.allowedWriteDirectories = [options.workingDirectory || process.cwd()];
       }
 
 
@@ -572,9 +577,15 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
             && securitySettings.allowedCommands.length > 0
             && !securitySettings.allowedCommands.includes('*');
 
-          const hasDirectoryRestrictions = Array.isArray(securitySettings.allowedDirectories)
-            && securitySettings.allowedDirectories.length > 0
-            && !securitySettings.allowedDirectories.includes('*');
+          const readDirs = securitySettings.allowedReadDirectories || [];
+          const writeDirs = securitySettings.allowedWriteDirectories || [];
+          const hasReadRestrictions = Array.isArray(readDirs)
+            && readDirs.length > 0
+            && !readDirs.includes('*');
+          const hasWriteRestrictions = Array.isArray(writeDirs)
+            && writeDirs.length > 0
+            && !writeDirs.includes('*');
+          const hasDirectoryRestrictions = hasReadRestrictions || hasWriteRestrictions;
 
           if (hasCommandRestrictions || hasDirectoryRestrictions) {
             console.log('🛡️ [TerminalProfileRouter] Launching sandboxed terminal window (rbash)');
@@ -672,11 +683,13 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         securitySettings: {
           executionMode: selectedExecutionMode,
           allowedCommands: options.allowedCommands || null,
-          allowedDirectories: options.allowedDirectories || null,
+          allowedReadDirectories: options.allowedReadDirectories || null,
+          allowedWriteDirectories: options.allowedWriteDirectories || null,
           environmentVariables: options.environmentVariables || {},
           hasRestrictions: Boolean(
             options.allowedCommands?.length ||
-            options.allowedDirectories?.length
+            options.allowedReadDirectories?.length ||
+            options.allowedWriteDirectories?.length
           )
         },
         execution: launchCommand ? {

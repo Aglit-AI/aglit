@@ -1,10 +1,17 @@
 import { SessionConversation } from '@aglit-ai/types';
 import { Bot, ChevronDown, ChevronUp, MessageCircle, Send, Wrench, X } from 'lucide-react';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import MarkdownRenderer from './MarkdownRenderer';
 import { EnhancementSummaryCard } from './EnhancementSummaryCard';
+
+export interface ThinkingLogEntry {
+  id: string;
+  text: string;
+  timestamp: Date;
+  kind: 'thinking' | 'status';
+}
 
 interface SessionViewerDialogProps {
   isOpen: boolean;
@@ -12,6 +19,7 @@ interface SessionViewerDialogProps {
   session: SessionConversation | null;
   isStreaming?: boolean;
   streamingOutput?: string;
+  thinkingLog?: ThinkingLogEntry[];
   onAbort?: () => void;
   followUpMessage?: string;
   onFollowUpMessageChange?: (value: string) => void;
@@ -39,6 +47,7 @@ export function SessionViewerDialog({
   session,
   isStreaming = false,
   streamingOutput = '',
+  thinkingLog = [],
   onAbort,
   followUpMessage = '',
   onFollowUpMessageChange,
@@ -54,6 +63,7 @@ export function SessionViewerDialog({
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [showRawJson, setShowRawJson] = useState<Set<number>>(new Set());
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
+  const [thoughtExpanded, setThoughtExpanded] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const wasAtBottomRef = useRef(true);
 
@@ -65,7 +75,43 @@ export function SessionViewerDialog({
       .filter(line => !STATUS_LINE_REGEX.test(line.trim()))
       .join('\n');
 
-  const sanitizedStreamingOutput = filterStatusLines(streamingOutput);
+  const sanitizedStreamingOutput = useMemo(() => filterStatusLines(streamingOutput), [streamingOutput]);
+  const hasThinkingLog = thinkingLog.length > 0;
+
+  const latestAssistantMessage = useMemo(() => {
+    if (!session?.messages) {
+      return null;
+    }
+    for (let i = session.messages.length - 1; i >= 0; i -= 1) {
+      if (session.messages[i].role === 'assistant') {
+        return session.messages[i];
+      }
+    }
+    return null;
+  }, [session?.messages]);
+
+  const timelineItems = useMemo(() => {
+    if (!isOpen || !session) {
+      return [] as Array<{ type: 'message' | 'tool'; timestamp: Date; data: any }>;
+    }
+
+    const items: Array<{ type: 'message' | 'tool'; timestamp: Date; data: any }> = [];
+
+    if (session.messages) {
+      session.messages.forEach(message => {
+        items.push({ type: 'message', timestamp: new Date(message.timestamp), data: message });
+      });
+    }
+
+    if (session.toolExecutions) {
+      session.toolExecutions.forEach(execution => {
+        items.push({ type: 'tool', timestamp: new Date(execution.timestamp), data: execution });
+      });
+    }
+
+    items.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+    return items;
+  }, [isOpen, session]);
 
   // Track whether the user is near the bottom so we can resume auto-scroll when new content arrives
   useEffect(() => {
@@ -89,6 +135,12 @@ export function SessionViewerDialog({
       wasAtBottomRef.current = true;
     };
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!hasThinkingLog) {
+      setThoughtExpanded(false);
+    }
+  }, [hasThinkingLog]);
 
   // Auto-scroll to bottom when messages or tools update (only if user is already at bottom)
   useEffect(() => {
@@ -122,13 +174,22 @@ export function SessionViewerDialog({
           ? message.timestamp.toISOString()
           : String(message.timestamp);
         const key = `${timestamp}-${idx}`;
-        const shouldCollapse = message.role === 'assistant'
-          && typeof message.content === 'string'
-          && message.content.length > 400;
-        if (prev.hasOwnProperty(key)) {
+        const isAssistant = message.role === 'assistant';
+        const content = typeof message.content === 'string' ? message.content : '';
+        let shouldCollapseAssistant = isAssistant && content.length > 400;
+
+        if (isAssistant && message === latestAssistantMessage) {
+          shouldCollapseAssistant = false;
+        }
+
+        const shouldCollapse = shouldCollapseAssistant;
+
+        if (!shouldCollapse) {
+          next[key] = false;
+        } else if (Object.prototype.hasOwnProperty.call(prev, key)) {
           next[key] = prev[key];
         } else {
-          next[key] = shouldCollapse;
+          next[key] = true;
         }
       });
       return next;
@@ -145,6 +206,8 @@ export function SessionViewerDialog({
   const formatTimestamp = (date: Date) => {
     return new Date(date).toLocaleString();
   };
+
+  const formatThinkingTimestamp = (date: Date) => new Date(date).toLocaleTimeString();
 
   const followUpProviderOptions = providerOptions ?? [
     { value: 'claude' as const, label: 'Claude' },
@@ -220,41 +283,11 @@ export function SessionViewerDialog({
     return null;
   };
 
-  // Combine messages and tool executions into a unified timeline
-  const timelineItems: Array<{ type: 'message' | 'tool'; timestamp: Date; data: any }> = [];
-
   if (!isOpen || !session) {
     return null;
   }
 
-  if (session?.messages) {
-    session.messages.forEach(message => {
-      // Add messages without splitting - use truncation UI for long content
-      timelineItems.push({
-        type: 'message',
-        timestamp: new Date(message.timestamp),
-        data: message
-      });
-    });
-  }
-
-  if (session?.toolExecutions) {
-    session.toolExecutions.forEach(execution => {
-      timelineItems.push({
-        type: 'tool',
-        timestamp: new Date(execution.timestamp),
-        data: execution
-      });
-    });
-  }
-
-  // Sort by timestamp
-  timelineItems.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
-
-  let filteredTimeline = timelineItems;
-
-  // Always show the full conversation timeline so nothing important is hidden
-  filteredTimeline = timelineItems;
+  const filteredTimeline = timelineItems;
 
   const providerLabel = session.metadata.provider || 'unknown';
   const isCodexProvider = providerLabel.toLowerCase() === 'codex';
@@ -334,16 +367,38 @@ export function SessionViewerDialog({
                     ? message.timestamp.toISOString()
                     : String(message.timestamp);
                   const messageKey = `${timestamp}-${index}`;
-                  const shouldAllowCollapse = Boolean(
-                    message.role === 'assistant' &&
-                    typeof message.content === 'string' &&
-                    message.content.length > 400
-                  );
-                  const isCollapsed = shouldAllowCollapse && collapsedMessages[messageKey];
-
-                  const renderedContent = typeof message.content === 'string'
+                  const messageText = typeof message.content === 'string'
                     ? filterStatusLines(message.content)
+                    : '';
+                  const userLines = isUserMessage && typeof messageText === 'string'
+                    ? messageText.split(/\r?\n/)
+                    : [];
+                  const totalUserLines = userLines.length;
+                  const shouldCollapseAssistant = isAssistantMessage
+                    && typeof messageText === 'string'
+                    && messageText.length > 400
+                    && message !== latestAssistantMessage;
+                  const shouldScrollUser = isUserMessage && totalUserLines > 5;
+                  const shouldAllowCollapse = shouldCollapseAssistant;
+                  const isCollapsed = shouldAllowCollapse && collapsedMessages[messageKey];
+                  const renderedContent = typeof message.content === 'string'
+                    ? messageText
                     : message.content;
+                  const hiddenUserLineCount = shouldScrollUser ? Math.max(totalUserLines - 5, 0) : 0;
+                  const collapseButtonLabel = isCollapsed ? 'Expand' : 'Collapse';
+                  const showGradientOverlay = isCollapsed && shouldCollapseAssistant;
+                  const isLatestAssistantMessage = isAssistantMessage && latestAssistantMessage === message;
+                  const shouldAttachThoughtLog = hasThinkingLog && isLatestAssistantMessage;
+                  const collapseButton = shouldAllowCollapse ? (
+                    <button
+                      type="button"
+                      onClick={() => toggleMessageCollapsed(messageKey)}
+                      className="text-xs text-blue-300 hover:text-blue-200 transition-colors inline-flex items-center gap-1"
+                    >
+                      {isCollapsed ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
+                      {collapseButtonLabel}
+                    </button>
+                  ) : null;
 
                   return (
                     <div
@@ -378,33 +433,63 @@ export function SessionViewerDialog({
                             {formatTimestamp(message.timestamp)}
                           </span>
                         </div>
-                        <div className={`relative ${isCollapsed ? 'max-h-40 overflow-hidden' : ''}`}>
+                        {shouldAttachThoughtLog && (
+                          <div className="mb-3 border border-emerald-500/30 rounded-lg bg-emerald-500/10">
+                            <button
+                              type="button"
+                              onClick={() => setThoughtExpanded(prev => !prev)}
+                              className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold text-emerald-200/80 hover:text-emerald-100 transition-colors"
+                            >
+                              <span>Thought process ({thinkingLog.length})</span>
+                              <span className="flex items-center gap-1">
+                                {thoughtExpanded ? <ChevronUp size={12} className="text-emerald-200/80" /> : <ChevronDown size={12} className="text-emerald-200/80" />}
+                              </span>
+                            </button>
+                            {thoughtExpanded && (
+                              <div className="px-3 py-2 text-xs text-emerald-100 space-y-2 max-h-48 overflow-y-auto border-t border-emerald-500/20 bg-slate-950/40">
+                                {thinkingLog.map(entry => {
+                                  const text = entry.text.replace(/^\[[^\]]*\]\s*/, '');
+                                  return (
+                                    <div key={entry.id} className="flex items-start gap-3">
+                                      <span className="text-emerald-300 font-mono text-[10px] whitespace-nowrap pt-0.5">
+                                        {formatThinkingTimestamp(entry.timestamp)}
+                                      </span>
+                                      <span className={entry.kind === 'status' ? 'text-emerald-200/70 italic' : 'text-emerald-100'}>
+                                        {text}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <div
+                          className={`relative ${isCollapsed ? 'max-h-40 overflow-hidden' : shouldScrollUser ? 'max-h-40 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent' : ''}`}
+                          ref={node => {
+                            if (shouldScrollUser && node) {
+                              requestAnimationFrame(() => {
+                                node.scrollTop = node.scrollHeight;
+                              });
+                            }
+                          }}
+                        >
                           <MarkdownRenderer
                             content={renderedContent}
                             className="text-sm text-slate-200 prose prose-invert prose-sm max-w-none"
                             enableBreaks
                           />
-                          {isCollapsed && (
-                            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-slate-900 via-slate-900/70 to-transparent" />
+                          {showGradientOverlay && (
+                            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-slate-900/25 via-slate-900/12 to-transparent" />
+                          )}
+                          {shouldScrollUser && hiddenUserLineCount > 0 && (
+                            <div className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-slate-950/80 via-slate-950/45 to-transparent" />
                           )}
                         </div>
-                        {shouldAllowCollapse && (
+                        {shouldAllowCollapse && !shouldScrollUser && collapseButton && (
                           <div className="flex justify-end mt-2">
-                            <button
-                              type="button"
-                              onClick={() => toggleMessageCollapsed(messageKey)}
-                              className="text-xs text-blue-300 hover:text-blue-200 transition-colors inline-flex items-center gap-1"
-                            >
-                              {isCollapsed ? (
-                                <>
-                                  <ChevronDown size={12} /> Expand
-                                </>
-                              ) : (
-                                <>
-                                  <ChevronUp size={12} /> Collapse
-                                </>
-                              )}
-                            </button>
+                            {collapseButton}
                           </div>
                         )}
                       </div>
@@ -541,6 +626,39 @@ export function SessionViewerDialog({
                         <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
                       </span>
                     </div>
+
+                    {hasThinkingLog && (
+                      <div className="mb-3 border border-emerald-500/30 rounded-lg bg-emerald-500/10">
+                        <button
+                          type="button"
+                          onClick={() => setThoughtExpanded(prev => !prev)}
+                          className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold text-emerald-200/80 hover:text-emerald-100 transition-colors"
+                        >
+                          <span>Thought process ({thinkingLog.length})</span>
+                          <span className="flex items-center gap-1">
+                            {thoughtExpanded ? <ChevronUp size={12} className="text-emerald-200/80" /> : <ChevronDown size={12} className="text-emerald-200/80" />}
+                          </span>
+                        </button>
+                        {thoughtExpanded && (
+                          <div className="px-3 py-2 text-xs text-emerald-100 space-y-2 max-h-40 overflow-y-auto border-t border-emerald-500/20 bg-slate-950/40">
+                            {thinkingLog.map(entry => {
+                              const text = entry.text.replace(/^\[[^\]]*\]\s*/, '');
+                              return (
+                                <div key={entry.id} className="flex items-start gap-3">
+                                  <span className="text-emerald-300 font-mono text-[10px] whitespace-nowrap pt-0.5">
+                                    {formatThinkingTimestamp(entry.timestamp)}
+                                  </span>
+                                  <span className={entry.kind === 'status' ? 'text-emerald-200/70 italic' : 'text-emerald-100'}>
+                                    {text}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     <div
                       ref={node => {
                         if (node) {

@@ -1,6 +1,4 @@
 import { CallToolResult, ExtendedJSONSchema, ToolBuilderRequest, UPDATE_TOOL_INPUT_SCHEMA } from '@aglit-ai/types';
-import { ToolExecutionContext } from '../../../tool-registry';
-import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -8,9 +6,11 @@ import {
   resolveToolDirectory,
   touchToolIndexEntry
 } from '../../../../utils/tool-filesystem';
+import { ToolExecutionContext } from '../../../tool-registry';
+import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 /**
- * Tool for updating existing custom tools in ~/.aglit-ai/tools/<session-id>/<tool-id>/
+ * Tool for updating existing custom tools in ~/.aglit-ai/tools/<tool-id>/
  * Supports updating the entry script and additional assets with backup support.
  */
 export class UpdateToolTool extends BaseAgentBuilderTool {
@@ -23,7 +23,7 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Update an existing custom tool at ~/.aglit-ai/tools/<session-id>/<tool-id>/. Can update the entry script and supporting files. Automatically creates backups before updating. Perfect for iterating on Doordash tools, fixing bugs, or adding new features.';
+    return 'Update an existing custom tool at ~/.aglit-ai/tools/<tool-id>/. Can update the entry script and supporting files. Automatically creates backups before updating. Perfect for iterating on Doordash tools, fixing bugs, or adding new features.';
   }
 
   get shortDescription(): string {
@@ -57,7 +57,7 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
 
   async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
-      const { toolId, mainScript, implementationFiles, createBackup = true } = args as ToolBuilderRequest;
+      const { toolId, mainScript, implementationFiles, type, createBackup = true } = args as ToolBuilderRequest;
 
       if (!toolId) {
         return this.createErrorResult('toolId is required');
@@ -78,7 +78,6 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
         backupPath = path.join(toolPath, `backup-${timestamp}`);
         fs.mkdirSync(backupPath, { recursive: true });
 
-        // Backup primary entry point (main.js, main.sh, or main.actions)
         const entryPoint = resolveEntryPoint(toolPath);
         if (entryPoint && fs.existsSync(entryPoint.absolutePath)) {
           const backupEntryPath = path.join(backupPath, entryPoint.relativePath);
@@ -111,12 +110,9 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
         const entryPoint = resolveEntryPoint(toolPath);
 
         if (!entryPoint) {
-          const trimmed = mainScript.trim();
-          let defaultFile = 'main.js';
-          if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+          let defaultFile = 'main.sh';
+          if (type == 'web_automation') {
             defaultFile = 'main.actions';
-          } else if (trimmed.startsWith('#!') || trimmed.includes('bash')) {
-            defaultFile = 'main.sh';
           }
 
           const defaultPath = path.join(toolPath, defaultFile);

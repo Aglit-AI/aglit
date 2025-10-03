@@ -44,12 +44,14 @@ import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 interface TaskListItem extends BaseListItem {
   status: TaskStatus;
   nextRunAt?: string;
+  categories: string[];
 }
 
 interface DetailsFormState {
   name: string;
   description: string;
   status: TaskStatus;
+  categories: string[];
 }
 
 interface TriggerFormState extends TimeBasedTrigger {}
@@ -168,6 +170,29 @@ const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onCh
               onChange={e => onChange({ description: e.target.value })}
               placeholder="Summarize the latest engineering updates and share them with the leadership team."
               rows={4}
+              className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              Categories
+            </label>
+            <input
+              value={form.categories.join(', ')}
+              onChange={e =>
+                onChange({
+                  categories: Array.from(
+                    new Set(
+                      e.target.value
+                        .split(',')
+                        .map(token => token.trim())
+                        .filter(Boolean)
+                    )
+                  )
+                })
+              }
+              placeholder="Automation, Reporting"
               className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
             />
           </div>
@@ -665,17 +690,6 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
   );
 };
 
-function getStatusTag(status: TaskStatus) {
-  switch (status) {
-    case 'active':
-      return { id: 'status', name: 'Active', color: '#22c55e' } as const;
-    case 'paused':
-      return { id: 'status', name: 'Paused', color: '#f59e0b' } as const;
-    default:
-      return { id: 'status', name: 'Draft', color: '#94a3b8' } as const;
-  }
-}
-
 function normalizeDays(days?: number[]): number[] | undefined {
   if (!days) return undefined;
   const unique = Array.from(new Set(days)).filter(day => day >= 0 && day <= 6);
@@ -718,6 +732,7 @@ export function TasksPage() {
   const [detailsForm, setDetailsForm] = useState<DetailsFormState>({
     name: '',
     description: '',
+    categories: [],
     status: 'draft'
   });
   const [triggerForm, setTriggerForm] = useState<TriggerFormState>(getDefaultTrigger);
@@ -742,15 +757,20 @@ export function TasksPage() {
 
   useEffect(() => {
     if (!currentTask) {
-      setDetailsForm({ name: '', description: '', status: 'draft' });
+      setDetailsForm({ name: '', description: '', categories: [], status: 'draft' });
       setTriggerForm(getDefaultTrigger());
       setActionForm(normalizeActionForm(null));
       return;
     }
 
+    const normalizedCategories = Array.from(
+      new Set((currentTask.categories ?? []).map(category => category.trim()).filter(Boolean))
+    );
+
     setDetailsForm({
       name: currentTask.name,
       description: currentTask.description || '',
+      categories: normalizedCategories,
       status: currentTask.status
     });
 
@@ -791,17 +811,27 @@ export function TasksPage() {
   }, [currentTask, runs, selectedRunId, isRecordingRun]);
 
   const taskItems: TaskListItem[] = useMemo(() => {
-    return tasks.map(task => ({
-      id: task.id,
-      name: task.name || 'Untitled task',
-      description: task.description || 'No description provided',
-      createdAt: task.createdAt,
-      lastUsed: task.lastRunAt,
-      isActive: task.status === 'active',
-      status: task.status,
-      nextRunAt: task.nextRunAt,
-      tags: [getStatusTag(task.status)]
-    }));
+    return tasks.map(task => {
+      const categories = Array.from(
+        new Set((task.categories ?? []).map(category => category.trim()).filter(Boolean))
+      );
+
+      return {
+        id: task.id,
+        name: task.name || 'Untitled task',
+        description: task.description || 'No description provided',
+        createdAt: task.createdAt,
+        lastUsed: task.lastRunAt,
+        isActive: task.status === 'active',
+        status: task.status,
+        nextRunAt: task.nextRunAt,
+        categories,
+        tags: categories.map(category => ({
+          id: `category-${category.toLowerCase().replace(/\s+/g, '-')}`,
+          name: category
+        }))
+      };
+    });
   }, [tasks]);
 
   const filteredTaskItems = useMemo(() => {
@@ -813,7 +843,8 @@ export function TasksPage() {
       const query = searchQuery.toLowerCase();
       return (
         item.name.toLowerCase().includes(query) ||
-        (item.description ? item.description.toLowerCase().includes(query) : false)
+        (item.description ? item.description.toLowerCase().includes(query) : false) ||
+        item.categories.some(category => category.toLowerCase().includes(query))
       );
     });
   }, [taskItems, activeFilter, searchQuery]);
@@ -873,15 +904,20 @@ export function TasksPage() {
   const hasDetailsChanges = useMemo(() => {
     if (!currentTask) return false;
 
+    const normalizeCategories = (categories: string[]) =>
+      Array.from(new Set(categories.map(category => category.trim()).filter(Boolean)));
+
     const currentSnapshot = JSON.stringify({
       name: detailsForm.name || '',
       description: detailsForm.description || '',
+      categories: normalizeCategories(detailsForm.categories),
       status: detailsForm.status,
     });
 
     const savedSnapshot = JSON.stringify({
       name: currentTask.name || '',
       description: currentTask.description || '',
+      categories: normalizeCategories(currentTask.categories ?? []),
       status: currentTask.status,
     });
 
@@ -970,12 +1006,16 @@ export function TasksPage() {
       setIsSavingAll(true);
 
       if (hasDetailsChanges) {
+        const categories = Array.from(
+          new Set(detailsForm.categories.map(category => category.trim()).filter(Boolean))
+        );
         await updateTaskMutation.mutateAsync({
           taskId: currentTask.id,
           updates: {
             name: detailsForm.name,
             description: detailsForm.description,
-            status: detailsForm.status
+            status: detailsForm.status,
+            categories
           }
         });
       }
@@ -1042,9 +1082,14 @@ export function TasksPage() {
 
   const handleReset = useCallback(() => {
     if (!currentTask) return;
+    const normalizedCategories = Array.from(
+      new Set((currentTask.categories ?? []).map(category => category.trim()).filter(Boolean))
+    );
+
     setDetailsForm({
       name: currentTask.name,
       description: currentTask.description || '',
+      categories: normalizedCategories,
       status: currentTask.status
     });
 

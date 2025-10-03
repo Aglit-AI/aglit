@@ -1,14 +1,25 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FolderOpen, Plus, Trash2, RefreshCw } from 'lucide-react';
+import { FolderOpen, Plus, RefreshCw, Trash2 } from 'lucide-react';
 
 import api from '../../../hooks/api';
 import type { CustomToolType, ToolFormState, ToolListItem } from '../types';
 
+interface BrowserToolField {
+  name: string;
+  label: string;
+  type?: 'text' | 'textarea' | 'number';
+  placeholder?: string;
+  helper?: string;
+  required?: boolean;
+}
+
 interface BrowserActionRow {
   id: string;
   tool: string;
-  inputs: string;
+  inputs: Record<string, string>;
   description: string;
+  mode: 'structured' | 'json';
+  rawJson: string;
 }
 
 interface BrowserActionsState {
@@ -25,6 +36,9 @@ interface ImplementationTabProps {
   loadError?: string | null;
 }
 
+const SHELL_TEMPLATE = '#!/bin/bash\n\n';
+const DEFAULT_BROWSER_WORKFLOW = JSON.stringify({ version: 1, actions: [] }, null, 2);
+
 const BROWSER_TOOL_OPTIONS = [
   { value: 'open_browser', label: 'Open Browser' },
   { value: 'navigate', label: 'Navigate URL' },
@@ -35,9 +49,39 @@ const BROWSER_TOOL_OPTIONS = [
   { value: 'screenshot', label: 'Capture Screenshot' }
 ];
 
+const STRUCTURED_TOOL_FIELDS: Record<string, BrowserToolField[]> = {
+  open_browser: [
+    { name: 'url', label: 'Start URL', placeholder: 'https://example.com' },
+    { name: 'browserProfileId', label: 'Browser Profile ID', placeholder: 'Optional profile identifier' },
+  ],
+  navigate: [
+    { name: 'url', label: 'URL', placeholder: 'https://example.com', required: true },
+  ],
+  click: [
+    { name: 'selector', label: 'Selector', placeholder: '#submit-button', required: true },
+  ],
+  type: [
+    { name: 'selector', label: 'Selector', placeholder: '#search-input', required: true },
+    { name: 'text', label: 'Text', type: 'textarea', placeholder: 'Value to type', required: true },
+  ],
+  wait_for_selector: [
+    { name: 'selector', label: 'Selector', placeholder: '#results', required: true },
+    { name: 'timeoutMs', label: 'Timeout (ms)', type: 'number', placeholder: '15000' },
+  ],
+  extract_text: [
+    { name: 'selector', label: 'Selector', placeholder: '.headline', required: true },
+  ],
+  screenshot: [
+    { name: 'selector', label: 'Selector (optional)', placeholder: '#hero' },
+    { name: 'path', label: 'File Name (optional)', placeholder: 'screenshot.png' },
+  ],
+};
+
 const generateActionId = () => `action-${Math.random().toString(36).slice(2, 10)}`;
 
-const DEFAULT_BROWSER_WORKFLOW = JSON.stringify({ version: 1, actions: [] }, null, 2);
+function getFieldDefinitions(tool: string): BrowserToolField[] {
+  return STRUCTURED_TOOL_FIELDS[tool] || [];
+}
 
 function parseBrowserWorkflow(document: string | undefined | null): BrowserActionsState {
   if (!document || !document.trim()) {
@@ -46,16 +90,42 @@ function parseBrowserWorkflow(document: string | undefined | null): BrowserActio
 
   try {
     const parsed = JSON.parse(document);
-    const { actions, ...base } = parsed;
-    const normalizedActions = Array.isArray(actions) ? actions : [];
+    const actions = Array.isArray(parsed.actions) ? parsed.actions : [];
+    const base = { ...parsed };
+    delete base.actions;
+
+    const mappedActions: BrowserActionRow[] = actions.map((action: any, index: number) => {
+      const tool = typeof action?.tool === 'string' ? action.tool : '';
+      const defs = getFieldDefinitions(tool);
+      const rawInputs = action?.inputs && typeof action.inputs === 'object' ? action.inputs : {};
+      const inputs: Record<string, string> = {};
+
+      if (defs.length > 0) {
+        defs.forEach(field => {
+          const rawValue = rawInputs[field.name];
+          if (rawValue === undefined || rawValue === null) {
+            inputs[field.name] = '';
+          } else if (typeof rawValue === 'string') {
+            inputs[field.name] = rawValue;
+          } else {
+            inputs[field.name] = JSON.stringify(rawValue);
+          }
+        });
+      }
+
+      return {
+        id: generateActionId() + index,
+        tool,
+        inputs,
+        description: typeof action?.description === 'string' ? action.description : '',
+        mode: defs.length > 0 ? 'structured' : 'json',
+        rawJson: JSON.stringify(rawInputs, null, 2),
+      };
+    });
+
     return {
       base: Object.keys(base).length ? base : { version: 1 },
-      actions: normalizedActions.map((action: any, index: number) => ({
-        id: generateActionId() + index,
-        tool: typeof action?.tool === 'string' ? action.tool : '',
-        inputs: JSON.stringify(action?.inputs ?? action?.arguments ?? {}, null, 2),
-        description: typeof action?.description === 'string' ? action.description : ''
-      }))
+      actions: mappedActions,
     };
   } catch (error) {
     console.warn('Failed to parse browser workflow document', error);
@@ -64,19 +134,72 @@ function parseBrowserWorkflow(document: string | undefined | null): BrowserActio
 }
 
 function serializeBrowserWorkflow(state: BrowserActionsState): string {
-  const actions = state.actions.map(action => {
-    let parsedInputs: any = {};
-    if (action.inputs.trim()) {
-      try {
-        parsedInputs = JSON.parse(action.inputs);
-      } catch (error) {
-        throw new Error(`Action "${action.tool || 'unknown'}" has invalid JSON inputs: ${error instanceof Error ? error.message : error}`);
+  if (!state.base.version) {
+    state.base.version = 1;
+  }
+
+  const actions = state.actions.map((action, index) => {
+    const toolId = action.tool.trim();
+    if (!toolId) {
+      throw new Error(`Action ${index + 1}: select a browser tool.`);
+    }
+
+    const defs = getFieldDefinitions(toolId);
+    let inputs: Record<string, any> = {};
+
+    if (action.mode === 'json' || defs.length === 0) {
+      const raw = action.rawJson.trim();
+      if (!raw) {
+        inputs = {};
+      } else {
+        try {
+          const parsed = JSON.parse(raw);
+          if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+            throw new Error('JSON must describe an object.');
+          }
+          inputs = parsed;
+        } catch (error) {
+          throw new Error(`Action ${index + 1}: invalid JSON inputs – ${error instanceof Error ? error.message : error}`);
+        }
       }
+    } else {
+      let base: Record<string, any> = {};
+      try {
+        const parsed = action.rawJson.trim() ? JSON.parse(action.rawJson) : {};
+        if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+          base = { ...parsed };
+        }
+      } catch {
+        base = {};
+      }
+
+      defs.forEach(field => {
+        const rawValue = action.inputs[field.name]?.trim();
+        if (!rawValue) {
+          delete base[field.name];
+          if (field.required) {
+            throw new Error(`Action ${index + 1}: ${field.label} is required.`);
+          }
+          return;
+        }
+
+        if (field.type === 'number') {
+          const parsed = Number(rawValue);
+          if (Number.isNaN(parsed)) {
+            throw new Error(`Action ${index + 1}: ${field.label} must be a number.`);
+          }
+          base[field.name] = parsed;
+        } else {
+          base[field.name] = rawValue;
+        }
+      });
+
+      inputs = base;
     }
 
     const result: Record<string, any> = {
-      tool: action.tool,
-      inputs: parsedInputs
+      tool: toolId,
+      inputs,
     };
 
     if (action.description.trim()) {
@@ -95,7 +218,7 @@ export function ImplementationTab({
   onFormChange,
   onReload,
   isLoading = false,
-  loadError = null
+  loadError = null,
 }: ImplementationTabProps) {
   const isCustomTool = Boolean(tool.isCustom && formState && onFormChange);
 
@@ -104,9 +227,7 @@ export function ImplementationTab({
       <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
         <div className="max-w-2xl mx-auto py-8 px-8">
           <div className="text-center py-12">
-            <div className="text-neutral-500 dark:text-neutral-400 mb-2">
-              Implementation not available
-            </div>
+            <div className="text-neutral-500 dark:text-neutral-400 mb-2">Implementation not available</div>
             <div className="text-sm text-neutral-400 dark:text-neutral-500">
               This is a built-in tool and its implementation is not accessible.
             </div>
@@ -136,7 +257,7 @@ export function ImplementationTab({
     if (nextType === 'code') {
       onFormChange('codeFilePath', 'main.sh');
       if (!formState.implementationContent || !formState.implementationContent.trim()) {
-        onFormChange('implementationContent', '#!/bin/bash\n\n');
+        onFormChange('implementationContent', SHELL_TEMPLATE);
       }
       setBrowserError(null);
     } else {
@@ -175,24 +296,26 @@ export function ImplementationTab({
   };
 
   const handleAddBrowserAction = () => {
+    const defaultTool = BROWSER_TOOL_OPTIONS[0]?.value ?? '';
+    const defs = getFieldDefinitions(defaultTool);
+    const inputs: Record<string, string> = {};
+    defs.forEach(field => {
+      inputs[field.name] = '';
+    });
+
     updateBrowserState(prev => ({
       base: prev.base,
       actions: [
         ...prev.actions,
         {
           id: generateActionId(),
-          tool: BROWSER_TOOL_OPTIONS[0]?.value || '',
-          inputs: '{\n  \n}',
-          description: ''
+          tool: defaultTool,
+          inputs,
+          description: '',
+          mode: defs.length > 0 ? 'structured' : 'json',
+          rawJson: JSON.stringify({}, null, 2),
         }
       ]
-    }));
-  };
-
-  const handleUpdateAction = (id: string, field: keyof BrowserActionRow, value: string) => {
-    updateBrowserState(prev => ({
-      base: prev.base,
-      actions: prev.actions.map(action => action.id === id ? { ...action, [field]: value } : action)
     }));
   };
 
@@ -200,6 +323,111 @@ export function ImplementationTab({
     updateBrowserState(prev => ({
       base: prev.base,
       actions: prev.actions.filter(action => action.id !== id)
+    }));
+  };
+
+  const handleActionToolChange = (id: string, toolId: string) => {
+    updateBrowserState(prev => ({
+      base: prev.base,
+      actions: prev.actions.map(action => {
+        if (action.id !== id) return action;
+        const defs = getFieldDefinitions(toolId);
+        const inputs: Record<string, string> = {};
+        defs.forEach(field => {
+          inputs[field.name] = '';
+        });
+        return {
+          ...action,
+          tool: toolId,
+          inputs,
+          mode: defs.length > 0 ? 'structured' : 'json',
+          rawJson: JSON.stringify({}, null, 2),
+        };
+      })
+    }));
+  };
+
+  const handleActionDescriptionChange = (id: string, value: string) => {
+    updateBrowserState(prev => ({
+      base: prev.base,
+      actions: prev.actions.map(action => action.id === id ? { ...action, description: value } : action)
+    }));
+  };
+
+  const handleStructuredInputChange = (id: string, fieldName: string, value: string) => {
+    updateBrowserState(prev => ({
+      base: prev.base,
+      actions: prev.actions.map(action => action.id === id ? {
+        ...action,
+        inputs: {
+          ...action.inputs,
+          [fieldName]: value,
+        }
+      } : action)
+    }));
+  };
+
+  const handleActionJsonChange = (id: string, value: string) => {
+    updateBrowserState(prev => ({
+      base: prev.base,
+      actions: prev.actions.map(action => action.id === id ? { ...action, rawJson: value } : action)
+    }));
+  };
+
+  const handleToggleActionMode = (id: string) => {
+    updateBrowserState(prev => ({
+      base: prev.base,
+      actions: prev.actions.map(action => {
+        if (action.id !== id) return action;
+        const defs = getFieldDefinitions(action.tool);
+        if (defs.length === 0) {
+          return action; // No structured mode available
+        }
+
+        if (action.mode === 'structured') {
+          const currentObject: Record<string, any> = {};
+          defs.forEach(field => {
+            const rawValue = action.inputs[field.name];
+            if (rawValue) {
+              if (field.type === 'number') {
+                const parsed = Number(rawValue);
+                currentObject[field.name] = Number.isNaN(parsed) ? rawValue : parsed;
+              } else {
+                currentObject[field.name] = rawValue;
+              }
+            }
+          });
+          return {
+            ...action,
+            mode: 'json',
+            rawJson: JSON.stringify(currentObject, null, 2)
+          };
+        }
+
+        // Switch from JSON to structured
+        try {
+          const parsed = action.rawJson.trim() ? JSON.parse(action.rawJson) : {};
+          const inputs: Record<string, string> = {};
+          defs.forEach(field => {
+            const rawValue = parsed[field.name];
+            if (rawValue === undefined || rawValue === null) {
+              inputs[field.name] = '';
+            } else if (typeof rawValue === 'string') {
+              inputs[field.name] = rawValue;
+            } else {
+              inputs[field.name] = JSON.stringify(rawValue);
+            }
+          });
+          return {
+            ...action,
+            mode: 'structured',
+            inputs,
+          };
+        } catch (error) {
+          setBrowserError(error instanceof Error ? error.message : String(error));
+          return action;
+        }
+      })
     }));
   };
 
@@ -218,6 +446,10 @@ export function ImplementationTab({
 
   const renderBrowserActions = () => (
     <div className="space-y-6">
+      <p className="text-xs text-neutral-500 dark:text-neutral-400">
+        All inputs support referencing previous outputs via expressions like <code>history[0].output.value</code>.
+      </p>
+
       <div className="grid gap-3">
         <label className="text-sm font-semibold text-neutral-900 dark:text-neutral-100" htmlFor="browser-description">
           Workflow Description
@@ -239,76 +471,118 @@ export function ImplementationTab({
       )}
 
       <div className="space-y-4">
-        {(browserState.actions ?? []).map((action, index) => (
-          <div key={action.id} className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h5 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                Action {index + 1}
-              </h5>
-              <button
-                type="button"
-                onClick={() => handleRemoveAction(action.id)}
-                className="inline-flex items-center gap-1 text-xs text-red-500 hover:text-red-600"
-              >
-                <Trash2 size={14} />
-                Remove
-              </button>
-            </div>
+        {(browserState.actions ?? []).map((action, index) => {
+          const defs = getFieldDefinitions(action.tool);
+          const showStructured = action.mode === 'structured' && defs.length > 0;
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-2">
-                <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300" htmlFor={`action-tool-${action.id}`}>
-                  Browser Tool
-                </label>
-                <select
-                  id={`action-tool-${action.id}`}
-                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
-                  value={action.tool}
-                  onChange={(e) => handleUpdateAction(action.id, 'tool', e.target.value)}
-                >
-                  <option value="">Select a browser tool…</option>
-                  {BROWSER_TOOL_OPTIONS.map(option => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
+          return (
+            <div key={action.id} className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-4 space-y-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-3">
+                  <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Action {index + 1}</span>
+                  <select
+                    className="px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+                    value={action.tool}
+                    onChange={(e) => handleActionToolChange(action.id, e.target.value)}
+                  >
+                    <option value="">Select a browser tool…</option>
+                    {BROWSER_TOOL_OPTIONS.map(option => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {defs.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleActionMode(action.id)}
+                      className="px-3 py-1.5 text-xs font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-200 hover:bg-neutral-300 dark:bg-neutral-700 dark:hover:bg-neutral-600 rounded transition-colors"
+                    >
+                      {showStructured ? 'Use JSON' : 'Use Form'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveAction(action.id)}
+                    className="inline-flex items-center gap-1 text-xs text-red-500 hover:text-red-600"
+                  >
+                    <Trash2 size={14} />
+                    Remove
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300" htmlFor={`action-description-${action.id}`}>
+                    Description (optional)
+                  </label>
+                  <input
+                    id={`action-description-${action.id}`}
+                    type="text"
+                    className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+                    value={action.description}
+                    onChange={(e) => handleActionDescriptionChange(action.id, e.target.value)}
+                    placeholder="Explain what this action does"
+                  />
+                </div>
+              </div>
+
+              {showStructured ? (
+                <div className="grid gap-3">
+                  {defs.map(field => (
+                    <div key={`${action.id}-${field.name}`} className="space-y-1">
+                      <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                        {field.label}{field.required ? ' *' : ''}
+                      </label>
+                      {field.type === 'textarea' ? (
+                        <textarea
+                          className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 font-mono"
+                          rows={4}
+                          value={action.inputs[field.name] ?? ''}
+                          onChange={(e) => handleStructuredInputChange(action.id, field.name, e.target.value)}
+                          placeholder={field.placeholder}
+                          spellCheck={false}
+                        />
+                      ) : (
+                        <input
+                          type={field.type === 'number' ? 'number' : 'text'}
+                          className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+                          value={action.inputs[field.name] ?? ''}
+                          onChange={(e) => handleStructuredInputChange(action.id, field.name, e.target.value)}
+                          placeholder={field.placeholder}
+                        />
+                      )}
+                      {field.helper && (
+                        <p className="text-xs text-neutral-500 dark:text-neutral-400">{field.helper}</p>
+                      )}
+                    </div>
                   ))}
-                </select>
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300" htmlFor={`action-description-${action.id}`}>
-                  Description (optional)
-                </label>
-                <input
-                  id={`action-description-${action.id}`}
-                  type="text"
-                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
-                  value={action.description}
-                  onChange={(e) => handleUpdateAction(action.id, 'description', e.target.value)}
-                  placeholder="Explain what this action does"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300" htmlFor={`action-inputs-${action.id}`}>
-                Inputs (JSON)
-              </label>
-              <textarea
-                id={`action-inputs-${action.id}`}
-                className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 font-mono"
-                rows={5}
-                value={action.inputs}
-                onChange={(e) => handleUpdateAction(action.id, 'inputs', e.target.value)}
-                placeholder={`{
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                    Inputs (JSON)
+                  </label>
+                  <textarea
+                    className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 font-mono"
+                    rows={6}
+                    value={action.rawJson}
+                    onChange={(e) => handleActionJsonChange(action.id, e.target.value)}
+                    placeholder={`{
   "selector": "#email",
   "value": history[0].output.url
 }`}
-                spellCheck={false}
-              />
+                    spellCheck={false}
+                  />
+                </div>
+              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
 
         <button
           type="button"
@@ -402,7 +676,7 @@ export function ImplementationTab({
               className="w-full min-h-[420px] px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 font-mono"
               value={formState.implementationContent ?? ''}
               onChange={(e) => handleImplementationChange(e.target.value)}
-              placeholder={`#!/bin/bash\n\n# Add your implementation inside ${implementationPath || 'main.sh'}`}
+              placeholder={`${SHELL_TEMPLATE}# Add your implementation inside ${implementationPath || 'main.sh'}`}
               spellCheck={false}
             />
           ) : (

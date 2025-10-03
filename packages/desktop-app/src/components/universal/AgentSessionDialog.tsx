@@ -6,9 +6,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useAgentStore } from '../../stores/agentStore';
+import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { ensureAskPrefix } from '../../utils/messagePrefix';
 import { Dialog } from './Dialog';
-import { SessionViewerDialog } from './SessionViewerDialog';
+import { SessionViewerDialog, ThinkingLogEntry } from './SessionViewerDialog';
 import { EnhancementSummaryCard } from './EnhancementSummaryCard';
 
 type Provider = 'claude' | 'codex';
@@ -56,6 +57,7 @@ export function AgentSessionDialog({
   const [showSessionViewer, setShowSessionViewer] = useState(false);
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
   const [streamingOutput, setStreamingOutput] = useState('');
+  const [thinkingLog, setThinkingLog] = useState<ThinkingLogEntry[]>([]);
   const [abortController, setAbortController] = useState<AbortController | null>(null);
   const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
   const streamCleanupRef = useRef<(() => void) | null>(null);
@@ -63,6 +65,7 @@ export function AgentSessionDialog({
   const codexStreamBufferRef = useRef('');
   const autoLaunchTriggeredRef = useRef(false);
   const activeStreamStorageKeyRef = useRef<string | null>(null);
+  const activeStreamingSessionIdRef = useRef<string | null>(null);
   const initialMessageRef = useRef(initialMessage || '');
   const targetRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [targetInfo, setTargetInfo] = useState<{
@@ -77,6 +80,9 @@ export function AgentSessionDialog({
   const { info } = useToast();
   const agents = useAgentStore(state => state.agents);
   const agent = agents.find(a => a.id === agentId);
+  const markSessionActive = useSessionStreamingStore(state => state.markActive);
+  const markSessionComplete = useSessionStreamingStore(state => state.markComplete);
+  const replaceActiveSessionId = useSessionStreamingStore(state => state.replaceSessionId);
   const agentName = agent?.name || agentId;
 
   const STATUS_LINE_REGEX = /^\s*\[[^\]]*\]\s*(tokens used:|thinking)/i;
@@ -176,6 +182,7 @@ export function AgentSessionDialog({
     setCurrentSession(null);
     setShowSessionViewer(false);
     setStreamingOutput('');
+    setThinkingLog([]);
     setAbortController(null);
     setLoading(false);
 
@@ -265,6 +272,10 @@ export function AgentSessionDialog({
       sessionStorage.removeItem(activeStreamStorageKeyRef.current);
       activeStreamStorageKeyRef.current = null;
     }
+    if (activeStreamingSessionIdRef.current) {
+      markSessionComplete(activeStreamingSessionIdRef.current);
+      activeStreamingSessionIdRef.current = null;
+    }
     initialMessageRef.current = '';
     setTargetInfo(null);
     setRecentTargetUpdate(null);
@@ -273,7 +284,7 @@ export function AgentSessionDialog({
       targetRefreshTimeoutRef.current = null;
     }
     onClose();
-  }, [activeStreamId, onClose]);
+  }, [activeStreamId, markSessionComplete, onClose]);
 
   const handleCancel = useCallback(() => {
     console.log('🛑 [AgentSessionDialog] Cancelling active request');
@@ -299,8 +310,13 @@ export function AgentSessionDialog({
     setAbortController(null);
     setLoading(false);
     setStreamingOutput('');
+    setThinkingLog([]);
     info('Session request cancelled');
-  }, [abortController, activeStreamId, info]);
+    if (activeStreamingSessionIdRef.current) {
+      markSessionComplete(activeStreamingSessionIdRef.current);
+      activeStreamingSessionIdRef.current = null;
+    }
+  }, [abortController, activeStreamId, info, markSessionComplete]);
 
   const executeMessage = useCallback(async (overrideMessage?: string) => {
     const sourceMessage = typeof overrideMessage === 'string' ? overrideMessage : message;
@@ -341,6 +357,14 @@ export function AgentSessionDialog({
     const existingSessionId = sessionId;
     const effectiveSessionId = existingSessionId || crypto.randomUUID();
 
+    if (activeStreamingSessionIdRef.current && activeStreamingSessionIdRef.current !== effectiveSessionId) {
+      markSessionComplete(activeStreamingSessionIdRef.current);
+    }
+
+    activeStreamingSessionIdRef.current = effectiveSessionId;
+    markSessionActive(effectiveSessionId);
+    let trackedSessionId = effectiveSessionId;
+
     try {
       if (streamCleanupRef.current) {
         streamCleanupRef.current();
@@ -351,6 +375,7 @@ export function AgentSessionDialog({
 
       setLoading(true);
       setStreamingOutput('');
+      setThinkingLog([]);
       setAbortController(null);
 
       analyticsService.trackEvent('agent_one_shot_launched', {
@@ -422,6 +447,44 @@ export function AgentSessionDialog({
 
       const processEvent = (event: any, { throwOnError }: { throwOnError: boolean }) => {
         if (!event || typeof event !== 'object') {
+          return;
+        }
+
+        if (event.type === 'thinking') {
+          const normalizedChunk = typeof event.data === 'string'
+            ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+            : '';
+
+          if (!normalizedChunk.trim()) {
+            setCurrentSession(prev => prev
+              ? { ...prev, lastActivity: new Date() }
+              : prev);
+            return;
+          }
+
+          const kind: ThinkingLogEntry['kind'] = normalizedChunk.toLowerCase().includes('tokens used')
+            ? 'status'
+            : 'thinking';
+
+          setThinkingLog(prev => {
+            if (prev.length > 0 && prev[prev.length - 1].text === normalizedChunk) {
+              return prev;
+            }
+
+            const entry: ThinkingLogEntry = {
+              id: typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${prev.length}`,
+              text: normalizedChunk,
+              timestamp: new Date(),
+              kind
+            };
+
+            return [...prev, entry];
+          });
+
+          setCurrentSession(prev => prev
+            ? { ...prev, lastActivity: new Date() }
+            : prev);
+
           return;
         }
 
@@ -522,6 +585,11 @@ export function AgentSessionDialog({
 
         if (event.type === 'complete') {
           streamedSessionId = event.sessionId;
+          if (event.sessionId && event.sessionId !== trackedSessionId) {
+            replaceActiveSessionId(trackedSessionId, event.sessionId);
+            trackedSessionId = event.sessionId;
+            activeStreamingSessionIdRef.current = event.sessionId;
+          }
           console.log('✅ [AgentSessionDialog] Session completed', event);
 
           const finalRawOutput = providerForRequest === 'codex'
@@ -683,7 +751,7 @@ export function AgentSessionDialog({
         return;
       }
 
-      const finalSessionId = streamedSessionId || effectiveSessionId;
+      const finalSessionId = streamedSessionId || trackedSessionId || effectiveSessionId;
       setSessionId(finalSessionId);
 
       try {
@@ -735,6 +803,13 @@ export function AgentSessionDialog({
         sessionStorage.removeItem(activeStreamStorageKeyRef.current);
         activeStreamStorageKeyRef.current = null;
       }
+      if (trackedSessionId) {
+        markSessionComplete(trackedSessionId);
+      }
+      if (activeStreamingSessionIdRef.current && activeStreamingSessionIdRef.current !== trackedSessionId) {
+        markSessionComplete(activeStreamingSessionIdRef.current);
+      }
+      activeStreamingSessionIdRef.current = null;
       if (enhancementTarget) {
         scheduleTargetRefresh(300);
       }
@@ -745,6 +820,9 @@ export function AgentSessionDialog({
     currentSession,
     enhancementTarget,
     message,
+    markSessionActive,
+    markSessionComplete,
+    replaceActiveSessionId,
     scheduleTargetRefresh,
     selectedProvider,
     sessionId,
@@ -835,6 +913,7 @@ export function AgentSessionDialog({
         session={currentSession}
         isStreaming={loading}
         streamingOutput={streamingOutput}
+        thinkingLog={thinkingLog}
         onAbort={loading ? handleCancel : undefined}
         followUpMessage={message}
         onFollowUpMessageChange={setMessage}

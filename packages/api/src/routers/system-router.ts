@@ -1,6 +1,9 @@
 import { PathManager, StorageInterface } from '@aglit-ai/types';
 import { BrowserWindow, shell } from 'electron';
 import { Router, Request, Response } from 'express';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { container } from 'tsyringe';
 import { RateLimitError, RegistrationError, RemoteAccessService, TunnelError } from '../services/remote/remote-access-service';
 import { BrowserProvider } from '../tools/providers/browser/browser-provider';
@@ -19,6 +22,145 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   });
 
   const router = Router();
+
+  const readFileForKeywords = (filePath: string, keywords: string[]): boolean => {
+    try {
+      const stats = fs.statSync(filePath);
+      if (!stats.isFile() || stats.size === 0) {
+        return false;
+      }
+
+      // Limit how much we read to avoid large files
+      if (stats.size > 2 * 1024 * 1024) {
+        const fd = fs.openSync(filePath, 'r');
+        try {
+          const buffer = Buffer.alloc(4096);
+          const bytes = fs.readSync(fd, buffer, 0, buffer.length, 0);
+          const preview = buffer.toString('utf8', 0, bytes);
+          return keywords.some(keyword => preview.includes(keyword));
+        } finally {
+          fs.closeSync(fd);
+        }
+      }
+
+      const content = fs.readFileSync(filePath, 'utf-8');
+      return keywords.some(keyword => content.includes(keyword));
+    } catch (error) {
+      return false;
+    }
+  };
+
+  const collectFilesWithKeywords = (candidatePath: string, keywords: string[], fileNamePattern: RegExp, maxDepth = 2): string[] => {
+    const matches: string[] = [];
+
+    let stats: fs.Stats;
+    try {
+      stats = fs.statSync(candidatePath);
+    } catch (error) {
+      return matches;
+    }
+
+    if (stats.isFile()) {
+      const base = path.basename(candidatePath);
+      if (fileNamePattern.test(base) && readFileForKeywords(candidatePath, keywords)) {
+        matches.push(candidatePath);
+      }
+      return matches;
+    }
+
+    if (!stats.isDirectory()) {
+      return matches;
+    }
+
+    const stack: Array<{ dir: string; depth: number }> = [{ dir: candidatePath, depth: 0 }];
+    const visited = new Set<string>();
+
+    while (stack.length > 0) {
+      const { dir, depth } = stack.pop()!;
+      if (visited.has(dir)) {
+        continue;
+      }
+      visited.add(dir);
+
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch (error) {
+        continue;
+      }
+
+      for (const entry of entries) {
+        const fullPath = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (depth < maxDepth) {
+            stack.push({ dir: fullPath, depth: depth + 1 });
+          }
+        } else if (entry.isFile()) {
+          if (fileNamePattern.test(entry.name) && readFileForKeywords(fullPath, keywords)) {
+            matches.push(fullPath);
+          }
+        }
+      }
+    }
+
+    return matches;
+  };
+
+  const determineCodexLoginStatus = (): { loggedIn: boolean; evidencePaths: string[] } => {
+    const homeDir = os.homedir();
+    const keywords = ['refresh_token', 'access_token', 'session_token', 'auth_method', 'chatgpt'];
+    const pattern = /(auth|token|session|config)\.(json|toml)$/i;
+    const candidates = [
+      path.join(homeDir, '.codex'),
+      path.join(homeDir, '.codex', 'auth'),
+      path.join(homeDir, '.codex', 'config.toml'),
+      path.join(homeDir, '.config', 'codex')
+    ];
+
+    const matches = new Set<string>();
+    for (const candidate of candidates) {
+      if (!fs.existsSync(candidate)) {
+        continue;
+      }
+
+      collectFilesWithKeywords(candidate, keywords, pattern).forEach(filePath => matches.add(filePath));
+    }
+
+    return {
+      loggedIn: matches.size > 0,
+      evidencePaths: Array.from(matches)
+    };
+  };
+
+  const determineClaudeCodeLoginStatus = (): { loggedIn: boolean; evidencePaths: string[] } => {
+    const homeDir = os.homedir();
+    const keywords = ['refresh_token', 'accessToken', 'session', 'oauth', 'token'];
+    const pattern = /(claude|token|auth|session).*\.(json|toml)$/i;
+    const candidates = [
+      path.join(homeDir, '.claude.json'),
+      path.join(homeDir, `.claude-local-oauth.json`),
+      path.join(homeDir, `.claude-staging-oauth.json`),
+      path.join(homeDir, '.config', 'claude'),
+      path.join(homeDir, '.config', 'claude-code'),
+      path.join(homeDir, '.config', 'anthropic'),
+      path.join(homeDir, 'Library', 'Application Support', 'Claude'),
+      path.join(homeDir, 'Library', 'Application Support', 'claude-code')
+    ];
+
+    const matches = new Set<string>();
+    for (const candidate of candidates) {
+      if (!fs.existsSync(candidate)) {
+        continue;
+      }
+
+      collectFilesWithKeywords(candidate, keywords, pattern).forEach(filePath => matches.add(filePath));
+    }
+
+    return {
+      loggedIn: matches.size > 0,
+      evidencePaths: Array.from(matches)
+    };
+  };
 
   // Traffic light hover handler
   const trafficLightHoverHandler = async (req: Request, res: Response) => {
@@ -82,6 +224,33 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     path: '/health',
     method: 'GET',
     handler: healthHandler
+  });
+
+  const getCliAuthStatusHandler = async (req: Request, res: Response) => {
+    try {
+      const codexStatus = determineCodexLoginStatus();
+      const claudeStatus = determineClaudeCodeLoginStatus();
+
+      res.json({
+        success: true,
+        codexLoggedIn: codexStatus.loggedIn,
+        claudeCodeLoggedIn: claudeStatus.loggedIn,
+        codexEvidencePaths: codexStatus.evidencePaths,
+        claudeCodeEvidencePaths: claudeStatus.evidencePaths
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to gather CLI authentication status:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to determine CLI authentication status'
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/cli-auth-status',
+    method: 'GET',
+    handler: getCliAuthStatusHandler
   });
 
   // User settings endpoints
@@ -988,9 +1157,11 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       // Determine target config path based on provider
       let configPath: string;
       if (provider === 'claude-desktop') {
-        configPath = path.join(os.homedir(), 'Library/Application Support/Claude/claude_desktop_config.json');
+        configPath = path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+      } else if (provider === 'claude-cli') {
+        configPath = path.join(os.homedir(), '.claude.json');
       } else {
-        configPath = path.join(os.homedir(), '.config', 'claude', 'config.json');
+        configPath = path.join(os.homedir(), '.config', 'codex', 'config.json');
       }
 
       // Create backup of current config before restoring
@@ -1053,7 +1224,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       // Determine target config path based on provider
       let configPath: string;
       if (provider === 'claude-desktop') {
-        configPath = path.join(os.homedir(), 'Library/Application Support/Claude/claude_desktop_config.json');
+        configPath = path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
       } else {
         configPath = path.join(os.homedir(), '.config', 'claude', 'config.json');
       }

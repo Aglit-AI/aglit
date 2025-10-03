@@ -458,6 +458,8 @@ export class UserToolsService {
     const record = this.createRecord(userId, payload, undefined, undefined, 0);
     const toolId = record.id;
 
+    this.ensureDefaultImplementationFiles(toolId);
+
     console.log(`💾 [USER-TOOLS] Created record with ID: ${toolId}`);
 
     // Create metadata for new tool
@@ -484,6 +486,36 @@ export class UserToolsService {
     console.log(`💾 [USER-TOOLS] Returning API model:`, JSON.stringify(apiModel, null, 2));
 
     return apiModel;
+  }
+
+  private ensureDefaultImplementationFiles(toolId: string): void {
+    try {
+      const resolvedDir = resolveToolDirectory(toolId);
+      const indexEntry = getToolIndexEntry(toolId);
+      const toolDir = resolvedDir || ensureToolDirectory(toolId, indexEntry?.sessionId).toolPath;
+
+      const defaultActions = JSON.stringify({ version: 1, actions: [] }, null, 2) + '\n';
+      const defaults: Array<{ file: string; content: string; mode?: number }> = [
+        { file: 'main.sh', content: '#!/bin/bash\n\n', mode: 0o755 },
+        { file: 'main.actions', content: defaultActions },
+      ];
+
+      for (const { file, content, mode } of defaults) {
+        const target = path.join(toolDir, file);
+        if (!fs.existsSync(target)) {
+          fs.writeFileSync(target, content, 'utf-8');
+          if (typeof mode === 'number') {
+            try {
+              fs.chmodSync(target, mode);
+            } catch (chmodError) {
+              console.warn(`[USER-TOOLS] Failed to set permissions on ${file}:`, chmodError);
+            }
+          }
+        }
+      }
+    } catch (error) {
+      console.warn(`[USER-TOOLS] Failed to initialize default implementation files for ${toolId}:`, error);
+    }
   }
 
   async updateCustomTool(userId: string, toolId: string, payload: any): Promise<CustomToolApiModel> {

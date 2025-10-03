@@ -23,7 +23,8 @@ interface SecuritySettingsTabProps {
   disabled?: boolean;
 }
 
-const DEFAULT_ALLOWED_DIRECTORIES = ['${workspace}', '${session}', '/tmp'];
+const DEFAULT_ALLOWED_READ_DIRECTORIES = ['${workspace}', '${session}', '/tmp'];
+const DEFAULT_ALLOWED_WRITE_DIRECTORIES = ['${workspace}', '${session}', '/tmp'];
 const DEFAULT_ALLOWED_COMMANDS = [
   'ls',
   'cat',
@@ -60,13 +61,15 @@ export function SecuritySettingsTab({
   );
 
   const [commandsInput, setCommandsInput] = useState('');
-  const [directoriesInput, setDirectoriesInput] = useState(DEFAULT_ALLOWED_DIRECTORIES.join('\n'));
+  const [readDirectoriesInput, setReadDirectoriesInput] = useState(DEFAULT_ALLOWED_READ_DIRECTORIES.join('\n'));
+  const [writeDirectoriesInput, setWriteDirectoriesInput] = useState(DEFAULT_ALLOWED_WRITE_DIRECTORIES.join('\n'));
   const [saving, setSaving] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const initialCommandsRef = useRef('');
-  const initialDirectoriesRef = useRef(DEFAULT_ALLOWED_DIRECTORIES.join('\n'));
+  const initialReadDirectoriesRef = useRef(DEFAULT_ALLOWED_READ_DIRECTORIES.join('\n'));
+  const initialWriteDirectoriesRef = useRef(DEFAULT_ALLOWED_WRITE_DIRECTORIES.join('\n'));
   const lastSaveSignalRef = useRef<number | undefined>(saveSignal);
 
   useEffect(() => {
@@ -80,25 +83,32 @@ export function SecuritySettingsTab({
       return DEFAULT_ALLOWED_COMMANDS.join('\n');
     })();
 
-    const directories = currentSecurity?.allowedDirectories?.length
-      ? currentSecurity.allowedDirectories
-      : DEFAULT_ALLOWED_DIRECTORIES;
-    const directoriesString = directories.join('\n');
+    const readDirectories = currentSecurity?.allowedReadDirectories?.length
+      ? currentSecurity.allowedReadDirectories
+      : DEFAULT_ALLOWED_READ_DIRECTORIES;
+    const writeDirectories = currentSecurity?.allowedWriteDirectories?.length
+      ? currentSecurity.allowedWriteDirectories
+      : DEFAULT_ALLOWED_WRITE_DIRECTORIES;
+    const readDirectoriesString = readDirectories.join('\n');
+    const writeDirectoriesString = writeDirectories.join('\n');
 
     setCommandsInput(commandsString);
-    setDirectoriesInput(directoriesString);
+    setReadDirectoriesInput(readDirectoriesString);
+    setWriteDirectoriesInput(writeDirectoriesString);
     setSuccessMessage(null);
     setErrorMessage(null);
     initialCommandsRef.current = commandsString;
-    initialDirectoriesRef.current = directoriesString;
-  }, [currentSecurity?.allowedCommands, currentSecurity?.allowedDirectories, item.id]);
+    initialReadDirectoriesRef.current = readDirectoriesString;
+    initialWriteDirectoriesRef.current = writeDirectoriesString;
+  }, [currentSecurity?.allowedCommands, currentSecurity?.allowedReadDirectories, currentSecurity?.allowedWriteDirectories, item.id]);
 
   const handleResetDefaults = useCallback(() => {
     if (disabled) {
       return;
     }
     setCommandsInput(DEFAULT_ALLOWED_COMMANDS.join('\n'));
-    setDirectoriesInput(DEFAULT_ALLOWED_DIRECTORIES.join('\n'));
+    setReadDirectoriesInput(DEFAULT_ALLOWED_READ_DIRECTORIES.join('\n'));
+    setWriteDirectoriesInput(DEFAULT_ALLOWED_WRITE_DIRECTORIES.join('\n'));
     setSuccessMessage(null);
     setErrorMessage(null);
   }, [disabled]);
@@ -113,7 +123,12 @@ export function SecuritySettingsTab({
     setSuccessMessage(null);
     setErrorMessage(null);
 
-    const directories = directoriesInput
+    const readDirectories = readDirectoriesInput
+      .split('\n')
+      .map(dir => dir.trim())
+      .filter(Boolean);
+
+    const writeDirectories = writeDirectoriesInput
       .split('\n')
       .map(dir => dir.trim())
       .filter(Boolean);
@@ -123,7 +138,9 @@ export function SecuritySettingsTab({
       .map(cmd => cmd.trim())
       .filter(Boolean);
 
-    const effectiveDirectories = directories.length ? directories : DEFAULT_ALLOWED_DIRECTORIES;
+    const effectiveReadDirectories = readDirectories.length ? readDirectories : DEFAULT_ALLOWED_READ_DIRECTORIES;
+    const effectiveWriteDirectories = writeDirectories.length ? writeDirectories : DEFAULT_ALLOWED_WRITE_DIRECTORIES;
+    const mergedReadDirectories = Array.from(new Set([...effectiveReadDirectories, ...effectiveWriteDirectories]));
 
     const effectiveCommands = (() => {
       if (!commands.length) {
@@ -139,7 +156,8 @@ export function SecuritySettingsTab({
 
     const config: TerminalSecuritySettings = {
       ...(currentSecurity?.workingDirectory ? { workingDirectory: currentSecurity.workingDirectory } : {}),
-      allowedDirectories: effectiveDirectories,
+      allowedReadDirectories: mergedReadDirectories,
+      allowedWriteDirectories: effectiveWriteDirectories,
       allowedCommands: effectiveCommands
     };
 
@@ -147,19 +165,18 @@ export function SecuritySettingsTab({
       await onUpdateSecurity(item.id, config);
       setSuccessMessage('Security settings updated.');
       initialCommandsRef.current = commandsInput;
-      initialDirectoriesRef.current = directoriesInput;
+      initialReadDirectoriesRef.current = readDirectoriesInput;
+      initialWriteDirectoriesRef.current = writeDirectoriesInput;
     } catch (error) {
       setErrorMessage('Failed to update security settings. Please try again.');
     } finally {
       setSaving(false);
       onSavingChange?.(false);
     }
-  }, [commandsInput, currentSecurity?.workingDirectory, directoriesInput, disabled, item.id, onSavingChange, onUpdateSecurity]);
+  }, [commandsInput, currentSecurity?.workingDirectory, disabled, item.id, onSavingChange, onUpdateSecurity, readDirectoriesInput, writeDirectoriesInput]);
 
   const securitySummary = useMemo(() => {
     const commandList = currentSecurity?.allowedCommands;
-    const directoryList = currentSecurity?.allowedDirectories;
-
     let commandLabel = 'Default safe commands';
     if (commandList?.includes('*')) {
       commandLabel = 'All commands allowed';
@@ -167,12 +184,24 @@ export function SecuritySettingsTab({
       commandLabel = `${commandList.length} whitelisted command${commandList.length === 1 ? '' : 's'}`;
     }
 
-    const directoryLabel = directoryList && directoryList.length
-      ? `${directoryList.length} allowed directories`
-      : 'Default directories only';
+    const readList = currentSecurity?.allowedReadDirectories;
+    const writeList = currentSecurity?.allowedWriteDirectories;
+
+    const directoryLabel = [
+      readList?.includes('*')
+        ? 'Read: all'
+        : readList && readList.length
+          ? `Read: ${readList.length}`
+          : 'Read: default',
+      writeList?.includes('*')
+        ? 'Write: all'
+        : writeList && writeList.length
+          ? `Write: ${writeList.length}`
+          : 'Write: default'
+    ].join(' • ');
 
     return { commandLabel, directoryLabel };
-  }, [currentSecurity?.allowedCommands, currentSecurity?.allowedDirectories]);
+  }, [currentSecurity?.allowedCommands, currentSecurity?.allowedReadDirectories, currentSecurity?.allowedWriteDirectories]);
 
   const normalizeMultiline = useCallback((value: string) => {
     return value
@@ -184,14 +213,17 @@ export function SecuritySettingsTab({
   const hasPendingChanges = useMemo(() => {
     const currentCommands = normalizeMultiline(initialCommandsRef.current);
     const nextCommands = normalizeMultiline(commandsInput);
-    const currentDirectories = normalizeMultiline(initialDirectoriesRef.current);
-    const nextDirectories = normalizeMultiline(directoriesInput);
+    const currentReadDirectories = normalizeMultiline(initialReadDirectoriesRef.current);
+    const nextReadDirectories = normalizeMultiline(readDirectoriesInput);
+    const currentWriteDirectories = normalizeMultiline(initialWriteDirectoriesRef.current);
+    const nextWriteDirectories = normalizeMultiline(writeDirectoriesInput);
 
     return (
       JSON.stringify(nextCommands) !== JSON.stringify(currentCommands) ||
-      JSON.stringify(nextDirectories) !== JSON.stringify(currentDirectories)
+      JSON.stringify(nextReadDirectories) !== JSON.stringify(currentReadDirectories) ||
+      JSON.stringify(nextWriteDirectories) !== JSON.stringify(currentWriteDirectories)
     );
-  }, [commandsInput, directoriesInput, normalizeMultiline]);
+  }, [commandsInput, normalizeMultiline, readDirectoriesInput, writeDirectoriesInput]);
 
   useEffect(() => {
     onDirtyChange?.(hasPendingChanges);
@@ -211,7 +243,8 @@ export function SecuritySettingsTab({
 
     if (resetSignal !== lastResetSignalRef.current) {
       setCommandsInput(initialCommandsRef.current);
-      setDirectoriesInput(initialDirectoriesRef.current);
+      setReadDirectoriesInput(initialReadDirectoriesRef.current);
+      setWriteDirectoriesInput(initialWriteDirectoriesRef.current);
       setSuccessMessage(null);
       setErrorMessage(null);
       lastResetSignalRef.current = resetSignal;
@@ -272,51 +305,99 @@ export function SecuritySettingsTab({
               </p>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
-                Allowed Directories (one per line)
-              </label>
-              <textarea
-                value={directoriesInput}
-                onChange={event => {
-                  setDirectoriesInput(event.target.value);
-                  setSuccessMessage(null);
-                  setErrorMessage(null);
-                }}
-                placeholder={'${workspace}\n${session}\n/tmp'}
-                rows={4}
-                className="w-full px-3 py-2 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:bg-neutral-200 dark:disabled:bg-neutral-800 disabled:cursor-not-allowed"
-                disabled={disabled}
-              />
-              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1 flex flex-wrap items-center gap-2">
-                <span className="flex items-center gap-1">
-                  Use <code className="font-mono">{'${workspace}'}</code>
-                  <span className="group relative inline-flex items-center">
-                    <HelpCircle
-                      className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
-                      aria-label="Workspace placeholder information"
-                    />
-                    <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 px-2 py-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 shadow-lg z-10">
-                      Expands to the root of your current project workspace.
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
+                  Allowed Read Directories (one per line)
+                </label>
+                <textarea
+                  value={readDirectoriesInput}
+                  onChange={event => {
+                    setReadDirectoriesInput(event.target.value);
+                    setSuccessMessage(null);
+                    setErrorMessage(null);
+                  }}
+                  placeholder={'${workspace}\n${session}\n~\n/tmp'}
+                  rows={4}
+                  className="w-full px-3 py-2 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:bg-neutral-200 dark:disabled:bg-neutral-800 disabled:cursor-not-allowed"
+                  disabled={disabled}
+                />
+                <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1 flex flex-wrap items-center gap-2">
+                  <span className="flex items-center gap-1">
+                    <code className="font-mono">{'${workspace}'}</code>
+                    <span className="group relative inline-flex items-center">
+                      <HelpCircle
+                        className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
+                        aria-label="Workspace placeholder information"
+                      />
+                      <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 px-2 py-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 shadow-lg z-10">
+                        Expands to the root of your current project workspace.
+                      </span>
                     </span>
                   </span>
-                </span>
-                <span>and</span>
-                <span className="flex items-center gap-1">
-                  <code className="font-mono">{'${session}'}</code>
-                  <span className="group relative inline-flex items-center">
-                    <HelpCircle
-                      className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
-                      aria-label="Session placeholder information"
-                    />
-                    <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 px-2 py-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 shadow-lg z-10">
-                      Resolves to the isolated storage directory for this agent session.
+                  <span>and</span>
+                  <span className="flex items-center gap-1">
+                    <code className="font-mono">{'${session}'}</code>
+                    <span className="group relative inline-flex items-center">
+                      <HelpCircle
+                        className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
+                        aria-label="Session placeholder information"
+                      />
+                      <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 px-2 py-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 shadow-lg z-10">
+                        Resolves to the isolated storage directory for this agent session.
+                      </span>
                     </span>
                   </span>
-                </span>
-                <span>placeholders to scope filesystem access.</span>
-              </p>
+                  <span>placeholders to scope what the agent can inspect.</span>
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
+                  Allowed Write Directories (one per line)
+                </label>
+                <textarea
+                  value={writeDirectoriesInput}
+                  onChange={event => {
+                    setWriteDirectoriesInput(event.target.value);
+                    setSuccessMessage(null);
+                    setErrorMessage(null);
+                  }}
+                  placeholder={'${session}\n${session_tools}\n/tmp'}
+                  rows={4}
+                  className="w-full px-3 py-2 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:bg-neutral-200 dark:disabled:bg-neutral-800 disabled:cursor-not-allowed"
+                  disabled={disabled}
+                />
+                <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1 flex flex-wrap items-center gap-2">
+                  <span className="flex items-center gap-1">
+                    <code className="font-mono">{'${session}'}</code>
+                    <span className="group relative inline-flex items-center">
+                      <HelpCircle
+                        className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
+                        aria-label="Session placeholder information"
+                      />
+                      <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 px-2 py-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 shadow-lg z-10">
+                        Resolves to the isolated storage directory for this agent session.
+                      </span>
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <code className="font-mono">{'${session_tools}'}</code>
+                    <span className="group relative inline-flex items-center">
+                      <HelpCircle
+                        className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
+                        aria-label="Tool directory placeholder information"
+                      />
+                      <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 px-2 py-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 shadow-lg z-10">
+                        Points to ~/.aglit-ai/tools/&lt;session-id&gt; for the active session.
+                      </span>
+                    </span>
+                  </span>
+                  <span>to control where the agent can write output.</span>
+                </p>
+              </div>
             </div>
+
 
             {!disabled && errorMessage && (
               <div className={`${typography.infoBox.amber} flex items-center gap-2`}>

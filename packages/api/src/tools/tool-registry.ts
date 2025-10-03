@@ -15,9 +15,9 @@ import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p
 import { TerminalBuilderProvider } from '../tools/providers/terminal-builder/terminal-builder-provider';
 import { TerminalProvider } from '../tools/providers/terminal/terminal-provider';
 import { UserToolsProvider } from '../tools/providers/user-tools/user-tools-provider';
+import { resolveToolDirectory } from '../utils/tool-filesystem';
 import { truncateToolOutput } from '../utils/tool-output-truncator';
 import { OAuthManager } from './auth/oauth-manager';
-import { resolveToolDirectory } from '../utils/tool-filesystem';
 
 export interface Tool {
   id: string;
@@ -238,13 +238,25 @@ export class ToolRegistry {
             });
           }
 
-          // Inject agent's browser/terminal profile settings if available
-          if (context?.agentId && this.agentManagementService) {
+          const providerIdLower = (tool.providerId || '').toLowerCase();
+          const shouldInjectBrowserProfile = this.isBrowserRelatedToolDescriptor(tool);
+          const shouldInjectTerminalProfile = providerIdLower.includes('terminal');
+
+          // Inject agent's profile settings if available
+          if (
+            (shouldInjectBrowserProfile || shouldInjectTerminalProfile) &&
+            context?.agentId &&
+            this.agentManagementService
+          ) {
             try {
               const agent = await this.agentManagementService.getAgent(context.agentId);
               if (agent?.security) {
                 // Inject browserProfileId if agent has one configured and not already provided
-                if (agent.security.browserProfileId && !finalParameters.browserProfileId) {
+                if (
+                  shouldInjectBrowserProfile &&
+                  agent.security.browserProfileId &&
+                  !finalParameters.browserProfileId
+                ) {
                   finalParameters = {
                     ...finalParameters,
                     browserProfileId: agent.security.browserProfileId
@@ -253,7 +265,11 @@ export class ToolRegistry {
                 }
 
                 // Inject terminalProfileId if agent has one configured and not already provided
-                if (agent.security.terminalProfileId && !finalParameters.terminalProfileId) {
+                if (
+                  shouldInjectTerminalProfile &&
+                  agent.security.terminalProfileId &&
+                  !finalParameters.terminalProfileId
+                ) {
                   finalParameters = {
                     ...finalParameters,
                     terminalProfileId: agent.security.terminalProfileId
@@ -291,6 +307,11 @@ export class ToolRegistry {
     }
 
     console.log(`🔧 Registered provider: ${provider.name} with ${tools.length} tools`);
+  }
+
+  private isBrowserRelatedToolDescriptor(tool: Tool): boolean {
+    const providerId = (tool.providerId || '').toLowerCase();
+    return providerId.includes('browser');
   }
 
   getProviders(): ToolProvider[] {
@@ -576,9 +597,6 @@ export class ToolRegistry {
 
             const candidateScripts = [
               resolvedWorkflowPath,
-              path.join(toolDirectory, 'main.js'),
-              path.join(toolDirectory, 'main.mjs'),
-              path.join(toolDirectory, 'main.ts'),
               path.join(toolDirectory, 'main.sh'),
               path.join(toolDirectory, 'main.actions')
             ].filter((candidate): candidate is string => Boolean(candidate));
@@ -913,25 +931,18 @@ export class ToolRegistry {
     } = {}
   ): Promise<CallToolResult> {
     try {
-      let terminalProfileId: string | undefined;
       let agentStartDirectory: string | undefined;
       if (params.context?.agentId) {
         try {
           const agentManagementService = container.resolve<any>('AgentManagementService');
           const agentConfig = await agentManagementService.getAgent(params.context.agentId);
-          terminalProfileId = agentConfig?.securityConfig?.terminalProfileId;
           agentStartDirectory = agentConfig?.startDirectory;
-
-          if (terminalProfileId) {
-            console.log(`🔧 [ToolRegistry] Using terminal profile ${terminalProfileId} for agent ${params.context.agentId}`);
-          }
         } catch (agentError) {
           console.warn(`⚠️ [ToolRegistry] Could not resolve agent configuration:`, agentError);
         }
       }
 
       const TerminalService = container.resolve<any>('TerminalService');
-      const TerminalProfileService = container.resolve<any>('TerminalProfileService');
 
       const sanitizedEnv: Record<string, string> = {};
       if (options.environmentVariables) {
@@ -955,31 +966,6 @@ export class ToolRegistry {
         enableNetworking: options.enableNetworking ?? true,
         environmentVariables: sanitizedEnv
       };
-
-      if (terminalProfileId) {
-        try {
-          const profile = await TerminalProfileService.getProfile(terminalProfileId);
-          if (profile) {
-            const securitySettings = profile.settings?.securitySettings || profile.settings?.sandbox;
-            executionOptions = {
-              ...executionOptions,
-              workingDirectory: securitySettings?.workingDirectory || executionOptions.workingDirectory,
-              allowedDirectories: securitySettings?.allowedDirectories,
-              allowedCommands: securitySettings?.allowedCommands?.length
-                ? securitySettings.allowedCommands
-                : executionOptions.allowedCommands,
-              enableNetworking: true,
-              environmentVariables: {
-                ...(securitySettings?.environmentVariables || {}),
-                ...(profile.settings?.environmentVariables || {}),
-                ...executionOptions.environmentVariables
-              }
-            };
-          }
-        } catch (profileError) {
-          console.warn(`⚠️ [ToolRegistry] Failed to load terminal profile ${terminalProfileId}:`, profileError);
-        }
-      }
 
       const result = await TerminalService.executeCommand(command, executionOptions);
 

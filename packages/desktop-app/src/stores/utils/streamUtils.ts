@@ -1,6 +1,6 @@
 import jsonic from 'jsonic';
 
-import { ProposedTool as ProposedAction } from '../../components/chat/ToolProposal';
+import type { ProposedAction } from '../toolStore';
 
 export class StreamUtils {
   // Parse tool calls from AI response text

@@ -78,7 +78,6 @@
     "@aglit-ai/api": "*",
     "@aglit-ai/shared-ui": "*",
     "@aglit-ai/types": "*",
-    "@anthropic-ai/claude-code": "^2.0.5",
     "@modelcontextprotocol/sdk": "^1.17.4",
     "@modelcontextprotocol/server-filesystem": "^2025.8.21",
     "@openai/codex": "^0.42.0",

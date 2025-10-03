@@ -1248,110 +1248,80 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
         const appPath = PathManager.getAppInstallationPath();
 
-        const codexSessionInfoPath = path.join(sessionPath, 'codex-session.json');
-        const codexHistoryPath = path.join(os.homedir(), '.codex', 'history.jsonl');
-        let storedCodexSessionId: string | null = null;
-
-        const loadStoredCodexSessionId = (): string | null => {
+        const buildCodexConversationPrefill = (): string | null => {
           try {
-            if (fs.existsSync(codexSessionInfoPath)) {
-              const raw = fs.readFileSync(codexSessionInfoPath, 'utf-8');
-              const parsed = JSON.parse(raw);
-              const candidate = typeof parsed?.codexSessionId === 'string' ? parsed.codexSessionId.trim() : '';
-              const recordedAgentId = typeof parsed?.agentId === 'string' ? parsed.agentId.trim() : null;
+            const fsSync = require('fs');
 
-              if (candidate && recordedAgentId === agentId) {
-                return candidate;
+            if (!fsSync.existsSync(conversationLogPath)) {
+              return null;
+            }
+
+            const raw = fsSync.readFileSync(conversationLogPath, 'utf-8').trim();
+            if (!raw) {
+              return null;
+            }
+
+            const lines = raw.split(/\r?\n/).slice(-20);
+            const transcriptParts: string[] = [];
+
+            for (const line of lines) {
+              if (!line.trim()) {
+                continue;
               }
 
               try {
-                fs.unlinkSync(codexSessionInfoPath);
-              } catch (unlinkError) {
-                console.warn('⚠️ [AgentRouter] Failed to remove stale Codex session metadata:', unlinkError);
-              }
-            }
-          } catch (error) {
-            console.warn('⚠️ [AgentRouter] Failed to read Codex session info file:', error);
-          }
-          return null;
-        };
-
-        const parseCodexHistorySessionIds = (content: string, context: string): string[] => {
-          const trimmed = content.trim();
-          if (!trimmed) {
-            return [];
-          }
-
-          const lines = trimmed.split(/\r?\n/);
-          const sessionIds: string[] = [];
-
-          for (const rawLine of lines) {
-            const line = rawLine.trim();
-            if (!line) {
-              continue;
-            }
-
-            try {
-              const record = JSON.parse(line);
-              if (record && typeof record.session_id === 'string') {
-                const sessionIdCandidate = record.session_id.trim();
-                if (sessionIdCandidate) {
-                  sessionIds.push(sessionIdCandidate);
+                const entry = JSON.parse(line);
+                if (!entry || typeof entry !== 'object') {
+                  continue;
                 }
+
+                const role = typeof entry.role === 'string' ? entry.role.toLowerCase() : '';
+                const roleLabel = role === 'assistant' ? 'Assistant' : role === 'user' ? 'User' : 'System';
+
+                let content = '';
+                if (typeof entry.content === 'string') {
+                  content = entry.content;
+                } else if (Array.isArray(entry.content)) {
+                  content = entry.content
+                    .map((chunk: any) => (typeof chunk?.text === 'string' ? chunk.text : ''))
+                    .filter(Boolean)
+                    .join('\n');
+                }
+
+                if (!content.trim()) {
+                  continue;
+                }
+
+                transcriptParts.push(`${roleLabel}: ${content}`);
+              } catch (parseError) {
+                console.warn('⚠️ [AgentRouter] Failed to parse conversation history line:', parseError);
               }
-            } catch (parseError) {
-              console.warn(`⚠️ [AgentRouter] Failed to parse Codex history ${context} line:`, parseError);
             }
-          }
 
-          return sessionIds;
-        };
-
-        const getLatestCodexSessionIdFromHistory = (initialSize: number): string | null => {
-          try {
-            if (!fs.existsSync(codexHistoryPath)) {
+            if (transcriptParts.length === 0) {
               return null;
             }
 
-            const historyBuffer = fs.readFileSync(codexHistoryPath);
-            if (historyBuffer.length === 0) {
-              return null;
-            }
-
-            const appendedContent = historyBuffer.length > initialSize
-              ? historyBuffer.slice(initialSize).toString('utf-8')
-              : '';
-
-            const appendedSessionIds = parseCodexHistorySessionIds(appendedContent, 'delta');
-            if (appendedSessionIds.length > 0) {
-              return appendedSessionIds[appendedSessionIds.length - 1];
-            }
-
-            const fullSessionIds = parseCodexHistorySessionIds(historyBuffer.toString('utf-8'), 'full');
-            if (fullSessionIds.length > 0) {
-              console.log('ℹ️ [AgentRouter] Falling back to latest Codex session ID from full history log');
-              return fullSessionIds[fullSessionIds.length - 1];
-            }
+            const transcript = transcriptParts.join('\n');
+            return [
+              'You are resuming an ongoing Aglit Codex session.',
+              'Use the following conversation transcript to continue seamlessly:',
+              '',
+              transcript,
+              '',
+              'Continue the conversation naturally from this context.'
+            ].join('\n');
           } catch (error) {
-            console.warn('⚠️ [AgentRouter] Failed to read Codex history:', error);
+            console.warn('⚠️ [AgentRouter] Failed to build Codex conversation prefill:', error);
+            return null;
           }
-
-          return null;
         };
 
-        let codexHistoryInitialSize = 0;
-        if (effectiveProvider === 'codex') {
-          try {
-            codexHistoryInitialSize = fs.existsSync(codexHistoryPath)
-              ? fs.statSync(codexHistoryPath).size
-              : 0;
-          } catch (historyStatError) {
-            console.warn('⚠️ [AgentRouter] Failed to stat Codex history file:', historyStatError);
-            codexHistoryInitialSize = 0;
-          }
-        }
+        const codexConversationPrefill = effectiveProvider === 'codex'
+          ? buildCodexConversationPrefill()
+          : null;
 
-        storedCodexSessionId = effectiveProvider === 'codex' ? loadStoredCodexSessionId() : null;
+        let codexPromptForLogging: string | null = null;
 
         if (effectiveProvider === 'codex') {
           const fsSync = require('fs');
@@ -1390,18 +1360,12 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             cliPath = resolvedFallback;
           }
 
-          if (storedCodexSessionId) {
-            console.log('🔁 [AgentRouter] Resuming Codex session:', storedCodexSessionId);
-            args.push('resume', storedCodexSessionId, originalQuery);
-          } else {
-            console.log('🆕 [AgentRouter] Creating new Codex session');
-            args.push(originalQuery);
-          }
+          const combinedPrompt = codexConversationPrefill
+            ? `${codexConversationPrefill}\n\nNew request: ${originalQuery}`
+            : String(originalQuery);
 
-          console.log('🧭 [AgentRouter] Codex session mapping', {
-            aglitSessionId: actualSessionId,
-            codexSessionId: storedCodexSessionId ?? null
-          });
+          codexPromptForLogging = combinedPrompt;
+          args.push(combinedPrompt);
         }
 
         // Log the user's message to conversation.jsonl
@@ -1487,13 +1451,11 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         };
 
         if (effectiveProvider === 'codex') {
-          const previewPrompt = typeof originalQuery === 'string'
-            ? originalQuery.replace(/\s+/g, ' ').slice(0, 200)
-            : '';
+          const previewSource = codexPromptForLogging ?? (typeof originalQuery === 'string' ? originalQuery : '');
+          const previewPrompt = previewSource.replace(/\s+/g, ' ').slice(0, 200);
           console.log('🔧 [AgentRouter] Executing Codex command', {
             command: [nodeExecutable, cliPath, ...args].join(' '),
             aglitSessionId: actualSessionId,
-            codexSessionId: storedCodexSessionId ?? null,
             promptPreview: previewPrompt
           });
         } else {
@@ -2206,39 +2168,12 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             }
           }
 
-          if (effectiveProvider === 'codex') {
-            try {
-              if (!storedCodexSessionId) {
-                const historySessionId = getLatestCodexSessionIdFromHistory(codexHistoryInitialSize);
-                if (historySessionId) {
-                  storedCodexSessionId = historySessionId;
-                  console.log('🆔 [AgentRouter] Derived Codex session ID from history:', storedCodexSessionId);
-                }
-              }
-
-              if (storedCodexSessionId) {
-                const metadata = {
-                  codexSessionId: storedCodexSessionId,
-                  agentId,
-                  updatedAt: new Date().toISOString()
-                };
-                fs.writeFileSync(codexSessionInfoPath, JSON.stringify(metadata, null, 2), 'utf-8');
-                console.log('📝 [AgentRouter] Persisted Codex session ID:', storedCodexSessionId);
-              } else {
-                console.warn('⚠️ [AgentRouter] Unable to determine Codex session ID');
-              }
-            } catch (persistError) {
-              console.warn('⚠️ [AgentRouter] Failed to persist Codex session metadata:', persistError);
-            }
-          }
-
           safeWrite({
             type: 'complete',
             success: code === 0,
             exitCode: code,
             duration,
             sessionId: actualSessionId,
-            codexSessionId: effectiveProvider === 'codex' ? storedCodexSessionId : undefined,
             agentId
           });
 

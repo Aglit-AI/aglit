@@ -97,7 +97,8 @@ export class LLMActionTool {
 
       // Set up security options for sandboxed execution
       const executionOptions: TerminalSecurityOptions = {
-        allowedDirectories: [workingDirectory, '/tmp'], // Allow access to working directory and tmp
+        allowedReadDirectories: [workingDirectory, '/tmp'], // Allow access to working directory and tmp
+        allowedWriteDirectories: [workingDirectory, '/tmp'],
         allowedCommands: ['aglit', 'node', 'bash', 'sh'], // Allow aglit CLI and required commands
         workingDirectory, // Set working directory
         enableNetworking: false, // Disable network access for security

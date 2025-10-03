@@ -1,7 +1,9 @@
+import * as fs from 'fs';
 import { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { OAuthClientInformation, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { inject, injectable } from 'tsyringe';
 // Dynamic import for BrowserOAuthClientProvider - imported in method where needed
@@ -11,7 +13,7 @@ import { OAuthCredentialService } from '../remote/oauth-credential-service';
 export interface MCPServerConfig {
   id: string;
   name: string;
-  url: string;
+  url?: string;
   description?: string;
   version?: string;
   requiresAuth: boolean;
@@ -28,6 +30,17 @@ export interface MCPServerConfig {
   errorMessage?: string;
   capabilities?: string[];
   tools?: MCPTool[];
+  connectionType?: 'http' | 'sse' | 'streamable-http' | 'stdio';
+  cliConfig?: {
+    provider?: 'codex' | 'claude';
+    command?: string;
+    args?: string[];
+    env?: Record<string, string>;
+    projectPath?: string;
+  };
+  source?: string;
+  createdAt?: string | Date;
+  updatedAt?: string | Date;
 }
 
 export interface MCPTool {
@@ -118,43 +131,73 @@ export class ToolsProviderService {
   /**
    * Add a new MCP server provider with automatic auth detection
    */
-  async addProvider(config: Pick<MCPServerConfig, 'name' | 'url' | 'description'>): Promise<MCPServerConfig> {
-    // Generate ID from URL
-    const id = this.generateProviderIdFromUrl(config.url);
+  async addProvider(config: {
+    name: string;
+    url?: string;
+    description?: string;
+    connectionType?: 'http' | 'sse' | 'streamable-http' | 'stdio';
+    cliConfig?: MCPServerConfig['cliConfig'];
+  }): Promise<MCPServerConfig> {
+    const connectionType = config.connectionType || (config.url ? 'http' : 'http');
 
-    // Check if provider already exists
-    if (this.providers.has(id)) {
-      throw new Error(`Provider with URL ${config.url} already exists`);
+    if (connectionType === 'stdio' && !config.cliConfig?.command) {
+      throw new Error('STDIO MCP servers require a command to execute');
     }
 
-    // Check if we have existing OAuth tokens for this provider (from previous setup)
+    if (connectionType !== 'stdio' && !config.url) {
+      throw new Error('MCP servers must include a URL unless using STDIO');
+    }
+
+    // Generate ID
+    const id = this.generateProviderId({
+      name: config.name,
+      url: config.url,
+      connectionType
+    });
+
+    if (this.providers.has(id)) {
+      throw new Error(`Provider with identifier ${id} already exists`);
+    }
+
     console.log(`🔍 [ToolsProviderService] Checking for existing OAuth tokens for new provider ${id}`);
     let hasExistingTokens = false;
-    try {
-      const existingTokens = await this.storageManager.get(`mcp-oauth/${id}`, 'tokens') as any;
-      if (existingTokens && existingTokens.access_token) {
-        hasExistingTokens = true;
-        console.log(`✅ [ToolsProviderService] Found existing OAuth tokens for provider ${id}`);
-      } else {
-        // Check if we have stored authorization code that can be exchanged for tokens
-        console.log(`🔍 [ToolsProviderService] No tokens found, checking for stored authorization code for ${id}`);
-        const completedOAuth = await this.completeStoredOAuthFlow(id);
-        if (completedOAuth) {
+    if (connectionType !== 'stdio') {
+      try {
+        const existingTokens = await this.storageManager.get(`mcp-oauth/${id}`, 'tokens') as any;
+        if (existingTokens && existingTokens.access_token) {
           hasExistingTokens = true;
-          console.log(`✅ [ToolsProviderService] Successfully completed stored OAuth flow for ${id}`);
+          console.log(`✅ [ToolsProviderService] Found existing OAuth tokens for provider ${id}`);
+        } else {
+          console.log(`🔍 [ToolsProviderService] No tokens found, checking for stored authorization code for ${id}`);
+          const completedOAuth = await this.completeStoredOAuthFlow(id);
+          if (completedOAuth) {
+            hasExistingTokens = true;
+            console.log(`✅ [ToolsProviderService] Successfully completed stored OAuth flow for ${id}`);
+          }
         }
+      } catch (error) {
+        console.log(`📋 [ToolsProviderService] No existing OAuth tokens found for provider ${id}`);
       }
-    } catch (error) {
-      console.log(`📋 [ToolsProviderService] No existing OAuth tokens found for provider ${id}`);
     }
 
-    // Create initial provider config with auth info if tokens exist
+    const cliConfig = connectionType === 'stdio' ? {
+      provider: config.cliConfig?.provider,
+      command: config.cliConfig?.command,
+      args: config.cliConfig?.args,
+      env: config.cliConfig?.env,
+      projectPath: config.cliConfig?.projectPath
+    } : undefined;
+
     const newProvider: MCPServerConfig = {
-      ...config,
       id,
+      name: config.name,
+      url: config.url,
+      description: config.description,
       status: 'disconnected',
-      requiresAuth: hasExistingTokens, // Set based on stored tokens
-      authType: hasExistingTokens ? 'oauth' : 'none'
+      requiresAuth: hasExistingTokens,
+      authType: hasExistingTokens ? 'oauth' : 'none',
+      connectionType,
+      cliConfig
     };
 
     this.providers.set(id, newProvider);
@@ -162,19 +205,19 @@ export class ToolsProviderService {
 
     console.log(`➕ [ToolsProviderService] Added MCP provider: ${config.name} (${id}) - Has tokens: ${hasExistingTokens}`);
 
-    // Attempt to connect and list tools immediately (seamless flow)
     try {
       await this.connectAndDiscoverTools(id);
     } catch (error) {
       console.warn(`⚠️ [ToolsProviderService] Failed to connect to provider ${id}:`, error);
-      // If connection fails, check if it's due to auth requirements
       if (this.isAuthError(error)) {
         await this.handleAuthRequirement(id, error);
       } else {
-        // Update status to error for non-auth failures
-        newProvider.status = 'error';
-        newProvider.errorMessage = error instanceof Error ? error.message : 'Connection failed';
-        await this.saveProviders();
+        const providerRecord = this.providers.get(id);
+        if (providerRecord) {
+          providerRecord.status = 'error';
+          providerRecord.errorMessage = error instanceof Error ? error.message : 'Connection failed';
+          await this.saveProviders();
+        }
       }
     }
 
@@ -361,7 +404,7 @@ export class ToolsProviderService {
       });
 
       // Use OAuth provider's saveTokens to include client_id
-      const oauthProvider = this.create3PMCPOAuthProvider(providerId, authenticatingProvider.url);
+      const oauthProvider = this.create3PMCPOAuthProvider(providerId, authenticatingProvider.url!);
       await oauthProvider.saveTokens(tokenData);
 
       // Verify storage worked
@@ -584,8 +627,13 @@ export class ToolsProviderService {
    * Call a tool on an MCP provider
    */
   private async attemptToolCall(provider: MCPServerConfig, toolName: string, args: any): Promise<any> {
-    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
-    const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+    if (provider.connectionType === 'stdio' || (!provider.url && provider.cliConfig?.command)) {
+      return this.callToolViaStdio(provider, toolName, args);
+    }
+
+    if (!provider.url) {
+      throw new Error('MCP provider is missing a URL');
+    }
 
     // Get stored tokens if available
     let tokens: any = null;
@@ -635,33 +683,73 @@ export class ToolsProviderService {
     }
   }
 
+  private async callToolViaStdio(provider: MCPServerConfig, toolName: string, args: any): Promise<any> {
+    if (!provider.cliConfig?.command) {
+      throw new Error('STDIO MCP provider is missing command configuration');
+    }
+
+    const env = {
+      ...process.env,
+      ...(provider.cliConfig.env || {})
+    } as Record<string, string>;
+
+    const transport = new StdioClientTransport({
+      command: provider.cliConfig.command,
+      args: provider.cliConfig.args ?? [],
+      env,
+      cwd: provider.cliConfig.projectPath && fs.existsSync(provider.cliConfig.projectPath)
+        ? provider.cliConfig.projectPath
+        : process.cwd()
+    });
+
+    const client = new Client({ name: 'aglit-mcp-stdio-client', version: '1.0.0' }, { capabilities: {} });
+    await client.connect(transport);
+
+    try {
+      const result = await client.callTool({ name: toolName, arguments: args });
+      return result;
+    } finally {
+      await client.close().catch(() => {});
+    }
+  }
+
   // Private helper methods
+
+  private generateProviderId(details: { name: string; url?: string; connectionType?: string }): string {
+    if (details.url) {
+      return this.generateProviderIdFromUrl(details.url);
+    }
+
+    const base = `${details.connectionType || 'manual'}-${this.normalizeSlug(details.name)}`;
+    let candidate = base;
+    let counter = 1;
+    while (this.providers.has(candidate)) {
+      counter += 1;
+      candidate = `${base}-${counter}`;
+    }
+    return candidate;
+  }
 
   private generateProviderIdFromUrl(url: string): string {
     try {
       const urlObj = new URL(url);
-      // Use hostname + path as ID, replace special characters
-      return `${urlObj.hostname}${urlObj.pathname}`.replace(/[^a-zA-Z0-9-_]/g, '-');
+      const slug = `${urlObj.hostname}${urlObj.pathname}`;
+      return this.normalizeSlug(slug);
     } catch {
-      // Fallback for invalid URLs
-      return url.replace(/[^a-zA-Z0-9-_]/g, '-');
+      return this.normalizeSlug(url);
     }
   }
 
-  private getProviderDisplayName(url: string): string {
-    const urlLower = url.toLowerCase();
-    if (urlLower.includes('notion')) return 'Notion';
-    if (urlLower.includes('github')) return 'GitHub';
-    if (urlLower.includes('google')) return 'Google';
-    if (urlLower.includes('microsoft') || urlLower.includes('azure')) return 'Microsoft';
-    if (urlLower.includes('slack')) return 'Slack';
+  private normalizeSlug(value: string): string {
+    return value
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+/, '')
+      .replace(/-+$/, '') || 'mcp-provider';
+  }
 
-    try {
-      const urlObj = new URL(url);
-      return urlObj.hostname;
-    } catch {
-      return 'MCP Server';
-    }
+  private getProviderLabel(provider: MCPServerConfig): string {
+    return provider.url || provider.cliConfig?.command || provider.name;
   }
 
   private generateStateParameter(): string {
@@ -736,7 +824,8 @@ export class ToolsProviderService {
       throw new Error(`Provider ${providerId} not found`);
     }
 
-    console.log(`🔗 [ToolsProviderService] Attempting to connect to ${providerId}`);
+    const providerLabel = this.getProviderLabel(provider);
+    console.log(`🔗 [ToolsProviderService] Attempting to connect to ${providerLabel}`);
 
     // Try to list tools directly (no auth)
     try {
@@ -755,28 +844,28 @@ export class ToolsProviderService {
           // No tokens used, so no auth required
           provider.requiresAuth = false;
           provider.authType = 'none';
-          console.log(`✅ [ToolsProviderService] ${providerId} connected without authentication`);
+          console.log(`✅ [ToolsProviderService] ${providerLabel} connected without authentication`);
         } else {
           // Tokens were used, keep auth status
           provider.requiresAuth = true;
           provider.authType = 'oauth';
-          console.log(`✅ [ToolsProviderService] ${providerId} connected using OAuth`);
+          console.log(`✅ [ToolsProviderService] ${providerLabel} connected using OAuth`);
         }
       } catch (error) {
         // No token storage, assume no auth
         provider.requiresAuth = false;
         provider.authType = 'none';
-        console.log(`✅ [ToolsProviderService] ${providerId} connected without authentication`);
+        console.log(`✅ [ToolsProviderService] ${providerLabel} connected without authentication`);
       }
 
       // Store discovered tools
       provider.tools = this.convertMCPToolsToFormat(tools, provider);
 
       await this.saveProviders();
-      console.log(`✅ [ToolsProviderService] Connected to ${providerId} without auth, found ${tools.length} tools`);
+      console.log(`✅ [ToolsProviderService] Connected to ${providerLabel} without auth, found ${tools.length} tools`);
 
     } catch (error) {
-      console.log(`🔐 [ToolsProviderService] Connection to ${providerId} failed, checking auth requirements`);
+      console.log(`🔐 [ToolsProviderService] Connection to ${providerLabel} failed, checking auth requirements`);
       throw error; // Re-throw to trigger auth handling
     }
   }
@@ -787,6 +876,11 @@ export class ToolsProviderService {
   private async handleAuthRequirement(providerId: string, error: any): Promise<void> {
     const provider = this.providers.get(providerId);
     if (!provider) return;
+
+    if (!provider.url) {
+      console.warn(`⚠️ [ToolsProviderService] Provider ${providerId} requires auth but no URL is available. Skipping OAuth flow.`);
+      return;
+    }
 
     console.log(`🔐 [ToolsProviderService] MCP server ${providerId} requires authentication`);
 
@@ -849,8 +943,14 @@ export class ToolsProviderService {
       await this.saveProviders();
 
       try {
+        if (!provider.url) {
+          throw new Error('OAuth authentication requires a provider URL');
+        }
+
+        const providerUrl = provider.url as string;
+
         // Create OAuth provider for MCP server
-        const oauthProvider = this.create3PMCPOAuthProvider(providerId, provider.url);
+        const oauthProvider = this.create3PMCPOAuthProvider(providerId, providerUrl);
 
         // Since use-mcp is browser-oriented, implement our own OAuth flow following MCP patterns
         // but adapted for Node.js/Electron environment
@@ -871,7 +971,7 @@ export class ToolsProviderService {
           console.log(`🌐 [ToolsProviderService] Starting OAuth flow for ${providerId}`);
 
           // Discover OAuth configuration from the MCP server
-          const oauthConfig = await this.discoverMCPOAuthConfig(provider.url);
+          const oauthConfig = await this.discoverMCPOAuthConfig(providerUrl);
           if (!oauthConfig) {
             throw new Error('No OAuth configuration found for MCP server');
           }
@@ -1083,7 +1183,7 @@ export class ToolsProviderService {
    */
   private detectAuthType(provider: MCPServerConfig, error: any): 'oauth' | 'api_key' | 'basic' {
     // Auto-detect based on common patterns
-    const url = provider.url.toLowerCase();
+    const url = (provider.url || '').toLowerCase();
     const message = error.message?.toLowerCase() || '';
 
     // Check for OAuth indicators
@@ -1107,15 +1207,21 @@ export class ToolsProviderService {
    * Auto-configure OAuth settings with discovery and fallback
    */
   private async autoConfigureOAuth(provider: MCPServerConfig): Promise<void> {
+    if (!provider.url) {
+      throw new Error('Cannot auto-configure OAuth without a provider URL');
+    }
+
+    const providerUrl = provider.url as string;
+
     try {
-      console.log(`🔍 [ToolsProviderService] Auto-configuring OAuth for ${provider.url}`);
+      console.log(`🔍 [ToolsProviderService] Auto-configuring OAuth for ${providerUrl}`);
 
       // First try discovery from MCP server
-      let oauthConfig = await this.discoverOAuthConfig(provider.url);
+      let oauthConfig = await this.discoverOAuthConfig(providerUrl);
 
       // If discovery fails, try known provider fallbacks
       if (!oauthConfig) {
-        oauthConfig = this.getKnownProviderConfig(provider.url);
+        oauthConfig = this.getKnownProviderConfig(providerUrl);
       }
 
       if (oauthConfig) {
@@ -1403,72 +1509,78 @@ export class ToolsProviderService {
    * Attempt to list tools from MCP server using proper MCP SDK client
    */
   private async attemptToolListing(provider: MCPServerConfig): Promise<any[]> {
+    const providerLabel = this.getProviderLabel(provider);
+    if (provider.connectionType === 'stdio' || (!provider.url && provider.cliConfig?.command)) {
+      return this.listToolsViaStdio(provider);
+    }
+
+    if (!provider.url) {
+      throw new Error('MCP provider is missing a URL');
+    }
+
     let client: Client | null = null;
-    let tokens = null; // Declare at function scope for error handling
-    let transportUrl: URL; // Declare at function scope for retry logic
+    let tokens = null;
+    let transportUrl: URL;
 
     const connectWithTransport = async (oauthProvider?: OAuthClientProvider) => {
-        const transportAttempts: Array<{ type: 'streamable-http' | 'sse'; create: () => SSEClientTransport | StreamableHTTPClientTransport }> = [
-          {
-            type: 'streamable-http',
-            create: () => oauthProvider
-              ? new StreamableHTTPClientTransport(transportUrl, { authProvider: oauthProvider })
-              : new StreamableHTTPClientTransport(transportUrl)
-          },
-          {
-            type: 'sse',
-            create: () => oauthProvider
-              ? new SSEClientTransport(transportUrl, { authProvider: oauthProvider })
-              : new SSEClientTransport(transportUrl)
-          }
-        ];
+      const transportAttempts: Array<{ type: 'streamable-http' | 'sse'; create: () => SSEClientTransport | StreamableHTTPClientTransport }> = [
+        {
+          type: 'streamable-http',
+          create: () => oauthProvider
+            ? new StreamableHTTPClientTransport(transportUrl, { authProvider: oauthProvider })
+            : new StreamableHTTPClientTransport(transportUrl)
+        },
+        {
+          type: 'sse',
+          create: () => oauthProvider
+            ? new SSEClientTransport(transportUrl, { authProvider: oauthProvider })
+            : new SSEClientTransport(transportUrl)
+        }
+      ];
 
-        let lastError: unknown = null;
+      let lastError: unknown = null;
 
-        for (const attempt of transportAttempts) {
-          const transport = attempt.create();
-          const attemptClient = new Client({
-            name: 'aglit-mcp-client',
-            version: '1.0.0'
-          }, {
-            capabilities: {}
-          });
+      for (const attempt of transportAttempts) {
+        const transport = attempt.create();
+        const attemptClient = new Client({
+          name: 'aglit-mcp-client',
+          version: '1.0.0'
+        }, {
+          capabilities: {}
+        });
 
+        try {
+          await attemptClient.connect(transport);
+          console.log(`✅ [ToolsProviderService] Connected to MCP server using ${attempt.type.toUpperCase()} transport: ${providerLabel}`);
+          return { client: attemptClient, transportType: attempt.type };
+        } catch (connectError) {
+          lastError = connectError;
           try {
-            await attemptClient.connect(transport);
-            console.log(`✅ [ToolsProviderService] Connected to MCP server using ${attempt.type.toUpperCase()} transport: ${provider.url}`);
-            return { client: attemptClient, transportType: attempt.type };
-          } catch (connectError) {
-            lastError = connectError;
-            try {
-              await attemptClient.close();
-            } catch (closeError) {
-              console.warn(`⚠️ [ToolsProviderService] Failed to close MCP client after ${attempt.type} attempt:`, closeError);
-            }
+            await attemptClient.close();
+          } catch (closeError) {
+            console.warn(`⚠️ [ToolsProviderService] Failed to close MCP client after ${attempt.type} attempt:`, closeError);
           }
         }
+      }
 
-        throw lastError ?? new Error(`Unable to connect to MCP server: ${provider.url}`);
-      };
+      throw lastError ?? new Error(`Unable to connect to MCP server: ${provider.url}`);
+    };
 
     try {
-      console.log(`🔗 [ToolsProviderService] Connecting to MCP server: ${provider.url}`);
+      console.log(`🔗 [ToolsProviderService] Connecting to MCP server: ${providerLabel}`);
       transportUrl = new URL(provider.url);
 
-      // Check if we have OAuth tokens and validate/refresh if needed
       let authProvider: OAuthClientProvider | undefined;
 
       try {
         tokens = await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens') as any;
 
         if (tokens && tokens.access_token) {
-          // Check if token is expired
           if (this.isTokenExpired(tokens)) {
             console.log(`⏰ [ToolsProviderService] Access token expired for ${provider.id}, attempting refresh`);
             const refreshSuccess = await this.refreshAccessToken(provider.id);
 
             if (refreshSuccess) {
-              // Re-fetch updated tokens after refresh
               tokens = await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens') as any;
               console.log(`✅ [ToolsProviderService] Token refreshed successfully for ${provider.id}`);
             } else {
@@ -1477,9 +1589,7 @@ export class ToolsProviderService {
           }
 
           console.log(`🔐 [ToolsProviderService] Using OAuth token for ${provider.id} (expired=${this.isTokenExpired(tokens)})`);
-
-          // Use an OAuth client provider so the MCP SDK can attach Authorization headers
-          authProvider = this.create3PMCPOAuthProvider(provider.id, provider.url);
+          authProvider = this.create3PMCPOAuthProvider(provider.id, provider.url!);
           console.log(`✅ [ToolsProviderService] OAuth provider configured for authenticated transport`);
         } else {
           console.log(`ℹ️ [ToolsProviderService] No stored OAuth tokens found for ${provider.id}`);
@@ -1491,31 +1601,25 @@ export class ToolsProviderService {
       const connection = await connectWithTransport(authProvider);
       client = connection.client;
 
-      // List tools using proper MCP protocol
       const result = await client.listTools();
-      console.log(`🔧 [ToolsProviderService] Found ${result.tools?.length || 0} tools from ${provider.url}`);
+      console.log(`🔧 [ToolsProviderService] Found ${result.tools?.length || 0} tools from ${providerLabel}`);
 
       return result.tools || [];
 
     } catch (error) {
-      console.error(`❌ [ToolsProviderService] Failed to list tools from ${provider.url}:`, error);
+      console.error(`❌ [ToolsProviderService] Failed to list tools from ${providerLabel}:`, error);
 
-      // Enhanced error handling for MCP-specific errors
       if (error instanceof Error) {
-        // Check for authentication errors (401)
         const is401Error = error.message.includes('401') || error.message.includes('Unauthorized') ||
-                          (error as any).code === 401;
+          (error as any).code === 401;
 
         if (is401Error && tokens && tokens.refresh_token) {
           console.log(`🔄 [ToolsProviderService] 401 error detected, attempting token refresh and retry for ${provider.id}`);
-
-          // Attempt token refresh
           const refreshSuccess = await this.refreshAccessToken(provider.id);
 
           if (refreshSuccess) {
             console.log(`🔁 [ToolsProviderService] Retrying MCP connection after token refresh for ${provider.id}`);
 
-            // Close current client if it exists
             if (client) {
               try {
                 await client.close();
@@ -1525,40 +1629,35 @@ export class ToolsProviderService {
               client = null;
             }
 
-            // Retry the connection with refreshed token
             try {
               const refreshedTokens = await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens') as any;
-
               let retryAuthProvider: OAuthClientProvider | undefined;
+
               if (refreshedTokens && refreshedTokens.access_token) {
-                retryAuthProvider = this.create3PMCPOAuthProvider(provider.id, provider.url);
+                retryAuthProvider = this.create3PMCPOAuthProvider(provider.id, provider.url!);
                 console.log(`✅ [ToolsProviderService] Retry with refreshed OAuth token for ${provider.id}`);
               }
 
               const retryConnection = await connectWithTransport(retryAuthProvider);
               client = retryConnection.client;
 
-              // Retry tool listing
               const retryResult = await client.listTools();
-              console.log(`🔧 [ToolsProviderService] Retry successful - found ${retryResult.tools?.length || 0} tools from ${provider.url}`);
+              console.log(`🔧 [ToolsProviderService] Retry successful - found ${retryResult.tools?.length || 0} tools from ${providerLabel}`);
 
               return retryResult.tools || [];
 
             } catch (retryError) {
               console.error(`❌ [ToolsProviderService] Retry failed after token refresh for ${provider.url}:`, retryError);
-              // Fall through to original error handling
             }
           }
         }
 
-        // Standard error handling for non-retry cases
         if (is401Error) {
           const authError = new Error('MCP server requires authentication');
           (authError as any).status = 401;
           throw authError;
         }
 
-        // Check for connection errors
         if (error.message.includes('ECONNREFUSED') || error.message.includes('fetch failed')) {
           const connError = new Error('Unable to connect to MCP server - check URL and server availability');
           (connError as any).status = 503;
@@ -1568,14 +1667,45 @@ export class ToolsProviderService {
 
       throw error;
     } finally {
-      // Always close the client connection
       if (client) {
         try {
           await client.close();
         } catch (closeError) {
-          console.warn(`⚠️ [ToolsProviderService] Failed to close MCP client for ${provider.url}:`, closeError);
+          console.warn(`⚠️ [ToolsProviderService] Failed to close MCP client for ${providerLabel}:`, closeError);
         }
       }
+    }
+  }
+
+  private async listToolsViaStdio(provider: MCPServerConfig): Promise<any[]> {
+    if (!provider.cliConfig?.command) {
+      throw new Error('STDIO MCP provider is missing command configuration');
+    }
+
+    const providerLabel = this.getProviderLabel(provider);
+    const env = {
+      ...process.env,
+      ...(provider.cliConfig.env || {})
+    } as Record<string, string>;
+
+    const transport = new StdioClientTransport({
+      command: provider.cliConfig.command,
+      args: provider.cliConfig.args ?? [],
+      env,
+      cwd: provider.cliConfig.projectPath && fs.existsSync(provider.cliConfig.projectPath)
+        ? provider.cliConfig.projectPath
+        : process.cwd()
+    });
+
+    const client = new Client({ name: 'aglit-mcp-stdio-client', version: '1.0.0' }, { capabilities: {} });
+
+    try {
+      await client.connect(transport);
+      const result = await client.listTools();
+      console.log(`🔧 [ToolsProviderService] Found ${result.tools?.length || 0} tools from STDIO MCP server ${providerLabel}`);
+      return result.tools ?? [];
+    } finally {
+      await client.close().catch(() => {});
     }
   }
 
@@ -1620,7 +1750,7 @@ export class ToolsProviderService {
   private inferToolCategories(tool: any, provider: MCPServerConfig): string[] {
     const categories = ['External'];
 
-    const providerHints = `${provider.id} ${provider.name || ''} ${provider.url}`.toLowerCase();
+    const providerHints = `${provider.id} ${provider.name || ''} ${provider.url || provider.cliConfig?.command || ''}`.toLowerCase();
 
     // Add provider-specific categories
     if (providerHints.includes('github')) categories.push('GitHub', 'Development');
@@ -1748,7 +1878,13 @@ export class ToolsProviderService {
         return false;
       }
 
-      const oauthConfig = await this.discoverMCPOAuthConfig(provider.url);
+      if (!provider.url) {
+        console.log(`❌ [ToolsProviderService] Provider ${providerId} does not have a URL for OAuth discovery`);
+        return false;
+      }
+
+      const providerUrl = provider.url as string;
+      const oauthConfig = await this.discoverMCPOAuthConfig(providerUrl);
       if (!oauthConfig) {
         console.log(`❌ [ToolsProviderService] Failed to discover OAuth config for ${providerId}`);
         return false;
@@ -1787,7 +1923,7 @@ export class ToolsProviderService {
       console.log(`✅ [ToolsProviderService] Successfully obtained OAuth tokens for ${providerId}`);
 
       // Store the tokens using OAuth provider (includes client_id)
-      const oauthProvider = this.create3PMCPOAuthProvider(providerId, provider.url);
+      const oauthProvider = this.create3PMCPOAuthProvider(providerId, providerUrl);
       await oauthProvider.saveTokens({
         access_token: tokenData.access_token,
         token_type: tokenData.token_type || 'Bearer',
@@ -2002,6 +2138,10 @@ export class ToolsProviderService {
       };
 
       // Use OAuth provider's saveTokens (includes client_id)
+      if (!mcpProvider.url) {
+        throw new Error(`Provider ${providerId} does not have a URL for token refresh`);
+      }
+
       const oauthProvider = this.create3PMCPOAuthProvider(providerId, mcpProvider.url);
       await oauthProvider.saveTokens(updatedTokens);
       console.log(`💾 [ToolsProviderService] Updated tokens stored for ${providerId}`);

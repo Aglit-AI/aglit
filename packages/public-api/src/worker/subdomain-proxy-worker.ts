@@ -203,12 +203,12 @@ app.all('*', async (c) => {
 
     // Copy ALL request headers verbatim - only skip Cloudflare internal headers
     const requestHeaders = c.req.raw.headers;
-    for (const [key, value] of requestHeaders.entries()) {
+    requestHeaders.forEach((value, key) => {
       // Only skip Cloudflare internal headers that would cause proxy loops or errors
       if (!['cf-ray', 'cf-connecting-ip', 'cf-ipcountry', 'cf-visitor', 'cf-worker'].includes(key.toLowerCase())) {
         headers.set(key, value);
       }
-    }
+    });
 
     // Update host header to target server
     const targetHost = new URL(proxyUrl).host;
@@ -252,9 +252,9 @@ app.all('*', async (c) => {
     const responseHeaders = new Headers();
 
     // Copy ALL response headers verbatim - no filtering or overrides
-    for (const [key, value] of response.headers) {
+    response.headers.forEach((value, key) => {
       responseHeaders.set(key, value);
-    }
+    });
 
     // Special handling for redirects (3xx status codes)
     if (response.status >= 300 && response.status < 400) {

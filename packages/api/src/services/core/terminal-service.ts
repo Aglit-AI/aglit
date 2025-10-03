@@ -12,7 +12,8 @@ import { AgentManagementService } from '../agent/agent-management-service';
 const execAsync = promisify(exec);
 
 export interface TerminalSecurityOptions {
-  allowedDirectories?: string[];
+  allowedReadDirectories?: string[];
+  allowedWriteDirectories?: string[];
   allowedCommands?: string[]; // Use ["*"] for all commands
   workingDirectory?: string;
   enableNetworking?: boolean;
@@ -35,7 +36,8 @@ export interface TerminalSession {
   isActive: boolean;
   shell: string;
   headless: boolean; // Whether this session runs without a visible terminal window
-  allowedDirectories: string[];
+  allowedReadDirectories: string[];
+  allowedWriteDirectories: string[];
   allowedCommands?: string[];
   sandboxProfilePath?: string;
 }
@@ -146,37 +148,90 @@ export class TerminalService {
     return path.resolve(resolved);
   }
 
-  private resolveAllowedDirectories(
+  private resolveDirectoryAllowLists(
+    sessionId: string,
     workingDirectory: string,
-    requested?: string[],
+    requestedRead?: string[],
+    requestedWrite?: string[],
     agentSessionPath?: string
-  ): string[] {
-    const directories = new Set<string>();
-    const pushPath = (candidate?: string) => {
-      if (!candidate) return;
-      if (candidate === '${session}' && agentSessionPath) {
-        directories.add(this.normalizePath(agentSessionPath));
-        return;
+  ): { read: string[]; write: string[]; combined: string[] } {
+    const readSet = new Set<string>();
+    const writeSet = new Set<string>();
+
+    const sessionToolsPath = this.normalizePath(path.join(os.homedir(), '.aglit-ai', 'tools', sessionId));
+
+    const expandPath = (candidate?: string): string | null => {
+      if (!candidate) {
+        return null;
       }
+
+      if (candidate === '*') {
+        return '*';
+      }
+
+      if (candidate === '${session}') {
+        return agentSessionPath ? this.normalizePath(agentSessionPath) : null;
+      }
+
+      if (candidate === '${session_tools}' || candidate === '${sessionTools}' || candidate === '${tool_builder_tools}') {
+        return sessionToolsPath;
+      }
+
       if (candidate === '${workspace}') {
-        directories.add(this.normalizePath(process.cwd()));
-        return;
+        return this.normalizePath(process.cwd());
       }
-      const normalized = this.normalizePath(candidate, workingDirectory);
-      if (normalized) {
-        directories.add(normalized);
-      }
+
+      return this.normalizePath(candidate, workingDirectory);
     };
 
-    pushPath(workingDirectory);
-    pushPath(process.cwd());
-    pushPath(agentSessionPath);
+    const pushToSet = (set: Set<string>, candidate?: string) => {
+      const expanded = expandPath(candidate);
+      if (!expanded) {
+        return;
+      }
+      set.add(expanded);
+    };
 
-    requested?.forEach(dir => pushPath(dir));
+    // Always include working directory and agent session path for baseline access
+    pushToSet(readSet, workingDirectory);
+    pushToSet(writeSet, workingDirectory);
+    pushToSet(readSet, agentSessionPath);
+    pushToSet(writeSet, agentSessionPath);
 
-    TerminalService.SYSTEM_TMP_PATHS.forEach(tmp => pushPath(tmp));
+    // System temp directories are always accessible
+    TerminalService.SYSTEM_TMP_PATHS.forEach(tmp => {
+      pushToSet(readSet, tmp);
+      pushToSet(writeSet, tmp);
+    });
 
-    return Array.from(directories);
+    const hasWildcard = (values?: string[]) => Array.isArray(values) && values.includes('*');
+
+    if (hasWildcard(requestedRead) || hasWildcard(requestedWrite)) {
+      return {
+        read: ['*'],
+        write: hasWildcard(requestedWrite) ? ['*'] : Array.from(writeSet),
+        combined: ['*']
+      };
+    }
+
+    requestedRead?.forEach(dir => pushToSet(readSet, dir));
+    requestedWrite?.forEach(dir => {
+      pushToSet(writeSet, dir);
+      pushToSet(readSet, dir);
+    });
+
+    const read = Array.from(readSet).filter(Boolean);
+    const write = Array.from(writeSet).filter(Boolean);
+    const combined = Array.from(new Set([...read, ...write]));
+
+    return { read, write, combined };
+  }
+
+  private getCombinedDirectories(session: Pick<TerminalSession, 'allowedReadDirectories' | 'allowedWriteDirectories'>): string[] {
+    const combined = new Set<string>();
+    (session.allowedReadDirectories || []).forEach(dir => combined.add(dir));
+    (session.allowedWriteDirectories || []).forEach(dir => combined.add(dir));
+    return Array.from(combined);
   }
 
   private isPathWithinAllowed(target: string, allowedDirectories: string[]): boolean {
@@ -246,7 +301,7 @@ export class TerminalService {
   }
 
   private validateCommandPaths(command: string, session: TerminalSession): void {
-    const allowedDirectories = session.allowedDirectories || [];
+    const allowedDirectories = this.getCombinedDirectories(session);
     if (!allowedDirectories.length) {
       return;
     }
@@ -274,7 +329,7 @@ export class TerminalService {
   }
 
   private ensureWorkingDirectoryAllowed(session: TerminalSession): void {
-    const allowedDirectories = session.allowedDirectories || [];
+    const allowedDirectories = this.getCombinedDirectories(session);
     if (!allowedDirectories.length) {
       return;
     }
@@ -302,7 +357,12 @@ export class TerminalService {
       return null;
     }
 
-    if (!session.allowedDirectories || session.allowedDirectories.length === 0) {
+    const combinedDirectories = this.getCombinedDirectories(session);
+    if (!combinedDirectories.length) {
+      return null;
+    }
+
+    if (combinedDirectories.includes('*')) {
       return null;
     }
 
@@ -315,7 +375,7 @@ export class TerminalService {
       '(deny default)',
       '(allow process*)',
       '(allow network*)',
-      '(allow mach-lookup*)'
+      '(allow mach-lookup)'
     ];
 
     TerminalService.SYSTEM_DEVICE_PATHS.forEach(device => {
@@ -331,9 +391,20 @@ export class TerminalService {
       profileLines.push(`(allow file-read* (subpath "${this.escapeForSandbox(this.normalizePath(dir))}"))`);
     });
 
-    for (const dir of session.allowedDirectories) {
+    const readSet = new Set(session.allowedReadDirectories || []);
+    const writeSet = new Set(session.allowedWriteDirectories || []);
+
+    for (const dir of writeSet) {
+      readSet.add(dir);
+    }
+
+    for (const dir of readSet) {
       const normalized = this.normalizePath(dir);
       profileLines.push(`(allow file-read* (subpath "${this.escapeForSandbox(normalized)}"))`);
+    }
+
+    for (const dir of writeSet) {
+      const normalized = this.normalizePath(dir);
       profileLines.push(`(allow file-write* (subpath "${this.escapeForSandbox(normalized)}"))`);
     }
 
@@ -371,7 +442,8 @@ export class TerminalService {
       cwd: session.workingDirectory,
       env: {
         ...session.environmentVariables,
-        AGLIT_SANDBOX_ALLOWED_DIRECTORIES: session.allowedDirectories?.join(path.delimiter) || '',
+        AGLIT_SANDBOX_ALLOWED_READ_DIRECTORIES: session.allowedReadDirectories?.join(path.delimiter) || '',
+        AGLIT_SANDBOX_ALLOWED_WRITE_DIRECTORIES: session.allowedWriteDirectories?.join(path.delimiter) || '',
         AGLIT_SANDBOX_ALLOWED_COMMANDS: session.allowedCommands?.join(',') || ''
       }
     });
@@ -706,6 +778,14 @@ export class TerminalService {
       mergedEnv.HOME = resolvedWorkingDirectory;
       mergedEnv.PWD = resolvedWorkingDirectory;
 
+      const directoryAllowLists = this.resolveDirectoryAllowLists(
+        sessionId,
+        resolvedWorkingDirectory,
+        options.allowedReadDirectories,
+        options.allowedWriteDirectories,
+        agentSessionDir
+      );
+
       // Create session object
       const session: TerminalSession = {
         sessionId,
@@ -719,21 +799,20 @@ export class TerminalService {
         isActive: true,
         shell,
         headless,
-        allowedDirectories: this.resolveAllowedDirectories(
-          resolvedWorkingDirectory,
-          options.allowedDirectories,
-          agentSessionDir
-        ),
+        allowedReadDirectories: directoryAllowLists.read,
+        allowedWriteDirectories: directoryAllowLists.write,
         allowedCommands: options.allowedCommands && options.allowedCommands.length
           ? Array.from(new Set(options.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
           : undefined
       };
 
-      session.environmentVariables.AGLIT_ALLOWED_DIRECTORIES = session.allowedDirectories.join(path.delimiter);
+      session.environmentVariables.AGLIT_ALLOWED_READ_DIRECTORIES = session.allowedReadDirectories.join(path.delimiter);
+      session.environmentVariables.AGLIT_ALLOWED_WRITE_DIRECTORIES = session.allowedWriteDirectories.join(path.delimiter);
       if (session.allowedCommands?.length) {
         session.environmentVariables.AGLIT_ALLOWED_COMMANDS = session.allowedCommands.join(',');
       }
-      options.allowedDirectories = session.allowedDirectories;
+      options.allowedReadDirectories = session.allowedReadDirectories;
+      options.allowedWriteDirectories = session.allowedWriteDirectories;
       options.allowedCommands = session.allowedCommands;
 
       // Store session
@@ -944,9 +1023,13 @@ export class TerminalService {
       ? this.normalizePath(options.workingDirectory)
       : process.cwd();
 
-    const allowedDirectories = this.resolveAllowedDirectories(
+    const pseudoSessionId = this.generateUniqueSessionId();
+
+    const directoryAllowLists = this.resolveDirectoryAllowLists(
+      pseudoSessionId,
       resolvedWorkingDirectory,
-      options.allowedDirectories
+      options.allowedReadDirectories,
+      options.allowedWriteDirectories
     );
 
     const allowedCommands = options.allowedCommands && options.allowedCommands.length
@@ -954,7 +1037,7 @@ export class TerminalService {
       : undefined;
 
     const pseudoSession: TerminalSession = {
-      sessionId: this.generateUniqueSessionId(),
+      sessionId: pseudoSessionId,
       workingDirectory: resolvedWorkingDirectory,
       executionMode: 'unrestricted',
       commandHistory: [],
@@ -963,7 +1046,8 @@ export class TerminalService {
         ...(options.environmentVariables || {}),
         HOME: resolvedWorkingDirectory,
         PWD: resolvedWorkingDirectory,
-        AGLIT_ALLOWED_DIRECTORIES: allowedDirectories.join(path.delimiter),
+        AGLIT_ALLOWED_READ_DIRECTORIES: directoryAllowLists.read.join(path.delimiter),
+        AGLIT_ALLOWED_WRITE_DIRECTORIES: directoryAllowLists.write.join(path.delimiter),
         AGLIT_ALLOWED_COMMANDS: allowedCommands?.join(',') || ''
       },
       agentId: undefined,
@@ -972,7 +1056,8 @@ export class TerminalService {
       isActive: true,
       shell: this.getDefaultShell(),
       headless: true,
-      allowedDirectories,
+      allowedReadDirectories: directoryAllowLists.read,
+      allowedWriteDirectories: directoryAllowLists.write,
       allowedCommands,
       sandboxProfilePath: undefined
     };
@@ -988,10 +1073,23 @@ export class TerminalService {
       throw new Error(`Command not allowed: ${command}`);
     }
 
-    options.allowedDirectories = allowedDirectories;
+    options.allowedReadDirectories = directoryAllowLists.read;
+    options.allowedWriteDirectories = directoryAllowLists.write;
     options.allowedCommands = allowedCommands;
 
     try {
+      const executionMode = options.executionMode === 'unrestricted' ? 'unrestricted' : 'container';
+
+      if (executionMode === 'unrestricted') {
+        const basicExecutionOptions: TerminalSecurityOptions = {
+          ...options,
+          workingDirectory: resolvedWorkingDirectory,
+          environmentVariables: pseudoSession.environmentVariables
+        };
+
+        return await this.executeBasic(command, basicExecutionOptions);
+      }
+
       return await this.executeSandboxedCommand(command, pseudoSession, options, timeoutMs);
     } finally {
       if (pseudoSession.sandboxProfilePath) {
@@ -1030,6 +1128,16 @@ export class TerminalService {
         : workingDirectory;
       execOptions.cwd = expandedWorkingDir;
     }
+
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    if (options.environmentVariables) {
+      for (const [key, value] of Object.entries(options.environmentVariables)) {
+        if (value !== undefined && value !== null) {
+          env[key] = String(value);
+        }
+      }
+    }
+    execOptions.env = env;
 
     return new Promise((resolve) => {
       const startTime = Date.now();
@@ -1163,7 +1271,8 @@ export class TerminalService {
       throw new Error(`Directory not found: ${newPath}`);
     }
 
-    if (!this.isPathWithinAllowed(newPath, session.allowedDirectories || [])) {
+    const allowedDirectories = this.getCombinedDirectories(session);
+    if (!this.isPathWithinAllowed(newPath, allowedDirectories)) {
       throw new Error(`Directory change denied: ${newPath} is outside the allowed directories.`);
     }
 
@@ -1201,7 +1310,8 @@ export class TerminalService {
         isActive: session.isActive,
         executionMode: session.executionMode,
         headless: session.headless,
-        allowedDirectories: session.allowedDirectories,
+        allowedReadDirectories: session.allowedReadDirectories,
+        allowedWriteDirectories: session.allowedWriteDirectories,
         allowedCommands: session.allowedCommands
       };
 
@@ -1772,7 +1882,8 @@ This README is generated once per session and provides guidance for analyzing te
             ...session.environmentVariables,
             PS1: '$ ',  // Simple prompt
             TERM: 'xterm-256color',
-            AGLIT_SANDBOX_ALLOWED_DIRECTORIES: session.allowedDirectories?.join(path.delimiter) || ''
+            AGLIT_SANDBOX_ALLOWED_READ_DIRECTORIES: session.allowedReadDirectories?.join(path.delimiter) || '',
+            AGLIT_SANDBOX_ALLOWED_WRITE_DIRECTORIES: session.allowedWriteDirectories?.join(path.delimiter) || ''
           },
           stdio: ['pipe', 'pipe', 'pipe']
         });

@@ -55,6 +55,7 @@ export interface Task {
   id: TaskId;
   name: string;
   description?: string;
+  categories?: string[];
   status: TaskStatus;
   trigger: TaskTrigger;
   sequence: TaskSequenceGraph;
@@ -90,6 +91,7 @@ export interface TaskRunDetail extends TaskRun {
 export interface CreateTaskRequest {
   name: string;
   description?: string;
+  categories?: string[];
   trigger: TaskTrigger;
   sequence: TaskSequenceGraph;
   status?: TaskStatus;
@@ -98,6 +100,7 @@ export interface CreateTaskRequest {
 export interface UpdateTaskRequest {
   name?: string;
   description?: string;
+  categories?: string[];
   status?: TaskStatus;
   trigger?: TaskTrigger;
   sequence?: TaskSequenceGraph;

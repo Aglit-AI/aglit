@@ -94,7 +94,8 @@ describe('Terminal Security Integration', () => {
 
       // Should succeed for allowed directory
       const allowedResult = await executeCommand('pwd', homeDir, {
-        allowedDirectories: [homeDir, tempDir]
+        allowedReadDirectories: [homeDir, tempDir],
+        allowedWriteDirectories: [homeDir, tempDir]
       });
 
       expect(allowedResult.result.isError).toBe(false);
@@ -105,7 +106,8 @@ describe('Terminal Security Integration', () => {
       const blockedDir = '/usr/local'; // Not in whitelist
 
       const result = await executeCommand('pwd', blockedDir, {
-        allowedDirectories: [homeDir]
+        allowedReadDirectories: [homeDir],
+        allowedWriteDirectories: [homeDir]
       });
 
       expect(result.result.isError).toBe(true);
@@ -115,7 +117,8 @@ describe('Terminal Security Integration', () => {
 
     test('should support environment variable expansion in allowed directories', async () => {
       const result = await executeCommand('pwd', os.homedir(), {
-        allowedDirectories: ['$HOME', '$HOME/Documents']
+        allowedReadDirectories: ['$HOME', '$HOME/Documents'],
+        allowedWriteDirectories: ['$HOME', '$HOME/Documents']
       });
 
       expect(result.result.isError).toBe(false);
@@ -123,7 +126,8 @@ describe('Terminal Security Integration', () => {
 
     test('should support tilde expansion in allowed directories', async () => {
       const result = await executeCommand('pwd', os.homedir(), {
-        allowedDirectories: ['~', '~/Documents']
+        allowedReadDirectories: ['~', '~/Documents'],
+        allowedWriteDirectories: ['~', '~/Documents']
       });
 
       expect(result.result.isError).toBe(false);
@@ -157,7 +161,8 @@ describe('Terminal Security Integration', () => {
       for (const command of commands) {
         const result = await executeCommand(command, os.homedir(), {
           restrictRootAccess: true,
-          allowedDirectories: [os.homedir()]
+          allowedReadDirectories: [os.homedir()],
+          allowedWriteDirectories: [os.homedir()]
         });
 
         // Command should execute but may fail due to permissions or restrictions
@@ -187,7 +192,8 @@ describe('Terminal Security Integration', () => {
 
       // Test with multiple constraints
       const securityFlags = {
-        allowedDirectories: [homeDir, tempDir],
+        allowedReadDirectories: [homeDir, tempDir],
+        allowedWriteDirectories: [homeDir, tempDir],
         restrictedPaths: ['.git', 'node_modules'],
         restrictRootAccess: true
       };
@@ -220,10 +226,11 @@ describe('Terminal Security Integration', () => {
   describe('Edge Cases', () => {
     test('should handle empty allowed directories gracefully', async () => {
       const result = await executeCommand('pwd', os.homedir(), {
-        allowedDirectories: []
+        allowedReadDirectories: [],
+        allowedWriteDirectories: []
       });
 
-      // Empty allowedDirectories should allow all directories
+      // Empty allowed*Directories should allow all directories
       expect(result.result.isError).toBe(false);
     });
 
@@ -231,7 +238,8 @@ describe('Terminal Security Integration', () => {
       const nonExistentDir = '/path/that/does/not/exist';
 
       const result = await executeCommand('pwd', nonExistentDir, {
-        allowedDirectories: [nonExistentDir]
+        allowedReadDirectories: [nonExistentDir],
+        allowedWriteDirectories: [nonExistentDir]
       });
 
       // Should pass security validation but command might fail
@@ -246,11 +254,13 @@ describe('Terminal Security Integration', () => {
 
       // Both should be treated as the same directory
       const result1 = await executeCommand('pwd', normalizedPath, {
-        allowedDirectories: [pathWithSlash]
+        allowedReadDirectories: [pathWithSlash],
+        allowedWriteDirectories: [pathWithSlash]
       });
 
       const result2 = await executeCommand('pwd', pathWithSlash, {
-        allowedDirectories: [normalizedPath]
+        allowedReadDirectories: [normalizedPath],
+        allowedWriteDirectories: [normalizedPath]
       });
 
       expect(result1.result.isError).toBe(false);

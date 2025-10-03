@@ -66,7 +66,11 @@ export class UpdateTerminalProfileTool extends BaseTerminalBuilderTool {
               type: 'array',
               items: { type: 'string' }
             },
-            allowedDirectories: {
+            allowedReadDirectories: {
+              type: 'array',
+              items: { type: 'string' }
+            },
+            allowedWriteDirectories: {
               type: 'array',
               items: { type: 'string' }
             },
