@@ -13,7 +13,6 @@ const DefaultListItem = React.memo(function DefaultListItem<T extends BaseListIt
   isSelected,
   onClick,
   icon,
-  showStatus = true,
   showTags = true
 }: DefaultListItemProps<T>) {
   return (
@@ -48,11 +47,6 @@ const DefaultListItem = React.memo(function DefaultListItem<T extends BaseListIt
           >
             {item.description || 'No description available'}
           </div>
-          {showStatus && item.isActive && (
-            <div className={`text-xs mt-1 ${isSelected ? 'text-green-300' : 'text-green-600'}`}>
-              Active
-            </div>
-          )}
           {showTags && item.tags && item.tags.length > 0 && (
             <div className="flex flex-wrap gap-1 mt-2">
               {item.tags.slice(0, 2).map(tag => (
@@ -93,7 +87,6 @@ const DefaultListItem = React.memo(function DefaultListItem<T extends BaseListIt
     prevProps.item.description === nextProps.item.description &&
     prevProps.item.lastUsed === nextProps.item.lastUsed &&
     prevProps.item.isActive === nextProps.item.isActive &&
-    prevProps.showStatus === nextProps.showStatus &&
     prevProps.showTags === nextProps.showTags
   );
 });

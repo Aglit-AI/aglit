@@ -6,7 +6,8 @@
 // Terminal security configuration interface shared across apps
 export interface TerminalSecuritySettings {
   workingDirectory?: string;
-  allowedDirectories?: string[];
+  allowedReadDirectories?: string[];
+  allowedWriteDirectories?: string[];
   allowedCommands?: string[];
   environmentVariables?: Record<string, string>;
   shell?: string;
@@ -16,7 +17,10 @@ export interface TerminalSecuritySettings {
 }
 
 // Legacy alias retained for backwards compatibility
-export type TerminalSandboxSettings = Pick<TerminalSecuritySettings, 'allowedDirectories' | 'allowedCommands'>;
+export type TerminalSandboxSettings = Pick<
+  TerminalSecuritySettings,
+  'allowedReadDirectories' | 'allowedWriteDirectories' | 'allowedCommands'
+>;
 
 export interface TerminalProfileMetadata {
   managed?: boolean;
@@ -140,7 +144,8 @@ export const TERMINAL_SECURITY_PRESETS: TerminalSecurityPreset[] = [
     name: 'Sandbox Strict',
     description: 'Restrict execution to the project workspace and agent session with a limited command allowlist.',
     sandbox: {
-      allowedDirectories: ['${workspace}', '${session}'],
+      allowedReadDirectories: ['${workspace}', '${session}'],
+      allowedWriteDirectories: ['${workspace}', '${session}'],
       allowedCommands: ['ls', 'cat', 'echo', 'pwd', 'cd', 'mkdir', 'rmdir', 'cp', 'mv', 'grep', 'find', 'head', 'tail', 'wc']
     }
   },
@@ -148,7 +153,8 @@ export const TERMINAL_SECURITY_PRESETS: TerminalSecurityPreset[] = [
     name: 'Sandbox Moderate',
     description: 'Allow typical development commands inside the project workspace, agent session, and temporary storage.',
     sandbox: {
-      allowedDirectories: ['${workspace}', '${session}', '/tmp'],
+      allowedReadDirectories: ['${workspace}', '${session}', '/tmp'],
+      allowedWriteDirectories: ['${workspace}', '${session}', '/tmp'],
       allowedCommands: ['ls', 'cat', 'echo', 'pwd', 'npm', 'yarn', 'pnpm', 'bun', 'git', 'node', 'grep', 'find']
     }
   },
@@ -156,7 +162,8 @@ export const TERMINAL_SECURITY_PRESETS: TerminalSecurityPreset[] = [
     name: 'Sandbox Permissive',
     description: 'Allow all commands but keep filesystem access scoped to the workspace, session, and temp directories.',
     sandbox: {
-      allowedDirectories: ['${workspace}', '${session}', '/tmp']
+      allowedReadDirectories: ['${workspace}', '${session}', '/tmp'],
+      allowedWriteDirectories: ['${workspace}', '${session}', '/tmp']
     }
   }
 ];

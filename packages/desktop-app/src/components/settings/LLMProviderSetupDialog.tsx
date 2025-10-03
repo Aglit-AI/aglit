@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ensureCliProviderLogin } from '@/utils/cliAuth';
 import { Dialog } from '../universal/Dialog';
 import { GradientButton } from '../universal/GradientButton';
 
@@ -17,6 +18,19 @@ export function LLMProviderSetupDialog({ isOpen, onProviderSelected }: LLMProvid
     setIsSubmitting(true);
     try {
       await onProviderSelected(selectedProvider);
+
+      try {
+        const result = await ensureCliProviderLogin(selectedProvider);
+        if (result.openedTerminal) {
+          const providerLabel = selectedProvider === 'anthropic' ? 'Claude Code' : 'Codex';
+          window.alert(
+            `We opened a terminal so you can finish signing in to ${providerLabel}. ` +
+            'After you complete the login flow, the aglit CLI will manage tool usage on your behalf.'
+          );
+        }
+      } catch (loginError) {
+        console.error('⚠️ Failed to ensure CLI login status:', loginError);
+      }
     } catch (error) {
       console.error('Failed to save provider selection:', error);
       setIsSubmitting(false);
@@ -32,9 +46,10 @@ export function LLMProviderSetupDialog({ isOpen, onProviderSelected }: LLMProvid
     >
       <div className="space-y-6">
         {/* Explanation */}
-        <p className="text-sm text-blue-100/70">
-          Select which AI provider you have a subscription with. This will be used for all LLM operations in the app.
-        </p>
+        <div className="text-sm text-blue-100/70 space-y-1">
+          <p>Select which AI provider you have a subscription with. This will be used for all LLM operations in the app.</p>
+          <p className="text-xs text-blue-100/60">Aglit CLI will manage tool use on your behalf after you complete the provider login.</p>
+        </div>
 
         {/* Provider Options */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

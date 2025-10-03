@@ -7,7 +7,7 @@ import { useApi } from '../../hooks/useApi';
 interface MCPServerConfig {
   id: string;
   name: string;
-  url: string;
+  url?: string;
   description?: string;
   version?: string;
   requiresAuth: boolean;
@@ -24,6 +24,15 @@ interface MCPServerConfig {
   errorMessage?: string;
   capabilities?: string[];
   tools?: MCPTool[];
+  connectionType?: 'http' | 'sse' | 'streamable-http' | 'stdio';
+  cliConfig?: {
+    provider?: 'codex' | 'claude';
+    command?: string;
+    args?: string[];
+    env?: Record<string, string>;
+    projectPath?: string;
+  };
+  source?: string;
 }
 
 interface MCPTool {
@@ -57,11 +66,27 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
   const [status, setStatus] = useState<MCPProviderStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
-  const [newProvider, setNewProvider] = useState({
+
+  const createEmptyProviderState = () => ({
+    connectionType: 'http' as 'http' | 'stdio',
     name: '',
     url: '',
-    description: ''
+    description: '',
+    command: '',
+    args: '',
+    env: '',
+    projectPath: '',
+    cliProvider: 'codex' as 'codex' | 'claude'
   });
+  const [newProvider, setNewProvider] = useState(() => createEmptyProviderState());
+  const openAddForm = () => {
+    setNewProvider(createEmptyProviderState());
+    setShowAddForm(true);
+  };
+  const closeAddForm = () => {
+    setShowAddForm(false);
+    setNewProvider(createEmptyProviderState());
+  };
   const [isAdding, setIsAdding] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [providersPerPage] = useState(5); // 5 providers per page
@@ -106,33 +131,119 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
     }
   };
 
+  const parseArgsInput = (value: string): string[] => {
+    if (!value || !value.trim()) {
+      return [];
+    }
+
+    const trimmed = value.trim();
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return parsed.map(item => String(item));
+      }
+    } catch (_) {
+      // fall back to whitespace splitting
+    }
+
+    return trimmed
+      .split(/\s+/)
+      .map(entry => entry.trim())
+      .filter(Boolean);
+  };
+
+  const parseEnvInput = (value: string): Record<string, string> | undefined => {
+    if (!value || !value.trim()) {
+      return undefined;
+    }
+
+    const trimmed = value.trim();
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const result: Record<string, string> = {};
+        Object.entries(parsed as Record<string, any>).forEach(([key, val]) => {
+          if (key) {
+            result[key] = val === undefined || val === null ? '' : String(val);
+          }
+        });
+        return Object.keys(result).length ? result : undefined;
+      }
+    } catch (_) {
+      // Treat as KEY=VALUE lines
+    }
+
+    const env: Record<string, string> = {};
+    trimmed.split(/\r?\n/).forEach(line => {
+      const clean = line.trim();
+      if (!clean) return;
+      const [key, ...rest] = clean.split('=');
+      const envKey = key.trim();
+      if (!envKey) return;
+      env[envKey] = rest.length ? rest.join('=').trim() : '';
+    });
+
+    return Object.keys(env).length ? env : undefined;
+  };
+
   const handleAddProvider = async () => {
-    if (!newProvider.name || !newProvider.url) {
-      alert('Please fill in required fields');
+    const baseName = newProvider.name.trim();
+    const connectionType = newProvider.connectionType;
+    const trimmedUrl = newProvider.url.trim();
+    const trimmedCommand = newProvider.command.trim();
+
+    if (!baseName) {
+      alert('Please provide a name for the MCP server.');
+      return;
+    }
+
+    if (connectionType === 'http' && !trimmedUrl) {
+      alert('Please provide the server URL.');
+      return;
+    }
+
+    if (connectionType === 'stdio' && !trimmedCommand) {
+      alert('Please provide the CLI command used to launch the MCP server.');
       return;
     }
 
     setIsAdding(true);
     try {
+      const payload: any = {
+        name: baseName,
+        description: newProvider.description.trim() || undefined,
+        connectionType
+      };
+
+      if (connectionType === 'stdio') {
+        const cliArgs = parseArgsInput(newProvider.args);
+        const cliEnv = parseEnvInput(newProvider.env);
+        const projectPath = newProvider.projectPath.trim();
+
+        payload.cliConfig = {
+          provider: newProvider.cliProvider,
+          command: trimmedCommand,
+          ...(cliArgs.length ? { args: cliArgs } : {}),
+          ...(cliEnv ? { env: cliEnv } : {}),
+          ...(projectPath ? { projectPath } : {})
+        };
+      } else {
+        payload.url = trimmedUrl;
+      }
+
       const response = await call({
         method: 'POST',
         path: '/tool-providers',
-        body: {
-          name: newProvider.name,
-          url: newProvider.url,
-          description: newProvider.description
-        }
+        body: payload
       });
 
       if (response.success) {
-        setNewProvider({
-          name: '',
-          url: '',
-          description: ''
-        });
+        setNewProvider(createEmptyProviderState());
         setShowAddForm(false);
         await loadProviders();
         await loadStatus();
+      } else {
+        alert(response.error || 'Failed to add provider.');
       }
     } catch (error) {
       console.error('Failed to add provider:', error);
@@ -141,6 +252,14 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       setIsAdding(false);
     }
   };
+
+  const isHttpConnection = newProvider.connectionType === 'http';
+  const isStdioConnection = newProvider.connectionType === 'stdio';
+  const isAddDisabled =
+    isAdding ||
+    !newProvider.name.trim() ||
+    (isHttpConnection && !newProvider.url.trim()) ||
+    (isStdioConnection && !newProvider.command.trim());
 
   const handleRemoveProvider = async (providerId: string) => {
     if (!confirm('Are you sure you want to remove this MCP server? This will disconnect all tools from this provider.')) {
@@ -314,7 +433,35 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                   </h3>
 
                   <div className="space-y-4">
-                    <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">
+                        Connection Type
+                      </label>
+                      <div className="flex gap-3">
+                        <label className={`flex items-center gap-2 px-3 py-2 rounded-lg border ${isHttpConnection ? 'border-sky-500 bg-sky-500/10 text-sky-600 dark:text-sky-300' : 'border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-300'}`}>
+                          <input
+                            type="radio"
+                            name="connection-type"
+                            value="http"
+                            checked={isHttpConnection}
+                            onChange={() => setNewProvider(prev => ({ ...prev, connectionType: 'http' }))}
+                          />
+                          <span className="text-sm">HTTP(S) Endpoint</span>
+                        </label>
+                        <label className={`flex items-center gap-2 px-3 py-2 rounded-lg border ${isStdioConnection ? 'border-sky-500 bg-sky-500/10 text-sky-600 dark:text-sky-300' : 'border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-300'}`}>
+                          <input
+                            type="radio"
+                            name="connection-type"
+                            value="stdio"
+                            checked={isStdioConnection}
+                            onChange={() => setNewProvider(prev => ({ ...prev, connectionType: 'stdio' }))}
+                          />
+                          <span className="text-sm">CLI (STDIO)</span>
+                        </label>
+                      </div>
+                    </div>
+
+          <div className="grid grid-cols-2 gap-4">
                       <div>
                         <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-1">
                           Name
@@ -328,18 +475,20 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                         />
                       </div>
 
-                      <div>
-                        <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-1">
-                          Server URL
-                        </label>
-                        <input
-                          type="url"
-                          value={newProvider.url}
-                          onChange={e => setNewProvider(prev => ({ ...prev, url: e.target.value }))}
-                          className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
-                          placeholder="https://example.com/mcp"
-                        />
-                      </div>
+                      {isHttpConnection && (
+                        <div>
+                          <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-1">
+                            Server URL
+                          </label>
+                          <input
+                            type="url"
+                            value={newProvider.url}
+                            onChange={e => setNewProvider(prev => ({ ...prev, url: e.target.value }))}
+                            className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
+                            placeholder="https://example.com/mcp"
+                          />
+                        </div>
+                      )}
                     </div>
 
                     <div>
@@ -355,17 +504,92 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                       />
                     </div>
 
+                    {isStdioConnection && (
+                      <div className="space-y-4">
+                        <div>
+                          <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-1">
+                            CLI Command
+                          </label>
+                          <input
+                            type="text"
+                            value={newProvider.command}
+                            onChange={e => setNewProvider(prev => ({ ...prev, command: e.target.value }))}
+                            className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
+                            placeholder="e.g. node ~/.mcp/my-server.js"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-4">
+                          <div>
+                            <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-1">
+                              Arguments
+                            </label>
+                            <input
+                              type="text"
+                              value={newProvider.args}
+                              onChange={e => setNewProvider(prev => ({ ...prev, args: e.target.value }))}
+                              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
+                              placeholder="Optional. JSON array or space-separated list"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-1">
+                              Working Directory
+                            </label>
+                            <input
+                              type="text"
+                              value={newProvider.projectPath}
+                              onChange={e => setNewProvider(prev => ({ ...prev, projectPath: e.target.value }))}
+                              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
+                              placeholder="Optional. Folder to set before launching"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-1">
+                            Environment Variables
+                          </label>
+                          <textarea
+                            value={newProvider.env}
+                            onChange={e => setNewProvider(prev => ({ ...prev, env: e.target.value }))}
+                            className="w-full h-24 px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
+                            placeholder="KEY=value (one per line) or JSON object"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-4">
+                          <div>
+                            <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-1">
+                              CLI Provider
+                            </label>
+                            <select
+                              value={newProvider.cliProvider}
+                              onChange={e => setNewProvider(prev => ({ ...prev, cliProvider: e.target.value as 'codex' | 'claude' }))}
+                              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
+                            >
+                              <option value="codex">Codex CLI</option>
+                              <option value="claude">Claude Code CLI</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <p className="text-xs text-neutral-500 dark:text-neutral-500">
+                          The command will be launched via STDIO when tools run. Provide any arguments and environment variables required to start your MCP server.
+                        </p>
+                      </div>
+                    )}
 
                     <div className="flex items-center justify-end gap-3">
                       <button
-                        onClick={() => setShowAddForm(false)}
+                        onClick={closeAddForm}
                         className="px-4 py-2 text-sm font-medium text-neutral-600 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 transition-colors"
                       >
                         Cancel
                       </button>
                       <GradientButton
                         onClick={handleAddProvider}
-                        disabled={!newProvider.name || !newProvider.url || isAdding}
+                        disabled={isAddDisabled}
                         variant="primary-light"
                         className="px-4 py-2"
                       >
@@ -429,88 +653,134 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                         const endIndex = startIndex + providersPerPage;
                         const currentProviders = providers.slice(startIndex, endIndex);
 
-                        return currentProviders.map((provider) => (
-                      <div
-                        key={provider.id}
-                        className="border border-neutral-200 dark:border-neutral-700 rounded-lg p-4"
-                      >
-                        <div className="flex items-start justify-between">
-                          <div className="flex-1">
-                            <div className="flex items-center gap-3 mb-2">
-                              <h4 className="font-medium text-neutral-900 dark:text-neutral-100">
-                                {provider.name}
-                              </h4>
-                              <span
-                                className={`px-2 py-1 text-xs font-medium rounded-full ${getStatusColor(provider.status)}`}
-                              >
-                                {provider.status}
-                              </span>
-                              {provider.tools && provider.tools.length > 0 && (
-                                <span className="text-xs text-neutral-500 dark:text-neutral-400">
-                                  {provider.tools.length} tools
-                                </span>
-                              )}
+                        return currentProviders.map((provider) => {
+                          const connectionLabel = provider.connectionType === 'stdio' ? 'CLI (STDIO)' : 'HTTP(S)';
+                          const locationLabel = provider.connectionType === 'stdio'
+                            ? provider.cliConfig?.command || 'STDIO command not provided'
+                            : provider.url || 'URL not provided';
+                          const argsLabel = provider.cliConfig?.args && provider.cliConfig.args.length
+                            ? provider.cliConfig.args.join(' ')
+                            : undefined;
+                          const envEntries = provider.cliConfig?.env && Object.entries(provider.cliConfig.env);
+
+                          return (
+                            <div
+                              key={provider.id}
+                              className="border border-neutral-200 dark:border-neutral-700 rounded-lg p-4"
+                            >
+                              <div className="flex items-start justify-between">
+                                <div className="flex-1">
+                                  <div className="flex items-center gap-3 mb-2">
+                                    <h4 className="font-medium text-neutral-900 dark:text-neutral-100">
+                                      {provider.name}
+                                    </h4>
+                                    <span
+                                      className={`px-2 py-1 text-xs font-medium rounded-full ${getStatusColor(provider.status)}`}
+                                    >
+                                      {provider.status}
+                                    </span>
+                                    <span className="text-xs text-neutral-500 dark:text-neutral-400">
+                                      {connectionLabel}
+                                    </span>
+                                    {provider.tools && provider.tools.length > 0 && (
+                                      <span className="text-xs text-neutral-500 dark:text-neutral-400">
+                                        {provider.tools.length} tools
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-2 break-words">
+                                    {locationLabel}
+                                  </p>
+
+                                  {provider.connectionType === 'stdio' && argsLabel && (
+                                    <p className="text-xs text-neutral-500 dark:text-neutral-500 mb-1">
+                                      Arguments: {argsLabel}
+                                    </p>
+                                  )}
+
+                                  {provider.connectionType === 'stdio' && provider.cliConfig?.projectPath && (
+                                    <p className="text-xs text-neutral-500 dark:text-neutral-500 mb-1">
+                                      Working Directory: {provider.cliConfig.projectPath}
+                                    </p>
+                                  )}
+
+                                  {provider.connectionType === 'stdio' && envEntries && envEntries.length > 0 && (
+                                    <div className="text-xs text-neutral-500 dark:text-neutral-500 mb-1">
+                                      <p>Environment:</p>
+                                      <pre className="mt-1 whitespace-pre-wrap break-words bg-neutral-900/5 dark:bg-neutral-700/40 rounded-md px-2 py-1">{envEntries.map(([key, value]) => `${key}=${value}`).join('\n')}</pre>
+                                    </div>
+                                  )}
+
+                                  {provider.description && (
+                                    <p className="text-sm text-neutral-500 dark:text-neutral-500 mb-2">
+                                      {provider.description}
+                                    </p>
+                                  )}
+
+                                  {provider.tools && provider.tools.length > 0 && (
+                                    <div className="text-sm text-neutral-600 dark:text-neutral-400">
+                                      <strong className="font-medium">Tools:</strong>{' '}
+                                      {provider.tools.map(tool => tool.name).join(', ')}
+                                    </div>
+                                  )}
+
+                                  {provider.source && (
+                                    <p className="text-xs text-neutral-500 dark:text-neutral-500 mt-2">
+                                      Source: {provider.source}
+                                    </p>
+                                  )}
+
+                                  {provider.errorMessage && (
+                                    <p className="text-sm text-red-600 dark:text-red-400 mb-2">
+                                      Error: {provider.errorMessage}
+                                    </p>
+                                  )}
+
+                                  {provider.lastConnected && (
+                                    <p className="text-xs text-neutral-500 dark:text-neutral-500">
+                                      Last connected: {new Date(provider.lastConnected).toLocaleString()}
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-2 ml-4">
+                                  {provider.requiresAuth && provider.status === 'disconnected' && (
+                                    <button
+                                      onClick={() => handleInitiateOAuth(provider.id)}
+                                      className="px-3 py-1 text-xs font-medium text-sky-600 dark:text-sky-400 hover:text-sky-800 dark:hover:text-sky-300 bg-sky-100 dark:bg-sky-900/20 hover:bg-sky-200 dark:hover:bg-sky-900/40 rounded-md transition-colors"
+                                    >
+                                      Authenticate
+                                    </button>
+                                  )}
+
+                                  {provider.status === 'disconnected' && (
+                                    <button
+                                      onClick={() => handleReconnect(provider.id)}
+                                      className="px-3 py-1 text-xs font-medium text-green-600 dark:text-green-400 hover:text-green-800 dark:hover:text-green-300 bg-green-100 dark:bg-green-900/20 hover:bg-green-200 dark:hover:bg-green-900/40 rounded-md transition-colors"
+                                    >
+                                      Reconnect
+                                    </button>
+                                  )}
+
+                                  <button
+                                    onClick={() => handleTestConnection(provider.id)}
+                                    className="px-3 py-1 text-xs font-medium text-neutral-600 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-md transition-colors"
+                                  >
+                                    Test
+                                  </button>
+
+                                  <button
+                                    onClick={() => handleRemoveProvider(provider.id)}
+                                    className="px-3 py-1 text-xs font-medium text-red-600 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300 bg-red-100 dark:bg-red-900/20 hover:bg-red-200 dark:hover:bg-red-900/40 rounded-md transition-colors"
+                                  >
+                                    Remove
+                                  </button>
+                                </div>
+                              </div>
                             </div>
-
-                            <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-2">
-                              {provider.url}
-                            </p>
-
-                            {provider.description && (
-                              <p className="text-sm text-neutral-500 dark:text-neutral-500 mb-2">
-                                {provider.description}
-                              </p>
-                            )}
-
-                            {provider.errorMessage && (
-                              <p className="text-sm text-red-600 dark:text-red-400 mb-2">
-                                Error: {provider.errorMessage}
-                              </p>
-                            )}
-
-                            {provider.lastConnected && (
-                              <p className="text-xs text-neutral-500 dark:text-neutral-500">
-                                Last connected: {new Date(provider.lastConnected).toLocaleString()}
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="flex items-center gap-2 ml-4">
-                            {provider.requiresAuth && provider.status === 'disconnected' && (
-                              <button
-                                onClick={() => handleInitiateOAuth(provider.id)}
-                                className="px-3 py-1 text-xs font-medium text-sky-600 dark:text-sky-400 hover:text-sky-800 dark:hover:text-sky-300 bg-sky-100 dark:bg-sky-900/20 hover:bg-sky-200 dark:hover:bg-sky-900/40 rounded-md transition-colors"
-                              >
-                                Authenticate
-                              </button>
-                            )}
-
-                            {provider.status === 'disconnected' && (
-                              <button
-                                onClick={() => handleReconnect(provider.id)}
-                                className="px-3 py-1 text-xs font-medium text-green-600 dark:text-green-400 hover:text-green-800 dark:hover:text-green-300 bg-green-100 dark:bg-green-900/20 hover:bg-green-200 dark:hover:bg-green-900/40 rounded-md transition-colors"
-                              >
-                                Reconnect
-                              </button>
-                            )}
-
-                            <button
-                              onClick={() => handleTestConnection(provider.id)}
-                              className="px-3 py-1 text-xs font-medium text-neutral-600 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-md transition-colors"
-                            >
-                              Test
-                            </button>
-
-                            <button
-                              onClick={() => handleRemoveProvider(provider.id)}
-                              className="px-3 py-1 text-xs font-medium text-red-600 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300 bg-red-100 dark:bg-red-900/20 hover:bg-red-200 dark:hover:bg-red-900/40 rounded-md transition-colors"
-                            >
-                              Remove
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                        ));
+                          );
+                        });
                       })()}
                     </div>
 
@@ -554,7 +824,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
             <div className="flex items-center gap-3">
               {!showAddForm && (
                 <GradientButton
-                  onClick={() => setShowAddForm(true)}
+                  onClick={openAddForm}
                   variant="primary-light"
                   className="px-4 py-2"
                 >

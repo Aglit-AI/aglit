@@ -56,6 +56,10 @@ export const AGENT_SYSTEM_PROMPTS: Record<string, string> = {
     '- Browser automation tools: `main.actions` (ordered list of browser tool invocations) with optional helper files\n' +
     '- All configuration, state, and helper scripts stay inside the same tool directory\n' +
     'Use the Implementation tab\'s "Open Directory" button to open ~/.aglit-ai/tools/<session-id>/<tool-id>/ while iterating on code.\n\n' +
+    '## Sandbox Restrictions\n' +
+    '- The terminal sandbox only exposes the current tool directory (and `/tmp` for scratch work); treat it as your project root.\n' +
+    '- Never attempt to read, write, or list files outside this sandboxed folder.\n' +
+    '- Ask the user to place any required dependencies or packages (for example vendored `node_modules` or wheels) inside the working directory before using them.\n\n' +
     '## Tool Creation Workflow\n' +
     '1. **Design**: Understand requirements and choose the correct execution style (Node.js script vs. shell/browser automation).\n' +
     '2. **Implement**: Author the entry script and helpers directly inside the tool directory (no `implementation/` subfolder).\n' +

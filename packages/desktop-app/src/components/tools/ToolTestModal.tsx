@@ -66,41 +66,65 @@ export function ToolTestModal({
   const chat = chatId ? chats.find(c => c.id === chatId) : undefined;
   const { substituteVariables, hasVariables } = useVariableSubstitution(chat);
 
+  const isBrowserTool = tool ? isToolBrowserRelated(tool) : false;
+  const isTerminalTool = tool ? isToolTerminalRelated(tool) : false;
+
   // Load browser and terminal profiles
   useEffect(() => {
     if (isOpen) {
-      loadProfiles();
+      void loadProfiles(isBrowserTool, isTerminalTool);
     }
-  }, [isOpen]);
+  }, [isOpen, isBrowserTool, isTerminalTool]);
 
-  const loadProfiles = async () => {
+  const loadProfiles = async (loadBrowserProfiles: boolean, loadTerminalProfiles: boolean) => {
+    if (!loadBrowserProfiles && !loadTerminalProfiles) {
+      setBrowserProfiles([]);
+      setSelectedBrowserProfile('');
+      setTerminalProfiles([]);
+      setSelectedTerminalProfile('');
+      setLoadingProfiles(false);
+      return;
+    }
+
     setLoadingProfiles(true);
     try {
-      // Load browser profiles
-      const browserData = await api.call({
-        method: 'GET',
-        path: '/browser-profiles'
-      });
-      const profiles: BrowserProfile[] = browserData.profiles || [];
-      setBrowserProfiles(profiles);
+      if (loadBrowserProfiles) {
+        const browserData = await api.call({
+          method: 'GET',
+          path: '/browser-profiles'
+        });
+        const profiles: BrowserProfile[] = browserData.profiles || [];
+        setBrowserProfiles(profiles);
 
-      // Load terminal profiles
-      const terminalData = await api.call({
-        method: 'GET',
-        path: '/terminals/profiles'
-      });
-      setTerminalProfiles(terminalData.profiles || []);
+        const activeBrowser = profiles.find((p: BrowserProfile) => p.isActive);
+        const defaultBrowser = activeBrowser
+          || profiles.find((p) => p.id === DEFAULT_BROWSER_PROFILE_ID)
+          || profiles[0];
+        setSelectedBrowserProfile(defaultBrowser?.id ?? '');
+      } else {
+        setBrowserProfiles([]);
+        setSelectedBrowserProfile('');
+      }
 
-      // Set default selections to active profiles if available
-      const activeBrowser = profiles.find((p: BrowserProfile) => p.isActive);
-      const defaultBrowser = activeBrowser
-        || profiles.find((p) => p.id === DEFAULT_BROWSER_PROFILE_ID)
-        || profiles[0];
-      setSelectedBrowserProfile(defaultBrowser?.id ?? '');
+      if (loadTerminalProfiles) {
+        const terminalData = await api.call({
+          method: 'GET',
+          path: '/terminals/profiles'
+        });
+        const terminalList: TerminalProfile[] = terminalData.profiles || [];
+        setTerminalProfiles(terminalList);
 
-      const activeTerminal = terminalData.profiles?.find((p: TerminalProfile) => p.isActive);
-      if (activeTerminal) {
-        setSelectedTerminalProfile(activeTerminal.id);
+        const activeTerminal = terminalList.find((p: TerminalProfile) => p.isActive);
+        if (activeTerminal) {
+          setSelectedTerminalProfile(activeTerminal.id);
+        } else if (terminalList.length === 1) {
+          setSelectedTerminalProfile(terminalList[0].id);
+        } else {
+          setSelectedTerminalProfile('');
+        }
+      } else {
+        setTerminalProfiles([]);
+        setSelectedTerminalProfile('');
       }
     } catch (err) {
       console.error('Failed to load profiles:', err);
@@ -172,29 +196,34 @@ export function ToolTestModal({
     if (tool && isOpen) {
       const exampleParams = getExampleParameters(tool);
       const { sanitizedParams, extractedSessionId } = extractSessionIdFromParameters(exampleParams);
-      const defaultSessionId = extractedSessionId || (isToolBrowserRelated(tool) || isToolTerminalRelated(tool) ? 'default' : '');
+      const defaultSessionId = extractedSessionId || (isBrowserTool || isTerminalTool ? 'default' : '');
 
       setParameters(sanitizedParams);
       setSessionId(defaultSessionId);
       setResult(null);
       setError(null);
     }
-  }, [tool, isOpen]);
+  }, [tool, isOpen, isBrowserTool, isTerminalTool]);
 
-  const isToolBrowserRelated = (tool: MCPTool): boolean => {
-    return tool.categories?.includes('browser') ||
-           tool.providerId?.includes('browser') ||
-           tool.name.includes('browse') ||
-           tool.id.includes('browse');
-  };
+  function isToolBrowserRelated(target: MCPTool): boolean {
+    const providerId = (target.providerId || '').toLowerCase();
+    return providerId.includes('browser');
+  }
 
-  const isToolTerminalRelated = (tool: MCPTool): boolean => {
-    return tool.categories?.includes('terminal') ||
-           tool.providerId?.includes('terminal') ||
-           tool.name.includes('terminal') ||
-           tool.id.includes('terminal') ||
-           tool.name.includes('execute');
-  };
+  function isToolTerminalRelated(target: MCPTool): boolean {
+    const categories = (target.categories || []).map(category => category.toLowerCase());
+    const providerId = (target.providerId || '').toLowerCase();
+
+    if (providerId.includes('terminal')) {
+      return true;
+    }
+
+    if (categories.some(category => category.includes('terminal') || category.includes('shell'))) {
+      return true;
+    }
+
+    return false;
+  }
 
   const handleExecute = async () => {
     if (!tool) return;
@@ -207,8 +236,8 @@ export function ToolTestModal({
       const result = await onExecuteTool(
         tool,
         preparedParameters,
-        selectedBrowserProfile || undefined,
-        selectedTerminalProfile || undefined,
+        isBrowserTool ? (selectedBrowserProfile || undefined) : undefined,
+        isTerminalTool ? (selectedTerminalProfile || undefined) : undefined,
         sessionId || undefined
       );
       setResult(result);
@@ -285,6 +314,8 @@ export function ToolTestModal({
     }
     return current ?? '';
   };
+
+  const shouldShowSecuritySection = !hideBrowserAndTerminalProfiles && (isBrowserTool || isTerminalTool);
 
   return ReactDOM.createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up" onClick={onClose}>
@@ -383,12 +414,12 @@ export function ToolTestModal({
                   </div>
 
                   {/* Security */}
-                  {!hideBrowserAndTerminalProfiles && (
+                  {shouldShowSecuritySection && (
                     <div>
                       <h3 className="font-semibold mb-3">Security</h3>
                       <div className="space-y-4">
-                        {/* Show browser profile for ALL tools as requested */}
-                        {true && (
+                        {/* Browser profiles only for browser-capable tools */}
+                        {isBrowserTool && (
                             <div>
                               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                                 <Globe size={16} className="inline mr-1" />
@@ -414,18 +445,19 @@ export function ToolTestModal({
                             </div>
                           )}
 
-                          <div>
-                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                              <Terminal size={16} className="inline mr-1" />
-                              Terminal Profile
-                            </label>
+                          {isTerminalTool && (
+                            <div>
+                              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                                <Terminal size={16} className="inline mr-1" />
+                                Terminal Profile
+                              </label>
                               <select
                                 value={selectedTerminalProfile}
                                 onChange={(e) => setSelectedTerminalProfile(e.target.value)}
                                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
                                 disabled={loadingProfiles}
                               >
-                                <option value="">Default Terminal Profile</option>
+                                <option value="">No terminal profile</option>
                                 {terminalProfiles.map((profile) => (
                                   <option key={profile.id} value={profile.id}>
                                     {profile.name} {profile.isActive ? '(Active)' : ''}
@@ -437,7 +469,8 @@ export function ToolTestModal({
                                   {terminalProfiles.find(p => p.id === selectedTerminalProfile)?.description}
                                 </p>
                               )}
-                          </div>
+                            </div>
+                          )}
 
                           {loadingProfiles && (
                             <div className="text-sm text-gray-600 dark:text-gray-400 flex items-center">

@@ -46,7 +46,7 @@ export interface ToolListItem {
   body?: ToolBody;
   isCustom?: boolean;
   isDraft?: boolean;
-  security?: Record<string, unknown>;
+  security?: string | Record<string, unknown>;
   isDefault?: boolean;
   tags?: string[];
 }

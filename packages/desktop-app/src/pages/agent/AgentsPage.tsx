@@ -118,15 +118,13 @@ const buildAgentEnhancementPrompt = ({
   ].join('\n\n');
 };
 
-// Extend Agent to match BaseListItem interface for the list sidebar
-interface AgentListItem extends Agent, Omit<BaseListItem, 'id' | 'name'> {
-  description: string; // shortDescription mapped to description
-  tags: Array<{
-    id: string;
-    name: string;
-    color?: string;
-  }>;
-}
+// Extend Agent shape with list metadata expected by the sidebar renderer
+type AgentListItem = Omit<Agent, 'tags'> &
+  BaseListItem & {
+    description: string; // shortDescription mapped to description
+    isActive: boolean;
+    tags: NonNullable<BaseListItem['tags']>;
+  };
 
 type AgentDetailsFormData = {
   name: string;
@@ -245,7 +243,7 @@ const ApiKeysTabContent = ({ item }: { item: Agent }) => (
 );
 
 const VersionsTabContent = ({ item }: { item: Agent }) => (
-  <VersionsTab agent={item} />
+  <VersionsTab item={item} />
 );
 
 // For the frontend, we'll use a different approach - let the shell handle path expansion
@@ -370,6 +368,7 @@ export function AgentsPage() {
   // Installation info state for CLI commands
   const [installationInfo, setInstallationInfo] = useState<{
     mcpStandalonePath?: string;
+    nodeExecutablePath?: string;
     loading: boolean;
     error?: string;
   }>({ loading: true });
@@ -434,19 +433,24 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
 
   // Transform agents to AgentListItem format
   const transformedAgents = useMemo((): AgentListItem[] => {
-    return (backendAgents || []).map(agent => ({
-      ...agent,
-      description: agent.shortDescription || agent.systemPrompt || 'No description available',
-      createdAt: agent.createdAt || new Date().toISOString(),
-      isActive: agent.remoteAccessEnabled || false,
-      tags: (agent.categories || [])
+    return (backendAgents || []).map(agent => {
+      const { tags: _legacyTags, ...rest } = agent;
+      const categoryTags = (agent.categories || [])
         .filter(category => category !== 'Default') // Don't show Default as a badge
         .map(category => ({
           id: category,
           name: category,
           color: undefined
-        }))
-    }));
+        }));
+
+      return {
+        ...rest,
+        description: agent.shortDescription || agent.systemPrompt || 'No description available',
+        createdAt: agent.createdAt || new Date().toISOString(),
+        isActive: agent.remoteAccessEnabled ?? false,
+        tags: categoryTags
+      };
+    });
   }, [backendAgents]);
 
   // Group agents by category
@@ -1000,7 +1004,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     loading: toolsLoading,
     error: toolsError,
     getAllTools,
-  } = useAllTools(currentAgentId);
+  } = useAllTools();
 
   // Fetch tools on component mount and when agent changes
   useEffect(() => {
@@ -1017,6 +1021,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         if (response.success && response.installation) {
           setInstallationInfo({
             mcpStandalonePath: response.installation.mcpStandalonePath,
+            nodeExecutablePath: response.installation.nodeExecutablePath,
             loading: false
           });
         } else {
@@ -1084,7 +1089,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     });
 
     // Update the agent in the store with the loaded data
-    setAgentTools(currentAgentId, toolIds);
+    setAgentTools(currentAgentId, toolIds as ToolName[]);
 
     // Update agent metadata if available from backend
     if (agentConfig.name) {

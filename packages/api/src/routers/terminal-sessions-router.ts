@@ -51,7 +51,8 @@ export function createTerminalSessionsRouter(deps: TerminalSessionsRouterDepende
       const options: TerminalSecurityOptions = {
         workingDirectory: cwd || process.cwd(),
         allowedCommands: ['*'], // Allow all commands for enhance functionality
-        allowedDirectories: cwd ? [cwd] : [process.cwd()],
+        allowedReadDirectories: cwd ? [cwd] : [process.cwd()],
+        allowedWriteDirectories: cwd ? [cwd] : [process.cwd()],
         enableNetworking: true,
         executionMode: 'unrestricted', // Use unrestricted mode for aglit CLI
         headless: false, // Open visible terminal for user interaction

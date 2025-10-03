@@ -19,6 +19,12 @@ export function DescriptionTab({
   onTestTool,
   onDeleteTool,
 }: DescriptionTabProps) {
+  const securityNotes = typeof tool.security === 'string'
+    ? tool.security
+    : tool.security
+      ? JSON.stringify(tool.security, null, 2)
+      : null;
+
   return (
     <div className="flex-1 p-8 overflow-y-auto">
       <div className="max-w-4xl space-y-6">
@@ -152,14 +158,14 @@ export function DescriptionTab({
           </div>
         )}
 
-        {tool.security && (
+        {securityNotes && (
           <div>
             <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-3">
               Security Considerations
             </h3>
             <div className="bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-lg p-4">
               <p className="text-sm text-emerald-800 dark:text-emerald-200 whitespace-pre-wrap">
-                {tool.security}
+                {securityNotes}
               </p>
             </div>
           </div>

@@ -184,6 +184,7 @@ export function SchemaEditor({
 
   // Update fields when JSON changes (JSON mode)
   const handleJsonChange = (newJsonInput: string) => {
+    if (readOnly) return;
     setJsonInput(newJsonInput);
 
     if (!newJsonInput.trim()) {
@@ -209,6 +210,7 @@ export function SchemaEditor({
   };
 
   const addField = () => {
+    if (readOnly) return;
     const fieldCount = Object.keys(fields).length;
     const newFieldName = `field${fieldCount + 1}`;
 
@@ -231,6 +233,7 @@ export function SchemaEditor({
   };
 
   const updateField = (oldName: string, updatedField: SchemaField) => {
+    if (readOnly) return;
     const updatedFields = { ...fields };
 
     // Handle field name changes
@@ -248,6 +251,7 @@ export function SchemaEditor({
   };
 
   const deleteField = (fieldName: string) => {
+    if (readOnly) return;
     const updatedFields = { ...fields };
     delete updatedFields[fieldName];
     setFields(updatedFields);
@@ -319,6 +323,7 @@ export function SchemaEditor({
                     onFieldChange={(updatedField) => updateField(fieldName, updatedField)}
                     onDelete={() => deleteField(fieldName)}
                     canDelete={Object.keys(fields).length > 1}
+                    readOnly={readOnly}
                   />
                 ))}
               </div>

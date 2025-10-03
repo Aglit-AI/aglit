@@ -93,7 +93,10 @@ export class TerminalFileAndFolderAnalysisTool {
       console.log(`🔍 [TerminalFileAndFolderAnalysisTool] Analyzing folder: ${folderPath} with query: ${query}`);
 
       // Validate folder access (no restrictions by default for independent tool)
-      const accessValidation = this.validateFolderAccess(folderPath, undefined);
+      const readDirectories = [folderPath];
+      const writeDirectories = [folderPath];
+
+      const accessValidation = this.validateFolderAccess(folderPath, readDirectories);
       if (!accessValidation.allowed) {
         return {
           content: [{
@@ -119,7 +122,8 @@ ${accessValidation.reason}
       // Get terminal profile settings
       let provider: LLMProvider = 'default';
       let securityOptions: TerminalSecurityOptions = {
-        allowedDirectories: [folderPath],
+        allowedReadDirectories: readDirectories,
+        allowedWriteDirectories: writeDirectories,
         allowedCommands: ['aglit', 'node', 'bash', 'sh'], // Required for aglit execution
         enableNetworking: false, // Always disable networking for analysis
         headless
@@ -184,8 +188,8 @@ Please verify the folder path and try again.`
   /**
    * Validate folder access against terminal profile allowed directories
    */
-  private validateFolderAccess(folderPath: string, allowedDirectories?: string[]): { allowed: boolean; reason?: string } {
-    if (!allowedDirectories || allowedDirectories.length === 0) {
+  private validateFolderAccess(folderPath: string, allowedReadDirectories?: string[]): { allowed: boolean; reason?: string } {
+    if (!allowedReadDirectories || allowedReadDirectories.length === 0) {
       return { allowed: true }; // No restrictions if no allowed directories specified
     }
 
@@ -194,7 +198,7 @@ Please verify the folder path and try again.`
       : path.resolve(folderPath);
 
     // Check if the folder is within any of the allowed directories
-    for (const allowedDir of allowedDirectories) {
+    for (const allowedDir of allowedReadDirectories) {
       const expandedAllowedDir = allowedDir.startsWith('~')
         ? allowedDir.replace('~', os.homedir())
         : allowedDir;

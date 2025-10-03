@@ -480,7 +480,24 @@ export function ToolsPage() {
       } catch (error) {
         if (cancelled) return;
         const message = error instanceof Error ? error.message : 'Failed to load implementation file.';
-        setImplementationLoadError(message);
+        const isMissingFile = /404|not found/i.test(message);
+
+        if (isMissingFile) {
+          const fallback = formState.type === 'code' ? SHELL_TEMPLATE : DEFAULT_BROWSER_WORKFLOW;
+          if (formState.type === 'code') {
+            setFormState(prev => (prev ? { ...prev, implementationContent: fallback } : prev));
+            setInitialFormState(prev => (prev ? { ...prev, implementationContent: fallback } : prev));
+          } else {
+            setFormState(prev => (prev ? { ...prev, browserWorkflow: fallback } : prev));
+            setInitialFormState(prev => (prev ? { ...prev, browserWorkflow: fallback } : prev));
+          }
+
+          lastImplementationSignatureRef.current = signature;
+          lastReloadTokenRef.current = implementationReloadToken;
+          setImplementationLoadError(null);
+        } else {
+          setImplementationLoadError(message);
+        }
       } finally {
         if (!cancelled) {
           setIsImplementationLoading(false);

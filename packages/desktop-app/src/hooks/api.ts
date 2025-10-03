@@ -114,7 +114,12 @@ class UnifiedAPIService {
   }
 
   private isOptionalFeature(path: string): boolean {
-    const optionalFeaturePaths = ['/terminals/profiles', '/terminals', '/mcp/experimental'];
+    const optionalFeaturePaths = [
+      '/terminals/profiles',
+      '/terminals',
+      '/mcp/experimental',
+      '/system/read-tool-file'
+    ];
     return optionalFeaturePaths.some(optionalPath => path.includes(optionalPath));
   }
 

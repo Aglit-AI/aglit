@@ -2,6 +2,7 @@ import { ConversationSummary } from '@aglit-ai/types';
 import { MessageCircle } from 'lucide-react';
 import React from 'react';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
+import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 
 interface RecentConversationsPanelProps {
   onConversationClick?: (conversationId: string, agentId: string) => void;
@@ -15,6 +16,7 @@ export function RecentConversationsPanel({
     loading,
     loadRecentConversations
   } = useSessionHistoryStore();
+  const activeSessions = useSessionStreamingStore(state => state.activeSessions);
 
   // Load conversations on mount
   React.useEffect(() => {
@@ -60,30 +62,43 @@ export function RecentConversationsPanel({
           </div>
         ) : (
           <div className="space-y-1">
-            {summaries.map((summary) => (
-              <button
-                key={summary.id}
-                onClick={() => handleConversationClick(summary)}
-                className="group relative w-full rounded-lg p-2 text-left transition-all hover:bg-slate-900/40"
-              >
-                <div className="flex flex-col gap-1">
-                  <div className="flex items-start gap-2">
-                    <MessageCircle size={12} className="mt-0.5 flex-shrink-0 text-slate-400" />
-                    <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
-                      {summary.title}
+            {summaries.map(summary => {
+              const isActive = Boolean(activeSessions[summary.id]);
+              return (
+                <button
+                  key={summary.id}
+                  onClick={() => handleConversationClick(summary)}
+                  className="group relative w-full rounded-lg p-2 text-left transition-all hover:bg-slate-900/40"
+                >
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-start gap-2">
+                      <MessageCircle size={12} className="mt-0.5 flex-shrink-0 text-slate-400" />
+                      <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
+                        {summary.title}
+                      </div>
                     </div>
+                    <div className="flex items-center gap-2 text-[10px] text-slate-400">
+                      <span className="flex-shrink-0">{summary.agentName}</span>
+                      <span className="flex-shrink-0">•</span>
+                      <span className="flex-shrink-0">{formatRelativeTime(new Date(summary.lastActivity))}</span>
+                    </div>
+                    {isActive && (
+                      <div className="flex items-center gap-2 text-[10px] font-semibold text-emerald-300">
+                        <span className="uppercase tracking-wide">Responding</span>
+                        <span className="flex items-center gap-[2px]">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-bounce" style={{ animationDelay: '0ms' }} />
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-bounce" style={{ animationDelay: '130ms' }} />
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-bounce" style={{ animationDelay: '260ms' }} />
+                        </span>
+                      </div>
+                    )}
+                    {summary.hasErrors && (
+                      <div className="text-[10px] text-red-400">Has errors</div>
+                    )}
                   </div>
-                  <div className="flex items-center gap-2 text-[10px] text-slate-400">
-                    <span className="flex-shrink-0">{summary.agentName}</span>
-                    <span className="flex-shrink-0">•</span>
-                    <span className="flex-shrink-0">{formatRelativeTime(new Date(summary.lastActivity))}</span>
-                  </div>
-                  {summary.hasErrors && (
-                    <div className="text-[10px] text-red-400">Has errors</div>
-                  )}
-                </div>
-              </button>
-            ))}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>

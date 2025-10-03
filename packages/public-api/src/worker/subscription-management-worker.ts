@@ -298,7 +298,7 @@ app.post('/webhook', async (c) => {
       // Import Stripe for webhook verification
       const Stripe = (await import('stripe')).default;
       const stripe = new Stripe(c.env.STRIPE_SECRET_KEY, {
-        apiVersion: '2024-06-20', // Use stable API version
+        apiVersion: '2025-02-24.acacia', // Use Stripe's latest supported API version
       });
 
       // Verify the webhook signature (async version for Cloudflare Workers)

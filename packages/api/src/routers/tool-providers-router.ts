@@ -67,19 +67,103 @@ export function createToolProvidersRouter(
   // Add a new MCP server provider with automatic auth detection
   const addProviderHandler = async (req: any, res: any) => {
     try {
-      const { name, url, description } = req.body;
+      const {
+        name,
+        url,
+        description,
+        connectionType,
+        cliConfig
+      } = req.body;
 
-      if (!name || !url) {
+      if (!name) {
         return res.status(400).json({
           success: false,
-          error: 'Name and URL are required'
+          error: 'Name is required'
         });
+      }
+
+      const normalizedType: 'http' | 'stdio' = connectionType === 'stdio' ? 'stdio' : 'http';
+
+      if (normalizedType === 'http' && !url) {
+        return res.status(400).json({
+          success: false,
+          error: 'URL is required for HTTP MCP servers'
+        });
+      }
+
+      let normalizedCliConfig: { provider?: 'codex' | 'claude'; command?: string; args?: string[]; env?: Record<string, string>; projectPath?: string } | undefined;
+      if (normalizedType === 'stdio') {
+        const command = cliConfig?.command || req.body.command;
+        if (!command || typeof command !== 'string' || !command.trim()) {
+          return res.status(400).json({
+            success: false,
+            error: 'CLI command is required for STDIO MCP servers'
+          });
+        }
+
+        const parseArgs = (input: any): string[] | undefined => {
+          if (!input) return undefined;
+          if (Array.isArray(input)) {
+            return input.map(item => String(item));
+          }
+          if (typeof input === 'string' && input.trim()) {
+            try {
+              const parsed = JSON.parse(input.trim());
+              if (Array.isArray(parsed)) {
+                return parsed.map(item => String(item));
+              }
+            } catch (_) {
+              // fall through to whitespace split
+            }
+            return input.trim().split(/\s+/).map(part => part.trim()).filter(Boolean);
+          }
+          return undefined;
+        };
+
+        const parseEnv = (input: any): Record<string, string> | undefined => {
+          if (!input) return undefined;
+          if (typeof input === 'object' && !Array.isArray(input)) {
+            const result: Record<string, string> = {};
+            Object.entries(input).forEach(([key, value]) => {
+              if (key) {
+                result[key] = value === undefined || value === null ? '' : String(value);
+              }
+            });
+            return Object.keys(result).length ? result : undefined;
+          }
+          if (typeof input === 'string' && input.trim()) {
+            const env: Record<string, string> = {};
+            input.trim().split(/\r?\n/).forEach(line => {
+              const clean = line.trim();
+              if (!clean) return;
+              const [key, ...rest] = clean.split('=');
+              if (!key) return;
+              env[key.trim()] = rest.length ? rest.join('=').trim() : '';
+            });
+            return Object.keys(env).length ? env : undefined;
+          }
+          return undefined;
+        };
+
+        normalizedCliConfig = {
+          provider: cliConfig?.provider || req.body.cliProvider,
+          command: command.trim(),
+          args: parseArgs(cliConfig?.args ?? req.body.args),
+          env: parseEnv(cliConfig?.env ?? req.body.env),
+          projectPath: cliConfig?.projectPath || req.body.projectPath
+        };
+
+        if (normalizedCliConfig.projectPath && typeof normalizedCliConfig.projectPath === 'string') {
+          normalizedCliConfig.projectPath = normalizedCliConfig.projectPath.trim() || undefined;
+        }
       }
 
       const newProvider = await toolsProviderService.addProvider({
         name,
         url,
-        description
+        description,
+        connectionType: normalizedType,
+        cliConfig: normalizedCliConfig
       });
 
       res.status(201).json({

@@ -121,3 +121,17 @@ export const SYSTEM_TOOLS = [
 ] as const;
 
 export type SystemTool = typeof SYSTEM_TOOLS[number];
+
+// Re-export schema-derived tool builder types for convenience
+export type {
+  ToolBuilderRequest,
+  ScriptConfig,
+  WebAutomationConfig,
+  ImplementationFile,
+} from './generated/tool-builder-input';
+
+export {
+  TOOL_BUILDER_INPUT_SCHEMA,
+  CREATE_TOOL_INPUT_SCHEMA,
+  UPDATE_TOOL_INPUT_SCHEMA,
+} from './generated/tool-builder-input';

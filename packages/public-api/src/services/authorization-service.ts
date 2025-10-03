@@ -40,7 +40,9 @@ export class AuthorizationService {
     clientId: string,
     clientSecret: string,
     redirectUri: string
-  ): Promise<{ accessToken: string; refreshToken?: string; userInfo: GoogleUserInfo } | null> {
+  ): Promise<
+    { accessToken: string; refreshToken?: string; userInfo: GoogleUserInfo; expiresIn?: number } | null
+  > {
     try {
       console.log('🔍 [AuthService] Token exchange parameters:', {
         hasCode: !!authorizationCode,

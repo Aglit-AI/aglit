@@ -553,9 +553,7 @@ export function useBackgroundToolMonitoring() {
                   [executionId]: executionData,
                 }));
 
-                if (onUpdate) {
-                  onUpdate(executionData);
-                }
+                onUpdate?.(executionData);
 
                 // Stop monitoring if execution is complete
                 if (

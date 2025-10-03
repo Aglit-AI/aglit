@@ -1,11 +1,11 @@
 import { CallToolResult, CREATE_TOOL_INPUT_SCHEMA, ExtendedJSONSchema, ToolBuilderRequest } from '@aglit-ai/types';
-import { ToolExecutionContext } from '../../../tool-registry';
-import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
+import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { randomUUID } from 'crypto';
 import { ensureToolDirectory, sanitizeSessionId, ToolDirectoryInfo } from '../../../../utils/tool-filesystem';
+import { ToolExecutionContext } from '../../../tool-registry';
+import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 type WriteToolResult = {
   toolId: string;
@@ -31,7 +31,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Create a new tool under ~/.aglit-ai/tools/<session-id>/<tool-id>/. For scripts supply JavaScript code for main.js; for browser automations provide recorded WAP actions to seed main.actions. Always test the generated files afterwards.';
+    return 'Create a new tool under ~/.aglit-ai/tools/<session-id>/<tool-id>/. For scripts supply bash code for main.sh; for browser automations provide recorded browser tool actions in main.actions. Always test the generated files afterwards.';
   }
 
   get shortDescription(): string {

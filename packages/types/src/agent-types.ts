@@ -1,5 +1,6 @@
 
 import { ExtendedJSONSchema } from './api';
+import type { AgentConfigReference, AgentToolSettings } from './generated/agent-interface';
 import type { AgentSecurityConfig } from './vm-types';
 
 // Strongly typed tool names shared across clients
@@ -91,24 +92,16 @@ export interface AgentTool {
   category?: string;
   inputSchema?: ExtendedJSONSchema;
   outputSchema?: ExtendedJSONSchema;
+  security?: string | Record<string, unknown>;
 }
 
 // New consolidated tool context structure
-export interface AgentToolContext {
-  // Custom tool description (replaces contextsByTool entries)
-  customDescription?: string;
-
-  // Security settings and configuration flags (replaces toolFlags entries)
-  securitySettings?: Record<string, any>;
-
+/**
+ * Extends schema-derived AgentToolSettings with runtime metadata.
+ */
+export interface AgentToolContext extends AgentToolSettings {
   // Tool metadata with schemas (from tools array, indexed by ID)
   toolMetadata?: AgentTool;
-
-  // Auto-execution setting (replaces autoExecuteTools entries)
-  autoExecute?: boolean;
-
-  // Fixed input values that are pre-configured for this agent
-  fixedInputs?: Record<string, any>;
 
   // Tags for organizing and filtering tools
   tags?: string[];
@@ -149,14 +142,15 @@ export interface ApiKey {
 /**
  * Persisted configuration for an agent, including metadata, tools, and security posture.
  */
-export interface AgentConfig {
+export interface AgentConfig
+  extends Omit<AgentConfigReference, 'toolIds' | 'toolIdToAgentSpecificToolContext'> {
   /** Stable identifier for the agent (UUID). */
   id: string;
   /** Ordered list of tool IDs enabled for this agent. */
   toolIds: ToolIdentifier[];
 
   /** Per-tool configuration overrides scoped to this agent. */
-  toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>>;
+  toolIdToAgentSpecificToolContext?: Partial<Record<string, AgentToolContext>>;
 
   /** Security policy controlling what the agent is permitted to do. */
   securityConfig?: AgentSecurityConfig;
@@ -171,33 +165,14 @@ export interface AgentConfig {
   /** Public key used to secure remote access. */
   remoteAccessPublicKey?: string;
 
-  /** Display name presented in the UI. */
-  name?: string;
-  /** System prompt/persona instructions delivered to the LLM. */
-  systemPrompt?: string;
-  /** Short description used in lists and metadata. */
-  shortDescription?: string;
-  /** Example user phrases shown in quick-start carousels. */
-  examplePhrases?: string[];
+  /** Longer description shown in detail views. */
+  description?: string;
   /** When true, hide this agent from standard UI listings. */
   hidden?: boolean;
-  /** Optional avatar for the agent. */
-  picture?: string;
-  /** Category tags applied to the agent. */
-  categories?: string[];
-  /** Default working directory for filesystem-aware tools and terminal sessions. */
-  startDirectory?: string;
   /** Indicates whether the agent shipped with the product (immutable). */
   isDefault?: boolean;
   /** Arbitrary labels used for search/filtering. */
   tags?: string[];
-
-  /** Version number managed by backend versioning infrastructure. */
-  version?: number;
-  /** ISO timestamp when the agent was created. */
-  createdAt?: string;
-  /** ISO timestamp of the last update. */
-  updatedAt?: string;
 }
 
 // Helper functions for managing the consolidated structure
@@ -206,7 +181,8 @@ export const AgentConfigHelpers = {
    * Gets tool context (custom description) with fallback to default
    */
   getToolContext(agentConfig: AgentConfig, toolId: string, defaultContext?: string): string {
-    const context = agentConfig.toolIdToAgentSpecificToolContext as Record<string, AgentToolContext | undefined>;
+    const context: Partial<Record<string, AgentToolContext>> =
+      agentConfig.toolIdToAgentSpecificToolContext ?? {};
     const customDescription = context[toolId]?.customDescription;
     return customDescription || defaultContext || `Use the ${toolId} tool`;
   },
@@ -215,7 +191,8 @@ export const AgentConfigHelpers = {
    * Gets auto-execute setting
    */
   getAutoExecute(agentConfig: AgentConfig, toolId: string): boolean {
-    const context = agentConfig.toolIdToAgentSpecificToolContext as Record<string, AgentToolContext | undefined>;
+    const context: Partial<Record<string, AgentToolContext>> =
+      agentConfig.toolIdToAgentSpecificToolContext ?? {};
     return context[toolId]?.autoExecute ?? false;
   },
 
@@ -223,7 +200,8 @@ export const AgentConfigHelpers = {
    * Gets security settings
    */
   getSecuritySettings(agentConfig: AgentConfig, toolId: string): Record<string, any> | undefined {
-    const context = agentConfig.toolIdToAgentSpecificToolContext as Record<string, AgentToolContext | undefined>;
+    const context: Partial<Record<string, AgentToolContext>> =
+      agentConfig.toolIdToAgentSpecificToolContext ?? {};
     return context[toolId]?.securitySettings;
   },
 
@@ -231,7 +209,8 @@ export const AgentConfigHelpers = {
    * Gets tool metadata
    */
   getToolMetadata(agentConfig: AgentConfig, toolId: string): AgentTool | undefined {
-    const context = agentConfig.toolIdToAgentSpecificToolContext as Record<string, AgentToolContext | undefined>;
+    const context: Partial<Record<string, AgentToolContext>> =
+      agentConfig.toolIdToAgentSpecificToolContext ?? {};
     return context[toolId]?.toolMetadata;
   },
 
@@ -239,7 +218,8 @@ export const AgentConfigHelpers = {
    * Gets fixed input values
    */
   getFixedInputs(agentConfig: AgentConfig, toolId: string): Record<string, any> | undefined {
-    const context = agentConfig.toolIdToAgentSpecificToolContext as Record<string, AgentToolContext | undefined>;
+    const context: Partial<Record<string, AgentToolContext>> =
+      agentConfig.toolIdToAgentSpecificToolContext ?? {};
     return context[toolId]?.fixedInputs;
   },
 
@@ -247,13 +227,14 @@ export const AgentConfigHelpers = {
    * Updates tool context in the consolidated structure
    */
   updateToolContext(agentConfig: AgentConfig, toolId: string, updates: Partial<AgentToolContext>): AgentConfig {
-    const context = agentConfig.toolIdToAgentSpecificToolContext as Record<string, AgentToolContext | undefined>;
+    const context: Partial<Record<string, AgentToolContext>> =
+      agentConfig.toolIdToAgentSpecificToolContext ?? {};
     const currentContext = context[toolId] || {};
 
     return {
       ...agentConfig,
       toolIdToAgentSpecificToolContext: {
-        ...agentConfig.toolIdToAgentSpecificToolContext,
+        ...context,
         [toolId]: {
           ...currentContext,
           ...updates,
@@ -262,6 +243,8 @@ export const AgentConfigHelpers = {
     };
   },
 };
+
+export type { AgentConfigReference, AgentToolSettings };
 
 export interface AgentMetadata {
   id: string;
@@ -293,6 +276,7 @@ export interface AgentToolsResponse {
 export interface AgentContextsResponse {
   // Consolidated tool context structure
   toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>>;
+  contexts?: Record<string, string>;
 }
 
 export interface UserToolsResponse {

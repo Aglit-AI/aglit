@@ -20,6 +20,7 @@ interface SchemaFieldEditorProps {
   onDelete: () => void;
   canDelete?: boolean;
   depth?: number;
+  readOnly?: boolean;
 }
 
 const FIELD_TYPES = [
@@ -35,7 +36,8 @@ export function SchemaFieldEditor({
   onFieldChange,
   onDelete,
   canDelete = true,
-  depth = 0
+  depth = 0,
+  readOnly = false
 }: SchemaFieldEditorProps) {
   const [isExpanded, setIsExpanded] = useState(depth < 2); // Auto-expand first 2 levels
   const [enumInput, setEnumInput] = useState(field.enum?.join(', ') || '');
@@ -56,10 +58,12 @@ export function SchemaFieldEditor({
   }, [field.example]);
 
   const updateField = (updates: Partial<SchemaField>) => {
+    if (readOnly) return;
     onFieldChange({ ...field, ...updates });
   };
 
   const handleEnumChange = (value: string) => {
+    if (readOnly) return;
     setEnumInput(value);
     if (value.trim()) {
       const enumValues = value.split(',').map(v => v.trim()).filter(v => v);
@@ -70,6 +74,7 @@ export function SchemaFieldEditor({
   };
 
   const handleDefaultChange = (value: string) => {
+    if (readOnly) return;
     setDefaultInput(value);
     try {
       const trimmed = value.trim();
@@ -80,6 +85,7 @@ export function SchemaFieldEditor({
   };
 
   const handleExampleChange = (value: string) => {
+    if (readOnly) return;
     setExampleInput(value);
     try {
       const trimmed = value.trim();
@@ -90,6 +96,7 @@ export function SchemaFieldEditor({
   };
 
   const addNestedField = () => {
+    if (readOnly) return;
     if (field.type === 'object') {
       const newFieldName = `field${Object.keys(field.properties || {}).length + 1}`;
       updateField({
@@ -106,6 +113,7 @@ export function SchemaFieldEditor({
   };
 
   const updateNestedField = (fieldName: string, updatedField: SchemaField) => {
+    if (readOnly) return;
     if (field.type === 'object' && field.properties) {
       const newProperties = { ...field.properties };
 
@@ -122,6 +130,7 @@ export function SchemaFieldEditor({
   };
 
   const deleteNestedField = (fieldName: string) => {
+    if (readOnly) return;
     if (field.type === 'object' && field.properties) {
       const newProperties = { ...field.properties };
       delete newProperties[fieldName];
@@ -130,6 +139,7 @@ export function SchemaFieldEditor({
   };
 
   const updateArrayItems = (updatedField: SchemaField) => {
+    if (readOnly) return;
     updateField({ items: updatedField });
   };
 
@@ -156,7 +166,8 @@ export function SchemaFieldEditor({
                 type="text"
                 value={field.name}
                 onChange={(e) => updateField({ name: e.target.value })}
-                className="w-full px-2 py-1 text-sm border border-neutral-300 dark:border-neutral-600 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+                className="w-full px-2 py-1 text-sm border border-neutral-300 dark:border-neutral-600 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled={readOnly}
                 placeholder="Field name"
               />
             </div>
@@ -166,7 +177,8 @@ export function SchemaFieldEditor({
               <select
                 value={field.type}
                 onChange={(e) => updateField({ type: e.target.value as SchemaField['type'] })}
-                className="w-full px-2 py-1 text-sm border border-neutral-300 dark:border-neutral-600 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+                className="w-full px-2 py-1 text-sm border border-neutral-300 dark:border-neutral-600 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled={readOnly}
               >
                 {FIELD_TYPES.map(type => (
                   <option key={type.value} value={type.value}>{type.label}</option>
@@ -181,7 +193,8 @@ export function SchemaFieldEditor({
                 id={`required-${field.name}-${depth}`}
                 checked={field.required || false}
                 onChange={(e) => updateField({ required: e.target.checked })}
-                className="w-4 h-4 text-sky-600 bg-white dark:bg-neutral-800 border-neutral-300 dark:border-neutral-600 rounded focus:ring-sky-500 dark:focus:ring-sky-600 dark:ring-offset-neutral-800 focus:ring-2"
+                className="w-4 h-4 text-sky-600 bg-white dark:bg-neutral-800 border-neutral-300 dark:border-neutral-600 rounded focus:ring-sky-500 dark:focus:ring-sky-600 dark:ring-offset-neutral-800 focus:ring-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled={readOnly}
               />
               <label htmlFor={`required-${field.name}-${depth}`} className="text-xs text-neutral-600 dark:text-neutral-400">
                 Required
@@ -195,7 +208,8 @@ export function SchemaFieldEditor({
                   type="text"
                   value={field.format || ''}
                   onChange={(e) => updateField({ format: e.target.value || undefined })}
-                  className="w-full px-2 py-1 text-sm border border-neutral-300 dark:border-neutral-600 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+                  className="w-full px-2 py-1 text-sm border border-neutral-300 dark:border-neutral-600 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled={readOnly}
                   placeholder="Format (optional)"
                 />
               </div>
@@ -206,7 +220,8 @@ export function SchemaFieldEditor({
               {field.type === 'object' && (
                 <button
                   onClick={addNestedField}
-                  className="p-1 text-green-600 hover:bg-green-100 dark:hover:bg-green-900/20 rounded transition-colors"
+                  className="p-1 text-green-600 hover:bg-green-100 dark:hover:bg-green-900/20 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled={readOnly}
                   title="Add nested field"
                 >
                   <Plus size={16} />
@@ -214,8 +229,13 @@ export function SchemaFieldEditor({
               )}
               {canDelete && (
                 <button
-                  onClick={onDelete}
-                  className="p-1 text-red-600 hover:bg-red-100 dark:hover:bg-red-900/20 rounded transition-colors"
+                  onClick={() => {
+                    if (!readOnly) {
+                      onDelete();
+                    }
+                  }}
+                  className="p-1 text-red-600 hover:bg-red-100 dark:hover:bg-red-900/20 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled={readOnly}
                   title="Delete field"
                 >
                   <Trash2 size={16} />
@@ -237,7 +257,8 @@ export function SchemaFieldEditor({
             type="text"
             value={field.description || ''}
             onChange={(e) => updateField({ description: e.target.value })}
-            className="w-full px-3 py-2 text-sm border border-neutral-300 dark:border-neutral-600 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+            className="w-full px-3 py-2 text-sm border border-neutral-300 dark:border-neutral-600 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 disabled:opacity-50 disabled:cursor-not-allowed"
+            disabled={readOnly}
             placeholder="Field description"
           />
         </div>
@@ -252,7 +273,8 @@ export function SchemaFieldEditor({
               type="text"
               value={defaultInput}
               onChange={(e) => handleDefaultChange(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-neutral-300 dark:border-neutral-600 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+              className="w-full px-3 py-2 text-sm border border-neutral-300 dark:border-neutral-600 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 disabled:opacity-50 disabled:cursor-not-allowed"
+              disabled={readOnly}
               placeholder={field.type === 'string' ? '"example"' : 'null'}
             />
           </div>
@@ -266,7 +288,8 @@ export function SchemaFieldEditor({
               type="text"
               value={exampleInput}
               onChange={(e) => handleExampleChange(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-neutral-300 dark:border-neutral-600 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+              className="w-full px-3 py-2 text-sm border border-neutral-300 dark:border-neutral-600 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 disabled:opacity-50 disabled:cursor-not-allowed"
+              disabled={readOnly}
               placeholder={field.type === 'string' ? '"sample"' : 'null'}
             />
           </div>
@@ -282,7 +305,8 @@ export function SchemaFieldEditor({
               type="text"
               value={enumInput}
               onChange={(e) => handleEnumChange(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-neutral-300 dark:border-neutral-600 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+              className="w-full px-3 py-2 text-sm border border-neutral-300 dark:border-neutral-600 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 disabled:opacity-50 disabled:cursor-not-allowed"
+              disabled={readOnly}
               placeholder="option1, option2, option3"
             />
           </div>
@@ -302,6 +326,7 @@ export function SchemaFieldEditor({
               onDelete={() => updateField({ items: undefined })}
               canDelete={true}
               depth={depth + 1}
+              readOnly={readOnly}
             />
           ) : (
             <button
@@ -312,7 +337,8 @@ export function SchemaFieldEditor({
                   description: ''
                 }
               })}
-              className="flex items-center gap-2 px-3 py-2 text-sm text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-900/20 border border-dashed border-sky-300 dark:border-sky-700 rounded transition-colors"
+              className="flex items-center gap-2 px-3 py-2 text-sm text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-900/20 border border-dashed border-sky-300 dark:border-sky-700 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              disabled={readOnly}
             >
               <Plus size={16} />
               Define array item type
@@ -336,6 +362,7 @@ export function SchemaFieldEditor({
                 onDelete={() => deleteNestedField(fieldName)}
                 canDelete={true}
                 depth={depth + 1}
+                readOnly={readOnly}
               />
             ))}
           </div>

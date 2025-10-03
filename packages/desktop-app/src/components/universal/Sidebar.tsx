@@ -29,6 +29,7 @@ import { AgentSessionDialog } from './AgentSessionDialog';
 import { ConfirmDialog, Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
+import { ensureCliProviderLogin } from '../../utils/cliAuth';
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -332,6 +333,20 @@ export function Sidebar({
 
       setLlmProvider(provider);
       console.log(`✅ LLM provider updated to: ${provider}`);
+
+      try {
+        const result = await ensureCliProviderLogin(provider);
+
+        if (result.openedTerminal) {
+          const providerLabel = provider === 'anthropic' ? 'Claude Code' : 'Codex';
+          window.alert(
+            `We opened a terminal so you can finish signing in to ${providerLabel}. ` +
+            'Once you complete the login flow, the aglit CLI will manage tool usage for you.'
+          );
+        }
+      } catch (loginError) {
+        console.error('⚠️ Failed to trigger CLI login flow:', loginError);
+      }
     } catch (error) {
       console.error('❌ Failed to update LLM provider:', error);
     } finally {
@@ -625,9 +640,10 @@ export function Sidebar({
               </h4>
             </div>
             <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30">
-              <p className="text-xs text-blue-100/60 mb-3">
-                Select which AI provider you have a subscription with
-              </p>
+              <div className="text-xs text-blue-100/60 mb-3 space-y-1">
+                <p>Select which AI provider you have a subscription with.</p>
+                <p>Aglit CLI will manage tool use on your behalf once you are signed in.</p>
+              </div>
               <div className="flex gap-2">
                 <button
                   type="button"

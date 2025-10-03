@@ -6,7 +6,8 @@
 // Terminal security configuration interface shared across apps
 export interface TerminalSecuritySettings {
   workingDirectory?: string;
-  allowedDirectories?: string[];
+  allowedReadDirectories?: string[];
+  allowedWriteDirectories?: string[];
   allowedCommands?: string[];
   environmentVariables?: Record<string, string>;
   shell?: string;
@@ -16,7 +17,10 @@ export interface TerminalSecuritySettings {
 }
 
 // Legacy alias retained for backwards compatibility
-export type TerminalSandboxSettings = Pick<TerminalSecuritySettings, 'allowedDirectories' | 'allowedCommands'>;
+export type TerminalSandboxSettings = Pick<
+  TerminalSecuritySettings,
+  'allowedReadDirectories' | 'allowedWriteDirectories' | 'allowedCommands'
+>;
 
 export interface TerminalProfileMetadata {
   managed?: boolean;
@@ -134,7 +138,8 @@ export const TERMINAL_SECURITY_PRESETS: TerminalSecurityPreset[] = [
     name: 'Strict',
     description: 'Maximum security with restricted access to system directories and limited commands',
     sandbox: {
-      allowedDirectories: ['${workspace}', '${session}'],
+      allowedReadDirectories: ['${workspace}', '${session}'],
+      allowedWriteDirectories: ['${workspace}', '${session}'],
       allowedCommands: ['ls', 'cat', 'echo', 'pwd', 'cd', 'mkdir', 'rmdir', 'cp', 'mv', 'grep', 'find', 'head', 'tail', 'wc']
     }
   },
@@ -142,7 +147,8 @@ export const TERMINAL_SECURITY_PRESETS: TerminalSecurityPreset[] = [
     name: 'Moderate',
     description: 'Balanced security with reasonable restrictions for development work',
     sandbox: {
-      allowedDirectories: ['${workspace}', '${session}', '/tmp'],
+      allowedReadDirectories: ['${workspace}', '${session}', '/tmp'],
+      allowedWriteDirectories: ['${workspace}', '${session}', '/tmp'],
       allowedCommands: ['ls', 'cat', 'echo', 'pwd', 'npm', 'yarn', 'pnpm', 'git', 'node', 'bun', 'grep', 'find']
     }
   },
@@ -150,7 +156,8 @@ export const TERMINAL_SECURITY_PRESETS: TerminalSecurityPreset[] = [
     name: 'Permissive',
     description: 'Minimal restrictions for advanced users and system administration',
     sandbox: {
-      allowedDirectories: ['${workspace}', '${session}', '/tmp'],
+      allowedReadDirectories: ['${workspace}', '${session}', '/tmp'],
+      allowedWriteDirectories: ['${workspace}', '${session}', '/tmp'],
       allowedCommands: undefined
     }
   }

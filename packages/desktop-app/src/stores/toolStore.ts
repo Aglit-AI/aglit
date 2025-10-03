@@ -1,10 +1,17 @@
 import { create } from 'zustand';
 
-import { ProposedTool as ProposedAction } from '../components/chat/ToolProposal';
+
 import { useChatStateStore } from './chatStateStore';
 // DEPRECATED: This store is deprecated. Use ActionExecutionProvider context instead.
 // Tool execution functionality has been moved to hooks in components.
-import { useMessageStore } from './messageStore';
+
+export interface ProposedAction {
+  id: string;
+  tool: string;
+  arguments?: Record<string, unknown>;
+  description?: string;
+  status?: 'pending' | 'approved' | 'rejected' | 'executing' | 'completed' | 'failed';
+}
 
 // Define ApprovedAction interface locally since it's only used in this deprecated store
 export interface ApprovedAction extends ProposedAction {

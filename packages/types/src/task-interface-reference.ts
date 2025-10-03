@@ -79,6 +79,8 @@ export interface Task {
   name: string;
   /** Optional longer description of the automation. */
   description?: string;
+  /** Optional categories used to group the task in the catalog. */
+  categories?: string[];
   /** Current lifecycle state for scheduling. */
   status: TaskStatus;
   /** Scheduling trigger metadata. */
@@ -100,6 +102,8 @@ export interface CreateTaskRequest {
   name: string;
   /** Optional descriptive summary. */
   description?: string;
+  /** Optional categories for organizing the task. */
+  categories?: string[];
   /** Desired schedule / trigger definition. */
   trigger: TaskTrigger;
   /** Sequence of actions to execute. */
@@ -113,6 +117,8 @@ export interface UpdateTaskRequest {
   name?: string;
   /** Updated description. */
   description?: string;
+  /** Updated categories for the task. */
+  categories?: string[];
   /** Updated lifecycle status. */
   status?: TaskStatus;
   /** Updated trigger definition. */

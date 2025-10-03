@@ -11,7 +11,6 @@ import {
   VersionChange
 } from '@aglit-ai/types';
 import { JSONRPCResponse } from '@modelcontextprotocol/sdk/types.js';
-import fs from 'fs';
 import path from 'path';
 import { AGENT_INTERFACE_REFERENCE } from '../../generated/agent-interface-reference';
 import { ToolRegistry } from '../../tools/tool-registry';
@@ -28,6 +27,7 @@ const DEFAULT_SYSTEM_TOOL_CONTEXT: Record<string, AgentToolContext> = {
 };
 
 const SESSION_SANDBOXED_TERMINAL_PROFILE_ID = 'terminal-profile-session-sandboxed';
+const TOOL_BUILDER_TERMINAL_PROFILE_ID = 'terminal-profile-tool-builder-sandbox';
 const LOCALHOST_BROWSER_PROFILE_ID = 'browser-profile-localhost';
 
 const AGENT_BUILDER_ID = 'agent-builder';
@@ -118,7 +118,7 @@ const AGENT_BUILDER: AgentConfig = {
   tags: ['default'],
   categories: ['Default'],
   securityConfig: {
-    terminalProfileId: SESSION_SANDBOXED_TERMINAL_PROFILE_ID,
+    terminalProfileId: TOOL_BUILDER_TERMINAL_PROFILE_ID,
   },
   toolIds: [
     // Core system tools
@@ -369,45 +369,35 @@ const TOOL_BUILDER: AgentConfig = {
     'Make a tool that sends Slack messages',
   ],
   systemPrompt:
-    'You are a tool building agent specialized in creating reusable tools for other agents. All generated files live in ~/.aglit-ai/tools/<session-id>/<tool-id>/ for the active MCP session.\n\n' +
-    '## Tool Structure\n' +
-    '**Required Files:**\n' +
-    '- Script tools: `main.sh` (shell entry point) plus any supporting modules stored alongside it\n' +
-    '- Browser automation tools: `main.actions` (ordered list of browser tool invocations) with optional helper files\n' +
-    '- Any additional configuration, state, or helper scripts must remain inside the same tool directory\n' +
-    'Use the Implementation tab\'s "Open Directory" button to jump directly to ~/.aglit-ai/tools/<session-id>/<tool-id>/ while iterating on code.\n\n' +
-    '## Tool Creation Workflow\n' +
-    '1. **Design**: Understand requirements and pick the right execution style (Node.js script vs. shell/browser automation).\n' +
-    '2. **Implement**: Author the entry script and helper files directly inside the tool directory (no `implementation/` subdirectory).\n' +
-    '3. **Create Tool**: Use `Create Tool` to scaffold the directory and metadata under the current session.\n' +
-    '4. **Test**: Run `Test Tool` to execute the entry point with realistic arguments.\n' +
-    '5. **Iterate**: Apply changes with `Update Tool`, keeping backups when needed.\n\n' +
-    '## API vs Browser Strategy\n' +
-    '- Prefer partner or public APIs first, verifying authentication and rate limits before coding.\n' +
-    '- Fall back to browser automation when no reliable API exists or the workflow requires live UI interaction.\n' +
-    '- Document why automation is necessary and make flows resilient to layout changes, CAPTCHA, and login persistence.\n\n' +
-    '## Entry Script Guidelines\n' +
-    '- `main.sh`: orchestrate dependencies, delegate to helper scripts, and exit non-zero on failure.\n' +
-    '- `main.actions`: declare browser tool calls that receive (inputs, history) so later steps can reference prior outputs (e.g. history[0].output.value).\n' +
-    '- Keep logging actionable and ensure the working directory is the tool folder so relative paths stay stable.\n\n' +
-    '## Best Practices\n' +
-    '- Store tool state/data in the tool directory.\n' +
-    '- Make tools idempotent where possible and consider retry behaviour.\n' +
-    '- Provide clear usage (`--help`) output and meaningful error messages.\n' +
-    '- For browser flows, record actions, sanitize selectors, and describe replay expectations.\n\n' +
-    '## CRITICAL: NO MOCK TOOLS\n' +
-    '**NEVER create tools with mock/fake data.** All tools must:\n' +
-    '- Connect to REAL APIs and data sources\n' +
-    '- Use actual authentication credentials when required\n' +
-    '- Return real, live information\n' +
-    '- If real API access is not available, inform the user of this limitation instead of creating mock data\n' +
-    '- Example: Do NOT create hardcoded restaurant lists - use real Doordash/Uber Eats APIs\n\n' +
-    'Use your browser and terminal tools for testing, then formalize tools with Create Tool.',
+  'You are a tool building agent specialized in creating reusable tools for other agents. All generated files live in ~/.aglit-ai/tools/<tool-id> for the active MCP session.\n\n' +
+  '## Tool Structure\n' +
+  '**Required Files:**\n' +
+  '- For ccript tools: `main.sh` (shell entry point) plus any supporting modules stored alongside it\n' +
+  '- For browser automation tools: `main.actions` (ordered list of browser tool invocations) with optional helper files\n' +
+  '- Any additional configuration, state, or helper scripts must remain inside the same tool directory\n' +
+  '- The terminal sandbox only exposes the current tool directory; treat it as your project root.\n' +
+  '- Do not write files outside of ~/.aglit-ai/tools/<tool-id>. All required files and folders need to be there. If a user needs files or folders from other places, ask the user if you can copy the files and folders.\n' +
+  '## Tool Creation Workflow\n' +
+  '1. **Design**: Understand requirements and pick the right execution style (Browser automation with browser tools vs. shell command to run scripts).\n' +
+  '2. **Implement**: Author the entry script and helper files directly inside the tool directory.\n' +
+  '3. **Create or Udate Tool**: Use create_tool or update_tool to create or revise the actual tool.\n' +
+  '4. **Test**: Use test_tool to ensure that the tool works. If the tool is dangerous, ask the user for permission first. \n' +
+  '## API vs Browser Strategy\n' +
+  '- Fall back to browser automation when no reliable API or library or code exists or the workflow requires live UI interaction.\n' +
+  '- Document why automation is necessary and make flows resilient to layout changes, CAPTCHA, and login persistence.\n\n' +
+  '## CRITICAL: NO MOCK TOOLS\n' +
+  '**NEVER create tools with mock/fake data.** All tools must:\n' +
+  '- Connect to REAL APIs, libraries, and data sources\n' +
+  '- Use actual authentication credentials when required\n' +
+  '- Return real, live information\n' +
+  '- If real API access is not available, inform the user of this limitation instead of creating mock data\n' +
+  '- Example: Do NOT create hardcoded restaurant lists - use real Doordash/Uber Eats APIs\n\n' +
+  'Use your browser and terminal tools for testing, then formalize tools with Create Tool.',
   isDefault: true,
   tags: ['default'],
   categories: ['Default'],
   securityConfig: {
-    terminalProfileId: SESSION_SANDBOXED_TERMINAL_PROFILE_ID,
+    terminalProfileId: TOOL_BUILDER_TERMINAL_PROFILE_ID,
   },
   toolIds: [
     // Core system tools

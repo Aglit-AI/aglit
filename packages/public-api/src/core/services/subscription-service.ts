@@ -115,7 +115,7 @@ export class SubscriptionService implements ISubscriptionService {
         mode: 'subscription',
         subscription_data: {
           metadata: {
-            upgrade_from: user.plan,
+            upgrade_from: user.plan ?? 'Free',
             user_id: userID
           }
         },

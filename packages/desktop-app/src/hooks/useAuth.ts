@@ -28,9 +28,18 @@ export function useAuth(): UseAuthResult {
   const [isSigningIn, setIsSigningIn] = useState(false);
   const clearSubscriptionData = useSubscriptionClear();
 
+  const resolveElectronInvoke = useCallback(() => {
+    const electronAPI = window.electronAPI as { invoke?: (channel: string, request: any) => Promise<any> } | undefined;
+    if (!electronAPI?.invoke) {
+      throw new Error('Electron IPC invoke not available in this environment');
+    }
+    return electronAPI.invoke;
+  }, []);
+
   const checkAuth = useCallback(async () => {
     try {
-      const response = await window.electronAPI.invoke('api', {
+      const invoke = resolveElectronInvoke();
+      const response = await invoke('api', {
         method: 'GET',
         path: '/oauth/user',
       });
@@ -44,14 +53,16 @@ export function useAuth(): UseAuthResult {
       setUser(null);
       console.log('🔐 No existing user session found');
     }
-  }, []);
+  }, [resolveElectronInvoke]);
 
   const signIn = useCallback(async () => {
     try {
       setIsSigningIn(true);
 
+      const invoke = resolveElectronInvoke();
+
       // Get OAuth URL
-      const response = await window.electronAPI.invoke('api', {
+      const response = await invoke('api', {
         method: 'GET',
         path: '/oauth/google/auth-url',
       });
@@ -61,7 +72,7 @@ export function useAuth(): UseAuthResult {
       }
 
       // Open OAuth flow in default browser
-      await window.electronAPI.invoke('api', {
+      await invoke('api', {
         method: 'POST',
         path: '/system/open-external',
         body: { url: response.authUrl }
@@ -71,7 +82,8 @@ export function useAuth(): UseAuthResult {
       const pollForAuthCompletion = () => {
         const checkForUser = async () => {
           try {
-            const userResponse = await window.electronAPI.invoke('api', {
+            const pollInvoke = resolveElectronInvoke();
+            const userResponse = await pollInvoke('api', {
               method: 'GET',
               path: '/oauth/user',
             });
@@ -99,12 +111,13 @@ export function useAuth(): UseAuthResult {
       setIsSigningIn(false);
       throw error;
     }
-  }, []);
+  }, [resolveElectronInvoke]);
 
   const signOut = useCallback(async () => {
     try {
       // Clear authentication via backend
-      await window.electronAPI.invoke('api', {
+      const invoke = resolveElectronInvoke();
+      await invoke('api', {
         method: 'POST',
         path: '/oauth/logout',
       });
@@ -121,7 +134,7 @@ export function useAuth(): UseAuthResult {
       // Clear subscription data even if backend call fails
       clearSubscriptionData();
     }
-  }, [clearSubscriptionData]);
+  }, [clearSubscriptionData, resolveElectronInvoke]);
 
   // Check authentication status on mount
   useEffect(() => {

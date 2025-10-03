@@ -109,6 +109,7 @@ export class TaskService {
       id: ensureTaskId(id),
       name: payload.name || 'Untitled Task',
       description: payload.description || '',
+      categories: payload.categories && payload.categories.length > 0 ? [...new Set(payload.categories)] : [],
       status: payload.status ?? 'draft',
       trigger: payload.trigger ?? this.createDefaultTrigger(),
       sequence: payload.sequence ?? this.createDefaultSequence(),
@@ -139,6 +140,12 @@ export class TaskService {
         updates.nextRunAt === undefined
           ? existing.nextRunAt
           : updates.nextRunAt ?? undefined,
+      categories:
+        updates.categories === undefined
+          ? existing.categories ?? []
+          : updates.categories.length > 0
+            ? [...new Set(updates.categories)]
+            : [],
       trigger: updates.trigger ?? existing.trigger,
       sequence: updates.sequence ?? existing.sequence,
       status: (updates.status ?? existing.status) as TaskStatus,

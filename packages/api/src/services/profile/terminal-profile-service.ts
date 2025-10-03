@@ -9,7 +9,8 @@ export interface TerminalSecuritySettings {
   shell?: string; // Shell to use (bash, zsh, etc.)
   workingDirectory?: string; // Starting directory
   allowedCommands?: string[]; // Allowlist of commands (use ["*"] for all commands)
-  allowedDirectories?: string[]; // Allowlist of directories (use ["*"] for all directories)
+  allowedReadDirectories?: string[]; // Allowlist of directories for read operations
+  allowedWriteDirectories?: string[]; // Allowlist of directories for write operations
   environmentVariables?: { [key: string]: string }; // Custom environment variables
   timeoutSeconds?: number; // Command timeout
   maxProcesses?: number; // Maximum concurrent processes
@@ -48,7 +49,8 @@ export interface UpdateTerminalProfileRequest {
   settings?: { [key: string]: any };
 }
 
-const DEFAULT_ALLOWED_DIRECTORIES = ['${workspace}', '${session}', '/tmp'];
+const DEFAULT_ALLOWED_READ_DIRECTORIES = ['${workspace}', '${session}', '/tmp'];
+const DEFAULT_ALLOWED_WRITE_DIRECTORIES = ['${workspace}', '${session}', '/tmp'];
 const DEFAULT_ALLOWED_COMMANDS = [
   'ls',
   'cat',
@@ -79,7 +81,8 @@ const MANAGED_TERMINAL_PROFILES = [
     securitySettings: {
       shell: 'bash',
       allowedCommands: [...DEFAULT_ALLOWED_COMMANDS],
-      allowedDirectories: ['${session}', '/tmp'],
+      allowedReadDirectories: ['${session}', '/tmp'],
+      allowedWriteDirectories: ['${session}', '/tmp'],
       timeoutSeconds: 600,
       maxProcesses: 5,
       primaryProvider: 'default' as const
@@ -94,7 +97,24 @@ const MANAGED_TERMINAL_PROFILES = [
     securitySettings: {
       shell: 'bash',
       allowedCommands: ['*'],
-      allowedDirectories: ['*'],
+      allowedReadDirectories: ['*'],
+      allowedWriteDirectories: ['*'],
+      primaryProvider: 'default' as const
+    },
+    version: 1
+  },
+  {
+    id: 'terminal-profile-tool-builder-sandbox',
+    slug: 'tool-builder-sandbox',
+    name: 'Tool Builder Sandbox',
+    description: 'Read access to the developer home with writes constrained to session and tool output directories.',
+    securitySettings: {
+      shell: 'bash',
+      allowedCommands: [...DEFAULT_ALLOWED_COMMANDS, 'rm'],
+      allowedReadDirectories: ['~', '${session}', '/tmp'],
+      allowedWriteDirectories: ['${session}', '${session_tools}', '/tmp'],
+      timeoutSeconds: 600,
+      maxProcesses: 5,
       primaryProvider: 'default' as const
     },
     version: 1
@@ -143,8 +163,11 @@ export class TerminalProfileService {
           }
 
           if (storedProfile.settings?.accessControls && !storedProfile.settings?.sandbox) {
+            const legacyDirs = storedProfile.settings.accessControls.allowedDirectories || [];
+            const uniqueDirs = Array.from(new Set(Array.isArray(legacyDirs) ? legacyDirs.filter(Boolean) : []));
             storedProfile.settings.sandbox = {
-              allowedDirectories: storedProfile.settings.accessControls.allowedDirectories || [],
+              allowedReadDirectories: uniqueDirs.length ? uniqueDirs : [...DEFAULT_ALLOWED_READ_DIRECTORIES],
+              allowedWriteDirectories: uniqueDirs.length ? uniqueDirs : [...DEFAULT_ALLOWED_WRITE_DIRECTORIES],
               allowedCommands: storedProfile.settings.accessControls.allowedCommands || []
             };
             delete storedProfile.settings.accessControls;
@@ -176,12 +199,30 @@ export class TerminalProfileService {
               security.allowedCommands = [...DEFAULT_ALLOWED_COMMANDS];
             }
 
-            if (!security.allowedDirectories || security.allowedDirectories.length === 0) {
-              security.allowedDirectories = [...DEFAULT_ALLOWED_DIRECTORIES];
-            }
+            const normalizeList = (values?: string[], fallback?: string[]): string[] => {
+              const list = Array.isArray(values) ? values.filter(Boolean) : [];
+              if (list.length) {
+                return Array.from(new Set(list));
+              }
+              return fallback ? [...fallback] : [];
+            };
+
+            const legacyDirectories = normalizeList((security as any).allowedDirectories);
+            const readDirectories = normalizeList(
+              security.allowedReadDirectories,
+              legacyDirectories.length ? legacyDirectories : DEFAULT_ALLOWED_READ_DIRECTORIES
+            );
+            const writeDirectories = normalizeList(
+              security.allowedWriteDirectories,
+              legacyDirectories.length ? legacyDirectories : DEFAULT_ALLOWED_WRITE_DIRECTORIES
+            );
+            security.allowedReadDirectories = readDirectories;
+            security.allowedWriteDirectories = writeDirectories;
+            delete (security as any).allowedDirectories;
 
             storedProfile.settings.sandbox = {
-              allowedDirectories: [...security.allowedDirectories],
+              allowedReadDirectories: [...security.allowedReadDirectories],
+              allowedWriteDirectories: [...security.allowedWriteDirectories],
               allowedCommands: security.allowedCommands
             };
           }
@@ -314,12 +355,30 @@ export class TerminalProfileService {
         profile.settings.securitySettings.allowedCommands = [...DEFAULT_ALLOWED_COMMANDS];
       }
 
-      if (!profile.settings.securitySettings.allowedDirectories || profile.settings.securitySettings.allowedDirectories.length === 0) {
-        profile.settings.securitySettings.allowedDirectories = [...DEFAULT_ALLOWED_DIRECTORIES];
-      }
+      const normalizeList = (values?: string[], fallback?: string[]): string[] => {
+        const list = Array.isArray(values) ? values.filter(Boolean) : [];
+        if (list.length) {
+          return Array.from(new Set(list));
+        }
+        return fallback ? [...fallback] : [];
+      };
+
+      const legacyDirectories = normalizeList((profile.settings.securitySettings as any).allowedDirectories);
+      const readDirectories = normalizeList(
+        profile.settings.securitySettings.allowedReadDirectories,
+        legacyDirectories.length ? legacyDirectories : DEFAULT_ALLOWED_READ_DIRECTORIES
+      );
+      const writeDirectories = normalizeList(
+        profile.settings.securitySettings.allowedWriteDirectories,
+        legacyDirectories.length ? legacyDirectories : DEFAULT_ALLOWED_WRITE_DIRECTORIES
+      );
+      profile.settings.securitySettings.allowedReadDirectories = readDirectories;
+      profile.settings.securitySettings.allowedWriteDirectories = writeDirectories;
+      delete (profile.settings.securitySettings as any).allowedDirectories;
 
       profile.settings.sandbox = {
-        allowedDirectories: [...profile.settings.securitySettings.allowedDirectories],
+        allowedReadDirectories: [...profile.settings.securitySettings.allowedReadDirectories],
+        allowedWriteDirectories: [...profile.settings.securitySettings.allowedWriteDirectories],
         allowedCommands: profile.settings.securitySettings.allowedCommands
       };
     }
@@ -401,13 +460,30 @@ export class TerminalProfileService {
       if (!profile.settings.securitySettings.allowedCommands || profile.settings.securitySettings.allowedCommands.length === 0) {
         profile.settings.securitySettings.allowedCommands = [...DEFAULT_ALLOWED_COMMANDS];
       }
+      const normalizeList = (values?: string[], fallback?: string[]): string[] => {
+        const list = Array.isArray(values) ? values.filter(Boolean) : [];
+        if (list.length) {
+          return Array.from(new Set(list));
+        }
+        return fallback ? [...fallback] : [];
+      };
 
-      if (!profile.settings.securitySettings.allowedDirectories || profile.settings.securitySettings.allowedDirectories.length === 0) {
-        profile.settings.securitySettings.allowedDirectories = [...DEFAULT_ALLOWED_DIRECTORIES];
-      }
+      const legacyDirectories = normalizeList((profile.settings.securitySettings as any).allowedDirectories);
+      const readDirectories = normalizeList(
+        profile.settings.securitySettings.allowedReadDirectories,
+        legacyDirectories.length ? legacyDirectories : DEFAULT_ALLOWED_READ_DIRECTORIES
+      );
+      const writeDirectories = normalizeList(
+        profile.settings.securitySettings.allowedWriteDirectories,
+        legacyDirectories.length ? legacyDirectories : DEFAULT_ALLOWED_WRITE_DIRECTORIES
+      );
+      profile.settings.securitySettings.allowedReadDirectories = readDirectories;
+      profile.settings.securitySettings.allowedWriteDirectories = writeDirectories;
+      delete (profile.settings.securitySettings as any).allowedDirectories;
 
       profile.settings.sandbox = {
-        allowedDirectories: [...profile.settings.securitySettings.allowedDirectories],
+        allowedReadDirectories: [...profile.settings.securitySettings.allowedReadDirectories],
+        allowedWriteDirectories: [...profile.settings.securitySettings.allowedWriteDirectories],
         allowedCommands: profile.settings.securitySettings.allowedCommands
       };
     }
@@ -518,7 +594,8 @@ export class TerminalProfileService {
     const securitySettings: TerminalSecuritySettings = {
       ...definition.securitySettings,
       allowedCommands: [...(definition.securitySettings.allowedCommands || [])],
-      allowedDirectories: [...(definition.securitySettings.allowedDirectories || [])]
+      allowedReadDirectories: [...(definition.securitySettings.allowedReadDirectories || [])],
+      allowedWriteDirectories: [...(definition.securitySettings.allowedWriteDirectories || [])]
     };
 
     if (existingById) {
@@ -535,7 +612,10 @@ export class TerminalProfileService {
         existingSecurity.maxProcesses !== definitionSecurity.maxProcesses ||
         existingSecurity.primaryProvider !== definitionSecurity.primaryProvider ||
         JSON.stringify(existingSecurity.allowedCommands || []) !== JSON.stringify(definitionSecurity.allowedCommands || []) ||
-        JSON.stringify(existingSecurity.allowedDirectories || []) !== JSON.stringify(definitionSecurity.allowedDirectories || []);
+        JSON.stringify(existingSecurity.allowedReadDirectories || []) !==
+          JSON.stringify(definitionSecurity.allowedReadDirectories || []) ||
+        JSON.stringify(existingSecurity.allowedWriteDirectories || []) !==
+          JSON.stringify(definitionSecurity.allowedWriteDirectories || []);
 
       if (!needsUpdate) {
         return;
@@ -557,7 +637,8 @@ export class TerminalProfileService {
         ...(baseProfile?.settings || {}),
         securitySettings,
         sandbox: {
-          allowedDirectories: [...(securitySettings.allowedDirectories || [])],
+          allowedReadDirectories: [...(securitySettings.allowedReadDirectories || [])],
+          allowedWriteDirectories: [...(securitySettings.allowedWriteDirectories || [])],
           allowedCommands: [...(securitySettings.allowedCommands || [])]
         },
         metadata: {
