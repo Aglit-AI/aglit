@@ -263,6 +263,7 @@ done`;
     }
     const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
     const sandboxReadDirs = this.getSandboxReadOnlyDirectories([path.dirname(codexCliPath)]);
+    const codexHistoryInitialSize = this.getCodexHistoryInitialSize();
     const { child: codexProcess } = await this.spawnSandboxedProcess(
       nodeExecutable,
       [codexCliPath, ...codexArgs],
@@ -315,6 +316,9 @@ done`;
         if (this.verbose) {
           console.log(`\n📊 [Codex Process Closed] code: ${code}, signal: ${signal}`);
         }
+
+        this.resolveCodexSessionId(codexHistoryInitialSize, sessionPath, agentId, codexResumeSessionId);
+
         if (code === 0) {
           if (this.verbose) {
             console.log('\n✅ Codex CLI session ended successfully');
@@ -366,6 +370,127 @@ done`;
     }
   }
 
+  private getCodexHistoryPath(): string {
+    return path.join(os.homedir(), '.codex', 'history.jsonl');
+  }
+
+  private getCodexHistoryInitialSize(): number {
+    try {
+      const historyPath = this.getCodexHistoryPath();
+      if (!fs.existsSync(historyPath)) {
+        return 0;
+      }
+      return fs.statSync(historyPath).size;
+    } catch (error) {
+      this.warn(`Failed to inspect Codex history file: ${error instanceof Error ? error.message : error}`);
+      return 0;
+    }
+  }
+
+  private parseCodexHistorySessionIds(content: string): string[] {
+    const trimmed = content.trim();
+    if (!trimmed) {
+      return [];
+    }
+
+    const lines = trimmed.split(/\r?\n/);
+    const sessionIds: string[] = [];
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) {
+        continue;
+      }
+
+      try {
+        const record = JSON.parse(line);
+        if (record && typeof record.session_id === 'string') {
+          const candidate = record.session_id.trim();
+          if (candidate) {
+            sessionIds.push(candidate);
+          }
+        }
+      } catch (error) {
+        this.warn(`Failed to parse Codex history line: ${error instanceof Error ? error.message : error}`);
+      }
+    }
+
+    return sessionIds;
+  }
+
+  private getLatestCodexSessionIdFromHistory(initialSize: number): string | null {
+    try {
+      const historyPath = this.getCodexHistoryPath();
+      if (!fs.existsSync(historyPath)) {
+        return null;
+      }
+
+      const buffer = fs.readFileSync(historyPath);
+      if (!buffer.length) {
+        return null;
+      }
+
+      const appendedContent = buffer.length > initialSize
+        ? buffer.slice(initialSize).toString('utf-8')
+        : '';
+
+      const appended = this.parseCodexHistorySessionIds(appendedContent);
+      if (appended.length > 0) {
+        return appended[appended.length - 1];
+      }
+
+      const full = this.parseCodexHistorySessionIds(buffer.toString('utf-8'));
+      if (full.length > 0) {
+        return full[full.length - 1];
+      }
+    } catch (error) {
+      this.warn(`Failed to read Codex history: ${error instanceof Error ? error.message : error}`);
+    }
+
+    return null;
+  }
+
+  private persistCodexSessionMetadata(sessionPath: string, codexSessionId: string, agentId?: string): void {
+    const metadataPath = path.join(sessionPath, 'codex-session.json');
+    try {
+      const metadata: Record<string, string> = {
+        codexSessionId,
+        updatedAt: new Date().toISOString()
+      };
+
+      if (agentId) {
+        metadata.agentId = agentId;
+      }
+
+      fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2), 'utf-8');
+      console.log('📝 [Codex CLI] Persisted Codex session ID:', codexSessionId);
+    } catch (error) {
+      this.warn(`Failed to persist Codex session metadata to ${metadataPath}: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+
+  private resolveCodexSessionId(
+    historyInitialSize: number,
+    sessionPath: string,
+    agentId: string | undefined,
+    fallbackSessionId: string | null
+  ): string | null {
+    const derivedSessionId = this.getLatestCodexSessionIdFromHistory(historyInitialSize);
+    const resolvedSessionId = derivedSessionId || fallbackSessionId;
+
+    if (!resolvedSessionId) {
+      this.warn('Unable to determine Codex session ID after execution. Resume will create a new session.');
+      return null;
+    }
+
+    if (fallbackSessionId && derivedSessionId && derivedSessionId !== fallbackSessionId) {
+      this.warn(`Codex session ID changed from ${fallbackSessionId} to ${derivedSessionId}. Using latest.`);
+    }
+
+    this.persistCodexSessionMetadata(sessionPath, resolvedSessionId, agentId);
+    return resolvedSessionId;
+  }
+
   async executeDirectly(): Promise<void> {
     this.log('Executing Codex CLI directly without agent configuration');
 
@@ -382,7 +507,7 @@ done`;
       await this.executeOneShot(this.getCodexCliPath(), this.oneShot, sessionPath, sessionId, 'default');
     } else if (this.autoStart && !this.oneShot) {
       // Start Codex CLI interactively
-      await this.startCodexDirectly(sessionPath, sessionId);
+      await this.startCodexDirectly(sessionPath, sessionId, 'default');
     } else {
       console.log('\n💡 Codex CLI is available. To start manually, run: codex');
     }
@@ -428,6 +553,7 @@ done`;
       path.join(os.homedir(), '.codex')
     ]));
     const sandboxReadDirs = this.getSandboxReadOnlyDirectories([path.dirname(codexCliPath)]);
+    const codexHistoryInitialSize = this.getCodexHistoryInitialSize();
     const { child: codexProcess } = await this.spawnSandboxedProcess(
       nodeExecutable,
       [codexCliPath, ...args],
@@ -441,12 +567,15 @@ done`;
     );
 
     await new Promise<void>((resolve) => {
-      codexProcess.on('close', () => resolve());
+      codexProcess.on('close', () => {
+        this.resolveCodexSessionId(codexHistoryInitialSize, sessionPath, agentId, codexResumeSessionId);
+        resolve();
+      });
       codexProcess.on('error', () => resolve());
     });
   }
 
-  private async startCodexDirectly(sessionPath: string, sessionId: string): Promise<void> {
+  private async startCodexDirectly(sessionPath: string, sessionId: string, agentId: string): Promise<void> {
     const codexCommand = this.getCodexCliPath();
     const baseCommand = codexCommand;
     const command = this.appendAdditionalArgs(baseCommand);
@@ -483,6 +612,7 @@ done`;
       ? ['resume', codexResumeSessionId, ...this.providerArgs]
       : [...this.providerArgs];
 
+    const codexHistoryInitialSize = this.getCodexHistoryInitialSize();
     const { child: codexProcess } = await this.spawnSandboxedProcess(
       nodeExecutable,
       [codexCliPath, ...codexArgs],
@@ -530,6 +660,7 @@ done`;
     // Wait for the process to complete
     await new Promise<void>((resolve) => {
       codexProcess.on('close', (code: number) => {
+        this.resolveCodexSessionId(codexHistoryInitialSize, sessionPath, agentId, codexResumeSessionId);
         if (code === 0) {
           console.log('\n✅ Codex CLI session ended successfully');
         } else {

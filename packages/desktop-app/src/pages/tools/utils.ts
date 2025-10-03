@@ -14,6 +14,10 @@ export interface CustomToolApiModel {
   testCases: any[];
   createdAt: string;
   updatedAt: string;
+  storage?: {
+    sessionId?: string;
+    relativePath?: string;
+  };
 }
 
 export const sortTools = (a: ToolListItem, b: ToolListItem) => {
@@ -33,9 +37,10 @@ export const defaultFormState = (type: CustomToolType = 'code'): ToolFormState =
   type,
   language: type === 'code' ? 'bash' : '',
   setup: '',
-  codeFilePath: '',
+  codeFilePath: type === 'code' ? 'main.sh' : 'main.actions',
+  implementationContent: type === 'code' ? '#!/bin/bash\n\n' : '',
   browserStartUrl: '',
-  browserWorkflow: type === 'browser' ? '// Browser workflow goes here' : '',
+  browserWorkflow: type === 'browser' ? JSON.stringify({ version: 1, actions: [] }, null, 2) : '',
   maxTimeout: '',
   inputSchemaText: '',
   outputSchemaText: '',
@@ -59,6 +64,7 @@ export const createDraftTool = (type: CustomToolType = 'code'): DraftToolBundle 
     type,
     language: type === 'code' ? 'bash' : undefined,
     setup: '',
+    entryPoint: type === 'code' ? 'main.sh' : 'main.actions',
   };
 
   const tool: ToolListItem = {
@@ -108,17 +114,37 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     type,
   };
 
+  if (entry.storage?.sessionId) {
+    metadata.sessionId = entry.storage.sessionId;
+  }
+
+  if (entry.storage?.relativePath) {
+    metadata.storagePath = entry.storage.relativePath;
+  }
+
   let codeFilePath: string | undefined;
 
   if (isCode) {
-    codeFilePath = (body as any).filePath;
+    codeFilePath = (body as any).filePath || metadata.entryPoint;
     metadata.language = (body as any).language;
     metadata.maxTimeout = (body as any).maxTimeout;
+    metadata.entryPoint = codeFilePath || 'main.sh';
+    if (!codeFilePath) {
+      codeFilePath = 'main.sh';
+    }
   }
 
   if (isBrowser) {
     metadata.browserStartUrl = (body as any).startUrl;
     metadata.replayMode = (body as any).replayMode;
+    metadata.entryPoint = metadata.entryPoint || 'main.actions';
+    if (!codeFilePath) {
+      codeFilePath = metadata.entryPoint;
+    }
+  }
+
+  if (!codeFilePath) {
+    codeFilePath = type === 'browser' ? 'main.actions' : 'main.sh';
   }
 
   if ((body as any).documentation) {
@@ -168,9 +194,10 @@ export const toolToFormState = (tool: ToolListItem): { form: ToolFormState; meta
     description: tool.description || '',
     category: tool.categories?.[0] || 'custom',
     type: normalizeToolType(tool.type),
-    language: body.language || (tool.type === 'code' ? 'typescript' : ''),
+    language: body.language || (tool.type === 'code' ? 'bash' : ''),
     setup: (body.documentation as string) || '',
-    codeFilePath: (body.filePath as string) || tool.codeFilePath || '',
+    codeFilePath: (body.filePath as string) || tool.codeFilePath || (tool.type === 'browser' ? 'main.actions' : 'main.sh'),
+    implementationContent: tool.type === 'code' ? '#!/bin/bash\n\n' : '',
     browserStartUrl: body.startUrl || '',
     browserWorkflow: body.workflow || '',
     maxTimeout:
@@ -212,6 +239,9 @@ export const validateFormState = (form: ToolFormState): ValidationResult => {
   if (form.type === 'code') {
     if (!form.codeFilePath.trim()) {
       errors.codeFilePath = 'Enter the relative file path inside the tool directory';
+    }
+    if (!form.implementationContent.trim()) {
+      errors.implementationContent = 'Provide the shell script contents';
     }
   }
 

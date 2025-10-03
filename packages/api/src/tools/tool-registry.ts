@@ -17,6 +17,7 @@ import { TerminalProvider } from '../tools/providers/terminal/terminal-provider'
 import { UserToolsProvider } from '../tools/providers/user-tools/user-tools-provider';
 import { truncateToolOutput } from '../utils/tool-output-truncator';
 import { OAuthManager } from './auth/oauth-manager';
+import { resolveToolDirectory } from '../utils/tool-filesystem';
 
 export interface Tool {
   id: string;
@@ -441,7 +442,8 @@ export class ToolRegistry {
             }
 
             const storageRoot = this.storageManager?.userDataPath || path.join(os.homedir(), '.aglit-ai');
-            const toolDirectory = path.join(storageRoot, 'tools', customTool.id);
+            const resolvedDirectory = resolveToolDirectory(customTool.id, params.context?.sessionId);
+            const toolDirectory = resolvedDirectory || path.join(storageRoot, 'tools', customTool.id);
 
             if (!fs.existsSync(toolDirectory) || !fs.statSync(toolDirectory).isDirectory()) {
               console.warn(`⚠️ [ToolRegistry] Code custom tool directory not found: ${toolDirectory}`);
@@ -551,7 +553,8 @@ export class ToolRegistry {
             const browserBody = customTool.tool.body as any;
 
             const storageRoot = this.storageManager?.userDataPath || path.join(os.homedir(), '.aglit-ai');
-            const toolDirectory = path.join(storageRoot, 'tools', customTool.id);
+            const resolvedDirectory = resolveToolDirectory(customTool.id, params.context?.sessionId);
+            const toolDirectory = resolvedDirectory || path.join(storageRoot, 'tools', customTool.id);
 
             if (!fs.existsSync(toolDirectory)) {
               console.warn(`⚠️ [ToolRegistry] Browser custom tool directory not found: ${toolDirectory}`);
@@ -576,7 +579,8 @@ export class ToolRegistry {
               path.join(toolDirectory, 'main.js'),
               path.join(toolDirectory, 'main.mjs'),
               path.join(toolDirectory, 'main.ts'),
-              path.join(toolDirectory, 'main.sh')
+              path.join(toolDirectory, 'main.sh'),
+              path.join(toolDirectory, 'main.actions')
             ].filter((candidate): candidate is string => Boolean(candidate));
 
             const entryScript = candidateScripts.find(candidate => fs.existsSync(candidate));
@@ -590,6 +594,17 @@ export class ToolRegistry {
                   mimeType: 'text/markdown'
                 }],
                 isError: true
+              };
+            }
+
+            if (entryScript.endsWith('.actions')) {
+              return {
+                content: [{
+                  type: 'text',
+                  text: `Browser custom tool "${customTool.tool.name}" defines its flow in \`main.actions\`. Replay these declarative steps with the browser automation toolkit, using history[index].output.* to chain results.`,
+                  mimeType: 'text/markdown'
+                }],
+                isError: false
               };
             }
 

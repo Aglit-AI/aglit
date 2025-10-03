@@ -6,6 +6,7 @@ import { RateLimitError, RegistrationError, RemoteAccessService, TunnelError } f
 import { BrowserProvider } from '../tools/providers/browser/browser-provider';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { UserInformationService } from '../services/user/user-information-service';
+import { resolveToolDirectory, touchToolIndexEntry } from '../utils/tool-filesystem';
 
 export interface SystemRouterDependencies {
   // Future system dependencies can be added here
@@ -690,18 +691,12 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         });
       }
 
-      const os = require('os');
-      const path = require('path');
-      const fs = require('fs');
+      const toolDir = resolveToolDirectory(toolId);
 
-      // Custom tools are stored at ~/.aglit-ai/tools/<tool-id>
-      const toolDir = path.join(os.homedir(), '.aglit-ai', 'tools', toolId);
-
-      // Check if directory exists
-      if (!fs.existsSync(toolDir)) {
+      if (!toolDir) {
         return res.status(404).json({
           success: false,
-          error: `Tool directory not found: ${toolDir}`
+          error: `Tool directory not found for ${toolId}`
         });
       }
 
@@ -758,16 +753,17 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
       const fs = require('fs');
       const path = require('path');
-      const os = require('os');
 
-      const baseDir = path.normalize(path.join(os.homedir(), '.aglit-ai', 'tools', toolId));
+      const resolvedBase = resolveToolDirectory(toolId);
 
-      if (!fs.existsSync(baseDir) || !fs.statSync(baseDir).isDirectory()) {
+      if (!resolvedBase) {
         return res.status(404).json({
           success: false,
-          error: `Tool directory not found: ${baseDir}`
+          error: `Tool directory not found: ${toolId}`
         });
       }
+
+      const baseDir = path.normalize(resolvedBase);
 
       const candidate = path.normalize(
         path.isAbsolute(filePath) ? filePath : path.join(baseDir, filePath)
@@ -811,6 +807,80 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     path: '/read-tool-file',
     method: 'POST',
     handler: readToolFileHandler,
+  });
+
+  const writeToolFileHandler = async (req: Request, res: Response) => {
+    try {
+      const { toolId, filePath, content = '', makeExecutable = false } = req.body || {};
+
+      if (!toolId || typeof toolId !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: 'toolId is required and must be a string'
+        });
+      }
+
+      if (!filePath || typeof filePath !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: 'filePath is required and must be a string'
+        });
+      }
+
+      const fs = require('fs');
+      const path = require('path');
+
+      const baseDir = resolveToolDirectory(toolId);
+
+      if (!baseDir) {
+        return res.status(404).json({
+          success: false,
+          error: `Tool directory not found: ${toolId}`
+        });
+      }
+
+      const normalizedBase = path.normalize(baseDir);
+      const candidate = path.normalize(
+        path.isAbsolute(filePath) ? filePath : path.join(normalizedBase, filePath)
+      );
+
+      const isWithinBase =
+        candidate === normalizedBase || candidate.startsWith(`${normalizedBase}${path.sep}`);
+
+      if (!isWithinBase) {
+        return res.status(400).json({
+          success: false,
+          error: 'filePath must resolve inside the tool directory'
+        });
+      }
+
+      await fs.promises.mkdir(path.dirname(candidate), { recursive: true });
+      await fs.promises.writeFile(candidate, typeof content === 'string' ? content : '', 'utf-8');
+
+      if (makeExecutable) {
+        await fs.promises.chmod(candidate, 0o755);
+      }
+
+      touchToolIndexEntry(toolId);
+
+      res.json({
+        success: true,
+        path: candidate,
+        relativePath: path.relative(normalizedBase, candidate)
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to write tool file:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to write tool file'
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/write-tool-file',
+    method: 'POST',
+    handler: writeToolFileHandler
   });
 
   // List backups for a provider

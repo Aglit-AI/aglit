@@ -30,15 +30,6 @@ const FIELD_TYPES = [
   { value: 'object', label: 'Object' }
 ] as const;
 
-const STRING_FORMATS = [
-  { value: '', label: 'None' },
-  { value: 'email', label: 'Email' },
-  { value: 'uri', label: 'URI' },
-  { value: 'date', label: 'Date' },
-  { value: 'date-time', label: 'Date-Time' },
-  { value: 'uuid', label: 'UUID' }
-];
-
 export function SchemaFieldEditor({
   field,
   onFieldChange,
@@ -200,15 +191,13 @@ export function SchemaFieldEditor({
             {/* Format (for strings) */}
             {field.type === 'string' && (
               <div className="col-span-2">
-                <select
+                <input
+                  type="text"
                   value={field.format || ''}
                   onChange={(e) => updateField({ format: e.target.value || undefined })}
                   className="w-full px-2 py-1 text-sm border border-neutral-300 dark:border-neutral-600 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
-                >
-                  {STRING_FORMATS.map(format => (
-                    <option key={format.value} value={format.value}>{format.label}</option>
-                  ))}
-                </select>
+                  placeholder="Format (optional)"
+                />
               </div>
             )}
 

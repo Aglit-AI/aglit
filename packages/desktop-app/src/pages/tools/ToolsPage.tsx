@@ -36,6 +36,9 @@ import {
 type ToolFilter = string;
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
+const SHELL_TEMPLATE = '#!/bin/bash\n\n';
+const DEFAULT_BROWSER_WORKFLOW = JSON.stringify({ version: 1, actions: [] }, null, 2);
+
 // Extend ToolListItem to match BaseListItem interface
 type ExtendedToolListItem = ToolListItem & Omit<BaseListItem, 'id' | 'name' | 'description'> & {
   createdAt: string;
@@ -259,11 +262,6 @@ const DetailsTabContent = ({
   );
 };
 
-const ImplementationTabContent = React.memo(({ item, formState, onFormChange }: SchemaTabContentProps) => (
-  <ImplementationTab tool={item} formState={formState} onFormChange={onFormChange} />
-));
-ImplementationTabContent.displayName = 'ImplementationTabContent';
-
 const SetupTabContent = React.memo(({ item, formState, onFormChange }: SchemaTabContentProps) => (
   <SetupTab tool={item} formState={formState} onFormChange={onFormChange} />
 ));
@@ -332,7 +330,7 @@ const buildSavePayload = (
     baseTool.body = {
       kind: 'code' as const,
       filePath: form.codeFilePath.trim(),
-      language: form.language.trim() || 'typescript',
+      language: form.language.trim() || 'bash',
       documentation: form.setup.trim(),
       maxTimeout,
     };
@@ -373,6 +371,20 @@ export function ToolsPage() {
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const preferredProviderRef = useRef<SessionProvider>('claude');
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
+  const [implementationReloadToken, setImplementationReloadToken] = useState(0);
+  const [isImplementationLoading, setIsImplementationLoading] = useState(false);
+  const [implementationLoadError, setImplementationLoadError] = useState<string | null>(null);
+  const lastImplementationSignatureRef = useRef<string>('');
+  const lastReloadTokenRef = useRef<number>(-1);
+
+  const requestImplementationReload = useCallback(() => {
+    setImplementationReloadToken(prev => prev + 1);
+  }, []);
+
+  useEffect(() => {
+    lastImplementationSignatureRef.current = '';
+    lastReloadTokenRef.current = -1;
+  }, [selectedToolId]);
 
   const fetchPreferredProvider = useCallback(async (): Promise<SessionProvider> => {
     try {
@@ -404,6 +416,93 @@ export function ToolsPage() {
     void fetchPreferredProvider();
   }, [fetchPreferredProvider]);
 
+  useEffect(() => {
+    if (!selectedToolId) {
+      return;
+    }
+
+    const selectedTool = tools.find(tool => tool.id === selectedToolId);
+    if (!selectedTool || !selectedTool.isCustom || !formState) {
+      return;
+    }
+
+    const path = formState.codeFilePath?.trim();
+    if (!path) {
+      return;
+    }
+
+    const signature = `${selectedTool.id}|${path}|${formState.type}`;
+    const currentContent = formState.type === 'code'
+      ? formState.implementationContent
+      : formState.browserWorkflow;
+
+    if (
+      signature === lastImplementationSignatureRef.current &&
+      implementationReloadToken === lastReloadTokenRef.current &&
+      currentContent && currentContent.trim()
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    setIsImplementationLoading(true);
+    setImplementationLoadError(null);
+
+    (async () => {
+      try {
+        const response: any = await api.call({
+          method: 'POST',
+          path: '/system/read-tool-file',
+          body: {
+            toolId: selectedTool.id,
+            filePath: path,
+          },
+        });
+
+        if (cancelled) return;
+
+        let content = typeof response?.content === 'string' ? response.content : '';
+        if (!content.trim()) {
+          content = formState.type === 'code' ? SHELL_TEMPLATE : DEFAULT_BROWSER_WORKFLOW;
+        }
+
+        if (formState.type === 'code') {
+          setFormState(prev => (prev ? { ...prev, implementationContent: content } : prev));
+          setInitialFormState(prev => (prev ? { ...prev, implementationContent: content } : prev));
+        } else {
+          setFormState(prev => (prev ? { ...prev, browserWorkflow: content } : prev));
+          setInitialFormState(prev => (prev ? { ...prev, browserWorkflow: content } : prev));
+        }
+
+        lastImplementationSignatureRef.current = signature;
+        lastReloadTokenRef.current = implementationReloadToken;
+        setImplementationLoadError(null);
+      } catch (error) {
+        if (cancelled) return;
+        const message = error instanceof Error ? error.message : 'Failed to load implementation file.';
+        setImplementationLoadError(message);
+      } finally {
+        if (!cancelled) {
+          setIsImplementationLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    selectedToolId,
+    tools,
+    formState?.codeFilePath,
+    formState?.type,
+    formState?.implementationContent,
+    formState?.browserWorkflow,
+    implementationReloadToken,
+    setFormState,
+    setInitialFormState,
+  ]);
+
   // Details form state (similar to AgentsPage)
   const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [detailsFormData, setDetailsFormData] = useState<DetailsFormData>({
@@ -412,6 +511,17 @@ export function ToolsPage() {
     description: '',
     category: '',
   });
+
+  const implementationTabRenderer = useCallback(({ item, formState, onFormChange }: SchemaTabContentProps) => (
+    <ImplementationTab
+      tool={item}
+      formState={formState}
+      onFormChange={onFormChange}
+      onReload={requestImplementationReload}
+      isLoading={isImplementationLoading}
+      loadError={implementationLoadError}
+    />
+  ), [requestImplementationReload, isImplementationLoading, implementationLoadError]);
 
   const loadAllTools = async () => {
     try {
@@ -830,6 +940,23 @@ export function ToolsPage() {
         path,
         body: payload,
       });
+
+      const targetPath = formState.codeFilePath?.trim() || (formState.type === 'code' ? 'main.sh' : 'main.actions');
+      const fileContent = formState.type === 'code'
+        ? (formState.implementationContent ?? SHELL_TEMPLATE)
+        : (formState.browserWorkflow?.trim() ? formState.browserWorkflow : DEFAULT_BROWSER_WORKFLOW);
+
+      await api.call({
+        method: 'POST',
+        path: '/system/write-tool-file',
+        body: {
+          toolId: selectedTool.id,
+          filePath: targetPath,
+          content: fileContent,
+          makeExecutable: formState.type === 'code',
+        },
+      });
+
       const savedTool = mapCustomTool(data as CustomToolApiModel);
       const extendedSavedTool: ExtendedToolListItem = {
         ...savedTool,
@@ -844,8 +971,18 @@ export function ToolsPage() {
       setSelectedToolId(savedTool.id);
 
       const { form, meta } = toolToFormState(savedTool);
-      setFormState(form);
-      setInitialFormState(form);
+      const updatedForm: ToolFormState = {
+        ...form,
+        type: formState.type,
+        codeFilePath: formState.codeFilePath,
+        implementationContent: formState.type === 'code' ? fileContent : formState.implementationContent,
+        browserWorkflow: formState.type === 'browser' ? fileContent : formState.browserWorkflow,
+      };
+
+      setFormState(updatedForm);
+      setInitialFormState(updatedForm);
+      lastImplementationSignatureRef.current = `${savedTool.id}|${targetPath}|${formState.type}`;
+      lastReloadTokenRef.current = implementationReloadToken;
       setCurrentMeta(meta);
       setValidationErrors({});
       setSaveStatus('saved');
@@ -1210,7 +1347,7 @@ export function ToolsPage() {
         id: 'implementation',
         label: 'Implementation',
         icon: <Code size={16} />,
-        component: ImplementationTabContent,
+        component: implementationTabRenderer,
         additionalProps: {
           formState,
           onFormChange: handleFieldChange,

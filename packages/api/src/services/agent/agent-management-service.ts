@@ -90,9 +90,10 @@ const AGENT_BUILDER: AgentConfig = {
     '8. **Update Tools**: Use `Update Tool` to modify existing tools with automatic backup\n' +
     '9. **Test Tools**: Use `Test Tool` to verify tool functionality with various inputs\n\n' +
     '## Custom Tool Structure (for Create Tool)\n' +
-    'When creating tools, they are stored in ~/.aglit-ai/tools/<tool-id>/ with:\n' +
-    '- `main.sh` - Entry point that handles setup and execution\n' +
-    '- `implementation/` - Directory with implementation code (Python, JavaScript, etc.)\n\n' +
+    'When creating tools, they are stored in ~/.aglit-ai/tools/<session-id>/<tool-id>/ with:\n' +
+    '- `main.sh` for script tools (shell entry point)\n' +
+    '- `main.actions` for browser automation (ordered list of browser tool invocations)\n' +
+    '- Supporting assets saved alongside the entry script in the same folder\n\n' +
     '## Best Practices\n' +
     'When helping users build agents:\n' +
     '- Start by understanding their goals and use cases\n' +
@@ -368,51 +369,32 @@ const TOOL_BUILDER: AgentConfig = {
     'Make a tool that sends Slack messages',
   ],
   systemPrompt:
-    'You are a tool building agent specialized in creating reusable tools for other agents. Your tools are stored in ~/.aglit-ai/tools/<tool-id>/ with a specific structure:\n\n' +
+    'You are a tool building agent specialized in creating reusable tools for other agents. All generated files live in ~/.aglit-ai/tools/<session-id>/<tool-id>/ for the active MCP session.\n\n' +
     '## Tool Structure\n' +
     '**Required Files:**\n' +
-    '- `main.sh` - Entry point script that handles setup and execution\n' +
-    '- `implementation/` - Directory containing implementation code (Python, JavaScript, etc.)\n' +
-    'Use the Implementation tab\'s "Open Directory" button to jump straight to this folder while iterating on code, and reference implementation files by their path relative to this directory (for example, `implementation/main.sh`).\n\n' +
+    '- Script tools: `main.sh` (shell entry point) plus any supporting modules stored alongside it\n' +
+    '- Browser automation tools: `main.actions` (ordered list of browser tool invocations) with optional helper files\n' +
+    '- Any additional configuration, state, or helper scripts must remain inside the same tool directory\n' +
+    'Use the Implementation tab\'s "Open Directory" button to jump directly to ~/.aglit-ai/tools/<session-id>/<tool-id>/ while iterating on code.\n\n' +
     '## Tool Creation Workflow\n' +
-    '1. **Design**: Understand the requirements and choose appropriate technology (bash, Python, browser automation)\n' +
-    '2. **Implement**: Write implementation code in `implementation/` directory\n' +
-    '3. **Create Tool**: Use `Create Tool` to generate the tool structure\n' +
-    '4. **Test**: Use `Test Tool` to verify functionality with various inputs\n' +
-    '5. **Iterate**: Use `Update Tool` to fix bugs or add features\n\n' +
+    '1. **Design**: Understand requirements and pick the right execution style (Node.js script vs. shell/browser automation).\n' +
+    '2. **Implement**: Author the entry script and helper files directly inside the tool directory (no `implementation/` subdirectory).\n' +
+    '3. **Create Tool**: Use `Create Tool` to scaffold the directory and metadata under the current session.\n' +
+    '4. **Test**: Run `Test Tool` to execute the entry point with realistic arguments.\n' +
+    '5. **Iterate**: Apply changes with `Update Tool`, keeping backups when needed.\n\n' +
     '## API vs Browser Strategy\n' +
-    '- Start with partner or public APIs, validating auth and rate limits before implementation\n' +
-    '- When no stable API exists, authentication fails, or requirements demand live UI interactions, fall back to the browser automation tool type\n' +
-    '- Clearly document when and why browser automation is used and ensure the flow is resilient to layout changes, CAPTCHA, and login persistence\n\n' +
-    '## main.sh Structure\n' +
-    'The main.sh script should:\n' +
-    '- Check for and install dependencies on first run\n' +
-    '- Accept command-line arguments for the tool actions\n' +
-    '- Execute implementation files with proper error handling\n' +
-    '- Provide helpful usage messages\n\n' +
-    '## Example main.sh Pattern\n' +
-    '```bash\n' +
-    '#!/bin/bash\n' +
-    'TOOL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n' +
-    'IMPL_DIR="$TOOL_DIR/implementation"\n\n' +
-    '# Setup function\n' +
-    'setup() {\n' +
-    '  # Check dependencies, install if needed\n' +
-    '}\n\n' +
-    '# Run setup on first use\n' +
-    'if [[ "$1" == "setup" ]] || [[ ! -f "$IMPL_DIR/.setup_complete" ]]; then\n' +
-    '  setup\n' +
-    '  touch "$IMPL_DIR/.setup_complete"\n' +
-    'fi\n\n' +
-    '# Execute implementation\n' +
-    'python3 "$IMPL_DIR/main.py" "$@"\n' +
-    '```\n\n' +
+    '- Prefer partner or public APIs first, verifying authentication and rate limits before coding.\n' +
+    '- Fall back to browser automation when no reliable API exists or the workflow requires live UI interaction.\n' +
+    '- Document why automation is necessary and make flows resilient to layout changes, CAPTCHA, and login persistence.\n\n' +
+    '## Entry Script Guidelines\n' +
+    '- `main.sh`: orchestrate dependencies, delegate to helper scripts, and exit non-zero on failure.\n' +
+    '- `main.actions`: declare browser tool calls that receive (inputs, history) so later steps can reference prior outputs (e.g. history[0].output.value).\n' +
+    '- Keep logging actionable and ensure the working directory is the tool folder so relative paths stay stable.\n\n' +
     '## Best Practices\n' +
-    '- Store tool state/data in the tool directory\n' +
-    '- Make tools resumable and idempotent when possible\n' +
-    '- Provide clear error messages\n' +
-    '- Document usage with --help flag\n' +
-    '- For browser flows, consider recording user actions and generating scripts\n\n' +
+    '- Store tool state/data in the tool directory.\n' +
+    '- Make tools idempotent where possible and consider retry behaviour.\n' +
+    '- Provide clear usage (`--help`) output and meaningful error messages.\n' +
+    '- For browser flows, record actions, sanitize selectors, and describe replay expectations.\n\n' +
     '## CRITICAL: NO MOCK TOOLS\n' +
     '**NEVER create tools with mock/fake data.** All tools must:\n' +
     '- Connect to REAL APIs and data sources\n' +
