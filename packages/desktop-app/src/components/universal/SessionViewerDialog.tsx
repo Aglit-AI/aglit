@@ -1,10 +1,10 @@
 import { SessionConversation } from '@aglit-ai/types';
 import { Bot, ChevronDown, ChevronUp, MessageCircle, Send, Wrench, X } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import MarkdownRenderer from './MarkdownRenderer';
 import { EnhancementSummaryCard } from './EnhancementSummaryCard';
+import MarkdownRenderer from './MarkdownRenderer';
 
 export interface ThinkingLogEntry {
   id: string;
@@ -77,12 +77,20 @@ export function SessionViewerDialog({
 
   const sanitizedStreamingOutput = useMemo(() => filterStatusLines(streamingOutput), [streamingOutput]);
   const hasThinkingLog = thinkingLog.length > 0;
+
+  // Extract system prompt separately
+  const systemPrompt = useMemo(() => {
+    const systemEntry = thinkingLog.find(entry => entry.id === 'system-prompt');
+    return systemEntry?.text || '';
+  }, [thinkingLog]);
+
   const thinkingLogAsText = useMemo(() => {
     if (!hasThinkingLog) {
       return '';
     }
 
     return thinkingLog
+      .filter(entry => entry.id !== 'system-prompt') // Exclude system prompt from thinking log
       .map(entry => entry.text)
       .join('\n')
       .replace(/\r/g, '');
@@ -338,9 +346,6 @@ export function SessionViewerDialog({
                 <span>•</span>
                 <span className="capitalize">{modelLabel}</span>
               </div>
-              <p className="mt-2 text-[11px] leading-relaxed text-amber-200/80 max-w-xl">
-                Data will be sent to your AI provider to help process the request.
-              </p>
             </div>
             <div className="flex w-full flex-col gap-3 lg:w-72 lg:flex-shrink-0 lg:items-end">
               <div className="flex justify-end">
@@ -381,6 +386,23 @@ export function SessionViewerDialog({
         >
           {filteredTimeline.length > 0 ? (
             <div className="space-y-4">
+              {/* System Prompt Message */}
+              {systemPrompt && (
+                <div className="flex justify-end">
+                  <div className="max-w-[66%] p-4 rounded-lg bg-slate-700/30 border border-slate-600/40">
+                    <div className="flex items-center gap-2 mb-2">
+                      <MessageCircle size={14} className="text-slate-400" />
+                      <span className="text-xs font-semibold uppercase text-slate-300">
+                        System
+                      </span>
+                    </div>
+                    <div className="text-sm text-slate-200 max-h-[7.5rem] overflow-y-auto leading-relaxed whitespace-pre-wrap">
+                      {systemPrompt}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {filteredTimeline.map((item, index) => {
                 if (item.type === 'message') {
                   const message = item.data;

@@ -93,6 +93,36 @@ export function AgentSessionDialog({
       .filter(line => !STATUS_LINE_REGEX.test(line.trim()))
       .join('\n');
 
+  // Extract only actual LLM text content, removing UI decorations
+  const extractLLMText = (value: string): string => {
+    const lines = value.split('\n');
+    const filteredLines: string[] = [];
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+
+      // Skip empty lines
+      if (!trimmed) continue;
+
+      // Skip UI decoration patterns (but preserve tool execution info)
+      if (trimmed.match(/^[─┌┐└┘├┤┬┴┼⎿]+$/)) continue; // Box drawing characters (entire line)
+      if (trimmed.match(/^[─]{10,}$/)) continue; // Long horizontal lines
+      if (trimmed.match(/^[☐☒☑]/)) continue; // Todo checkbox lines (anywhere on line)
+      if (trimmed.match(/^\s*Try\s+["'].*["']\s*$/)) continue; // "Try" suggestions
+      if (trimmed.match(/\(esc to interrupt|ctrl\+t to hide todos\)/i)) continue; // Status bar
+      if (trimmed.match(/^·\s+/)) continue; // Bullet points for todos
+      if (trimmed.match(/^⎿\s+[☐☒☑]/)) continue; // Todo tree branches with checkboxes
+      if (trimmed.match(/^\d+s\s*$/)) continue; // Elapsed time (e.g., "58s")
+      if (trimmed.match(/^\s*↓\s*\d+\.?\d*[kK]?\s+tokens\s*$/)) continue; // Token counts (e.g., "↓ 1.7k tokens")
+      if (trimmed.match(/^\[\d{4}-\d{2}-\d{2}T[\d:]+\]\s+tokens used:/i)) continue; // [2025-10-03T21:28:27] tokens used: 5,266
+
+      // Keep actual content (including tool execution lines like "aglit-tool-builder.test_tool(...)")
+      filteredLines.push(line);
+    }
+
+    return filteredLines.join('\n');
+  };
+
   const normalizeProvider = useCallback((value: string | undefined): Provider => {
     if (value && value.toLowerCase() === 'codex') {
       return 'codex';
@@ -450,6 +480,38 @@ export function AgentSessionDialog({
           return;
         }
 
+        if (event.type === 'system_message') {
+          const normalizedChunk = typeof event.data === 'string'
+            ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim()
+            : '';
+
+          if (!normalizedChunk) {
+            return;
+          }
+
+          setThinkingLog(prev => {
+            const entry: ThinkingLogEntry = {
+              id: 'system-prompt',
+              text: normalizedChunk,
+              timestamp: new Date(),
+              kind: 'thinking'
+            };
+
+            if (prev.length > 0 && prev[0].id === 'system-prompt' && prev[0].text === normalizedChunk) {
+              return prev;
+            }
+
+            const remaining = prev.filter(existing => existing.id !== 'system-prompt');
+            return [entry, ...remaining];
+          });
+
+          setCurrentSession(prev => prev
+            ? { ...prev, lastActivity: new Date() }
+            : prev);
+
+          return;
+        }
+
         if (event.type === 'thinking_full_replace') {
           const normalizedChunk = typeof event.data === 'string'
             ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
@@ -462,14 +524,13 @@ export function AgentSessionDialog({
             return;
           }
 
-          streamingAccumulator = normalizedChunk;
-          setStreamingOutput(filterStatusLines(streamingAccumulator));
+          // Full replace: just set the output directly (don't accumulate)
+          const cleaned = extractLLMText(normalizedChunk);
+          streamingAccumulator = cleaned; // Store cleaned version
+          setStreamingOutput(cleaned);
 
-          const kind: ThinkingLogEntry['kind'] = normalizedChunk.toLowerCase().includes('tokens used')
-            ? 'status'
-            : 'thinking';
-
-          setThinkingLog([{ id: typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-replacement`, text: normalizedChunk, timestamp: new Date(), kind }]);
+          // Don't populate thinking log for full_replace - it's shown in streamingOutput
+          // This prevents duplicate/accumulated display
 
           setCurrentSession(prev => prev
             ? { ...prev, lastActivity: new Date() }
@@ -623,6 +684,7 @@ export function AgentSessionDialog({
         }
 
         if (event.type === 'complete') {
+          console.log('✅ [AgentSessionDialog] Received complete event', event);
           streamedSessionId = event.sessionId;
           if (event.sessionId && event.sessionId !== trackedSessionId) {
             replaceActiveSessionId(trackedSessionId, event.sessionId);
