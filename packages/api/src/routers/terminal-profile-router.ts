@@ -116,102 +116,6 @@ async function openTerminalWindow(
   }
 }
 
-/**
- * Open a sandboxed terminal window using rbash with session-isolated command whitelisting
- */
-async function openRbashSandboxedTerminalWindow(
-  securitySettings: TerminalSecuritySettings,
-  workingDirectory: string,
-  profileName: string,
-  sessionId: string
-): Promise<void> {
-  console.log('🛡️ [TerminalProfileRouter] Using rbash for LLM terminal sandboxing');
-  console.log(`🔒 [TerminalProfileRouter] Session ID: ${sessionId}`);
-  console.log(`📁 [TerminalProfileRouter] Working directory: ${workingDirectory}`);
-
-  const allowedCommands = securitySettings.allowedCommands || [];
-  console.log(`🔧 [TerminalProfileRouter] Allowed commands: ${allowedCommands.join(', ')}`);
-
-  // Create session-specific sandbox directory
-  const sandboxDir = `/tmp/llm-sandbox-${sessionId}`;
-
-  try {
-    // Create sandbox directory with owner-only permissions
-    await execAsync(`mkdir -p "${sandboxDir}" && chmod 700 "${sandboxDir}"`);
-
-    // Create symlinks for allowed commands
-    const defaultCommands = ['ls', 'cat', 'grep', 'find', 'mkdir', 'cp', 'mv', 'echo', 'pwd', 'head', 'tail', 'wc'];
-    const commands = allowedCommands.includes('*') ? defaultCommands : (allowedCommands.length > 0 ? allowedCommands : defaultCommands);
-
-    // Always include bash itself so rbash can exec properly
-    const allCommands = [...commands, 'bash'];
-
-    for (const cmd of allCommands) {
-      try {
-        const result = await execAsync(`which ${cmd}`);
-        const cmdPath = result.stdout.trim();
-        if (cmdPath) {
-          await execAsync(`ln -sf "${cmdPath}" "${sandboxDir}/${cmd}"`);
-          console.log(`✅ [TerminalProfileRouter] Symlinked ${cmd} -> ${cmdPath}`);
-        }
-      } catch (error) {
-        console.warn(`⚠️ [TerminalProfileRouter] Command '${cmd}' not found, skipping`);
-      }
-    }
-
-    console.log(`🔒 [TerminalProfileRouter] Session sandbox created at: ${sandboxDir}`);
-  } catch (error) {
-    console.error(`❌ [TerminalProfileRouter] Failed to create session sandbox: ${error}`);
-    throw new Error(`Failed to create session sandbox: ${error}`);
-  }
-
-  // Expand tilde in working directory path
-  const homeDir = os.homedir();
-  const expandedWorkingDir = workingDirectory.replace(/^~/, homeDir);
-
-  // Create welcome script with restricted PATH (no rbash to allow cd)
-  // Note: We use regular bash with PATH restriction instead of rbash to allow directory navigation
-  // The security comes from the PATH restriction (only whitelisted commands) and working directory
-  const welcomeScript = `export PATH="${sandboxDir}" && export HOME="${expandedWorkingDir}" && cd "${expandedWorkingDir}" && echo "🛡️ LLM Sandbox Active - Only whitelisted commands available" && exec bash`;
-
-  console.log(`🛡️ [TerminalProfileRouter] Opening rbash sandboxed terminal`);
-  console.log(`🔐 [TerminalProfileRouter] Sandbox PATH: ${sandboxDir}`);
-  console.log(`📁 [TerminalProfileRouter] Working directory: ${workingDirectory} -> ${expandedWorkingDir}`);
-
-  // Launch terminal with rbash sandbox based on platform
-  if (process.platform === 'darwin') {
-    // macOS: Use Terminal.app with rbash
-    const tempScriptPath = `/tmp/terminal-launch-${sessionId}.sh`;
-    await execAsync(`cat > "${tempScriptPath}" << 'EOF'\n${welcomeScript}\nEOF`);
-    await execAsync(`chmod +x "${tempScriptPath}"`);
-
-    console.log(`🔧 [TerminalProfileRouter] Generated launch script at: ${tempScriptPath}`);
-
-    const terminalCommand = `osascript -e 'tell application "Terminal" to do script "${tempScriptPath}"' -e 'tell application "Terminal" to activate'`;
-    await execAsync(terminalCommand);
-  } else {
-    // Linux: Try common terminal emulators with rbash
-    const terminals = ['gnome-terminal', 'konsole', 'xfce4-terminal', 'xterm'];
-    let foundTerminal = false;
-
-    for (const terminal of terminals) {
-      try {
-        await execAsync(`which ${terminal}`);
-        const terminalCommand = `${terminal} -e "${welcomeScript}"`;
-        await execAsync(terminalCommand);
-        foundTerminal = true;
-        break;
-      } catch {
-        // Terminal not found, try next
-      }
-    }
-
-    if (!foundTerminal) {
-      throw new Error('No suitable terminal emulator found for rbash execution');
-    }
-  }
-}
-
 export function createTerminalProfileRouter(deps: TerminalProfileRouterDependencies, config?: BaseRouterConfig) {
   const baseRouter = new BaseRouter({
     ...config,
@@ -488,8 +392,32 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         console.warn(`⚠️ [TerminalProfileRouter] Unable to fetch agent start directory for ${agentId}: ${message}`);
       }
 
-      // Determine execution mode: container by default for security, unrestricted if explicitly requested
-      const selectedExecutionMode: 'container' | 'unrestricted' = executionMode === 'container' ? 'container' : 'unrestricted';
+      const rawAllowedCommands = Array.isArray(securitySettings.allowedCommands)
+        ? securitySettings.allowedCommands
+        : [];
+      const rawReadDirectories = Array.isArray(securitySettings.allowedReadDirectories)
+        ? securitySettings.allowedReadDirectories
+        : [];
+      const rawWriteDirectories = Array.isArray(securitySettings.allowedWriteDirectories)
+        ? securitySettings.allowedWriteDirectories
+        : [];
+
+      const hasCommandRestrictions = rawAllowedCommands.length > 0 && !rawAllowedCommands.includes('*');
+      const hasReadRestrictions = rawReadDirectories.length > 0 && !rawReadDirectories.includes('*');
+      const hasWriteRestrictions = rawWriteDirectories.length > 0 && !rawWriteDirectories.includes('*');
+      const hasDirectoryRestrictions = hasReadRestrictions || hasWriteRestrictions;
+
+      let selectedExecutionMode: 'container' | 'unrestricted';
+      if (hasCommandRestrictions || hasDirectoryRestrictions) {
+        if (executionMode === 'unrestricted') {
+          console.warn('⚠️ [TerminalProfileRouter] Ignoring explicit unrestricted execution mode because profile has security restrictions.');
+        }
+        selectedExecutionMode = 'container';
+      } else if (executionMode === 'container') {
+        selectedExecutionMode = 'container';
+      } else {
+        selectedExecutionMode = 'unrestricted';
+      }
 
       console.log(`🔐 [TerminalProfileRouter] Execution mode: ${selectedExecutionMode}`);
 
@@ -525,9 +453,9 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         || process.cwd();
 
       const options: TerminalSecurityOptions = {
-        allowedCommands: securitySettings.allowedCommands,
-        allowedReadDirectories: securitySettings.allowedReadDirectories,
-        allowedWriteDirectories: securitySettings.allowedWriteDirectories,
+        allowedCommands: rawAllowedCommands,
+        allowedReadDirectories: rawReadDirectories,
+        allowedWriteDirectories: rawWriteDirectories,
         enableNetworking: true, // Default to true for terminal access
         workingDirectory: effectiveWorkingDirectory,
         environmentVariables: securitySettings.environmentVariables || {},
@@ -554,7 +482,7 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       const resolvedWorkingDirectory = session.workingDirectory;
       logCheckpoint('session-ready');
 
-      // Open terminal window with rbash sandboxing for LLM safety
+      // Open terminal window using container isolation when necessary
       try {
         // Determine security mode based on execution mode
         const isContainerMode = selectedExecutionMode === 'container';
@@ -568,50 +496,25 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
           const containerSession = session.containerSession;
           if (containerSession) {
             const backend = await deps.terminalService.getContainerManager().getBackend();
-            await backend.openTerminalWindow(containerSession.containerId, profile.name, sessionId);
+            await backend.openTerminalWindow(containerSession.containerId, profile.name, sessionId, options);
           } else {
             throw new Error('Container session not available');
           }
         } else {
-          const hasCommandRestrictions = Array.isArray(securitySettings.allowedCommands)
-            && securitySettings.allowedCommands.length > 0
-            && !securitySettings.allowedCommands.includes('*');
+          const commandSegments = [
+            `echo "🌐 Terminal Profile: ${profile.name} (${securityModeLabel})"`,
+            `echo "⚡ Session: ${sessionId}"`
+          ];
 
-          const readDirs = securitySettings.allowedReadDirectories || [];
-          const writeDirs = securitySettings.allowedWriteDirectories || [];
-          const hasReadRestrictions = Array.isArray(readDirs)
-            && readDirs.length > 0
-            && !readDirs.includes('*');
-          const hasWriteRestrictions = Array.isArray(writeDirs)
-            && writeDirs.length > 0
-            && !writeDirs.includes('*');
-          const hasDirectoryRestrictions = hasReadRestrictions || hasWriteRestrictions;
+          if (launchCommand) {
+            commandSegments.push(launchCommand);
+          }
 
-          if (hasCommandRestrictions || hasDirectoryRestrictions) {
-            console.log('🛡️ [TerminalProfileRouter] Launching sandboxed terminal window (rbash)');
-            await openRbashSandboxedTerminalWindow(
-              securitySettings,
-              resolvedWorkingDirectory,
-              profile.name,
-              sessionId
-            );
-          } else {
-            // For unrestricted profiles, launch a regular terminal
-            const commandSegments = [
-              `echo "🌐 Terminal Profile: ${profile.name} (${securityModeLabel})"`,
-              `echo "⚡ Session: ${sessionId}"`
-            ];
+          const initialCommand = commandSegments.join(' && ');
+          await openTerminalWindow(resolvedWorkingDirectory, initialCommand);
 
-            if (launchCommand) {
-              commandSegments.push(launchCommand);
-            }
-
-            const initialCommand = commandSegments.join(' && ');
-            await openTerminalWindow(resolvedWorkingDirectory, initialCommand);
-
-            if (launchCommand) {
-              logCheckpoint('auto-command-scheduled');
-            }
+          if (launchCommand) {
+            logCheckpoint('auto-command-scheduled');
           }
         }
 

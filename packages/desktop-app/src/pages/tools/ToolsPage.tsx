@@ -6,7 +6,6 @@ import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FooterAction, List
 import { ImplementationTab } from '../../components/tools/tabs/ImplementationTab';
 import { InputParametersTab } from '../../components/tools/tabs/InputParametersTab';
 import { OutputStructureTab } from '../../components/tools/tabs/OutputStructureTab';
-import { SetupTab } from '../../components/tools/tabs/SetupTab';
 import { VersionsTab } from '../../components/tools/tabs/VersionsTab';
 import { ToolProvidersModal } from '../../components/tools/ToolProvidersModal';
 import { ToolTestModal } from '../../components/tools/ToolTestModal';
@@ -17,11 +16,11 @@ import {
   ToolListItem,
   ToolMetaInfo,
 } from '../../components/tools/types';
-import { TOOL_INTERFACE_REFERENCE } from '../../prompts/toolInterfaceReference';
-import api from '../../hooks/api';
-import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
-import { useToast } from '../../hooks/useToast';
 import { AgentSessionDialog } from '../../components/universal/AgentSessionDialog';
+import api from '../../hooks/api';
+import { useToast } from '../../hooks/useToast';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
+import { TOOL_INTERFACE_REFERENCE } from '../../prompts/toolInterfaceReference';
 import {
   CustomToolApiModel,
   createDraftTool,
@@ -93,6 +92,7 @@ interface ToolEnhancementPromptArgs {
   details: DetailsFormData;
   formState: ToolFormState | null;
   meta: ToolMetaInfo | null;
+  userQuery?: string;
 }
 
 const buildToolEnhancementPrompt = ({
@@ -100,6 +100,7 @@ const buildToolEnhancementPrompt = ({
   details,
   formState,
   meta,
+  userQuery,
 }: ToolEnhancementPromptArgs) => {
   const inputSchemaCandidate = formState?.inputSchemaText ? parseJsonMaybe(formState.inputSchemaText) : null;
   const outputSchemaCandidate = formState?.outputSchemaText ? parseJsonMaybe(formState.outputSchemaText) : null;
@@ -144,14 +145,21 @@ const buildToolEnhancementPrompt = ({
     },
   };
 
-  return [
-    'You are the Tool Builder. Help me improve the existing tool below. Review the current implementation details, schemas, and metadata, then recommend concrete enhancements. Ask clarifying questions if any requirements are missing.',
+  const parts = [
+    'You are the Tool Builder. Help me improve the existing tool below.',
+    'Review the current implementation details, schemas, and metadata, then recommend concrete enhancements. Ask clarifying questions if any requirements are missing.',
     'Tool interface reference (source of truth for tool builder inputs):',
     TOOL_INTERFACE_REFERENCE,
     'Current tool configuration snapshot:',
     prettyJson(snapshot),
-    'Focus on strengthening reliability, completeness, and developer experience. Suggest updated code, schemas, or setup steps as needed.',
-  ].join('\n\n');
+    'Focus on strengthening reliability, completeness, and developer experience. Make the tool changes with update_tool if the user agrees to it.',
+  ];
+
+  if (userQuery) {
+    parts.push(`## User's Request\n\n${userQuery}`);
+  }
+
+  return parts.join('\n\n');
 };
 
 interface DetailsTabContentProps {
@@ -262,10 +270,6 @@ const DetailsTabContent = ({
   );
 };
 
-const SetupTabContent = React.memo(({ item, formState, onFormChange }: SchemaTabContentProps) => (
-  <SetupTab tool={item} formState={formState} onFormChange={onFormChange} />
-));
-SetupTabContent.displayName = 'SetupTabContent';
 
 interface SchemaTabContentProps {
   item: ExtendedToolListItem;
@@ -1346,16 +1350,6 @@ export function ToolsPage() {
         additionalProps: {
           detailsFormData,
           onDetailsChange: setDetailsFormData,
-          formState,
-          onFormChange: handleFieldChange,
-        },
-      },
-      {
-        id: 'setup',
-        label: 'Setup',
-        icon: <Settings size={16} />,
-        component: SetupTabContent,
-        additionalProps: {
           formState,
           onFormChange: handleFieldChange,
         },

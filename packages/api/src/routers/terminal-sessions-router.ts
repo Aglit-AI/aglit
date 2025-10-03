@@ -263,7 +263,14 @@ export function createTerminalSessionsRouter(deps: TerminalSessionsRouterDepende
         }
 
         const backend = await deps.terminalService.getContainerManager().getBackend();
-        await backend.openTerminalWindow(containerSession.containerId, session.agentId || 'Terminal Session', sessionId);
+        await backend.openTerminalWindow(
+          containerSession.containerId,
+          session.agentId || 'Terminal Session',
+          sessionId,
+          {
+            allowedCommands: session.allowedCommands
+          }
+        );
       } else {
         await deps.terminalService.openVisibleTerminal(session.workingDirectory, sessionId);
         session.headless = false;

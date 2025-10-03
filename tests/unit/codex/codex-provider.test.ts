@@ -42,7 +42,7 @@ describe('CodexToolProvider', () => {
       const tools = codexProvider.getTools();
 
       tools.forEach(tool => {
-        expect(tool.category).toBe('Codex');
+      expect(Array.isArray(tool.categories) ? tool.categories : []).toContain('Codex');
         expect(tool.providerId).toBe('Codex');
       });
     });
@@ -109,7 +109,7 @@ describe('CodexToolProvider', () => {
         expect(tool.id).toBeDefined();
         expect(tool.name).toBeDefined();
         expect(tool.description).toBeDefined();
-        expect(tool.category).toBe('Codex');
+      expect(Array.isArray(tool.categories) ? tool.categories : []).toContain('Codex');
         expect(tool.inputSchema).toBeDefined();
       });
     });

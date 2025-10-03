@@ -47,13 +47,7 @@ export {
 } from './chat-types';
 
 
-// Standard tool definition interface
-export * from './tools/tool-definition';
-
-// Network types (only non-conflicting ones)
-export {
-  RequestOptions
-} from './network-types';
+// Network types removed – prefer local definitions in consumers
 
 // Tool execution types from tool-types.ts
 export {

@@ -125,9 +125,6 @@ export type SystemTool = typeof SYSTEM_TOOLS[number];
 // Re-export schema-derived tool builder types for convenience
 export type {
   ToolBuilderRequest,
-  ScriptConfig,
-  WebAutomationConfig,
-  ImplementationFile,
 } from './generated/tool-builder-input';
 
 export {

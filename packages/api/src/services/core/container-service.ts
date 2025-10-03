@@ -1,7 +1,12 @@
 import { exec } from 'child_process';
 import { promisify } from 'util';
 
+import { TerminalSecurityOptions } from './terminal-service';
+
 const execAsync = promisify(exec);
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+type ContainerSecurityOptions = Partial<TerminalSecurityOptions>;
 
 export interface ContainerSession {
   sessionId: string;
@@ -21,11 +26,12 @@ export interface ContainerExecutionResult {
 export interface ContainerBackend {
   name: string;
   isAvailable(): Promise<boolean>;
-  createSession(sessionId: string, workingDirectory: string, securityOptions?: any): Promise<ContainerSession>;
+  createSession(sessionId: string, workingDirectory: string, securityOptions?: ContainerSecurityOptions): Promise<ContainerSession>;
   executeCommand(containerId: string, command: string): Promise<ContainerExecutionResult>;
-  openTerminalWindow(containerId: string, profileName: string, sessionId: string): Promise<void>;
+  openTerminalWindow(containerId: string, profileName: string, sessionId: string, securityOptions?: ContainerSecurityOptions): Promise<void>;
   destroySession(containerId: string): Promise<void>;
   cleanupAllSessions(): Promise<void>;
+  start?(): Promise<void>;
 }
 
 /**
@@ -39,13 +45,77 @@ export class DockerContainerBackend implements ContainerBackend {
   private poolSize = 3; // Number of pre-warmed containers
   private cleanupTimeout = 300000; // 5 minutes
   private cleanupTimers: Map<string, NodeJS.Timeout> = new Map();
+  private restrictedContainers: Set<string> = new Set();
+  private readonly sandboxBinDir = '/workspace/.aglit-sandbox/bin';
+  private startPromise: Promise<void> | null = null;
 
   async isAvailable(): Promise<boolean> {
     try {
-      await execAsync('docker --version');
+      await execAsync('docker info --format "{{json .}}"');
       return true;
     } catch {
       return false;
+    }
+  }
+
+  private async performStart(): Promise<void> {
+    const platform = process.platform;
+    try {
+      if (platform === 'darwin') {
+        console.log('🐋 [DockerBackend] Attempting to launch Docker Desktop…');
+        await execAsync('open -a Docker');
+      } else if (platform === 'win32') {
+        console.log('🐋 [DockerBackend] Attempting to launch Docker Desktop on Windows…');
+        const commands = [
+          'powershell -Command "Start-Process -FilePath \'Docker Desktop\'"',
+          'powershell -Command "Start-Process -FilePath \'C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe\'"'
+        ];
+        let started = false;
+        for (const command of commands) {
+          try {
+            await execAsync(command);
+            started = true;
+            break;
+          } catch {
+            // Try the next command path
+          }
+        }
+        if (!started) {
+          console.warn('⚠️ [DockerBackend] Unable to auto-start Docker Desktop on Windows.');
+        }
+      } else {
+        console.log('🐋 [DockerBackend] Attempting to start docker service…');
+        const commands = ['systemctl start docker', 'service docker start'];
+        let started = false;
+        for (const command of commands) {
+          try {
+            await execAsync(command);
+            started = true;
+            break;
+          } catch {
+            // Try next service start command
+          }
+        }
+        if (!started) {
+          console.warn('⚠️ [DockerBackend] Unable to auto-start docker service—manual start may be required.');
+        }
+      }
+    } catch (error) {
+      console.warn('⚠️ [DockerBackend] Failed to initiate Docker startup:', error);
+    }
+  }
+
+  async start(): Promise<void> {
+    if (this.startPromise) {
+      await this.startPromise;
+      return;
+    }
+
+    this.startPromise = this.performStart();
+    try {
+      await this.startPromise;
+    } finally {
+      this.startPromise = null;
     }
   }
 
@@ -172,7 +242,67 @@ export class DockerContainerBackend implements ContainerBackend {
     return containerSession;
   }
 
-  async createSession(sessionId: string, workingDirectory: string, securityOptions?: any): Promise<ContainerSession> {
+  private isRestricted(securityOptions?: ContainerSecurityOptions): boolean {
+    if (!securityOptions?.allowedCommands || securityOptions.allowedCommands.length === 0) {
+      return false;
+    }
+    return !securityOptions.allowedCommands.includes('*');
+  }
+
+  private async configureCommandAllowlist(
+    containerId: string,
+    securityOptions?: ContainerSecurityOptions
+  ): Promise<void> {
+    const restricted = this.isRestricted(securityOptions);
+
+    if (!restricted) {
+      // Remove sandbox directory to restore default PATH behaviour
+      try {
+        await execAsync(`docker exec ${containerId} bash -c 'rm -rf ${this.sandboxBinDir}'`);
+      } catch (error) {
+        console.warn(`⚠️ [DockerBackend] Failed to reset sandbox PATH for ${containerId}: ${error}`);
+      }
+      this.restrictedContainers.delete(containerId);
+      return;
+    }
+
+    const commands = Array.from(
+      new Set(
+        (securityOptions?.allowedCommands || [])
+          .map(cmd => cmd.trim())
+          .filter(Boolean)
+          .concat('bash')
+      )
+    );
+
+    const commandList = commands.join('\n');
+    const script = `
+set -e
+SANDBOX_DIR=${this.sandboxBinDir}
+mkdir -p "$SANDBOX_DIR"
+rm -f "$SANDBOX_DIR"/*
+while read -r cmd; do
+  [ -z "$cmd" ] && continue
+  path=$(command -v "$cmd" 2>/dev/null)
+  if [ -n "$path" ]; then
+    ln -sf "$path" "$SANDBOX_DIR/$cmd"
+  fi
+done <<'EOF'
+${commandList}
+EOF
+`; // newline intentionally left for readability
+
+    try {
+      await execAsync(`docker exec ${containerId} bash -lc ${JSON.stringify(script)}`);
+      this.restrictedContainers.add(containerId);
+      console.log(`🛡️ [DockerBackend] Applied command allowlist to ${containerId}: ${commands.join(', ')}`);
+    } catch (error) {
+      console.error(`❌ [DockerBackend] Failed to configure command allowlist for ${containerId}: ${error}`);
+      throw new Error('Failed to configure container command allowlist');
+    }
+  }
+
+  async createSession(sessionId: string, workingDirectory: string, securityOptions?: ContainerSecurityOptions): Promise<ContainerSession> {
     const startTime = Date.now();
 
     try {
@@ -181,6 +311,8 @@ export class DockerContainerBackend implements ContainerBackend {
 
       // Get container from pool or create new one
       const containerSession = await this.getPoolContainer(sessionId, workingDirectory);
+
+      await this.configureCommandAllowlist(containerSession.containerId, securityOptions);
 
       const duration = Date.now() - startTime;
       console.log(`⚡ [DockerBackend] Session created in ${duration}ms using container: ${containerSession.containerId}`);
@@ -196,8 +328,11 @@ export class DockerContainerBackend implements ContainerBackend {
     const startTime = Date.now();
 
     try {
-      // Use a restricted shell that prevents navigation outside /workspace
-      const restrictedCommand = `docker exec ${containerId} bash -c "cd /workspace && ${command.replace(/"/g, '\\"')}"`;
+      const escapedCommand = command.replace(/"/g, '\\"');
+      const pathPrefix = this.restrictedContainers.has(containerId)
+        ? `export PATH=${this.sandboxBinDir} && `
+        : '';
+      const restrictedCommand = `docker exec ${containerId} bash -c "cd /workspace && ${pathPrefix}${escapedCommand}"`;
       const result = await execAsync(restrictedCommand);
       const duration = Date.now() - startTime;
 
@@ -218,28 +353,32 @@ export class DockerContainerBackend implements ContainerBackend {
     }
   }
 
-  async openTerminalWindow(containerId: string, profileName: string, sessionId: string): Promise<void> {
-    const containerCommand = `docker exec -it ${containerId} bash`;
-    const welcomeMessage = `echo "🌐 Terminal Profile: ${profileName} (Container)" && echo "⚡ Session: ${sessionId}" && echo "🐋 Container: ${containerId}" && ${containerCommand}`;
+  async openTerminalWindow(
+    containerId: string,
+    profileName: string,
+    sessionId: string,
+    securityOptions?: ContainerSecurityOptions
+  ): Promise<void> {
+    const restricted = this.isRestricted(securityOptions);
+    const pathExport = restricted ? `export PATH=${this.sandboxBinDir}; ` : '';
+    const innerCommand = `${pathExport}cd /workspace; ${pathExport}echo \"🌐 Terminal Profile: ${profileName} (Container)\"; ${pathExport}echo \"⚡ Session: ${sessionId}\"; ${pathExport}echo \"🐋 Container: ${containerId}\"; ${pathExport}exec bash`;
+    const dockerExecCommand = `docker exec -it ${containerId} bash -lc ${JSON.stringify(innerCommand)}`;
 
     if (process.platform === 'darwin') {
-      // macOS: Use Terminal.app with AppleScript
-      const escapedCommand = welcomeMessage.replace(/"/g, '\\"');
+      const escapedCommand = dockerExecCommand.replace(/"/g, '\\"');
       const terminalCommand = `osascript -e 'tell application "Terminal" to do script "${escapedCommand}"' -e 'tell application "Terminal" to activate'`;
       await execAsync(terminalCommand);
     } else if (process.platform === 'win32') {
-      // Windows: Use cmd
-      const terminalCommand = `start cmd /k "${welcomeMessage}"`;
+      const terminalCommand = `start cmd /k "${dockerExecCommand}"`;
       await execAsync(terminalCommand);
     } else {
-      // Linux: Try common terminal emulators
       const terminals = ['gnome-terminal', 'konsole', 'xfce4-terminal', 'xterm'];
       let foundTerminal = false;
 
       for (const terminal of terminals) {
         try {
           await execAsync(`which ${terminal}`);
-          const terminalCommand = `${terminal} -e "bash -c '${welcomeMessage}; exec bash'"`;
+          const terminalCommand = `${terminal} -e "${dockerExecCommand}"`;
           await execAsync(terminalCommand);
           foundTerminal = true;
           break;
@@ -300,6 +439,7 @@ export class DockerContainerBackend implements ContainerBackend {
     try {
       await execAsync(`docker stop ${containerId}`);
       await execAsync(`docker rm ${containerId}`);
+      this.restrictedContainers.delete(containerId);
       console.log(`🗑️ [DockerBackend] Destroyed container: ${containerId}`);
     } catch (error) {
       console.warn(`⚠️ [DockerBackend] Failed to cleanup container ${containerId}:`, error);
@@ -338,32 +478,57 @@ export class DockerContainerBackend implements ContainerBackend {
 export class ContainerBackendManager {
   private backend: ContainerBackend;
   private selectedBackend: ContainerBackend | null = null;
+  private availabilityPromise: Promise<ContainerBackend> | null = null;
 
   constructor() {
-    // Only support Docker
     this.backend = new DockerContainerBackend();
   }
 
-  async initialize(): Promise<ContainerBackend> {
-    if (this.selectedBackend) {
-      return this.selectedBackend;
+  private async tryEnsureBackend(): Promise<ContainerBackend> {
+    const backend = this.backend;
+
+    if (await backend.isAvailable()) {
+      this.selectedBackend = backend;
+      console.log('🐋 [ContainerBackendManager] Docker backend is available.');
+      return backend;
     }
 
-    const isAvailable = await this.backend.isAvailable();
-    if (!isAvailable) {
-      throw new Error('Docker is not available. Please install Docker to use container mode.');
+    if (backend.start) {
+      await backend.start();
     }
 
-    this.selectedBackend = this.backend;
-    console.log(`🐋 [ContainerBackendManager] Initialized with Docker backend`);
-    return this.selectedBackend;
+    const timeoutMs = 60000;
+    const pollInterval = 3000;
+    const start = Date.now();
+
+    while (Date.now() - start < timeoutMs) {
+      if (await backend.isAvailable()) {
+        this.selectedBackend = backend;
+        console.log('🐋 [ContainerBackendManager] Docker backend became available.');
+        return backend;
+      }
+      console.log('🐋 [ContainerBackendManager] Waiting for Docker daemon to start…');
+      await sleep(pollInterval);
+    }
+
+    throw new Error('Docker daemon is not running. Please start Docker Desktop and try again.');
   }
 
   async getBackend(): Promise<ContainerBackend> {
-    if (!this.selectedBackend) {
-      return await this.initialize();
+    if (this.selectedBackend) {
+      if (await this.selectedBackend.isAvailable()) {
+        return this.selectedBackend;
+      }
+      this.selectedBackend = null;
     }
-    return this.selectedBackend;
+
+    if (!this.availabilityPromise) {
+      this.availabilityPromise = this.tryEnsureBackend().finally(() => {
+        this.availabilityPromise = null;
+      });
+    }
+
+    return this.availabilityPromise;
   }
 
   async cleanup(): Promise<void> {

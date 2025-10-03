@@ -77,6 +77,29 @@ export function SessionViewerDialog({
 
   const sanitizedStreamingOutput = useMemo(() => filterStatusLines(streamingOutput), [streamingOutput]);
   const hasThinkingLog = thinkingLog.length > 0;
+  const thinkingLogAsText = useMemo(() => {
+    if (!hasThinkingLog) {
+      return '';
+    }
+
+    return thinkingLog
+      .map(entry => entry.text)
+      .join('\n')
+      .replace(/\r/g, '');
+  }, [thinkingLog, hasThinkingLog]);
+
+  const streamingDisplay = useMemo(() => {
+    const trimmedStreaming = sanitizedStreamingOutput.trim();
+    if (trimmedStreaming) {
+      return sanitizedStreamingOutput;
+    }
+
+    if (thinkingLogAsText.trim()) {
+      return filterStatusLines(thinkingLogAsText);
+    }
+
+    return '';
+  }, [sanitizedStreamingOutput, thinkingLogAsText]);
 
   const latestAssistantMessage = useMemo(() => {
     if (!session?.messages) {
@@ -667,9 +690,9 @@ export function SessionViewerDialog({
                       }}
                       className="text-sm text-emerald-100 bg-slate-950/40 border border-emerald-500/20 rounded-lg p-3 overflow-x-auto overflow-y-auto max-w-none max-h-32"
                     >
-                      {sanitizedStreamingOutput.trim() ? (
+                      {streamingDisplay.trim() ? (
                         <MarkdownRenderer
-                          content={sanitizedStreamingOutput}
+                          content={streamingDisplay}
                           className="text-sm text-emerald-100 prose prose-invert prose-sm leading-relaxed"
                           enableBreaks
                         />

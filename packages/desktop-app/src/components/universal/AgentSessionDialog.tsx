@@ -462,6 +462,11 @@ export function AgentSessionDialog({
             return;
           }
 
+          if (providerForRequest === 'claude') {
+            streamingAccumulator = normalizedChunk;
+            setStreamingOutput(filterStatusLines(streamingAccumulator));
+          }
+
           const kind: ThinkingLogEntry['kind'] = normalizedChunk.toLowerCase().includes('tokens used')
             ? 'status'
             : 'thinking';
@@ -500,8 +505,14 @@ export function AgentSessionDialog({
             return;
           }
 
-          streamingAccumulator += normalizedChunk;
-          setStreamingOutput(filterStatusLines(streamingAccumulator));
+          if (providerForRequest === 'codex') {
+            streamingAccumulator += normalizedChunk;
+            setStreamingOutput(filterStatusLines(streamingAccumulator));
+          } else {
+            const filtered = filterStatusLines(normalizedChunk);
+            streamingAccumulator = filtered;
+            setStreamingOutput(filtered);
+          }
           setCurrentSession(prev => prev
             ? { ...prev, lastActivity: new Date() }
             : prev);

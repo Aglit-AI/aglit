@@ -7,11 +7,11 @@ import { ensureToolDirectory, sanitizeSessionId, ToolDirectoryInfo } from '../..
 import { ToolExecutionContext } from '../../../tool-registry';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
-type WriteToolResult = {
-  toolId: string;
-  toolPath: string;
-  entryPoint: string;
-  type: 'script' | 'web_automation';
+  type WriteToolResult = {
+    toolId: string;
+    toolPath: string;
+    entryPoint: string;
+  type: 'script' | 'actions';
   createdFiles: string[];
   metadata: Record<string, unknown>;
   notes: string[];
@@ -57,7 +57,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
         toolId: { type: 'string', description: 'Directory name created for the tool' },
         toolPath: { type: 'string', description: 'Absolute path where the tool files were written' },
         entryPoint: { type: 'string', description: 'Primary script that should be executed to run the tool' },
-        type: { type: 'string', enum: ['script', 'web_automation'], description: 'Created tool type' },
+        type: { type: 'string', enum: ['script', 'actions'], description: 'Created tool type' },
         createdFiles: { type: 'array', items: { type: 'string' }, description: 'Files generated on disk' },
         metadata: { type: 'object', description: 'Captured metadata about the new tool (schemas, configuration)' },
         notes: { type: 'array', items: { type: 'string' }, description: 'Helpful follow-up instructions for the user' }
@@ -69,18 +69,22 @@ export class CreateToolTool extends BaseAgentBuilderTool {
   async execute(rawArgs: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       const args = rawArgs as ToolBuilderRequest;
-      const { name, description, category, type, script, webAutomation } = args;
+      const { name, description, categories, type, inputSchema, outputSchema } = args;
 
-      if (!name || !description || !category || !type) {
-        return this.createErrorResult('name, description, category, and type are required fields.');
+      if (!name || !description || !type) {
+        return this.createErrorResult('name, description, and type are required fields.');
       }
 
-      if (type === 'script' && (!script || typeof script.code !== 'string' || !script.code.trim())) {
-        return this.createErrorResult('script.code is required when type=script.');
+      if (!Array.isArray(categories) || categories.length === 0 || !categories.every(cat => typeof cat === 'string' && cat.trim().length > 0)) {
+        return this.createErrorResult('categories must be a non-empty array of strings.');
       }
 
-      if (type === 'web_automation' && (!webAutomation?.wapActions || !Array.isArray(webAutomation.wapActions) || webAutomation.wapActions.length === 0)) {
-        return this.createErrorResult('webAutomation.wapActions must contain recorded actions when type=web_automation.');
+      if (!inputSchema || typeof inputSchema !== 'object') {
+        return this.createErrorResult('inputSchema is required.');
+      }
+
+      if (!outputSchema || typeof outputSchema !== 'object') {
+        return this.createErrorResult('outputSchema is required.');
       }
 
       const existingToolSummary = await this.getExistingToolSummary();
@@ -92,10 +96,10 @@ export class CreateToolTool extends BaseAgentBuilderTool {
       const creation = this.writeToolFiles({
         name,
         description,
-        category,
+        categories,
         type,
-        script,
-        webAutomation,
+        inputSchema,
+        outputSchema,
         sessionId: context?.sessionId,
         existingToolIds: existingToolSummary.ids
       });
@@ -128,10 +132,10 @@ export class CreateToolTool extends BaseAgentBuilderTool {
   private writeToolFiles(params: {
     name: string;
     description: string;
-    category: string;
+    categories: string[];
     type: string;
-    script?: ToolBuilderRequest['script'];
-    webAutomation?: ToolBuilderRequest['webAutomation'];
+    inputSchema: Record<string, unknown>;
+    outputSchema: Record<string, unknown>;
     sessionId?: string;
     existingToolIds: Set<string>;
   }): WriteToolResult {
@@ -151,46 +155,33 @@ export class CreateToolTool extends BaseAgentBuilderTool {
     let metadata: Record<string, unknown> = {
       name: params.name,
       description: params.description,
-      category: params.category,
+      categories: params.categories,
       type: params.type,
       sessionId,
       storagePath: `${sessionId}/${toolId}`,
-    };
+      inputSchema: params.inputSchema,
+      outputSchema: params.outputSchema,
+  };
 
     if (params.type === 'script') {
-      if (!params.script) {
-        throw new Error('Script configuration missing - provide script.code when type=script.');
-      }
-      const scriptConfig = params.script;
       const mainShPath = path.join(toolPath, 'main.sh');
-      fs.writeFileSync(mainShPath, `${scriptConfig.code}\n`, { encoding: 'utf-8', mode: 0o755 });
+      const defaultContent = '#!/bin/bash\n\n# TODO: implement your tool logic here.\n';
+      fs.writeFileSync(mainShPath, defaultContent, { encoding: 'utf-8', mode: 0o755 });
       createdFiles.push('main.sh');
       entryPoint = 'main.sh';
 
       metadata = {
         ...metadata,
         entryPoint,
-        inputSchema: sanitizeSchema(scriptConfig.parameters) || { type: 'object', properties: {} },
-        outputSchema: sanitizeSchema(scriptConfig.outputs) || { type: 'object', properties: {} },
-        language: scriptConfig.language || 'bash',
-        maxTimeout: scriptConfig.maxTimeout || 30000
       };
 
       notes.push('Edit main.sh to customize behaviour. It is executable and runs directly from the tool directory.');
     } else {
-      if (!params.webAutomation) {
-        throw new Error('webAutomation configuration missing - provide wapActions when type=web_automation.');
-      }
-      const automationConfig = params.webAutomation;
       const actionsPath = path.join(toolPath, 'main.actions');
       const actionsPayload = {
         version: 1,
         description: params.description,
-        actions: automationConfig.wapActions || [],
-        parameters: sanitizeSchema(automationConfig.parameters) || { type: 'object', properties: {} },
-        selectors: automationConfig.selectors || {},
-        baseUrl: automationConfig.baseUrl || '',
-        maxTimeout: automationConfig.maxTimeout || 60000,
+        actions: [],
         notes: [
           'Each action receives (inputs, history). Reference previous results via history[index].output.*',
           'Populate the actions array with browser tool invocations and provide required inputs.'
@@ -203,10 +194,6 @@ export class CreateToolTool extends BaseAgentBuilderTool {
       metadata = {
         ...metadata,
         entryPoint,
-        actionsPath: 'main.actions',
-        replayMode: actionsPayload.actions?.length ? (automationConfig.replayMode || 'smart') : undefined,
-        baseUrl: actionsPayload.baseUrl,
-        maxTimeout: actionsPayload.maxTimeout
       };
 
       notes.push('Populate main.actions with browser tool calls. Each action can reference prior outputs via the history object.');
@@ -222,7 +209,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
       toolId,
       toolPath,
       entryPoint,
-      type: params.type as 'script' | 'web_automation',
+      type: params.type as 'script' | 'actions',
       createdFiles,
       metadata,
       notes
@@ -275,42 +262,4 @@ export class CreateToolTool extends BaseAgentBuilderTool {
 
     return { ids, names };
   }
-}
-
-function sanitizeSchema(schema: any): any {
-  if (!schema || typeof schema !== 'object') {
-    return schema;
-  }
-
-  if (Array.isArray(schema)) {
-    return schema.map(sanitizeSchema);
-  }
-
-  const {
-    anyOf,
-    allOf,
-    oneOf,
-    properties,
-    items,
-    additionalProperties,
-    ...rest
-  } = schema;
-
-  const result: any = { ...rest };
-
-  if (properties && typeof properties === 'object') {
-    result.properties = Object.fromEntries(
-      Object.entries(properties).map(([key, value]) => [key, sanitizeSchema(value)])
-    );
-  }
-
-  if (typeof items !== 'undefined') {
-    result.items = sanitizeSchema(items);
-  }
-
-  if (typeof additionalProperties === 'object') {
-    result.additionalProperties = sanitizeSchema(additionalProperties);
-  }
-
-  return result;
 }

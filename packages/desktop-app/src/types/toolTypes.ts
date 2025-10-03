@@ -1,4 +1,4 @@
-import { ExtendedJSONSchema, JSONRPCResponse, RequestOptions } from '@aglit-ai/types';
+import { ExtendedJSONSchema, JSONRPCResponse } from '@aglit-ai/types';
 
 // MCP Connection interface
 export interface MCPConnection {
@@ -36,6 +36,3 @@ export interface MCPProvider {
 export type ToolExecutionResult = JSONRPCResponse;
 export type ToolExecutionSuccess = JSONRPCResponse;
 export type ToolExecutionError = JSONRPCResponse;
-
-// Request options type re-export
-export type { RequestOptions };
