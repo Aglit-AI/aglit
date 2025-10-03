@@ -5,7 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
-import { AgentToolContext, ApiKey, CompareVersionsResponse, PathManager } from '@aglit-ai/types';
+import { AgentConfig, AgentToolContext, ApiKey, CompareVersionsResponse, PathManager } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -1112,6 +1112,15 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
       const originalQuery: string = query;
 
+      let agentConfig: AgentConfig | undefined;
+      try {
+        const fetched = await agentManagementService.getAgent(agentId);
+        agentConfig = fetched ?? undefined;
+      } catch (agentLookupError) {
+        console.warn('⚠️ [AgentRouter] Unable to fetch agent config for system prompt:', agentLookupError);
+      }
+      const systemPromptForSession = agentConfig?.systemPrompt?.trim();
+
       // Execute CLI with streaming output
       await new Promise<void>((resolve) => {
         const { spawn } = require('child_process');
@@ -1125,6 +1134,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         if (!sessionDirectoryAlreadyExisted) {
           fs.mkdirSync(sessionPath, { recursive: true });
         }
+
+        let pendingSystemMessage: string | null = null;
 
         const sessionConfigPath = path.join(sessionPath, 'session-config.json');
         type SessionConfig = {
@@ -1368,6 +1379,24 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           args.push(combinedPrompt);
         }
 
+        // Log system prompt (only once per conversation) and then the user's message
+        if (!hasConversationHistory && systemPromptForSession) {
+          const systemEntry = {
+            role: 'system' as const,
+            content: systemPromptForSession,
+            timestamp: new Date().toISOString(),
+            metadata: {
+              provider: effectiveProvider,
+              mode: 'one-shot',
+              ...(effectiveModel ? { model: effectiveModel } : {}),
+              agentId,
+              messageType: 'system_prompt'
+            }
+          };
+          fs.appendFileSync(conversationLogPath, JSON.stringify(systemEntry) + '\n', 'utf-8');
+          pendingSystemMessage = systemPromptForSession;
+        }
+
         // Log the user's message to conversation.jsonl
         const userLogEntry = {
           role: 'user',
@@ -1444,13 +1473,24 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           }
 
           try {
-            const previewType = typeof event?.type === 'string' ? event.type : 'unknown';
-            console.log('[One-shot][SSE]', previewType, JSON.stringify(event).slice(0, 200));
+            // Only log non-verbose events (skip thinking_full_replace spam)
+            const eventType = typeof event?.type === 'string' ? event.type : 'unknown';
+            const shouldLog = !['thinking_full_replace', 'thinking'].includes(eventType);
+
+            if (shouldLog) {
+              console.log('[One-shot][SSE]', eventType, JSON.stringify(event).slice(0, 200));
+            }
+
             res.write(`data: ${JSON.stringify(event)}\n\n`);
           } catch (writeError) {
             console.warn('⚠️ [AgentRouter] Failed to send SSE event:', writeError);
           }
         };
+
+        if (pendingSystemMessage) {
+          safeWrite({ type: 'system_message', data: pendingSystemMessage, provider: effectiveProvider });
+          pendingSystemMessage = null;
+        }
 
         if (effectiveProvider === 'codex') {
           const previewSource = codexPromptForLogging ?? (typeof originalQuery === 'string' ? originalQuery : '');
@@ -1847,6 +1887,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         let lastClaudeThinkingSnapshot = '';
         let claudeLastFlush = Date.now();
         let pendingClaudeSnapshot: string | null = null;
+        let claudeBuffer = '';
 
         const safeParseJson = (value: string) => {
           try {
@@ -2119,24 +2160,50 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           }
 
           if (isClaudeProvider) {
-            const cleaned = removeStatusLines(strippedChunk).trim();
-            if (!cleaned) {
+            claudeBuffer += strippedChunk;
+
+            const ignoredPatterns = [
+              /^✢ .*\(esc to interrupt/i,
+              /^✳ .*\(esc to interrupt/i,
+              /^✶ .*\(esc to interrupt/i,
+              /^✻ .*\(esc to interrupt/i,
+              /^✽ .*\(esc to interrupt/i,
+              /^Try \".*\"$/i,
+              /bypass permissions on/i,
+              /Auto-updating/i
+            ];
+
+            const cleanedSnapshot = removeStatusLines(claudeBuffer)
+              .split('\n')
+              .map(line => line.trimEnd())
+              .filter(line => line && !ignoredPatterns.some(pattern => pattern.test(line)))
+              .join('\n')
+              .trim();
+
+            if (!cleanedSnapshot) {
               return;
             }
 
-            const suppressedFragments = ['bypass permissions on', 'Auto-updating'];
-            if (suppressedFragments.some(fragment => cleaned.includes(fragment))) {
-              return;
-            }
+            pendingClaudeSnapshot = cleanedSnapshot;
 
-            pendingClaudeSnapshot = cleaned;
             const now = Date.now();
-            if (!lastClaudeThinkingSnapshot || now - claudeLastFlush >= 5000) {
-              lastClaudeThinkingSnapshot = cleaned;
-              claudeLastFlush = now;
-              pendingClaudeSnapshot = null;
-              safeWrite({ type: 'thinking_full_replace', data: cleaned, provider: effectiveProvider });
+            const timeElapsed = now - claudeLastFlush;
+            const snapshotChanged = cleanedSnapshot !== lastClaudeThinkingSnapshot;
+
+            if (!lastClaudeThinkingSnapshot || timeElapsed >= 5000 || cleanedSnapshot.length < lastClaudeThinkingSnapshot.length) {
+              if (snapshotChanged) {
+                lastClaudeThinkingSnapshot = cleanedSnapshot;
+                claudeLastFlush = now;
+                pendingClaudeSnapshot = null;
+                safeWrite({ type: 'thinking_full_replace', data: cleanedSnapshot, provider: effectiveProvider });
+              }
             }
+
+            const MAX_BUFFER_LENGTH = 20000;
+            if (claudeBuffer.length > MAX_BUFFER_LENGTH) {
+              claudeBuffer = claudeBuffer.slice(-MAX_BUFFER_LENGTH);
+            }
+
             return;
           }
 
@@ -2248,13 +2315,14 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             }
           }
 
-          if (isClaudeProvider && pendingClaudeSnapshot) {
-            const snapshot = removeStatusLines(pendingClaudeSnapshot).trim();
+          if (isClaudeProvider) {
+            const snapshot = (pendingClaudeSnapshot || removeStatusLines(claudeBuffer).trim()) ?? '';
             if (snapshot && snapshot !== lastClaudeThinkingSnapshot) {
               lastClaudeThinkingSnapshot = snapshot;
               safeWrite({ type: 'thinking_full_replace', data: snapshot, provider: effectiveProvider });
             }
             pendingClaudeSnapshot = null;
+            claudeBuffer = '';
           }
 
           cleanupResources();
@@ -2296,6 +2364,9 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
           const assistantResponseForLog = removeStatusLines(assistantResponse).replace(/[\s\u00A0]+$/, '');
 
+          console.log('🔍 [AgentRouter] Assistant response length:', assistantResponse.length);
+          console.log('🔍 [AgentRouter] After filtering length:', assistantResponseForLog.length);
+
           if (assistantResponseForLog.trim()) {
             try {
               const assistantTimestamp = latestToolTimestamp
@@ -2319,6 +2390,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             } catch (error) {
               console.warn('⚠️  [AgentRouter] Failed to log assistant response:', error);
             }
+          } else {
+            console.warn('⚠️  [AgentRouter] No assistant response to log (empty after filtering)');
           }
 
           safeWrite({

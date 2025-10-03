@@ -19,12 +19,14 @@ function ExamplePhraseCarousel({
   phrases,
   agentId,
   agentName,
-  onPhraseClick
+  onPhraseClick,
+  variant = 'default'
 }: {
   phrases?: string[];
   agentId: string;
   agentName: string;
   onPhraseClick: (agentId: string, phrase: string) => void;
+  variant?: 'default' | 'hero';
 }) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isVisible, setIsVisible] = useState(true);
@@ -33,16 +35,12 @@ function ExamplePhraseCarousel({
     if (!phrases || phrases.length <= 1) return;
 
     const interval = setInterval(() => {
-      // Fade out
       setIsVisible(false);
-
-      // Change phrase after fade out
       setTimeout(() => {
-        setCurrentIndex((prev) => (prev + 1) % phrases.length);
-        // Fade in
+        setCurrentIndex(prev => (prev + 1) % phrases.length);
         setIsVisible(true);
       }, 400);
-    }, 5000); // Change phrase every 5 seconds
+    }, 5000);
 
     return () => clearInterval(interval);
   }, [phrases]);
@@ -54,27 +52,40 @@ function ExamplePhraseCarousel({
     ? normalizedPhrase.charAt(0).toUpperCase() + normalizedPhrase.slice(1)
     : '';
 
+  const isHero = variant === 'hero';
+  const containerClasses = isHero
+    ? `relative w-full transition-all duration-500 ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'}`
+    : `text-left overflow-hidden w-full transition-all duration-400 ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'}`;
+
+  const textClasses = isHero
+    ? 'text-sm italic text-blue-200/90 cursor-pointer hover:text-blue-100 hover:underline '
+    : 'text-xs italic text-blue-200/70 cursor-pointer hover:text-blue-200 hover:underline line-clamp-2 w-full text-left';
+
   return (
-    <div className="overflow-hidden w-full">
-      <p
+    <div className={containerClasses}>
+      <button
+        type="button"
         onClick={() => {
           if (displayPhrase) {
             onPhraseClick(agentId, displayPhrase);
           }
         }}
-        className={`text-xs italic text-blue-200/70 cursor-pointer hover:text-blue-200 hover:underline transition-all duration-400 line-clamp-2 w-full ${
-          isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'
-        }`}
+        className={`${textClasses} focus:outline-none transition-colors duration-300`}
       >
-        "{displayPhrase}"
-      </p>
+        “{displayPhrase}”
+      </button>
     </div>
   );
 }
 
 export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const AGENT_BUILDER_ID = 'agent-builder';
-  const TOOL_BUILDER_ID = 'tool-builder';
+const TOOL_BUILDER_ID = 'tool-builder';
+const TOOL_BUILDER_SAMPLE_PHRASES: string[] = [
+  'Make a tool that says things out loud',
+  'Make a tool that gets the top 10 stocks today from Yahoo Finance',
+  'Watch what I do in the browser and make a tool for it'
+];
 
   const agents = useAgentStore(state => state.agents);
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
@@ -459,6 +470,19 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-700" />
                   <span className="tracking-wide">Build a Tool</span>
                 </button>
+              </div>
+
+              <div
+                className="mx-auto mt-5 w-full max-w-md opacity-0 animate-fade-in-up"
+                style={{ animationDelay: '1.1s' }}
+              >
+                <ExamplePhraseCarousel
+                  phrases={TOOL_BUILDER_SAMPLE_PHRASES}
+                  agentId={TOOL_BUILDER_ID}
+                  agentName="Tool Builder"
+                  onPhraseClick={handlePhraseClick}
+                  variant="hero"
+                />
               </div>
             </div>
           </div>
