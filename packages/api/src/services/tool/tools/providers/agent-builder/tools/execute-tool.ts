@@ -94,9 +94,8 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
 
       try {
         // Execute the tool with provided parameters
-        executionResult = await this.toolsProviderService!.executeProviderTool(
-          tool.providerId,
-          tool.name,
+        executionResult = await this.toolsProviderService!.executeTool(
+          tool.name,  // Use tool.name which is the full tool ID
           parameters,
           {
             ...context,

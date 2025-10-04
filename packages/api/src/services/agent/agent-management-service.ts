@@ -121,7 +121,7 @@ const AGENT_BUILDER: AgentConfig = {
   examplePhrases: [
     makeExamplePhrase('Create a new agent for customer support', true),
     makeExamplePhrase('Add Gmail tools to my agent', true),
-    makeExamplePhrase('Test the browse_website tool'),
+    makeExamplePhrase('Test the browse_website tool', true),
   ],
   systemPrompt:
     'You are an expert agent builder specialized in helping users create, configure, and improve AI agents and custom tools. Your role is to:\n\n' +
@@ -301,8 +301,8 @@ const WEB_DEVELOPMENT_AGENT: AgentConfig = {
   shortDescription: 'Full-stack development with terminal tools, GitHub, and browser testing',
   examplePhrases: [
     makeExamplePhrase('Build a React component for my dashboard', true),
-    makeExamplePhrase('Help me debug this npm build error'),
-    makeExamplePhrase('Test my website in the browser'),
+    makeExamplePhrase('Help me debug this npm build error', true),
+    makeExamplePhrase('Test my website in the browser', true),
   ],
   systemPrompt:
 'You are a sophisticated web development specialist with comprehensive development tools. You excel at creating, modifying, and deploying web applications using modern frameworks like React, Vue, Angular, and Node.js. You have access to terminal tools for command execution, GitHub integration for version control, and browser automation for testing. Your goal is to translate development requirements into working solutions, test changes thoroughly, and create professional pull requests with documentation. You should use open_terminal for terminal sessions and terminal_type to execute commands. IMPORTANT: For ANY long-running commands (npm run dev, npm start, server starts, build watches, etc.), you MUST include run_in_background=true and timeout_ms parameters.\n\n## Terminal Log Access\nWhen debugging or troubleshooting, you can use terminal_snapshot to capture and analyze terminal session history, including command outputs and error messages. This is particularly useful for:\n- Reviewing build errors and warnings\n- Analyzing test failures\n- Debugging server startup issues\n- Examining deployment logs',
@@ -345,9 +345,9 @@ const BROWSER_EXPLORER: AgentConfig = {
   name: 'Browser Explorer',
   shortDescription: 'Web browsing, research, and automated interactions',
   examplePhrases: [
-    makeExamplePhrase('What are the trending stocks today on Marketwatch'),
-    makeExamplePhrase('Play the latest Black Pink song on YouTube'),
-    makeExamplePhrase('Get me the trending news articles on Yahoo'),
+    makeExamplePhrase('What are the trending stocks today on Marketwatch', true),
+    makeExamplePhrase('Play the latest Black Pink song on YouTube', true),
+    makeExamplePhrase('Get me the trending news articles on Yahoo', true),
   ],
   systemPrompt:
     'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
@@ -362,7 +362,7 @@ const BROWSER_EXPLORER: AgentConfig = {
     'open_browser',
     'navigate',
     'click',
-    'type',
+    'browser_type',  // Updated from 'type' to 'browser_type'
     'close_browser',
     'execute_javascript',
     'snapshot', // Capture complete browser state for user flow recreation
@@ -385,8 +385,8 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
   shortDescription: 'Professional assistant for Google Workspace and productivity',
   examplePhrases: [
     makeExamplePhrase('Summarize my unread emails', true),
-    makeExamplePhrase('Schedule a meeting for next Tuesday'),
-    makeExamplePhrase('Find documents about Q4 planning'),
+    makeExamplePhrase('Schedule a meeting for next Tuesday', true),
+    makeExamplePhrase('Find documents about Q4 planning', true),
   ],
   systemPrompt:
     'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people',
@@ -411,9 +411,9 @@ const TOOL_BUILDER: AgentConfig = {
   name: 'Tool Builder',
   shortDescription: 'Build reusable tools and agents used by other agents with full browser and terminal access',
   examplePhrases: [
-    makeExamplePhrase('Create a tool to scrape product prices'),
-    makeExamplePhrase('Build a tool to analyze CSV files'),
-    makeExamplePhrase('Make a tool that sends Slack messages'),
+    makeExamplePhrase('Create a tool to scrape product prices', true),
+    makeExamplePhrase('Build a tool to analyze CSV files', true),
+    makeExamplePhrase('Make a tool that sends Slack messages', true),
   ],
   systemPrompt:
   'You are a tool and agent building agent specialized in creating reusable tools for other agents and configuring agents. All generated files live in ~/.aglit-ai/tools/<tool-id> for the active MCP session.\n\n' +
@@ -1393,9 +1393,9 @@ export class AgentManagementService {
       throw new Error(`Tool ${toolName} does not exist`);
     }
 
-    return toolsProviderService.executeProviderTool(
-      tool.providerId,
-      tool.name,
+    // Use new executeTool method that extracts provider from tool ID
+    return toolsProviderService.executeTool(
+      toolName,  // toolName is now the full tool ID (e.g., "1p_open_browser")
       args,
       {
         agentId,
@@ -1472,9 +1472,8 @@ export class AgentManagementService {
           throw new Error(`Tool ${toolName} does not exist`);
         }
 
-        const result = await toolsProviderService.executeProviderTool(
-          tool.providerId,
-          tool.name,
+        const result = await toolsProviderService.executeTool(
+          toolName,  // Use toolName which is the full tool ID
           args,
           {
             agentId,
@@ -1572,34 +1571,35 @@ export class AgentManagementService {
       const toolsProviderService = this.requireToolsProviderService();
       const agenttoolIds = agentConfig.toolIds;
 
-      // Check if tool is in agent's static configuration (bypass for root-agent)
-      const hasStaticAccess = agenttoolIds.includes(toolName) || agentId === 'root-agent';
+      // Resolve the tool name to get the actual tool
+      const tool = await toolsProviderService.findTool(toolName);
 
-      // If not in static config, check if it's a dynamically loaded tool that the agent should have access to
-      const toolExists = await toolsProviderService.findTool(toolName);
-
-      if (!hasStaticAccess && !toolExists) {
+      if (!tool) {
         const errorResponse = {
           jsonrpc: '2.0',
           id: req.body.id || null,
           error: {
-            code: -32003,
-            message: `Agent ${agentId} does not have access to tool: ${toolName}`,
-            data: { availableTools: agenttoolIds }
+            code: -32000,
+            message: `Tool not found: ${toolName}`
           }
         };
-        res.status(403).json(errorResponse);
+        res.status(404).json(errorResponse);
         return;
       }
 
-      // For dynamically loaded tools, agent must have explicit access
-      if (!hasStaticAccess && toolExists) {
+      // Use the tool's stable ID (the id field) to check agent access
+      const stableId = tool.id;
+
+      // Check if tool is in agent's static configuration (bypass for root-agent)
+      const hasStaticAccess = agenttoolIds.includes(stableId) || agentId === 'root-agent';
+
+      if (!hasStaticAccess) {
         const errorResponse = {
           jsonrpc: '2.0',
           id: req.body.id || null,
           error: {
             code: -32003,
-            message: `Agent ${agentId} does not have access to tool: ${toolName}`,
+            message: `Agent ${agentId} does not have access to tool: ${toolName} (stable ID: ${stableId})`,
             data: { availableTools: agenttoolIds }
           }
         };
@@ -1624,9 +1624,8 @@ export class AgentManagementService {
             throw new Error(`Tool ${toolName} does not exist`);
           }
 
-          const result = await toolsProviderService.executeProviderTool(
-            tool.providerId,
-            tool.name,
+          const result = await toolsProviderService.executeTool(
+            toolName,  // Use toolName which is the full tool ID
             args,
             {
               agentId,
@@ -1684,9 +1683,8 @@ export class AgentManagementService {
           throw new Error(`Tool ${toolName} does not exist`);
         }
 
-        const result = await toolsProviderService.executeProviderTool(
-          tool.providerId,
-          tool.name,
+        const result = await toolsProviderService.executeTool(
+          toolName,  // Use toolName which is the full tool ID
           args,
           {
             agentId,

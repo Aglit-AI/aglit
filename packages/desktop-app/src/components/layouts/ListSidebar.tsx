@@ -214,6 +214,22 @@ export function ListSidebar<T extends BaseListItem>({
 
   const itemRenderer = renderItem || defaultRenderItem;
 
+  // Scroll to selected item when selectedId changes
+  React.useEffect(() => {
+    if (!selectedId || !containerRef.current) return;
+
+    const container = containerRef.current;
+    const selectedElement = container.querySelector(`[data-item-id="${selectedId}"]`);
+
+    if (selectedElement) {
+      selectedElement.scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest',
+        inline: 'nearest'
+      });
+    }
+  }, [selectedId]);
+
   return (
     <>
       {/* Header */}
@@ -320,6 +336,7 @@ export function ListSidebar<T extends BaseListItem>({
                         key={itemKey}
                         data-virtualized-item
                         data-item-index={virtualItem.index}
+                        data-item-id={itemId}
                         style={{
                           height: `${virtualItem.size}px`,
                           width: '100%',
@@ -363,6 +380,7 @@ export function ListSidebar<T extends BaseListItem>({
                               key={itemKey}
                               data-virtualized-item
                               data-item-index={index}
+                              data-item-id={itemId}
                               style={{ width: '100%' }}
                             >
                               {itemRenderer(item, isSelected, clickHandler || emptyClick)}
@@ -390,6 +408,7 @@ export function ListSidebar<T extends BaseListItem>({
                       key={itemKey}
                       data-virtualized-item
                       data-item-index={index}
+                      data-item-id={itemId}
                       style={{ width: '100%' }}
                     >
                       {itemRenderer(item, isSelected, clickHandler || emptyClick)}

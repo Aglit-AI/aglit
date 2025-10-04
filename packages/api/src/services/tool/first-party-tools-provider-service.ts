@@ -9,6 +9,7 @@ import {
   ToolProviderAdapter,
   normalizeProviderId,
   normalizeToolName,
+  buildToolId,
 } from './tool-provider-types';
 import { OAuthManager } from './tools/auth/oauth-manager';
 import { AgentBuilderProvider } from './tools/providers/agent-builder/agent-builder-provider';
@@ -47,7 +48,6 @@ export interface FirstPartyToolProvider {
 }
 
 export type RegisteredTool = ProviderTool & {
-  legacyName: string;
   execute: (args: Record<string, any>, context: ToolExecutionContext) => Promise<CallToolResult>;
 };
 
@@ -68,13 +68,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   }
 
   private resolveCanonicalProviderId(originalId: string): { canonical: string; normalized: string } {
-    if (FIRST_PARTY_META_PROVIDERS.has(originalId)) {
-      const canonical = '1p-tools';
-      return { canonical, normalized: normalizeProviderId(canonical) };
-    }
-
-    const mapped = PROVIDER_CANONICAL_MAP[originalId];
-    const canonical = mapped ? mapped : originalId;
+    // All first-party tools should be under the '1p' provider
+    const canonical = '1p';
     const normalized = normalizeProviderId(canonical);
     return { canonical, normalized };
   }
@@ -128,29 +123,27 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     }
 
     for (const tool of provider.getTools()) {
-      const toolId = tool.id
       const displayName = tool.displayName || tool.name;
       const normalizedName = normalizeToolName(tool.name || displayName);
-      const providerKey = canonicalProviderId;
-      const canonicalName = `${providerKey}:${tool.name || normalizedName}`;
+
+      // Build new-style tool ID: 1p_<tool_name>
+      const toolId = buildToolId('1p', normalizedName);
+      const canonicalName = toolId;  // Use the new tool ID as the canonical name
 
       if (this.tools.has(canonicalName)) {
         throw new Error(`Duplicate tool registration detected for ${canonicalName}`);
       }
 
       const shortDescription = tool.shortDescription || tool.description?.slice(0, 100) || '';
-      const legacyToolName = tool.name || normalizedName;
 
       const registered: RegisteredTool = {
         ...tool,
-        id: toolId,
-        name: canonicalName,
-        displayName,
-        providerId: canonicalProviderId,
-        normalizedName,
+        id: normalizedName,  // Keep stable ID for agent access checks
+        name: canonicalName,  // Full tool ID for execution
+        displayName: tool.displayName || tool.name, // Legacy tools use to populate name
+        providerId: "1p",
         shortDescription,
         requiresAuth: tool.requiresAuth ?? provider.requiresAuth,
-        legacyName: legacyToolName,
         execute: async (args: Record<string, any>, context: ToolExecutionContext) => {
           let finalArgs = args;
 
@@ -192,7 +185,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
             tool.validateArgs(finalArgs);
           }
 
-          const result = await provider.executeTool(legacyToolName, finalArgs, undefined, context);
+          const result = await provider.executeTool(normalizedName, finalArgs, undefined, context);
 
           if (this.storageManager && context?.agentId) {
             const sessionId = context.sessionId || 'default-session';
@@ -215,24 +208,24 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
 
       // Register aliases for compatibility
       this.registerAlias(canonicalName, registered.name);
-      this.registerAlias(legacyToolName, registered.name);
-      this.registerAlias(`${originalProviderId}:${legacyToolName}`, registered.name);
-      this.registerAlias(`${providerKey}:${legacyToolName}`, registered.name);
-      this.registerAlias(`${normalizeProviderId(originalProviderId)}:${legacyToolName}`, registered.name);
+      this.registerAlias(normalizedName, registered.name);
+      this.registerAlias(`${originalProviderId}:${normalizedName}`, registered.name);
+      this.registerAlias(`${canonicalProviderId}:${normalizedName}`, registered.name);
+      this.registerAlias(`${normalizeProviderId(originalProviderId)}:${normalizedName}`, registered.name);
       this.registerAlias(`${normalizedProviderId}:${normalizedName}`, registered.name);
       for (const [legacyProviderId, mappedCanonical] of Object.entries(PROVIDER_CANONICAL_MAP)) {
         if (mappedCanonical === canonicalProviderId) {
-          this.registerAlias(`${legacyProviderId}:${legacyToolName}`, registered.name);
-          this.registerAlias(`${normalizeProviderId(legacyProviderId)}:${legacyToolName}`, registered.name);
-          if (displayName && displayName !== legacyToolName) {
+          this.registerAlias(`${legacyProviderId}:${normalizedName}`, registered.name);
+          this.registerAlias(`${normalizeProviderId(legacyProviderId)}:${normalizedName}`, registered.name);
+          if (displayName && displayName !== normalizedName) {
             this.registerAlias(`${legacyProviderId}:${displayName}`, registered.name);
             this.registerAlias(`${normalizeProviderId(legacyProviderId)}:${displayName}`, registered.name);
           }
         }
       }
-      if (displayName && displayName !== legacyToolName) {
+      if (displayName && displayName !== normalizedName) {
         this.registerAlias(displayName, registered.name);
-        this.registerAlias(`${providerKey}:${displayName}`, registered.name);
+        this.registerAlias(`${canonicalProviderId}:${displayName}`, registered.name);
         this.registerAlias(`${originalProviderId}:${displayName}`, registered.name);
         this.registerAlias(`${normalizeProviderId(originalProviderId)}:${displayName}`, registered.name);
       }
@@ -247,8 +240,12 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       const displayName = canonical === '1p-tools'
         ? 'First-Party Tools'
         : canonical.split('-').map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
+
+      // Use '1p' as the provider ID for consistency with tool naming
+      const providerId = canonical === '1p-tools' ? '1p' : canonical;
+
       return {
-        id: canonical,
+        id: providerId,
         displayName,
         originalId: provider.name,
         type: 'first-party',

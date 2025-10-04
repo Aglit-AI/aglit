@@ -139,13 +139,29 @@ function setupMCPHandlers(server: Server) {
       }
 
       // Convert tool IDs to MCP tool format with full metadata
-      const tools = toolIds.map((toolId: string) => {
-        const context = toolContexts[toolId] || {};
-        const toolMetadata = toolMetadataMap.get(toolId);
+      // Tool IDs in agent config are stable short names (e.g., "open_browser")
+      // We need to resolve them to full tool names (e.g., "1p_open_browser")
+      const tools = toolIds.map((stableId: string) => {
+        const context = toolContexts[stableId] || {};
+
+        // Find the tool by matching the stable ID against the tool's name suffix
+        // e.g., stableId "open_browser" matches tool.name "1p_open_browser"
+        const toolMetadata = allTools.find((t: any) => {
+          // Check if it's an exact match
+          if (t.id === stableId || t.name === stableId) return true;
+
+          // Check if the tool name ends with the stable ID (e.g., "1p_open_browser" ends with "_open_browser")
+          if (t.name?.endsWith(`_${stableId}`)) return true;
+
+          return false;
+        });
+
+        // Use the tool's full name (e.g., "1p_open_browser") not the stable ID
+        const fullToolName = toolMetadata?.name || stableId;
 
         return {
-          name: toolId,
-          description: context.customDescription || toolMetadata?.description || `Tool: ${toolId}`,
+          name: fullToolName,  // Use the full tool ID from metadata
+          description: context.customDescription || toolMetadata?.description || `Tool: ${fullToolName}`,
           inputSchema: toolMetadata?.inputSchema || {
             type: 'object',
             properties: {},
@@ -167,10 +183,10 @@ function setupMCPHandlers(server: Server) {
 
   server.setRequestHandler(CallToolRequestSchema, async (request: any) => {
     try {
-      const toolName = request.params.name;
+      const toolId = request.params.name;  // Tool ID is now the full ID (e.g., "1p_open_browser")
       const args = request.params.arguments || {};
 
-      process.stderr.write(`🔧 [MCP Stdio] Executing tool: ${toolName} with args: ${JSON.stringify(args)}${agentVersion ? ` (version: ${agentVersion})` : ''}\n`);
+      process.stderr.write(`🔧 [MCP Stdio] Executing tool: ${toolId} with args: ${JSON.stringify(args)}${agentVersion ? ` (version: ${agentVersion})` : ''}\n`);
 
       // Call the agent tool execution endpoint with version support
       const versionPath = agentVersion ? `/${agentVersion}` : '';
@@ -181,7 +197,7 @@ function setupMCPHandlers(server: Server) {
           jsonrpc: '2.0',
           id: 1,
           params: {
-            name: toolName,
+            name: toolId,  // Pass the full tool ID directly
             arguments: args,
           },
           context: {
@@ -199,7 +215,7 @@ function setupMCPHandlers(server: Server) {
       process.stderr.write(`🔍 [MCP Stdio] Session path from env: ${process.env.AGLIT_SESSION_PATH || 'NOT SET'}\n`);
       process.stderr.write(`🔍 [MCP Stdio] Using session path: ${sessionPath || process.env.AGLIT_SESSION_PATH || 'NONE'}\n`);
 
-      process.stderr.write(`✅ [MCP Stdio] Tool execution completed: ${toolName}\n`);
+      process.stderr.write(`✅ [MCP Stdio] Tool execution completed: ${toolId}\n`);
 
       // The backend now returns properly formatted MCP responses via ToolsProviderService
       // We can use the response directly

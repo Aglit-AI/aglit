@@ -605,8 +605,6 @@ export function ToolsPage() {
     setInitialFormState,
   ]);
 
-  console.log(tools)
-
   // Details form state (similar to AgentsPage)
   const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [detailsFormData, setDetailsFormData] = useState<DetailsFormData>({
@@ -666,12 +664,15 @@ export function ToolsPage() {
       setTools(combined);
       setLoading(false);
 
+      // Always default to first available tool if no selection exists
       const firstValidTool = combined.find(tool => Boolean(tool.id)) || null;
 
       setSelectedToolId(prev => {
+        // If there's a previous selection and it still exists, keep it
         if (prev && combined.some(tool => tool.id === prev)) {
           return prev;
         }
+        // Otherwise, default to first available tool
         return firstValidTool?.id ?? null;
       });
     } catch (loadError) {
