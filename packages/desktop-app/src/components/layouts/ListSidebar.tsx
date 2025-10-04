@@ -49,18 +49,23 @@ const DefaultListItem = React.memo(function DefaultListItem<T extends BaseListIt
           </div>
           {showTags && item.tags && item.tags.length > 0 && (
             <div className="flex flex-wrap gap-1 mt-2">
-              {item.tags.slice(0, 2).map(tag => (
-                <span
-                  key={tag.id}
-                  className={`text-xs px-2 py-0.5 rounded-full ${
-                    isSelected
-                      ? 'bg-white/20 text-white'
-                      : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300'
-                  }`}
-                >
-                  {tag.name}
-                </span>
-              ))}
+              {item.tags.slice(0, 2).map((tag, index) => {
+                const tagId = typeof tag === 'string' ? tag : tag.id;
+                const tagLabel = typeof tag === 'string' ? tag : tag.name;
+
+                return (
+                  <span
+                    key={tagId ?? `tag-${index}`}
+                    className={`text-xs px-2 py-0.5 rounded-full ${
+                      isSelected
+                        ? 'bg-white/20 text-white'
+                        : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300'
+                    }`}
+                  >
+                    {tagLabel}
+                  </span>
+                );
+              })}
               {item.tags.length > 2 && (
                 <span
                   className={`text-xs px-2 py-0.5 rounded-full ${
@@ -189,8 +194,8 @@ export function ListSidebar<T extends BaseListItem>({
       return measuredHeight;
     });
 
-    // Batch state updates to avoid setState in render
     if (!hasMeasurements && shouldVirtualize) {
+      // Batch state updates to avoid setState during render warnings
       queueMicrotask(() => setHasMeasurements(true));
     }
   }, [virtualItems, allItems, shouldVirtualize, hasMeasurements]);
@@ -208,10 +213,14 @@ export function ListSidebar<T extends BaseListItem>({
   const clickHandlers = React.useMemo(() => {
     const handlers = new Map<string, () => void>();
     allItems.forEach(item => {
-      handlers.set(item.id, () => onSelect(item.id));
+      if (item?.id) {
+        handlers.set(item.id, () => onSelect(item.id));
+      }
     });
     return handlers;
   }, [allItems, onSelect]);
+
+  const noopHandler = React.useCallback(() => undefined, []);
 
   const itemRenderer = renderItem || defaultRenderItem;
 
@@ -307,10 +316,18 @@ export function ListSidebar<T extends BaseListItem>({
                 <div className="flex flex-col gap-2">
                   {virtualItems.map(virtualItem => {
                     const item = allItems[virtualItem.index];
-                    const isSelected = selectedId === item.id;
+                    if (!item) {
+                      return null;
+                    }
+
+                    const itemId = item.id;
+                    const itemKey = itemId ? `${virtualItem.index}-${itemId}` : `virtual-item-${virtualItem.index}`;
+                    const handler = itemId ? clickHandlers.get(itemId) : undefined;
+                    const isSelected = itemId ? selectedId === itemId : false;
+
                     return (
                       <div
-                        key={item.id}
+                        key={itemKey}
                         data-virtualized-item
                         data-item-index={virtualItem.index}
                         style={{
@@ -320,7 +337,7 @@ export function ListSidebar<T extends BaseListItem>({
                           alignItems: 'stretch'
                         }}
                       >
-                        {itemRenderer(item, isSelected, clickHandlers.get(item.id)!)}
+                        {itemRenderer(item, isSelected, handler ?? noopHandler)}
                       </div>
                     );
                   })}
@@ -328,46 +345,64 @@ export function ListSidebar<T extends BaseListItem>({
               </VirtualizedContainer>
             ) : hasSections ? (
               <div className="space-y-4">
-                {sectionData.map(section => (
-                  <div key={section.id}>
-                    <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wider mb-2 px-1">
-                      {section.label}
-                    </div>
-                    {section.description && (
-                      <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mb-2 px-1 leading-relaxed">
-                        {section.description}
+                {sectionData.map((section, sectionIndex) => {
+                  const sectionKey = section.id ?? `${section.label ?? 'section'}-${sectionIndex}`;
+
+                  return (
+                    <div key={sectionKey}>
+                      <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wider mb-2 px-1">
+                        {section.label}
                       </div>
-                    )}
-                    <div className="flex flex-col gap-2" key={`section-items-${section.id}`}>
-                      {section.items.map((item, index) => {
-                        const isSelected = selectedId === item.id;
-                        return (
-                          <div
-                            key={item.id}
-                            data-virtualized-item
-                            data-item-index={index}
-                            style={{ width: '100%' }}
-                          >
-                            {itemRenderer(item, isSelected, clickHandlers.get(item.id)!)}
-                          </div>
-                        );
-                      })}
+                      {section.description && (
+                        <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mb-2 px-1 leading-relaxed">
+                          {section.description}
+                        </div>
+                      )}
+                      <div className="flex flex-col gap-2" key={`section-items-${sectionKey}`}>
+                        {section.items.map((item, index) => {
+                          if (!item) {
+                            return null;
+                          }
+
+                          const itemId = item.id;
+                          const itemKey = itemId ? `${sectionKey}-${itemId}` : `${sectionKey}-item-${index}`;
+                          const handler = itemId ? clickHandlers.get(itemId) : undefined;
+                          const isSelected = itemId ? selectedId === itemId : false;
+                          return (
+                            <div
+                              key={itemKey}
+                              data-virtualized-item
+                              data-item-index={index}
+                              style={{ width: '100%' }}
+                            >
+                              {itemRenderer(item, isSelected, handler ?? noopHandler)}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div className="flex flex-col gap-2">
                 {allItems.map((item, index) => {
-                  const isSelected = selectedId === item.id;
+                  if (!item) {
+                    return null;
+                  }
+
+                  const itemId = item.id;
+                  const itemKey = itemId ? `flat-${itemId}` : `list-item-${index}`;
+                  const handler = itemId ? clickHandlers.get(itemId) : undefined;
+                  const isSelected = itemId ? selectedId === itemId : false;
                   return (
                     <div
-                      key={item.id}
+                      key={itemKey}
                       data-virtualized-item
                       data-item-index={index}
                       style={{ width: '100%' }}
                     >
-                      {itemRenderer(item, isSelected, clickHandlers.get(item.id)!)}
+                      {itemRenderer(item, isSelected, handler ?? noopHandler)}
                     </div>
                   );
                 })}

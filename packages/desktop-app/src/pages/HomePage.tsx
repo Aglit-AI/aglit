@@ -9,6 +9,7 @@ import { useAgentUiStore } from '@/stores/agentUiStore';
 import { useChatStateStore } from '@/stores/chatStateStore';
 import { ensureAskPrefix } from '@/utils/messagePrefix';
 import { Sparkles } from 'lucide-react';
+import type { AgentExamplePhrase } from '@aglit-ai/types';
 
 interface HomePageProps {
   onNavigateToAgents?: () => void;
@@ -22,10 +23,10 @@ function ExamplePhraseCarousel({
   onPhraseClick,
   variant = 'default'
 }: {
-  phrases?: string[];
+  phrases?: AgentExamplePhrase[];
   agentId: string;
   agentName: string;
-  onPhraseClick: (agentId: string, phrase: string) => void;
+  onPhraseClick: (agentId: string, phrase: AgentExamplePhrase) => void;
   variant?: 'default' | 'hero';
 }) {
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -47,7 +48,8 @@ function ExamplePhraseCarousel({
 
   if (!phrases || phrases.length === 0) return null;
 
-  const normalizedPhrase = (phrases?.[currentIndex] ?? '').trim();
+  const currentPhrase = phrases?.[currentIndex];
+  const normalizedPhrase = (currentPhrase?.phrase ?? '').trim();
   const displayPhrase = normalizedPhrase
     ? normalizedPhrase.charAt(0).toUpperCase() + normalizedPhrase.slice(1)
     : '';
@@ -67,7 +69,10 @@ function ExamplePhraseCarousel({
         type="button"
         onClick={() => {
           if (displayPhrase) {
-            onPhraseClick(agentId, displayPhrase);
+            onPhraseClick(agentId, {
+              phrase: displayPhrase,
+              ...(currentPhrase?.safeForAutoLaunch ? { safeForAutoLaunch: true } : {}),
+            });
           }
         }}
         className={`${textClasses} focus:outline-none transition-colors duration-300`}
@@ -78,13 +83,33 @@ function ExamplePhraseCarousel({
   );
 }
 
+const normalizeExamplePhrase = (input?: AgentExamplePhrase | string | null): AgentExamplePhrase | null => {
+  if (!input) {
+    return null;
+  }
+
+  if (typeof input === 'string') {
+    const phrase = input.trim();
+    if (!phrase) return null;
+    return { phrase };
+  }
+
+  const phrase = (input.phrase || '').trim();
+  if (!phrase) return null;
+
+  return {
+    phrase,
+    ...(input.safeForAutoLaunch ? { safeForAutoLaunch: true } : {}),
+  };
+};
+
 export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const AGENT_BUILDER_ID = 'agent-builder';
 const TOOL_BUILDER_ID = 'tool-builder';
-const TOOL_BUILDER_SAMPLE_PHRASES: string[] = [
-  'Make a tool that says things out loud',
-  'Make a tool that gets the top 10 stocks today from Yahoo Finance',
-  'Watch what I do in the browser and make a tool for it'
+const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
+  { phrase: 'Make a tool that says things out loud' },
+  { phrase: 'Make a tool that gets the top 10 stocks today from Yahoo Finance' },
+  { phrase: 'Watch what I do in the browser and make a tool for it' }
 ];
 
   const agents = useAgentStore(state => state.agents);
@@ -232,14 +257,16 @@ const TOOL_BUILDER_SAMPLE_PHRASES: string[] = [
 
   useEffect(() => {
     void fetchPreferredProvider();
-  }, [fetchPreferredProvider]);
+  }, [fetchPreferredProvider, setSessionProvider]);
 
-  const handleLaunchAgent = async (agentId: string, starterMessage = '') => {
+  const handleLaunchAgent = useCallback(async (agentId: string, examplePhrase?: AgentExamplePhrase | string) => {
     try {
-      const agent = agents.find(a => a.id === agentId);
-      const agentName = agent?.name || agentId;
+      const phraseObject = normalizeExamplePhrase(examplePhrase);
+      const starterMessage = phraseObject?.phrase || '';
+      const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
 
-      const preferredProvider = await fetchPreferredProvider();
+      const resolvedProvider = await fetchPreferredProvider();
+      setSessionProvider(resolvedProvider);
 
       analyticsService.trackEvent('agent_launched', {
         agent_id: agentId,
@@ -248,21 +275,23 @@ const TOOL_BUILDER_SAMPLE_PHRASES: string[] = [
         mode: 'session_dialog'
       });
 
-      setSessionProvider(preferredProvider);
       setSessionAgentId(agentId);
       setSessionInitialMessage(starterMessage);
-      setSessionAutoLaunch(Boolean(starterMessage?.trim()));
+      setSessionAutoLaunch(shouldAutoLaunch);
       setShowSessionDialog(true);
     } catch (error) {
       console.error('❌ [HomePage] Failed to open session dialog:', error);
+      const phraseObject = normalizeExamplePhrase(examplePhrase);
+      const starterMessage = phraseObject?.phrase || '';
+      const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
       setSessionAgentId(agentId);
       setSessionInitialMessage(starterMessage);
-      setSessionAutoLaunch(Boolean(starterMessage?.trim()));
+      setSessionAutoLaunch(shouldAutoLaunch);
       setShowSessionDialog(true);
     }
-  };
+  }, [fetchPreferredProvider]);
 
-  const handlePhraseClick = async (agentId: string, phrase: string) => {
+  const handlePhraseClick = async (agentId: string, phrase: AgentExamplePhrase) => {
     try {
       await handleLaunchAgent(agentId, phrase);
     } catch (error) {

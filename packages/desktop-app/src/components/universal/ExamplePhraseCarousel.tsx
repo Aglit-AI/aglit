@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react';
+import type { AgentExamplePhrase } from '@aglit-ai/types';
 
 interface ExamplePhraseCarouselProps {
-  phrases?: string[];
+  phrases?: AgentExamplePhrase[];
   variant?: 'default' | 'hero' | 'action-hint';
   className?: string;
-  onClick?: (phrase: string) => void;
+  onClick?: (phrase: AgentExamplePhrase) => void;
 }
 
 export function ExamplePhraseCarousel({
@@ -32,7 +33,8 @@ export function ExamplePhraseCarousel({
 
   if (!phrases || phrases.length === 0) return null;
 
-  const normalizedPhrase = (phrases?.[currentIndex] ?? '').trim();
+  const currentPhrase = phrases[currentIndex];
+  const normalizedPhrase = (currentPhrase?.phrase || '').trim();
   const displayPhrase = normalizedPhrase
     ? normalizedPhrase.charAt(0).toUpperCase() + normalizedPhrase.slice(1)
     : '';
@@ -54,7 +56,10 @@ export function ExamplePhraseCarousel({
 
   const handleClick = () => {
     if (onClick && displayPhrase) {
-      onClick(displayPhrase);
+      onClick({
+        phrase: displayPhrase,
+        ...(currentPhrase?.safeForAutoLaunch ? { safeForAutoLaunch: true } : {}),
+      });
     }
   };
 

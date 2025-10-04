@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-import { AgentSecurityConfig, AgentToolContext, ToolName } from '@aglit-ai/types';
+import { AgentConfig, AgentExamplePhrase, AgentSecurityConfig, AgentToolContext, ToolName } from '@aglit-ai/types';
 import api from '../hooks/api';
 
 // Default contexts for each tool
@@ -36,27 +36,21 @@ export interface ApiKey {
   lastUsed?: string;
 }
 
-export interface Agent {
-  id: string;
-  name: string;
-  description?: string;
-  systemPrompt?: string;
-  shortDescription?: string;
-  successCriteria?: string;
-  failureCriteria?: string;
+// Extend AgentConfig from shared types and add UI-specific fields
+export interface Agent extends Omit<AgentConfig, 'toolIds' | 'toolIdToAgentSpecificToolContext'> {
+  // Override toolIds to use ToolName union type for frontend
   toolIds: ToolName[];
   toolIdToAgentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
-  securityConfig?: AgentSecurityConfig; // Security configuration
-  scope?: AgentScope; // Agent scope for organization (defaults to 'personal')
-  picture?: string; // URL or path to agent profile picture
-  categories?: string[]; // Array of category tags for the agent
-  startDirectory?: string; // Optional starting working directory for the agent
-  isDefault?: boolean; // Whether this is a default/system agent
-  tags?: string[]; // General purpose tags for the agent
-  remoteAccessEnabled?: boolean; // Whether remote access is enabled for this agent
-  remoteAccessDomain?: string; // The public domain for remote access
-  remoteAccessPublicKey?: string; // The RSA public key for this agent's remote access
-  apiKeys?: ApiKey[]; // API keys for secure access to this agent
+
+  examplePhrases?: AgentExamplePhrase[];
+
+  // UI-specific fields not in AgentConfig
+  description?: string;
+  successCriteria?: string;
+  failureCriteria?: string;
+  scope?: AgentScope;
+  tags?: string[];
+  apiKeys?: ApiKey[];
 }
 
 interface AgentState {
@@ -76,6 +70,7 @@ interface AgentState {
   setAgentScope: (id: string, scope: AgentScope) => void;
   setAgentPicture: (id: string, picture: string) => void;
   setAgentCategories: (id: string, categories: string[]) => void;
+  setAgentExamplePhrases: (id: string, examplePhrases: AgentExamplePhrase[]) => void;
   setAgentStartDirectory: (id: string, startDirectory?: string) => void;
   setAgentSecurityConfig: (id: string, securityConfig: AgentSecurityConfig) => void;
   setAgentRemoteAccess: (id: string, enabled: boolean, domain?: string, publicKey?: string) => void;
@@ -90,6 +85,29 @@ interface AgentState {
 
 // Get default agent configuration by ID - fallback for offline mode
 // Executive Assistant UUID: d0a6b7c8-5f48-6db1-ce4f-1a7b8c9d0e1f
+const toExamplePhrase = (input: string | AgentExamplePhrase): AgentExamplePhrase => {
+  if (typeof input === 'string') {
+    const phrase = input.trim();
+    return phrase ? { phrase } : { phrase: input };
+  }
+
+  const phrase = (input?.phrase || '').trim();
+  return {
+    phrase,
+    ...(input?.safeForAutoLaunch !== undefined ? { safeForAutoLaunch: input.safeForAutoLaunch } : {}),
+  };
+};
+
+const normalizeExamplePhrases = (phrases: Array<string | AgentExamplePhrase> | undefined | null): AgentExamplePhrase[] => {
+  if (!Array.isArray(phrases)) {
+    return [];
+  }
+
+  return phrases
+    .map(toExamplePhrase)
+    .filter(item => Boolean(item.phrase));
+};
+
 const getDefaultAgentById = async (agentId: string = 'd0a6b7c8-5f48-6db1-ce4f-1a7b8c9d0e1f'): Promise<Agent | null> => {
   try {
     // Try to get from backend first
@@ -271,6 +289,11 @@ const getDefaultAgentById = async (agentId: string = 'd0a6b7c8-5f48-6db1-ce4f-1a
           },
         },
       },
+      examplePhrases: [
+        { phrase: 'Summarize my unread emails', safeForAutoLaunch: true },
+        { phrase: 'Schedule a meeting for next Tuesday' },
+        { phrase: 'Find documents about Q4 planning' },
+      ],
       scope: 'local',
     };
   }
@@ -282,7 +305,10 @@ const getDefaultAgentById = async (agentId: string = 'd0a6b7c8-5f48-6db1-ce4f-1a
 const loadAgentsFromBackend = async (): Promise<Agent[]> => {
   try {
     const data = await api.call({ method: 'GET', path: '/agents' });
-    const agents: Agent[] = data.agents || [];
+    const agents: Agent[] = (data.agents || []).map((agent: Agent) => ({
+      ...agent,
+      examplePhrases: normalizeExamplePhrases(agent.examplePhrases),
+    }));
     // Deduplicate by id to avoid duplicates after migrations
     const seen = new Set<string>();
     const unique = agents.filter(a => (seen.has(a.id) ? false : (seen.add(a.id), true)));
@@ -309,6 +335,7 @@ export const useAgentStore = create<AgentState>()(
           name: name || 'New Agent',
           toolIds: [],
           toolIdToAgentSpecificToolContext: {},
+          examplePhrases: [],
           scope,
         };
         set(state => ({ agents: [agent, ...state.agents], currentAgentId: id }));
@@ -386,6 +413,12 @@ export const useAgentStore = create<AgentState>()(
       },
       setAgentCategories: (id: string, categories: string[]) => {
         set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, categories } : a)) }));
+      },
+      setAgentExamplePhrases: (id: string, examplePhrases: AgentExamplePhrase[]) => {
+        const normalized = normalizeExamplePhrases(examplePhrases);
+        set(state => ({
+          agents: state.agents.map(a => (a.id === id ? { ...a, examplePhrases: normalized } : a)),
+        }));
       },
       setAgentStartDirectory: (id: string, startDirectory?: string) => {
         set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, startDirectory } : a)) }));

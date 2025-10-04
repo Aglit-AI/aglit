@@ -5,7 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
-import { AgentConfig, AgentToolContext, ApiKey, CompareVersionsResponse, PathManager } from '@aglit-ai/types';
+import { AgentConfig, AgentExamplePhrase, AgentToolContext, ApiKey, CompareVersionsResponse, PathManager } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { FeedbackStorageService } from '../services/agent/feedback-storage-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
@@ -96,9 +96,9 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
       // Check for feedback and generate example phrases
       const feedback = await feedbackStorageService.getFeedback('agent', agent.id, false);
-      const examplePhrases = feedback.length > 0
-        ? [feedback[0].feedback] // Use the latest feedback as example phrase
-        : []; // Return empty array if no feedback exists
+      const examplePhrases: AgentExamplePhrase[] = feedback.length > 0
+        ? [{ phrase: feedback[0].feedback, safeForAutoLaunch: false }]
+        : [];
 
       // Return agent with embedded tools data, remote access status, and example phrases
       const agentWithTools = {

@@ -1,6 +1,7 @@
 import React from 'react';
 import { GradientButton } from '../universal/GradientButton';
 import { ExamplePhraseCarousel } from '../universal/ExamplePhraseCarousel';
+import type { AgentExamplePhrase } from '@aglit-ai/types';
 import { ActionConfig, QuickAction } from './types';
 
 interface DetailHeaderProps {
@@ -84,14 +85,27 @@ export function DetailHeader({
             <div className="h-4 flex items-center justify-end">
               {(() => {
                 // Collect all example phrases from all actions
-                const allPhrases = actions.reduce<string[]>((acc, action) => {
-                  if (!action.loading) {
-                    if (action.examplePhrases && action.examplePhrases.length > 0) {
-                      return [...acc, ...action.examplePhrases];
-                    } else if (action.examplePhrase) {
-                      return [...acc, action.examplePhrase];
+                const allPhrases = actions.reduce<AgentExamplePhrase[]>((acc, action) => {
+                  if (action.loading) {
+                    return acc;
+                  }
+
+                  if (action.examplePhrases && action.examplePhrases.length > 0) {
+                    action.examplePhrases.forEach(example => {
+                      const phrase = (example?.phrase || '').trim();
+                      if (!phrase) return;
+                      acc.push({
+                        phrase,
+                        ...(example.safeForAutoLaunch ? { safeForAutoLaunch: true } : {}),
+                      });
+                    });
+                  } else if (action.examplePhrase) {
+                    const phrase = action.examplePhrase.trim();
+                    if (phrase) {
+                      acc.push({ phrase });
                     }
                   }
+
                   return acc;
                 }, []);
 

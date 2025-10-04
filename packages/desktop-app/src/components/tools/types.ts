@@ -30,6 +30,7 @@ export interface ToolMetaInfo {
 
 export interface ToolListItem {
   id: string;
+  displayName?: string;
   name: string;
   description?: string;
   shortDescription?: string;

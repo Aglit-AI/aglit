@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { Clock, Copy, Globe, MessageSquare, Plus, Search, Settings, Shield, Sparkles, Terminal, Trash2, Users, Wrench } from 'lucide-react';
 
-import { AgentSecurityConfig, AgentToolContext, ToolName } from '@aglit-ai/types';
+import { AgentExamplePhrase, AgentSecurityConfig, AgentToolContext, ToolName } from '@aglit-ai/types';
 import { AgentFeedback } from '../../components/agents/AgentFeedback';
 import { AgentStatusIndicator } from '../../components/agents/OnlineStatusIndicator';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FilterPills, FooterAction, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
@@ -13,13 +13,14 @@ import { GradientButton } from '../../components/universal/GradientButton';
 import api from '../../hooks/api';
 import { useAgents, useCreateAgent, useDeleteAgent, useExecuteAgentTool, useGetAgent, useUpdateAgent, useUpdateAgentTools } from '../../hooks/useAgents';
 import { useInfiniteScroll } from '../../hooks/useInfiniteScroll';
-import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { useToast } from '../../hooks/useToast';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import {
   useAllTools,
   useGetUserTools,
   useUserContext
 } from '../../hooks/useUser';
+import { AGENT_INTERFACE_REFERENCE } from '../../prompts/agentInterfaceReference';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import type { Agent } from '../../stores/agentStore';
 import { useAgentStore } from '../../stores/agentStore';
@@ -31,13 +32,69 @@ import { IntegrationsTab } from './components/tabs/IntegrationsTab';
 import { SecurityTab } from './components/tabs/SecurityTab';
 import { ToolsTab } from './components/tabs/ToolsTab';
 import { VersionsTab } from './components/tabs/VersionsTab';
-import { AGENT_INTERFACE_REFERENCE } from '../../prompts/agentInterfaceReference';
 
 type AgentCategoryTab = 'all' | 'Default' | 'Development' | 'Research' | 'Productivity' | 'System' | 'Uncategorized';
 
 type SessionProvider = 'claude' | 'codex';
 
 const AGENT_BUILDER_AGENT_ID = 'agent-builder';
+
+const DEFAULT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
+  { phrase: 'Help me analyze this data', safeForAutoLaunch: true },
+  { phrase: 'Create a summary of recent changes', safeForAutoLaunch: true },
+  { phrase: 'What should I focus on today?', safeForAutoLaunch: true },
+];
+
+const toExamplePhrase = (input: string | AgentExamplePhrase | undefined | null): AgentExamplePhrase | null => {
+  if (!input) {
+    return null;
+  }
+
+  if (typeof input === 'string') {
+    const phrase = input.trim();
+    if (!phrase) return null;
+    return { phrase };
+  }
+
+  const phrase = (input.phrase || '').trim();
+  if (!phrase) return null;
+
+  return {
+    phrase,
+    ...(input.safeForAutoLaunch ? { safeForAutoLaunch: true } : {}),
+  };
+};
+
+const normalizeExamplePhrases = (
+  phrases?: Array<string | AgentExamplePhrase> | AgentExamplePhrase[] | null
+): AgentExamplePhrase[] => {
+  if (!Array.isArray(phrases)) {
+    return [];
+  }
+
+  return phrases
+    .map(toExamplePhrase)
+    .filter((item): item is AgentExamplePhrase => Boolean(item?.phrase));
+};
+
+const sanitizeExamplePhrases = (phrases: Array<string | AgentExamplePhrase>): AgentExamplePhrase[] => {
+  const normalized = normalizeExamplePhrases(phrases);
+  const seen = new Set<string>();
+
+  return normalized
+    .filter(entry => {
+      const key = entry.phrase.toLowerCase();
+      if (seen.has(key)) {
+        return false;
+      }
+      seen.add(key);
+      return true;
+    })
+    .map(entry => ({
+      phrase: entry.phrase,
+      ...(entry.safeForAutoLaunch ? { safeForAutoLaunch: true } : {}),
+    }));
+};
 
 const prettyJson = (value: unknown) => {
   try {
@@ -55,6 +112,7 @@ interface AgentEnhancementPromptArgs {
   tools: MCPTool[];
   toolContexts: Partial<Record<string, AgentToolContext>>;
   securityConfig?: AgentSecurityConfig;
+  userQuery?: string;
 }
 
 const buildAgentEnhancementPrompt = ({
@@ -64,6 +122,7 @@ const buildAgentEnhancementPrompt = ({
   tools,
   toolContexts,
   securityConfig,
+  userQuery,
 }: AgentEnhancementPromptArgs) => {
   const enabledTools = Object.entries(selectedTools)
     .filter(([, enabled]) => enabled)
@@ -106,14 +165,21 @@ const buildAgentEnhancementPrompt = ({
     enabledTools,
   };
 
-  return [
+  const baseParts = [
     'You are the Agent Builder. Help me improve the existing agent below without recreating it from scratch. Review the configuration and propose concrete updates that will make the agent more capable, safer, and easier to maintain. Ask clarifying questions before making major changes if something is unclear.',
     'Agent interface reference (do not paraphrase; use this as the source of truth for field names and semantics):',
     AGENT_INTERFACE_REFERENCE.trim(),
     'Current agent configuration:',
     prettyJson(snapshot),
     'Focus on refining the system prompt, adjusting tool usage, and identifying missing capabilities or risks. Provide updated configuration suggestions and explanations for your recommendations.',
-  ].join('\n\n');
+  ];
+
+  // If user provided a specific improvement request, add it to the prompt
+  if (userQuery) {
+    baseParts.push(`User's specific improvement request: ${userQuery}`);
+  }
+
+  return baseParts.join('\n\n');
 };
 
 // Extend Agent shape with list metadata expected by the sidebar renderer
@@ -131,10 +197,11 @@ type AgentDetailsFormData = {
   picture: string;
   categories: string[];
   startDirectory: string;
+  examplePhrases: AgentExamplePhrase[];
 };
 
 type AgentDetailsFormField = keyof AgentDetailsFormData;
-type AgentDetailsFormValue = string | string[];
+type AgentDetailsFormValue = string | string[] | AgentExamplePhrase[];
 type AgentDetailsChangeHandler = (field: AgentDetailsFormField, value: AgentDetailsFormValue) => void;
 
 interface DetailsTabContentProps {
@@ -401,6 +468,7 @@ const setAgentDescription = useAgentStore(state => state.setAgentDescription);
 const setAgentShortDescription = useAgentStore(state => state.setAgentShortDescription);
 const setAgentPicture = useAgentStore(state => state.setAgentPicture);
 const setAgentCategories = useAgentStore(state => state.setAgentCategories);
+const setAgentExamplePhrases = useAgentStore(state => state.setAgentExamplePhrases);
 const setAgentStartDirectory = useAgentStore(state => state.setAgentStartDirectory);
 const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConfig);
   const setAgentRemoteAccess = useAgentStore(state => state.setAgentRemoteAccess);
@@ -657,6 +725,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
+  const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
   const preferredProviderRef = useRef<SessionProvider>('claude');
 
 
@@ -690,6 +759,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     picture: '',
     categories: [] as string[],
     startDirectory: '',
+    examplePhrases: [] as AgentExamplePhrase[],
   });
 
   const handleDetailsFormChange = useCallback<AgentDetailsChangeHandler>((field, value) => {
@@ -714,6 +784,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       picture: detailsFormData.picture || '',
       categories: [...(detailsFormData.categories || [])],
       startDirectory: detailsFormData.startDirectory.trim(),
+      examplePhrases: sanitizeExamplePhrases(detailsFormData.examplePhrases || []),
     });
   }, [detailsFormData]);
 
@@ -728,6 +799,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       startDirectory: detailsComparisonSource.startDirectory
         ? detailsComparisonSource.startDirectory.trim()
         : '',
+      examplePhrases: sanitizeExamplePhrases(detailsComparisonSource.examplePhrases || []),
     });
   }, [detailsComparisonSource]);
 
@@ -742,19 +814,36 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     'You have unsaved changes on the Agents page. Navigating away will discard them. Continue?'
   );
 
+  const resolvedExamplePhrases = useMemo(() => {
+    const fromConfig = sanitizeExamplePhrases(agentConfig?.examplePhrases || []);
+    if (fromConfig.length > 0) {
+      return fromConfig;
+    }
+
+    const fromCurrent = sanitizeExamplePhrases(current?.examplePhrases || []);
+    if (fromCurrent.length > 0) {
+      return fromCurrent;
+    }
+
+    const isDefaultAgent = agentConfig?.isDefault ?? current?.isDefault ?? false;
+    return isDefaultAgent ? DEFAULT_EXAMPLE_PHRASES : [];
+  }, [agentConfig?.examplePhrases, agentConfig?.isDefault, current?.examplePhrases, current?.isDefault]);
+
   // Initialize form data when current agent changes
   React.useEffect(() => {
-    if (current) {
+    const source = agentConfig ?? current;
+    if (source) {
       setDetailsFormData({
-        name: current.name || '',
-        systemPrompt: current.systemPrompt || '',
-        shortDescription: current.shortDescription || '',
-        picture: current.picture || '',
-        categories: current.categories || [],
-        startDirectory: current.startDirectory || '',
+        name: source.name || '',
+        systemPrompt: source.systemPrompt || '',
+        shortDescription: source.shortDescription || '',
+        picture: source.picture || '',
+        categories: source.categories || [],
+        startDirectory: source.startDirectory || '',
+        examplePhrases: resolvedExamplePhrases,
       });
     }
-  }, [current]);
+  }, [agentConfig, currentAgentId, backendAgents, current, resolvedExamplePhrases]);
 
   // Security tab state
   const [securitySaveStatus, setSecuritySaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -817,6 +906,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       picture: agentConfig.picture || '',
       categories: agentConfig.categories || [],
       startDirectory: agentConfig.startDirectory || '',
+      examplePhrases: resolvedExamplePhrases,
     });
 
     // Update the agent in the store with the loaded data
@@ -841,6 +931,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     renameAgent,
     setAgentDescription,
     setAgentStartDirectory,
+    resolvedExamplePhrases,
   ]);
 
   const handleToggle = useCallback((name: string) => {
@@ -959,6 +1050,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
           picture: current.picture || '',
           categories: current.categories || [],
           startDirectory: current.startDirectory || '',
+          examplePhrases: current.examplePhrases || [],
         });
       }
       setDetailsSaveStatus('idle');
@@ -976,6 +1068,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
 
     try {
       const trimmedStartDirectory = detailsFormData.startDirectory.trim();
+      const sanitizedExamplePhrases = sanitizeExamplePhrases(detailsFormData.examplePhrases);
       const updates = {
         name: detailsFormData.name.trim() || current.name,
         systemPrompt: detailsFormData.systemPrompt,
@@ -983,6 +1076,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         picture: detailsFormData.picture,
         categories: detailsFormData.categories,
         startDirectory: trimmedStartDirectory || undefined,
+        examplePhrases: sanitizedExamplePhrases,
       };
 
       const updatedAgent = await updateAgentMutation.mutateAsync({
@@ -996,6 +1090,10 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       setAgentShortDescription(current.id, updatedAgent.shortDescription || updates.shortDescription);
       setAgentPicture(current.id, updatedAgent.picture || updates.picture);
       setAgentCategories(current.id, updatedAgent.categories || updates.categories || []);
+      const persistedExamplePhrases = sanitizeExamplePhrases(
+        updatedAgent.examplePhrases || updates.examplePhrases || []
+      );
+      setAgentExamplePhrases(current.id, persistedExamplePhrases);
       setAgentStartDirectory(current.id, updatedAgent.startDirectory ?? updates.startDirectory);
 
       setDetailsFormData({
@@ -1005,6 +1103,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         picture: updatedAgent.picture || updates.picture || '',
         categories: updatedAgent.categories || updates.categories || [],
         startDirectory: updatedAgent.startDirectory ?? updates.startDirectory ?? '',
+        examplePhrases: persistedExamplePhrases,
       });
 
       // Refresh cached agent data to keep derived state in sync
@@ -1024,6 +1123,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     setAgentShortDescription,
     setAgentPicture,
     setAgentCategories,
+    setAgentExamplePhrases,
     setAgentStartDirectory,
     updateAgentMutation,
     refetchAgentConfig,
@@ -1038,9 +1138,10 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       picture: agentConfig.picture || '',
       categories: agentConfig.categories || [],
       startDirectory: agentConfig.startDirectory || '',
+      examplePhrases: resolvedExamplePhrases,
     });
     setDetailsSaveStatus('idle');
-  }, [current, agentConfig]);
+  }, [current, agentConfig, resolvedExamplePhrases]);
 
   const handleSecuritySave = useCallback(async () => {
     if (!current) return;
@@ -1102,19 +1203,36 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     }
   };
 
-  const handleLaunchAgent = useCallback(async (agentId: string, starterMessage = '') => {
+  const handleLaunchAgent = useCallback(async (agentId: string, examplePhrase?: AgentExamplePhrase | string) => {
     try {
       const agent = agents.find(a => a.id === agentId);
       const agentName = agent?.name || agentId;
 
       const preferredProvider = await fetchPreferredProvider();
 
+      const phraseObject: AgentExamplePhrase | null =
+        typeof examplePhrase === 'string'
+          ? toExamplePhrase(examplePhrase)
+          : toExamplePhrase(examplePhrase);
+
+      const starterMessage = phraseObject?.phrase || '';
+      const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
+
       setEnhanceSessionProvider(preferredProvider);
       setEnhanceSessionInitialMessage(starterMessage);
+      setEnhanceSessionAutoLaunch(shouldAutoLaunch);
       setShowEnhanceSessionDialog(true);
     } catch (error) {
       console.error('❌ [AgentsPage] Failed to open session dialog:', error);
+      const phraseObject: AgentExamplePhrase | null =
+        typeof examplePhrase === 'string'
+          ? toExamplePhrase(examplePhrase)
+          : toExamplePhrase(examplePhrase);
+      const starterMessage = phraseObject?.phrase || '';
+      const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
+
       setEnhanceSessionInitialMessage(starterMessage);
+      setEnhanceSessionAutoLaunch(shouldAutoLaunch);
       setShowEnhanceSessionDialog(true);
     }
   }, [agents, fetchPreferredProvider]);
@@ -1131,6 +1249,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     }
 
     try {
+      setEnhanceSessionAutoLaunch(false);
       // If user provided a custom prompt (from example phrase), prepend it to the enhancement prompt
       const basePrompt = buildAgentEnhancementPrompt({
         agent: current,
@@ -1198,36 +1317,42 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
   }, [current?.id]);
 
   // Actions for detail panel
-  const actions: ActionConfig[] = current ? [
-    {
-      id: 'launch',
-      label: 'Launch',
-      variant: 'primary',
-      size: 'md',
-      icon: <Sparkles size={16} />,
-      onClick: () => { void handleLaunchAgent(current.id); },
-      onPhraseClick: (phrase: string) => { void handleLaunchAgent(current.id, phrase); },
-      examplePhrases: agentConfig?.examplePhrases || [
-        'Help me analyze this data',
-        'Create a summary of recent changes',
-        'What should I focus on today?'
-      ]
-    },
-    {
-      id: 'enhance',
-      label: 'Enhance',
-      variant: 'secondary',
-      icon: <Sparkles size={16} />,
-      onClick: () => { void handleEnhanceAgent(); },
-      onPhraseClick: (phrase: string) => { void handleEnhanceAgent(phrase); },
-      disabled: current.isDefault,
-      examplePhrases: [
-        'Add better error handling',
-        'Improve the agent\'s response quality',
-        'Make it handle edge cases better'
-      ]
-    }
-  ] : [];
+  const actions: ActionConfig[] = useMemo(() => {
+    if (!current) return [];
+
+    const launchPhrases = resolvedExamplePhrases.length > 0
+      ? resolvedExamplePhrases
+      : current.isDefault
+        ? DEFAULT_EXAMPLE_PHRASES
+        : [];
+
+    return [
+      {
+        id: 'launch',
+        label: 'Launch',
+        variant: 'primary',
+        size: 'md',
+        icon: <Sparkles size={16} />,
+        onClick: () => { void handleLaunchAgent(current.id); },
+        onPhraseClick: (phrase) => { void handleLaunchAgent(current.id, phrase); },
+        examplePhrases: launchPhrases,
+      },
+      {
+        id: 'enhance',
+        label: 'Enhance',
+        variant: 'secondary',
+        icon: <Sparkles size={16} />,
+        onClick: () => { void handleEnhanceAgent(); },
+        onPhraseClick: (phrase) => { void handleEnhanceAgent(phrase.phrase); },
+        disabled: current.isDefault,
+        examplePhrases: [
+          { phrase: 'Address the feedback to improve the agent' },
+          { phrase: 'Improve the agent\'s response quality' },
+          { phrase: 'Make it handle edge cases better' },
+        ],
+      }
+    ];
+  }, [current, handleLaunchAgent, handleEnhanceAgent, resolvedExamplePhrases]);
 
   // Footer actions configuration
   const isAnySaving = saveLoading || detailsSaveStatus === 'saving';
@@ -1582,6 +1707,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
                       shortDescription: current.shortDescription || '',
                       categories: current.categories || [],
                       securityConfig: current.securityConfig || {},
+                      examplePhrases: current.examplePhrases || []
                     });
                     setCurrentAgent(newAgent.id);
                     setShowCloneModal(false);
@@ -1600,10 +1726,15 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
 
       <AgentSessionDialog
         isOpen={showEnhanceSessionDialog}
-        onClose={() => setShowEnhanceSessionDialog(false)}
+        onClose={() => {
+          setEnhanceSessionAutoLaunch(false);
+          setShowEnhanceSessionDialog(false);
+        }}
         agentId={currentAgentId || AGENT_BUILDER_AGENT_ID}
         provider={enhanceSessionProvider}
         initialMessage={enhanceSessionInitialMessage}
+        autoLaunch={enhanceSessionAutoLaunch}
+        onAutoLaunchComplete={() => setEnhanceSessionAutoLaunch(false)}
         shouldPrefillInitialMessage={false}
         messagePlaceholder="Example: Craft an agent that triages customer feedback and files crisp bug reports."
         enhancementTarget={enhanceSessionInitialMessage.includes('AGENT_INTERFACE_REFERENCE') && current ? {

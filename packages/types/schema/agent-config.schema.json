@@ -50,7 +50,7 @@
       "type": "array",
       "description": "Example utterances that help users understand how to engage the agent.",
       "items": {
-        "type": "string"
+        "oneOf": [{ "$ref": "#/definitions/AgentExamplePhrase" }, { "type": "string" }]
       }
     },
     "startDirectory": {
@@ -96,6 +96,22 @@
           "description": "Extra flags or security controls specific to the tool."
         }
       }
+    },
+    "AgentExamplePhrase": {
+      "type": "object",
+      "description": "Structured example phrase used to guide users and optionally auto-launch sessions.",
+      "additionalProperties": false,
+      "properties": {
+        "phrase": {
+          "type": "string",
+          "minLength": 1
+        },
+        "safeForAutoLaunch": {
+          "type": "boolean",
+          "description": "When true, clicking this phrase should immediately launch the agent."
+        }
+      },
+      "required": ["phrase"]
     }
   }
 }
