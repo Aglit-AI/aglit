@@ -617,6 +617,10 @@ export class BrowserService {
 
     const sessionProfilePath = await this.prepareSessionProfile(sessionId, agentId, browserProfileId, forkProfile);
 
+    if (runtime === 'chromium') {
+      await this.cleanupChromeProfileLocks(sessionProfilePath);
+    }
+
     const shouldBackground = runtime === 'chromium' && !startInFocus;
     const previousFrontmostProcess = shouldBackground
       ? await this.getFrontmostProcessName()
@@ -2348,6 +2352,32 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const sessionProfilePath = this.storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId, 'browser', 'profile'], { ensureDirectory: true });
     console.log(`🔄 [BrowserService] Using session directory for profile data: ${sessionProfilePath}`);
     return sessionProfilePath;
+  }
+
+  private async cleanupChromeProfileLocks(profilePath: string): Promise<void> {
+    const lockArtifacts = ['SingletonLock', 'SingletonCookie', 'SingletonSocket', 'SingletonPreferences'];
+
+    await Promise.all(lockArtifacts.map(async (artifact) => {
+      const artifactPath = path.join(profilePath, artifact);
+
+      try {
+        const stats = await fs.promises.lstat(artifactPath);
+
+        if (stats.isDirectory()) {
+          await fs.promises.rm(artifactPath, { recursive: true, force: true });
+        } else {
+          await fs.promises.unlink(artifactPath);
+        }
+
+        console.log(`🧹 [BrowserService] Removed stale Chrome lock artifact: ${artifactPath}`);
+      } catch (error: any) {
+        if (error?.code === 'ENOENT') {
+          return;
+        }
+
+        console.warn(`⚠️ [BrowserService] Could not remove Chrome lock artifact ${artifactPath}:`, error);
+      }
+    }));
   }
 
 

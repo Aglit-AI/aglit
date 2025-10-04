@@ -10,7 +10,6 @@ interface AgentVersionsProps {
 export function AgentVersions({ agent }: AgentVersionsProps) {
   // Versions state
   const [versionsLoading, setVersionsLoading] = useState(false);
-  const [versionsError, setVersionsError] = useState<string | null>(null);
   const [versionHistory, setVersionHistory] = useState<{
     agentId: string;
     versions: Array<{ version: number; createdAt: string; createdBy: string; changelog?: string }>;
@@ -19,7 +18,6 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
   const [fromVersion, setFromVersion] = useState<number | null>(null);
   const [toVersion, setToVersion] = useState<number | null>(null);
   const [deltaLoading, setDeltaLoading] = useState(false);
-  const [deltaError, setDeltaError] = useState<string | null>(null);
   const [delta, setDelta] = useState<{
     fromVersion: number;
     toVersion: number;
@@ -40,39 +38,27 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
     (async () => {
       try {
         setVersionsLoading(true);
-        setVersionsError(null);
         const data = await api.call<{
-          agentId: string;
+          agentId?: string;
           versions: Array<{ version: number; createdAt: string; createdBy: string; changelog?: string }>;
-          currentVersion: number;
+          currentVersion?: number;
         }>({ method: 'GET', path: `/agents/${agent.id}/versions` });
         if (aborted) return;
-        setVersionHistory(data);
+
+        // Handle empty version response
+        if (!data.versions || data.versions.length === 0) {
+          setVersionHistory(null);
+        } else {
+          setVersionHistory({
+            agentId: data.agentId || agent.id,
+            versions: data.versions,
+            currentVersion: data.currentVersion || 1
+          });
+        }
 
         // Version selection is now handled by separate useEffect
       } catch (e: any) {
-        if (!aborted) {
-          // For 404 errors (no version history), create a default version entry
-          if (e?.message?.includes('404') || e?.message?.includes('version history')) {
-            const defaultVersionHistory = {
-              agentId: agent.id,
-              versions: [
-                {
-                  version: 1,
-                  createdAt: new Date().toISOString(),
-                  createdBy: 'system',
-                  changelog: 'Initial version',
-                },
-              ],
-              currentVersion: 1,
-            };
-            setVersionHistory(defaultVersionHistory);
-            // Clear any error state since we successfully created default version
-            setVersionsError(null);
-          } else {
-            setVersionsError(e?.message || 'Failed to load versions');
-          }
-        }
+        // Silently handle errors - empty state will be shown
       } finally {
         if (!aborted) setVersionsLoading(false);
       }
@@ -86,22 +72,20 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
   useEffect(() => {
     if (!agent?.id || !fromVersion || !toVersion) {
       setDelta(null);
-      setDeltaError(null);
       return;
     }
     let aborted = false;
     (async () => {
       try {
         setDeltaLoading(true);
-        setDeltaError(null);
-        const data = await api.call<{ delta?: any }>({
+        const data = await api.call<{ agentId?: string; delta?: any }>({
           method: 'GET',
           path: `/agents/${agent.id}/compare/${fromVersion}/${toVersion}`,
         });
         if (aborted) return;
         setDelta(data?.delta || null);
       } catch (e: any) {
-        if (!aborted) setDeltaError(e?.message || 'Failed to load version delta');
+        // Silently handle errors - empty state will be shown
       } finally {
         if (!aborted) setDeltaLoading(false);
       }
@@ -137,24 +121,6 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
       {versionsLoading ? (
         <div className="text-sm text-neutral-600 dark:text-neutral-400">
           Loading version history…
-        </div>
-      ) : versionsError ? (
-        <div className="space-y-3">
-          <div className="text-sm text-neutral-600 dark:text-neutral-400">
-            {versionsError.includes('version history') || versionsError.includes('404') ? (
-              <div className="space-y-2">
-                <div>
-                  This agent is currently on version{' '}
-                  <span className="font-medium text-neutral-800 dark:text-neutral-200">v1</span>
-                </div>
-                <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                  Making changes to tools or description will create version v1.1
-                </div>
-              </div>
-            ) : (
-              `Error loading versions: ${versionsError}`
-            )}
-          </div>
         </div>
       ) : !versionHistory || versionOptions.length === 0 ? (
         <div className="space-y-3">
@@ -208,10 +174,12 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
               </div>
             ) : deltaLoading ? (
               <div className="text-xs text-neutral-600 dark:text-neutral-400">Loading delta…</div>
-            ) : deltaError ? (
-              <div className="text-xs text-red-600">{deltaError}</div>
             ) : !delta ? (
-              <div className="text-xs text-neutral-600 dark:text-neutral-400">No differences.</div>
+              <div className="text-xs text-neutral-600 dark:text-neutral-400">
+                {fromVersion === toVersion
+                  ? 'Comparing the same version - no differences.'
+                  : 'No differences between these versions.'}
+              </div>
             ) : (
               <div className="space-y-2">
                 {delta.summary && (

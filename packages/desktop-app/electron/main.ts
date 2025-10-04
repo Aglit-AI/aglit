@@ -404,6 +404,7 @@ async function initializeServices() {
       console.log('🔧 Preparing ToolsProviderService instance...');
       const toolsProviderService = container.resolve(ToolsProviderService);
       container.registerInstance('ToolsProviderService', toolsProviderService);
+      agentManagementService.setToolsProviderService(toolsProviderService);
       console.log('✅ ToolsProviderService resolved and registered');
 
       // Initialize auto-updater service (only in Electron context)

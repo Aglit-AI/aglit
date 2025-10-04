@@ -51,7 +51,8 @@ export interface ActionConfig {
   disabled?: boolean;
   loading?: boolean;
   onClick: () => void;
-  examplePhrase?: string; // Optional example phrase to display under the button
+  examplePhrase?: string; // Deprecated: Use examplePhrases instead
+  examplePhrases?: string[]; // Optional array of example phrases to display in carousel
 }
 
 // List sidebar props

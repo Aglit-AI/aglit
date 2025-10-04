@@ -1396,7 +1396,13 @@ export function ToolsPage() {
       icon: <Sparkles size={16} />,
       onClick: () => { void handleEnhanceTool(); },
       disabled: selectedTool.isDefault,
-      examplePhrase: latestFeedback || undefined
+      examplePhrases: latestFeedback
+        ? ['Improve the tool with the feedback collected']
+        : [
+            'Make this tool faster',
+            'Make the tool handle these edge cases better',
+            'Add better error messages to this tool'
+          ]
     }
   ] : [];
 

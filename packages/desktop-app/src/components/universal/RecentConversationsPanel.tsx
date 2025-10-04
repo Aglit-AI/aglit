@@ -23,6 +23,24 @@ export function RecentConversationsPanel({
     loadRecentConversations(20);
   }, [loadRecentConversations]);
 
+  // Track previous active session count to detect when sessions complete
+  const prevActiveCountRef = React.useRef<number>(0);
+
+  // Refresh conversations when sessions complete
+  React.useEffect(() => {
+    const currentActiveCount = Object.keys(activeSessions).length;
+    const prevActiveCount = prevActiveCountRef.current;
+
+    // If we went from having active sessions to none, a session just completed
+    if (prevActiveCount > 0 && currentActiveCount === 0) {
+      console.log('🔄 [RecentConversations] Session completed, refreshing list');
+      loadRecentConversations(20);
+    }
+
+    // Update the ref for next comparison
+    prevActiveCountRef.current = currentActiveCount;
+  }, [activeSessions, loadRecentConversations]);
+
   const formatRelativeTime = (date: Date) => {
     const now = new Date();
     const diff = now.getTime() - date.getTime();
@@ -72,7 +90,15 @@ export function RecentConversationsPanel({
                 >
                   <div className="flex flex-col gap-1">
                     <div className="flex items-start gap-2">
-                      <MessageCircle size={12} className="mt-0.5 flex-shrink-0 text-slate-400" />
+                      {isActive ? (
+                        <div className="mt-0.5 flex-shrink-0 flex items-center gap-[2px]">
+                          <span className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce" style={{ animationDelay: '0ms', animationDuration: '1s' }} />
+                          <span className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce" style={{ animationDelay: '200ms', animationDuration: '1s' }} />
+                          <span className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce" style={{ animationDelay: '400ms', animationDuration: '1s' }} />
+                        </div>
+                      ) : (
+                        <MessageCircle size={12} className="mt-0.5 flex-shrink-0 text-slate-400" />
+                      )}
                       <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
                         {summary.title}
                       </div>

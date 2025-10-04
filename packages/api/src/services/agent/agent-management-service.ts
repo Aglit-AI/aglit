@@ -464,7 +464,7 @@ export class AgentManagementService {
   private backgroundManager: BackgroundExecutionManager;
 
   constructor(
-    private toolsProviderService: ToolsProviderService,
+    private toolsProviderService: ToolsProviderService | null,
     @inject('StorageManager') private storageManager: FileStorageManager
   ) {
 
@@ -479,6 +479,17 @@ export class AgentManagementService {
 
     // Initialize version history for default agents
     this.initializeDefaultAgentVersions().catch(err => console.error('Failed to initialize default agent versions:', err));
+  }
+
+  setToolsProviderService(service: ToolsProviderService): void {
+    this.toolsProviderService = service;
+  }
+
+  private requireToolsProviderService(): ToolsProviderService {
+    if (!this.toolsProviderService) {
+      throw new Error('ToolsProviderService is not initialized');
+    }
+    return this.toolsProviderService;
   }
 
   async initializeAsync(): Promise<void> {
@@ -1199,13 +1210,14 @@ export class AgentManagementService {
 
     // Validate tool IDs exist in registry
     if (Array.isArray(agentConfig.toolIds)) {
-    const invalidToolIds: string[] = [];
-    for (const toolId of agentConfig.toolIds) {
-      const tool = await this.toolsProviderService.getTool(toolId);
-      if (!tool) {
-        invalidToolIds.push(toolId);
+      const toolsProviderService = this.requireToolsProviderService();
+      const invalidToolIds: string[] = [];
+      for (const toolId of agentConfig.toolIds) {
+        const tool = await toolsProviderService.getTool(toolId);
+        if (!tool) {
+          invalidToolIds.push(toolId);
+        }
       }
-    }
       if (invalidToolIds.length > 0) {
         errors.push(`Invalid tool IDs: ${invalidToolIds.join(', ')}`);
       }
@@ -1316,7 +1328,8 @@ export class AgentManagementService {
 
     // Tool access validation (bypass for root-agent)
     const hasAccess = agentConfig.toolIds.includes(toolName) || agentId === 'root-agent';
-    const tool = await this.toolsProviderService.getTool(toolName);
+    const toolsProviderService = this.requireToolsProviderService();
+    const tool = await toolsProviderService.getTool(toolName);
     if (!hasAccess) {
       if (!tool) {
         throw new Error(`Tool ${toolName} does not exist`);
@@ -1328,7 +1341,7 @@ export class AgentManagementService {
       throw new Error(`Tool ${toolName} does not exist`);
     }
 
-    return this.toolsProviderService.executeProviderTool(
+    return toolsProviderService.executeProviderTool(
       tool.providerId,
       tool.name,
       args,
@@ -1365,13 +1378,14 @@ export class AgentManagementService {
         return;
       }
 
+      const toolsProviderService = this.requireToolsProviderService();
       const agenttoolIds = agentConfig.toolIds;
 
       // Check if tool is in agent's static configuration (bypass for root-agent)
       const hasStaticAccess = agenttoolIds.includes(toolName) || agentId === 'root-agent';
 
       // If not in static config, check if it's a dynamically loaded tool that the agent should have access to
-      const toolExists = await this.toolsProviderService.getTool(toolName);
+      const toolExists = await toolsProviderService.getTool(toolName);
 
       if (!hasStaticAccess && !toolExists) {
         res.status(403).json({
@@ -1401,12 +1415,12 @@ export class AgentManagementService {
 
       try {
         // Execute the tool without streaming support using typed method
-        const tool = await this.toolsProviderService.getTool(toolName);
+        const tool = await toolsProviderService.getTool(toolName);
         if (!tool) {
           throw new Error(`Tool ${toolName} does not exist`);
         }
 
-        const result = await this.toolsProviderService.executeProviderTool(
+        const result = await toolsProviderService.executeProviderTool(
           tool.providerId,
           tool.name,
           args,
@@ -1503,13 +1517,14 @@ export class AgentManagementService {
         return;
       }
 
+      const toolsProviderService = this.requireToolsProviderService();
       const agenttoolIds = agentConfig.toolIds;
 
       // Check if tool is in agent's static configuration (bypass for root-agent)
       const hasStaticAccess = agenttoolIds.includes(toolName) || agentId === 'root-agent';
 
       // If not in static config, check if it's a dynamically loaded tool that the agent should have access to
-      const toolExists = await this.toolsProviderService.findTool(toolName);
+      const toolExists = await toolsProviderService.findTool(toolName);
 
       if (!hasStaticAccess && !toolExists) {
         const errorResponse = {
@@ -1552,12 +1567,12 @@ export class AgentManagementService {
 
         try {
           // Execute tool with streaming callback using typed method
-          const tool = await this.toolsProviderService.findTool(toolName);
+          const tool = await toolsProviderService.findTool(toolName);
           if (!tool) {
             throw new Error(`Tool ${toolName} does not exist`);
           }
 
-          const result = await this.toolsProviderService.executeProviderTool(
+          const result = await toolsProviderService.executeProviderTool(
             tool.providerId,
             tool.name,
             args,
@@ -1612,12 +1627,12 @@ export class AgentManagementService {
         }
       } else {
         // Non-streaming execution using typed method
-        const tool = await this.toolsProviderService.findTool(toolName);
+        const tool = await toolsProviderService.findTool(toolName);
         if (!tool) {
           throw new Error(`Tool ${toolName} does not exist`);
         }
 
-        const result = await this.toolsProviderService.executeProviderTool(
+        const result = await toolsProviderService.executeProviderTool(
           tool.providerId,
           tool.name,
           args,
