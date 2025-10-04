@@ -133,9 +133,9 @@ function setupMCPHandlers(server: Server) {
       const allTools = allToolsResponse.tools || [];
 
       // Create a map of tool metadata by ID for quick lookup
-      const toolMetadataMap = new Map();
+      const toolMetadataMap = new Map<string, any>();
       for (const tool of allTools) {
-        toolMetadataMap.set(tool.id, tool);
+        toolMetadataMap.set(tool.name, tool);
       }
 
       // Convert tool IDs to MCP tool format with full metadata
@@ -201,7 +201,7 @@ function setupMCPHandlers(server: Server) {
 
       process.stderr.write(`✅ [MCP Stdio] Tool execution completed: ${toolName}\n`);
 
-      // The backend now returns properly formatted MCP responses via ToolRegistry
+      // The backend now returns properly formatted MCP responses via ToolsProviderService
       // We can use the response directly
       if (response.result && response.result.content && Array.isArray(response.result.content)) {
         // Backend returned properly formatted MCP response

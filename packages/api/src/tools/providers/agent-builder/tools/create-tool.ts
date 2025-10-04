@@ -5,7 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { ensureToolDirectory, sanitizeSessionId, ToolDirectoryInfo } from '../../../../utils/tool-filesystem';
 import { commitToolVersion } from '../../../../utils/tool-git';
-import { ToolExecutionContext } from '../../../tool-registry';
+import { ToolExecutionContext } from '../../../../services/tool/tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
   type WriteToolResult = {
@@ -106,6 +106,27 @@ export class CreateToolTool extends BaseAgentBuilderTool {
         sessionId: context?.sessionId,
         existingToolIds: existingToolSummary.ids
       });
+
+      // Persist the tool to the database so it's discoverable via list_tool_names and other tools
+      if (this.userToolsService) {
+        try {
+          await this.userToolsService.saveCustomTool('default-user', {
+            tool: {
+              id: creation.toolId,
+              name,
+              description,
+              categories,
+              type,
+              inputSchema,
+              outputSchema
+            }
+          });
+          console.log(`💾 [CreateToolTool] Tool persisted to database: ${creation.toolId}`);
+        } catch (error) {
+          console.error(`[CreateToolTool] Failed to persist tool to database:`, error);
+          // Continue execution - tool files are still created
+        }
+      }
 
       const messageParts = [
         `Tool "${name}" created successfully`,

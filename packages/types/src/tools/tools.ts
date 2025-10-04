@@ -45,14 +45,6 @@ export abstract class ToolProvider {
   initialize?(): Promise<void>;
 }
 
-export interface ToolExecutionRequest {
-  toolName: string;
-  arguments: Record<string, any>;
-  userId: string;
-  agentId?: string;
-  provider?: string;
-}
-
 export interface ToolExecution {
   id: string;
   toolName: string;

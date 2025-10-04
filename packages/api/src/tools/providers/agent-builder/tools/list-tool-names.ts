@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { ToolExecutionContext } from '../../../tool-registry';
+import { ToolExecutionContext } from '../../../../services/tool/tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 /**
@@ -70,10 +70,10 @@ export class ListToolNamesTool extends BaseAgentBuilderTool {
     try {
       const { category } = args;
 
-      this.ensureToolRegistry();
+      this.ensureToolsProviderService();
 
-      // Get all tools from the registry
-      const allTools = this.toolRegistry!.getAllTools();
+      // Get all tools from the provider service
+      const allTools = await this.toolsProviderService!.getAllProviderTools();
 
       // Filter by category if specified
       const filteredTools = category
@@ -89,6 +89,7 @@ export class ListToolNamesTool extends BaseAgentBuilderTool {
       this.logExecution('Listed tool names', {
         total: allTools.length,
         filtered: filteredTools.length,
+        customTools: allTools.filter(tool => tool.providerId === 'local-tools').length,
         category: category || 'all'
       });
 

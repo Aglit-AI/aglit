@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { ToolExecutionContext } from '../../../tool-registry';
+import { ToolExecutionContext } from '../../../../services/tool/tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 /**
@@ -75,7 +75,7 @@ export class GetToolDetailsTool extends BaseAgentBuilderTool {
     try {
       const { toolNames } = args;
 
-      this.ensureToolRegistry();
+      this.ensureToolsProviderService();
 
       if (!Array.isArray(toolNames)) {
         return this.createErrorResult('toolNames must be an array');
@@ -85,11 +85,13 @@ export class GetToolDetailsTool extends BaseAgentBuilderTool {
       const notFound: string[] = [];
 
       for (const toolName of toolNames) {
-        const tool = this.toolRegistry!.getTool(toolName);
+        const tool = await this.findTool(toolName);
         if (tool) {
           // Create detailed tool information (excluding execute function)
           const toolDetail = {
             name: tool.id,
+            displayName: tool.displayName || tool.name,
+            providerId: tool.providerId,
             description: tool.description,
             categories: tool.categories || [],
             inputSchema: tool.inputSchema,

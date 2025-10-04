@@ -4,7 +4,7 @@ import { AgentManagementService } from '../../../services/agent/agent-management
 import { BrowserProfileService } from '../../../services/profile/browser-profile-service';
 import { BrowserService } from '../../../services/core/browser-service';
 import { BackgroundExecutionManager } from '../../../services/core/background-execution-manager';
-import { Tool, ToolExecutionContext, ToolProvider } from '../../tool-registry';
+import { ProviderTool, ToolExecutionContext } from '../../../services/tool/tool-provider-types';
 import { NavigateTool } from './tools/navigate';
 import { ClickTool } from './tools/click';
 import { TypeTool } from './tools/type';
@@ -22,8 +22,8 @@ import { SnapshotTool } from './tools/snapshot';
 import { FocusBrowserTool } from './tools/focus-browser';
 
 @injectable()
-export class BrowserProvider implements ToolProvider {
-  name = 'browser-provider';
+export class BrowserProvider {
+  name = 'browser';
   requiresAuth = false;
   private backgroundManager: BackgroundExecutionManager;
   private tools: Map<string, any> = new Map();
@@ -248,15 +248,16 @@ export class BrowserProvider implements ToolProvider {
   }
 
   // ToolProvider interface implementation
-  getTools(): Tool[] {
+  getTools(): ProviderTool[] {
     return Array.from(this.tools.values()).map(tool => ({
-      id: tool.id, // Use the tool's id (e.g., 'open_browser')
-      name: tool.name, // Use the tool's display name (e.g., 'Open Browser')
+      name: tool.id,
+      displayName: tool.name,
       description: tool.description,
-      shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
-      categories: ['Browser'],
-      providerId: 'browser-provider',
-      inputSchema: tool.inputSchema as any // Cast to avoid complex schema type issues
+      shortDescription: tool.description.length > 100 ? `${tool.description.substring(0, 97)}...` : tool.description,
+      categories: tool.categories || ['Browser'],
+      providerId: this.name,
+      requiresAuth: this.requiresAuth,
+      inputSchema: tool.inputSchema as any
     }));
   }
 

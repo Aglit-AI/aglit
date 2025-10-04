@@ -7,7 +7,7 @@ import { CallToolResult, ManualSetupConfig, SetupContext, SetupResult, SetupStat
 import { inject, injectable, container } from 'tsyringe';
 import { TerminalProfileService } from '../../../services/profile/terminal-profile-service';
 import { BackgroundExecutionManager } from '../../../services/core/background-execution-manager';
-import { Tool, ToolExecutionContext, ToolProvider } from '../../tool-registry';
+import { ProviderTool, ToolExecutionContext } from '../../../services/tool/tool-provider-types';
 import { OpenTerminalTool } from './tools/open-terminal';
 import { TypeTool } from './tools/type-tool';
 import { TerminalFileAndFolderAnalysisTool } from './tools/terminal-file-and-folder-analysis-tool';
@@ -18,8 +18,8 @@ import { TerminalSnapshotTool } from './tools/snapshot';
 import { TerminalService } from '../../../services/core/terminal-service';
 
 @injectable()
-export class TerminalProvider implements ToolProvider {
-  name = 'terminal-provider';
+export class TerminalProvider {
+  name = 'terminal';
   requiresAuth = false;
 
   private backgroundManager: BackgroundExecutionManager;
@@ -201,18 +201,17 @@ export class TerminalProvider implements ToolProvider {
   }
 
   // ToolProvider interface implementation
-  getTools(): Tool[] {
-    const tools = Array.from(this.tools.values()).map(tool => ({
-      id: tool.id, // Use the tool's id (e.g., 'open_terminal')
-      name: tool.name, // Use the tool's display name (e.g., 'Open Terminal')
+  getTools(): ProviderTool[] {
+    return Array.from(this.tools.values()).map(tool => ({
+      name: tool.id,
+      displayName: tool.name,
       description: tool.description,
-      shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
+      shortDescription: tool.description.length > 100 ? `${tool.description.substring(0, 97)}...` : tool.description,
       categories: ['Terminal'],
-      providerId: 'terminal-provider',
-      inputSchema: tool.inputSchema as any // Cast to avoid complex schema type issues
+      providerId: this.name,
+      requiresAuth: false,
+      inputSchema: tool.inputSchema as any
     }));
-
-    return tools;
   }
 
   async executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<CallToolResult> {

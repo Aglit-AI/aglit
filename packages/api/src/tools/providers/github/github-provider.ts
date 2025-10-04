@@ -3,7 +3,7 @@
  * Main provider class for GitHub operations with media upload support
  */
 
-import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry';
+import { ProviderTool, ToolExecutionContext } from '../../../services/tool/tool-provider-types';
 import { CallToolResult } from '@aglit-ai/types';
 import { SetupConfig, SetupStatus, SetupResult, SetupContext, CLISetupConfig } from '@aglit-ai/types';
 import { injectable } from 'tsyringe';
@@ -12,8 +12,8 @@ import { EnhancedPRTool } from './tools/pr-enhanced';
 import { GitHubCLIWrapper } from './utils/gh-cli-wrapper';
 
 @injectable()
-export class GitHubProvider implements ToolProvider {
-  name = 'GitHub';
+export class GitHubProvider {
+  name = 'github';
   requiresAuth = false; // Uses gh CLI authentication
 
   private githubOperationsTool: GitHubOperationsTool;
@@ -27,7 +27,7 @@ export class GitHubProvider implements ToolProvider {
     console.log('🐙 [GITHUB-PROVIDER] Initialized with GitHub CLI operations and media support');
   }
 
-  getTools(): Tool[] {
+  getTools(): ProviderTool[] {
     return [
       this.githubOperationsTool.getToolDefinition(),
       this.enhancedPRTool.getToolDefinition()
@@ -42,10 +42,13 @@ export class GitHubProvider implements ToolProvider {
 
       return {
         ...rest,
+        name: rest.id,
+        displayName: rest.name,
         categories,
         shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
-        providerId: 'GitHub'
-      } as Tool;
+        providerId: 'github',
+        requiresAuth: this.requiresAuth,
+      } as ProviderTool;
     });
   }
 

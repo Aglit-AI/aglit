@@ -14,17 +14,18 @@ import { JSONRPCResponse } from '@modelcontextprotocol/sdk/types.js';
 import os from 'os';
 import path from 'path';
 import { AGENT_INTERFACE_REFERENCE } from '../../generated/agent-interface-reference';
-import { ToolRegistry } from '../../tools/tool-registry';
+import { ToolsProviderService } from '../tool/tools-provider-service';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
 
 // System tools that should be automatically available to every agent
-const SYSTEM_TOOLS: string[] = ['get_system_prompt', 'conversation_complete'];
+const SYSTEM_TOOLS: string[] = ['get_system_prompt', 'conversation_complete', 'delegate'];
 
 // Default system tool contexts
 const DEFAULT_SYSTEM_TOOL_CONTEXT: Record<string, AgentToolContext> = {
   get_system_prompt: { autoExecute: true, customDescription: 'Get system prompt for agent context' },
   conversation_complete: { autoExecute: true, customDescription: 'Mark conversations as complete' },
+  delegate: { autoExecute: false, customDescription: 'Delegate complex tasks to specialized agents when appropriate' },
 };
 
 const SESSION_SANDBOXED_TERMINAL_PROFILE_ID = 'terminal-profile-session-sandboxed';
@@ -32,6 +33,7 @@ const TOOL_BUILDER_TERMINAL_PROFILE_ID = 'terminal-profile-tool-builder-sandbox'
 const LOCALHOST_BROWSER_PROFILE_ID = 'browser-profile-localhost';
 
 const AGENT_BUILDER_ID = 'agent-builder';
+
 
 const buildAgentInterfaceSection = (): string => [
   '## Agent Interface Types',
@@ -359,18 +361,18 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
   toolIdToAgentSpecificToolContext: {},
 }
 
-// Root agent with dynamic tool access - gets all available tools from ToolRegistry
+// Root agent with dynamic tool access - gets all available tools from ToolsProviderService
 const TOOL_BUILDER: AgentConfig = {
   id: 'tool-builder',
   name: 'Tool Builder',
-  shortDescription: 'Build reusable tools used by other agents with full browser and terminal access',
+  shortDescription: 'Build reusable tools and agents used by other agents with full browser and terminal access',
   examplePhrases: [
     'Create a tool to scrape product prices',
     'Build a tool to analyze CSV files',
     'Make a tool that sends Slack messages',
   ],
   systemPrompt:
-  'You are a tool building agent specialized in creating reusable tools for other agents. All generated files live in ~/.aglit-ai/tools/<tool-id> for the active MCP session.\n\n' +
+  'You are a tool and agent building agent specialized in creating reusable tools for other agents and configuring agents. All generated files live in ~/.aglit-ai/tools/<tool-id> for the active MCP session.\n\n' +
   '## Tool Structure\n' +
   '**Required Files:**\n' +
   '- For script tools: `main.sh` (shell entry point) plus any supporting modules stored alongside it\n' +
@@ -396,34 +398,40 @@ const TOOL_BUILDER: AgentConfig = {
     // Core system tools
     'get_system_prompt',
     'conversation_complete',
-    // User tools service integration
-    'list_user_tools',
-    'get_user_tool',
-    'update_user_tool',
+    'delegate',
     // Tool creation and management
     'create_tool',
     'update_tool',
     'test_tool',
-    // All browser tools for recording and automation
+    'create_agent',
+    'update_agent',
+    'list_agents',
+    'get_agent',
+    'list_tool_names',
+    'get_tool_details',
+    'execute_tool',
+
+    // Browser tools for recording and automation
     'open_browser',
     'navigate',
     'click',
     'type',
     'close_browser',
     'execute_javascript',
-    'snapshot', // Capture complete browser state for tool development
+    'snapshot',
     'list_tabs',
     'open_tab',
     'close_tab',
     'switch_tab',
     'start_recording',
     'stop_recording',
+
     // Terminal tools for development and testing
     'open_terminal',
     'terminal_type',
     'view_terminal',
     'close_terminal',
-    'terminal_snapshot', // Capture complete terminal state for debugging
+    'terminal_snapshot',
   ],
   toolIdToAgentSpecificToolContext: {}
 }
@@ -436,7 +444,7 @@ const ROOT_AGENT: AgentConfig = {
   isDefault: true,
   tags: ['default', 'system'],
   categories: ['Default'],
-  toolIds: [], // Will be populated dynamically from ToolRegistry
+  toolIds: [], // Will be populated dynamically from ToolsProviderService
   toolIdToAgentSpecificToolContext: {
     browse_website: {
       autoExecute: true,
@@ -456,7 +464,7 @@ export class AgentManagementService {
   private backgroundManager: BackgroundExecutionManager;
 
   constructor(
-    private toolRegistry: ToolRegistry,
+    private toolsProviderService: ToolsProviderService,
     @inject('StorageManager') private storageManager: FileStorageManager
   ) {
 
@@ -1191,13 +1199,13 @@ export class AgentManagementService {
 
     // Validate tool IDs exist in registry
     if (Array.isArray(agentConfig.toolIds)) {
-      const invalidToolIds: string[] = [];
-      for (const toolId of agentConfig.toolIds) {
-        const tool = this.toolRegistry.getTool(toolId as any); // Cast to bypass type check for dynamic tools
-        if (!tool) {
-          invalidToolIds.push(toolId);
-        }
+    const invalidToolIds: string[] = [];
+    for (const toolId of agentConfig.toolIds) {
+      const tool = await this.toolsProviderService.getTool(toolId);
+      if (!tool) {
+        invalidToolIds.push(toolId);
       }
+    }
       if (invalidToolIds.length > 0) {
         errors.push(`Invalid tool IDs: ${invalidToolIds.join(', ')}`);
       }
@@ -1308,24 +1316,27 @@ export class AgentManagementService {
 
     // Tool access validation (bypass for root-agent)
     const hasAccess = agentConfig.toolIds.includes(toolName) || agentId === 'root-agent';
+    const tool = await this.toolsProviderService.getTool(toolName);
     if (!hasAccess) {
-      const toolExists = this.toolRegistry.getTool(toolName);
-      if (!toolExists) {
+      if (!tool) {
         throw new Error(`Tool ${toolName} does not exist`);
       }
       throw new Error(`Agent ${agentId} does not have access to tool: ${toolName}`);
     }
 
-    // Execute using existing toolRegistry pattern
-    return await this.toolRegistry.executeTool({
-      name: toolName,
-      arguments: args,
-      context: {
+    if (!tool) {
+      throw new Error(`Tool ${toolName} does not exist`);
+    }
+
+    return this.toolsProviderService.executeProviderTool(
+      tool.providerId,
+      tool.name,
+      args,
+      {
         agentId,
-        toolContext: undefined,
-        sessionId
+        sessionId,
       }
-    });
+    );
   }
 
   // Streaming version of executeAgentTool for real-time updates
@@ -1360,7 +1371,7 @@ export class AgentManagementService {
       const hasStaticAccess = agenttoolIds.includes(toolName) || agentId === 'root-agent';
 
       // If not in static config, check if it's a dynamically loaded tool that the agent should have access to
-      const toolExists = this.toolRegistry.getTool(toolName);
+      const toolExists = await this.toolsProviderService.getTool(toolName);
 
       if (!hasStaticAccess && !toolExists) {
         res.status(403).json({
@@ -1390,15 +1401,21 @@ export class AgentManagementService {
 
       try {
         // Execute the tool without streaming support using typed method
-        const result = await this.toolRegistry.executeTool({
-          name: toolName,
-          arguments: args,
-          context: {
+        const tool = await this.toolsProviderService.getTool(toolName);
+        if (!tool) {
+          throw new Error(`Tool ${toolName} does not exist`);
+        }
+
+        const result = await this.toolsProviderService.executeProviderTool(
+          tool.providerId,
+          tool.name,
+          args,
+          {
             agentId,
             toolContext: requestToolContext,
             sessionId: requestSessionId
           }
-        });
+        );
 
         const resultSizeKB = Math.round(JSON.stringify(result || {}).length / 1024);
 
@@ -1492,7 +1509,7 @@ export class AgentManagementService {
       const hasStaticAccess = agenttoolIds.includes(toolName) || agentId === 'root-agent';
 
       // If not in static config, check if it's a dynamically loaded tool that the agent should have access to
-      const toolExists = this.toolRegistry.getTool(toolName);
+      const toolExists = await this.toolsProviderService.findTool(toolName);
 
       if (!hasStaticAccess && !toolExists) {
         const errorResponse = {
@@ -1535,10 +1552,16 @@ export class AgentManagementService {
 
         try {
           // Execute tool with streaming callback using typed method
-          const result = await this.toolRegistry.executeTool({
-            name: toolName,
-            arguments: args,
-            context: {
+          const tool = await this.toolsProviderService.findTool(toolName);
+          if (!tool) {
+            throw new Error(`Tool ${toolName} does not exist`);
+          }
+
+          const result = await this.toolsProviderService.executeProviderTool(
+            tool.providerId,
+            tool.name,
+            args,
+            {
               agentId,
               toolContext: requestToolContext,
               sessionId: requestSessionId,
@@ -1559,7 +1582,7 @@ export class AgentManagementService {
                 }
               }
             }
-          });
+          );
 
           // Result should already be in MCP format
           const mcpResult: CallToolResult = result;
@@ -1589,15 +1612,21 @@ export class AgentManagementService {
         }
       } else {
         // Non-streaming execution using typed method
-        const result = await this.toolRegistry.executeTool({
-          name: toolName,
-          arguments: args,
-          context: {
+        const tool = await this.toolsProviderService.findTool(toolName);
+        if (!tool) {
+          throw new Error(`Tool ${toolName} does not exist`);
+        }
+
+        const result = await this.toolsProviderService.executeProviderTool(
+          tool.providerId,
+          tool.name,
+          args,
+          {
             agentId,
             toolContext: requestToolContext,
             sessionId: requestSessionId
           }
-        });
+        );
 
         const resultSizeKB = Math.round(JSON.stringify(result || {}).length / 1024);
 

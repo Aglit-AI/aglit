@@ -15,10 +15,15 @@ import { MCPTool } from '../types/toolTypes';
 import api from './api';
 
 const normalizeToolObject = (tool: any): MCPTool => {
+  const canonicalName = tool.name || tool.id;
+  const displayName = tool.displayName || tool.humanReadableName || canonicalName;
+
   return {
     ...tool,
-    id: tool.id || tool.name,
-    name: tool.name || tool.id,
+    id: tool.id || canonicalName,
+    name: canonicalName,
+    displayName,
+    humanReadableName: displayName,
   };
 };
 

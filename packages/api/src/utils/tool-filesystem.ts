@@ -31,6 +31,11 @@ function normalizeRelativePath(...segments: string[]): string {
   return path.join(...segments).split(path.sep).join('/');
 }
 
+function sanitizeToolFolderName(toolId: string): string {
+  const sanitized = toolId.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/-+/g, '-').replace(/^-/, '').replace(/-$/, '');
+  return sanitized.length > 0 ? sanitized : 'tool';
+}
+
 function deriveSessionId(relativePath: string): string {
   const normalized = relativePath.split(/[\\/]+/).filter(Boolean);
   if (normalized.length >= 2) {
@@ -98,12 +103,13 @@ export function ensureToolDirectory(toolId: string, rawSessionId?: string | null
   const sessionDir = path.join(toolsRoot, sessionId);
   fs.mkdirSync(sessionDir, { recursive: true });
 
-  const toolPath = path.join(sessionDir, toolId);
+  const folderName = sanitizeToolFolderName(toolId);
+  const toolPath = path.join(sessionDir, folderName);
   fs.mkdirSync(toolPath, { recursive: true });
 
   const index = readToolIndex();
   const timestamp = new Date().toISOString();
-  const relativePath = normalizeRelativePath(sessionId, toolId);
+  const relativePath = normalizeRelativePath(sessionId, folderName);
 
   const existing = index[toolId];
   const entry: ToolIndexEntry = {
@@ -141,17 +147,19 @@ export function resolveToolDirectory(toolId: string, fallbackSessionId?: string 
 
   if (fallbackSessionId) {
     const sanitized = sanitizeSessionId(fallbackSessionId);
+    const folderName = sanitizeToolFolderName(toolId);
     candidates.push({
-      absolutePath: path.join(toolsRoot, sanitized, toolId),
-      relativePath: normalizeRelativePath(sanitized, toolId),
+      absolutePath: path.join(toolsRoot, sanitized, folderName),
+      relativePath: normalizeRelativePath(sanitized, folderName),
       sessionId: sanitized,
     });
   }
 
   // Legacy path support (pre-session structure)
+  const legacyFolderName = sanitizeToolFolderName(toolId);
   candidates.push({
-    absolutePath: path.join(toolsRoot, toolId),
-    relativePath: normalizeRelativePath(toolId),
+    absolutePath: path.join(toolsRoot, legacyFolderName),
+    relativePath: normalizeRelativePath(legacyFolderName),
     sessionId: 'legacy',
   });
 

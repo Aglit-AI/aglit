@@ -1,11 +1,11 @@
 import { CallToolResult, TextContent } from '@modelcontextprotocol/sdk/types.js';
 import { google } from 'googleapis';
-import { Tool, ToolExecutionContext, ToolProvider } from '../../tool-registry';
+import { ProviderTool, ToolExecutionContext } from '../../../services/tool/tool-provider-types';
 
 /**
  * Abstract base class for Google tools providing common functionality
  */
-export abstract class GoogleToolBase implements ToolProvider {
+export abstract class GoogleToolBase {
   name = 'Google Tools';
   requiresAuth = true;
   protected abstract readonly toolId: string;
@@ -309,20 +309,24 @@ export abstract class GoogleToolBase implements ToolProvider {
   /**
    * Get single tool as array for ToolProvider interface
    */
-  public getTools(): Tool[] {
+  public getTools(): ProviderTool[] {
     const toolDef = this.getToolDefinition();
     return [{
       ...toolDef,
+      id: toolDef.id,
+      name: toolDef.id,
+      displayName: toolDef.name,
       shortDescription: toolDef.description.length > 100 ? toolDef.description.substring(0, 97) + '...' : toolDef.description,
       categories: ['google'],
-      providerId: 'Google Tools'
+      providerId: 'Google Tools',
+      requiresAuth: true
     }];
   }
 
   /**
    * Execute tool by name for ToolProvider interface
    */
-  public async executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<any> {
+  public async executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     if (toolName !== this.toolId) {
       throw new Error(`Unknown tool: ${toolName}`);
     }

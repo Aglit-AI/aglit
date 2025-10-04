@@ -16,6 +16,7 @@ export type ToolName =
   | 'google_find_contact'
   | 'get_system_prompt'
   | 'conversation_complete'
+  | 'submit_feedback'
   | 'cite_document'
   | 'list_tool_names'
   | 'get_tool_details'
@@ -39,9 +40,6 @@ export type ToolName =
   | 'switch_tab'
   | 'start_recording'
   | 'stop_recording'
-  | 'list_user_tools'
-  | 'get_user_tool'
-  | 'update_user_tool'
   | 'update_tool'
   | 'test_tool'
   | 'navigate_to_url'
@@ -95,6 +93,25 @@ export interface AgentTool {
   security?: string | Record<string, unknown>;
 }
 
+/**
+ * Feedback submitted for agents or tools
+ */
+export interface AgentToolFeedback {
+  id: string;
+  targetType: 'agent' | 'tool';
+  targetId: string; // Agent ID or Tool ID
+  feedback: string;
+  createdAt: string;
+  addressed: boolean;
+  addressedAt?: string;
+  metadata?: {
+    version?: string;
+    chatId?: string;
+    toolExecutionId?: string;
+    [key: string]: any;
+  };
+}
+
 // New consolidated tool context structure
 /**
  * Extends schema-derived AgentToolSettings with runtime metadata.
@@ -108,6 +125,12 @@ export interface AgentToolContext extends AgentToolSettings {
 
   // Category for the tool (defaults to provider name for 3P MCP tools)
   category?: string;
+
+  // Delegate-specific configuration: allowed target agents for delegation flows
+  delegateTargets?: Array<{
+    id: string;
+    name: string;
+  }>;
 }
 
 /**

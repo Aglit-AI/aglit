@@ -1,6 +1,7 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
-import { ToolExecutionContext, ToolRegistry } from '../../tool-registry';
+import { ProviderTool, ToolExecutionContext } from '../../../services/tool/tool-provider-types';
+import { ToolsProviderService } from '../../../services/tool/tools-provider-service';
 
 /**
  * Base class that provides common functionality for agent builder tools
@@ -17,21 +18,24 @@ export abstract class BaseAgentBuilderTool extends BaseTool {
   abstract execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult>;
 
   // Dependencies available to all agent builder tools
-  protected toolRegistry?: ToolRegistry;
+  protected toolsProviderService?: ToolsProviderService;
   protected agentManagementService?: any;
   protected userToolsService?: any;
+  protected feedbackService?: any;
 
   /**
    * Initialize dependencies for this tool
    */
   public setDependencies(
-    toolRegistry?: ToolRegistry,
+    toolsProviderService?: ToolsProviderService,
     agentManagementService?: any,
-    userToolsService?: any
+    userToolsService?: any,
+    feedbackService?: any
   ): void {
-    this.toolRegistry = toolRegistry;
+    this.toolsProviderService = toolsProviderService;
     this.agentManagementService = agentManagementService;
     this.userToolsService = userToolsService;
+    this.feedbackService = feedbackService;
   }
 
 
@@ -45,10 +49,16 @@ export abstract class BaseAgentBuilderTool extends BaseTool {
   /**
    * Helper method to validate tool registry is available
    */
-  protected ensureToolRegistry(): void {
-    if (!this.toolRegistry) {
-      throw new Error('Tool registry not available');
+  protected ensureToolsProviderService(): void {
+    if (!this.toolsProviderService) {
+      throw new Error('Tools provider service not available');
     }
+  }
+
+  protected async findTool(identifier: string): Promise<ProviderTool | undefined> {
+    this.ensureToolsProviderService();
+
+    return this.toolsProviderService!.findTool(identifier);
   }
 
   /**

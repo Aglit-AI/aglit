@@ -20,6 +20,7 @@ interface ToolsTabProps {
   onSave: () => void;
   onRevert: () => void;
   saveStatus: 'idle' | 'saving' | 'saved';
+  availableDelegationAgents: Array<{ id: string; name: string }>;
 }
 
 export function ToolsTab({
@@ -35,6 +36,7 @@ export function ToolsTab({
   onSave,
   onRevert,
   saveStatus,
+  availableDelegationAgents,
 }: ToolsTabProps) {
   return (
     <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
@@ -48,6 +50,8 @@ export function ToolsTab({
           onTestTool={onTestTool}
           showTestButtons={true}
           disabled={item?.isDefault || false}
+          availableDelegationAgents={availableDelegationAgents}
+          currentAgentId={item.id}
         />
       </div>
     </div>

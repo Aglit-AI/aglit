@@ -1,5 +1,5 @@
 import { AgentToolContext, CallToolResult } from '@aglit-ai/types';
-import { ToolExecutionContext } from '../../../tool-registry';
+import { ToolExecutionContext } from '../../../../services/tool/tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 /**
@@ -116,13 +116,31 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
         return this.createErrorResult('name, description, and toolIds are required. toolIds must be an array.');
       }
 
-      // Validate tool IDs exist in registry
+      // Validate tool IDs exist in registry, MCP providers, or custom tools
       const invalidTools: string[] = [];
       const validTools: string[] = [];
 
       for (const toolId of toolIds) {
-        const tool = this.toolRegistry?.getTool(toolId as any); // Cast to bypass type check for dynamic tools
+        let isValid = false;
+
+        // Check static registry
+        const tool = await this.toolRegistry?.getTool(toolId as any);
         if (tool) {
+          isValid = true;
+        } else if (this.userToolsService) {
+          // Check custom tools
+          try {
+            const customTool = await this.userToolsService.getCustomTool('default-user', toolId);
+            if (customTool) {
+              isValid = true;
+              console.log(`✅ [CreateAgent] Found custom tool: ${toolId}`);
+            }
+          } catch (error) {
+            console.warn(`⚠️ [CreateAgent] Error checking custom tool ${toolId}:`, error);
+          }
+        }
+
+        if (isValid) {
           validTools.push(toolId);
         } else {
           invalidTools.push(toolId);

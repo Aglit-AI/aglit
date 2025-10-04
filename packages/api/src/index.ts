@@ -46,7 +46,7 @@ export { SessionHistoryService } from './services/session-history-service';
 export { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';
 export { TaskService } from './services/task/task-service';
 export { ToolsProviderService } from './services/tool/tools-provider-service';
-export { UserToolsService } from './services/tool/user-tools-service';
+export { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
 export { UserInformationService } from './services/user/user-information-service';
 export { VMProfileService } from './services/vm-profile-service';
 export { VMService } from './services/vm-service';
@@ -73,7 +73,6 @@ export { BrowserProvider } from './tools/providers/browser/browser-provider';
 export { OAuthManager } from './tools/auth/oauth-manager';
 export { TerminalBuilderProvider } from './tools/providers/terminal-builder/terminal-builder-provider';
 export { TerminalProvider } from './tools/providers/terminal/terminal-provider';
-export { ToolRegistry } from './tools/tool-registry';
 export { BaseRouter } from './utils/base-router';
 export { RouteRegistry } from './utils/route-registry';
 

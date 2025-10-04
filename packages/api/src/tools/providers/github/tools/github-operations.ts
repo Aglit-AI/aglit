@@ -4,7 +4,7 @@
  */
 
 import { CallToolResult } from '@aglit-ai/types';
-import { ToolExecutionContext } from '../../../tool-registry';
+import { ToolExecutionContext } from '../../../../services/tool/tool-provider-types';
 import { GitHubCLIWrapper } from '../utils/gh-cli-wrapper';
 import { MediaCompressor } from '../utils/compression';
 import { GitHubAssetManager } from '../utils/github-asset-manager';

@@ -110,7 +110,7 @@ const buildToolEnhancementPrompt = ({
     toolId: tool.id,
     isCustom: tool.isCustom ?? false,
     original: {
-      name: tool.name,
+      name: tool.displayName || tool.name,
       shortDescription: tool.shortDescription,
       description: tool.description,
       category: tool.categories?.[0],
@@ -571,13 +571,12 @@ export function ToolsPage() {
     />
   ), [requestImplementationReload, isImplementationLoading, implementationLoadError]);
 
-  const loadAllTools = async () => {
+  const loadAllTools = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
 
       const data: any = await api.call({ method: 'GET', path: '/user/tools' });
-      console.log(data)
 
       const builtinTools: ExtendedToolListItem[] = (data.tools || []).map((tool: any) => ({
         ...mapBuiltinTool(tool),
@@ -613,11 +612,28 @@ export function ToolsPage() {
       setError('Failed to load tools');
       setTools([]);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    loadAllTools();
-  }, []);
+    void loadAllTools();
+  }, [loadAllTools]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const handleToolsUpdated = () => {
+      setTimeout(() => {
+        void loadAllTools();
+      }, 250);
+    };
+
+    window.addEventListener('builder:tools-updated', handleToolsUpdated);
+    return () => {
+      window.removeEventListener('builder:tools-updated', handleToolsUpdated);
+    };
+  }, [loadAllTools]);
 
   const selectedTool = useMemo(
     () => tools.find(tool => tool.id === selectedToolId) || null,
@@ -699,7 +715,8 @@ export function ToolsPage() {
     const query = searchQuery.trim().toLowerCase();
     if (query) {
       filtered = filtered.filter(tool => {
-        const haystack = [tool.name, tool.description, tool.categories?.join(' '), tool.providerId]
+        const displayName = tool.displayName || tool.name;
+        const haystack = [displayName, tool.description, tool.categories?.join(' '), tool.providerId, tool.name]
           .filter(Boolean)
           .join(' ')
           .toLowerCase();
@@ -1222,7 +1239,7 @@ export function ToolsPage() {
     terminalProfileId?: string,
     sessionId?: string
   ) => {
-    console.log('Executing tool:', tool.name, 'with params:', parameters, 'browser profile:', browserProfileId, 'terminal profile:', terminalProfileId);
+    console.log('Executing tool:', tool.id, `(${tool.displayName || tool.name})`, 'with params:', parameters, 'browser profile:', browserProfileId, 'terminal profile:', terminalProfileId);
 
     try {
       // Use root agent to execute the tool

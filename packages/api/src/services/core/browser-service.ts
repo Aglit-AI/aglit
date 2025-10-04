@@ -158,8 +158,8 @@ export class BrowserService {
   private static readonly MAX_NETWORK_LOGS = 1000;
   private static readonly MAX_CONSOLE_LOGS = 1000;
 
-  // Remote debugging configuration
-  private static readonly REMOTE_DEBUG_PORT = 9222;
+  // Remote debugging configuration (avoid Electron default debugging port 9222)
+  private static readonly REMOTE_DEBUG_PORT = 9422;
   private static nextAvailablePort = BrowserService.REMOTE_DEBUG_PORT;
   private sessionPorts: Map<string, number> = new Map();
   private profileSessionHistory: Map<string, Map<string, BrowserProfileSessionRecord>> = new Map();
@@ -1053,6 +1053,17 @@ app.on('window-all-closed', () => {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  private isContextClosed(session: BrowserSession): boolean {
+    try {
+      // BrowserContext doesn't have isClosed(), check if pages exist and are closed
+      if (!session.context) return true;
+      const pages = session.context.pages();
+      return pages.length === 0 || pages.every(p => p.isClosed());
+    } catch {
+      return true;
+    }
+  }
+
   private async isChromeListening(port: number): Promise<boolean> {
     try {
       await this.fetchJson(`http://127.0.0.1:${port}/json/version`);
@@ -1069,7 +1080,15 @@ app.on('window-all-closed', () => {
 
     try {
       const { stdout } = await execAsync(`lsof -ti tcp:${port}`);
-      const pids = stdout.split(/\s+/).map(pid => pid.trim()).filter(Boolean);
+      const currentPid = String(process.pid);
+      const pids = stdout
+        .split(/\s+/)
+        .map(pid => pid.trim())
+        .filter(pid => pid && pid !== currentPid);
+
+      if (pids.length === 0) {
+        console.log(`ℹ️ [BrowserService] No external processes to kill on port ${port}; skipping self-termination.`);
+      }
 
       for (const pid of pids) {
         try {
@@ -1257,6 +1276,13 @@ app.on('window-all-closed', () => {
       throw new Error(`Session not found: ${sessionId}`);
     }
 
+    if (this.isContextClosed(session)) {
+      session.tracingActive = false;
+      session.tracingSupported = false;
+      console.log(`ℹ️ [BrowserService] Browser context already closed for session ${sessionId}; skipping trace save.`);
+      return null;
+    }
+
     if (!session.tracingSupported) {
       console.log(`ℹ️ [BrowserService] Tracing not supported for session ${sessionId}; skipping trace save.`);
       return null;
@@ -1294,6 +1320,12 @@ app.on('window-all-closed', () => {
     } catch (error) {
       // Mark tracing as inactive to prevent further attempts
       session.tracingActive = false;
+
+      if (error instanceof Error && /Target page, context or browser has been closed/i.test(error.message)) {
+        session.tracingSupported = false;
+        console.log(`ℹ️ [BrowserService] Browser context already closed for session ${sessionId}; skipping trace save.`);
+        return null;
+      }
 
       // Check if tracing was never started
       if (error instanceof Error && /Must start tracing/i.test(error.message)) {
@@ -1353,6 +1385,13 @@ app.on('window-all-closed', () => {
       return null;
     }
 
+    if (this.isContextClosed(session)) {
+      session.tracingActive = false;
+      session.tracingSupported = false;
+      console.log(`ℹ️ [BrowserService] Browser context already closed for session ${sessionId}; skipping trace snapshot.`);
+      return null;
+    }
+
     if (!session.tracingSupported) {
       console.log(`ℹ️ [BrowserService] Tracing not supported for session ${sessionId}; skipping snapshot.`);
       return null;
@@ -1394,6 +1433,13 @@ app.on('window-all-closed', () => {
       return snapshotPath;
 
     } catch (error) {
+      if (error instanceof Error && /Target page, context or browser has been closed/i.test(error.message)) {
+        session.tracingActive = false;
+        session.tracingSupported = false;
+        console.log(`ℹ️ [BrowserService] Browser context already closed for session ${sessionId}; skipping trace snapshot.`);
+        return null;
+      }
+
       console.warn(`⚠️ [BrowserService] Failed to take trace snapshot:`, error);
 
       if (!session.tracingActive) {
@@ -1863,6 +1909,13 @@ app.on('window-all-closed', () => {
       return;
     }
 
+    if (this.isContextClosed(session)) {
+      session.tracingActive = false;
+      session.tracingSupported = false;
+      console.log(`ℹ️ [BrowserService] Browser context already closed for session ${session.sessionId}; skipping network capture.`);
+      return;
+    }
+
     try {
       // Stop trace, dump it, extract network data, then restart
       const sessionPath = this.getSessionFolderPath(session.sessionId, session.agentId);
@@ -1893,6 +1946,13 @@ app.on('window-all-closed', () => {
       session.tracingSupported = true;
 
     } catch (error) {
+      if (error instanceof Error && /Target page, context or browser has been closed/i.test(error.message)) {
+        session.tracingActive = false;
+        session.tracingSupported = false;
+        console.log(`ℹ️ [BrowserService] Browser context already closed for session ${session.sessionId}; skipping network capture.`);
+        return;
+      }
+
       console.warn(`⚠️ [BrowserService] Failed to capture network data from trace:`, error);
 
       if (!session.tracingActive) {
@@ -2354,6 +2414,13 @@ Remember: This data persists until the browser session is closed. Use it to unde
       return; // Session might have been closed
     }
 
+    if (this.isContextClosed(session)) {
+      session.tracingActive = false;
+      session.tracingSupported = false;
+      console.log(`ℹ️ [BrowserService] Browser context already closed for session ${sessionId}; skipping periodic trace dump.`);
+      return;
+    }
+
     try {
       const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
       const traceDataPath = path.join(sessionPath, 'trace-data');
@@ -2428,6 +2495,11 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     try {
+      if (typeof session.page.isClosed === 'function' && session.page.isClosed()) {
+        console.log(`ℹ️ [BrowserService] Page already closed for session ${sessionId}; skipping periodic screenshot.`);
+        return null;
+      }
+
       const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
       const screenshotsDir = path.join(sessionPath, 'trace-data', 'screenshots');
       await fs.promises.mkdir(screenshotsDir, { recursive: true });
@@ -2455,6 +2527,11 @@ Remember: This data persists until the browser session is closed. Use it to unde
    */
   private async saveCurrentSessionLogs(session: BrowserSession, latestScreenshotPath?: string | null): Promise<void> {
     try {
+      if (typeof session.page.isClosed === 'function' && session.page.isClosed()) {
+        console.log(`ℹ️ [BrowserService] Page already closed for session ${session.sessionId}; skipping current session log save.`);
+        return;
+      }
+
       const sessionPath = this.getSessionFolderPath(session.sessionId, session.agentId);
 
       // Prepare file paths

@@ -325,7 +325,7 @@ export function ToolTestModal({
           <div className="flex-1 pr-8">
             <div className="flex items-center gap-3 mb-2">
               <Sparkles className="h-6 w-6 text-cyan-300" />
-              <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">{tool.name}</h2>
+              <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">{tool.displayName || tool.name}</h2>
             </div>
             <p className="text-sm text-blue-100/70 line-clamp-2">{tool.description}</p>
           </div>

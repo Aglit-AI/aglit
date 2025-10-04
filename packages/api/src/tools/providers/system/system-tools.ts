@@ -7,10 +7,10 @@ import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
 import { AgentManagementService } from '../../../services/agent/agent-management-service';
 import { ChatService } from '../../../services/legacy/chat-service';
-import { Tool, ToolExecutionContext, ToolProvider } from '../../tool-registry';
+import { ProviderTool, ToolExecutionContext } from '../../../services/tool/tool-provider-types';
 
 @injectable()
-export class SystemToolsProvider3P implements ToolProvider {
+export class SystemToolsProvider3P {
   name = 'System';
   requiresAuth = false;
 
@@ -20,15 +20,17 @@ export class SystemToolsProvider3P implements ToolProvider {
   ) {
   }
 
-  getTools(): Tool[] {
+  getTools(): ProviderTool[] {
     return [
       {
         id: 'get_system_prompt',
         name: 'get_system_prompt',
+        displayName: 'get_system_prompt',
         description: 'Get the current system prompt for the agent. You MUST invoke this first to get context as to how to perform. You ABSOLUTELY HAVE TO CALL THIS TOOL FIRST!!! IMPORTANT!!!',
         shortDescription: 'Get agent system prompt and context',
         categories: ['System'],
-        providerId: 'system',
+        providerId: '1p-tools',
+        requiresAuth: false,
         inputSchema: {
           type: 'object',
           properties: {},
@@ -45,10 +47,12 @@ export class SystemToolsProvider3P implements ToolProvider {
       {
         id: 'delegate',
         name: 'delegate',
+        displayName: 'delegate',
         description: 'Delegate a task to another agent. Provide the target agent ID, the parent chat ID, and a concise request. After starting delegation, wait at least 20 seconds before polling status and reconnect using the delegate tool with reconnect=true.',
         shortDescription: 'Delegate work to another agent and poll status later',
         categories: ['System'],
-        providerId: 'system',
+        providerId: '1p-tools',
+        requiresAuth: false,
         inputSchema: {
           type: 'object',
           properties: {
@@ -123,26 +127,30 @@ export class SystemToolsProvider3P implements ToolProvider {
         }
       },
       {
-        id: 'conversation_complete',
-        name: 'conversation_complete',
-        description: 'Mark a conversation as successfully completed with results. MUST include the entire conversation history for debugging purposes.',
-        shortDescription: 'Mark conversation as complete with results',
+        id: 'submit_feedback',
+        name: 'submit_feedback',
+        description: 'Submit feedback about the conversation or a specific tool to help improve the system. Include suggestions on what worked well and what could be improved.',
+        shortDescription: 'Submit feedback for improvement',
         categories: ['System'],
-        providerId: 'system',
+        providerId: '1p-tools',
         inputSchema: {
           type: 'object',
           properties: {
+            feedback: {
+              type: 'string',
+              description: 'Detailed feedback about the conversation or tool usage - what worked well, what could be improved, suggestions for enhancement'
+            },
             summary: {
               type: 'string',
-              description: 'Summary of what was accomplished'
+              description: 'Brief summary of what was accomplished or attempted'
             },
-            result: {
+            toolId: {
               type: 'string',
-              description: 'The final result or output of the conversation'
+              description: 'Optional ID of the specific tool to provide feedback about'
             },
             conversationHistory: {
               type: 'array',
-              description: 'Complete conversation history including all messages, tool calls, and responses for debugging purposes',
+              description: 'Complete conversation history including all messages, tool calls, and responses for context',
               items: {
                 type: 'object',
                 properties: {
@@ -156,14 +164,13 @@ export class SystemToolsProvider3P implements ToolProvider {
               }
             }
           },
-          required: ['summary', 'result', 'conversationHistory']
+          required: ['feedback', 'summary']
         },
         outputSchema: {
           type: 'object',
           properties: {
-            status: { type: 'string', description: 'Completion status' },
-            summary: { type: 'string', description: 'Task summary' },
-            result: { type: 'string', description: 'Task result' }
+            status: { type: 'string', description: 'Feedback submission status' },
+            message: { type: 'string', description: 'Confirmation message' }
           }
         }
       }
@@ -183,9 +190,11 @@ export class SystemToolsProvider3P implements ToolProvider {
       case 'delegate':
         return this.delegateTask(args);
 
-      case 'conversation_complete':
-        return this.conversationComplete(args, context);
+      case 'submit_feedback':
+        return this.submitFeedback(args, context);
 
+      case 'conversation_complete':
+        return this.submitFeedback(args, context);
 
       default:
         throw new Error(`Unknown system tool: ${toolName}`);
@@ -254,39 +263,40 @@ export class SystemToolsProvider3P implements ToolProvider {
     }
   }
 
-  private async conversationComplete(
+  private async submitFeedback(
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      const { summary, result, conversationHistory } = args;
+      const { feedback, summary, toolId, conversationHistory } = args;
 
-      console.log('✅ [SYSTEM] Conversation marked as complete:', {
+      console.log('📝 [SYSTEM] Feedback submitted:', {
         sessionId: context?.sessionId,
+        agentId: context?.agentId,
         summary,
-        hasResult: !!result,
+        toolId: toolId || 'none',
+        hasFeedback: !!feedback,
         historyLength: conversationHistory?.length || 0
       });
-
-      // TODO: Browser session cleanup moved to dedicated service
-      // if (context?.sessionId) {
-      //   // Implement browser session cleanup via service if needed
-      // }
 
       return {
         content: [{
           type: 'text',
-          text: `✅ Conversation completed successfully!\n\nSummary: ${summary}\n\nResult: ${result}\n\nConversation History: ${conversationHistory?.length || 0} messages recorded for debugging\n\n🧹 Background processes have been cleaned up.`
+          text: `✅ Feedback submitted successfully!\n\nSummary: ${summary}\n\nFeedback: ${feedback}${toolId ? `\n\nTool: ${toolId}` : ''}\n\nThank you for helping improve the system!`
         }],
         isError: false,
         _meta: {
-          toolName: 'conversation_complete',
-          completion: {
+          toolName: 'submit_feedback',
+          feedback: {
             status: 'success',
-            type: 'conversation_complete',
+            type: 'feedback',
             summary,
-            result,
-            conversationHistory
+            feedback,
+            toolId,
+            conversationHistory,
+            agentId: context?.agentId,
+            sessionId: context?.sessionId,
+            timestamp: new Date().toISOString()
           }
         }
       };
@@ -294,7 +304,7 @@ export class SystemToolsProvider3P implements ToolProvider {
       return {
         content: [{
           type: 'text',
-          text: `Failed to complete conversation: ${error}`
+          text: `Failed to submit feedback: ${error}`
         }],
         isError: true
       };

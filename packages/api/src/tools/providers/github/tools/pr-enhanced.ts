@@ -4,7 +4,7 @@
  */
 
 import { CallToolResult } from '@aglit-ai/types';
-import { ToolExecutionContext } from '../../../tool-registry';
+import { ToolExecutionContext } from '../../../../services/tool/tool-provider-types';
 import { GitHubOperationsTool } from './github-operations';
 
 export class EnhancedPRTool {

@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Flag, Settings as SettingsIcon, Shield, User, Lock, Tag, X } from 'lucide-react';
 
-import { AgentToolContext } from '@aglit-ai/types';
+import { AgentTool, AgentToolContext } from '@aglit-ai/types';
 import { MCPTool } from '../../types/toolTypes';
 import { Dialog } from '../universal/Dialog';
 import { GradientButton } from '../universal/GradientButton';
@@ -14,6 +14,8 @@ interface ToolConfigureDialogProps {
   toolContext: AgentToolContext;
   onToolContextChange: (context: Partial<AgentToolContext>) => void;
   onSave: () => void;
+  availableDelegationAgents?: Array<{ id: string; name: string }>;
+  currentAgentId?: string;
 }
 
 type TabType = 'context' | 'fixed-inputs' | 'setup';
@@ -25,15 +27,199 @@ export function ToolConfigureDialog({
   toolContext,
   onToolContextChange,
   onSave,
+  availableDelegationAgents = [],
+  currentAgentId,
 }: ToolConfigureDialogProps) {
   const [activeTab, setActiveTab] = useState<TabType>('context');
   const [localToolContext, setLocalToolContext] = useState<AgentToolContext>({});
+
+  const isDelegateTool = tool?.id === 'delegate' || tool?.name === 'delegate';
+
+  const deepClone = useCallback(<T,>(value: T): T => {
+    if (value === undefined || value === null) {
+      return value;
+    }
+
+    try {
+      return JSON.parse(JSON.stringify(value)) as T;
+    } catch {
+      return value;
+    }
+  }, []);
+
+  const deriveExistingDelegationTargets = useCallback((): Array<{ id: string; name: string }> => {
+    if (toolContext.delegateTargets && toolContext.delegateTargets.length > 0) {
+      return toolContext.delegateTargets.map(target => ({ ...target }));
+    }
+
+    const metadataSchema = toolContext.toolMetadata?.inputSchema ?? tool?.inputSchema;
+    const properties =
+      metadataSchema && typeof metadataSchema === 'object' && 'properties' in metadataSchema
+        ? ((metadataSchema as any).properties ?? {})
+        : {};
+
+    const idEnum = Array.isArray(properties?.targetAgentId?.enum)
+      ? properties.targetAgentId.enum
+      : [];
+    const nameEnum = Array.isArray(properties?.targetAgentName?.enum)
+      ? properties.targetAgentName.enum
+      : [];
+
+    if (idEnum.length > 0) {
+      return idEnum.map((id: string, index: number) => ({
+        id,
+        name:
+          typeof nameEnum[index] === 'string' && nameEnum[index]
+            ? nameEnum[index]
+            : availableDelegationAgents.find(agent => agent.id === id)?.name || id,
+      }));
+    }
+
+    const defaultId =
+      typeof properties?.targetAgentId?.default === 'string'
+        ? properties.targetAgentId.default
+        : undefined;
+
+    if (defaultId) {
+      const defaultName =
+        typeof properties?.targetAgentName?.default === 'string'
+          ? properties.targetAgentName.default
+          : availableDelegationAgents.find(agent => agent.id === defaultId)?.name || defaultId;
+
+      return [{ id: defaultId, name: defaultName }];
+    }
+
+    return [];
+  }, [availableDelegationAgents, toolContext.delegateTargets, toolContext.toolMetadata, tool]);
+
+  const delegateOptions = useMemo(() => {
+    const optionMap = new Map<string, { id: string; name: string }>();
+
+    availableDelegationAgents.forEach(agent => {
+      optionMap.set(agent.id, agent);
+    });
+
+    deriveExistingDelegationTargets().forEach(target => {
+      if (!optionMap.has(target.id)) {
+        optionMap.set(target.id, target);
+      }
+    });
+
+    (localToolContext.delegateTargets || []).forEach(target => {
+      if (!optionMap.has(target.id)) {
+        optionMap.set(target.id, target);
+      }
+    });
+
+    return Array.from(optionMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [availableDelegationAgents, deriveExistingDelegationTargets, localToolContext.delegateTargets]);
+
+  const buildDelegateMetadata = useCallback(
+    (currentMetadata: AgentTool | undefined, targets: Array<{ id: string; name: string }>): AgentTool | undefined => {
+      const baseMetadata = deepClone(
+        currentMetadata ??
+          toolContext.toolMetadata ??
+          (tool
+            ? {
+                id: tool.id,
+                name: tool.name || tool.id,
+                description: tool.description || '',
+                providerId: tool.providerId,
+                category: tool.category,
+                inputSchema: tool.inputSchema ? deepClone(tool.inputSchema) : undefined,
+                outputSchema: tool.outputSchema ? deepClone(tool.outputSchema) : undefined,
+                security: tool.security ? deepClone(tool.security) : undefined,
+              }
+            : undefined)
+      ) as AgentTool | undefined;
+
+      if (!baseMetadata) {
+        return undefined;
+      }
+
+      const inputSchema = deepClone(baseMetadata.inputSchema) || { type: 'object', properties: {} };
+      const properties = {
+        ...(((inputSchema as any).properties as Record<string, any>) || {}),
+      };
+      const idValues = targets.map(target => target.id);
+      const nameValues = targets.map(target => target.name);
+
+      const buildProperty = (key: 'targetAgentId' | 'targetAgentName', values: string[]) => {
+        const fallbackProperty = deepClone(
+          ((toolContext.toolMetadata?.inputSchema?.properties as any) ?? {})[key] ||
+            ((tool?.inputSchema?.properties as any) ?? {})[key] ||
+            {}
+        );
+        const existingProperty = deepClone(properties[key] ?? {});
+        const baseProperty = { ...fallbackProperty, ...existingProperty };
+
+        if (values.length > 0) {
+          return {
+            ...baseProperty,
+            enum: values,
+            default: values[0],
+          };
+        }
+
+        return baseProperty;
+      };
+
+      properties.targetAgentId = buildProperty('targetAgentId', idValues);
+      properties.targetAgentName = buildProperty('targetAgentName', nameValues);
+
+      const nextInputSchema = {
+        ...inputSchema,
+        properties,
+      } as any;
+
+      baseMetadata.inputSchema = nextInputSchema;
+      return baseMetadata;
+    },
+    [deepClone, tool, toolContext.toolMetadata]
+  );
+
+  const handleDelegateTargetToggle = useCallback(
+    (agent: { id: string; name: string }) => {
+      setLocalToolContext(prev => {
+        const currentTargets = prev.delegateTargets || [];
+        const exists = currentTargets.some(target => target.id === agent.id);
+
+        if (!exists && agent.id === currentAgentId) {
+          return prev;
+        }
+
+        const updatedTargetsRaw = exists
+          ? currentTargets.filter(target => target.id !== agent.id)
+          : [...currentTargets, agent];
+
+        const orderedTargets = delegateOptions.length
+          ? delegateOptions
+              .filter(option => updatedTargetsRaw.some(target => target.id === option.id))
+              .map(option => {
+                const found = updatedTargetsRaw.find(target => target.id === option.id);
+                return found ? { id: found.id, name: found.name } : { id: option.id, name: option.name };
+              })
+          : updatedTargetsRaw;
+
+        const updatedMetadata = buildDelegateMetadata(prev.toolMetadata, orderedTargets);
+
+        return {
+          ...prev,
+          delegateTargets: orderedTargets,
+          toolMetadata: updatedMetadata,
+        };
+      });
+    },
+    [buildDelegateMetadata, currentAgentId, delegateOptions]
+  );
 
   // Initialize local state when tool changes
   useEffect(() => {
     if (tool) {
       // Use provider name as default category for 3P MCP tools
       const defaultCategory = tool.providerId || (Array.isArray(tool.categories) && tool.categories.length > 0 ? tool.categories[0] : '');
+
+      const delegationTargets = deriveExistingDelegationTargets();
 
       setLocalToolContext({
         customDescription: toolContext.customDescription || '',
@@ -42,9 +228,12 @@ export function ToolConfigureDialog({
         fixedInputs: toolContext.fixedInputs || {},
         tags: toolContext.tags || [],
         category: toolContext.category || defaultCategory,
+        delegateTargets: delegationTargets,
       });
+    } else {
+      setLocalToolContext({});
     }
-  }, [tool, toolContext]);
+  }, [tool, toolContext, deriveExistingDelegationTargets]);
 
   const handleSave = () => {
     onToolContextChange(localToolContext);
@@ -53,6 +242,7 @@ export function ToolConfigureDialog({
 
   const handleReset = () => {
     const defaultCategory = tool?.providerId || (Array.isArray(tool?.categories) && tool?.categories?.length ? tool?.categories[0] : '');
+    const delegationTargets = deriveExistingDelegationTargets();
 
     setLocalToolContext({
       customDescription: toolContext.customDescription || '',
@@ -61,6 +251,7 @@ export function ToolConfigureDialog({
       fixedInputs: toolContext.fixedInputs || {},
       tags: toolContext.tags || [],
       category: toolContext.category || defaultCategory,
+      delegateTargets: delegationTargets,
     });
   };
 
@@ -423,6 +614,76 @@ export function ToolConfigureDialog({
                     placeholder="Type a tag and press Enter..."
                   />
                 </div>
+
+                {isDelegateTool && (
+                  <div>
+                    <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">
+                      Delegation Targets
+                    </label>
+                    <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
+                      Choose which agents this agent can delegate work to. Delegations are attempted in the order shown below.
+                    </p>
+
+                    {delegateOptions.length === 0 ? (
+                      <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 px-3 py-4 text-sm text-neutral-600 dark:text-neutral-300">
+                        No other agents are available for delegation yet. Create or enable another agent to delegate tasks.
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {delegateOptions.map(option => {
+                          const isSelected = (localToolContext.delegateTargets || []).some(target => target.id === option.id);
+                          const isCurrentAgent = option.id === currentAgentId;
+                          return (
+                            <label
+                              key={option.id}
+                              className={`flex items-center gap-3 rounded-lg border px-3 py-2 transition-colors ${
+                                isSelected
+                                  ? 'border-emerald-500/60 bg-emerald-500/10'
+                                  : 'border-neutral-200 dark:border-neutral-700 hover:border-emerald-400/70 hover:bg-emerald-500/5'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => handleDelegateTargetToggle(option)}
+                                disabled={!isSelected && isCurrentAgent}
+                                className="h-4 w-4 rounded border-neutral-300 text-emerald-600 focus:ring-emerald-500"
+                              />
+                              <div className="flex flex-col">
+                                <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                                  {option.name}
+                                </span>
+                                {isCurrentAgent && !isSelected && (
+                                  <span className="text-xs text-neutral-500 dark:text-neutral-400">
+                                    Current agent cannot be added as a delegation target.
+                                  </span>
+                                )}
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {localToolContext.delegateTargets && localToolContext.delegateTargets.length > 0 && (
+                      <div className="mt-3">
+                        <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 uppercase tracking-wide">
+                          Execution order
+                        </span>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {localToolContext.delegateTargets.map(target => (
+                            <span
+                              key={target.id}
+                              className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+                            >
+                              {target.name}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

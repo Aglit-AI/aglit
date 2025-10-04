@@ -2,7 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
 import { TerminalService } from '../../../../services/core/terminal-service';
 import { TerminalProfileService } from '../../../../services/profile/terminal-profile-service';
-import { ToolExecutionContext } from '../../../tool-registry';
+import { ToolExecutionContext } from '../../../../services/tool/tool-provider-types';
 
 @injectable()
 export class OpenTerminalTool {

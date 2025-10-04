@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { ToolExecutionContext } from '../../../tool-registry';
+import { ToolExecutionContext } from '../../../../services/tool/tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 /**
@@ -94,7 +94,7 @@ export class UpdateAgentTool extends BaseAgentBuilderTool {
       if (updates.toolIds && Array.isArray(updates.toolIds)) {
         const invalidTools: string[] = [];
         for (const toolId of updates.toolIds) {
-          const tool = this.toolRegistry?.getTool(toolId as any); // Cast to bypass type check for dynamic tools
+          const tool = await this.toolRegistry?.getTool(toolId as any); // Cast to bypass type check for dynamic tools
           if (!tool) {
             invalidTools.push(toolId);
           }

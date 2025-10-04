@@ -5,7 +5,7 @@ import { Router } from 'express';
 import { container } from 'tsyringe';
 import { getResolvedAgentId } from '../middleware/subdomain-resolver.js';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
-import { ToolRegistry } from '../tools/tool-registry.js';
+import { ToolsProviderService } from '../services/tool/tools-provider-service.js';
 
 // Simple configuration interface
 export interface MCPRouterConfig {
@@ -35,7 +35,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
 
   // Resolve services from DI container
   const agentService = container.resolve<AgentManagementService>('AgentManagementService');
-  const toolRegistry = container.resolve<ToolRegistry>('ToolRegistry');
+  const toolsProviderService = container.resolve(ToolsProviderService);
 
   // Use singleton OAuth provider from DI container
   const oauthProvider = container.resolve('ApiKeyOAuthProvider') as any;
@@ -497,13 +497,19 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
           });
 
           mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
-            const availableTools = toolRegistry.getAllTools();
+            const availableTools = await toolsProviderService.getAllProviderTools();
             console.log(`🔧 [MCP Tools] Agent ${agentId} has ${agentTools.length} configured tools: ${agentTools.join(', ')}`);
 
+            const canonicalAgentTools = new Set<string>();
+            for (const toolId of agentTools) {
+              const resolved = await toolsProviderService.findTool(toolId);
+              canonicalAgentTools.add(resolved?.name ?? toolId);
+            }
+
             const tools = availableTools
-              .filter((tool: any) => agentTools.includes(tool.id))
+              .filter((tool: any) => canonicalAgentTools.has(tool.name))
               .map((tool: any) => ({
-                name: tool.id,
+                name: tool.name,
                 description: tool.description,
                 inputSchema: tool.inputSchema || { type: 'object', properties: {} }
               }));
@@ -516,14 +522,20 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
             const { name, arguments: args } = request.params;
 
             try {
-              const result = await toolRegistry.executeTool({
-                name,
-                arguments: args || {},
-                context: {
+              const tool = await toolsProviderService.findTool(name);
+              if (!tool) {
+                throw new Error(`Tool not found: ${name}`);
+              }
+
+              const result = await toolsProviderService.executeProviderTool(
+                tool.providerId,
+                tool.name,
+                args || {},
+                {
                   sessionId: sessionTransport.sessionId,
                   agentId
                 }
-              });
+              );
 
               return {
                 content: [{
