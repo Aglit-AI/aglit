@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { inject, injectable } from 'tsyringe';
 
 import { AgentConfig, Chat, Message } from '@aglit-ai/types';
-import { ToolRegistry } from '../../tools/tool-registry';
+import { ToolsProviderService } from '../tool/tools-provider-service';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { ChatService } from './chat-service';
 import { ModelManagementService } from './model-management-service';
@@ -42,7 +42,7 @@ export class AgentChatService {
   private activeStreams: Map<string, AbortController> = new Map();
 
   constructor(
-    @inject('ToolRegistry') private toolRegistry: ToolRegistry,
+    @inject('ToolsProviderService') private toolsProviderService: ToolsProviderService,
     @inject('ChatService') private chatService: ChatService,
     @inject('AgentManagementService') private agentManagementService: AgentManagementService
   ) {

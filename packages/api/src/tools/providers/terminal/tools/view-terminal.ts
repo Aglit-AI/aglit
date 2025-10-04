@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { ToolExecutionContext } from '../../../tool-registry';
+import { ToolExecutionContext } from '../../../../services/tool/tool-provider-types';
 import { TerminalService } from '../../../../services/core/terminal-service';
 import { exec } from 'child_process';
 

@@ -76,7 +76,6 @@
   },
   "dependencies": {
     "@aglit-ai/api": "*",
-    "@aglit-ai/shared-ui": "*",
     "@aglit-ai/types": "*",
     "@modelcontextprotocol/sdk": "^1.17.4",
     "@modelcontextprotocol/server-filesystem": "^2025.8.21",

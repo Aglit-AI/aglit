@@ -157,6 +157,12 @@ const getDefaultAgentById = async (agentId: string = 'd0a6b7c8-5f48-6db1-ce4f-1a
         delegate: {
           autoExecute: true,
           customDescription: 'Delegate tasks to specialized agents',
+          delegateTargets: [
+            {
+              id: 'tool-builder',
+              name: 'Tool Builder',
+            },
+          ],
           toolMetadata: {
             id: 'delegate',
             name: 'delegate',

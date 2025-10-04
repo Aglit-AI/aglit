@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry';
+import { ProviderTool, ToolExecutionContext } from '../../../services/tool/tool-provider-types';
 import { SetupConfig, SetupStatus, SetupResult, SetupContext, ManualSetupConfig } from '@aglit-ai/types';
 import { injectable } from 'tsyringe';
 import { AppleTool } from './types';
@@ -53,8 +53,8 @@ import { SendEmailTool } from './tools/send-email';
 import { ERROR_MESSAGES, REQUIRED_PERMISSIONS } from './constants';
 
 @injectable()
-export class AppleProvider implements ToolProvider {
-  name = 'apple-provider';
+export class AppleProvider {
+  name = 'apple';
   requiresAuth = false;
   private tools: Map<string, AppleTool> = new Map();
 
@@ -177,18 +177,17 @@ export class AppleProvider implements ToolProvider {
   }
 
   // ToolProvider interface implementation
-  getTools(): Tool[] {
-    const tools = Array.from(this.tools.values()).map(tool => ({
-      id: tool.id,
-      name: tool.name,
+  getTools(): ProviderTool[] {
+    return Array.from(this.tools.values()).map(tool => ({
+      name: tool.id,
+      displayName: tool.name,
       description: tool.description,
-      shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
+      shortDescription: tool.description.length > 100 ? `${tool.description.substring(0, 97)}...` : tool.description,
       categories: tool.categories || ['Apple'],
-      providerId: 'apple-provider',
+      providerId: 'apple',
+      requiresAuth: this.requiresAuth,
       inputSchema: tool.inputSchema as any
     }));
-
-    return tools;
   }
 
   async executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<CallToolResult> {

@@ -1,5 +1,5 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
-import { ToolExecutionContext } from '../../../tool-registry';
+import { ToolExecutionContext } from '../../../../services/tool/tool-provider-types';
 import { BaseTerminalBuilderTool } from '../base-terminal-builder-tool';
 
 export class GetTerminalProfileTool extends BaseTerminalBuilderTool {

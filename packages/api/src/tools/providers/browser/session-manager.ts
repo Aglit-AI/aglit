@@ -18,8 +18,8 @@ export class BrowserSessionManager {
   private static readonly MAX_NETWORK_LOGS = 50000; // Chrome DevTools typically shows ~1000-2000
   private static readonly MAX_CONSOLE_LOGS = 50000;
 
-  // Remote debugging configuration
-  private static readonly REMOTE_DEBUG_PORT = 9222;
+  // Remote debugging configuration (shift away from Electron's default debugging port)
+  private static readonly REMOTE_DEBUG_PORT = 9422;
   private static readonly REMOTE_DEBUG_URL = `http://localhost:${BrowserSessionManager.REMOTE_DEBUG_PORT}`;
 
   /**

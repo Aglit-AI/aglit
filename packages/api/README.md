@@ -37,7 +37,7 @@ import {
   createAgentRouter,
   ChatService,
   OAuthManager,
-  ToolRegistry
+  ToolsProviderService
 } from '@aglit-ai/api';
 
 // Use in your application

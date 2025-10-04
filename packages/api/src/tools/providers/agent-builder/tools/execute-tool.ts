@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { ToolExecutionContext } from '../../../tool-registry';
+import { ToolExecutionContext } from '../../../../services/tool/tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 /**
@@ -74,9 +74,9 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
     try {
       const { toolName, parameters = {}, testContext } = args;
 
-      this.ensureToolRegistry();
+      this.ensureToolsProviderService();
 
-      const tool = this.toolRegistry!.getTool(toolName);
+      const tool = await this.findTool(toolName);
       if (!tool) {
         return this.createErrorResult(`Tool not found: ${toolName}`);
       }
@@ -94,15 +94,16 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
 
       try {
         // Execute the tool with provided parameters
-        executionResult = await this.toolRegistry!.executeTool({
-          name: toolName,
-          arguments: parameters,
-          context: {
+        executionResult = await this.toolsProviderService!.executeProviderTool(
+          tool.providerId,
+          tool.id,
+          parameters,
+          {
             ...context,
             sessionId: context?.sessionId || 'test-execution',
             agentId: 'agent-builder'
           }
-        });
+        );
         success = !executionResult?.isError;
       } catch (toolError: any) {
         errors.push(toolError.message || 'Tool execution failed');

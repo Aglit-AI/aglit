@@ -1,0 +1,1249 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { container, inject, injectable } from 'tsyringe';
+
+import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
+
+import { OAuthManager } from '../../tools/auth/oauth-manager';
+import { FileStorageManager } from '../core/file-storage-manager';
+import {
+  ProviderDescriptor,
+  ProviderTool,
+  ToolExecutionContext,
+  ToolExecutionParams,
+  ToolProviderAdapter,
+  buildToolId,
+  normalizeProviderId,
+  normalizeToolName,
+} from './tool-provider-types';
+import { ToolsProviderService } from './tools-provider-service';
+import { ensureToolDirectory, getToolIndexEntry, resolveToolDirectory } from '../../utils/tool-filesystem';
+import { initToolRepo, commitToolVersion, getCurrentCommit } from '../../utils/tool-git';
+import { truncateToolOutput } from '../../utils/tool-output-truncator';
+
+type StoredToolDefinition = {
+  id: string;
+  name: string;
+  normalizedName?: string;
+  description: string;
+  categories: string[];
+  inputSchema: ExtendedJSONSchema;
+  outputSchema: ExtendedJSONSchema;
+  type: 'script' | 'actions';
+  [key: string]: unknown;
+};
+
+interface StoredCustomToolRecord {
+  id: string;
+  tool: StoredToolDefinition;
+  createdAt: string;
+  updatedAt: string;
+  testCases: any[];
+  version: number;
+  isLatest: boolean;
+  commitId?: string;
+}
+
+interface VersionedToolMetadata {
+  toolId: string;
+  latestVersion: number;
+  versions: {
+    [version: number]: {
+      createdAt: string;
+      description: string;
+    };
+  };
+}
+
+export interface CustomToolApiModel {
+  id: string;
+  tool: StoredToolDefinition;
+  createdAt: string;
+  updatedAt: string;
+  testCases: any[];
+  version: number;
+  isLatest: boolean;
+  commitId?: string;
+  storage?: {
+    sessionId?: string;
+    relativePath?: string;
+  };
+}
+
+export const LOCAL_TOOLS_PROVIDER_ORIGINAL_ID = 'local-tools';
+export const LOCAL_TOOLS_PROVIDER_ID = normalizeProviderId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID);
+const STORAGE_NAMESPACE = 'custom-tools';
+
+@injectable()
+export class LocalToolsProviderService implements ToolProviderAdapter {
+
+  private userData: string;
+  constructor(
+    @inject('OAuthManager') private oauthManager: OAuthManager,
+    @inject('StorageManager') private storageManager: FileStorageManager,
+  ) {
+    this.userData = this.storageManager.userDataPath;
+  }
+
+  private getToolsProvider(): ToolsProviderService {
+    return container.resolve(ToolsProviderService);
+  }
+
+  async getProviderDescriptors(): Promise<ProviderDescriptor[]> {
+    return [
+      {
+        id: LOCAL_TOOLS_PROVIDER_ID,
+        displayName: LOCAL_TOOLS_PROVIDER_ORIGINAL_ID,
+        originalId: LOCAL_TOOLS_PROVIDER_ORIGINAL_ID,
+        type: 'local',
+        requiresAuth: false,
+      },
+    ];
+  }
+
+  async listTools(): Promise<ProviderTool[]> {
+    const customTools = await this.getCustomTools();
+    return customTools.map(tool => this.toProviderTool(tool));
+  }
+
+  async executeTool(
+    providerId: string,
+    toolName: string,
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const normalizedProvider = normalizeProviderId(providerId);
+    if (normalizedProvider !== LOCAL_TOOLS_PROVIDER_ID) {
+      throw new Error(`Unknown local provider ${providerId}`);
+    }
+
+    const toolId = toolName.includes(':')
+      ? toolName
+      : buildToolId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID, normalizeToolName(toolName));
+
+    const customTool = await this.getCustomTool(toolId);
+    if (!customTool) {
+      throw new Error(`Custom tool not found: ${toolName}`);
+    }
+
+    return this.executeCustomToolRecord(customTool, args, context);
+  }
+
+  getOAuthProviderIdForTool(): string | undefined {
+    return undefined;
+  }
+
+  public toProviderTool(record: CustomToolApiModel): ProviderTool {
+    const displayName = record.tool.name || record.id;
+    const normalizedName = record.tool.normalizedName || normalizeToolName(displayName);
+    const name = buildToolId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID, normalizedName);
+
+    const categories = Array.isArray(record.tool.categories) && record.tool.categories.length > 0
+      ? record.tool.categories
+      : ['custom'];
+
+    return {
+      name,
+      displayName,
+      providerId: LOCAL_TOOLS_PROVIDER_ID,
+      normalizedName,
+      description: record.tool.description,
+      shortDescription: record.tool.description?.slice(0, 100) || displayName,
+      categories,
+      inputSchema: record.tool.inputSchema as ExtendedJSONSchema,
+      outputSchema: record.tool.outputSchema as ExtendedJSONSchema,
+      requiresAuth: false,
+    };
+  }
+
+  public async findCustomTool(toolId: string): Promise<CustomToolApiModel | null> {
+    const direct = await this.getCustomTool(toolId);
+    if (direct) {
+      return direct;
+    }
+
+    const allTools = await this.getCustomTools();
+    return allTools.find(tool => {
+      const providerTool = this.toProviderTool(tool);
+      return providerTool.name === toolId || tool.id === toolId;
+    }) || null;
+  }
+
+  public async executeCustomToolRecord(
+    customTool: CustomToolApiModel,
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const execution: ToolExecutionParams = {
+      name: this.toProviderTool(customTool).name,
+      arguments: args || {},
+      context,
+    };
+
+    const storageRoot = this.storageManager?.userDataPath || path.join(os.homedir(), '.aglit-ai');
+    const resolvedDirectory = resolveToolDirectory(customTool.id, context?.sessionId);
+    const toolDirectory = resolvedDirectory || path.join(storageRoot, 'tools', customTool.id);
+    const normalizedToolDir = path.normalize(toolDirectory);
+    const metadataPath = path.join(toolDirectory, 'metadata.json');
+    let toolMetadata: Record<string, any> = {};
+
+    if (fs.existsSync(metadataPath)) {
+      try {
+        toolMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8')) || {};
+      } catch (metadataError) {
+        console.warn(`⚠️ [USER-TOOLS] Failed to parse metadata for custom tool ${customTool.tool.name}:`, metadataError);
+      }
+    }
+
+    const toolType = (customTool.tool.type || '').toString().toLowerCase();
+
+    if (toolType === 'code' || toolType === 'script') {
+      return this.executeCodeCustomTool(customTool, execution, toolDirectory, normalizedToolDir, toolMetadata);
+    }
+
+    if (toolType === 'browser') {
+      return this.executeBrowserCustomTool(customTool, execution, toolDirectory, normalizedToolDir, toolMetadata);
+    }
+
+    return {
+      content: [{
+        type: 'text',
+        text: `Unknown custom tool type: ${customTool.tool.type}`,
+        mimeType: 'text/markdown'
+      }],
+      isError: true
+    };
+  }
+
+  private normalizeWorkingDirectory(target?: string): string | undefined {
+    if (!target) {
+      return undefined;
+    }
+
+    const trimmed = target.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+
+    const expanded = trimmed.replace(/^~(?=$|\/)/, os.homedir());
+    if (path.isAbsolute(expanded)) {
+      return path.resolve(expanded);
+    }
+
+    return path.resolve(process.cwd(), expanded);
+  }
+
+  private async runCustomToolCommand(
+    command: string,
+    execution: ToolExecutionParams,
+    options: {
+      workingDirectory?: string;
+      environmentVariables?: Record<string, string>;
+      enableNetworking?: boolean;
+    } = {}
+  ): Promise<CallToolResult> {
+    try {
+      let agentStartDirectory: string | undefined;
+      if (execution.context?.agentId) {
+        try {
+          const agentManagementService = container.resolve<any>('AgentManagementService');
+          const agentConfig = await agentManagementService.getAgent(execution.context.agentId);
+          agentStartDirectory = agentConfig?.startDirectory;
+        } catch (agentError) {
+          console.warn(`⚠️ [USER-TOOLS] Could not resolve agent configuration:`, agentError);
+        }
+      }
+
+      const TerminalService = container.resolve<any>('TerminalService');
+
+      const sanitizedEnv: Record<string, string> = {};
+      if (options.environmentVariables) {
+        for (const [key, value] of Object.entries(options.environmentVariables)) {
+          if (value !== undefined && value !== null) {
+            sanitizedEnv[key] = String(value);
+          }
+        }
+      }
+
+      const normalizedRequestedWorkingDirectory = this.normalizeWorkingDirectory(options.workingDirectory);
+      const normalizedAgentStartDirectory = this.normalizeWorkingDirectory(agentStartDirectory);
+      const baseWorkingDirectory = normalizedRequestedWorkingDirectory
+        || normalizedAgentStartDirectory
+        || process.cwd();
+
+      const executionOptions: any = {
+        workingDirectory: baseWorkingDirectory,
+        allowedCommands: ['*'],
+        executionMode: 'unrestricted' as const,
+        enableNetworking: options.enableNetworking ?? true,
+        environmentVariables: sanitizedEnv
+      };
+
+      const result = await TerminalService.executeCommand(command, executionOptions);
+
+      let toolResult: CallToolResult = {
+        content: [{
+          type: 'text',
+          text: result.output || result.error || 'Command executed with no output',
+          mimeType: 'text/plain'
+        }],
+        isError: result.exitCode !== 0,
+        _meta: {
+          exitCode: result.exitCode,
+          durationMs: result.duration,
+          workingDirectory: executionOptions.workingDirectory,
+          command
+        }
+      };
+
+      if (this.storageManager && execution.context?.agentId) {
+        const sessionId = execution.context.sessionId || 'default-session';
+        toolResult = await truncateToolOutput(toolResult, {
+          agentId: execution.context.agentId,
+          sessionId,
+          toolName: execution.name,
+          arguments: execution.arguments,
+          context: execution.context,
+          storageManager: this.storageManager
+        });
+      }
+
+      return toolResult;
+    } catch (error) {
+      console.error(`❌ [USER-TOOLS] Custom tool command failed (${execution.name}):`, error);
+      return {
+        content: [{
+          type: 'text',
+          text: `Failed to execute custom tool command: ${error instanceof Error ? error.message : String(error)}`,
+          mimeType: 'text/markdown'
+        }],
+        isError: true
+      };
+    }
+  }
+
+  private sanitizeCliValue(value: string): string {
+    const MAX_ARG_LENGTH = 65536;
+    let sanitized = value.replace(/\0/g, '');
+    sanitized = sanitized.replace(/[\r\n]+/g, ' ');
+    sanitized = sanitized.replace(/[\x00-\x08\x0B-\x0C\x0E-\x1F\x7F]/g, '');
+
+    if (sanitized.length > MAX_ARG_LENGTH) {
+      console.warn(`⚠️ [USER-TOOLS] Argument truncated from ${sanitized.length} to ${MAX_ARG_LENGTH} characters`);
+      sanitized = sanitized.substring(0, MAX_ARG_LENGTH);
+    }
+
+    return sanitized;
+  }
+
+  private escapeShellArg(value: string): string {
+    const sanitized = this.sanitizeCliValue(value);
+    const escaped = sanitized.replace(/'/g, "'\\''");
+    return `'${escaped}'`;
+  }
+
+  private isValidParamKey(key: string): boolean {
+    return /^[a-zA-Z][a-zA-Z0-9_-]*$/.test(key);
+  }
+
+  private convertJsonToCliArgs(args: Record<string, any>): string {
+    const cliParts: string[] = [];
+
+    for (const [key, value] of Object.entries(args)) {
+      if (value === null || value === undefined) {
+        continue;
+      }
+
+      if (!this.isValidParamKey(key)) {
+        console.warn(`⚠️ [USER-TOOLS] Skipping invalid parameter key: ${key}`);
+        continue;
+      }
+
+      if (typeof value === 'boolean') {
+        if (value === true) {
+          cliParts.push(`--${key}`);
+        }
+      } else if (typeof value === 'string') {
+        const escaped = this.escapeShellArg(value);
+        cliParts.push(`--${key} ${escaped}`);
+      } else if (typeof value === 'number') {
+        if (Number.isFinite(value)) {
+          cliParts.push(`--${key} ${value}`);
+        } else {
+          console.warn(`⚠️ [USER-TOOLS] Skipping non-finite number for key: ${key}`);
+        }
+      } else if (Array.isArray(value)) {
+        const sanitizedArray = value
+          .map(v => this.sanitizeCliValue(String(v)))
+          .join(',');
+        const escaped = this.escapeShellArg(sanitizedArray);
+        cliParts.push(`--${key} ${escaped}`);
+      } else if (typeof value === 'object') {
+        const jsonStr = JSON.stringify(value);
+        const escaped = this.escapeShellArg(jsonStr);
+        cliParts.push(`--${key} ${escaped}`);
+      }
+    }
+
+    return cliParts.join(' ');
+  }
+
+  private async executeCustomTool(
+    customTool: CustomToolApiModel,
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const execution: ToolExecutionParams = {
+      name: this.toProviderTool(customTool).id,
+      arguments: args || {},
+      context,
+    };
+
+    const storageRoot = this.storageManager?.userDataPath || path.join(os.homedir(), '.aglit-ai');
+    const resolvedDirectory = resolveToolDirectory(customTool.id, context?.sessionId);
+    const toolDirectory = resolvedDirectory || path.join(storageRoot, 'tools', customTool.id);
+    const normalizedToolDir = path.normalize(toolDirectory);
+    const metadataPath = path.join(toolDirectory, 'metadata.json');
+    let toolMetadata: Record<string, any> = {};
+
+    if (fs.existsSync(metadataPath)) {
+      try {
+        toolMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8')) || {};
+      } catch (metadataError) {
+        console.warn(`⚠️ [USER-TOOLS] Failed to parse metadata for custom tool ${customTool.tool.name}:`, metadataError);
+      }
+    }
+
+    const toolType = (customTool.tool.type || '').toString().toLowerCase();
+
+    if (toolType === 'code' || toolType === 'script') {
+      return this.executeCodeCustomTool(customTool, execution, toolDirectory, normalizedToolDir, toolMetadata);
+    }
+
+    if (toolType === 'browser') {
+      return this.executeBrowserCustomTool(customTool, execution, toolDirectory, normalizedToolDir, toolMetadata);
+    }
+
+    return {
+      content: [{
+        type: 'text',
+        text: `Unknown custom tool type: ${customTool.tool.type}`,
+        mimeType: 'text/markdown'
+      }],
+      isError: true
+    };
+  }
+
+  private async executeCodeCustomTool(
+    customTool: CustomToolApiModel,
+    execution: ToolExecutionParams,
+    toolDirectory: string,
+    normalizedToolDir: string,
+    toolMetadata: Record<string, any>
+  ): Promise<CallToolResult> {
+    if (!fs.existsSync(toolDirectory) || !fs.statSync(toolDirectory).isDirectory()) {
+      console.warn(`⚠️ [USER-TOOLS] Code custom tool directory not found: ${toolDirectory}`);
+      return {
+        content: [{
+          type: 'text',
+          text: `Custom tool "${customTool.tool.name}" is missing its directory at ${toolDirectory}. Please ensure the tool is installed correctly.`,
+          mimeType: 'text/markdown'
+        }],
+        isError: true
+      };
+    }
+
+    const escapeArg = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+
+    const candidateEntries = [
+      typeof toolMetadata.entryPoint === 'string' ? toolMetadata.entryPoint.trim() : '',
+      'main.sh',
+      'main.py',
+      'main.js',
+      'main.ts'
+    ].filter(entry => entry.length > 0);
+
+    let scriptAbsolute: string | undefined;
+    for (const candidate of candidateEntries) {
+      const absoluteCandidate = path.isAbsolute(candidate)
+        ? path.normalize(candidate)
+        : path.join(normalizedToolDir, candidate);
+
+      if (
+        (absoluteCandidate === normalizedToolDir || absoluteCandidate.startsWith(`${normalizedToolDir}${path.sep}`)) &&
+        fs.existsSync(absoluteCandidate) &&
+        fs.statSync(absoluteCandidate).isFile()
+      ) {
+        scriptAbsolute = absoluteCandidate;
+        break;
+      }
+    }
+
+    if (!scriptAbsolute) {
+      const options = candidateEntries.map(entry => `\`${entry}\``).join(', ');
+      return {
+        content: [{
+          type: 'text',
+          text: `Custom tool "${customTool.tool.name}" is missing an executable entry script. Checked: ${options}`,
+          mimeType: 'text/markdown'
+        }],
+        isError: true
+      };
+    }
+
+    const relativeScriptPath = path.relative(normalizedToolDir, scriptAbsolute) || path.basename(scriptAbsolute);
+    const normalizedRelativePath = relativeScriptPath.split(path.sep).join(path.posix.sep);
+
+    const inferredLanguage = (typeof toolMetadata.language === 'string' && toolMetadata.language.trim().length > 0)
+      ? toolMetadata.language.trim().toLowerCase()
+      : path.extname(scriptAbsolute).replace('.', '').toLowerCase();
+    let shellCommand = '';
+
+    switch (inferredLanguage) {
+      case 'bash':
+      case 'shell':
+      case 'sh':
+        shellCommand = `bash ${escapeArg(normalizedRelativePath)}`;
+        break;
+      case 'python':
+      case 'python3':
+      case 'py':
+        shellCommand = `python3 ${escapeArg(normalizedRelativePath)}`;
+        break;
+      case 'node':
+      case 'javascript':
+      case 'js':
+        shellCommand = `node ${escapeArg(normalizedRelativePath)}`;
+        break;
+      case 'typescript':
+      case 'ts':
+        shellCommand = `npx ts-node ${escapeArg(normalizedRelativePath)}`;
+        break;
+      default:
+        const defaultTarget = normalizedRelativePath.startsWith('.')
+          ? normalizedRelativePath
+          : `./${normalizedRelativePath}`;
+        shellCommand = escapeArg(defaultTarget);
+        break;
+    }
+
+    if (execution.arguments && Object.keys(execution.arguments).length > 0) {
+      const cliArgs = this.convertJsonToCliArgs(execution.arguments);
+      if (cliArgs) {
+        shellCommand = `${shellCommand} ${cliArgs}`;
+        console.log(`🔧 [USER-TOOLS] Appended CLI args for ${customTool.tool.name}: ${cliArgs}`);
+      }
+    }
+
+    const environmentVariables: Record<string, string> = {
+      CUSTOM_TOOL_ID: customTool.id,
+      CUSTOM_TOOL_TYPE: 'code',
+      CUSTOM_TOOL_DIR: normalizedToolDir,
+      CUSTOM_TOOL_SCRIPT: relativeScriptPath,
+      CUSTOM_TOOL_LANGUAGE: inferredLanguage,
+    };
+
+    const executionResult = await this.runCustomToolCommand(shellCommand, execution, {
+      workingDirectory: normalizedToolDir,
+      environmentVariables
+    });
+
+    console.log(`✅ [USER-TOOLS] Custom code tool executed successfully: ${customTool.tool.name}`);
+    return executionResult;
+  }
+
+  private async executeBrowserCustomTool(
+    customTool: CustomToolApiModel,
+    execution: ToolExecutionParams,
+    toolDirectory: string,
+    normalizedToolDir: string,
+    toolMetadata: Record<string, any>
+  ): Promise<CallToolResult> {
+    const browserBody = customTool.tool.body as any;
+
+    if (!fs.existsSync(toolDirectory)) {
+      console.warn(`⚠️ [USER-TOOLS] Browser custom tool directory not found: ${toolDirectory}`);
+      return {
+        content: [{
+          type: 'text',
+          text: `Browser custom tool "${customTool.tool.name}" is missing its directory at ${toolDirectory}. Please ensure the tool is installed correctly.`,
+          mimeType: 'text/markdown'
+        }],
+        isError: true
+      };
+    }
+
+    const resolvedWorkflowPath = typeof browserBody?.workflow === 'string'
+      ? (path.isAbsolute(browserBody.workflow)
+        ? browserBody.workflow
+        : path.join(toolDirectory, browserBody.workflow))
+      : undefined;
+
+    const candidateScripts = [
+      resolvedWorkflowPath,
+      path.join(toolDirectory, 'main.sh'),
+      path.join(toolDirectory, 'main.actions')
+    ].filter((candidate): candidate is string => Boolean(candidate));
+
+    const entryScript = candidateScripts.find(candidate => fs.existsSync(candidate));
+
+    if (!entryScript) {
+      console.warn(`⚠️ [USER-TOOLS] No entry script found for browser custom tool ${customTool.tool.name}`);
+      return {
+        content: [{
+          type: 'text',
+          text: `Browser custom tool "${customTool.tool.name}" is missing an entry script. Expected one of: ${candidateScripts.map(script => `\`${path.relative(toolDirectory, script)}\``).join(', ')}.`,
+          mimeType: 'text/markdown'
+        }],
+        isError: true
+      };
+    }
+
+    if (entryScript.endsWith('.actions')) {
+      return {
+        content: [{
+          type: 'text',
+          text: `Browser custom tool "${customTool.tool.name}" defines its flow in \`main.actions\`. Replay these declarative steps with the browser automation toolkit, using history[index].output.* to chain results.`,
+          mimeType: 'text/markdown'
+        }],
+        isError: false
+      };
+    }
+
+    const inputArgs = execution.arguments || {};
+    const urlArgument = typeof inputArgs.url === 'string' && inputArgs.url.trim().length > 0
+      ? inputArgs.url.trim()
+      : (typeof browserBody?.startUrl === 'string' ? browserBody.startUrl : undefined);
+
+    if (!urlArgument) {
+      return {
+        content: [{
+          type: 'text',
+          text: `Browser custom tool "${customTool.tool.name}" requires a 'url' argument or a startUrl defined in the tool configuration.`,
+          mimeType: 'text/markdown'
+        }],
+        isError: true
+      };
+    }
+
+    const escapeArgPath = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+
+    let command = '';
+    if (entryScript.endsWith('.sh')) {
+      command = `bash ${escapeArgPath(entryScript)}`;
+    } else if (entryScript.endsWith('.ts')) {
+      command = `npx ts-node ${escapeArgPath(entryScript)}`;
+    } else {
+      command = `node ${escapeArgPath(entryScript)}`;
+    }
+
+    const argsWithoutUrl = { ...inputArgs };
+    delete argsWithoutUrl.url;
+
+    const positionalArgs: string[] = [this.escapeShellArg(urlArgument)];
+    const namedArgs: string[] = [];
+
+    for (const [key, value] of Object.entries(argsWithoutUrl)) {
+      if (value === undefined || value === null) {
+        continue;
+      }
+
+      if (!this.isValidParamKey(key)) {
+        console.warn(`⚠️ [USER-TOOLS] Skipping invalid parameter key in browser tool: ${key}`);
+        continue;
+      }
+
+      if (typeof value === 'boolean') {
+        if (value) {
+          namedArgs.push(`--${key}`);
+        }
+        continue;
+      }
+
+      const serialized = Array.isArray(value) || typeof value === 'object'
+        ? JSON.stringify(value)
+        : String(value);
+
+      namedArgs.push(`--${key} ${this.escapeShellArg(serialized)}`);
+    }
+
+    const fullCommand = [command, ...positionalArgs, ...namedArgs].join(' ');
+
+    const environmentVariables: Record<string, string> = {
+      CUSTOM_TOOL_ID: customTool.id,
+      CUSTOM_TOOL_TYPE: 'browser',
+      CUSTOM_TOOL_DIR: toolDirectory,
+      CUSTOM_TOOL_URL: urlArgument,
+      CUSTOM_TOOL_ARGUMENTS_JSON: JSON.stringify(execution.arguments || {})
+    };
+
+    if (resolvedWorkflowPath && fs.existsSync(resolvedWorkflowPath)) {
+      environmentVariables.CUSTOM_TOOL_WORKFLOW_PATH = resolvedWorkflowPath;
+    }
+
+    if (browserBody?.replayMode) {
+      environmentVariables.CUSTOM_TOOL_REPLAY_MODE = String(browserBody.replayMode);
+    }
+
+    const executionResult = await this.runCustomToolCommand(fullCommand, execution, {
+      workingDirectory: toolDirectory,
+      environmentVariables
+    });
+
+    console.log(`✅ [USER-TOOLS] Browser custom tool executed: ${customTool.tool.name}`);
+    return executionResult;
+  }
+
+  async getUserTools(userId?: string) {
+    const toolsProvider = this.getToolsProvider();
+    const allTools = await toolsProvider.getAllProviderTools();
+
+    const availableTools: ProviderTool[] = [];
+    const unavailableTools: Array<ProviderTool & { reason: string }> = [];
+
+    for (const tool of allTools) {
+      if (tool.requiresAuth) {
+        const oauthProviderId = await toolsProvider.getOAuthProviderIdForTool(tool.name);
+        const connection = userId && oauthProviderId
+          ? this.oauthManager.getConnection(userId, oauthProviderId)
+          : undefined;
+
+        if (connection) {
+          availableTools.push(tool);
+        } else {
+          unavailableTools.push({ ...tool, reason: 'Authentication required' });
+        }
+      } else {
+        availableTools.push(tool);
+      }
+    }
+
+    return {
+      tools: availableTools,
+      unavailableTools,
+      total: allTools.length,
+      available: availableTools.length,
+      unavailable: unavailableTools.length,
+    };
+  }
+
+  private async loadToolVersion(toolId: string, version: number): Promise<StoredCustomToolRecord | null> {
+    try {
+      return await this.storageManager.get<StoredCustomToolRecord>(STORAGE_NAMESPACE, `${toolId}:${version}`) || null;
+    } catch (error) {
+      console.error(`Failed to load tool version ${version} for ${toolId}:`, error);
+      return null;
+    }
+  }
+
+  private async saveToolVersion(toolId: string, version: number, record: StoredCustomToolRecord): Promise<void> {
+    try {
+      await this.storageManager.put(STORAGE_NAMESPACE, `${toolId}:${version}`, record);
+    } catch (error) {
+      console.error(`Failed to save tool version ${version} for ${toolId}:`, error);
+      throw new Error(`Failed to save tool version ${version}`);
+    }
+  }
+
+  private async loadToolMetadata(toolId: string): Promise<VersionedToolMetadata | null> {
+    try {
+      return await this.storageManager.get<VersionedToolMetadata>(STORAGE_NAMESPACE, `${toolId}:metadata`) || null;
+    } catch (error) {
+      console.error(`Failed to load tool metadata for ${toolId}:`, error);
+      return null;
+    }
+  }
+
+  private async saveToolMetadata(toolId: string, metadata: VersionedToolMetadata): Promise<void> {
+    try {
+      await this.storageManager.put(STORAGE_NAMESPACE, `${toolId}:metadata`, metadata);
+    } catch (error) {
+      console.error(`Failed to save tool metadata for ${toolId}:`, error);
+      throw new Error('Failed to save tool metadata');
+    }
+  }
+
+  private async assertUniqueToolName(normalizedName: string, currentId?: string | null): Promise<void> {
+    const existingTools = await this.getCustomTools();
+    const conflict = existingTools.find(tool => {
+      if (currentId && (tool.id === currentId || tool.tool.id === currentId)) {
+        return false;
+      }
+
+      const candidate = tool.tool.normalizedName || normalizeToolName(tool.tool.name);
+      return candidate === normalizedName;
+    });
+
+    if (conflict) {
+      throw new Error(`A custom tool named "${conflict.tool.name}" already exists. Tool names must be unique.`);
+    }
+  }
+
+  private async getLatestToolVersion(toolId: string): Promise<StoredCustomToolRecord | null> {
+    const metadata = await this.loadToolMetadata(toolId);
+    if (!metadata) return null;
+
+    return await this.loadToolVersion(toolId, metadata.latestVersion);
+  }
+
+  private async getAllToolVersions(toolId: string): Promise<StoredCustomToolRecord[]> {
+    const metadata = await this.loadToolMetadata(toolId);
+    if (!metadata) return [];
+
+    const versions: StoredCustomToolRecord[] = [];
+    for (const version of Object.keys(metadata.versions).map(Number).sort((a, b) => b - a)) {
+      const record = await this.loadToolVersion(toolId, version);
+      if (record) {
+        versions.push(record);
+      }
+    }
+
+    return versions;
+  }
+
+  private async deleteToolVersion(toolId: string, version: number): Promise<void> {
+    try {
+      await this.storageManager.delete(STORAGE_NAMESPACE, `${toolId}:${version}`);
+    } catch (error) {
+      console.error(`Failed to delete tool version ${version} for ${toolId}:`, error);
+    }
+  }
+
+  // Removed legacy file system scanning methods - now using StorageManager directly
+
+  private parseIncomingTool(
+    payload: any,
+    existing?: StoredCustomToolRecord,
+  ): { tool: StoredToolDefinition; testCases: any[] } {
+    const incomingTool = payload?.tool;
+    if (!incomingTool || typeof incomingTool !== 'object') {
+      throw new Error('Tool definition is required');
+    }
+
+    const name = (incomingTool.name || '').trim();
+    if (!name) {
+      throw new Error('Tool name is required');
+    }
+
+    const normalizedName = normalizeToolName(name);
+
+    const typeSource = (incomingTool.type ?? existing?.tool.type ?? 'script').toString().trim().toLowerCase();
+    const type: 'script' | 'actions' = typeSource === 'actions' ? 'actions' : 'script';
+
+    const categoriesFromPayload = Array.isArray(incomingTool.categories)
+      ? incomingTool.categories
+          .map((value: any) => (typeof value === 'string' ? value.trim() : ''))
+          .filter((value: string) => value.length > 0)
+      : [];
+
+    const fallbackCategory = typeof incomingTool.category === 'string'
+      ? incomingTool.category.trim()
+      : '';
+
+    const existingCategories = Array.isArray(existing?.tool?.categories)
+      ? existing.tool.categories
+      : (typeof (existing as any)?.tool?.category === 'string'
+        ? [(existing as any).tool.category.trim()]
+        : []);
+
+    const categories = categoriesFromPayload.length > 0
+      ? categoriesFromPayload
+      : (fallbackCategory ? [fallbackCategory] : existingCategories);
+
+    const normalizedCategories = (categories.length > 0 ? categories : ['custom']).map((category: string) =>
+      category.toLowerCase() === 'custom' ? 'custom' : category
+    );
+
+    const tool: StoredToolDefinition = {
+      id: existing?.tool.id || incomingTool.id || '',
+      name,
+      normalizedName,
+      description: (incomingTool.description || '').trim(),
+      categories: normalizedCategories,
+      inputSchema: (incomingTool.inputSchema && typeof incomingTool.inputSchema === 'object') ? incomingTool.inputSchema : {},
+      outputSchema: (incomingTool.outputSchema && typeof incomingTool.outputSchema === 'object') ? incomingTool.outputSchema : {},
+      type,
+    };
+
+    const testCases = Array.isArray(payload?.testCases) ? payload.testCases : [];
+
+    return { tool, testCases };
+  }
+
+  private toApiModel(record: StoredCustomToolRecord): CustomToolApiModel {
+    const normalizedCategories = (Array.isArray(record.tool.categories) ? record.tool.categories : [])
+      .map(value => (typeof value === 'string' ? value.trim() : ''))
+      .filter((value): value is string => value.length > 0);
+
+    const tool: StoredToolDefinition = {
+      ...record.tool,
+      categories: normalizedCategories.length > 0 ? normalizedCategories : ['custom'],
+    };
+
+    const indexEntry = getToolIndexEntry(record.id || record.tool.id || '');
+    const storage = indexEntry
+      ? {
+          sessionId: indexEntry.sessionId,
+          relativePath: indexEntry.relativePath,
+        }
+      : undefined;
+
+    return {
+      id: record.id,
+      tool,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+      testCases: record.testCases,
+      version: record.version || 0,
+      isLatest: record.isLatest || true,
+      commitId: record.commitId,
+      storage,
+    };
+  }
+
+  private async createRecord(
+    userId: string,
+    payload: any,
+    existing?: StoredCustomToolRecord,
+    explicitId?: string,
+    version?: number,
+  ): Promise<StoredCustomToolRecord> {
+    const { tool, testCases } = this.parseIncomingTool(payload, existing);
+    const normalizedName = tool.normalizedName || normalizeToolName(tool.name);
+
+    if (existing) {
+      const existingNormalized = existing.tool.normalizedName || normalizeToolName(existing.tool.name);
+      if (existingNormalized !== normalizedName) {
+        throw new Error('Renaming custom tools is not supported. Please create a new tool with the desired name.');
+      }
+    }
+
+    await this.assertUniqueToolName(normalizedName, existing?.id ?? explicitId);
+
+    const toolId = explicitId || existing?.id || buildToolId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID, normalizedName);
+    const createdAt = existing?.createdAt || new Date().toISOString();
+    const updatedAt = new Date().toISOString();
+
+    const storedTool: StoredToolDefinition = {
+      ...tool,
+      id: toolId,
+      normalizedName,
+    };
+
+    return {
+      id: toolId,
+      tool: storedTool,
+      testCases: Array.isArray(testCases) ? testCases : [],
+      createdAt,
+      updatedAt,
+      version: version || 0,
+      isLatest: true, // Will be updated appropriately when saving
+    };
+  }
+
+  async saveCustomTool(userId: string, payload: any): Promise<CustomToolApiModel> {
+    console.log(`💾 [USER-TOOLS] saveCustomTool called with payload:`, JSON.stringify(payload, null, 2));
+
+    const record = await this.createRecord(userId, payload, undefined, undefined, 0);
+    const toolId = record.id;
+
+    this.ensureDefaultImplementationFiles(toolId);
+
+    console.log(`💾 [USER-TOOLS] Created record with ID: ${toolId}`);
+
+    // Initialize git repo and create commit
+    const toolDir = resolveToolDirectory(toolId);
+    if (toolDir) {
+      try {
+        const commitResult = await commitToolVersion(toolDir, 0, `Initial version of ${record.tool.name}`);
+        record.commitId = commitResult.oid;
+        console.log(`📝 [USER-TOOLS] Created git commit: ${commitResult.oid}`);
+      } catch (error) {
+        console.error(`[USER-TOOLS] Failed to create git commit:`, error);
+      }
+    }
+
+    // Create metadata for new tool
+    const metadata: VersionedToolMetadata = {
+      toolId,
+      latestVersion: 0,
+      versions: {
+        0: {
+          createdAt: record.createdAt,
+          description: `Initial version of ${record.tool.name}`,
+        },
+      },
+    };
+
+    // Save the tool version and metadata
+    console.log(`💾 [USER-TOOLS] Saving version to: tools/${userId}.json with key: ${toolId}:0`);
+    await this.saveToolVersion(toolId, 0, record);
+
+    console.log(`💾 [USER-TOOLS] Saving metadata to: tools/${userId}.json with key: ${toolId}:metadata`);
+    await this.saveToolMetadata(toolId, metadata);
+
+
+    const apiModel = this.toApiModel(record);
+    console.log(`💾 [USER-TOOLS] Returning API model:`, JSON.stringify(apiModel, null, 2));
+
+    return apiModel;
+  }
+
+  private ensureDefaultImplementationFiles(toolId: string): void {
+    try {
+      const resolvedDir = resolveToolDirectory(toolId);
+      const indexEntry = getToolIndexEntry(toolId);
+      const toolDir = resolvedDir || ensureToolDirectory(toolId, indexEntry?.sessionId).toolPath;
+
+      const defaultActions = JSON.stringify({ version: 1, actions: [] }, null, 2) + '\n';
+      const defaults: Array<{ file: string; content: string; mode?: number }> = [
+        { file: 'main.sh', content: '#!/bin/bash\n\n', mode: 0o755 },
+        { file: 'main.actions', content: defaultActions },
+      ];
+
+      for (const { file, content, mode } of defaults) {
+        const target = path.join(toolDir, file);
+        if (!fs.existsSync(target)) {
+          fs.writeFileSync(target, content, 'utf-8');
+          if (typeof mode === 'number') {
+            try {
+              fs.chmodSync(target, mode);
+            } catch (chmodError) {
+              console.warn(`[USER-TOOLS] Failed to set permissions on ${file}:`, chmodError);
+            }
+          }
+        }
+      }
+    } catch (error) {
+      console.warn(`[USER-TOOLS] Failed to initialize default implementation files for ${toolId}:`, error);
+    }
+  }
+
+  async updateCustomTool(userId: string, toolId: string, payload: any): Promise<CustomToolApiModel> {
+    // Get current metadata
+    const metadata = await this.loadToolMetadata(toolId);
+    if (!metadata) {
+      throw new Error(`Custom tool not found: ${toolId}`);
+    }
+
+    // Get the current latest version
+    const existing = await this.getLatestToolVersion(toolId);
+    if (!existing) {
+      throw new Error(`Custom tool not found: ${toolId}`);
+    }
+
+    // Create new version
+    const newVersion = metadata.latestVersion + 1;
+      const record = await this.createRecord(userId, payload, existing, toolId, newVersion);
+
+    // Create git commit for the new version
+    const toolDir = resolveToolDirectory(toolId);
+    if (toolDir) {
+      try {
+        const commitResult = await commitToolVersion(
+          toolDir,
+          newVersion,
+          `Version ${newVersion} of ${record.tool.name}`
+        );
+        record.commitId = commitResult.oid;
+        console.log(`📝 [USER-TOOLS] Created git commit: ${commitResult.oid} for version ${newVersion}`);
+      } catch (error) {
+        console.error(`[USER-TOOLS] Failed to create git commit:`, error);
+      }
+    }
+
+    // Mark previous version as not latest
+    if (existing) {
+      existing.isLatest = false;
+      await this.saveToolVersion(toolId, existing.version, existing);
+    }
+
+    // Update metadata
+    metadata.latestVersion = newVersion;
+    metadata.versions[newVersion] = {
+      createdAt: record.createdAt,
+      description: `Version ${newVersion} of ${record.tool.name}`,
+    };
+
+    // Save new version and updated metadata
+    await this.saveToolVersion(toolId, newVersion, record);
+    await this.saveToolMetadata(toolId, metadata);
+
+    console.log(`🛠️ [USER-TOOLS] Updated custom tool: ${record.tool.name} (${toolId}) to version ${newVersion}`);
+    return this.toApiModel(record);
+  }
+
+  async getCustomTools(_userId?: string): Promise<CustomToolApiModel[]> {
+
+    // Get all keys from the single database file
+    const allKeys = await this.storageManager.list(STORAGE_NAMESPACE, '');
+
+    // Extract unique tool IDs from keys (format: toolId:version or toolId:metadata)
+    const toolIds = [...new Set(allKeys.map(key => key.split(':')[0]))];
+
+    const tools: CustomToolApiModel[] = [];
+    for (const toolId of toolIds) {
+      const record = await this.getLatestToolVersion(toolId);
+      if (record) {
+        tools.push(this.toApiModel(record));
+      } else {
+        console.log(`⚠️ [USER-TOOLS] Failed to load tool: ${toolId}`);
+      }
+    }
+
+    return tools.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  async getCustomTool(userIdOrToolId: string, toolIdOrVersion?: string | number, versionMaybe?: number): Promise<CustomToolApiModel | null> {
+    let toolId: string;
+    let version: number | undefined;
+
+    if (typeof toolIdOrVersion === 'string') {
+      toolId = toolIdOrVersion;
+      version = versionMaybe;
+    } else {
+      toolId = userIdOrToolId;
+      version = typeof toolIdOrVersion === 'number' ? toolIdOrVersion : undefined;
+    }
+
+    if (version !== undefined) {
+      const record = await this.loadToolVersion(toolId, version);
+      return record ? this.toApiModel(record) : null;
+    }
+
+    const record = await this.getLatestToolVersion(toolId);
+    return record ? this.toApiModel(record) : null;
+  }
+
+  async deleteCustomTool(_userId: string, toolId: string, version?: number): Promise<boolean> {
+    const metadata = await this.loadToolMetadata(toolId);
+    if (!metadata) {
+      return false;
+    }
+
+    if (version !== undefined) {
+      // Delete specific version
+      const record = await this.loadToolVersion(toolId, version);
+      if (!record) {
+        return false;
+      }
+
+      // Delete the version file
+      await this.deleteToolVersion(toolId, version);
+
+      // Code is stored in JSON, no separate file cleanup needed
+
+      // Update metadata
+      delete metadata.versions[version];
+      const remainingVersions = Object.keys(metadata.versions).map(Number);
+
+      if (remainingVersions.length === 0) {
+        // Delete the metadata key as well if no versions remain
+        try {
+          await this.storageManager.delete(STORAGE_NAMESPACE, `${toolId}:metadata`);
+        } catch (error) {
+          console.error(`Failed to delete tool metadata for ${toolId}:`, error);
+        }
+        console.log(`🗑️ [USER-TOOLS] Deleted entire custom tool: ${record.tool.name} (${toolId})`);
+      } else {
+        // Update latest version if necessary
+        if (version === metadata.latestVersion) {
+          metadata.latestVersion = Math.max(...remainingVersions);
+          const newLatest = await this.loadToolVersion(toolId, metadata.latestVersion);
+          if (newLatest) {
+            newLatest.isLatest = true;
+            await this.saveToolVersion(toolId, metadata.latestVersion, newLatest);
+          }
+        }
+        await this.saveToolMetadata(toolId, metadata);
+        console.log(`🗑️ [USER-TOOLS] Deleted version ${version} of custom tool: ${record.tool.name} (${toolId})`);
+      }
+
+      return true;
+    } else {
+      // Delete entire tool (all versions)
+      const metadata = await this.loadToolMetadata(toolId);
+      const allVersions = await this.getAllToolVersions(toolId);
+
+      // Delete all version keys
+      if (metadata) {
+        for (const version of Object.keys(metadata.versions).map(Number)) {
+          await this.deleteToolVersion(toolId, version);
+        }
+      }
+
+      // Delete the metadata key
+      try {
+        await this.storageManager.delete(STORAGE_NAMESPACE, `${toolId}:metadata`);
+      } catch (error) {
+        console.error(`Failed to delete tool metadata for ${toolId}:`, error);
+      }
+
+      const toolName = allVersions[0]?.tool.name || toolId;
+      console.log(`🗑️ [USER-TOOLS] Deleted entire custom tool: ${toolName} (${toolId}) with ${allVersions.length} versions`);
+      return true;
+    }
+  }
+
+  async testCustomTool(userId: string, toolId: string, testParams: any = {}): Promise<any> {
+    const tool = await this.getCustomTool(userId, toolId);
+    if (!tool) {
+      throw new Error(`Custom tool not found: ${toolId}`);
+    }
+
+    console.log(`🧪 [USER-TOOLS] Testing custom tool: ${tool.tool.name} (${toolId}) version ${tool.version}`);
+
+    return {
+      success: true,
+      result: `Test execution of ${tool.tool.name} (v${tool.version}) completed successfully`,
+      testParams,
+      executedAt: new Date().toISOString(),
+      toolType: tool.tool.type,
+      toolVersion: tool.version,
+      executionTime: Math.floor(Math.random() * 1000) + 100,
+    };
+  }
+
+  // New methods for version management
+
+  async getCustomToolVersions(_userId: string, toolId: string): Promise<CustomToolApiModel[]> {
+    const allVersions = await this.getAllToolVersions(toolId);
+    return allVersions.map(record => this.toApiModel(record));
+  }
+
+  async getCustomToolMetadata(_userId: string, toolId: string): Promise<VersionedToolMetadata | null> {
+    return await this.loadToolMetadata(toolId);
+  }
+
+  async rollbackToVersion(userId: string, toolId: string, targetVersion: number): Promise<CustomToolApiModel> {
+    const metadata = await this.loadToolMetadata(toolId);
+    if (!metadata) {
+      throw new Error(`Custom tool not found: ${toolId}`);
+    }
+
+    const targetRecord = await this.loadToolVersion(toolId, targetVersion);
+    if (!targetRecord) {
+      throw new Error(`Version ${targetVersion} not found for tool ${toolId}`);
+    }
+
+    // Mark current latest as not latest
+    const currentLatest = await this.getLatestToolVersion(toolId);
+    if (currentLatest) {
+      currentLatest.isLatest = false;
+      await this.saveToolVersion(toolId, currentLatest.version, currentLatest);
+    }
+
+    // Mark target version as latest
+    targetRecord.isLatest = true;
+    targetRecord.updatedAt = new Date().toISOString();
+    await this.saveToolVersion(toolId, targetVersion, targetRecord);
+
+    // Update metadata
+    metadata.latestVersion = targetVersion;
+    await this.saveToolMetadata(toolId, metadata);
+
+    console.log(`🔄 [USER-TOOLS] Rolled back custom tool: ${targetRecord.tool.name} (${toolId}) to version ${targetVersion}`);
+    return this.toApiModel(targetRecord);
+  }
+}

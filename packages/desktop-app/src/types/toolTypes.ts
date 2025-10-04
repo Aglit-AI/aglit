@@ -13,7 +13,10 @@ export interface MCPConnection {
 export interface MCPTool {
   id: string;
   name: string;
+  displayName?: string;
+  humanReadableName?: string;
   description: string;
+  shortDescription?: string;
   providerId?: string;
   category?: string;
   categories?: string[];
@@ -23,6 +26,7 @@ export interface MCPTool {
   outputSchema?: ExtendedJSONSchema;
   security?: Record<string, unknown>;
   isDefault?: boolean;
+  requiresAuth?: boolean;
 }
 
 // MCP Provider interface

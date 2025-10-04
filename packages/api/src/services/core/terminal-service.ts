@@ -80,7 +80,8 @@ export class TerminalService {
   // Default safe commands for LLM sandboxing
   private static readonly DEFAULT_SAFE_COMMANDS = [
     'ls', 'cat', 'grep', 'find', 'mkdir', 'cp', 'mv', 'echo', 'pwd',
-    'head', 'tail', 'wc', 'sort', 'uniq', 'touch', 'file', 'du', 'df'
+    'head', 'tail', 'wc', 'sort', 'uniq', 'touch', 'file', 'du', 'df',
+    'claude', 'codex', 'aglit'
   ];
 
   private static readonly SYSTEM_READONLY_PATHS: string[] = [

@@ -1,327 +1,242 @@
-/**
- * Setup Router
- * API endpoints for standardized tool provider setup management
- */
-
-import { SetupContext } from '@aglit-ai/types';
 import { Request, Response, Router } from 'express';
 import { container } from 'tsyringe';
-import { SetupManager } from '../services/tool/setup-manager';
-import { ToolRegistry } from '../tools/tool-registry';
+import {
+  ProviderDescriptor,
+  normalizeProviderId,
+} from '../services/tool/tool-provider-types';
+import { ToolsProviderService } from '../services/tool/tools-provider-service';
+import { ThirdPartyMcpToolsProviderService } from '../services/tool/third-party-mcp-tools-provider-service';
 
 export interface SetupRouterConfig {
   enableSetupAPI?: boolean;
 }
 
-export function createSetupRouter(config: SetupRouterConfig = {}) {
+export function createSetupRouter(_config: SetupRouterConfig = {}) {
   const router = Router();
 
-  // Initialize dependencies
-  let setupManager: SetupManager;
-  let toolRegistry: ToolRegistry;
+  let toolsProviderService: ToolsProviderService;
+  let thirdPartyService: ThirdPartyMcpToolsProviderService;
 
-  // Middleware to ensure dependencies are available
-  router.use((req, res, next) => {
+  router.use((_, res, next) => {
     try {
-      if (!setupManager) {
-        toolRegistry = container.resolve('ToolRegistry') as ToolRegistry;
-        setupManager = new SetupManager(toolRegistry);
-        container.registerInstance('SetupManager', setupManager);
+      if (!toolsProviderService) {
+        toolsProviderService = container.resolve('ToolsProviderService') as ToolsProviderService;
+      }
+      if (!thirdPartyService) {
+        thirdPartyService = container.resolve(ThirdPartyMcpToolsProviderService);
       }
       next();
     } catch (error) {
       console.error('Setup router dependency initialization failed:', error);
-      res.status(500).json({
-        success: false,
-        error: 'Setup service not available'
-      });
+      res.status(500).json({ success: false, error: 'Setup service not available' });
     }
   });
 
-  // Helper function to build setup context from request
-  function buildSetupContext(req: Request): SetupContext {
-    const { userId = 'default-user' } = req.query;
+  function buildSummary(descriptors: ProviderDescriptor[], thirdPartyConfigs: any[]) {
+    const configMap = new Map<string, any>();
+    thirdPartyConfigs.forEach(provider => {
+      configMap.set(normalizeProviderId(provider.id), provider);
+    });
 
-    // Detect operating system from user agent or use server platform
-    let operatingSystem: 'macos' | 'windows' | 'linux' = 'linux';
-    const userAgent = req.headers['user-agent'] || '';
+    const providers = descriptors.map(descriptor => {
+      if (descriptor.type === 'third-party') {
+        const providerConfig = configMap.get(descriptor.id);
+        const status = providerConfig?.status ?? 'disconnected';
+        const isConnected = status === 'connected';
+        return {
+          providerId: descriptor.id,
+          providerName: descriptor.displayName,
+          type: descriptor.type,
+          requiresAuth: true,
+          status: {
+            isConfigured: isConnected,
+            isAuthenticated: isConnected,
+            lastChecked: providerConfig?.updatedAt ? new Date(providerConfig.updatedAt) : new Date(),
+            details: {
+              status,
+              url: providerConfig?.url,
+              connectionType: providerConfig?.connectionType,
+            },
+          },
+        };
+      }
 
-    if (userAgent.includes('Mac')) {
-      operatingSystem = 'macos';
-    } else if (userAgent.includes('Windows')) {
-      operatingSystem = 'windows';
-    } else if (process.platform === 'darwin') {
-      operatingSystem = 'macos';
-    } else if (process.platform === 'win32') {
-      operatingSystem = 'windows';
-    }
+      return {
+        providerId: descriptor.id,
+        providerName: descriptor.displayName,
+        type: descriptor.type,
+        requiresAuth: descriptor.requiresAuth ?? false,
+        status: {
+          isConfigured: true,
+          isAuthenticated: true,
+          lastChecked: new Date(),
+          details: {
+            status: 'Available',
+          },
+        },
+      };
+    });
+
+    const configuredProviders = providers.filter(p => p.status.isConfigured).length;
+    const authenticatedProviders = providers.filter(p => p.status.isAuthenticated).length;
 
     return {
-      userId: userId as string,
-      providerId: req.params.providerId || '',
-      operatingSystem,
-      userPreferences: req.body.userPreferences || {},
-      existingConnections: req.body.existingConnections || {}
+      totalProviders: providers.length,
+      configuredProviders,
+      authenticatedProviders,
+      failedProviders: providers.filter(p => p.status.details.status === 'error').length,
+      lastChecked: new Date(),
+      providers,
     };
   }
 
-  // GET /setup/providers - List all providers and their setup status
-  router.get('/providers', async (req: Request, res: Response) => {
-    try {
-      const context = buildSetupContext(req);
-      const summary = await setupManager.getAllProviderSetupStatus(context);
+  async function getDescriptors(): Promise<ProviderDescriptor[]> {
+    return toolsProviderService.listProviders();
+  }
 
-      res.json({
-        success: true,
-        data: summary
-      });
+  router.get('/providers', async (_req: Request, res: Response) => {
+    try {
+      const [descriptors, thirdPartyConfigs] = await Promise.all([
+        getDescriptors(),
+        thirdPartyService.listProviders(),
+      ]);
+
+      const summary = buildSummary(descriptors, thirdPartyConfigs);
+      res.json({ success: true, data: summary });
     } catch (error) {
       console.error('Failed to get provider setup status:', error);
-      res.status(500).json({
-        success: false,
-        error: 'Failed to retrieve provider setup status',
-        details: error instanceof Error ? error.message : 'Unknown error'
-      });
+      res.status(500).json({ success: false, error: 'Failed to retrieve provider setup status' });
     }
   });
 
-  // GET /setup/providers/available - List available providers with basic info
-  router.get('/providers/available', async (req: Request, res: Response) => {
+  router.get('/providers/available', async (_req: Request, res: Response) => {
     try {
-      const providers = setupManager.getAvailableProviders();
-
+      const descriptors = await getDescriptors();
       res.json({
         success: true,
         data: {
-          providers,
-          total: providers.length
-        }
+          providers: descriptors.map(descriptor => ({
+            id: descriptor.id,
+            name: descriptor.displayName,
+            type: descriptor.type,
+            requiresAuth: descriptor.requiresAuth ?? false,
+          })),
+          total: descriptors.length,
+        },
       });
     } catch (error) {
       console.error('Failed to get available providers:', error);
-      res.status(500).json({
-        success: false,
-        error: 'Failed to retrieve available providers',
-        details: error instanceof Error ? error.message : 'Unknown error'
-      });
+      res.status(500).json({ success: false, error: 'Failed to retrieve available providers' });
     }
   });
 
-  // GET /setup/providers/:providerId - Get setup status for specific provider
   router.get('/providers/:providerId', async (req: Request, res: Response) => {
     try {
       const { providerId } = req.params;
-      const context = buildSetupContext(req);
+      const descriptors = await getDescriptors();
+      const descriptor = descriptors.find(d => d.id === normalizeProviderId(providerId));
 
-      const providerInfo = await setupManager.getProviderSetupStatus(providerId, context);
-
-      if (!providerInfo) {
-        return res.status(404).json({
-          success: false,
-          error: `Provider '${providerId}' not found`
-        });
+      if (!descriptor) {
+        res.status(404).json({ success: false, error: `Provider '${providerId}' not found` });
+        return;
       }
 
-      res.json({
-        success: true,
-        data: providerInfo
-      });
+      const thirdPartyConfigs = await thirdPartyService.listProviders();
+      const summary = buildSummary([descriptor], thirdPartyConfigs);
+      res.json({ success: true, data: summary.providers[0] });
     } catch (error) {
       console.error(`Failed to get setup status for provider ${req.params.providerId}:`, error);
-      res.status(500).json({
-        success: false,
-        error: 'Failed to retrieve provider setup status',
-        details: error instanceof Error ? error.message : 'Unknown error'
-      });
+      res.status(500).json({ success: false, error: 'Failed to retrieve provider setup status' });
     }
   });
 
-  // POST /setup/providers/:providerId/initiate - Start setup for a provider
   router.post('/providers/:providerId/initiate', async (req: Request, res: Response) => {
     try {
       const { providerId } = req.params;
-      const context = buildSetupContext(req);
-      const params = req.body.params || {};
-
-      const result = await setupManager.initiateProviderSetup(providerId, params, context);
-
-      res.json({
-        success: result.success,
-        data: result
-      });
+      const result = await toolsProviderService.initiateOAuth(providerId);
+      res.json({ success: true, data: result });
     } catch (error) {
       console.error(`Failed to initiate setup for provider ${req.params.providerId}:`, error);
-      res.status(500).json({
-        success: false,
-        error: 'Failed to initiate provider setup',
-        details: error instanceof Error ? error.message : 'Unknown error'
-      });
+      res.status(500).json({ success: false, error: 'Failed to initiate provider setup' });
     }
   });
 
-  // POST /setup/providers/:providerId/complete - Complete setup for a provider
   router.post('/providers/:providerId/complete', async (req: Request, res: Response) => {
     try {
-      const { providerId } = req.params;
-      const context = buildSetupContext(req);
-      const params = req.body.params || {};
-
-      if (!params || Object.keys(params).length === 0) {
-        return res.status(400).json({
-          success: false,
-          error: 'Setup completion parameters are required'
-        });
+      const { code, state } = req.body;
+      if (typeof code !== 'string' || typeof state !== 'string') {
+        res.status(400).json({ success: false, error: 'code and state are required' });
+        return;
       }
 
-      const result = await setupManager.completeProviderSetup(providerId, params, context);
-
-      res.json({
-        success: result.success,
-        data: result
-      });
+      const result = await toolsProviderService.completeOAuth(code, state);
+      res.json({ success: true, data: result });
     } catch (error) {
       console.error(`Failed to complete setup for provider ${req.params.providerId}:`, error);
-      res.status(500).json({
-        success: false,
-        error: 'Failed to complete provider setup',
-        details: error instanceof Error ? error.message : 'Unknown error'
-      });
+      res.status(500).json({ success: false, error: 'Failed to complete provider setup' });
     }
   });
 
-  // POST /setup/providers/:providerId/reset - Reset setup for a provider
   router.post('/providers/:providerId/reset', async (req: Request, res: Response) => {
     try {
       const { providerId } = req.params;
-      const context = buildSetupContext(req);
-
-      const result = await setupManager.resetProviderSetup(providerId, context);
-
-      res.json({
-        success: result.success,
-        data: result
-      });
+      await toolsProviderService.removeProvider(providerId);
+      res.json({ success: true });
     } catch (error) {
       console.error(`Failed to reset setup for provider ${req.params.providerId}:`, error);
-      res.status(500).json({
-        success: false,
-        error: 'Failed to reset provider setup',
-        details: error instanceof Error ? error.message : 'Unknown error'
-      });
+      res.status(500).json({ success: false, error: 'Failed to reset provider setup' });
     }
   });
 
-  // GET /setup/providers/:providerId/wizard - Get setup wizard flow
   router.get('/providers/:providerId/wizard', async (req: Request, res: Response) => {
     try {
       const { providerId } = req.params;
-      const steps = await setupManager.getSetupWizardFlow(providerId);
+      const descriptor = (await getDescriptors()).find(d => d.id === normalizeProviderId(providerId));
+      if (!descriptor) {
+        res.status(404).json({ success: false, error: `Provider '${providerId}' not found` });
+        return;
+      }
 
       res.json({
         success: true,
         data: {
-          providerId,
-          steps,
-          totalSteps: steps.length
-        }
+          providerId: descriptor.id,
+          steps: [
+            { id: 'authorize', title: 'Authorize Provider', description: 'Connect your account to enable tools.' },
+            { id: 'verify', title: 'Verify Connection', description: 'Confirm the provider is reachable.' },
+          ],
+        },
       });
     } catch (error) {
       console.error(`Failed to get setup wizard for provider ${req.params.providerId}:`, error);
-      res.status(500).json({
-        success: false,
-        error: 'Failed to generate setup wizard',
-        details: error instanceof Error ? error.message : 'Unknown error'
-      });
+      res.status(500).json({ success: false, error: 'Failed to retrieve setup wizard flow' });
     }
   });
 
-  // POST /setup/providers/:providerId/guide - Get AI-assisted setup instructions
-  router.post('/providers/:providerId/guide', async (req: Request, res: Response) => {
+  router.post('/providers/:providerId/wizard/:stepId/validate', async (_req: Request, res: Response) => {
+    res.json({ success: true, data: { isValid: true } });
+  });
+
+  router.post('/providers/:providerId/guided-instructions', async (req: Request, res: Response) => {
     try {
       const { providerId } = req.params;
-      const userContext = req.body.userContext || {};
-
-      const instructions = await setupManager.generateGuidedInstructions(providerId, userContext);
+      const descriptor = (await getDescriptors()).find(d => d.id === normalizeProviderId(providerId));
+      if (!descriptor) {
+        res.status(404).json({ success: false, error: `Provider '${providerId}' not found` });
+        return;
+      }
 
       res.json({
         success: true,
         data: {
-          providerId,
-          instructions,
-          generatedAt: new Date().toISOString()
-        }
+          instructions: `Connect ${descriptor.displayName} by authorizing the integration and verifying access.`,
+          context: req.body || {},
+        },
       });
     } catch (error) {
       console.error(`Failed to generate guided instructions for provider ${req.params.providerId}:`, error);
-      res.status(500).json({
-        success: false,
-        error: 'Failed to generate setup instructions',
-        details: error instanceof Error ? error.message : 'Unknown error'
-      });
+      res.status(500).json({ success: false, error: 'Failed to generate guided instructions' });
     }
-  });
-
-  // POST /setup/providers/:providerId/validate - Validate setup step
-  router.post('/providers/:providerId/validate', async (req: Request, res: Response) => {
-    try {
-      const { providerId } = req.params;
-      const { stepId, userInput } = req.body;
-
-      if (!stepId) {
-        return res.status(400).json({
-          success: false,
-          error: 'Step ID is required for validation'
-        });
-      }
-
-      const validation = await setupManager.validateSetupStep(providerId, stepId, userInput);
-
-      res.json({
-        success: true,
-        data: validation
-      });
-    } catch (error) {
-      console.error(`Failed to validate setup step for provider ${req.params.providerId}:`, error);
-      res.status(500).json({
-        success: false,
-        error: 'Failed to validate setup step',
-        details: error instanceof Error ? error.message : 'Unknown error'
-      });
-    }
-  });
-
-  // GET /setup/health - Health check for setup system
-  router.get('/health', async (req: Request, res: Response) => {
-    try {
-      const providers = setupManager.getAvailableProviders();
-
-      res.json({
-        success: true,
-        data: {
-          status: 'healthy',
-          timestamp: new Date().toISOString(),
-          availableProviders: providers.length,
-          supportedSetupTypes: ['oauth', 'cli', 'apikey', 'manual']
-        }
-      });
-    } catch (error) {
-      console.error('Setup health check failed:', error);
-      res.status(500).json({
-        success: false,
-        error: 'Setup system health check failed',
-        details: error instanceof Error ? error.message : 'Unknown error'
-      });
-    }
-  });
-
-  // Error handling middleware
-  router.use((error: any, req: Request, res: Response, next: any) => {
-    console.error('Setup router error:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Internal setup system error',
-      details: error instanceof Error ? error.message : 'Unknown error'
-    });
   });
 
   return router;

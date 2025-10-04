@@ -7,7 +7,7 @@ import {
   touchToolIndexEntry
 } from '../../../../utils/tool-filesystem';
 import { commitToolVersion } from '../../../../utils/tool-git';
-import { ToolExecutionContext } from '../../../tool-registry';
+import { ToolExecutionContext } from '../../../../services/tool/tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 /**

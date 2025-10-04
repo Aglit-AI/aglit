@@ -153,7 +153,7 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
 
   const listItem: ToolListItem = {
     id: entry.id,
-    name: tool.name,
+    name: tool.displayName || tool.name,
     description: tool.description,
     shortDescription: tool.description || 'Custom tool',
     categories: Array.isArray(tool.categories) && tool.categories.length > 0 ? tool.categories : ['custom'],
@@ -174,7 +174,7 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
 
 export const mapBuiltinTool = (tool: any): ToolListItem => ({
   id: tool.id,
-  name: tool.name,
+  name: tool.displayName || tool.name,
   description: tool.description,
   shortDescription: tool.shortDescription || tool.description || 'Tool description',
   categories: Array.isArray(tool.categories) && tool.categories.length > 0 ? tool.categories : ['system'],
@@ -190,7 +190,7 @@ export const toolToFormState = (tool: ToolListItem): { form: ToolFormState; meta
   const body: any = tool.body || {};
   const form: ToolFormState = {
     id: tool.isDraft ? null : tool.id,
-    name: tool.name || '',
+    name: tool.displayName || tool.name || '',
     description: tool.description || '',
     category: tool.categories?.[0] || 'custom',
     type: normalizeToolType(tool.type),

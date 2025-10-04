@@ -1,14 +1,14 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
 
-import { Tool, ToolExecutionContext, ToolProvider } from '../../tool-registry';
+import { ProviderTool, ToolExecutionContext } from '../../../services/tool/tool-provider-types';
 import { TerminalProfileService } from '../../../services/profile/terminal-profile-service';
 import { BaseTerminalBuilderTool } from './base-terminal-builder-tool';
 import { GetTerminalProfileTool } from './tools/get-terminal-profile';
 import { UpdateTerminalProfileTool } from './tools/update-terminal-profile';
 
 @injectable()
-export class TerminalBuilderProvider implements ToolProvider {
+export class TerminalBuilderProvider {
   public readonly name = 'TerminalBuilder';
   public readonly requiresAuth = false;
 
@@ -42,18 +42,19 @@ export class TerminalBuilderProvider implements ToolProvider {
     }
   }
 
-  getTools(): Tool[] {
+  getTools(): ProviderTool[] {
     const uniqueTools = Array.from(new Set(this.tools.values()));
 
     return uniqueTools.map(tool => ({
-      id: tool.id,
-      name: tool.name,
+      name: tool.id,
+      displayName: tool.name,
       description: tool.description,
       shortDescription: (tool as any).shortDescription || tool.description,
       categories: (tool as any).categories || ['Profiles'],
-      providerId: (tool as any).providerId || this.name,
-      inputSchema: tool.inputSchema,
-      outputSchema: tool.outputSchema,
+      providerId: '1p-tools',
+      requiresAuth: false,
+      inputSchema: tool.inputSchema as ExtendedJSONSchema,
+      outputSchema: tool.outputSchema as ExtendedJSONSchema,
     }));
   }
 

@@ -182,6 +182,7 @@ interface ToolsTabContentProps {
   onSave: () => void;
   onRevert: () => void;
   saveStatus: 'idle' | 'saving' | 'saved';
+  availableDelegationAgents: Array<{ id: string; name: string }>;
 }
 
 const ToolsTabContent = ({
@@ -197,6 +198,7 @@ const ToolsTabContent = ({
   onSave,
   onRevert,
   saveStatus,
+  availableDelegationAgents,
 }: ToolsTabContentProps) => (
   <ToolsTab
     item={item}
@@ -211,6 +213,7 @@ const ToolsTabContent = ({
     onSave={onSave}
     onRevert={onRevert}
     saveStatus={saveStatus}
+    availableDelegationAgents={availableDelegationAgents}
   />
 );
 
@@ -380,7 +383,12 @@ export function AgentsPage() {
   const agentListRef = useRef<HTMLDivElement>(null);
 
   // Agent data fetching and creation
-  const { data: backendAgents, isLoading: agentsLoading, error: agentsError } = useAgents();
+  const {
+    data: backendAgents,
+    isLoading: agentsLoading,
+    error: agentsError,
+    refetch: refetchAgents,
+  } = useAgents();
   const createAgentMutation = useCreateAgent();
   const deleteAgentMutation = useDeleteAgent();
   const updateAgentMutation = useUpdateAgent();
@@ -452,6 +460,15 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       };
     });
   }, [backendAgents]);
+
+  const delegationAgents = useMemo(
+    () =>
+      (backendAgents || []).map(agent => ({
+        id: agent.id,
+        name: agent.name || agent.id,
+      })),
+    [backendAgents]
+  );
 
   // Group agents by category
   const groupedAgents = useMemo(() => {
@@ -560,6 +577,23 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       useAgentStatusStore.getState().refreshAgent(currentAgentId);
     }
   }, [currentAgentId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const handleAgentsUpdated = () => {
+      setTimeout(() => {
+        void refetchAgents();
+      }, 250);
+    };
+
+    window.addEventListener('builder:agents-updated', handleAgentsUpdated);
+    return () => {
+      window.removeEventListener('builder:agents-updated', handleAgentsUpdated);
+    };
+  }, [refetchAgents]);
   const [toolIdToAgentSpecificToolContext, settoolIdToAgentSpecificToolContext] = useState<
     Partial<Record<string, AgentToolContext>>
   >({});
@@ -1538,6 +1572,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         onSave: handleSave,
         onRevert: handleRevert,
         saveStatus,
+        availableDelegationAgents: delegationAgents,
       },
     },
     {
@@ -1582,6 +1617,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     handleSave,
     handleRevert,
     saveStatus,
+    delegationAgents,
     onSecurityConfigChange,
     handleSecuritySave,
     handleSecurityRevert,

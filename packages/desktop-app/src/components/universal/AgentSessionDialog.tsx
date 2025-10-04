@@ -1,6 +1,6 @@
 import analyticsService from '@/analytics';
 import { AgentConfig, SessionConversation } from '@aglit-ai/types';
-import { Send } from 'lucide-react';
+import { Bot, FlaskConical, Play, RefreshCcw, Send, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import api from '../../hooks/api';
@@ -11,8 +11,401 @@ import { ensureAskPrefix } from '../../utils/messagePrefix';
 import { Dialog } from './Dialog';
 import { SessionViewerDialog, ThinkingLogEntry } from './SessionViewerDialog';
 import { EnhancementSummaryCard } from './EnhancementSummaryCard';
+import { ToolTestModal } from '../tools/ToolTestModal';
+import { MCPTool } from '../../types/toolTypes';
 
 type Provider = 'claude' | 'codex';
+
+type BuilderType = 'agent' | 'tool';
+
+interface BuilderCatalogEntry<T> {
+  id: string;
+  name: string;
+  signature: string;
+  updatedAt?: string | number | null;
+  item: T;
+}
+
+interface AgentHighlight {
+  kind: 'agent';
+  changeType: 'created' | 'updated';
+  agent: AgentConfig;
+  timestamp: number;
+}
+
+interface ToolHighlight {
+  kind: 'tool';
+  changeType: 'created' | 'updated';
+  tool: MCPTool & { updatedAt?: string | null; version?: number | null };
+  timestamp: number;
+}
+
+type BuilderHighlight = AgentHighlight | ToolHighlight;
+
+interface AgentQuickTestModalProps {
+  agent: AgentConfig;
+  isOpen: boolean;
+  provider: Provider;
+  onClose: () => void;
+}
+
+function BuilderHighlightsPanel({
+  highlights,
+  isLoading,
+  onTestTool,
+  onTestAgent,
+}: {
+  highlights: BuilderHighlight[];
+  isLoading: boolean;
+  onTestTool: (tool: MCPTool) => void;
+  onTestAgent: (agent: AgentConfig) => void;
+}) {
+  const showEmptyState = highlights.length === 0 && !isLoading;
+  return (
+    <div className="flex h-full flex-col rounded-2xl border border-blue-500/20 bg-gradient-to-br from-slate-900/80 via-slate-950/80 to-slate-900/60 p-5 shadow-[0_0_45px_rgba(59,130,246,0.18)]">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-blue-200/80">
+            <Sparkles className="h-4 w-4 animate-pulse" />
+            Live Test Bench
+          </div>
+          <p className="mt-1 text-xs text-blue-200/60">
+            Recently created or updated items appear here for instant smoke testing.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {isLoading ? (
+            <RefreshCcw className="h-4 w-4 animate-spin text-blue-200/70" />
+          ) : null}
+          <div className="rounded-full border border-blue-400/20 bg-slate-900/80 px-2.5 py-1 text-xs text-blue-200/70">
+            {highlights.length}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-4 flex-1 space-y-4 overflow-y-auto pr-1">
+        {isLoading && highlights.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 rounded-xl border border-blue-400/10 bg-slate-900/40 py-10 text-blue-200/60">
+            <RefreshCcw className="h-6 w-6 animate-spin" />
+            <span className="text-sm font-medium">Syncing catalog…</span>
+          </div>
+        ) : showEmptyState ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 rounded-xl border border-blue-400/10 bg-slate-900/40 py-10 text-blue-200/60">
+            <FlaskConical className="h-6 w-6" />
+            <p className="text-sm text-center leading-relaxed">
+              No new items yet. Start building and the builder will drop fresh tools and agents here to try.
+            </p>
+          </div>
+        ) : (
+          highlights.map(item => (
+            <div
+              key={`${item.kind}-${item.kind === 'tool' ? item.tool.id : item.agent.id}-${item.timestamp}`}
+              className="group rounded-xl border border-blue-400/20 bg-slate-900/50 p-4 transition-all duration-300 hover:-translate-y-0.5 hover:border-blue-300/40 hover:bg-slate-900/70"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-blue-300/80">
+                    {item.changeType === 'created' ? 'New' : 'Updated'} {item.kind === 'tool' ? 'Tool' : 'Agent'}
+                  </p>
+                  <h4 className="mt-1 text-lg font-semibold text-blue-50">
+                    {item.kind === 'tool' ? item.tool.displayName || item.tool.name : item.agent.name}
+                  </h4>
+                  <p className="mt-1 text-sm text-blue-200/70 line-clamp-3">
+                    {item.kind === 'tool'
+                      ? item.tool.description || 'Output-focused helper ready for action.'
+                      : item.agent.shortDescription || item.agent.description || 'Agent available for a quick dry run.'}
+                  </p>
+                </div>
+                <div className="rounded-full border border-blue-400/20 bg-slate-900/80 px-3 py-1 text-xs font-semibold text-blue-200/70">
+                  {item.changeType === 'created' ? 'Fresh' : 'Revamped'}
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                {item.kind === 'tool' ? (
+                  <button
+                    type="button"
+                    onClick={() => onTestTool(item.tool)}
+                    className="inline-flex items-center gap-2 rounded-lg border border-transparent bg-gradient-to-r from-cyan-500/80 via-sky-500/80 to-blue-500/80 px-4 py-2 text-sm font-semibold text-white shadow-[0_0_25px_rgba(59,130,246,0.25)] transition-all duration-200 hover:shadow-[0_0_35px_rgba(59,130,246,0.45)] focus:outline-none focus:ring-2 focus:ring-blue-400/40"
+                  >
+                    <Play className="h-4 w-4" />
+                    Test Tool
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onTestAgent(item.agent)}
+                    className="inline-flex items-center gap-2 rounded-lg border border-transparent bg-gradient-to-r from-emerald-500/80 via-teal-500/80 to-blue-500/70 px-4 py-2 text-sm font-semibold text-white shadow-[0_0_25px_rgba(16,185,129,0.25)] transition-all duration-200 hover:shadow-[0_0_35px_rgba(16,185,129,0.45)] focus:outline-none focus:ring-2 focus:ring-emerald-400/40"
+                  >
+                    <Bot className="h-4 w-4" />
+                    Quick Chat
+                  </button>
+                )}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AgentQuickTestModal({ agent, isOpen, provider, onClose }: AgentQuickTestModalProps) {
+  const [message, setMessage] = useState('');
+  const [output, setOutput] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setMessage('');
+      setOutput('');
+      setError(null);
+      if (activeStreamId && window.electronAPI?.agentSessions) {
+        window.electronAPI.agentSessions.removeExecuteOneShotListeners(activeStreamId);
+        setActiveStreamId(null);
+      }
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+    }
+  }, [isOpen, activeStreamId]);
+
+  const handleCancel = useCallback(() => {
+    try {
+      if (activeStreamId && window.electronAPI?.agentSessions) {
+        window.electronAPI.agentSessions.cancelExecuteOneShot(activeStreamId);
+        window.electronAPI.agentSessions.removeExecuteOneShotListeners(activeStreamId);
+      }
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    } catch (cancelError) {
+      console.warn('⚠️ [AgentQuickTestModal] Cancel request failed:', cancelError);
+    } finally {
+      abortControllerRef.current = null;
+      setActiveStreamId(null);
+      setLoading(false);
+    }
+  }, [activeStreamId]);
+
+  const executeTest = useCallback(async () => {
+    const trimmed = message.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    setLoading(true);
+    setOutput('');
+    setError(null);
+
+    const processEvent = (event: any) => {
+      if (!event || typeof event !== 'object') {
+        return;
+      }
+
+      if (event.type === 'output' || event.type === 'error_output') {
+        const chunk = typeof event.data === 'string'
+          ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+          : '';
+        if (!chunk) {
+          return;
+        }
+        setOutput(prev => (prev ? `${prev}${chunk}` : chunk));
+      } else if (event.type === 'error') {
+        const errMessage = typeof event.error === 'string' && event.error
+          ? event.error
+          : 'Agent reported an error while running the test.';
+        throw new Error(errMessage);
+      }
+    };
+
+    const cleanup = () => {
+      if (activeStreamId && window.electronAPI?.agentSessions) {
+        window.electronAPI.agentSessions.removeExecuteOneShotListeners(activeStreamId);
+      }
+      if (abortControllerRef.current) {
+        abortControllerRef.current = null;
+      }
+      setActiveStreamId(null);
+    };
+
+    try {
+      const electronAPI = typeof window !== 'undefined' ? window.electronAPI : undefined;
+      const hasIpc = Boolean(electronAPI?.agentSessions?.executeOneShot);
+
+      if (hasIpc) {
+        const streamId = `agents:quick-test:${crypto.randomUUID()}`;
+        setActiveStreamId(streamId);
+
+        const unsubscribe = electronAPI!.agentSessions.onExecuteOneShotStream(streamId, payload => {
+          try {
+            processEvent(payload);
+          } catch (eventError) {
+            console.error('❌ [AgentQuickTestModal] Stream event error:', eventError);
+            setError(eventError instanceof Error ? eventError.message : 'Unknown stream error');
+          }
+        });
+
+        try {
+          await electronAPI!.agentSessions.executeOneShot({
+            agentId: agent.id,
+            provider,
+            query: trimmed,
+            streamId,
+          });
+        } finally {
+          electronAPI!.agentSessions.removeExecuteOneShotListeners(streamId);
+          if (typeof unsubscribe === 'function') {
+            unsubscribe();
+          }
+          setActiveStreamId(null);
+        }
+      } else {
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+        const response = await fetch(`http://localhost:49117/agents/${agent.id}/execute-one-shot`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ provider, query: trimmed }),
+          signal: controller.signal,
+        });
+
+        if (!response.ok || !response.body) {
+          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+
+          buffer += decoder.decode(value, { stream: true });
+          const segments = buffer.split('\n\n');
+          buffer = segments.pop() || '';
+
+          for (const segment of segments) {
+            const trimmedSegment = segment.trim();
+            if (!trimmedSegment.startsWith('data: ')) {
+              continue;
+            }
+            const payload = trimmedSegment.slice(6);
+            if (!payload) continue;
+
+            try {
+              const event = JSON.parse(payload);
+              processEvent(event);
+            } catch (parseError) {
+              console.warn('⚠️ [AgentQuickTestModal] Failed to parse SSE event:', segment, parseError);
+            }
+          }
+        }
+      }
+    } catch (err: unknown) {
+      console.error('❌ [AgentQuickTestModal] Test execution failed:', err);
+      const errMessage = err instanceof Error ? err.message : 'Unexpected error during agent test.';
+      setError(errMessage);
+    } finally {
+      cleanup();
+      setLoading(false);
+    }
+  }, [agent.id, message, provider, activeStreamId]);
+
+  const handleClose = useCallback(() => {
+    if (loading) {
+      handleCancel();
+    }
+    onClose();
+  }, [handleCancel, loading, onClose]);
+
+  return (
+    <Dialog
+      isOpen={isOpen}
+      onClose={handleClose}
+      title={`Quick Test: ${agent.name}`}
+      maxWidth="2xl"
+      showCloseButton={!loading}
+    >
+      <div className="space-y-4">
+        <p className="text-sm text-blue-200/70">
+          Send a quick prompt to validate the agent before leaving the builder. Streaming output appears below.
+        </p>
+
+        <textarea
+          value={message}
+          onChange={event => setMessage(event.target.value)}
+          placeholder={`Example: Give me a 2-sentence summary using ${agent.name}.`}
+          className="w-full rounded-lg border border-blue-400/20 bg-slate-900/60 px-4 py-3 text-blue-100 placeholder-blue-200/30 focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+          rows={3}
+          disabled={loading}
+        />
+
+        <div className="min-h-[160px] rounded-lg border border-blue-400/20 bg-slate-950/70 p-4">
+          {output ? (
+            <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap text-sm text-blue-100">
+              {output}
+            </pre>
+          ) : (
+            <p className="text-sm text-blue-200/50">
+              Output will appear here once the agent starts responding.
+            </p>
+          )}
+        </div>
+
+        {error ? (
+          <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+            {error}
+          </div>
+        ) : null}
+
+        <div className="flex items-center justify-between gap-3 border-t border-blue-400/20 pt-4">
+          <button
+            type="button"
+            onClick={handleClose}
+            className="rounded-lg px-5 py-2 text-sm font-medium text-blue-200/80 transition-colors duration-200 hover:bg-slate-800/60"
+            disabled={loading}
+          >
+            Close
+          </button>
+          <div className="flex items-center gap-3">
+            {loading && (
+              <button
+                type="button"
+                onClick={handleCancel}
+                className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2 text-sm font-semibold text-red-200 transition-colors duration-200 hover:bg-red-500/20"
+              >
+                Stop
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={executeTest}
+              disabled={loading || !message.trim()}
+              className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-emerald-500/80 via-teal-500/80 to-sky-500/80 px-5 py-2 text-sm font-semibold text-white shadow-[0_0_30px_rgba(16,185,129,0.35)] transition-all duration-200 hover:shadow-[0_0_40px_rgba(16,185,129,0.55)] disabled:opacity-50"
+            >
+              {loading ? (
+                <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+              ) : (
+                <Play className="h-4 w-4" />
+              )}
+              Run Test
+            </button>
+          </div>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
 
 interface AgentSessionDialogProps {
   isOpen: boolean;
@@ -58,6 +451,16 @@ export function AgentSessionDialog({
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
   const [streamingOutput, setStreamingOutput] = useState('');
   const [thinkingLog, setThinkingLog] = useState<ThinkingLogEntry[]>([]);
+  const [delegateSessionState, setDelegateSessionState] = useState<
+    | {
+        status: 'running' | 'completed';
+        targetAgentName: string;
+        targetAgentId?: string;
+        delegatedChatId?: string;
+        startedAt: Date;
+      }
+    | null
+  >(null);
   const [abortController, setAbortController] = useState<AbortController | null>(null);
   const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
   const streamCleanupRef = useRef<(() => void) | null>(null);
@@ -84,6 +487,318 @@ export function AgentSessionDialog({
   const markSessionComplete = useSessionStreamingStore(state => state.markComplete);
   const replaceActiveSessionId = useSessionStreamingStore(state => state.replaceSessionId);
   const agentName = agent?.name || agentId;
+
+  const builderType = useMemo<BuilderType | null>(() => {
+    if (!agentId) return null;
+    if (agentId === 'agent-builder') return 'agent';
+    if (agentId === 'tool-builder') return 'tool';
+    return null;
+  }, [agentId]);
+
+  const builderCatalogRef = useRef<Map<string, BuilderCatalogEntry<any>>>(new Map());
+  const builderHistoryRef = useRef<Map<string, string>>(new Map());
+  const builderInitializedRef = useRef(false);
+  const [builderHighlights, setBuilderHighlights] = useState<BuilderHighlight[]>([]);
+  const [builderSyncing, setBuilderSyncing] = useState(false);
+  const [toolTestCandidate, setToolTestCandidate] = useState<(MCPTool & { updatedAt?: string | null; version?: number | null }) | null>(null);
+  const [agentTestCandidate, setAgentTestCandidate] = useState<AgentConfig | null>(null);
+  const [showToolTestModal, setShowToolTestModal] = useState(false);
+  const [showAgentTestModal, setShowAgentTestModal] = useState(false);
+
+  const safeStringify = useCallback((value: unknown): string => {
+    try {
+      return JSON.stringify(value);
+    } catch (error) {
+      console.warn('⚠️ [AgentSessionDialog] Failed to stringify value for builder comparison:', error);
+      return `${Date.now()}:${Math.random()}`;
+    }
+  }, []);
+
+  const normalizeTool = useCallback(
+    (raw: any): (MCPTool & { updatedAt?: string | null; version?: number | null; metadata?: any; testCases?: any }) | null => {
+      if (!raw) {
+        return null;
+      }
+      const id = raw.id || raw.name;
+      if (!id) {
+        return null;
+      }
+
+      const normalized: MCPTool & { updatedAt?: string | null; version?: number | null; metadata?: any; testCases?: any } = {
+        id,
+        name: raw.name || id,
+        description: raw.description || '',
+        providerId: raw.providerId,
+        category: raw.category,
+        categories: raw.categories,
+        tags: raw.tags,
+        requiredScopes: raw.requiredScopes,
+        inputSchema: raw.inputSchema,
+        outputSchema: raw.outputSchema,
+      };
+
+      if (raw.metadata) {
+        normalized.metadata = raw.metadata;
+      }
+      if (raw.testCases) {
+        normalized.testCases = raw.testCases;
+      }
+      if (raw.updatedAt) {
+        normalized.updatedAt = raw.updatedAt;
+      }
+      if (raw.version !== undefined) {
+        normalized.version = raw.version;
+      }
+
+      return normalized;
+    },
+    []
+  );
+
+  const fetchBuilderEntries = useCallback(async (): Promise<BuilderCatalogEntry<any>[]> => {
+    if (!builderType) {
+      return [];
+    }
+
+    if (builderType === 'agent') {
+      const response = await api.call<{ agents?: AgentConfig[] }>({
+        method: 'GET',
+        path: '/agents'
+      });
+      const agentsList = response.agents || [];
+      return agentsList
+        .filter(agentItem => Boolean(agentItem?.id))
+        .map(agentItem => ({
+          id: agentItem.id,
+          name: agentItem.name || agentItem.id,
+          signature: safeStringify(agentItem),
+          updatedAt: (agentItem as any).updatedAt ?? (agentItem as any).version ?? null,
+          item: agentItem
+        } satisfies BuilderCatalogEntry<AgentConfig>));
+    }
+
+    const response = await api.call<{ tools?: any[]; availableTools?: any[] }>({
+      method: 'GET',
+      path: '/user/tools'
+    });
+
+    const rawTools = response.tools || response.availableTools || [];
+    const entries: BuilderCatalogEntry<MCPTool & { updatedAt?: string | null; version?: number | null }>[] = [];
+    for (const rawTool of rawTools) {
+      const normalized = normalizeTool(rawTool);
+      if (!normalized) {
+        continue;
+      }
+      entries.push({
+        id: normalized.id,
+        name: normalized.name || normalized.id,
+        signature: safeStringify(normalized),
+        updatedAt: normalized.updatedAt ?? normalized.version ?? null,
+        item: normalized
+      });
+    }
+    return entries;
+  }, [builderType, normalizeTool, safeStringify]);
+
+  const captureBuilderHighlights = useCallback((entries: BuilderCatalogEntry<any>[]) => {
+    if (!builderType) {
+      return;
+    }
+
+    if (!builderInitializedRef.current) {
+      builderCatalogRef.current = new Map(entries.map(entry => [entry.id, entry]));
+      builderHistoryRef.current = new Map(entries.map(entry => [`${builderType}:${entry.id}`, entry.signature]));
+      builderInitializedRef.current = true;
+      return;
+    }
+
+    const previous = builderCatalogRef.current;
+    const nextMap = new Map<string, BuilderCatalogEntry<any>>();
+    const updates: BuilderHighlight[] = [];
+    const now = Date.now();
+
+    for (const entry of entries) {
+      nextMap.set(entry.id, entry);
+      const prevEntry = previous.get(entry.id);
+      let changeType: 'created' | 'updated' | null = null;
+
+      if (!prevEntry) {
+        changeType = 'created';
+      } else if (prevEntry.signature !== entry.signature) {
+        changeType = 'updated';
+      }
+
+      if (changeType) {
+        const historyKey = `${builderType}:${entry.id}`;
+        const lastSignature = builderHistoryRef.current.get(historyKey);
+        if (lastSignature === entry.signature) {
+          continue;
+        }
+
+        builderHistoryRef.current.set(historyKey, entry.signature);
+
+        if (builderType === 'tool') {
+          updates.push({
+            kind: 'tool',
+            changeType,
+            tool: entry.item as MCPTool,
+            timestamp: now + updates.length,
+          });
+        } else {
+          updates.push({
+            kind: 'agent',
+            changeType,
+            agent: entry.item as AgentConfig,
+            timestamp: now + updates.length,
+          });
+        }
+      }
+    }
+
+    builderCatalogRef.current = nextMap;
+
+    if (updates.length === 0) {
+      return;
+    }
+
+    setBuilderHighlights(prev => {
+      const combined = [...updates, ...prev];
+      const seen = new Set<string>();
+      const deduped: BuilderHighlight[] = [];
+
+      for (const highlight of combined) {
+        const key = highlight.kind === 'tool'
+          ? `tool:${highlight.tool.id}:${(highlight.tool as any).updatedAt ?? highlight.timestamp}`
+          : `agent:${highlight.agent.id}:${(highlight.agent as any).updatedAt ?? highlight.timestamp}`;
+
+        if (seen.has(key)) {
+          continue;
+        }
+        seen.add(key);
+        deduped.push(highlight);
+        if (deduped.length >= 6) {
+          break;
+        }
+      }
+
+      return deduped;
+    });
+
+    const toolUpdates = updates.filter((update): update is ToolHighlight => update.kind === 'tool');
+    const agentUpdates = updates.filter((update): update is AgentHighlight => update.kind === 'agent');
+
+    if (typeof window !== 'undefined') {
+      if (toolUpdates.length > 0) {
+        window.dispatchEvent(new CustomEvent('builder:tools-updated', {
+          detail: {
+            tools: toolUpdates.map(update => update.tool),
+          }
+        }));
+      }
+      if (agentUpdates.length > 0) {
+        window.dispatchEvent(new CustomEvent('builder:agents-updated', {
+          detail: {
+            agents: agentUpdates.map(update => update.agent),
+          }
+        }));
+      }
+    }
+
+    if (agentUpdates.length > 0) {
+      Promise.resolve(useAgentStore.getState().refreshAgents?.()).catch(error => {
+        console.warn('⚠️ [AgentSessionDialog] Failed to refresh agent store after builder update:', error);
+      });
+    }
+  }, [builderType]);
+
+  const refreshBuilderCatalog = useCallback(
+    async (silent = false) => {
+      if (!builderType) {
+        return;
+      }
+
+      if (!silent) {
+        setBuilderSyncing(true);
+      }
+
+      try {
+        const entries = await fetchBuilderEntries();
+        captureBuilderHighlights(entries);
+      } catch (error) {
+        console.error('❌ [AgentSessionDialog] Failed to refresh builder catalog:', error);
+      } finally {
+        if (!silent) {
+          setBuilderSyncing(false);
+        }
+      }
+    },
+    [builderType, captureBuilderHighlights, fetchBuilderEntries]
+  );
+
+  const handleExecuteToolFromModal = useCallback(
+    async (
+      tool: MCPTool,
+      parameters: Record<string, any>,
+      browserProfileId?: string,
+      terminalProfileId?: string,
+      sessionId?: string
+    ) => {
+      try {
+        const body: any = {
+          params: {
+            name: tool.id,
+            arguments: parameters,
+          },
+        };
+
+        if (sessionId && sessionId.trim()) {
+          const trimmedSession = sessionId.trim();
+          body._meta = { ...(body._meta || {}), sessionId: trimmedSession };
+          body.params.context = { ...(body.params.context || {}), sessionId: trimmedSession };
+
+          if ((tool?.inputSchema as any)?.properties?.sessionId) {
+            body.params.arguments = { ...body.params.arguments, sessionId: trimmedSession };
+          }
+
+          if ((tool?.inputSchema as any)?.properties?.context?.properties?.sessionId) {
+            body.params.arguments = {
+              ...body.params.arguments,
+              context: {
+                ...(body.params.arguments.context || {}),
+                sessionId: trimmedSession,
+              }
+            };
+          }
+        }
+
+        if (browserProfileId || terminalProfileId) {
+          body.profiles = {};
+          if (browserProfileId) body.profiles.browser = browserProfileId;
+          if (terminalProfileId) body.profiles.terminal = terminalProfileId;
+        }
+
+        return await api.call({
+          method: 'POST',
+          path: '/agents/root-agent/tools/execute',
+          body,
+        });
+      } catch (error) {
+        console.error('❌ [AgentSessionDialog] Tool execution failed:', error);
+        throw error;
+      }
+    },
+    []
+  );
+
+  const handleOpenToolTest = useCallback((tool: MCPTool) => {
+    setToolTestCandidate(tool);
+    setShowToolTestModal(true);
+  }, []);
+
+  const handleOpenAgentTest = useCallback((agentConfig: AgentConfig) => {
+    setAgentTestCandidate(agentConfig);
+    setShowAgentTestModal(true);
+  }, []);
 
   // No longer needed - JSON mode provides clean text output
 
@@ -260,6 +975,7 @@ export function AgentSessionDialog({
     setCurrentSession(null);
     setShowSessionViewer(false);
     setStreamingOutput('');
+    setDelegateSessionState(null);
     setAbortController(null);
     setLoading(false);
     if (activeStreamStorageKeyRef.current) {
@@ -305,6 +1021,7 @@ export function AgentSessionDialog({
     setLoading(false);
     setStreamingOutput('');
     setThinkingLog([]);
+    setDelegateSessionState(null);
     info('Session request cancelled');
     if (activeStreamingSessionIdRef.current) {
       markSessionComplete(activeStreamingSessionIdRef.current);
@@ -370,6 +1087,7 @@ export function AgentSessionDialog({
       setLoading(true);
       setStreamingOutput('');
       setThinkingLog([]);
+      setDelegateSessionState(null);
       setAbortController(null);
 
       analyticsService.trackEvent('agent_one_shot_launched', {
@@ -864,6 +1582,9 @@ export function AgentSessionDialog({
       if (enhancementTarget) {
         scheduleTargetRefresh(300);
       }
+      if (builderType) {
+        void refreshBuilderCatalog(true);
+      }
     }
   }, [
     agentId,
@@ -874,6 +1595,7 @@ export function AgentSessionDialog({
     markSessionActive,
     markSessionComplete,
     replaceActiveSessionId,
+    refreshBuilderCatalog,
     scheduleTargetRefresh,
     selectedProvider,
     sessionId,
@@ -913,6 +1635,59 @@ export function AgentSessionDialog({
     provider,
     selectedProvider
   ]);
+
+  useEffect(() => {
+    if (!builderType) {
+      if (!isOpen) {
+        builderCatalogRef.current.clear();
+        builderHistoryRef.current.clear();
+        builderInitializedRef.current = false;
+        if (builderHighlights.length > 0) {
+          setBuilderHighlights([]);
+        }
+        setBuilderSyncing(false);
+      }
+      return;
+    }
+
+    if (!isOpen) {
+      builderCatalogRef.current.clear();
+      builderHistoryRef.current.clear();
+      builderInitializedRef.current = false;
+      if (builderHighlights.length > 0) {
+        setBuilderHighlights([]);
+      }
+      setBuilderSyncing(false);
+      return;
+    }
+
+    builderCatalogRef.current.clear();
+    builderHistoryRef.current.clear();
+    builderInitializedRef.current = false;
+    setBuilderHighlights([]);
+    setBuilderSyncing(true);
+
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const entries = await fetchBuilderEntries();
+        if (!cancelled) {
+          captureBuilderHighlights(entries);
+        }
+      } catch (error) {
+        console.error('❌ [AgentSessionDialog] Failed to initialize builder catalog:', error);
+      } finally {
+        if (!cancelled) {
+          setBuilderSyncing(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [builderType, isOpen, fetchBuilderEntries, captureBuilderHighlights, builderHighlights.length]);
 
   useEffect(() => {
     if (!recentTargetUpdate) return;
@@ -994,7 +1769,11 @@ export function AgentSessionDialog({
   const allowInitialOnlySend = Boolean(!sessionId && initialPromptAvailable && !shouldPrefillInitialMessage);
   const launchDisabled = loading || (!userMessageHasContent && !allowInitialOnlySend);
   const computedPlaceholder = messagePlaceholder
-    ?? 'Example: Create a summary of the latest commits and propose follow-up tasks.';
+    ?? (builderType === 'tool'
+      ? 'Example: Build a tool that audits weekly spend from our finance database and posts a Slack summary.'
+      : builderType === 'agent'
+        ? 'Example: Craft an agent that triages customer feedback and files crisp bug reports.'
+        : 'Example: Create a summary of the latest commits and propose follow-up tasks.');
   const textareaStyle = maxMessageLines
     ? { lineHeight: 1.5, maxHeight: `${(maxMessageLines * 1.5).toFixed(1)}rem` }
     : { lineHeight: 1.5 };
@@ -1011,77 +1790,148 @@ export function AgentSessionDialog({
     />
   ) : null;
 
+  const dialogTitle = builderType === 'tool'
+    ? 'Tool Builder Studio'
+    : builderType === 'agent'
+      ? 'Agent Builder Studio'
+      : enhancementTarget
+        ? 'Launch Enhanced Agent'
+        : `Launch Session: ${agentName}`;
+
+  const containerLayoutClass = builderType
+    ? 'flex flex-col gap-6 lg:flex-row'
+    : 'space-y-6';
+
+  const primaryColumnClass = builderType
+    ? 'flex-1 space-y-6'
+    : 'space-y-6';
+
+  const instructionHeading = builderType === 'tool'
+    ? 'Describe the tool you want to craft'
+    : builderType === 'agent'
+      ? 'Describe the agent you want to iterate on'
+      : enhancementTarget
+        ? 'Tell the builder what to enhance'
+        : `What should ${agentName} work on?`;
+
+  const instructionBody = builderType === 'tool'
+    ? 'Explain the workflow, data taps, and desired output so the Tool Builder can scaffold the right implementation.'
+    : builderType === 'agent'
+      ? 'Share the responsibilities, guardrails, and tools this agent needs so the Agent Builder can wire everything together.'
+      : enhancementTarget
+        ? 'Provide context and desired improvements. The builder will review the current configuration, adjust tooling, and suggest updates.'
+        : 'Describe the task to start a new session. You can send follow-ups later without leaving this dialog, and reuse the same session ID across Codex and Claude.';
+
+  const builderPanelWidthClass = builderType ? 'w-full lg:w-[320px] xl:w-[360px]' : '';
+
   return (
-    <Dialog
-      isOpen
-      onClose={handleClose}
-      title={enhancementTarget ? 'Launch Enhanced Agent' : `Launch Session: ${agentName}`}
-      maxWidth="3xl"
-      showCloseButton={!loading}
-    >
-      <div className="space-y-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div className="space-y-2 max-w-xl">
-            <h3 className="text-lg font-semibold text-blue-100">
-              {enhancementTarget ? 'Tell the builder what to enhance' : `What should ${agentName} work on?`}
-            </h3>
-            <p className="text-sm text-blue-200/70 leading-relaxed">
-              {enhancementTarget
-                ? 'Provide context and desired improvements. The builder will review the current configuration, adjust tooling, and suggest updates.'
-                : 'Describe the task to start a new session. You can send follow-ups later without leaving this dialog, and reuse the same session ID across Codex and Claude.'}
-            </p>
+    <>
+      <Dialog
+        isOpen
+        onClose={handleClose}
+        title={dialogTitle}
+        maxWidth={builderType ? '5xl' : '3xl'}
+        showCloseButton={!loading}
+      >
+        <div className={containerLayoutClass}>
+          <div className={primaryColumnClass}>
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+              <div className="max-w-xl space-y-2">
+                <h3 className="text-lg font-semibold text-blue-100">
+                  {instructionHeading}
+                </h3>
+                <p className="text-sm leading-relaxed text-blue-200/70">
+                  {instructionBody}
+                </p>
+              </div>
+              {enhancementSummaryCard ? (
+                <div className="w-full lg:max-w-xs">
+                  {enhancementSummaryCard}
+                </div>
+              ) : null}
+            </div>
+
+            <div className="rounded-2xl border border-blue-400/20 bg-slate-900/60 p-4 shadow-inner shadow-blue-500/10">
+              <textarea
+                value={message}
+                onChange={event => setMessage(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                    event.preventDefault();
+                    executeMessage();
+                  }
+                }}
+                placeholder={computedPlaceholder}
+                className="h-40 w-full resize-none overflow-y-auto rounded-xl border border-blue-400/30 bg-slate-950/70 px-4 py-3 text-blue-100 placeholder-blue-300/40 focus:border-blue-300/60 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                disabled={loading}
+                style={textareaStyle}
+              />
+              <p className="mt-2 text-xs text-blue-200/50">
+                Press Cmd+Enter / Ctrl+Enter to launch immediately.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 border-t border-blue-400/20 pt-6">
+              <button
+                type="button"
+                onClick={handleClose}
+                className="rounded-lg px-6 py-3 text-slate-300 transition-colors duration-300 hover:bg-slate-800/50 disabled:opacity-50"
+                disabled={loading}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => executeMessage()}
+                disabled={launchDisabled}
+                className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] transition-all duration-300 hover:scale-105 hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {loading ? (
+                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
+                <span>{loading ? `${agentName} is thinking...` : 'Launch'}</span>
+              </button>
+            </div>
           </div>
-          {enhancementSummaryCard ? (
-            <div className="w-full lg:max-w-xs">
-              {enhancementSummaryCard}
+
+          {builderType ? (
+            <div className={`${builderPanelWidthClass} rounded-2xl border border-blue-400/10 bg-slate-900/40 p-1`}> 
+              <BuilderHighlightsPanel
+                highlights={builderHighlights}
+                isLoading={builderSyncing}
+                onTestTool={handleOpenToolTest}
+                onTestAgent={handleOpenAgentTest}
+              />
             </div>
           ) : null}
         </div>
+      </Dialog>
 
-        <div>
-          <textarea
-            value={message}
-            onChange={event => setMessage(event.target.value)}
-            onKeyDown={event => {
-              if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                event.preventDefault();
-                executeMessage();
-              }
-            }}
-            placeholder={computedPlaceholder}
-            className="w-full px-4 py-3 bg-slate-800/60 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none overflow-y-auto"
-            disabled={loading}
-            style={textareaStyle}
-          />
-          <p className="mt-2 text-xs text-blue-200/50">
-            Press Cmd+Enter / Ctrl+Enter to launch immediately.
-          </p>
-        </div>
+      {builderType === 'tool' ? (
+        <ToolTestModal
+          tool={showToolTestModal && toolTestCandidate ? toolTestCandidate : null}
+          isOpen={showToolTestModal}
+          onClose={() => {
+            setShowToolTestModal(false);
+            setToolTestCandidate(null);
+          }}
+          onExecuteTool={handleExecuteToolFromModal}
+        />
+      ) : null}
 
-        <div className="flex items-center justify-between gap-3 border-t border-blue-400/20 pt-6">
-          <button
-            type="button"
-            onClick={handleClose}
-            className="px-6 py-3 rounded-lg text-slate-300 hover:bg-slate-800/50 transition-colors duration-300 disabled:opacity-50"
-            disabled={loading}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => executeMessage()}
-            disabled={launchDisabled}
-            className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {loading ? (
-              <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-            ) : (
-              <Send className="h-4 w-4" />
-            )}
-            <span>{loading ? `${agentName} is thinking...` : 'Launch'}</span>
-          </button>
-        </div>
-      </div>
-    </Dialog>
+      {builderType === 'agent' && agentTestCandidate ? (
+        <AgentQuickTestModal
+          agent={agentTestCandidate}
+          isOpen={showAgentTestModal}
+          provider={selectedProvider}
+          onClose={() => {
+            setShowAgentTestModal(false);
+            setAgentTestCandidate(null);
+          }}
+        />
+      ) : null}
+    </>
   );
 }

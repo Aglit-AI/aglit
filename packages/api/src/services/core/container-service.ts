@@ -270,10 +270,30 @@ export class DockerContainerBackend implements ContainerBackend {
     const nodeDir = path.dirname(nodeExecutable);
     const claudeCliDir = path.dirname(claudeCliPath);
     const codexCliDir = path.dirname(codexCliPath);
+    const claudeCliBasename = path.basename(claudeCliPath);
+    const codexCliBasename = path.basename(codexCliPath);
+
+    const resolveApiUrlForContainer = () => {
+      const rawUrl = process.env.AGLIT_API_URL || 'http://localhost:49117';
+      try {
+        const parsed = new URL(rawUrl);
+        if (['localhost', '127.0.0.1', '0.0.0.0'].includes(parsed.hostname)) {
+          parsed.hostname = 'host.docker.internal';
+          return parsed.toString();
+        }
+        return rawUrl;
+      } catch {
+        return rawUrl;
+      }
+    };
+
+    const resolvedApiUrl = resolveApiUrlForContainer();
 
     const dockerCommand = [
       'docker run -d',
       '--name', containerId,
+      '--add-host', 'host.docker.internal:host-gateway',
+      '-e', `AGLIT_API_URL=${resolvedApiUrl}`,
       '-v', `${workingDirectory}:/workspace:rw`,
       '-v', `${homeDir}/.claude.json:/root/.claude.json:rw`,
       '-v', `${homeDir}/.anthropic:/root/.anthropic:rw`,
@@ -287,6 +307,18 @@ export class DockerContainerBackend implements ContainerBackend {
     ];
 
     await execAsync(dockerCommand.join(' '));
+
+    const symlinkCommands = [
+      `[ -f /usr/local/claude-cli/${claudeCliBasename} ] && ln -sf /usr/local/claude-cli/${claudeCliBasename} /usr/local/bin/claude`,
+      `[ -f /usr/local/codex-cli/${codexCliBasename} ] && ln -sf /usr/local/codex-cli/${codexCliBasename} /usr/local/bin/codex`
+    ].join(' && ');
+
+    try {
+      await execAsync(`docker exec ${containerId} /bin/sh -lc ${JSON.stringify(symlinkCommands)}`);
+      console.log(`🔗 [DockerBackend] Created CLI symlinks inside container ${containerId}`);
+    } catch (error) {
+      console.warn(`⚠️ [DockerBackend] Failed to create CLI symlinks for ${containerId}:`, error);
+    }
 
     const containerSession: ContainerSession = {
       sessionId,
@@ -331,7 +363,7 @@ export class DockerContainerBackend implements ContainerBackend {
         (securityOptions?.allowedCommands || [])
           .map(cmd => cmd.trim())
           .filter(Boolean)
-          .concat('bash', 'node', 'npm')  // Always include bash, node, and npm for CLI execution
+          .concat('bash', 'node', 'npm', 'claude', 'codex', 'aglit')  // Ensure core CLI entrypoints are always available
       )
     );
 

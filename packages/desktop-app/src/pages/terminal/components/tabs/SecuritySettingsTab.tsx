@@ -43,7 +43,10 @@ const DEFAULT_ALLOWED_COMMANDS = [
   'touch',
   'file',
   'du',
-  'df'
+  'df',
+  'claude',
+  'codex',
+  'aglit'
 ];
 
 export function SecuritySettingsTab({

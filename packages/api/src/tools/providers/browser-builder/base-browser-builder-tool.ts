@@ -1,6 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
-import { ToolExecutionContext } from '../../tool-registry';
+import { ToolExecutionContext } from '../../../services/tool/tool-provider-types';
 import { BrowserProfile, BrowserProfileService } from '../../../services/profile/browser-profile-service';
 
 export abstract class BaseBrowserBuilderTool extends BaseTool {

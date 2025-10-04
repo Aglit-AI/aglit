@@ -22,6 +22,8 @@ interface AgentToolSelectionProps {
   showTestButtons?: boolean;
   onConfigureTool?: (tool: MCPTool) => void;
   disabled?: boolean;
+  availableDelegationAgents?: Array<{ id: string; name: string }>;
+  currentAgentId?: string;
 }
 
 export function AgentToolSelection({
@@ -34,6 +36,8 @@ export function AgentToolSelection({
   showTestButtons = false,
   onConfigureTool,
   disabled = false,
+  availableDelegationAgents = [],
+  currentAgentId,
 }: AgentToolSelectionProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -107,7 +111,7 @@ export function AgentToolSelection({
 
   // Get display name for tool
   const getToolDisplayName = (tool: MCPTool): string => {
-    return tool.name || TOOL_NAMES[tool.id] || tool.id;
+    return tool.displayName || tool.name || TOOL_NAMES[tool.id] || tool.id;
   };
 
   // Get unique categories and generate dynamic badges
@@ -171,6 +175,7 @@ export function AgentToolSelection({
       if (searchQuery) {
         const query = searchQuery.toLowerCase();
         const matchesSearch =
+          tool.displayName?.toLowerCase().includes(query) ||
           tool.name?.toLowerCase().includes(query) ||
           tool.id.toLowerCase().includes(query) ||
           tool.description?.toLowerCase().includes(query);
@@ -313,7 +318,7 @@ export function AgentToolSelection({
                     onConfigureTool={() => handleConfigureTool(tool)}
                     onToolContextChange={context => onToolContextChange(tool.id, context)}
                     getToolDisplayName={getToolDisplayName}
-                    isMandatory={SYSTEM_TOOLS.includes(tool.name) || SYSTEM_TOOLS.includes(tool.id)}
+                    isMandatory={SYSTEM_TOOLS.includes(tool.id) || SYSTEM_TOOLS.includes(tool.name)}
                     disabled={disabled}
                   />
                 ))}
@@ -344,6 +349,8 @@ export function AgentToolSelection({
           }
         }}
         onSave={handleSaveConfiguration}
+        availableDelegationAgents={availableDelegationAgents}
+        currentAgentId={currentAgentId}
       />
     </div>
   );

@@ -78,10 +78,8 @@ import {
   TaskService,
   TerminalProfileService,
   TerminalService,
-  ToolRegistry,
   ToolsProviderService,
   UserInformationService,
-  UserToolsService,
   VMProfileService,
   VMService
 } from '@aglit-ai/api';
@@ -368,34 +366,17 @@ async function initializeServices() {
       container.registerInstance('BrowserProvider', browserProvider);
       console.log('✅ Browser provider initialized and registered');
 
-      // Initialize AgentManagementService first (needed by ToolRegistry providers)
+      // Initialize AgentManagementService first (needed by tool providers)
       const agentManagementService = new AgentManagementService(null as any, storageManager);
       await agentManagementService.initializeAsync();
       container.registerInstance('AgentManagementService', agentManagementService);
       console.log('✅ Agent management service initialized and agents loaded from disk');
 
-      // Initialize ToolRegistry with manual instantiation to avoid circular dependencies
-      console.log('🔧 Creating ToolRegistry instance manually...');
-      const toolRegistry = new ToolRegistry(oauthManager, chatService);
-      // Register the instance BEFORE resolving any services that depend on it
-      container.registerInstance('ToolRegistry', toolRegistry);
-      console.log('✅ ToolRegistry instance registered in DI container');
-
-      // Set the ToolRegistry reference in AgentManagementService after ToolRegistry is created
-      (agentManagementService as any).toolRegistry = toolRegistry;
-
-      // Initialize UserToolsService BEFORE ToolRegistry.initialize() since UserToolsProvider needs it
-      // Create a temporary instance with null ToolRegistry reference (will be set later)
-      console.log('🔧 Pre-initializing UserToolsService for UserToolsProvider...');
-      const { UserToolsService } = await import('@aglit-ai/api');
-      const userToolsServiceTemp = new (UserToolsService as any)(oauthManager, toolRegistry, storageManager, null);
-      container.registerInstance('UserToolsService', userToolsServiceTemp);
-      console.log('✅ UserToolsService pre-registered for provider initialization');
-
-      // Explicitly initialize providers and wait for completion
-      await toolRegistry.initialize();
-
-      console.log('✅ ToolRegistry with auto-discovery initialized successfully');
+      // Initialize ToolsProviderService with manual instantiation to avoid circular dependencies
+      console.log('🔧 Preparing ToolsProviderService instance...');
+      const toolsProviderService = container.resolve(ToolsProviderService);
+      container.registerInstance('ToolsProviderService', toolsProviderService);
+      console.log('✅ ToolsProviderService resolved and registered');
 
       // Initialize auto-updater service (only in Electron context)
       if (isElectronContext) {
@@ -421,14 +402,9 @@ async function initializeServices() {
       container.registerInstance('OAuthCredentialService', oauthCredentialService);
 
       // Create ToolsProviderService (depends on FileStorageManager and OAuthCredentialService)
-      console.log('🔧 Creating tools provider service...');
-      const toolsProviderService = container.resolve(ToolsProviderService);
-      container.registerInstance('ToolsProviderService', toolsProviderService);
-      console.log('✅ Tools provider service created');
-
-      // Set ToolsProviderService reference in ToolRegistry for MCP tool execution
-      (toolRegistry as any).toolsProviderService = toolsProviderService;
-      console.log('✅ ToolsProviderService linked to ToolRegistry');
+      console.log('🔧 Refreshing tools provider cache...');
+      await toolsProviderService.refreshToolCache();
+      console.log('✅ Tools provider cache primed');
 
       // 3. Register DynamicClientRegistry (depends on OAuthCredentialService, already registered)
       const dynamicClientRegistry = container.resolve(DynamicClientRegistry);
@@ -447,7 +423,7 @@ async function initializeServices() {
       container.registerInstance('UserInformationService', userInformationService);
       console.log('✅ User information service initialized');
 
-      // UserToolsService already initialized before ToolRegistry.initialize() above
+      // UserToolsService already initialized before ToolsProviderService.initialize() above
 
       // Now update UserToolsService with ToolsProviderService reference
       (userToolsServiceTemp as any).toolsProviderService = toolsProviderService;

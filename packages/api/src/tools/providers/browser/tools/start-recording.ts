@@ -32,7 +32,7 @@ export class StartRecordingTool {
   }
 
   get providerId(): string {
-    return 'browser-provider';
+    return 'browser';
   }
 
 

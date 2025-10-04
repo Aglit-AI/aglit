@@ -1,25 +1,56 @@
 import { container } from 'tsyringe';
-import { UserToolsService } from '../services/tool/user-tools-service';
 import { OAuthManager } from '../tools/auth/oauth-manager';
-import { ToolRegistry } from '../tools/tool-registry';
+import { ToolsProviderService } from '../services/tool/tools-provider-service';
+import { LocalToolsProviderService } from '../services/tool/local-tools-provider-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface UserToolsRouterDependencies {
   oauthManager: OAuthManager;
-  toolRegistry: ToolRegistry;
+  toolsProviderService: ToolsProviderService;
 }
 
 export function createUserToolsRouter(deps: UserToolsRouterDependencies, config: BaseRouterConfig) {
   const baseRouter = new BaseRouter(config);
 
   // Initialize services
-  const userToolsService = container.resolve(UserToolsService);
+  const userToolsService = container.resolve(LocalToolsProviderService);
+  const toolsProviderService = deps.toolsProviderService || container.resolve(ToolsProviderService);
 
   // Get all available tools for a user (using default user ID)
   const getUserToolsHandler = async (req: any, res: any) => {
     try {
       // Use default user ID for now - will be extracted from cookie in the future
-      const result = await userToolsService.getUserTools('default-user');
+      const userId = 'default-user';
+
+      const allTools = await toolsProviderService.getAllProviderTools();
+
+      const availableTools: any[] = [];
+      const unavailableTools: Array<any & { reason: string }> = [];
+
+      for (const tool of allTools) {
+        if (tool.requiresAuth) {
+          const oauthProviderId = await toolsProviderService.getOAuthProviderIdForTool(tool.name);
+          const connection = oauthProviderId
+            ? deps.oauthManager.getConnection(userId, oauthProviderId)
+            : null;
+
+          if (connection) {
+            availableTools.push(tool);
+          } else {
+            unavailableTools.push({ ...tool, reason: 'Authentication required' });
+          }
+        } else {
+          availableTools.push(tool);
+        }
+      }
+
+      const result = {
+        tools: availableTools,
+        unavailableTools,
+        total: availableTools.length + unavailableTools.length,
+        available: availableTools.length,
+        unavailable: unavailableTools.length,
+      };
 
       // Also include custom tools in the main response
       const customTools = await userToolsService.getCustomTools('default-user');

@@ -5,8 +5,9 @@
 
 import { injectable, delay, inject } from 'tsyringe';
 import { CallToolResult } from '@aglit-ai/types';
-import { UserToolsService } from '../../../services/tool/user-tools-service';
-import { Tool, ToolExecutionContext, ToolProvider, ToolRegistry } from '../../tool-registry';
+import { LocalToolsProviderService } from '../../../services/tool/local-tools-provider-service';
+import { ProviderTool, ToolExecutionContext } from '../../../services/tool/tool-provider-types';
+import { ToolsProviderService } from '../../../services/tool/tools-provider-service';
 import { BaseTool } from '../../base-tool';
 
 // Import individual tool classes
@@ -20,24 +21,25 @@ import { ListToolNamesTool } from './tools/list-tool-names';
 import { UpdateAgentTool } from './tools/update-agent';
 import { UpdateToolTool } from './tools/update-tool';
 import { TestToolTool } from './tools/test-tool';
+import { IntegrateWithMcpTool } from './tools/integrate-with-mcp';
 
 @injectable()
-export class AgentBuilderProvider implements ToolProvider {
+export class AgentBuilderProvider {
   name = 'AgentBuilder';
   requiresAuth = false;
-  private tools: Map<string, BaseTool> = new Map();
+  private tools: Map<string, BaseAgentBuilderTool> = new Map();
 
   // Dependencies
-  private toolRegistry?: ToolRegistry;
+  private toolsProviderService?: ToolsProviderService;
   private agentManagementService?: any;
-  private userToolsService?: UserToolsService;
+  private userToolsService?: LocalToolsProviderService;
 
   constructor(
-    @inject(delay(() => ToolRegistry)) toolRegistry?: ToolRegistry,
+    @inject(delay(() => ToolsProviderService)) toolsProviderService?: ToolsProviderService,
     @inject('AgentManagementService') agentManagementService?: any,
-    @inject('UserToolsService') userToolsService?: UserToolsService
+    @inject(delay(() => LocalToolsProviderService)) userToolsService?: LocalToolsProviderService
   ) {
-    this.toolRegistry = toolRegistry;
+    this.toolsProviderService = toolsProviderService;
     this.agentManagementService = agentManagementService;
     this.userToolsService = userToolsService;
 
@@ -52,7 +54,8 @@ export class AgentBuilderProvider implements ToolProvider {
       GetAgentTool,
       CreateToolTool,
       UpdateToolTool,
-      TestToolTool
+      TestToolTool,
+      IntegrateWithMcpTool
     ]);
 
     console.log(`🔧 [AgentBuilderProvider] Initialized with ${this.tools.size} agent builder tools`);
@@ -61,7 +64,7 @@ export class AgentBuilderProvider implements ToolProvider {
   /**
    * Register agent builder tools dynamically from tool classes
    */
-  private registerTools(toolClasses: any[]) {
+  private registerTools(toolClasses: Array<new () => BaseAgentBuilderTool>) {
     for (const ToolClass of toolClasses) {
       try {
         const tool = new ToolClass();
@@ -78,9 +81,7 @@ export class AgentBuilderProvider implements ToolProvider {
         }
 
         // Set dependencies for the tool
-        if (typeof tool.setDependencies === 'function') {
-          tool.setDependencies(this.toolRegistry, this.agentManagementService, this.userToolsService);
-        }
+        tool.setDependencies?.(this.toolsProviderService, this.agentManagementService, this.userToolsService);
 
         // Register by both ID and name for compatibility
         this.tools.set(tool.id, tool);
@@ -93,16 +94,17 @@ export class AgentBuilderProvider implements ToolProvider {
     }
   }
 
-  getTools(): Tool[] {
+  getTools(): ProviderTool[] {
     return Array.from(this.tools.values()).map(tool => ({
-      id: tool.id || tool.name,
-      name: tool.name || (tool.id || '').split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' '),
+      name: tool.id || tool.name,
+      displayName: tool.name || (tool.id || '').split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' '),
       description: tool.description,
       shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
       categories: ['System'],
-      providerId: 'AgentBuilder',
-      inputSchema: tool.inputSchema,
-      outputSchema: tool.outputSchema
+      providerId: '1p-tools',
+      requiresAuth: false,
+      inputSchema: tool.inputSchema as ExtendedJSONSchema,
+      outputSchema: tool.outputSchema as ExtendedJSONSchema
     }));
   }
 
@@ -149,15 +151,19 @@ export class AgentBuilderProvider implements ToolProvider {
    * This allows for dependency injection updates at runtime
    */
   public updateDependencies(
-    toolRegistry?: ToolRegistry,
+    toolsProviderService?: ToolsProviderService,
     agentManagementService?: any,
-    userToolsService?: UserToolsService
+    userToolsService?: LocalToolsProviderService
   ): void {
-    this.toolRegistry = toolRegistry;
+    this.toolsProviderService = toolsProviderService;
     this.agentManagementService = agentManagementService;
     this.userToolsService = userToolsService;
 
-    // Dependencies are now managed directly by the tools themselves
+    for (const tool of this.tools.values()) {
+      if (typeof tool.setDependencies === 'function') {
+        tool.setDependencies(this.toolsProviderService, this.agentManagementService, this.userToolsService);
+      }
+    }
 
     console.log(`🔧 [AgentBuilderProvider] Updated dependencies for ${this.tools.size} tools`);
   }

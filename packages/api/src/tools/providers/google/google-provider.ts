@@ -4,7 +4,7 @@
  */
 
 import { injectable } from 'tsyringe';
-import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry';
+import { ProviderTool, ToolExecutionContext } from '../../../services/tool/tool-provider-types';
 import { CallToolResult, SetupConfig, SetupStatus, SetupResult, SetupContext, OAuthSetupConfig } from '@aglit-ai/types';
 import { GoogleAuthProvider } from './google-auth';
 import { googleDriveListTool } from './google-drive-list';
@@ -13,8 +13,8 @@ import { gmailListTool } from './google-gmail-list';
 import { gmailSendTool } from './google-gmail-send';
 
 @injectable()
-export class GoogleProvider implements ToolProvider {
-  name = 'Google Workspace';
+export class GoogleProvider {
+  name = 'google-workspace';
   requiresAuth = true;
 
   private googleTools = new Map<string, any>();
@@ -30,19 +30,20 @@ export class GoogleProvider implements ToolProvider {
     console.log('🔧 [GOOGLE-PROVIDER] Initialized with comprehensive Google Workspace tools');
   }
 
-  getTools(): Tool[] {
-    const tools: Tool[] = [];
+  getTools(): ProviderTool[] {
+    const tools: ProviderTool[] = [];
 
     // Convert each Google tool to the Tool interface
     for (const [toolId, toolInstance] of this.googleTools) {
       const toolDefinition = toolInstance.getToolDefinition();
       tools.push({
         id: toolId,
-        name: toolDefinition.name,
+        name: toolId,
+        displayName: toolDefinition.name,
         description: toolDefinition.description,
         shortDescription: toolDefinition.description.length > 100 ? toolDefinition.description.substring(0, 97) + '...' : toolDefinition.description,
         categories: ['Google Workspace'],
-        providerId: 'Google Workspace',
+        providerId: this.name,
         inputSchema: toolDefinition.inputSchema,
         outputSchema: toolDefinition.outputSchema,
         requiresAuth: true

@@ -1,5 +1,5 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
-import { ToolExecutionContext } from '../../../tool-registry';
+import { ToolExecutionContext } from '../../../../services/tool/tool-provider-types';
 import { BaseBrowserBuilderTool } from '../base-browser-builder-tool';
 import { UpdateProfileRequest } from '../../../../services/profile/browser-profile-service';
 

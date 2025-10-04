@@ -13,7 +13,6 @@ import { AgentChatService } from '../services/legacy/agent-chat-service';
 import { ChatService } from '../services/legacy/chat-service';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
 import { OAuthManager } from '../tools/auth/oauth-manager';
-import { ToolRegistry } from '../tools/tool-registry';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 interface CodexToolExecutionState {
@@ -32,7 +31,6 @@ interface CodexToolExecutionState {
 
 export interface AgentRouterDependencies {
   oauthManager: OAuthManager;
-  toolRegistry: ToolRegistry;
   chatService: ChatService;
   agentManagementService?: AgentManagementService; // Optional - will create new if not provided
   remoteAccessService?: RemoteAccessService; // Optional - will resolve from container if not provided
@@ -84,7 +82,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       }
 
       // Temporarily bypass tool enhancement to fix hanging issue
-      // TODO: Re-enable when ToolRegistry is properly initialized with providers
+      // TODO: Re-enable when ToolsProviderService is fully leveraged for provider hydration
       const agentTools: any[] = [];
 
       const toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>> = {
