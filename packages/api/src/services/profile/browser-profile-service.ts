@@ -383,6 +383,101 @@ export class BrowserProfileService {
     return this.getProfileDataPath(profileId);
   }
 
+  /**
+   * Clone a browser profile's data to a temporary directory for isolated sessions
+   * Only copies essential data: cookies, localStorage, session storage, etc.
+   */
+  public async cloneProfileData(profileId: string, targetPath: string): Promise<void> {
+    await this.ensureInitialized();
+
+    const profile = this.profiles.get(profileId);
+    if (!profile) {
+      throw new Error(`Browser profile not found: ${profileId}`);
+    }
+
+    const sourcePath = this.getProfileDataPath(profileId);
+    const browserDataSource = `${sourcePath}/browser-data`;
+
+    // Import filesystem modules
+    const fs = await import('fs');
+    const path = await import('path');
+
+    // Ensure target directory exists
+    await fs.promises.mkdir(targetPath, { recursive: true });
+
+    // Check if source profile has been used (has browser-data directory)
+    const hasData = fs.existsSync(browserDataSource);
+    if (!hasData) {
+      console.log(`ℹ️ [BrowserProfileService] Profile ${profileId} has no data to clone, creating empty fork`);
+      return;
+    }
+
+    console.log(`📋 [BrowserProfileService] Cloning profile data from ${browserDataSource} to ${targetPath}`);
+
+    // Copy essential Chrome profile data (cookies, storage, etc.)
+    const essentialFiles = [
+      'Cookies',
+      'Cookies-journal',
+      'Local Storage',
+      'Session Storage',
+      'IndexedDB',
+      'Service Worker',
+      'databases',
+      'Local Extension Settings',
+      'Preferences',
+      'Secure Preferences'
+    ];
+
+    for (const item of essentialFiles) {
+      const sourcePath = path.join(browserDataSource, item);
+      const targetPath_item = path.join(targetPath, item);
+
+      if (!fs.existsSync(sourcePath)) {
+        continue; // Skip if source doesn't exist
+      }
+
+      try {
+        const stats = await fs.promises.stat(sourcePath);
+        if (stats.isDirectory()) {
+          // Recursively copy directory
+          await this.copyDirectoryRecursive(sourcePath, targetPath_item);
+        } else {
+          // Copy file
+          await fs.promises.copyFile(sourcePath, targetPath_item);
+        }
+        console.log(`  ✓ Copied: ${item}`);
+      } catch (error) {
+        console.warn(`  ⚠️ Failed to copy ${item}:`, error);
+        // Continue with other files even if one fails
+      }
+    }
+
+    console.log(`✅ [BrowserProfileService] Profile data cloned successfully`);
+  }
+
+  /**
+   * Recursively copy a directory
+   */
+  private async copyDirectoryRecursive(source: string, target: string): Promise<void> {
+    const fs = await import('fs');
+    const path = await import('path');
+
+    await fs.promises.mkdir(target, { recursive: true });
+
+    const entries = await fs.promises.readdir(source, { withFileTypes: true });
+
+    for (const entry of entries) {
+      const sourcePath = path.join(source, entry.name);
+      const targetPath = path.join(target, entry.name);
+
+      if (entry.isDirectory()) {
+        await this.copyDirectoryRecursive(sourcePath, targetPath);
+      } else {
+        await fs.promises.copyFile(sourcePath, targetPath);
+      }
+    }
+  }
+
   public getSecurityArguments(profileId: string): string[] {
     const profile = this.profiles.get(profileId);
     if (!profile?.settings.securitySettings) {

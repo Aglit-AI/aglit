@@ -22,6 +22,7 @@ export interface BrowserSecurityOptions {
   runtime?: 'chromium' | 'electron';
   electronMainPath?: string;
   startInFocus?: boolean;
+  forkProfile?: boolean; // If true, clone profile data to isolated session directory
 }
 
 export interface BrowserSession {
@@ -544,6 +545,23 @@ export class BrowserService {
       }
     }
 
+    // Check if there's already a session using the same browser profile
+    // Only reuse if NOT forking (forked sessions should be isolated)
+    const requestedProfileId = options.browserProfileId;
+    const shouldForkProfile = options.forkProfile || false;
+
+    if (requestedProfileId && !shouldForkProfile) {
+      const existingProfileSession = Array.from(this.sessions.values()).find(
+        session => session.browserProfileId === requestedProfileId && session.runtime === runtime
+      );
+
+      if (existingProfileSession) {
+        console.log(`🔗 [BrowserService] Reusing existing session ${existingProfileSession.sessionId} for browser profile: ${requestedProfileId}`);
+        this.updateAgentActiveSession(agentId, existingProfileSession.sessionId);
+        return existingProfileSession;
+      }
+    }
+
     // Check if we're reopening a previously closed session
     const sessionPath = this.getSessionFolderPath(sessionId, agentId);
     const hasExistingData = fs.existsSync(sessionPath);
@@ -569,7 +587,8 @@ export class BrowserService {
       timeoutMs = 30000,
       allowedOrigins: optionsAllowedOrigins,
       electronMainPath,
-      startInFocus = false
+      startInFocus = false,
+      forkProfile = false
     } = options;
 
     let allowedOrigins = optionsAllowedOrigins;
@@ -578,7 +597,8 @@ export class BrowserService {
       try {
         const browserProfile = await this.browserProfileService.getProfile(browserProfileId);
         if (browserProfile) {
-          console.log(`🎯 [BrowserService] Using browser profile: ${browserProfile.name} (${browserProfileId})`);
+          const mode = forkProfile ? 'forked' : 'shared';
+          console.log(`🎯 [BrowserService] Using browser profile (${mode}): ${browserProfile.name} (${browserProfileId})`);
           await this.browserProfileService.markProfileAsUsed(browserProfileId);
           allowedOrigins = browserProfile.settings.securitySettings?.allowedOrigins || allowedOrigins;
         } else {
@@ -595,7 +615,7 @@ export class BrowserService {
       this.sessionPorts.set(sessionId, debuggingPort);
     }
 
-    const sessionProfilePath = await this.prepareSessionProfile(sessionId, agentId, browserProfileId);
+    const sessionProfilePath = await this.prepareSessionProfile(sessionId, agentId, browserProfileId, forkProfile);
 
     const shouldBackground = runtime === 'chromium' && !startInFocus;
     const previousFrontmostProcess = shouldBackground
@@ -1272,11 +1292,24 @@ app.on('window-all-closed', () => {
       return traceDataPath;
 
     } catch (error) {
-      console.warn(`⚠️ [BrowserService] Failed to save trace data:`, error);
+      // Mark tracing as inactive to prevent further attempts
       session.tracingActive = false;
+
+      // Check if tracing was never started
       if (error instanceof Error && /Must start tracing/i.test(error.message)) {
         session.tracingSupported = false;
+        console.log(`ℹ️ [BrowserService] Tracing was not active for session ${sessionId}; marked as unsupported.`);
+        return null;
       }
+
+      // Check for missing trace files (race condition during shutdown)
+      if (error instanceof Error && /ENOENT.*playwright-artifacts/i.test(error.message)) {
+        console.log(`ℹ️ [BrowserService] Trace files already cleaned up for session ${sessionId}; skipping.`);
+        return null;
+      }
+
+      // Log unexpected errors but don't crash the app
+      console.warn(`⚠️ [BrowserService] Failed to save trace data for session ${sessionId}:`, error);
       return null;
     }
   }
@@ -2212,15 +2245,35 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
   /**
    * Prepare session profile directory
+   * @param forkProfile - If true, clone profile data to isolated session directory instead of using shared profile
    */
-  private async prepareSessionProfile(sessionId: string, agentId: string, browserProfileId?: string): Promise<string> {
+  private async prepareSessionProfile(
+    sessionId: string,
+    agentId: string,
+    browserProfileId?: string,
+    forkProfile: boolean = false
+  ): Promise<string> {
     if (!agentId) {
       throw new Error('Agent ID is required for browser session management');
     }
 
-    // If a browser profile is specified, use its persistent data directory
+    // If a browser profile is specified
     if (browserProfileId) {
       try {
+        // Fork mode: Clone profile data to isolated session directory
+        if (forkProfile) {
+          const sessionProfilePath = this.storageManager.getFullFilePath(
+            ['agents', agentId, 'sessions', sessionId, 'browser', 'profile'],
+            { ensureDirectory: true }
+          );
+
+          console.log(`🍴 [BrowserService] Forking profile ${browserProfileId} to isolated session: ${sessionId}`);
+          await this.browserProfileService.cloneProfileData(browserProfileId, sessionProfilePath);
+
+          return sessionProfilePath;
+        }
+
+        // Shared mode: Use persistent profile directory (original behavior)
         const profileDataPath = this.browserProfileService.getProfileDataDirectory(browserProfileId);
         const browserProfilePath = path.join(profileDataPath, 'browser-data');
         await fs.promises.mkdir(browserProfilePath, { recursive: true });
