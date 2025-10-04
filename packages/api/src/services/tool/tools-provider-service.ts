@@ -9,6 +9,7 @@ import {
   normalizeProviderId,
   normalizeToolName,
   buildToolId,
+  parseToolId,
 } from './tool-provider-types';
 import { FirstPartyToolsProviderService } from './first-party-tools-provider-service';
 import { LocalToolsProviderService } from './local-tools-provider-service';
@@ -57,20 +58,23 @@ export class ToolsProviderService {
     return Array.from(this.toolCache!.values());
   }
 
-  async executeProviderTool(
-    providerId: string,
-    toolName: string,
+  /**
+   * Execute a tool by its full tool ID (e.g., "1p_open_browser", "local_my_tool", "3p_github_search")
+   * The provider is automatically extracted from the tool ID.
+   */
+  async executeTool(
+    toolId: string,
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const { entry, normalizedProviderId } = await this.resolveProvider(providerId);
+    // Parse the tool ID to extract provider information
+    const parsed = parseToolId(toolId);
 
-    const normalizedToolProvider = this.extractProviderFromToolId(toolName);
-    if (normalizedToolProvider && normalizedToolProvider !== normalizedProviderId) {
-      throw new Error(`Tool ${toolName} is not registered under provider ${providerId}`);
-    }
+    // Resolve the provider adapter
+    const { entry } = await this.resolveProvider(parsed.providerId);
 
-    return entry.adapter.executeTool(entry.descriptor.originalId, toolName, args, context);
+    // Execute the tool through the appropriate provider adapter
+    return entry.adapter.executeTool(entry.descriptor.originalId, toolId, args, context);
   }
 
   async getProvider(providerId: string) {

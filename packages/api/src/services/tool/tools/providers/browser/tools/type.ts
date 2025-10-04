@@ -13,11 +13,11 @@ export class TypeTool {
   ) {}
 
   get id(): string {
-    return 'type';
+    return 'browser_type';
   }
 
   get name(): string {
-    return 'Type';
+    return 'Browser Type';
   }
 
   get description(): string {

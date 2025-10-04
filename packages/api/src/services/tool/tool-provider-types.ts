@@ -7,8 +7,8 @@ export type ProviderTool = MCPTool & {
   /** Provider identifier that registered the tool */
   id: string;
   providerId: string;
-  /** Normalized tool name (lowercase alphanumeric). Optional for legacy providers. */
-  normalizedName?: string;
+  /** Normalized tool name (lowercase alphanumeric)./
+  name?: string;
   /** Human friendly display name */
   displayName?: string;
   shortDescription?: string;
@@ -40,12 +40,14 @@ export interface ToolExecutionParams {
   context?: ToolExecutionContext;
 }
 
-const NORMALIZED_PATTERN = /^[a-z0-9]+$/;
+const NORMALIZED_PATTERN = /^[a-z0-9_]+$/;
 
 const normalizeValue = (value: string): string => {
   const normalized = value
     .toLowerCase()
-    .replace(/[^a-z0-9]/g, '');
+    .replace(/[^a-z0-9_]/g, '_')
+    .replace(/_+/g, '_')  // Replace multiple underscores with single
+    .replace(/^_|_$/g, '');  // Remove leading/trailing underscores
 
   if (!normalized.length) {
     throw new Error('Tool names must include at least one alphanumeric character.');
@@ -58,13 +60,74 @@ export const normalizeProviderId = (providerId: string): string => normalizeValu
 
 export const normalizeToolName = (name: string): string => normalizeValue(name);
 
+/**
+ * Build a tool ID with the new naming scheme:
+ * - 1p_<tool_name> for first-party tools
+ * - local_<tool_name> for custom/local tools
+ * - 3p_<provider>_<tool_name> for third-party MCP tools
+ */
 export const buildToolId = (providerId: string, normalizedName: string): string => {
   if (!NORMALIZED_PATTERN.test(normalizedName)) {
     throw new Error('Normalized tool names may only contain lowercase alphanumeric characters.');
   }
 
   const normalizedProvider = normalizeProviderId(providerId);
-  return `${normalizedProvider}:${normalizedName}`;
+
+  // Detect provider type and use appropriate prefix
+  if (normalizedProvider === '1p') {
+    return `1p_${normalizedName}`;
+  } else if (normalizedProvider === 'local') {
+    return `local_${normalizedName}`;
+  } else {
+    // Third-party MCP tools: extract clean provider name from mcp__ prefix if present
+    const cleanProvider = normalizedProvider.startsWith('mcp') ? normalizedProvider.substring(3) : normalizedProvider;
+    return `3p_${cleanProvider}_${normalizedName}`;
+  }
+};
+
+/**
+ * Parse a tool ID to extract provider and tool name information
+ * Returns { prefix, providerId, toolName, originalId }
+ */
+export const parseToolId = (toolId: string): {
+  prefix: '1p' | 'local' | '3p';
+  providerId: string;
+  toolName: string;
+  originalId: string;
+} => {
+  if (toolId.startsWith('1p_')) {
+    const toolName = toolId.substring(3);
+    return {
+      prefix: '1p',
+      providerId: '1p',
+      toolName,
+      originalId: '1p'
+    };
+  } else if (toolId.startsWith('local_')) {
+    const toolName = toolId.substring(6);
+    return {
+      prefix: 'local',
+      providerId: 'local',
+      toolName,
+      originalId: 'local'
+    };
+  } else if (toolId.startsWith('3p_')) {
+    // Format: 3p_<provider>_<tool_name>
+    const parts = toolId.substring(3).split('_');
+    if (parts.length < 2) {
+      throw new Error(`Invalid 3p tool ID format: ${toolId}`);
+    }
+    const providerId = parts[0];
+    const toolName = parts.slice(1).join('_');
+    return {
+      prefix: '3p',
+      providerId: `3p_${providerId}`,
+      toolName,
+      originalId: `3p_${providerId}`
+    };
+  }
+
+  throw new Error(`Unable to parse tool ID: ${toolId}`);
 };
 
 /**

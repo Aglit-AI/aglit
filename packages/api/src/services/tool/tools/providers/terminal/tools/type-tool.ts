@@ -4,7 +4,7 @@ import { ToolExecutionContext } from '../../../../tool-provider-types';
 
 export class TypeTool {
   get name(): string {
-    return 'Type';
+    return 'Terminal Type';
   }
 
   get id(): string {

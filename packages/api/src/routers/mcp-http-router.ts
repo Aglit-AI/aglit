@@ -527,9 +527,8 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
                 throw new Error(`Tool not found: ${name}`);
               }
 
-              const result = await toolsProviderService.executeProviderTool(
-                tool.providerId,
-                tool.name,
+              const result = await toolsProviderService.executeTool(
+                name,  // Use name which is the full tool ID
                 args || {},
                 {
                   sessionId: sessionTransport.sessionId,
