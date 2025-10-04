@@ -4,11 +4,11 @@
  */
 
 import { injectable, delay, inject } from 'tsyringe';
-import { CallToolResult } from '@aglit-ai/types';
+import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { LocalToolsProviderService } from '../../../services/tool/local-tools-provider-service';
 import { ProviderTool, ToolExecutionContext } from '../../../services/tool/tool-provider-types';
 import { ToolsProviderService } from '../../../services/tool/tools-provider-service';
-import { BaseTool } from '../../base-tool';
+import { BaseAgentBuilderTool } from './base-agent-builder-tool';
 
 // Import individual tool classes
 import { CreateAgentTool } from './tools/create-agent';
@@ -22,6 +22,19 @@ import { UpdateAgentTool } from './tools/update-agent';
 import { UpdateToolTool } from './tools/update-tool';
 import { TestToolTool } from './tools/test-tool';
 import { IntegrateWithMcpTool } from './tools/integrate-with-mcp';
+
+const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
+  const normalized: ExtendedJSONSchema = {
+    ...(schema ?? {}),
+    type: 'object',
+  };
+
+  if (!normalized.properties) {
+    normalized.properties = {};
+  }
+
+  return normalized as ExtendedJSONSchema & { type: 'object' };
+};
 
 @injectable()
 export class AgentBuilderProvider {
@@ -95,16 +108,18 @@ export class AgentBuilderProvider {
   }
 
   getTools(): ProviderTool[] {
-    return Array.from(this.tools.values()).map(tool => ({
+    const uniqueTools = Array.from(new Set(this.tools.values()));
+
+    return uniqueTools.map(tool => ({
       name: tool.id || tool.name,
-      displayName: tool.name || (tool.id || '').split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' '),
+      displayName: tool.name || (tool.id || '').split('_').map((word: string) => word.charAt(0).toUpperCase() + word.slice(1)).join(' '),
       description: tool.description,
       shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
       categories: ['System'],
       providerId: '1p-tools',
       requiresAuth: false,
-      inputSchema: tool.inputSchema as ExtendedJSONSchema,
-      outputSchema: tool.outputSchema as ExtendedJSONSchema
+      inputSchema: ensureObjectSchema(tool.inputSchema),
+      outputSchema: tool.outputSchema ? ensureObjectSchema(tool.outputSchema) : undefined,
     }));
   }
 

@@ -190,10 +190,10 @@ class ResumeApiTest {
         if (delegatedChat.chat) {
           this.log(`📊 Delegated chat ${delegatedChatId}: ${delegatedChat.chat.messages.length} messages`);
           
-          // Check if delegation is complete (has conversation_complete tool execution)
+          // Check if delegation is complete (has submit_feedback tool execution)
           const lastMessage = delegatedChat.chat.messages[delegatedChat.chat.messages.length - 1];
           const hasCompletion = lastMessage?.toolExecutions?.some(
-            (te: any) => te.toolName === 'conversation_complete'
+            (te: any) => te.toolName === 'submit_feedback'
           );
           
           if (hasCompletion) {

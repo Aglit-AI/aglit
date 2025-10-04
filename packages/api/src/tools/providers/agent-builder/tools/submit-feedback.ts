@@ -104,7 +104,7 @@ export class SubmitFeedbackTool extends BaseAgentBuilderTool {
     userToolsService?: any,
     feedbackService?: any
   ): void {
-    super.setDependencies(toolsProviderService, agentManagementService, userToolsService);
+    super.setDependencies(toolsProviderService, agentManagementService, userToolsService, feedbackService);
     this.feedbackService = feedbackService;
   }
 

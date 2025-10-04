@@ -1,4 +1,4 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { AgentToolFeedback, CallToolResult } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../../../services/tool/tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
@@ -113,7 +113,7 @@ export class GetFeedbackTool extends BaseAgentBuilderTool {
     userToolsService?: any,
     feedbackService?: any
   ): void {
-    super.setDependencies(toolsProviderService, agentManagementService, userToolsService);
+    super.setDependencies(toolsProviderService, agentManagementService, userToolsService, feedbackService);
     this.feedbackService = feedbackService;
   }
 
@@ -174,7 +174,7 @@ export class GetFeedbackTool extends BaseAgentBuilderTool {
 
       if (feedback.length > 0) {
         outputMessage += `Feedback entries:\n\n`;
-        feedback.forEach((f, idx) => {
+        feedback.forEach((f: AgentToolFeedback, idx: number) => {
           outputMessage += `${idx + 1}. [${f.addressed ? 'ADDRESSED' : 'UNADDRESSED'}] (${f.createdAt})\n`;
           outputMessage += `   ID: ${f.id}\n`;
           outputMessage += `   ${f.feedback}\n\n`;

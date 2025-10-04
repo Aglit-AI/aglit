@@ -87,7 +87,7 @@ export class ClearFeedbackTool extends BaseAgentBuilderTool {
     userToolsService?: any,
     feedbackService?: any
   ): void {
-    super.setDependencies(toolsProviderService, agentManagementService, userToolsService);
+    super.setDependencies(toolsProviderService, agentManagementService, userToolsService, feedbackService);
     this.feedbackService = feedbackService;
   }
 
@@ -123,7 +123,7 @@ export class ClearFeedbackTool extends BaseAgentBuilderTool {
 
       if (errors.length > 0) {
         outputMessage += `\n❌ Errors encountered:\n`;
-        errors.forEach((error, idx) => {
+        errors.forEach((error: string, idx: number) => {
           outputMessage += `   ${idx + 1}. ${error}\n`;
         });
       }

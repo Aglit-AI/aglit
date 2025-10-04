@@ -1,6 +1,6 @@
 import { injectable, inject } from 'tsyringe';
 import { AgentToolFeedback } from '@aglit-ai/types';
-import { FileStorageManager } from '../storage/file-storage-manager';
+import { FileStorageManager } from '../core/file-storage-manager';
 
 /**
  * Service for managing agent and tool feedback

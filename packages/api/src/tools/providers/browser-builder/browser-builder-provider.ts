@@ -7,6 +7,19 @@ import { BaseBrowserBuilderTool } from './base-browser-builder-tool';
 import { GetBrowserProfileTool } from './tools/get-browser-profile';
 import { UpdateBrowserProfileTool } from './tools/update-browser-profile';
 
+const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
+  const normalized: ExtendedJSONSchema = {
+    ...(schema ?? {}),
+    type: 'object',
+  };
+
+  if (!normalized.properties) {
+    normalized.properties = {};
+  }
+
+  return normalized as ExtendedJSONSchema & { type: 'object' };
+};
+
 @injectable()
 export class BrowserBuilderProvider {
   public readonly name = 'BrowserBuilder';
@@ -53,8 +66,8 @@ export class BrowserBuilderProvider {
       categories: (tool as any).categories || ['Profiles'],
       providerId: '1p-tools',
       requiresAuth: false,
-      inputSchema: tool.inputSchema as ExtendedJSONSchema,
-      outputSchema: tool.outputSchema as ExtendedJSONSchema,
+      inputSchema: ensureObjectSchema(tool.inputSchema),
+      outputSchema: tool.outputSchema ? ensureObjectSchema(tool.outputSchema) : undefined,
     }));
   }
 

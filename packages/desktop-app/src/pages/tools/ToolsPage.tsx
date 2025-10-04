@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Code, Copy, FileText, Globe, History, Play, Settings, Shield, SlidersHorizontal, Sparkles, Terminal, Trash2, Zap } from 'lucide-react';
+import { Code, Copy, FileText, Globe, History, MessageSquare, Play, Settings, Shield, SlidersHorizontal, Sparkles, Terminal, Trash2, Zap } from 'lucide-react';
 
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FooterAction, ListSidebar, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
 import { ImplementationTab } from '../../components/tools/tabs/ImplementationTab';
 import { InputParametersTab } from '../../components/tools/tabs/InputParametersTab';
 import { OutputStructureTab } from '../../components/tools/tabs/OutputStructureTab';
 import { VersionsTab } from '../../components/tools/tabs/VersionsTab';
+import { ToolFeedback } from '../../components/tools/ToolFeedback';
 import { ToolProvidersModal } from '../../components/tools/ToolProvidersModal';
 import { ToolTestModal } from '../../components/tools/ToolTestModal';
 import {
@@ -319,6 +320,11 @@ const VersionsTabContent = React.memo(({ item }: { item: ExtendedToolListItem })
 ));
 VersionsTabContent.displayName = 'VersionsTabContent';
 
+const FeedbackTabContent = React.memo(({ item }: { item: ExtendedToolListItem }) => (
+  <ToolFeedback toolId={item.id} toolName={item.name} />
+));
+FeedbackTabContent.displayName = 'FeedbackTabContent';
+
 const getToolIcon = (tool: ToolListItem) => {
   if (tool.type === 'browser' || tool.categories?.includes('Browser') || tool.providerId?.includes('browser'))
     return <Globe className="w-5 h-5 text-green-600" aria-hidden="true" />;
@@ -407,6 +413,9 @@ export function ToolsPage() {
   const [implementationLoadError, setImplementationLoadError] = useState<string | null>(null);
   const lastImplementationSignatureRef = useRef<string>('');
   const lastReloadTokenRef = useRef<number>(-1);
+
+  // Feedback state
+  const [latestFeedback, setLatestFeedback] = useState<string | null>(null);
 
   const requestImplementationReload = useCallback(() => {
     setImplementationReloadToken(prev => prev + 1);
@@ -688,6 +697,48 @@ export function ToolsPage() {
       setSaveError(null);
     }
   }, [selectedTool]);
+
+  // Fetch latest feedback for the current tool
+  useEffect(() => {
+    if (!selectedTool?.id) {
+      setLatestFeedback(null);
+      return;
+    }
+
+    const fetchLatestFeedback = async () => {
+      try {
+        const result = await api.call<{
+          success: boolean;
+          examplePhrase?: string;
+        }>({
+          method: 'POST',
+          path: '/agents/agent-builder/tools/execute',
+          body: {
+            params: {
+              name: 'get_feedback',
+              arguments: {
+                targetType: 'tool',
+                targetId: selectedTool.id,
+                includeAddressed: false,
+                limit: 1
+              }
+            }
+          }
+        });
+
+        if (result.success && result.examplePhrase) {
+          setLatestFeedback(result.examplePhrase);
+        } else {
+          setLatestFeedback(null);
+        }
+      } catch (error) {
+        console.error('Failed to fetch latest feedback:', error);
+        setLatestFeedback(null);
+      }
+    };
+
+    void fetchLatestFeedback();
+  }, [selectedTool?.id]);
 
   useEffect(() => {
     if (saveStatus === 'saved') {
@@ -1344,7 +1395,8 @@ export function ToolsPage() {
       variant: 'secondary',
       icon: <Sparkles size={16} />,
       onClick: () => { void handleEnhanceTool(); },
-      disabled: selectedTool.isDefault
+      disabled: selectedTool.isDefault,
+      examplePhrase: latestFeedback || undefined
     }
   ] : [];
 
@@ -1433,6 +1485,12 @@ export function ToolsPage() {
         label: 'Versions',
         icon: <History size={16} />,
         component: VersionsTabContent,
+      },
+      {
+        id: 'feedback',
+        label: 'Feedback',
+        icon: <MessageSquare size={16} />,
+        component: FeedbackTabContent,
       },
     ];
   }, [selectedTool, detailsFormData, setDetailsFormData, formState, handleFieldChange]);

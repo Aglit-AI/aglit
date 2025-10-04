@@ -19,6 +19,7 @@ export abstract class BaseAgentBuilderTool extends BaseTool {
 
   // Dependencies available to all agent builder tools
   protected toolsProviderService?: ToolsProviderService;
+  protected toolRegistry?: ToolsProviderService;
   protected agentManagementService?: any;
   protected userToolsService?: any;
   protected feedbackService?: any;
@@ -33,6 +34,7 @@ export abstract class BaseAgentBuilderTool extends BaseTool {
     feedbackService?: any
   ): void {
     this.toolsProviderService = toolsProviderService;
+    this.toolRegistry = toolsProviderService;
     this.agentManagementService = agentManagementService;
     this.userToolsService = userToolsService;
     this.feedbackService = feedbackService;

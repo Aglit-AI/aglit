@@ -7,7 +7,7 @@ import { BrowserBuilderProvider } from '../../tools/providers/browser-builder/br
 import { BrowserProvider } from '../../tools/providers/browser/browser-provider';
 import { GitHubProvider } from '../../tools/providers/github/github-provider';
 import { GoogleProvider } from '../../tools/providers/google/google-provider';
-import { SystemToolsProvider3P } from '../../tools/providers/system/system-tools-3p';
+import { SystemToolsProvider } from '../../tools/providers/system/system-tools';
 import { TerminalBuilderProvider } from '../../tools/providers/terminal-builder/terminal-builder-provider';
 import { TerminalProvider } from '../../tools/providers/terminal/terminal-provider';
 import {
@@ -104,7 +104,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       AgentBuilderProvider,
       BrowserBuilderProvider,
       TerminalBuilderProvider,
-      SystemToolsProvider3P,
+      SystemToolsProvider,
     ];
 
     for (const ProviderClass of providerClasses) {
