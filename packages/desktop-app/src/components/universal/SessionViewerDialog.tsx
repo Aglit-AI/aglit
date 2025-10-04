@@ -39,6 +39,13 @@ interface SessionViewerDialogProps {
     recentVersion?: number | null;
     recentUpdateAt?: number | null;
   } | null;
+  delegationState?: {
+    status: 'running' | 'completed';
+    targetAgentName: string;
+    targetAgentId?: string;
+    delegatedChatId?: string;
+    startedAt: Date;
+  } | null;
 }
 
 export function SessionViewerDialog({
@@ -58,7 +65,8 @@ export function SessionViewerDialog({
   providerOptions,
   followUpHelperText,
   viewMode = 'full',
-  enhancementSummary = null
+  enhancementSummary = null,
+  delegationState = null
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [showRawJson, setShowRawJson] = useState<Set<number>>(new Set());
@@ -371,6 +379,46 @@ export function SessionViewerDialog({
                 <div className="text-sm text-slate-200 max-h-[10rem] overflow-y-auto leading-relaxed whitespace-pre-wrap">
                   {systemPrompt}
                 </div>
+              </div>
+            </div>
+          )}
+
+          {delegationState && (
+            <div className="flex justify-start mb-4">
+              <div
+                className={`w-2/3 p-4 rounded-lg border flex items-center gap-3 ${
+                  delegationState.status === 'running'
+                    ? 'border-amber-400/40 bg-amber-500/10 text-amber-200'
+                    : 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200'
+                }`}
+              >
+                <Bot size={16} className={delegationState.status === 'running' ? 'text-amber-300' : 'text-emerald-300'} />
+                <div className="flex flex-col">
+                  <span className="text-sm font-semibold">
+                    {delegationState.status === 'running' ? 'Delegating to' : 'Delegation completed by'} {delegationState.targetAgentName}
+                  </span>
+                  <span className="text-xs opacity-80">
+                    {delegationState.status === 'running'
+                      ? 'Awaiting delegated agent results…'
+                      : 'Results received. Original agent resuming.'}
+                  </span>
+                  {delegationState.delegatedChatId && (
+                    <span className="text-[11px] opacity-70 font-mono">
+                      Chat ID: {delegationState.delegatedChatId}
+                    </span>
+                  )}
+                </div>
+                {delegationState.status === 'running' ? (
+                  <span className="ml-auto flex gap-1">
+                    <span className="w-2 h-2 rounded-full bg-amber-300 animate-ping" />
+                    <span className="w-2 h-2 rounded-full bg-amber-300 animate-ping" style={{ animationDelay: '150ms' }} />
+                    <span className="w-2 h-2 rounded-full bg-amber-300 animate-ping" style={{ animationDelay: '300ms' }} />
+                  </span>
+                ) : (
+                  <span className="ml-auto text-emerald-300">
+                    ✓
+                  </span>
+                )}
               </div>
             </div>
           )}

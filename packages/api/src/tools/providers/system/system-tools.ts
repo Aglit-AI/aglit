@@ -7,16 +7,18 @@ import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
 import { AgentManagementService } from '../../../services/agent/agent-management-service';
 import { ChatService } from '../../../services/legacy/chat-service';
+import { FeedbackStorageService } from '../../../services/agent/feedback-storage-service';
 import { ProviderTool, ToolExecutionContext } from '../../../services/tool/tool-provider-types';
 
 @injectable()
-export class SystemToolsProvider3P {
+export class SystemToolsProvider {
   name = 'System';
   requiresAuth = false;
 
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
-    @inject('ChatService') private chatService: ChatService
+    @inject('ChatService') private chatService: ChatService,
+    @inject('FeedbackStorageService') private feedbackService: FeedbackStorageService
   ) {
   }
 
@@ -279,10 +281,23 @@ export class SystemToolsProvider3P {
         historyLength: conversationHistory?.length || 0
       });
 
+      // Store feedback using FeedbackStorageService
+      const feedbackEntry = await this.feedbackService.submitFeedback(
+        toolId ? 'tool' : 'agent',
+        toolId || context?.agentId || 'unknown',
+        feedback || summary || 'No feedback provided',
+        {
+          summary,
+          agentId: context?.agentId,
+          sessionId: context?.sessionId,
+          conversationHistory: conversationHistory ? JSON.stringify(conversationHistory) : undefined
+        }
+      );
+
       return {
         content: [{
           type: 'text',
-          text: `✅ Feedback submitted successfully!\n\nSummary: ${summary}\n\nFeedback: ${feedback}${toolId ? `\n\nTool: ${toolId}` : ''}\n\nThank you for helping improve the system!`
+          text: `✅ Feedback submitted successfully!\n\nFeedback ID: ${feedbackEntry.id}\nSummary: ${summary}\n\nFeedback: ${feedback}${toolId ? `\n\nTool: ${toolId}` : ''}\n\nThank you for helping improve the system!`
         }],
         isError: false,
         _meta: {
@@ -290,13 +305,14 @@ export class SystemToolsProvider3P {
           feedback: {
             status: 'success',
             type: 'feedback',
+            id: feedbackEntry.id,
             summary,
             feedback,
             toolId,
             conversationHistory,
             agentId: context?.agentId,
             sessionId: context?.sessionId,
-            timestamp: new Date().toISOString()
+            timestamp: feedbackEntry.createdAt
           }
         }
       };

@@ -39,6 +39,7 @@ import {
   ChatGPTDesktopManager,
   ChatService,
   ClaudeDesktopManager,
+  FeedbackStorageService,
   // Routers
   createAgentRouter,
   createBrowserProfileRouter,
@@ -372,7 +373,34 @@ async function initializeServices() {
       container.registerInstance('AgentManagementService', agentManagementService);
       console.log('✅ Agent management service initialized and agents loaded from disk');
 
+      // Initialize FeedbackStorageService
+      const feedbackStorageService = new FeedbackStorageService(storageManager);
+      container.registerInstance('FeedbackStorageService', feedbackStorageService);
+      console.log('✅ Feedback storage service initialized');
+
+      // Initialize RSA service for secure remote access (needed by OAuthCredentialService)
+      const rsaKeyManager = new RSAKeyManagerService(storageManager as any);
+      container.registerInstance('RSAKeyManagerService', rsaKeyManager);
+      console.log('✅ RSA key manager service initialized');
+
+      // Initialize Agent Remote Status Service (required by RemoteAccessService)
+      const agentRemoteStatusService = new AgentRemoteStatusService();
+      container.registerInstance('AgentRemoteStatusService', agentRemoteStatusService);
+      console.log('✅ Agent remote status service initialized');
+
+      // Now resolve RemoteAccessService (which depends on AgentRemoteStatusService)
+      const remoteAccessService = container.resolve(RemoteAccessService);
+      container.registerInstance('RemoteAccessService', remoteAccessService);
+      console.log('✅ Remote access service initialized');
+
+      // Register OAuth credential service (depends on RemoteAccessService)
+      // IMPORTANT: This must be registered BEFORE ToolsProviderService
+      const oauthCredentialService = container.resolve(OAuthCredentialService);
+      container.registerInstance('OAuthCredentialService', oauthCredentialService);
+      console.log('✅ OAuth credential service initialized');
+
       // Initialize ToolsProviderService with manual instantiation to avoid circular dependencies
+      // NOTE: ToolsProviderService depends on ThirdPartyMcpToolsProviderService which needs OAuthCredentialService
       console.log('🔧 Preparing ToolsProviderService instance...');
       const toolsProviderService = container.resolve(ToolsProviderService);
       container.registerInstance('ToolsProviderService', toolsProviderService);
@@ -384,22 +412,6 @@ async function initializeServices() {
         container.registerInstance('AutoUpdaterService', autoUpdaterService);
         console.log('✅ Auto-updater service initialized');
       }
-
-      // Initialize RSA service for secure remote access
-      const rsaKeyManager = new RSAKeyManagerService(storageManager as any);
-      container.registerInstance('RSAKeyManagerService', rsaKeyManager);
-
-      // Initialize Agent Remote Status Service FIRST (required by RemoteAccessService)
-      const agentRemoteStatusService = new AgentRemoteStatusService();
-      container.registerInstance('AgentRemoteStatusService', agentRemoteStatusService);
-
-      // Now resolve RemoteAccessService (which depends on AgentRemoteStatusService)
-      const remoteAccessService = container.resolve(RemoteAccessService);
-      container.registerInstance('RemoteAccessService', remoteAccessService);
-
-      // Register OAuth credential service (depends on RemoteAccessService)
-      const oauthCredentialService = container.resolve(OAuthCredentialService);
-      container.registerInstance('OAuthCredentialService', oauthCredentialService);
 
       // Create ToolsProviderService (depends on FileStorageManager and OAuthCredentialService)
       console.log('🔧 Refreshing tools provider cache...');
@@ -424,10 +436,6 @@ async function initializeServices() {
       console.log('✅ User information service initialized');
 
       // UserToolsService already initialized before ToolsProviderService.initialize() above
-
-      // Now update UserToolsService with ToolsProviderService reference
-      (userToolsServiceTemp as any).toolsProviderService = toolsProviderService;
-      console.log('✅ User tools service fully initialized with ToolsProviderService');
 
       // Initialize SubscriptionProxyService
       const { SubscriptionService } = await import('@aglit-ai/api');
@@ -699,7 +707,6 @@ Disallow: /
       console.log('🔧 Creating agent router...');
       const agentRouter = createAgentRouter({
         oauthManager,
-        toolRegistry,
         chatService,
         agentManagementService, // Share the same instance
       }, {
@@ -710,7 +717,7 @@ Disallow: /
       console.log('🔧 Creating user router...');
       const userRouter = createUserRouter({
         oauthManager,
-        toolRegistry,
+        toolsProviderService,
       }, {
         prefix: 'user'
       });

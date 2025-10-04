@@ -70,19 +70,28 @@ export function DetailHeader({
 }
 
 function ActionButton({ action }: { action: ActionConfig }) {
-  const { variant = 'secondary', size = 'md', disabled = false, loading = false } = action;
+  const { variant = 'secondary', size = 'md', disabled = false, loading = false, examplePhrase } = action;
 
-  return <GradientButton
-    onClick={action.onClick}
-    disabled={disabled || loading}
-    variant={variant}
-    size={size}
-  >
-    {loading ? 'Loading...' : (
-      <div className="flex items-center gap-2">
-        {action.icon}
-        <span>{action.label}</span>
-      </div>
-    )}
-  </GradientButton>
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <GradientButton
+        onClick={action.onClick}
+        disabled={disabled || loading}
+        variant={variant}
+        size={size}
+      >
+        {loading ? 'Loading...' : (
+          <div className="flex items-center gap-2">
+            {action.icon}
+            <span>{action.label}</span>
+          </div>
+        )}
+      </GradientButton>
+      {examplePhrase && !loading && (
+        <p className="text-xs text-neutral-500 dark:text-neutral-400 italic max-w-xs text-right">
+          e.g., "{examplePhrase}"
+        </p>
+      )}
+    </div>
+  );
 }

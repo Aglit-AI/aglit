@@ -1,20 +1,17 @@
 /* eslint-disable max-lines */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Clock, Copy, Plus, Search, Settings, Shield, Sparkles, Terminal, Trash2, Upload, Users, Wrench } from 'lucide-react';
+import { Clock, Copy, Globe, MessageSquare, Plus, Search, Settings, Shield, Sparkles, Terminal, Trash2, Users, Wrench } from 'lucide-react';
 
 import { AgentSecurityConfig, AgentToolContext, ToolName } from '@aglit-ai/types';
-import { EnableAgentModal } from '../../components/agents/EnableAgentModal';
+import { AgentFeedback } from '../../components/agents/AgentFeedback';
 import { AgentStatusIndicator } from '../../components/agents/OnlineStatusIndicator';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FilterPills, FooterAction, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
 import { ToolTestModal } from '../../components/tools/ToolTestModal';
 import { AgentSessionDialog } from '../../components/universal/AgentSessionDialog';
 import { GradientButton } from '../../components/universal/GradientButton';
-import { API_CONFIG } from '../../config/api';
 import api from '../../hooks/api';
 import { useAgents, useCreateAgent, useDeleteAgent, useExecuteAgentTool, useGetAgent, useUpdateAgent, useUpdateAgentTools } from '../../hooks/useAgents';
-import { useClaudeDesktop } from '../../hooks/useClaudeDesktop';
-import { useGemini } from '../../hooks/useGemini';
 import { useInfiniteScroll } from '../../hooks/useInfiniteScroll';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { useToast } from '../../hooks/useToast';
@@ -30,6 +27,7 @@ import { useAgentUiStore } from '../../stores/agentUiStore';
 import { MCPTool } from '../../types/toolTypes';
 import { ApiKeysTab } from './components/tabs/ApiKeysTab';
 import { DetailsTab } from './components/tabs/DetailsTab';
+import { IntegrationsTab } from './components/tabs/IntegrationsTab';
 import { SecurityTab } from './components/tabs/SecurityTab';
 import { ToolsTab } from './components/tabs/ToolsTab';
 import { VersionsTab } from './components/tabs/VersionsTab';
@@ -249,6 +247,19 @@ const VersionsTabContent = ({ item }: { item: Agent }) => (
   <VersionsTab item={item} />
 );
 
+const FeedbackTabContent = ({ item }: { item: Agent }) => (
+  <AgentFeedback agent={item} />
+);
+
+interface IntegrationsTabContentProps {
+  item: Agent;
+  onLaunchAgent: (agentId: string, message?: string) => void;
+}
+
+const IntegrationsTabContent = ({ item, onLaunchAgent }: IntegrationsTabContentProps) => (
+  <IntegrationsTab item={item} onLaunchAgent={onLaunchAgent} />
+);
+
 // For the frontend, we'll use a different approach - let the shell handle path expansion
 // The AGLIT_AI_PATH environment variable will be set by the backend/Electron app
 // and the shell will expand it when the user runs the command
@@ -367,14 +378,6 @@ export function AgentsPage() {
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
-
-  // Installation info state for CLI commands
-  const [installationInfo, setInstallationInfo] = useState<{
-    mcpStandalonePath?: string;
-    nodeExecutablePath?: string;
-    loading: boolean;
-    error?: string;
-  }>({ loading: true });
 
   // Agent creation modal state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -642,125 +645,6 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
 
   const hasUnsavedChanges = hasToolsChanges || hasToolContextChanges;
 
-  // Consolidated Publish modal state
-  const [showPublishModal, setShowPublishModal] = useState(false);
-  const [activeCompanyTab, setActiveCompanyTab] = useState<
-    'anthropic' | 'openai' | 'google' | 'xai'
-  >('anthropic');
-  type ActiveProductsState = {
-    anthropic: 'claude-desktop' | 'claude-cli';
-    openai: 'codex-cli';
-    google: 'gemini-cli';
-    xai: 'grok-cli';
-  };
-  const [activeProducts, setActiveProducts] = useState<ActiveProductsState>({
-    anthropic: 'claude-desktop',
-    openai: 'codex-cli',
-    google: 'gemini-cli',
-    xai: 'grok-cli',
-  });
-
-  useEffect(() => {
-    if (!pendingAction) return;
-
-    const { agentId, action } = pendingAction;
-
-    if (agentId) {
-      if (currentAgentId !== agentId) {
-        setCurrentAgent(agentId);
-      }
-
-      if (action === 'enableLocally' || action === 'enableRemotely') {
-        setShowPublishModal(true);
-      }
-    }
-
-    clearPendingAction();
-  }, [
-    pendingAction,
-    currentAgentId,
-    setCurrentAgent,
-    clearPendingAction,
-    setShowPublishModal,
-  ]);
-
-  // Use Gemini hook
-  const {
-    configStatus: geminiConfigStatus,
-    instructions: geminiInstructions,
-    mcpStatus,
-    startGeminiCLI,
-    checkMCPStatus,
-    configureMCP,
-    disableMCP,
-  } = useGemini();
-
-  // Use Claude Desktop hook
-  const {
-    configStatus: claudeConfigStatus,
-    claudeStatus,
-    checkClaudeDesktopStatus,
-    configureClaudeDesktop,
-    disableClaudeDesktop,
-  } = useClaudeDesktop();
-
-  // Throttle status checks to once per minute per agent/product combination
-  const lastStatusCheckRef = useRef<Record<string, number>>({});
-
-  // Check status when Publish modal opens or company/product changes (throttled)
-  useEffect(() => {
-    if (showPublishModal && current?.id) {
-      const checkCurrentProductStatus = async () => {
-        try {
-          const currentProduct = activeCompanyTab === 'anthropic'
-            ? activeProducts.anthropic
-            : activeCompanyTab === 'google'
-            ? activeProducts.google
-            : activeCompanyTab === 'openai'
-            ? activeProducts.openai
-            : activeProducts.xai;
-
-          const statusKey = `${current.id}-${activeCompanyTab}-${currentProduct}`;
-          const now = Date.now();
-          const lastCheck = lastStatusCheckRef.current[statusKey] || 0;
-
-          // Only check if it's been more than 60 seconds since last check
-          if (now - lastCheck < 60000) {
-            return;
-          }
-
-          lastStatusCheckRef.current[statusKey] = now;
-
-          if (activeCompanyTab === 'anthropic' && activeProducts.anthropic === 'claude-desktop') {
-            await checkClaudeDesktopStatus(current.id);
-          } else if (activeCompanyTab === 'google' && activeProducts.google === 'gemini-cli') {
-            await checkMCPStatus(current.id);
-          }
-          // TODO: Add status checking for other products when implemented
-        } catch (error) {
-          console.error(
-            'Failed to check status for',
-            activeCompanyTab,
-            activeProducts[activeCompanyTab],
-            ':',
-            error
-          );
-        }
-      };
-
-      // Add a small delay to prevent immediate requests on modal open
-      const timeoutId = setTimeout(checkCurrentProductStatus, 200);
-      return () => clearTimeout(timeoutId);
-    }
-  }, [
-    showPublishModal,
-    current?.id,
-    activeCompanyTab,
-    activeProducts,
-    checkMCPStatus,
-    checkClaudeDesktopStatus,
-  ]);
-
   // Settings modal state
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [editingName, setEditingName] = useState('');
@@ -774,6 +658,9 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
   const preferredProviderRef = useRef<SessionProvider>('claude');
+
+  // Feedback state
+  const [latestFeedback, setLatestFeedback] = useState<string | null>(null);
 
   const fetchPreferredProvider = useCallback(async (): Promise<SessionProvider> => {
     try {
@@ -874,164 +761,6 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
   // Security tab state
   const [securitySaveStatus, setSecuritySaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
 
-  const enableForClaude = async () => {
-    if (!current) return;
-    await configureClaudeDesktop(current.id, true);
-  };
-
-  const enableForGemini = async () => {
-    if (!current) return;
-    // Configure MCP and then automatically start Gemini CLI
-    await configureMCP(current.id, true); // Configure with auto-cleanup
-    await startGeminiCLI(current.id); // Automatically start after configuration
-  };
-
-  const disableForGemini = async () => {
-    if (!current) return;
-    await disableMCP(current.id);
-  };
-
-  const disableForClaude = async () => {
-    if (!current) return;
-    await disableClaudeDesktop(current.id, true);
-  };
-
-  const startClaudeDesktop = async () => {
-    if (!current) return;
-    // For now, just call configure with autoRestart=true to start Claude Desktop
-    await configureClaudeDesktop(current.id, true);
-  };
-
-  const baseApiUrl = useMemo(() => API_CONFIG.BASE_URL.replace(/\/$/, ''), []);
-
-  const handleCopy = (value: string | undefined) => {
-    if (!value) return;
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(value).catch(error => {
-        console.error('Failed to copy text:', error);
-      });
-    }
-  };
-
-  const cliSnippets = useMemo(() => {
-    if (!current)
-      return {} as Record<
-        string,
-        { description: string; command?: string; notes?: string[]; disabled?: boolean }
-      >;
-
-    const localMcpUrl = `${baseApiUrl}/${current.id}/mcp`;
-    const executeEndpoint = `${baseApiUrl}/agents/${current.id}/tools/execute`;
-    const defaultServerName = current.id.replace(/[^a-zA-Z0-9_-]/g, '-');
-
-    // Check environment once for all commands
-    const isDevelopment = process.env.NODE_ENV === 'development' ||
-                         window.location.hostname === 'localhost' ||
-                         window.location.hostname === '127.0.0.1';
-
-    // Generate aglit command based on environment
-    const getAglitCommand = (app: string) => {
-      if (isDevelopment) {
-        // For development, use full path relative to project root
-        return `node packages/cli/bin/aglit.js -a ${current.id} -app ${app}`;
-      } else {
-        // For production, use the bundled CLI with the bundled Node.js
-        const nodeExecutable = installationInfo.nodeExecutablePath || 'node';
-        return `"${nodeExecutable}" cli/bin/aglit.js -a ${current.id} -app ${app}`;
-      }
-    };
-
-    return {
-      'claude-cli': {
-        description:
-          'Configure Claude CLI to use this agent with automatic server setup.',
-        command: getAglitCommand('claude-cli'),
-        notes: [
-          'Requires Claude CLI 0.3.0+ with MCP beta enabled in Anthropic settings.',
-          'Uses bundled Node.js for consistent version compatibility.',
-          'Automatically removes existing servers and adds this agent.',
-          isDevelopment ?
-            'Run from project root directory for development.' :
-            'If "aglit" command not found, run "npm run install-cli" from app directory.',
-          `Manual fallback: POST JSON-RPC payloads to ${executeEndpoint}.`,
-        ],
-      },
-      'gemini-cli': {
-        description: "Configure Gemini CLI to use this agent's MCP server.",
-        command: getAglitCommand('gemini-cli'),
-        notes: [
-          'Requires Gemini CLI: npm install -g @google-ai/generative-ai-cli',
-          'Will check for existing MCP server configuration.',
-          'Starts Gemini CLI with restricted server access for this agent.',
-        ],
-      },
-      'codex-cli': {
-        description: "Configure OpenAI CLI to use this agent's tools via MCP.",
-        command: getAglitCommand('codex-cli'),
-        notes: [
-          'Requires OpenAI CLI and OPENAI_API_KEY environment variable.',
-          'Demonstrates MCP tool integration with OpenAI models.',
-          'Uses gpt-4o-mini model for tool demonstration.',
-        ],
-      },
-      'grok-cli': {
-        description:
-          'Grok CLI integration is coming soon. Use the aglit CLI once xAI releases tooling.',
-        command: getAglitCommand('grok-cli'),
-        notes: [
-          'Grok CLI integration is not yet available.',
-          'xAI has not released official MCP or CLI tools.',
-          'This command will show placeholder information until tooling is available.',
-        ],
-        disabled: true,
-      },
-    } satisfies Record<
-      string,
-      { description: string; command?: string; notes?: string[]; disabled?: boolean }
-    >;
-  }, [baseApiUrl, current, mcpStatus?.serverName, installationInfo]);
-
-  const renderCliSnippet = (productId: string) => {
-    const snippet = cliSnippets[productId];
-    if (!snippet) return null;
-
-    return (
-      <div className="mt-4 space-y-2">
-        <p className="text-xs text-neutral-700 dark:text-neutral-300">{snippet.description}</p>
-        {snippet.command && !snippet.disabled ? (
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                Run in terminal
-              </span>
-              <button
-                onClick={() => handleCopy(snippet.command)}
-                className="px-2 py-1 text-xs bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 rounded hover:bg-neutral-300 dark:hover:bg-neutral-700 transition-colors"
-              >
-                Copy
-              </button>
-            </div>
-            <pre className="text-xs text-neutral-800 dark:text-neutral-200 bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 rounded-lg px-3 py-2 whitespace-pre overflow-x-auto">
-              {snippet.command}
-            </pre>
-          </div>
-        ) : null}
-        {snippet.notes && snippet.notes.length > 0 && (
-          <ul className="text-xs text-neutral-600 dark:text-neutral-400 space-y-1 list-disc list-inside">
-            {snippet.notes.map((note, index) => (
-              <li key={`${productId}-note-${index}`}>{note}</li>
-            ))}
-          </ul>
-        )}
-        {snippet.disabled && (
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            Command templates will appear here once the CLI is available.
-          </p>
-        )}
-      </div>
-    );
-  };
-
   // Get all available tools from the tools endpoint for tool selection
   const {
     tools: allToolsRaw = [],
@@ -1044,37 +773,6 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
   useEffect(() => {
     getAllTools();
   }, [getAllTools, currentAgentId]);
-
-  // Fetch installation info for CLI commands
-  useEffect(() => {
-    const fetchInstallationInfo = async () => {
-      try {
-        setInstallationInfo({ loading: true });
-        const response = await api.call({ method: 'GET', path: '/system/installation-info' });
-
-        if (response.success && response.installation) {
-          setInstallationInfo({
-            mcpStandalonePath: response.installation.mcpStandalonePath,
-            nodeExecutablePath: response.installation.nodeExecutablePath,
-            loading: false
-          });
-        } else {
-          setInstallationInfo({
-            loading: false,
-            error: 'Failed to fetch installation info'
-          });
-        }
-      } catch (error) {
-        console.error('Failed to fetch installation info:', error);
-        setInstallationInfo({
-          loading: false,
-          error: error instanceof Error ? error.message : 'Unknown error'
-        });
-      }
-    };
-
-    fetchInstallationInfo();
-  }, []);
 
   // Filter out system tools from the agents page - they shouldn't be configurable per agent
   const allTools = allToolsRaw.filter(tool => tool.providerId !== 'system');
@@ -1097,6 +795,48 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       return tool;
     });
   }, [allTools, agentConfig?.toolIdToAgentSpecificToolContext]);
+
+  // Fetch latest feedback for the current agent
+  useEffect(() => {
+    if (!current?.id) {
+      setLatestFeedback(null);
+      return;
+    }
+
+    const fetchLatestFeedback = async () => {
+      try {
+        const result = await api.call<{
+          success: boolean;
+          examplePhrase?: string;
+        }>({
+          method: 'POST',
+          path: '/agents/agent-builder/tools/execute',
+          body: {
+            params: {
+              name: 'get_feedback',
+              arguments: {
+                targetType: 'agent',
+                targetId: current.id,
+                includeAddressed: false,
+                limit: 1
+              }
+            }
+          }
+        });
+
+        if (result.success && result.examplePhrase) {
+          setLatestFeedback(result.examplePhrase);
+        } else {
+          setLatestFeedback(null);
+        }
+      } catch (error) {
+        console.error('Failed to fetch latest feedback:', error);
+        setLatestFeedback(null);
+      }
+    };
+
+    void fetchLatestFeedback();
+  }, [current?.id]);
 
   useEffect(() => {
     if (!agentConfig || agentLoading || !currentAgentId) return;
@@ -1405,9 +1145,22 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     }
   };
 
-  useEffect(() => {
-    void fetchPreferredProvider();
-  }, [fetchPreferredProvider]);
+  const handleLaunchAgent = useCallback(async (agentId: string, starterMessage = '') => {
+    try {
+      const agent = agents.find(a => a.id === agentId);
+      const agentName = agent?.name || agentId;
+
+      const preferredProvider = await fetchPreferredProvider();
+
+      setEnhanceSessionProvider(preferredProvider);
+      setEnhanceSessionInitialMessage(starterMessage);
+      setShowEnhanceSessionDialog(true);
+    } catch (error) {
+      console.error('❌ [AgentsPage] Failed to open session dialog:', error);
+      setEnhanceSessionInitialMessage(starterMessage);
+      setShowEnhanceSessionDialog(true);
+    }
+  }, [agents, fetchPreferredProvider]);
 
   const handleEnhanceAgent = useCallback(async () => {
     if (!current) {
@@ -1488,12 +1241,12 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
   // Actions for detail panel
   const actions: ActionConfig[] = current ? [
     {
-      id: 'test-publish',
-      label: 'Enable',
+      id: 'launch',
+      label: 'Launch',
       variant: 'primary',
       size: 'md',
-      icon: <Upload size={16} />,
-      onClick: () => setShowPublishModal(true)
+      icon: <Sparkles size={16} />,
+      onClick: () => { void handleLaunchAgent(current.id); },
     },
     {
       id: 'enhance',
@@ -1501,7 +1254,8 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       variant: 'secondary',
       icon: <Sparkles size={16} />,
       onClick: () => { void handleEnhanceAgent(); },
-      disabled: current.isDefault
+      disabled: current.isDefault,
+      examplePhrase: latestFeedback || undefined
     }
   ] : [];
 
@@ -1576,6 +1330,15 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       },
     },
     {
+      id: 'integrations',
+      label: 'Integrations',
+      icon: <Globe size={16} />,
+      component: IntegrationsTabContent,
+      additionalProps: {
+        onLaunchAgent: handleLaunchAgent,
+      },
+    },
+    {
       id: 'security',
       label: 'Security',
       icon: <Shield size={16} />,
@@ -1599,6 +1362,12 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       icon: <Clock size={16} />,
       component: VersionsTabContent,
     },
+    {
+      id: 'feedback',
+      label: 'Feedback',
+      icon: <MessageSquare size={16} />,
+      component: FeedbackTabContent,
+    },
   ], [
     detailsFormData,
     handleDetailsFormChange,
@@ -1618,6 +1387,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     handleRevert,
     saveStatus,
     delegationAgents,
+    handleLaunchAgent,
     onSecurityConfigChange,
     handleSecuritySave,
     handleSecurityRevert,
@@ -1809,21 +1579,6 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         </div>
       </TwoPaneLayout>
 
-      {/* Agent Publish Modal (Test & Publish) */}
-      {current && (
-        <EnableAgentModal
-          isOpen={showPublishModal}
-          onClose={() => setShowPublishModal(false)}
-          agent={current}
-          onSuccess={() => {
-            // Refresh agent status when remote access is enabled
-            if (current.id) {
-              useAgentStatusStore.getState().refreshAgent(current.id);
-            }
-          }}
-        />
-      )}
-
       {/* Clone Agent Modal */}
       {showCloneModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
@@ -1876,12 +1631,12 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       <AgentSessionDialog
         isOpen={showEnhanceSessionDialog}
         onClose={() => setShowEnhanceSessionDialog(false)}
-        agentId={AGENT_BUILDER_AGENT_ID}
+        agentId={currentAgentId || AGENT_BUILDER_AGENT_ID}
         provider={enhanceSessionProvider}
         initialMessage={enhanceSessionInitialMessage}
         shouldPrefillInitialMessage={false}
-        messagePlaceholder="help me point the electron path to my project, or give it access to the browser tools, and etc."
-        enhancementTarget={current ? {
+        messagePlaceholder="Ask me anything or describe what you want to do..."
+        enhancementTarget={enhanceSessionInitialMessage.includes('AGENT_INTERFACE_REFERENCE') && current ? {
           id: current.id,
           name: current.name || 'Untitled Agent',
           description: current.shortDescription || current.description || agentConfig?.shortDescription || agentConfig?.description || null,

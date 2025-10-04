@@ -1303,6 +1303,30 @@ export function AgentSessionDialog({
 
         if (event.type === 'tool_start') {
           console.log('🔧 [AgentSessionDialog] Tool execution started:', event.data);
+          if (event.data?.toolName === 'delegate' || event.data?.toolName === 'delegate_task') {
+            const targetAgentName =
+              event.data?.arguments?.targetAgentName ||
+              event.data?.arguments?.targetAgentId ||
+              'Delegated Agent';
+            const targetAgentId = event.data?.arguments?.targetAgentId;
+            setDelegateSessionState({
+              status: 'running',
+              targetAgentName,
+              targetAgentId,
+              delegatedChatId: undefined,
+              startedAt: new Date(),
+            });
+            setStreamingOutput(targetAgentName);
+            setThinkingLog(prev => [
+              {
+                id: `delegate-start-${Date.now()}`,
+                text: `Delegating to ${targetAgentName}…`,
+                timestamp: new Date(),
+                kind: 'status',
+              },
+              ...prev,
+            ]);
+          }
           setCurrentSession(prev => {
             if (!prev) return prev;
 
@@ -1333,6 +1357,34 @@ export function AgentSessionDialog({
 
         if (event.type === 'tool_complete') {
           console.log('✅ [AgentSessionDialog] Tool execution completed:', event.data);
+          if (event.data?.toolName === 'delegate' || event.data?.toolName === 'delegate_task') {
+            const delegatedChatId =
+              event.data?.result?.data?.delegatedChatId ||
+              event.data?.result?.delegatedChatId ||
+              event.data?.fullToolData?.response?.data?.delegatedChatId;
+
+            setDelegateSessionState(prev =>
+              prev
+                ? {
+                    ...prev,
+                    status: 'completed',
+                    delegatedChatId: delegatedChatId || prev.delegatedChatId,
+                  }
+                : prev
+            );
+
+            setThinkingLog(prev => [
+              {
+                id: `delegate-complete-${Date.now()}`,
+                text: 'Delegated agent finished. Resuming original agent…',
+                timestamp: new Date(),
+                kind: 'status',
+              },
+              ...prev,
+            ]);
+
+            setStreamingOutput('');
+          }
           setCurrentSession(prev => {
             if (!prev) return prev;
             const toolExecutions = prev.toolExecutions ? [...prev.toolExecutions] : [];
@@ -1390,6 +1442,7 @@ export function AgentSessionDialog({
           codexStreamBufferRef.current = '';
           streamingAccumulator = '';
           setStreamingOutput('');
+          setDelegateSessionState(null);
           if (activeStreamStorageKeyRef.current) {
             sessionStorage.removeItem(activeStreamStorageKeyRef.current);
           }
@@ -1579,6 +1632,7 @@ export function AgentSessionDialog({
         markSessionComplete(activeStreamingSessionIdRef.current);
       }
       activeStreamingSessionIdRef.current = null;
+      setDelegateSessionState(null);
       if (enhancementTarget) {
         scheduleTargetRefresh(300);
       }
@@ -1753,6 +1807,7 @@ export function AgentSessionDialog({
         session={currentSession}
         isStreaming={loading}
         streamingOutput={streamingOutput}
+        thinkingLog={thinkingLog}
         onAbort={loading ? handleCancel : undefined}
         followUpMessage={message}
         onFollowUpMessageChange={setMessage}
@@ -1760,6 +1815,7 @@ export function AgentSessionDialog({
         isSendingFollowUp={loading}
         followUpProvider={selectedProvider}
         enhancementSummary={enhancementSummaryData}
+        delegationState={delegateSessionState}
       />
     );
   }

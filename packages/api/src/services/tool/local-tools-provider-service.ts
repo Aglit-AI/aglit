@@ -75,6 +75,19 @@ export const LOCAL_TOOLS_PROVIDER_ORIGINAL_ID = 'local-tools';
 export const LOCAL_TOOLS_PROVIDER_ID = normalizeProviderId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID);
 const STORAGE_NAMESPACE = 'custom-tools';
 
+const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
+  const normalized: ExtendedJSONSchema = {
+    ...(schema ?? {}),
+    type: 'object',
+  };
+
+  if (!normalized.properties) {
+    normalized.properties = {};
+  }
+
+  return normalized as ExtendedJSONSchema & { type: 'object' };
+};
+
 @injectable()
 export class LocalToolsProviderService implements ToolProviderAdapter {
 
@@ -151,8 +164,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       description: record.tool.description,
       shortDescription: record.tool.description?.slice(0, 100) || displayName,
       categories,
-      inputSchema: record.tool.inputSchema as ExtendedJSONSchema,
-      outputSchema: record.tool.outputSchema as ExtendedJSONSchema,
+      inputSchema: ensureObjectSchema(record.tool.inputSchema),
+      outputSchema: record.tool.outputSchema ? ensureObjectSchema(record.tool.outputSchema) : undefined,
       requiresAuth: false,
     };
   }
@@ -175,8 +188,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    const providerTool = this.toProviderTool(customTool);
+
     const execution: ToolExecutionParams = {
-      name: this.toProviderTool(customTool).name,
+      name: providerTool.name,
       arguments: args || {},
       context,
     };
@@ -394,8 +409,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    const providerTool = this.toProviderTool(customTool);
+
     const execution: ToolExecutionParams = {
-      name: this.toProviderTool(customTool).id,
+      name: providerTool.name,
       arguments: args || {},
       context,
     };
@@ -855,14 +872,22 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       category.toLowerCase() === 'custom' ? 'custom' : category
     );
 
+    const rawInputSchema = (incomingTool.inputSchema && typeof incomingTool.inputSchema === 'object')
+      ? (incomingTool.inputSchema as ExtendedJSONSchema)
+      : undefined;
+
+    const rawOutputSchema = (incomingTool.outputSchema && typeof incomingTool.outputSchema === 'object')
+      ? (incomingTool.outputSchema as ExtendedJSONSchema)
+      : undefined;
+
     const tool: StoredToolDefinition = {
       id: existing?.tool.id || incomingTool.id || '',
       name,
       normalizedName,
       description: (incomingTool.description || '').trim(),
       categories: normalizedCategories,
-      inputSchema: (incomingTool.inputSchema && typeof incomingTool.inputSchema === 'object') ? incomingTool.inputSchema : {},
-      outputSchema: (incomingTool.outputSchema && typeof incomingTool.outputSchema === 'object') ? incomingTool.outputSchema : {},
+      inputSchema: ensureObjectSchema(rawInputSchema),
+      outputSchema: ensureObjectSchema(rawOutputSchema),
       type,
     };
 

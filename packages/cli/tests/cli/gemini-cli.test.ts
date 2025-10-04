@@ -195,11 +195,11 @@ describe('Gemini CLI Integration', () => {
         const hasGoogleDriveTools = toolsResult.tools.some(tool =>
           tool.includes('google_drive') || tool.includes('drive')
         );
-        const hasConversationTools = toolsResult.tools.some(tool =>
-          tool.includes('conversation_complete')
+        const hasFeedbackTools = toolsResult.tools.some(tool =>
+          tool.includes('submit_feedback')
         );
 
-        expect(hasGoogleDriveTools || hasConversationTools).toBe(true);
+        expect(hasGoogleDriveTools || hasFeedbackTools).toBe(true);
       } else {
         console.warn('MCP server test failed:', toolsResult.error);
       }

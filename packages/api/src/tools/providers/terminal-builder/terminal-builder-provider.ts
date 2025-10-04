@@ -7,6 +7,19 @@ import { BaseTerminalBuilderTool } from './base-terminal-builder-tool';
 import { GetTerminalProfileTool } from './tools/get-terminal-profile';
 import { UpdateTerminalProfileTool } from './tools/update-terminal-profile';
 
+const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
+  const normalized: ExtendedJSONSchema = {
+    ...(schema ?? {}),
+    type: 'object',
+  };
+
+  if (!normalized.properties) {
+    normalized.properties = {};
+  }
+
+  return normalized as ExtendedJSONSchema & { type: 'object' };
+};
+
 @injectable()
 export class TerminalBuilderProvider {
   public readonly name = 'TerminalBuilder';
@@ -53,8 +66,8 @@ export class TerminalBuilderProvider {
       categories: (tool as any).categories || ['Profiles'],
       providerId: '1p-tools',
       requiresAuth: false,
-      inputSchema: tool.inputSchema as ExtendedJSONSchema,
-      outputSchema: tool.outputSchema as ExtendedJSONSchema,
+      inputSchema: ensureObjectSchema(tool.inputSchema),
+      outputSchema: tool.outputSchema ? ensureObjectSchema(tool.outputSchema) : undefined,
     }));
   }
 

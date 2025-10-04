@@ -51,6 +51,7 @@ export interface ActionConfig {
   disabled?: boolean;
   loading?: boolean;
   onClick: () => void;
+  examplePhrase?: string; // Optional example phrase to display under the button
 }
 
 // List sidebar props
