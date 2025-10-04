@@ -2,10 +2,20 @@ import { ConversationSummary } from '@aglit-ai/types';
 import { MessageCircle } from 'lucide-react';
 import React from 'react';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
-import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
+import {
+  useSessionStreamingStore,
+  ActiveSessionEntry
+} from '../../stores/sessionStreamingStore';
 
 interface RecentConversationsPanelProps {
-  onConversationClick?: (conversationId: string, agentId: string) => void;
+  onConversationClick?: (
+    summary: ConversationSummary,
+    context: {
+      isActive: boolean;
+      isSynthetic: boolean;
+      activeEntry?: ActiveSessionEntry;
+    }
+  ) => void;
 }
 
 export function RecentConversationsPanel({
@@ -41,7 +51,11 @@ export function RecentConversationsPanel({
     prevActiveCountRef.current = currentActiveCount;
   }, [activeSessions, loadRecentConversations]);
 
-  const formatRelativeTime = (date: Date) => {
+  const formatRelativeTime = (value: Date | string | number) => {
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return '';
+    }
     const now = new Date();
     const diff = now.getTime() - date.getTime();
     const minutes = Math.floor(diff / (1000 * 60));
@@ -55,9 +69,80 @@ export function RecentConversationsPanel({
     return date.toLocaleDateString();
   };
 
-  const handleConversationClick = (summary: ConversationSummary) => {
+  const displaySummaries = React.useMemo(() => {
+    const entries = new Map<string, {
+      summary: ConversationSummary;
+      isActive: boolean;
+      isSynthetic: boolean;
+      activeEntry?: ActiveSessionEntry;
+    }>();
+
+    for (const summary of summaries) {
+      const normalizedSummary: ConversationSummary = {
+        ...summary,
+        lastActivity: summary.lastActivity instanceof Date
+          ? summary.lastActivity
+          : new Date(summary.lastActivity)
+      };
+      entries.set(summary.id, {
+        summary: normalizedSummary,
+        isActive: false,
+        isSynthetic: false
+      });
+    }
+
+    const coerceDate = (input: Date | string | number) =>
+      input instanceof Date ? input : new Date(input);
+
+    Object.entries(activeSessions).forEach(([sessionId, entry]) => {
+      const existing = entries.get(sessionId);
+      const lastActivity = entry.lastActivity ?? entry.startedAt;
+      const syntheticSummary: ConversationSummary = existing?.summary ?? {
+        id: sessionId,
+        agentId: entry.agentId || 'unknown-agent',
+        agentName: entry.agentName || entry.agentId || 'Active session',
+        title: entry.title || 'Active session',
+        lastActivity: new Date(lastActivity),
+        messageCount: 0,
+        toolExecutionCount: 0,
+        hasErrors: false,
+        preview: undefined
+      };
+
+      const mergedSummary = existing
+        ? {
+            ...existing.summary,
+            title: entry.title || existing.summary.title,
+            agentName: entry.agentName || existing.summary.agentName,
+            lastActivity: entry.lastActivity
+              ? coerceDate(entry.lastActivity)
+              : existing.summary.lastActivity
+          }
+        : syntheticSummary;
+
+      entries.set(sessionId, {
+        summary: mergedSummary,
+        isActive: true,
+        isSynthetic: !existing,
+        activeEntry: entry
+      });
+    });
+
+    const sorted = Array.from(entries.values()).sort((a, b) => {
+      const aTime = new Date(a.summary.lastActivity).getTime();
+      const bTime = new Date(b.summary.lastActivity).getTime();
+      return bTime - aTime;
+    });
+
+    return sorted;
+  }, [activeSessions, summaries]);
+
+  const handleConversationClick = (
+    item: ConversationSummary,
+    context: { isActive: boolean; isSynthetic: boolean; activeEntry?: ActiveSessionEntry }
+  ) => {
     if (onConversationClick) {
-      onConversationClick(summary.id, summary.agentId);
+      onConversationClick(item, context);
     }
   };
 
@@ -72,20 +157,19 @@ export function RecentConversationsPanel({
 
       {/* Conversations List */}
       <div className="flex-1 overflow-y-auto px-2 pb-8 scrollbar-hide">
-        {loading && summaries.length === 0 ? (
+        {loading && displaySummaries.length === 0 ? (
           <div className="py-2 text-center text-xs text-slate-400">Loading...</div>
-        ) : summaries.length === 0 ? (
+        ) : displaySummaries.length === 0 ? (
           <div className="py-2 text-center text-xs text-slate-400">
             No recent sessions
           </div>
         ) : (
           <div className="space-y-1">
-            {summaries.map(summary => {
-              const isActive = Boolean(activeSessions[summary.id]);
+            {displaySummaries.map(({ summary, isActive, isSynthetic, activeEntry }) => {
               return (
                 <button
                   key={summary.id}
-                  onClick={() => handleConversationClick(summary)}
+                  onClick={() => handleConversationClick(summary, { isActive, isSynthetic, activeEntry })}
                   className="group relative w-full rounded-lg p-2 text-left transition-all hover:bg-slate-900/40"
                 >
                   <div className="flex flex-col gap-1">
@@ -100,13 +184,13 @@ export function RecentConversationsPanel({
                         <MessageCircle size={12} className="mt-0.5 flex-shrink-0 text-slate-400" />
                       )}
                       <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
-                        {summary.title}
+                        {summary.title || (isActive ? 'Active session' : 'Session')}
                       </div>
                     </div>
                     <div className="flex items-center gap-2 text-[10px] text-slate-400">
                       <span className="flex-shrink-0">{summary.agentName}</span>
                       <span className="flex-shrink-0">•</span>
-                      <span className="flex-shrink-0">{formatRelativeTime(new Date(summary.lastActivity))}</span>
+                      <span className="flex-shrink-0">{formatRelativeTime(summary.lastActivity)}</span>
                     </div>
                     {isActive && (
                       <div className="flex items-center gap-2 text-[10px] font-semibold text-emerald-300">
@@ -130,7 +214,7 @@ export function RecentConversationsPanel({
       </div>
 
       {/* Bottom fade effect to indicate scrollable content */}
-      {summaries.length > 0 && (
+      {displaySummaries.length > 0 && (
         <div
           className="pointer-events-none absolute inset-x-0 bottom-0 h-12 rounded-b-[18px] bg-gradient-to-t from-slate-900/40 via-slate-900/10 to-transparent dark:from-slate-900/45 dark:via-slate-900/18"
         />

@@ -1472,14 +1472,40 @@ export class RemoteAccessService extends EventEmitter {
 
 
   /**
+   * Get cloudflared binary path (bundled or system)
+   */
+  private getCloudflaredPath(): string {
+    // Check if running in bundled Electron app
+    if (process.resourcesPath) {
+      const bundledPath = path.join(process.resourcesPath, 'bin', 'cloudflared');
+      if (fs.existsSync(bundledPath)) {
+        this.log(`✅ Using bundled cloudflared: ${bundledPath}`);
+        return bundledPath;
+      }
+    }
+
+    // Check user installation directory
+    const userInstallPath = path.join(require('os').homedir(), '.aglit-ai', 'bin', 'cloudflared');
+    if (fs.existsSync(userInstallPath)) {
+      this.log(`✅ Using user-installed cloudflared: ${userInstallPath}`);
+      return userInstallPath;
+    }
+
+    // Fall back to system PATH
+    this.log(`✅ Using system cloudflared from PATH`);
+    return 'cloudflared';
+  }
+
+  /**
    * Ensure cloudflared is installed
    */
   private async ensureCloudflaredInstalled(): Promise<void> {
     // Check if cloudflared is available
     try {
+      const cloudflaredPath = this.getCloudflaredPath();
       const { exec } = require('child_process');
       await new Promise((resolve, reject) => {
-        exec('cloudflared --version', (error: any) => {
+        exec(`"${cloudflaredPath}" --version`, (error: any) => {
           if (error) {
             reject(new Error('cloudflared not found'));
           } else {
@@ -1575,13 +1601,16 @@ export class RemoteAccessService extends EventEmitter {
 
       console.log(`🌐 [Tunnel] Creating tunnel for agent ${agentId} pointing to localhost:${agentPort}`);
 
+      // Get cloudflared binary path (bundled or system)
+      const cloudflaredPath = this.getCloudflaredPath();
+
       // Start cloudflared process - simple TryCloudflare tunnel
       const args = [
         'tunnel',
         '--url', `http://localhost:${agentPort}`
       ];
 
-      const tunnelProcess = spawn('cloudflared', args, {
+      const tunnelProcess = spawn(cloudflaredPath, args, {
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true  // Detach from parent process to survive restarts
       });

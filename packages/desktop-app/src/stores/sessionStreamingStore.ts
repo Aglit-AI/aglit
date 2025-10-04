@@ -1,12 +1,20 @@
 import { create } from 'zustand';
 
-interface ActiveSessionEntry {
+interface ActiveSessionMetadata {
+  agentId?: string;
+  agentName?: string;
+  title?: string;
+  provider?: string;
+  lastActivity?: number;
+}
+
+interface ActiveSessionEntry extends ActiveSessionMetadata {
   startedAt: number;
 }
 
 interface SessionStreamingState {
   activeSessions: Record<string, ActiveSessionEntry>;
-  markActive: (sessionId: string) => void;
+  markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => void;
   markComplete: (sessionId: string) => void;
   replaceSessionId: (currentId: string, nextId: string) => void;
   isActive: (sessionId: string) => boolean;
@@ -16,14 +24,25 @@ interface SessionStreamingState {
 export const useSessionStreamingStore = create<SessionStreamingState>((set, get) => ({
   activeSessions: {},
 
-  markActive: (sessionId: string) => {
+  markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => {
     if (!sessionId) return;
-    set(state => ({
-      activeSessions: {
-        ...state.activeSessions,
-        [sessionId]: state.activeSessions[sessionId] ?? { startedAt: Date.now() }
-      }
-    }));
+    set(state => {
+      const existingEntry = state.activeSessions[sessionId];
+      const startedAt = existingEntry?.startedAt ?? Date.now();
+      const nextEntry: ActiveSessionEntry = {
+        ...existingEntry,
+        ...metadata,
+        startedAt,
+        lastActivity: metadata?.lastActivity ?? Date.now()
+      };
+
+      return {
+        activeSessions: {
+          ...state.activeSessions,
+          [sessionId]: nextEntry
+        }
+      };
+    });
   },
 
   markComplete: (sessionId: string) => {
@@ -58,3 +77,5 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
 
   clearAll: () => set({ activeSessions: {} })
 }));
+
+export type { ActiveSessionEntry, ActiveSessionMetadata };

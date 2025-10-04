@@ -104,7 +104,13 @@ export function DetailHeader({
                   <ExamplePhraseCarousel
                     phrases={allPhrases}
                     variant="action-hint"
-                    onClick={() => actionWithPhrases.onClick()}
+                    onClick={(phrase) => {
+                      if (actionWithPhrases.onPhraseClick) {
+                        actionWithPhrases.onPhraseClick(phrase);
+                      } else {
+                        actionWithPhrases.onClick();
+                      }
+                    }}
                   />
                 ) : null;
               })()}

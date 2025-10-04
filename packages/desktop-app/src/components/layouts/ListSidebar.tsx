@@ -189,8 +189,9 @@ export function ListSidebar<T extends BaseListItem>({
       return measuredHeight;
     });
 
+    // Batch state updates to avoid setState in render
     if (!hasMeasurements && shouldVirtualize) {
-      setHasMeasurements(true);
+      queueMicrotask(() => setHasMeasurements(true));
     }
   }, [virtualItems, allItems, shouldVirtualize, hasMeasurements]);
 
@@ -337,7 +338,7 @@ export function ListSidebar<T extends BaseListItem>({
                         {section.description}
                       </div>
                     )}
-                    <div className="flex flex-col gap-2">
+                    <div className="flex flex-col gap-2" key={`section-items-${section.id}`}>
                       {section.items.map((item, index) => {
                         const isSelected = selectedId === item.id;
                         return (
