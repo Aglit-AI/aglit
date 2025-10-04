@@ -245,12 +245,11 @@ done`;
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const codexCliPath = PathManager.getCodexCliPath();
 
-    const env = {
-      ...process.env,
+    const env = this.getCommandEnvironment({
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       AGLIT_SESSION_ID: sessionId,
-    };
+    });
 
     // Use current working directory for CLI execution, session path only for storage
     const workingDirectory = process.cwd();
@@ -444,12 +443,11 @@ done`;
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const codexCliPath = PathManager.getCodexCliPath();
     const workingDirectory = process.cwd();
-    const env = {
-      ...process.env,
+    const env = this.getCommandEnvironment({
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       AGLIT_SESSION_ID: sessionId,
-    };
+    });
 
     const conversationPrefill = prefillMessage ?? this.buildConversationHistoryPrefill(sessionPath);
     const combinedPrompt = conversationPrefill
@@ -504,12 +502,11 @@ done`;
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const codexCliPath = PathManager.getCodexCliPath();
     const workingDirectory = process.cwd();
-    const env = {
-      ...process.env,
+    const env = this.getCommandEnvironment({
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       AGLIT_SESSION_ID: sessionId,
-    };
+    });
 
     const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
     const sandboxReadDirs = this.getSandboxReadOnlyDirectories([path.dirname(codexCliPath)]);

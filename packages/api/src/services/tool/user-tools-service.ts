@@ -10,6 +10,7 @@ import { ToolRegistry } from '../../tools/tool-registry';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { ToolsProviderService } from './tools-provider-service';
 import { ensureToolDirectory, getToolIndexEntry, resolveToolDirectory } from '../../utils/tool-filesystem';
+import { initToolRepo, commitToolVersion, getCurrentCommit } from '../../utils/tool-git';
 
 type StoredToolDefinition = {
   id: string;
@@ -30,6 +31,7 @@ interface StoredCustomToolRecord {
   testCases: any[];
   version: number;
   isLatest: boolean;
+  commitId?: string;
 }
 
 interface CustomToolsStorage {
@@ -57,6 +59,7 @@ export interface CustomToolApiModel {
   testCases: any[];
   version: number;
   isLatest: boolean;
+  commitId?: string;
   storage?: {
     sessionId?: string;
     relativePath?: string;
@@ -332,6 +335,7 @@ export class UserToolsService {
       testCases: record.testCases,
       version: record.version || 0,
       isLatest: record.isLatest || true,
+      commitId: record.commitId,
       storage,
     };
   }
@@ -373,6 +377,18 @@ export class UserToolsService {
     this.ensureDefaultImplementationFiles(toolId);
 
     console.log(`💾 [USER-TOOLS] Created record with ID: ${toolId}`);
+
+    // Initialize git repo and create commit
+    const toolDir = resolveToolDirectory(toolId);
+    if (toolDir) {
+      try {
+        const commitResult = await commitToolVersion(toolDir, 0, `Initial version of ${record.tool.name}`);
+        record.commitId = commitResult.oid;
+        console.log(`📝 [USER-TOOLS] Created git commit: ${commitResult.oid}`);
+      } catch (error) {
+        console.error(`[USER-TOOLS] Failed to create git commit:`, error);
+      }
+    }
 
     // Create metadata for new tool
     const metadata: VersionedToolMetadata = {
@@ -446,6 +462,22 @@ export class UserToolsService {
     // Create new version
     const newVersion = metadata.latestVersion + 1;
     const record = this.createRecord(userId, payload, existing, toolId, newVersion);
+
+    // Create git commit for the new version
+    const toolDir = resolveToolDirectory(toolId);
+    if (toolDir) {
+      try {
+        const commitResult = await commitToolVersion(
+          toolDir,
+          newVersion,
+          `Version ${newVersion} of ${record.tool.name}`
+        );
+        record.commitId = commitResult.oid;
+        console.log(`📝 [USER-TOOLS] Created git commit: ${commitResult.oid} for version ${newVersion}`);
+      } catch (error) {
+        console.error(`[USER-TOOLS] Failed to create git commit:`, error);
+      }
+    }
 
     // Mark previous version as not latest
     if (existing) {

@@ -6,6 +6,7 @@ import {
   resolveToolDirectory,
   touchToolIndexEntry
 } from '../../../../utils/tool-filesystem';
+import { commitToolVersion } from '../../../../utils/tool-git';
 import { ToolExecutionContext } from '../../../tool-registry';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
@@ -49,7 +50,8 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
         success: { type: 'boolean', description: 'Update operation success status' },
         toolId: { type: 'string', description: 'Updated tool ID' },
         updatedFiles: { type: 'array', items: { type: 'string' }, description: 'List of updated files' },
-        backupPath: { type: 'string', description: 'Backup directory path' }
+        backupPath: { type: 'string', description: 'Backup directory path' },
+        commitId: { type: 'string', description: 'Git commit ID for this version' }
       },
       required: ['success', 'toolId', 'updatedFiles']
     };
@@ -178,24 +180,49 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
         }
       }
 
+      // Get version number for git commit
+      let version = 0;
+      let commitId: string | undefined;
+
+      if (this.userToolsService && typeof this.userToolsService.getCustomToolMetadata === 'function') {
+        try {
+          const toolMetadata = await this.userToolsService.getCustomToolMetadata('default-user', toolId);
+          version = toolMetadata?.latestVersion ?? 0;
+        } catch (error) {
+          console.warn('[UpdateToolTool] Could not get version from metadata:', error);
+        }
+      }
+
+      // Create git commit
+      try {
+        const commitResult = await commitToolVersion(toolPath, version, `Version ${version} of ${metadata.name || toolId}`);
+        commitId = commitResult.oid;
+        console.log(`📝 [UpdateToolTool] Created git commit: ${commitId}`);
+      } catch (error) {
+        console.error(`[UpdateToolTool] Failed to create git commit:`, error);
+      }
+
       const result = {
         success: true,
         toolId,
-        updatedFiles
+        updatedFiles,
+        commitId
       };
 
       touchToolIndexEntry(toolId);
 
       this.logExecution('Tool updated successfully', {
         toolId,
-        filesUpdated: updatedFiles.length
+        filesUpdated: updatedFiles.length,
+        commitId
       });
 
       return this.createSuccessResult(
         result,
         `Tool "${toolId}" updated successfully!\n\n` +
         `Updated files:\n${updatedFiles.map(f => `  - ${f}`).join('\n')}\n\n` +
-        `Tool location: ${toolPath}`
+        `Tool location: ${toolPath}` +
+        (commitId ? `\nCommit ID: ${commitId}` : '')
       );
     } catch (error) {
       return this.createErrorResult(`Failed to update tool: ${error}`);

@@ -110,6 +110,7 @@ export abstract class BaseCommandHandler {
     }
     this.commandEnv = {
       ...process.env,
+      ...this.getContainerEnvironmentVars(),
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
     };
 
@@ -120,6 +121,123 @@ export abstract class BaseCommandHandler {
 
   abstract execute(agentId: string): Promise<void>;
   abstract executeDirectly(): Promise<void>;
+
+  /**
+   * Check if agent requires container isolation based on security settings
+   */
+  protected async requiresContainer(agentId: string): Promise<boolean> {
+    try {
+      // Call backend API to get agent configuration
+      const agentConfig = await this.getAgentConfig(agentId);
+
+      if (!agentConfig) {
+        return false;
+      }
+
+      // Check if agent has a terminal profile with executionMode: "container"
+      if (agentConfig.securityConfig?.terminalProfileId) {
+        const terminalProfile = await this.getTerminalProfile(agentConfig.securityConfig.terminalProfileId);
+
+        if (terminalProfile?.settings?.securitySettings?.executionMode === 'container') {
+          if (this.verbose) {
+            console.log(`🐳 [BaseCommandHandler] Agent uses terminal profile "${terminalProfile.name}" with container mode`);
+          }
+          return true;
+        }
+      }
+
+      // Fallback: Check agent's direct security settings
+      if (!agentConfig.securitySettings) {
+        return false;
+      }
+
+      const settings = agentConfig.securitySettings;
+
+      // Check if agent has any security restrictions that require container
+      const hasCommandRestrictions = Array.isArray(settings.allowedCommands) &&
+        settings.allowedCommands.length > 0 &&
+        !settings.allowedCommands.includes('*');
+
+      const hasReadRestrictions = Array.isArray(settings.allowedReadDirectories) &&
+        settings.allowedReadDirectories.length > 0 &&
+        !settings.allowedReadDirectories.includes('*');
+
+      const hasWriteRestrictions = Array.isArray(settings.allowedWriteDirectories) &&
+        settings.allowedWriteDirectories.length > 0 &&
+        !settings.allowedWriteDirectories.includes('*');
+
+      return hasCommandRestrictions || hasReadRestrictions || hasWriteRestrictions;
+    } catch (error) {
+      if (this.verbose) {
+        console.warn(`⚠️  [BaseCommandHandler] Failed to check agent security settings: ${error}`);
+      }
+      return false;
+    }
+  }
+
+  /**
+   * Get agent configuration via IPC/HTTP
+   */
+  protected async getAgentConfig(agentId: string): Promise<any> {
+    try {
+      // Try Electron IPC first (production)
+      if (typeof window !== 'undefined' && (window as any).electronAPI) {
+        const result = await (window as any).electronAPI.invoke('api', {
+          method: 'GET',
+          path: `/agents/${agentId}`
+        });
+        return result.agent || result;
+      }
+
+      // Fallback to HTTP (development/CLI context)
+      const apiUrl = process.env.AGLIT_API_URL || 'http://localhost:49117';
+      const response = await fetch(`${apiUrl}/agents/${agentId}`);
+
+      if (!response.ok) {
+        throw new Error(`Failed to fetch agent config: ${response.statusText}`);
+      }
+
+      const data = await response.json();
+      return data.agent || data;
+    } catch (error) {
+      if (this.verbose) {
+        console.warn(`⚠️  [BaseCommandHandler] Failed to fetch agent config: ${error}`);
+      }
+      return null;
+    }
+  }
+
+  /**
+   * Get terminal profile configuration via IPC/HTTP
+   */
+  protected async getTerminalProfile(profileId: string): Promise<any> {
+    try {
+      // Try Electron IPC first (production)
+      if (typeof window !== 'undefined' && (window as any).electronAPI) {
+        const result = await (window as any).electronAPI.invoke('api', {
+          method: 'GET',
+          path: `/terminals/profiles/${profileId}`
+        });
+        return result.profile || result;
+      }
+
+      // Fallback to HTTP (development/CLI context)
+      const apiUrl = process.env.AGLIT_API_URL || 'http://localhost:49117';
+      const response = await fetch(`${apiUrl}/terminals/profiles/${profileId}`);
+
+      if (!response.ok) {
+        throw new Error(`Failed to fetch terminal profile: ${response.statusText}`);
+      }
+
+      const data = await response.json();
+      return data.profile || data;
+    } catch (error) {
+      if (this.verbose) {
+        console.warn(`⚠️  [BaseCommandHandler] Failed to fetch terminal profile: ${error}`);
+      }
+      return null;
+    }
+  }
 
   protected async runCommand(command: string, description?: string, options?: { ignoreDryRun?: boolean }): Promise<string> {
     if (this.verbose && description) {
@@ -164,6 +282,17 @@ export abstract class BaseCommandHandler {
 
   protected generateServerName(agentId: string): string {
     return `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  }
+
+  /**
+   * Get the command environment with container variables preserved
+   * Child classes should use this when spawning processes to ensure container context is maintained
+   */
+  protected getCommandEnvironment(additionalVars?: Record<string, string>): NodeJS.ProcessEnv {
+    return {
+      ...(this.commandEnv || process.env),
+      ...(additionalVars || {})
+    };
   }
 
   protected async backupExistingServers(provider: 'codex' | 'claude'): Promise<void> {
@@ -1304,5 +1433,87 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
     } catch (error) {
       throw error instanceof Error ? error : new Error(String(error));
     }
+  }
+
+  /**
+   * Detect if we're running in a container environment (Docker, Podman, etc.)
+   * Returns true if container indicators are found in the environment
+   */
+  private detectContainerEnvironment(): boolean {
+    const containerIndicators = [
+      'DOCKER_HOST',
+      'DOCKER_CONTAINER',
+      'CONTAINER_ID',
+      'KUBERNETES_SERVICE_HOST',
+      'PODMAN_VERSION',
+      'COLIMA_HOME',
+      'LIMA_HOME'
+    ];
+
+    return containerIndicators.some(indicator => process.env[indicator]);
+  }
+
+  /**
+   * Extract container-related environment variables to pass to spawned processes
+   * This ensures spawned processes run in the same container context as the parent
+   */
+  private getContainerEnvironmentVars(): Record<string, string> {
+    if (!this.detectContainerEnvironment()) {
+      return {};
+    }
+
+    const containerVars: Record<string, string> = {};
+
+    // Docker-related environment variables
+    const dockerVars = [
+      'DOCKER_HOST',
+      'DOCKER_CERT_PATH',
+      'DOCKER_TLS_VERIFY',
+      'DOCKER_CONTEXT',
+      'DOCKER_CONTAINER',
+      'DOCKER_CONFIG'
+    ];
+
+    // Container runtime variables
+    const containerVars_ = [
+      'CONTAINER_ID',
+      'CONTAINER_NAME',
+      'PODMAN_VERSION',
+      'COLIMA_HOME',
+      'LIMA_HOME'
+    ];
+
+    // Kubernetes variables
+    const k8sVars = [
+      'KUBERNETES_SERVICE_HOST',
+      'KUBERNETES_SERVICE_PORT'
+    ];
+
+    // Shell and terminal environment
+    const shellVars = [
+      'SHELL',
+      'TERM',
+      'TERM_PROGRAM',
+      'TERM_PROGRAM_VERSION',
+      'COLORTERM'
+    ];
+
+    const allVars = [...dockerVars, ...containerVars_, ...k8sVars, ...shellVars];
+
+    for (const varName of allVars) {
+      const value = process.env[varName];
+      if (value !== undefined) {
+        containerVars[varName] = value;
+      }
+    }
+
+    if (this.verbose && Object.keys(containerVars).length > 0) {
+      console.log(`🐳 [Container Environment] Detected container context, preserving ${Object.keys(containerVars).length} environment variables`);
+      if (this.debug) {
+        console.log(`   Preserved vars: ${Object.keys(containerVars).join(', ')}`);
+      }
+    }
+
+    return containerVars;
   }
 }

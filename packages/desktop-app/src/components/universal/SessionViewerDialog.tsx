@@ -63,51 +63,8 @@ export function SessionViewerDialog({
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [showRawJson, setShowRawJson] = useState<Set<number>>(new Set());
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
-  const [thoughtExpanded, setThoughtExpanded] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const wasAtBottomRef = useRef(true);
-
-  const STATUS_LINE_REGEX = /^\s*\[[^\]]*\]\s*(tokens used:|thinking)/i;
-
-  const filterStatusLines = (value: string): string =>
-    value
-      .split('\n')
-      .filter(line => !STATUS_LINE_REGEX.test(line.trim()))
-      .join('\n');
-
-  const sanitizedStreamingOutput = useMemo(() => filterStatusLines(streamingOutput), [streamingOutput]);
-  const hasThinkingLog = thinkingLog.length > 0;
-
-  // Extract system prompt separately
-  const systemPrompt = useMemo(() => {
-    const systemEntry = thinkingLog.find(entry => entry.id === 'system-prompt');
-    return systemEntry?.text || '';
-  }, [thinkingLog]);
-
-  const thinkingLogAsText = useMemo(() => {
-    if (!hasThinkingLog) {
-      return '';
-    }
-
-    return thinkingLog
-      .filter(entry => entry.id !== 'system-prompt') // Exclude system prompt from thinking log
-      .map(entry => entry.text)
-      .join('\n')
-      .replace(/\r/g, '');
-  }, [thinkingLog, hasThinkingLog]);
-
-  const streamingDisplay = useMemo(() => {
-    const trimmedStreaming = sanitizedStreamingOutput.trim();
-    if (trimmedStreaming) {
-      return sanitizedStreamingOutput;
-    }
-
-    if (thinkingLogAsText.trim()) {
-      return filterStatusLines(thinkingLogAsText);
-    }
-
-    return '';
-  }, [sanitizedStreamingOutput, thinkingLogAsText]);
 
   const latestAssistantMessage = useMemo(() => {
     if (!session?.messages) {
@@ -121,6 +78,23 @@ export function SessionViewerDialog({
     return null;
   }, [session?.messages]);
 
+  // Extract system prompt from messages to display at top
+  const systemPrompt = useMemo(() => {
+    if (!session?.messages) {
+      console.log('🔍 [SessionViewerDialog] No messages in session');
+      return null;
+    }
+    console.log(`🔍 [SessionViewerDialog] Session has ${session.messages.length} messages`);
+    const systemMessage = session.messages.find(msg => msg.role === 'system');
+    if (systemMessage) {
+      console.log(`✅ [SessionViewerDialog] Found system message: ${systemMessage.content.substring(0, 100)}...`);
+    } else {
+      console.log('❌ [SessionViewerDialog] No system message found in messages');
+      console.log('   Message roles:', session.messages.map(m => m.role).join(', '));
+    }
+    return systemMessage?.content || null;
+  }, [session?.messages]);
+
   const timelineItems = useMemo(() => {
     if (!isOpen || !session) {
       return [] as Array<{ type: 'message' | 'tool'; timestamp: Date; data: any }>;
@@ -130,14 +104,21 @@ export function SessionViewerDialog({
 
     if (session.messages) {
       session.messages.forEach(message => {
-        items.push({ type: 'message', timestamp: new Date(message.timestamp), data: message });
+        // Skip system messages - they're displayed separately at the top
+        if (message.role !== 'system') {
+          items.push({ type: 'message', timestamp: new Date(message.timestamp), data: message });
+        }
       });
     }
 
     if (session.toolExecutions) {
+      console.log(`🔍 [SessionViewerDialog] Received ${session.toolExecutions.length} tool executions:`, session.toolExecutions);
       session.toolExecutions.forEach(execution => {
+        console.log(`🔧 [SessionViewerDialog] Tool: ${execution.toolName}, args:`, execution.arguments, 'result:', execution.result);
         items.push({ type: 'tool', timestamp: new Date(execution.timestamp), data: execution });
       });
+    } else {
+      console.log(`⚠️  [SessionViewerDialog] No toolExecutions in session`);
     }
 
     items.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
@@ -166,12 +147,6 @@ export function SessionViewerDialog({
       wasAtBottomRef.current = true;
     };
   }, [isOpen]);
-
-  useEffect(() => {
-    if (!hasThinkingLog) {
-      setThoughtExpanded(false);
-    }
-  }, [hasThinkingLog]);
 
   // Auto-scroll to bottom when messages or tools update (only if user is already at bottom)
   useEffect(() => {
@@ -238,7 +213,6 @@ export function SessionViewerDialog({
     return new Date(date).toLocaleString();
   };
 
-  const formatThinkingTimestamp = (date: Date) => new Date(date).toLocaleTimeString();
 
   const followUpProviderOptions = providerOptions ?? [
     { value: 'claude' as const, label: 'Claude' },
@@ -384,36 +358,38 @@ export function SessionViewerDialog({
             willChange: 'transform',
           }}
         >
+          {/* System Prompt Section - Always show at top if present */}
+          {systemPrompt && (
+            <div className="flex justify-end mb-4">
+              <div className="w-2/3 p-4 rounded-lg bg-slate-700/30 border border-slate-600/40">
+                <div className="flex items-center gap-2 mb-2">
+                  <MessageCircle size={14} className="text-slate-400" />
+                  <span className="text-xs font-semibold uppercase text-slate-300">
+                    System Prompt
+                  </span>
+                </div>
+                <div className="text-sm text-slate-200 max-h-[10rem] overflow-y-auto leading-relaxed whitespace-pre-wrap">
+                  {systemPrompt}
+                </div>
+              </div>
+            </div>
+          )}
+
           {filteredTimeline.length > 0 ? (
             <div className="space-y-4">
-              {/* System Prompt Message */}
-              {systemPrompt && (
-                <div className="flex justify-end">
-                  <div className="max-w-[66%] p-4 rounded-lg bg-slate-700/30 border border-slate-600/40">
-                    <div className="flex items-center gap-2 mb-2">
-                      <MessageCircle size={14} className="text-slate-400" />
-                      <span className="text-xs font-semibold uppercase text-slate-300">
-                        System
-                      </span>
-                    </div>
-                    <div className="text-sm text-slate-200 max-h-[7.5rem] overflow-y-auto leading-relaxed whitespace-pre-wrap">
-                      {systemPrompt}
-                    </div>
-                  </div>
-                </div>
-              )}
 
               {filteredTimeline.map((item, index) => {
                 if (item.type === 'message') {
                   const message = item.data;
                   const isUserMessage = message.role === 'user';
                   const isAssistantMessage = message.role === 'assistant';
+                  const isSystemMessage = message.role === 'system';
                   const timestamp = message.timestamp instanceof Date
                     ? message.timestamp.toISOString()
                     : String(message.timestamp);
                   const messageKey = `${timestamp}-${index}`;
                   const messageText = typeof message.content === 'string'
-                    ? filterStatusLines(message.content)
+                    ? message.content
                     : '';
                   const userLines = isUserMessage && typeof messageText === 'string'
                     ? messageText.split(/\r?\n/)
@@ -432,8 +408,6 @@ export function SessionViewerDialog({
                   const hiddenUserLineCount = shouldScrollUser ? Math.max(totalUserLines - 5, 0) : 0;
                   const collapseButtonLabel = isCollapsed ? 'Expand' : 'Collapse';
                   const showGradientOverlay = isCollapsed && shouldCollapseAssistant;
-                  const isLatestAssistantMessage = isAssistantMessage && latestAssistantMessage === message;
-                  const shouldAttachThoughtLog = hasThinkingLog && isLatestAssistantMessage;
                   const collapseButton = shouldAllowCollapse ? (
                     <button
                       type="button"
@@ -448,10 +422,10 @@ export function SessionViewerDialog({
                   return (
                     <div
                       key={`message-${index}`}
-                      className={`flex ${isUserMessage ? 'justify-end' : 'justify-start'}`}
+                      className={(isUserMessage || isSystemMessage) ? 'flex justify-end' : 'flex justify-start'}
                     >
                       <div
-                        className={`max-w-[66%] p-4 rounded-lg ${
+                        className={`w-2/3 p-4 rounded-lg ${
                           isUserMessage
                             ? 'bg-blue-500/10 border border-blue-500/20'
                             : isAssistantMessage
@@ -478,37 +452,6 @@ export function SessionViewerDialog({
                             {formatTimestamp(message.timestamp)}
                           </span>
                         </div>
-                        {shouldAttachThoughtLog && (
-                          <div className="mb-3 border border-emerald-500/30 rounded-lg bg-emerald-500/10">
-                            <button
-                              type="button"
-                              onClick={() => setThoughtExpanded(prev => !prev)}
-                              className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold text-emerald-200/80 hover:text-emerald-100 transition-colors"
-                            >
-                              <span>Thought process ({thinkingLog.length})</span>
-                              <span className="flex items-center gap-1">
-                                {thoughtExpanded ? <ChevronUp size={12} className="text-emerald-200/80" /> : <ChevronDown size={12} className="text-emerald-200/80" />}
-                              </span>
-                            </button>
-                            {thoughtExpanded && (
-                              <div className="px-3 py-2 text-xs text-emerald-100 space-y-2 max-h-48 overflow-y-auto border-t border-emerald-500/20 bg-slate-950/40">
-                                {thinkingLog.map(entry => {
-                                  const text = entry.text.replace(/^\[[^\]]*\]\s*/, '');
-                                  return (
-                                    <div key={entry.id} className="flex items-start gap-3">
-                                      <span className="text-emerald-300 font-mono text-[10px] whitespace-nowrap pt-0.5">
-                                        {formatThinkingTimestamp(entry.timestamp)}
-                                      </span>
-                                      <span className={entry.kind === 'status' ? 'text-emerald-200/70 italic' : 'text-emerald-100'}>
-                                        {text}
-                                      </span>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        )}
 
                         <div
                           className={`relative ${isCollapsed ? 'max-h-40 overflow-hidden' : shouldScrollUser ? 'max-h-40 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent' : ''}`}
@@ -554,10 +497,8 @@ export function SessionViewerDialog({
                   };
 
                   return (
-                    <div
-                      key={`tool-${index}`}
-                      className="max-w-[66%] p-4 rounded-lg bg-purple-500/10 border border-purple-500/20"
-                    >
+                    <div key={`tool-${index}`} className="flex justify-start">
+                      <div className="w-2/3 p-4 rounded-lg bg-purple-500/10 border border-purple-500/20">
                       <button
                         onClick={() => toggleToolExpanded(index)}
                         className="w-full text-left"
@@ -650,6 +591,7 @@ export function SessionViewerDialog({
                           )}
                         </div>
                       )}
+                      </div>
                     </div>
                   );
                 }
@@ -658,8 +600,8 @@ export function SessionViewerDialog({
               {/* Thinking indicator while streaming */}
               {isStreaming && (
                 <div className="flex justify-start">
-                  <div className="max-w-[66%] p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-                    <div className="flex items-center gap-2 mb-2">
+                  <div className="w-2/3 p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
+                    <div className="flex items-center gap-2">
                       <Bot size={14} className="text-emerald-400" />
                       <span className="text-xs font-semibold uppercase text-emerald-300">
                         {session.agentName}
@@ -670,57 +612,6 @@ export function SessionViewerDialog({
                         <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
                         <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
                       </span>
-                    </div>
-
-                    {hasThinkingLog && (
-                      <div className="mb-3 border border-emerald-500/30 rounded-lg bg-emerald-500/10">
-                        <button
-                          type="button"
-                          onClick={() => setThoughtExpanded(prev => !prev)}
-                          className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold text-emerald-200/80 hover:text-emerald-100 transition-colors"
-                        >
-                          <span>Thought process ({thinkingLog.length})</span>
-                          <span className="flex items-center gap-1">
-                            {thoughtExpanded ? <ChevronUp size={12} className="text-emerald-200/80" /> : <ChevronDown size={12} className="text-emerald-200/80" />}
-                          </span>
-                        </button>
-                        {thoughtExpanded && (
-                          <div className="px-3 py-2 text-xs text-emerald-100 space-y-2 max-h-40 overflow-y-auto border-t border-emerald-500/20 bg-slate-950/40">
-                            {thinkingLog.map(entry => {
-                              const text = entry.text.replace(/^\[[^\]]*\]\s*/, '');
-                              return (
-                                <div key={entry.id} className="flex items-start gap-3">
-                                  <span className="text-emerald-300 font-mono text-[10px] whitespace-nowrap pt-0.5">
-                                    {formatThinkingTimestamp(entry.timestamp)}
-                                  </span>
-                                  <span className={entry.kind === 'status' ? 'text-emerald-200/70 italic' : 'text-emerald-100'}>
-                                    {text}
-                                  </span>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    <div
-                      ref={node => {
-                        if (node) {
-                          node.scrollTop = node.scrollHeight;
-                        }
-                      }}
-                      className="text-sm text-emerald-100 bg-slate-950/40 border border-emerald-500/20 rounded-lg p-3 overflow-x-auto overflow-y-auto max-w-none max-h-32"
-                    >
-                      {streamingDisplay.trim() ? (
-                        <MarkdownRenderer
-                          content={streamingDisplay}
-                          className="text-sm text-emerald-100 prose prose-invert prose-sm leading-relaxed"
-                          enableBreaks
-                        />
-                      ) : (
-                        <div className="text-sm italic text-emerald-200/70">Awaiting response…</div>
-                      )}
                     </div>
                   </div>
                 </div>

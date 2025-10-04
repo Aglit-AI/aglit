@@ -39,6 +39,8 @@ export interface BrowserSession {
   runtime: 'chromium' | 'electron';
   electronApp?: ElectronApplication;
   debuggingPort?: number;
+  tracingSupported: boolean;
+  tracingActive: boolean;
 }
 
 interface BrowserProfileSessionRecord {
@@ -696,7 +698,9 @@ export class BrowserService {
         createdAt: new Date(),
         runtime,
         electronApp,
-        debuggingPort
+        debuggingPort,
+        tracingSupported: false,
+        tracingActive: false
       };
 
       this.sessions.set(sessionId, session);
@@ -1233,6 +1237,16 @@ app.on('window-all-closed', () => {
       throw new Error(`Session not found: ${sessionId}`);
     }
 
+    if (!session.tracingSupported) {
+      console.log(`ℹ️ [BrowserService] Tracing not supported for session ${sessionId}; skipping trace save.`);
+      return null;
+    }
+
+    if (!session.tracingActive) {
+      console.log(`ℹ️ [BrowserService] Tracing already stopped for session ${sessionId}; skipping duplicate stop.`);
+      return null;
+    }
+
     try {
       const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
       const traceDataPath = path.join(sessionPath, 'trace-data');
@@ -1249,6 +1263,7 @@ app.on('window-all-closed', () => {
       const tempTracePath = path.join(traceDataPath, `trace-${timestamp}.zip`);
 
       await session.context.tracing.stop({ path: tempTracePath });
+      session.tracingActive = false;
 
       // Extract trace data from zip and organize into folder structure
       await this.extractTraceZip(tempTracePath, traceDataPath);
@@ -1258,6 +1273,10 @@ app.on('window-all-closed', () => {
 
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to save trace data:`, error);
+      session.tracingActive = false;
+      if (error instanceof Error && /Must start tracing/i.test(error.message)) {
+        session.tracingSupported = false;
+      }
       return null;
     }
   }
@@ -1301,6 +1320,16 @@ app.on('window-all-closed', () => {
       return null;
     }
 
+    if (!session.tracingSupported) {
+      console.log(`ℹ️ [BrowserService] Tracing not supported for session ${sessionId}; skipping snapshot.`);
+      return null;
+    }
+
+    if (!session.tracingActive) {
+      console.log(`ℹ️ [BrowserService] Tracing inactive for session ${sessionId}; skipping snapshot.`);
+      return null;
+    }
+
     try {
       const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
       const traceDataPath = path.join(sessionPath, 'trace-data');
@@ -1314,6 +1343,7 @@ app.on('window-all-closed', () => {
 
       // Use chunk() to get a partial trace without stopping
       await session.context.tracing.stop({ path: snapshotPath });
+      session.tracingActive = false;
 
       // Extract the trace data into organized folders
       await this.extractTraceZip(snapshotPath, traceDataPath);
@@ -1325,11 +1355,31 @@ app.on('window-all-closed', () => {
         sources: true,
         title: `Session-${session.sessionId}-Agent-${session.agentId}-Continued`
       });
+      session.tracingActive = true;
+      session.tracingSupported = true;
 
       return snapshotPath;
 
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to take trace snapshot:`, error);
+
+      if (!session.tracingActive) {
+        try {
+          await session.context.tracing.start({
+            screenshots: true,
+            snapshots: true,
+            sources: true,
+            title: `Session-${session.sessionId}-Agent-${session.agentId}-Recovery`
+          });
+          session.tracingActive = true;
+          session.tracingSupported = true;
+        } catch (restartError) {
+          console.warn(`⚠️ [BrowserService] Failed to restart tracing after snapshot error:`, restartError);
+          session.tracingActive = false;
+          session.tracingSupported = false;
+        }
+      }
+
       return null;
     }
   }
@@ -1758,6 +1808,28 @@ app.on('window-all-closed', () => {
     const networkPath = path.join(capturePath, 'network-requests');
     await fs.promises.mkdir(networkPath, { recursive: true });
 
+    if (!session.tracingSupported || !session.tracingActive) {
+      const infoContent = [
+        '=== NETWORK DATA CAPTURE ===',
+        '',
+        'Tracing is currently unavailable for this session, so network requests could not be extracted automatically.',
+        session.tracingSupported
+          ? 'Tracing was previously initialized but is no longer active. Restart the browser tracing to capture fresh network data.'
+          : 'This browser context does not support Playwright tracing, so network captures are disabled for this session runtime.',
+        '',
+        'Timestamp: ' + new Date().toISOString(),
+        'Session: ' + session.sessionId
+      ].join('\n');
+
+      await fs.promises.writeFile(
+        path.join(networkPath, '_tracing_unavailable.txt'),
+        infoContent,
+        'utf-8'
+      );
+
+      return;
+    }
+
     try {
       // Stop trace, dump it, extract network data, then restart
       const sessionPath = this.getSessionFolderPath(session.sessionId, session.agentId);
@@ -1771,6 +1843,7 @@ app.on('window-all-closed', () => {
 
       // Stop trace and save to file
       await session.context.tracing.stop({ path: tempTracePath });
+      session.tracingActive = false;
 
       // Extract network data from the trace file
       await this.extractNetworkFromTrace(session, networkPath);
@@ -1783,9 +1856,28 @@ app.on('window-all-closed', () => {
         sources: true,
         title: `Session-${session.sessionId}-Agent-${session.agentId}-Continued`
       });
+      session.tracingActive = true;
+      session.tracingSupported = true;
 
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to capture network data from trace:`, error);
+
+      if (!session.tracingActive) {
+        try {
+          await session.context.tracing.start({
+            screenshots: true,
+            snapshots: true,
+            sources: true,
+            title: `Session-${session.sessionId}-Agent-${session.agentId}-Recovery`
+          });
+          session.tracingActive = true;
+          session.tracingSupported = true;
+        } catch (restartError) {
+          console.warn(`⚠️ [BrowserService] Failed to restart tracing after network capture error:`, restartError);
+          session.tracingActive = false;
+          session.tracingSupported = false;
+        }
+      }
 
       // Fallback: create info file explaining the situation
       const infoContent = [
@@ -2172,18 +2264,31 @@ Remember: This data persists until the browser session is closed. Use it to unde
    * Set up native Playwright tracing for comprehensive interaction capture
    */
   private async setupNativeTracing(session: BrowserSession): Promise<void> {
+    const tracing = session.context?.tracing as BrowserContext['tracing'] | undefined;
+
+    if (!tracing || typeof tracing.start !== 'function' || typeof tracing.stop !== 'function') {
+      session.tracingSupported = false;
+      session.tracingActive = false;
+      console.warn(`⚠️ [BrowserService] Native tracing is not supported for this context; skipping trace initialization.`);
+      return;
+    }
+
     try {
       // Start comprehensive tracing
-      await session.context.tracing.start({
+      await tracing.start({
         screenshots: true,    // Screenshot at each action
         snapshots: true,      // DOM state at each step
         sources: true,        // Include source code context
         title: `Session-${session.sessionId}-Agent-${session.agentId}`
       });
 
+      session.tracingSupported = true;
+      session.tracingActive = true;
       console.log(`🎬 [BrowserService] Native tracing started for session: ${session.sessionId}`);
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to start native tracing:`, error);
+      session.tracingSupported = false;
+      session.tracingActive = false;
     }
   }
 
@@ -2210,32 +2315,46 @@ Remember: This data persists until the browser session is closed. Use it to unde
       // Take an explicit screenshot first (before stopping tracing)
       const screenshotPath = await this.capturePeriodicScreenshot(sessionId, timestamp);
 
-      // For on-demand analysis dumps, create a lightweight trace without extraction
-      // This speeds up the process significantly since we don't need the full trace data
-      try {
-        await session.context.tracing.stopChunk({ path: dumpPath });
-        console.log(`📝 [BrowserService] Trace chunk saved to: ${dumpPath} (${(await fs.promises.stat(dumpPath)).size} bytes)`);
+      const tracingReady = session.tracingSupported && session.tracingActive;
 
-        // Skip expensive trace extraction for analysis dumps - we'll use live network logs instead
-        // This speeds up analysis significantly
+      if (tracingReady) {
+        // For on-demand analysis dumps, create a lightweight trace without extraction
+        // This speeds up the process significantly since we don't need the full trace data
+        try {
+          if (typeof session.context.tracing.stopChunk === 'function') {
+            await session.context.tracing.stopChunk({ path: dumpPath });
+            const stats = await fs.promises.stat(dumpPath).catch(() => null);
+            if (stats) {
+              console.log(`📝 [BrowserService] Trace chunk saved to: ${dumpPath} (${stats.size} bytes)`);
+            }
 
-        // Start a new chunk to continue recording without interruption
-        await session.context.tracing.startChunk({
-          title: `Session-${session.sessionId}-Agent-${session.agentId}-Analysis-${timestamp}`
-        });
-      } catch (chunkError) {
-        // Fallback to stop/start if chunk method fails
-        console.log(`📝 [BrowserService] Chunk method failed, using fallback stop/start:`, chunkError);
+            if (typeof session.context.tracing.startChunk === 'function') {
+              await session.context.tracing.startChunk({
+                title: `Session-${session.sessionId}-Agent-${session.agentId}-Analysis-${timestamp}`
+              });
+            }
+          } else {
+            throw new Error('Tracing chunk API not available');
+          }
+        } catch (chunkError) {
+          // Fallback to stop/start if chunk method fails
+          console.log(`📝 [BrowserService] Chunk method failed, using fallback stop/start:`, chunkError);
 
-        await session.context.tracing.stop({ path: dumpPath });
-        // Skip extraction here too for speed
+          await session.context.tracing.stop({ path: dumpPath });
+          session.tracingActive = false;
 
-        await session.context.tracing.start({
-          screenshots: true,
-          snapshots: true,
-          sources: true,
-          title: `Session-${session.sessionId}-Agent-${session.agentId}-Analysis-${timestamp}`
-        });
+          // Skip extraction here too for speed
+          await session.context.tracing.start({
+            screenshots: true,
+            snapshots: true,
+            sources: true,
+            title: `Session-${session.sessionId}-Agent-${session.agentId}-Analysis-${timestamp}`
+          });
+          session.tracingActive = true;
+          session.tracingSupported = true;
+        }
+      } else {
+        console.log(`ℹ️ [BrowserService] Skipping periodic trace dump for session ${sessionId} because tracing is ${session.tracingSupported ? 'inactive' : 'unsupported'}.`);
       }
 
       // Save current network and console logs with screenshot info for immediate analysis

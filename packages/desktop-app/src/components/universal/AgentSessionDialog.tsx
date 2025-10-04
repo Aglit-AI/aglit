@@ -85,43 +85,7 @@ export function AgentSessionDialog({
   const replaceActiveSessionId = useSessionStreamingStore(state => state.replaceSessionId);
   const agentName = agent?.name || agentId;
 
-  const STATUS_LINE_REGEX = /^\s*\[[^\]]*\]\s*(tokens used:|thinking)/i;
-
-  const filterStatusLines = (value: string): string =>
-    value
-      .split('\n')
-      .filter(line => !STATUS_LINE_REGEX.test(line.trim()))
-      .join('\n');
-
-  // Extract only actual LLM text content, removing UI decorations
-  const extractLLMText = (value: string): string => {
-    const lines = value.split('\n');
-    const filteredLines: string[] = [];
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-
-      // Skip empty lines
-      if (!trimmed) continue;
-
-      // Skip UI decoration patterns (but preserve tool execution info)
-      if (trimmed.match(/^[─┌┐└┘├┤┬┴┼⎿]+$/)) continue; // Box drawing characters (entire line)
-      if (trimmed.match(/^[─]{10,}$/)) continue; // Long horizontal lines
-      if (trimmed.match(/^[☐☒☑]/)) continue; // Todo checkbox lines (anywhere on line)
-      if (trimmed.match(/^\s*Try\s+["'].*["']\s*$/)) continue; // "Try" suggestions
-      if (trimmed.match(/\(esc to interrupt|ctrl\+t to hide todos\)/i)) continue; // Status bar
-      if (trimmed.match(/^·\s+/)) continue; // Bullet points for todos
-      if (trimmed.match(/^⎿\s+[☐☒☑]/)) continue; // Todo tree branches with checkboxes
-      if (trimmed.match(/^\d+s\s*$/)) continue; // Elapsed time (e.g., "58s")
-      if (trimmed.match(/^\s*↓\s*\d+\.?\d*[kK]?\s+tokens\s*$/)) continue; // Token counts (e.g., "↓ 1.7k tokens")
-      if (trimmed.match(/^\[\d{4}-\d{2}-\d{2}T[\d:]+\]\s+tokens used:/i)) continue; // [2025-10-03T21:28:27] tokens used: 5,266
-
-      // Keep actual content (including tool execution lines like "aglit-tool-builder.test_tool(...)")
-      filteredLines.push(line);
-    }
-
-    return filteredLines.join('\n');
-  };
+  // No longer needed - JSON mode provides clean text output
 
   const normalizeProvider = useCallback((value: string | undefined): Provider => {
     if (value && value.toLowerCase() === 'codex') {
@@ -513,72 +477,12 @@ export function AgentSessionDialog({
         }
 
         if (event.type === 'thinking_full_replace') {
-          const normalizedChunk = typeof event.data === 'string'
-            ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-            : '';
-
-          if (!normalizedChunk.trim()) {
-            setCurrentSession(prev => prev
-              ? { ...prev, lastActivity: new Date() }
-              : prev);
-            return;
-          }
-
-          // Full replace: just set the output directly (don't accumulate)
-          const cleaned = extractLLMText(normalizedChunk);
-          streamingAccumulator = cleaned; // Store cleaned version
-          setStreamingOutput(cleaned);
-
-          // Don't populate thinking log for full_replace - it's shown in streamingOutput
-          // This prevents duplicate/accumulated display
-
-          setCurrentSession(prev => prev
-            ? { ...prev, lastActivity: new Date() }
-            : prev);
-
+          // No longer used with JSON mode - thinking is not streamed
           return;
         }
 
         if (event.type === 'thinking') {
-          const normalizedChunk = typeof event.data === 'string'
-            ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-            : '';
-
-          if (!normalizedChunk.trim()) {
-            setCurrentSession(prev => prev
-              ? { ...prev, lastActivity: new Date() }
-              : prev);
-            return;
-          }
-
-          if (providerForRequest === 'claude') {
-            // Claude now uses thinking_full_replace; ignore legacy streaming chunks.
-            return;
-          }
-
-          const kind: ThinkingLogEntry['kind'] = normalizedChunk.toLowerCase().includes('tokens used')
-            ? 'status'
-            : 'thinking';
-
-          setThinkingLog(prev => {
-            if (prev.length > 0 && prev[prev.length - 1].text === normalizedChunk) {
-              return prev;
-            }
-
-            const entry: ThinkingLogEntry = {
-              id: typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${prev.length}`,
-              text: normalizedChunk,
-              timestamp: new Date(),
-              kind
-            };
-
-            return [...prev, entry];
-          });
-
-          setCurrentSession(prev => prev
-            ? { ...prev, lastActivity: new Date() }
-            : prev);
-
+          // No longer used with JSON mode - thinking is not streamed
           return;
         }
 
@@ -594,22 +498,67 @@ export function AgentSessionDialog({
             return;
           }
 
-          if (providerForRequest === 'codex') {
-            streamingAccumulator += normalizedChunk;
-            setStreamingOutput(filterStatusLines(streamingAccumulator));
-          } else {
-            const filtered = filterStatusLines(normalizedChunk);
-            streamingAccumulator = filtered;
-            setStreamingOutput(filtered);
-          }
-          setCurrentSession(prev => prev
-            ? { ...prev, lastActivity: new Date() }
-            : prev);
+          // JSON mode provides clean text - no filtering needed
+          streamingAccumulator += normalizedChunk;
+          setStreamingOutput(streamingAccumulator);
 
-          if (providerForRequest === 'codex') {
-            codexStreamBufferRef.current += normalizedChunk;
-          }
+          // Update messages in real-time during streaming
+          setCurrentSession(prev => {
+            if (!prev) return prev;
+            const messages = prev.messages ? [...prev.messages] : [];
 
+            // Find the last assistant message and update it, or create a new one
+            const lastMessageIndex = messages.length - 1;
+            const lastMessage = messages[lastMessageIndex];
+
+            if (lastMessage && lastMessage.role === 'assistant') {
+              // Update existing streaming message
+              messages[lastMessageIndex] = {
+                ...lastMessage,
+                content: streamingAccumulator,
+                timestamp: new Date()
+              };
+            } else {
+              // Create new streaming message
+              messages.push({
+                role: 'assistant',
+                content: streamingAccumulator,
+                timestamp: new Date()
+              });
+            }
+
+            return {
+              ...prev,
+              messages,
+              lastActivity: new Date()
+            };
+          });
+
+          codexStreamBufferRef.current += normalizedChunk;
+
+          return;
+        }
+
+        if (event.type === 'message_added') {
+          // Codex sends separate message events for each reasoning step
+          console.log('💬 [AgentSessionDialog] New message added:', event.message);
+          setCurrentSession(prev => {
+            if (!prev) return prev;
+            const messages = prev.messages ? [...prev.messages] : [];
+
+            // Add the new message to the list
+            messages.push({
+              role: event.message.role,
+              content: event.message.content,
+              timestamp: new Date(event.message.timestamp)
+            });
+
+            return {
+              ...prev,
+              messages,
+              lastActivity: new Date()
+            };
+          });
           return;
         }
 
@@ -693,31 +642,11 @@ export function AgentSessionDialog({
           }
           console.log('✅ [AgentSessionDialog] Session completed', event);
 
-          const finalRawOutput = providerForRequest === 'codex'
-            ? codexStreamBufferRef.current
-            : streamingAccumulator;
-          const finalSegment = filterStatusLines(finalRawOutput).trim();
-
-          if (finalSegment) {
-            setCurrentSession(prev => {
-              if (!prev) return prev;
-              const messages = prev.messages ? [...prev.messages] : [];
-              messages.push({
-                role: 'assistant',
-                content: finalSegment,
-                timestamp: new Date()
-              });
-              return {
-                ...prev,
-                messages,
-                lastActivity: new Date()
-              };
-            });
-          } else {
-            setCurrentSession(prev => prev
-              ? { ...prev, lastActivity: new Date() }
-              : prev);
-          }
+          // Messages are already added during streaming via 'output' events
+          // Just update last activity and clean up streaming state
+          setCurrentSession(prev => prev
+            ? { ...prev, lastActivity: new Date() }
+            : prev);
 
           codexStreamBufferRef.current = '';
           streamingAccumulator = '';
@@ -1028,7 +957,6 @@ export function AgentSessionDialog({
         session={currentSession}
         isStreaming={loading}
         streamingOutput={streamingOutput}
-        thinkingLog={thinkingLog}
         onAbort={loading ? handleCancel : undefined}
         followUpMessage={message}
         onFollowUpMessageChange={setMessage}
