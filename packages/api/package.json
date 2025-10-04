@@ -34,6 +34,7 @@
     "googleapis": "^128.0.0",
     "helmet": "^7.1.0",
     "html-to-text": "^9.0.5",
+    "isomorphic-git": "^1.25.0",
     "mime": "^4.1.0",
     "ngrok": "^5.0.0-beta.2",
     "node-fetch": "^3.3.2",

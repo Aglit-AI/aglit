@@ -28,7 +28,7 @@ export interface ContainerBackend {
   isAvailable(): Promise<boolean>;
   createSession(sessionId: string, workingDirectory: string, securityOptions?: ContainerSecurityOptions): Promise<ContainerSession>;
   executeCommand(containerId: string, command: string): Promise<ContainerExecutionResult>;
-  openTerminalWindow(containerId: string, profileName: string, sessionId: string, securityOptions?: ContainerSecurityOptions): Promise<void>;
+  openTerminalWindow(containerId: string, profileName: string, sessionId: string, securityOptions?: ContainerSecurityOptions, autoRunCommand?: string): Promise<void>;
   destroySession(containerId: string): Promise<void>;
   cleanupAllSessions(): Promise<void>;
   start?(): Promise<void>;
@@ -155,17 +155,32 @@ export class DockerContainerBackend implements ContainerBackend {
 
     try {
       const homeDir = require('os').homedir();
+      const path = require('path');
+
+      // Import PathManager to get Node.js and CLI paths
+      const { PathManager } = require('@aglit-ai/types');
+      const nodeExecutable = PathManager.getNodeExecutablePath();
+      const claudeCliPath = PathManager.getClaudeCliPath();
+      const codexCliPath = PathManager.getCodexCliPath();
+
+      // Get directories containing the executables
+      const nodeDir = path.dirname(nodeExecutable);
+      const claudeCliDir = path.dirname(claudeCliPath);
+      const codexCliDir = path.dirname(codexCliPath);
 
       const dockerCommand = [
         'docker run -d',
         '--name', containerId,
         '-v', `${workingDirectory}:/workspace:rw`,
-        '-v', `${homeDir}/.claude.json:/root/.claude.json:ro`,
-        '-v', `${homeDir}/.anthropic:/root/.anthropic:ro`,
+        '-v', `${homeDir}/.claude.json:/root/.claude.json:rw`,
+        '-v', `${homeDir}/.anthropic:/root/.anthropic:rw`,
+        '-v', `${homeDir}/.config/codex:/root/.config/codex:rw`,
+        '-v', `${claudeCliDir}:/usr/local/claude-cli:ro`,
+        '-v', `${codexCliDir}:/usr/local/codex-cli:ro`,
         '--tmpfs', '/tmp:rw,size=50m',
         '-w /workspace',
         'alpine:latest',
-        'sh -c "apk add --no-cache bash coreutils findutils grep util-linux file >/dev/null 2>&1 && exec tail -f /dev/null"'
+        'sh -c "apk add --no-cache bash coreutils findutils grep util-linux file nodejs npm >/dev/null 2>&1 && exec tail -f /dev/null"'
       ];
 
       await execAsync(dockerCommand.join(' '));
@@ -243,17 +258,32 @@ export class DockerContainerBackend implements ContainerBackend {
     const containerId = `terminal-${sessionId}-${Date.now()}`;
 
     const homeDir = require('os').homedir();
+    const path = require('path');
+
+    // Import PathManager to get Node.js and CLI paths
+    const { PathManager } = require('@aglit-ai/types');
+    const nodeExecutable = PathManager.getNodeExecutablePath();
+    const claudeCliPath = PathManager.getClaudeCliPath();
+    const codexCliPath = PathManager.getCodexCliPath();
+
+    // Get directories containing the executables
+    const nodeDir = path.dirname(nodeExecutable);
+    const claudeCliDir = path.dirname(claudeCliPath);
+    const codexCliDir = path.dirname(codexCliPath);
 
     const dockerCommand = [
       'docker run -d',
       '--name', containerId,
       '-v', `${workingDirectory}:/workspace:rw`,
-      '-v', `${homeDir}/.claude.json:/root/.claude.json:ro`,
-      '-v', `${homeDir}/.anthropic:/root/.anthropic:ro`,
+      '-v', `${homeDir}/.claude.json:/root/.claude.json:rw`,
+      '-v', `${homeDir}/.anthropic:/root/.anthropic:rw`,
+      '-v', `${homeDir}/.config/codex:/root/.config/codex:rw`,
+      '-v', `${claudeCliDir}:/usr/local/claude-cli:ro`,
+      '-v', `${codexCliDir}:/usr/local/codex-cli:ro`,
       '--tmpfs', '/tmp:rw,size=50m',
       '-w /workspace',
       'alpine:latest',
-      'sh -c "apk add --no-cache bash coreutils findutils grep util-linux file >/dev/null 2>&1 && exec tail -f /dev/null"'
+      'sh -c "apk add --no-cache bash coreutils findutils grep util-linux file nodejs npm >/dev/null 2>&1 && exec tail -f /dev/null"'
     ];
 
     await execAsync(dockerCommand.join(' '));
@@ -301,7 +331,7 @@ export class DockerContainerBackend implements ContainerBackend {
         (securityOptions?.allowedCommands || [])
           .map(cmd => cmd.trim())
           .filter(Boolean)
-          .concat('bash')
+          .concat('bash', 'node', 'npm')  // Always include bash, node, and npm for CLI execution
       )
     );
 
@@ -382,7 +412,8 @@ export class DockerContainerBackend implements ContainerBackend {
     containerId: string,
     profileName: string,
     sessionId: string,
-    securityOptions?: ContainerSecurityOptions
+    securityOptions?: ContainerSecurityOptions,
+    autoRunCommand?: string
   ): Promise<void> {
     // Ensure allowlist is applied before opening interactive shell
     await this.configureCommandAllowlist(containerId, securityOptions);
@@ -391,7 +422,35 @@ export class DockerContainerBackend implements ContainerBackend {
       ? `export PATH=${this.sandboxBinDir}`
       : '';
 
-    const innerParts = [pathExport, 'cd /workspace', 'exec bash'].filter(Boolean);
+    // If autoRunCommand is provided, translate host paths to container paths
+    let shellCommand = autoRunCommand || 'exec bash';
+    if (autoRunCommand) {
+      const path = require('path');
+      const { PathManager } = require('@aglit-ai/types');
+
+      // Get host paths
+      const nodeExecutable = PathManager.getNodeExecutablePath();
+      const claudeCliPath = PathManager.getClaudeCliPath();
+      const codexCliPath = PathManager.getCodexCliPath();
+
+      // Get basenames
+      const claudeCliBasename = path.basename(claudeCliPath);
+      const codexCliBasename = path.basename(codexCliPath);
+
+      // Replace host paths with container paths
+      // Node.js is installed in the container, so use 'node' from PATH
+      // Claude CLI and Codex CLI are mounted at /usr/local/{cli-name}/
+      shellCommand = autoRunCommand
+        .replace(nodeExecutable, 'node')
+        .replace(claudeCliPath, `/usr/local/claude-cli/${claudeCliBasename}`)
+        .replace(codexCliPath, `/usr/local/codex-cli/${codexCliBasename}`);
+
+      console.log(`🔄 [DockerBackend] Translated command for container:`);
+      console.log(`   Host: ${autoRunCommand}`);
+      console.log(`   Container: ${shellCommand}`);
+    }
+
+    const innerParts = [pathExport, 'cd /workspace', shellCommand].filter(Boolean);
     const innerCommand = innerParts.join(' && ');
     const attachCommand = `docker exec -it ${containerId} /bin/sh -lc ${JSON.stringify(innerCommand)}`;
 

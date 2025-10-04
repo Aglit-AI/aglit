@@ -20,6 +20,7 @@ export interface TerminalSecurityOptions {
   environmentVariables?: Record<string, string>;
   executionMode?: 'container' | 'unrestricted';
   headless?: boolean; // Whether to open a visible terminal window
+  autoRunCommand?: string; // Command to run automatically when terminal opens
 }
 
 export interface TerminalSession {
@@ -813,7 +814,8 @@ export class TerminalService {
                   session.containerSession!.containerId,
                   agentName,
                   sessionId,
-                  options
+                  options,
+                  options.autoRunCommand
                 );
                 console.log(`✅ [TerminalService] Container terminal window opened for session: ${sessionId}`);
               } catch (terminalError) {

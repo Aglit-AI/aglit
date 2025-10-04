@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { ensureToolDirectory, sanitizeSessionId, ToolDirectoryInfo } from '../../../../utils/tool-filesystem';
+import { commitToolVersion } from '../../../../utils/tool-git';
 import { ToolExecutionContext } from '../../../tool-registry';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
@@ -15,6 +16,7 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
   createdFiles: string[];
   metadata: Record<string, unknown>;
   notes: string[];
+  commitId?: string;
 };
 
 /**
@@ -60,7 +62,8 @@ export class CreateToolTool extends BaseAgentBuilderTool {
         type: { type: 'string', enum: ['script', 'actions'], description: 'Created tool type' },
         createdFiles: { type: 'array', items: { type: 'string' }, description: 'Files generated on disk' },
         metadata: { type: 'object', description: 'Captured metadata about the new tool (schemas, configuration)' },
-        notes: { type: 'array', items: { type: 'string' }, description: 'Helpful follow-up instructions for the user' }
+        notes: { type: 'array', items: { type: 'string' }, description: 'Helpful follow-up instructions for the user' },
+        commitId: { type: 'string', description: 'Git commit ID for this version' }
       },
       required: ['toolId', 'toolPath', 'entryPoint', 'type']
     };
@@ -93,7 +96,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
         return this.createErrorResult(`A custom tool named "${name}" already exists. Choose a different name.`);
       }
 
-      const creation = this.writeToolFiles({
+      const creation = await this.writeToolFiles({
         name,
         description,
         categories,
@@ -129,7 +132,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
     }
   }
 
-  private writeToolFiles(params: {
+  private async writeToolFiles(params: {
     name: string;
     description: string;
     categories: string[];
@@ -138,7 +141,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
     outputSchema: Record<string, unknown>;
     sessionId?: string;
     existingToolIds: Set<string>;
-  }): WriteToolResult {
+  }): Promise<WriteToolResult> {
     const homeDir = os.homedir();
     const toolsRoot = path.join(homeDir, '.aglit-ai', 'tools');
     fs.mkdirSync(toolsRoot, { recursive: true });
@@ -205,6 +208,16 @@ export class CreateToolTool extends BaseAgentBuilderTool {
 
     notes.push('Use update_tool to iterate on the entry script or supporting assets within this folder.');
 
+    // Create git commit
+    let commitId: string | undefined;
+    try {
+      const commitResult = await commitToolVersion(toolPath, 0, `Initial version of ${params.name}`);
+      commitId = commitResult.oid;
+      console.log(`📝 [CreateToolTool] Created git commit: ${commitId}`);
+    } catch (error) {
+      console.error(`[CreateToolTool] Failed to create git commit:`, error);
+    }
+
     return {
       toolId,
       toolPath,
@@ -212,7 +225,8 @@ export class CreateToolTool extends BaseAgentBuilderTool {
       type: params.type as 'script' | 'actions',
       createdFiles,
       metadata,
-      notes
+      notes,
+      commitId
     };
   }
   private generateToolId(name: string, toolsRoot: string, sessionId: string | undefined, existingToolIds: Set<string>): string {

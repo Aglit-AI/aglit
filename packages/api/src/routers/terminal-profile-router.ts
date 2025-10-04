@@ -471,7 +471,8 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         workingDirectory: effectiveWorkingDirectory,
         environmentVariables: securitySettings.environmentVariables || {},
         executionMode: selectedExecutionMode,
-        headless: false // Open visible terminal window
+        headless: false, // Open visible terminal window
+        autoRunCommand: launchCommand // Pass the command to run in the terminal
       };
 
       if (!options.allowedReadDirectories || options.allowedReadDirectories.length === 0) {

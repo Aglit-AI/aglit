@@ -1246,13 +1246,31 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         let cliPath: string;
         let args: string[];
 
+        // Build the effective query with system prompt if this is the first message
+        let effectiveQuery = query;
+        if (!hasConversationHistory && systemPromptForSession) {
+          effectiveQuery = `System: ${systemPromptForSession}\n\n${query}`;
+        }
+
         if (effectiveProvider === 'claude') {
           cliPath = PathManager.getClaudeCliPath();
           const sessionFlag = hasConversationHistory ? '--resume' : '--session-id';
-          args = [sessionFlag, actualSessionId, '--dangerously-skip-permissions', query];
+          args = [
+            '--print',
+            '--output-format', 'stream-json',
+            '--verbose',
+            sessionFlag, actualSessionId,
+            '--dangerously-skip-permissions',
+            effectiveQuery
+          ];
         } else if (effectiveProvider === 'codex') {
           cliPath = PathManager.getCodexCliPath();
-          args = ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox'];
+          args = [
+            'exec',
+            '--experimental-json',
+            '--skip-git-repo-check',
+            '--dangerously-bypass-approvals-and-sandbox'
+          ];
         } else {
           throw new Error(`Unknown provider: ${effectiveProvider}`);
         }
@@ -1272,7 +1290,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
               return null;
             }
 
-            const lines = raw.split(/\r?\n/).slice(-20);
+            const lines = raw.split(/\r?\n/);
+            console.log(`📜 [AgentRouter] Codex conversation history: ${lines.length} total lines in conversation.jsonl`);
             const transcriptParts: string[] = [];
 
             for (const line of lines) {
@@ -1332,6 +1351,13 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           ? buildCodexConversationPrefill()
           : null;
 
+        if (effectiveProvider === 'codex') {
+          console.log(`📜 [AgentRouter] Codex conversation prefill ${codexConversationPrefill ? `built (${codexConversationPrefill.length} chars)` : 'is null (no history)'}`);
+          if (codexConversationPrefill) {
+            console.log(`📜 [AgentRouter] Prefill preview: ${codexConversationPrefill.substring(0, 200)}...`);
+          }
+        }
+
         let codexPromptForLogging: string | null = null;
 
         if (effectiveProvider === 'codex') {
@@ -1371,9 +1397,16 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             cliPath = resolvedFallback;
           }
 
+          // Build the full prompt with conversation history and the effective query
+          // (effectiveQuery already includes system prompt if this is the first message)
           const combinedPrompt = codexConversationPrefill
-            ? `${codexConversationPrefill}\n\nNew request: ${originalQuery}`
-            : String(originalQuery);
+            ? `${codexConversationPrefill}\n\nNew request: ${effectiveQuery}`
+            : effectiveQuery;
+
+          console.log(`📝 [AgentRouter] Codex final prompt (${combinedPrompt.length} chars):`);
+          console.log(`   - Has conversation prefill: ${!!codexConversationPrefill}`);
+          console.log(`   - Effective query: ${effectiveQuery.substring(0, 100)}...`);
+          console.log(`   - Combined prompt preview: ${combinedPrompt.substring(0, 300)}...`);
 
           codexPromptForLogging = combinedPrompt;
           args.push(combinedPrompt);
@@ -1797,91 +1830,20 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           childProcess.stdin?.end();
         }
 
-        // Watch for tool-use/*.json files to stream tool execution events in real-time
+        // Tool execution events now come through JSON streaming - no file watcher needed
+        // Keep minimal variables for legacy code that's not removed yet
         const toolUseDir = path.join(sessionPath, 'tool-use');
         const processedToolFiles = new Set<string>();
-        let watcher: any = null;
-        let latestToolTimestamp: Date | null = null; // Track latest tool execution time
-
-        // Ensure tool-use directory exists
         if (!fs.existsSync(toolUseDir)) {
           fs.mkdirSync(toolUseDir, { recursive: true });
         }
 
-        try {
-          watcher = fs.watch(toolUseDir, (eventType: string, filename: string) => {
-            if (!filename || !filename.endsWith('.json')) return;
-            if (processedToolFiles.has(filename)) return; // Skip already processed files
-
-            const toolFilePath = path.join(toolUseDir, filename);
-
-            try {
-              // Check if file exists and is readable
-              if (!fs.existsSync(toolFilePath)) return;
-
-              // Read and parse the tool file
-              const toolFileContent = fs.readFileSync(toolFilePath, 'utf-8');
-              const toolData = JSON.parse(toolFileContent);
-
-              // Mark as processed
-              processedToolFiles.add(filename);
-
-              // Extract timestamp from filename (format: 2025-10-01T16-51-58Z_id.json)
-              const timestampMatch = filename.match(/^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)/);
-              const timestamp = timestampMatch
-                ? timestampMatch[1].replace(/-(\d{2})-(\d{2})Z$/, ':$1:$2Z') // Convert back to ISO format
-                : new Date().toISOString();
-
-              // Track the latest tool timestamp for assistant message ordering
-              const toolTimestamp = new Date(timestamp);
-              if (!latestToolTimestamp || toolTimestamp > latestToolTimestamp) {
-                latestToolTimestamp = toolTimestamp;
-              }
-
-              // Extract tool execution info from Claude CLI format
-              const toolExecution = {
-                id: filename.replace('.json', ''),
-                toolName: toolData.request?.toolName || 'unknown',
-                arguments: toolData.request?.arguments || {},
-                timestamp
-              };
-
-              console.log('🔧 [One-shot] Tool execution detected:', toolExecution.toolName);
-
-              // Tool-use files are written when complete, so send both start and complete events
-              // Send tool_start event
-              safeWrite({
-                type: 'tool_start',
-                data: toolExecution
-              });
-
-              // Send tool_complete event with full tool data (request + response)
-              const toolComplete = {
-                ...toolExecution,
-                result: toolData.response,
-                isError: toolData.isError || false,
-                // Include full tool data for raw JSON view
-                fullToolData: toolData
-              };
-
-              console.log('✅ [One-shot] Tool execution completed:', toolExecution.toolName);
-
-              safeWrite({
-                type: 'tool_complete',
-                data: toolComplete
-              });
-            } catch (parseError) {
-              console.warn('⚠️ [One-shot] Failed to parse tool file:', filename, parseError);
-            }
-          });
-
-          console.log('👀 [AgentRouter] Watching for tool-use files in:', toolUseDir);
-        } catch (watchError) {
-          console.warn('⚠️ [AgentRouter] Failed to setup file watcher:', watchError);
-        }
-
         const isCodexProvider = effectiveProvider === 'codex';
         const isClaudeProvider = effectiveProvider === 'claude';
+
+        // Track tool executions for persistence to conversation.jsonl
+        const toolExecutions: any[] = [];
+
         let codexLineBuffer = '';
         let codexPendingTool: CodexToolExecutionState | null = null;
         let lastClaudeThinkingSnapshot = '';
@@ -1894,6 +1856,26 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             return JSON.parse(value);
           } catch (_) {
             return null;
+          }
+        };
+
+        // Helper to log assistant messages immediately to conversation.jsonl
+        const logAssistantMessage = (content: string) => {
+          if (!content.trim()) return;
+
+          try {
+            const assistantLogEntry = {
+              role: 'assistant',
+              content,
+              timestamp: new Date().toISOString(),
+              metadata: {
+                provider: effectiveProvider,
+                mode: 'one-shot'
+              }
+            };
+            fs.appendFileSync(conversationLogPath, JSON.stringify(assistantLogEntry) + '\n', 'utf-8');
+          } catch (error) {
+            console.warn('⚠️ [AgentRouter] Failed to log assistant message:', error);
           }
         };
 
@@ -1999,11 +1981,25 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
             fs.writeFileSync(filePath, JSON.stringify(toolData, null, 2), 'utf-8');
 
-            const completionDate = new Date(toolState.completedAtIso || toolState.startedAtIso || Date.now());
-            if (!Number.isNaN(completionDate.getTime())) {
-              if (!latestToolTimestamp || completionDate > latestToolTimestamp) {
-                latestToolTimestamp = completionDate;
-              }
+            try {
+              const toolLogEntry = {
+                role: 'tool',
+                tool_name: toolState.toolName,
+                tool_use_id: toolState.id,
+                content: normalizedResponse || '',
+                arguments: toolState.arguments,
+                is_error: Boolean(toolState.isError || normalizedResponse.isError),
+                timestamp: timestampIso,
+                metadata: {
+                  provider: effectiveProvider,
+                  mode: 'one-shot',
+                  ...(associatedSessionId ? { sessionId: associatedSessionId } : {}),
+                  ...(associatedAgentId ? { agentId: associatedAgentId } : {})
+                }
+              };
+              fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
+            } catch (logError) {
+              console.warn('⚠️ [AgentRouter] Failed to log Codex tool execution:', logError);
             }
 
             const completeEvent = {
@@ -2137,79 +2133,255 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         };
 
         // Stream stdout chunks in real-time
+        // JSON line buffer for parsing NDJSON events
+        let jsonLineBuffer = '';
+
+        // Stream stdout chunks in real-time (now parsing JSON events)
         const handleStdoutChunk = (rawChunk: string) => {
           const strippedChunk = stripAnsi(rawChunk);
           if (!strippedChunk.trim()) {
             return;
           }
 
-          if (!isClaudeProvider) {
-            console.log('📤 [One-shot/stdout RAW]', rawChunk.replace(/\n/g, '\\n'));
-            console.log('📤 [One-shot/stdout Clean]', strippedChunk.replace(/\n/g, '\\n'));
-          }
+          // Add to line buffer
+          jsonLineBuffer += strippedChunk;
 
-          if (isCodexProvider) {
-            assistantOutput += strippedChunk;
-            if (strippedChunk) {
-              processCodexChunk(strippedChunk);
-              if (strippedChunk.trim()) {
-                safeWrite({ type: 'output', data: strippedChunk });
+          // Process complete JSON lines
+          let newlineIndex = jsonLineBuffer.indexOf('\n');
+          while (newlineIndex !== -1) {
+            const line = jsonLineBuffer.slice(0, newlineIndex).trim();
+            jsonLineBuffer = jsonLineBuffer.slice(newlineIndex + 1);
+
+            // Skip non-JSON lines (stderr debug messages, etc)
+            if (!line.startsWith('{')) {
+              console.log('📤 [Non-JSON output]', line);
+              newlineIndex = jsonLineBuffer.indexOf('\n');
+              continue;
+            }
+
+            // Parse JSON event
+            try {
+              const event = JSON.parse(line);
+
+              if (isClaudeProvider) {
+                // Handle Claude JSON events
+                if (event.type === 'system' && event.subtype === 'init') {
+                  // Session initialization (debug only, don't send to frontend)
+                  console.log('✅ [Claude] Session init:', event.session_id);
+                } else if (event.type === 'assistant' && event.message?.content) {
+                  // Process message content array
+                  for (const content of event.message.content) {
+                    if (content.type === 'tool_use') {
+                      // Tool execution start
+                      const toolStartData = {
+                        id: content.id,
+                        toolName: content.name,
+                        arguments: content.input,
+                        timestamp: new Date()
+                      };
+
+                      // Track for persistence (will be merged with result later)
+                      toolExecutions.push(toolStartData);
+
+                      safeWrite({
+                        type: 'tool_start',
+                        data: toolStartData
+                      });
+                    } else if (content.type === 'text' && content.text) {
+                      // Assistant text output - log immediately as separate message
+                      logAssistantMessage(content.text);
+                      assistantOutput += content.text;
+                      safeWrite({ type: 'output', data: content.text });
+                    }
+                  }
+                } else if (event.type === 'user' && event.message?.content) {
+                  // Handle user messages (which contain tool_result)
+                  for (const content of event.message.content) {
+                    if (content.type === 'tool_result') {
+                      // Tool execution complete - merge with existing tool_use entry
+                      const existingTool = toolExecutions.find(t => t.id === content.tool_use_id);
+                      if (existingTool) {
+                        // Merge result into existing entry
+                        existingTool.result = content.content;
+                        existingTool.isError = content.is_error || false;
+                        existingTool.completedAt = new Date();
+
+                        // Log tool to conversation.jsonl immediately with result
+                        try {
+                          const toolLogEntry = {
+                            role: 'tool',
+                            tool_name: existingTool.toolName,
+                            tool_use_id: existingTool.id,
+                            content: existingTool.result || '',
+                            arguments: existingTool.arguments,
+                            is_error: existingTool.isError || false,
+                            timestamp: existingTool.timestamp.toISOString(),
+                            metadata: {
+                              provider: effectiveProvider,
+                              mode: 'one-shot'
+                            }
+                          };
+                          fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
+                          console.log(`📝 [Claude] Logged tool result for ${existingTool.toolName}`);
+                        } catch (error) {
+                          console.warn('⚠️  [AgentRouter] Failed to log tool execution:', error);
+                        }
+
+                        safeWrite({
+                          type: 'tool_complete',
+                          data: {
+                            id: existingTool.id,
+                            toolName: existingTool.toolName,
+                            arguments: existingTool.arguments,
+                            result: existingTool.result,
+                            isError: existingTool.isError,
+                            timestamp: existingTool.timestamp
+                          }
+                        });
+                      } else {
+                        console.warn('⚠️  [Claude] Received tool_result without matching tool_use:', content.tool_use_id);
+                      }
+                    }
+                  }
+                } else if (event.type === 'result') {
+                  // Final result with usage/cost
+                  console.log('💰 [Claude] Cost:', event.total_cost_usd, 'Usage:', event.usage);
+                }
+              } else if (isCodexProvider) {
+                // Handle Codex JSON events
+                if (event.type === 'session.created') {
+                  console.log('✅ [Codex] Session created:', event.session_id);
+                } else if (event.type === 'item.completed' && event.item) {
+                  const item = event.item;
+                  console.log(`🔍 [Codex] item.completed - item_type: ${item.item_type}, keys: ${Object.keys(item).join(', ')}`);
+
+                  if (item.item_type === 'reasoning' && item.text) {
+                    // Reasoning/thinking output - log as assistant message
+                    console.log('💭 [Codex] Reasoning:', item.text);
+                    logAssistantMessage(item.text);
+                    assistantOutput += item.text + '\n\n';
+
+                    // Send SSE event for this reasoning message as a separate message
+                    safeWrite({
+                      type: 'message_added',
+                      message: {
+                        role: 'assistant',
+                        content: item.text,
+                        timestamp: new Date()
+                      }
+                    });
+                  } else if (item.item_type === 'command_execution') {
+                    // Shell command execution
+                    const toolData = {
+                      id: item.id,
+                      toolName: 'Bash',
+                      arguments: { command: item.command },
+                      result: item.aggregated_output,
+                      isError: item.exit_code !== 0,
+                      timestamp: new Date()
+                    };
+
+                    // Track for persistence
+                    toolExecutions.push(toolData);
+
+                    // Log tool to conversation.jsonl immediately
+                    try {
+                      const toolLogEntry = {
+                        role: 'tool',
+                        tool_name: toolData.toolName,
+                        tool_use_id: toolData.id,
+                        content: toolData.result || '',
+                        arguments: toolData.arguments,
+                        is_error: toolData.isError || false,
+                        timestamp: toolData.timestamp.toISOString(),
+                        metadata: {
+                          provider: effectiveProvider,
+                          mode: 'one-shot'
+                        }
+                      };
+                      fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
+                    } catch (error) {
+                      console.warn('⚠️  [AgentRouter] Failed to log tool execution:', error);
+                    }
+
+                    safeWrite({
+                      type: 'tool_complete',
+                      data: toolData
+                    });
+                  } else if (item.item_type === 'mcp_tool_execution') {
+                    // MCP tool execution
+                    const toolData = {
+                      id: item.id,
+                      toolName: item.tool_name || 'Unknown',
+                      arguments: item.arguments || {},
+                      result: item.result,
+                      isError: item.is_error || false,
+                      timestamp: new Date()
+                    };
+
+                    // Track for persistence
+                    toolExecutions.push(toolData);
+
+                    // Log tool to conversation.jsonl immediately
+                    try {
+                      const toolLogEntry = {
+                        role: 'tool',
+                        tool_name: toolData.toolName,
+                        tool_use_id: toolData.id,
+                        content: toolData.result || '',
+                        arguments: toolData.arguments,
+                        is_error: toolData.isError || false,
+                        timestamp: toolData.timestamp.toISOString(),
+                        metadata: {
+                          provider: effectiveProvider,
+                          mode: 'one-shot'
+                        }
+                      };
+                      fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
+                    } catch (error) {
+                      console.warn('⚠️  [AgentRouter] Failed to log tool execution:', error);
+                    }
+
+                    safeWrite({
+                      type: 'tool_complete',
+                      data: toolData
+                    });
+                  } else if (item.item_type === 'assistant_message' && item.text) {
+                    // Assistant message - log immediately as separate message
+                    logAssistantMessage(item.text);
+                    assistantOutput += item.text;
+
+                    // Send SSE event for final assistant message
+                    safeWrite({
+                      type: 'message_added',
+                      message: {
+                        role: 'assistant',
+                        content: item.text,
+                        timestamp: new Date()
+                      }
+                    });
+                  }
+                } else if (event.type === 'item.started' && event.item) {
+                  // Tool execution started
+                  const item = event.item;
+                  if (item.item_type === 'command_execution' || item.item_type === 'mcp_tool_execution') {
+                    safeWrite({
+                      type: 'tool_start',
+                      data: {
+                        id: item.id,
+                        toolName: item.item_type === 'command_execution' ? 'Bash' : (item.tool_name || 'Unknown'),
+                        arguments: item.item_type === 'command_execution' ? { command: item.command } : (item.arguments || {}),
+                        timestamp: new Date()
+                      }
+                    });
+                  }
+                }
               }
-            }
-            return;
-          }
-
-          if (isClaudeProvider) {
-            claudeBuffer += strippedChunk;
-
-            const ignoredPatterns = [
-              /^✢ .*\(esc to interrupt/i,
-              /^✳ .*\(esc to interrupt/i,
-              /^✶ .*\(esc to interrupt/i,
-              /^✻ .*\(esc to interrupt/i,
-              /^✽ .*\(esc to interrupt/i,
-              /^Try \".*\"$/i,
-              /bypass permissions on/i,
-              /Auto-updating/i
-            ];
-
-            const cleanedSnapshot = removeStatusLines(claudeBuffer)
-              .split('\n')
-              .map(line => line.trimEnd())
-              .filter(line => line && !ignoredPatterns.some(pattern => pattern.test(line)))
-              .join('\n')
-              .trim();
-
-            if (!cleanedSnapshot) {
-              return;
+            } catch (parseError) {
+              console.warn('⚠️ [JSON Parse Error]', line, parseError);
             }
 
-            pendingClaudeSnapshot = cleanedSnapshot;
-
-            const now = Date.now();
-            const timeElapsed = now - claudeLastFlush;
-            const snapshotChanged = cleanedSnapshot !== lastClaudeThinkingSnapshot;
-
-            if (!lastClaudeThinkingSnapshot || timeElapsed >= 5000 || cleanedSnapshot.length < lastClaudeThinkingSnapshot.length) {
-              if (snapshotChanged) {
-                lastClaudeThinkingSnapshot = cleanedSnapshot;
-                claudeLastFlush = now;
-                pendingClaudeSnapshot = null;
-                safeWrite({ type: 'thinking_full_replace', data: cleanedSnapshot, provider: effectiveProvider });
-              }
-            }
-
-            const MAX_BUFFER_LENGTH = 20000;
-            if (claudeBuffer.length > MAX_BUFFER_LENGTH) {
-              claudeBuffer = claudeBuffer.slice(-MAX_BUFFER_LENGTH);
-            }
-
-            return;
-          }
-
-          assistantOutput += strippedChunk;
-          if (strippedChunk.trim()) {
-            safeWrite({ type: 'output', data: strippedChunk });
+            newlineIndex = jsonLineBuffer.indexOf('\n');
           }
         };
 
@@ -2224,23 +2396,10 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           childProcess.stderr.on('data', (data: Buffer) => {
             const rawErrorChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
             const chunk = stripAnsi(rawErrorChunk);
-            console.log('⚠️ [One-shot/stderr RAW]', rawErrorChunk.replace(/\n/g, '\\n'));
-            console.log('⚠️ [One-shot/stderr Clean]', chunk.replace(/\n/g, '\\n'));
 
-            // Check if this is thinking output (extended thinking from Claude)
-            // Extended thinking typically comes through stderr and contains thinking-related markers
-            const lowerChunk = chunk.toLowerCase();
-            const isThinking = lowerChunk.includes('thinking') ||
-                              lowerChunk.includes('tokens used') ||
-                              chunk.trim().startsWith('[') && chunk.includes('thinking');
-
-            if (isThinking) {
-              // Send as thinking event for the frontend to display in collapsed section
-              safeWrite({ type: 'thinking', data: chunk });
-            } else {
-              // Send other stderr as error output
-              safeWrite({ type: 'error_output', data: chunk });
-            }
+            // JSON mode: stderr is only for debug logs, don't send to frontend
+            // All important events (tool executions, output) come through stdout as JSON
+            console.log('⚠️ [stderr]', chunk.replace(/\n/g, '\\n'));
           });
         }
 
@@ -2275,17 +2434,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           if (terminationTimeout) {
             clearTimeout(terminationTimeout);
             terminationTimeout = null;
-          }
-
-          if (watcher) {
-            try {
-              watcher.close();
-              console.log('👀 [AgentRouter] File watcher closed');
-            } catch (error) {
-              console.warn('⚠️ [AgentRouter] Failed to close file watcher:', error);
-            } finally {
-              watcher = null;
-            }
           }
 
           cleanupBypassFlag();
@@ -2362,37 +2510,9 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             safeWrite({ type: 'thinking_full_replace', data: lastClaudeThinkingSnapshot, provider: effectiveProvider });
           }
 
-          const assistantResponseForLog = removeStatusLines(assistantResponse).replace(/[\s\u00A0]+$/, '');
-
-          console.log('🔍 [AgentRouter] Assistant response length:', assistantResponse.length);
-          console.log('🔍 [AgentRouter] After filtering length:', assistantResponseForLog.length);
-
-          if (assistantResponseForLog.trim()) {
-            try {
-              const assistantTimestamp = latestToolTimestamp
-                ? new Date(latestToolTimestamp.getTime() + 1000).toISOString()
-                : new Date().toISOString();
-
-              const assistantLogEntry = {
-                role: 'assistant',
-                content: assistantResponseForLog,
-                timestamp: assistantTimestamp,
-                metadata: {
-                  provider: effectiveProvider,
-                  mode: 'one-shot',
-                  exitCode: effectiveExitCode,
-                  duration,
-                  ...(effectiveModel ? { model: effectiveModel } : {})
-                }
-              };
-              fs.appendFileSync(conversationLogPath, JSON.stringify(assistantLogEntry) + '\n', 'utf-8');
-              console.log('📝 [AgentRouter] Logged assistant response to conversation.jsonl');
-            } catch (error) {
-              console.warn('⚠️  [AgentRouter] Failed to log assistant response:', error);
-            }
-          } else {
-            console.warn('⚠️  [AgentRouter] No assistant response to log (empty after filtering)');
-          }
+          // Assistant messages are now logged immediately as they arrive (see logAssistantMessage)
+          // Tool executions are now logged immediately when tool_result arrives (see tool_result handler)
+          // No need for batch logging here
 
           safeWrite({
             type: 'complete',

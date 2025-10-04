@@ -11,6 +11,7 @@ import {
   VersionChange
 } from '@aglit-ai/types';
 import { JSONRPCResponse } from '@modelcontextprotocol/sdk/types.js';
+import os from 'os';
 import path from 'path';
 import { AGENT_INTERFACE_REFERENCE } from '../../generated/agent-interface-reference';
 import { ToolRegistry } from '../../tools/tool-registry';
@@ -117,9 +118,6 @@ const AGENT_BUILDER: AgentConfig = {
   isDefault: true,
   tags: ['default'],
   categories: ['Default'],
-  securityConfig: {
-    terminalProfileId: TOOL_BUILDER_TERMINAL_PROFILE_ID,
-  },
   toolIds: [
     // Core system tools
     'get_system_prompt',
@@ -355,6 +353,9 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
     'gmail_list_messages',
     'gmail_send_message',
   ],
+  securityConfig: {
+    terminalProfileId: SESSION_SANDBOXED_TERMINAL_PROFILE_ID
+  },
   toolIdToAgentSpecificToolContext: {},
 }
 
@@ -373,32 +374,24 @@ const TOOL_BUILDER: AgentConfig = {
   '## Tool Structure\n' +
   '**Required Files:**\n' +
   '- For script tools: `main.sh` (shell entry point) plus any supporting modules stored alongside it\n' +
-  '- For browser automation tools: `main.actions` (ordered list of browser tool invocations) with optional helper files\n' +
-  '- Any additional configuration, state, or helper scripts must remain inside the same tool directory\n' +
+  '- For action automation tools: `main.actions` (ordered list of MCP tool invocations)\n' +
+  '- Any additional configuration, state, or helper scripts must remain inside the same tool directory. You can use any langauge\n' +
   '- The terminal sandbox only exposes the current tool directory; treat it as your project root.\n' +
   '- Do not write files outside of ~/.aglit-ai/tools/<tool-id>. All required files and folders need to be there. If a user needs files or folders from other places, ask the user if you can copy the files and folders.\n' +
   '## Tool Creation Workflow\n' +
-  '1. **Design**: Understand requirements and pick the right execution style (Browser automation with browser tools vs. shell command to run scripts).\n' +
+  '1. **Design**: Understand requirements and pick the right execution style (action automation for browser flows vs. shell command to run scripts/ APIs).\n' +
   '2. **Implement**: Author the entry script and helper files directly inside the tool directory.\n' +
-  '3. **Create or Udate Tool**: Use create_tool or update_tool to create or revise the actual tool.\n' +
+  '3. **Create or Update Tool**: Use create_tool or update_tool to create or revise the actual tool. You MUST use one of these tools.\n' +
   '4. **Test**: Use test_tool to ensure that the tool works. If the tool is dangerous, ask the user for permission first. \n' +
   '## API vs Browser Strategy\n' +
-  '- Fall back to browser automation when no reliable API or library or code exists or the workflow requires live UI interaction.\n' +
-  '- Document why automation is necessary and make flows resilient to layout changes, CAPTCHA, and login persistence.\n\n' +
   '## CRITICAL: NO MOCK TOOLS\n' +
   '**NEVER create tools with mock/fake data.** All tools must:\n' +
-  '- Connect to REAL APIs, libraries, and data sources\n' +
+  '- Connect to REAL APIs, libraries, and data sources unless explicitly asked otherwise\n' +
   '- Use actual authentication credentials when required\n' +
-  '- Return real, live information\n' +
-  '- If real API access is not available, inform the user of this limitation instead of creating mock data\n' +
-  '- Example: Do NOT create hardcoded restaurant lists - use real Doordash/Uber Eats APIs\n\n' +
-  'Use your browser and terminal tools for testing, then formalize tools with Create Tool.',
+  '- If real API access is not available, inform the user of this limitation instead of creating mock data\n',
   isDefault: true,
   tags: ['default'],
   categories: ['Default'],
-  securityConfig: {
-    terminalProfileId: TOOL_BUILDER_TERMINAL_PROFILE_ID,
-  },
   toolIds: [
     // Core system tools
     'get_system_prompt',
@@ -453,7 +446,7 @@ const ROOT_AGENT: AgentConfig = {
   hidden: true // Hidden from UI - system agent for internal use only
 }
 
-const DEFAULT_AGENTS: AgentConfig[] = [AGENT_BUILDER, WEB_DEVELOPMENT_AGENT, BROWSER_EXPLORER, TOOL_BUILDER, ROOT_AGENT];
+const DEFAULT_AGENTS: AgentConfig[] = [AGENT_BUILDER, WEB_DEVELOPMENT_AGENT, BROWSER_EXPLORER, TOOL_BUILDER, ROOT_AGENT, EXECUTIVE_ASSISTANT];
 
 @injectable()
 export class AgentManagementService {
@@ -1611,9 +1604,24 @@ export class AgentManagementService {
         // Result should already be in MCP format
         const mcpResult: CallToolResult = result;
 
-        // Log tool execution to filesystem if session path is available
-        const sessionPathFromMeta = _meta.sessionPath;
-        await this.logToolExecution(agentId, toolName, args, mcpResult, sessionPathFromMeta);
+        // Log tool execution to filesystem using session ID to construct path
+        const sessionPathFromMeta = _meta?.sessionPath;
+
+        // Construct session path from session ID if not provided
+        let sessionPath = sessionPathFromMeta;
+        if (!sessionPath && requestSessionId) {
+          const agentSessionsPath = path.join(os.homedir(), '.aglit-ai', 'agents', agentId, 'sessions');
+          sessionPath = path.join(agentSessionsPath, requestSessionId);
+        }
+
+        console.log(`🔍 [AgentManagementService] Tool execution logging:`, {
+          toolName,
+          hasMeta: !!_meta,
+          requestSessionId,
+          sessionPath,
+          willLog: !!sessionPath
+        });
+        await this.logToolExecution(agentId, toolName, args, mcpResult, sessionPath);
 
         // updatedContext handling removed - no longer needed in _meta response
 
@@ -1695,41 +1703,50 @@ export class AgentManagementService {
     toolName: string,
     args: any,
     result: any,
-    sessionPath?: string
+    sessionPath: string
   ): Promise<void> {
     try {
-      // Check if we have a session path (passed from MCP server via _meta)
+      // Session path is required for logging
       if (!sessionPath) {
-        // No session path available - this might be a direct API call, not CLI
+        console.warn('⚠️ [AgentManagementService] Cannot log tool execution: no session path');
         return;
       }
 
-      // Create tool-use directory if it doesn't exist
-      const toolUseDir = path.join(sessionPath, 'tool-use');
       const fs = require('fs');
-      if (!fs.existsSync(toolUseDir)) {
-        fs.mkdirSync(toolUseDir, { recursive: true });
+      const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+
+      // Extract result content
+      let resultContent = '';
+      if (result && result.content && Array.isArray(result.content)) {
+        // MCP format response with content array
+        resultContent = result.content
+          .map((item: any) => item.text || JSON.stringify(item))
+          .join('\n');
+      } else if (typeof result === 'string') {
+        resultContent = result;
+      } else {
+        resultContent = JSON.stringify(result, null, 2);
       }
 
-      // Generate timestamp and random ID for filename
-      const timestamp = new Date().toISOString().replace(/:/g, '-').replace(/\..+/, 'Z');
-      const randomId = Math.random().toString(36).substring(2, 10);
-      const filename = `${timestamp}_${randomId}.json`;
-      const filePath = path.join(toolUseDir, filename);
-
-      // Create log entry matching expected format
-      const logEntry = {
-        request: {
-          toolName,
-          arguments: args
-        },
-        response: result,
-        isError: result.isError || false
+      // Create log entry matching conversation.jsonl format (same as Bash tools)
+      const toolLogEntry = {
+        role: 'tool',
+        tool_name: toolName,
+        tool_use_id: `mcp-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`,
+        content: resultContent,
+        arguments: args,
+        is_error: result?.isError || false,
+        timestamp: new Date().toISOString(),
+        metadata: {
+          provider: 'mcp',
+          agentId: agentId,
+          mode: 'one-shot'
+        }
       };
 
-      // Write to file
-      fs.writeFileSync(filePath, JSON.stringify(logEntry, null, 2), 'utf-8');
-      console.log(`📝 [AgentManagementService] Logged tool execution: ${toolName} -> ${filename}`);
+      // Append to conversation.jsonl
+      fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
+      console.log(`📝 [AgentManagementService] Logged MCP tool to conversation.jsonl: ${toolName}`);
     } catch (error) {
       // Don't throw - logging failures shouldn't break tool execution
       console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);

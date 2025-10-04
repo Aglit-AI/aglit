@@ -101,6 +101,13 @@ export class SessionHistoryService {
     const cacheKey = `${agentId}:${sessionId}`;
     const sessionPath = this.storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId]);
 
+    console.log(`🔍 [SessionHistoryService] Looking for session:`, {
+      sessionId,
+      agentId,
+      sessionPath,
+      exists: fs.existsSync(sessionPath)
+    });
+
     if (!fs.existsSync(sessionPath)) {
       console.warn(`⚠️  [SessionHistoryService] Session not found: ${sessionPath}`);
       this.conversationCache.delete(cacheKey);
@@ -331,20 +338,76 @@ export class SessionHistoryService {
   }
 
   /**
-   * Load tool execution records from tool-use directory
+   * Load tool execution records from conversation.jsonl
+   * (Legacy tool-use directory is no longer used - all tools are logged to conversation.jsonl)
    */
   private async loadToolExecutions(sessionPath: string): Promise<ToolExecutionRecord[]> {
+    const executions: ToolExecutionRecord[] = [];
+
+    // Load tool executions from conversation.jsonl (all provider tools logged here)
+    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+    if (!fs.existsSync(conversationLogPath)) {
+      return executions;
+    }
+
+    try {
+      const content = fs.readFileSync(conversationLogPath, 'utf-8');
+      const lines = content.trim().split('\n').filter(line => line.trim());
+
+      for (const line of lines) {
+        try {
+          const entry: ConversationLogEntry = JSON.parse(line);
+          if (entry.role === 'tool') {
+            const toolRecord = {
+              id: entry.tool_use_id || `tool-${Date.now()}`,
+              toolName: entry.tool_name || 'unknown',
+              arguments: entry.arguments || {},
+              result: entry.content || '',
+              isError: entry.is_error || false,
+              timestamp: new Date(entry.timestamp),
+              filePath: conversationLogPath,
+              metadata: entry.metadata
+            };
+            console.log(`📝 [SessionHistoryService] Loaded tool: ${toolRecord.toolName} with args:`, toolRecord.arguments);
+            executions.push(toolRecord);
+          }
+        } catch (error) {
+          console.warn(`⚠️  [SessionHistoryService] Failed to parse conversation log line:`, error);
+        }
+      }
+    } catch (error) {
+      console.warn(`⚠️  [SessionHistoryService] Failed to read conversation.jsonl:`, error);
+    }
+
+    console.log(`📊 [SessionHistoryService] Loaded ${executions.length} tool executions from ${conversationLogPath}`);
+
+    if (executions.length === 0) {
+      const legacyExecutions = await this.loadLegacyToolExecutions(sessionPath);
+      if (legacyExecutions.length > 0) {
+        console.log(
+          `📼 [SessionHistoryService] Using legacy tool-use fallback for ${legacyExecutions.length} entries`
+        );
+        return legacyExecutions;
+      }
+    }
+
+    return executions;
+  }
+
+  /**
+   * Load legacy tool executions from tool-use directory (DEPRECATED - kept for old sessions only)
+   */
+  private async loadLegacyToolExecutions(sessionPath: string): Promise<ToolExecutionRecord[]> {
+    const executions: ToolExecutionRecord[] = [];
     const toolUsePath = path.join(sessionPath, 'tool-use');
 
     if (!fs.existsSync(toolUsePath)) {
-      return [];
+      return executions;
     }
 
     const files = fs.readdirSync(toolUsePath)
       .filter(f => f.endsWith('.json'))
       .sort(); // Sort chronologically by filename
-
-    const executions: ToolExecutionRecord[] = [];
 
     for (const file of files) {
       try {
@@ -408,25 +471,43 @@ export class SessionHistoryService {
     const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
     const messages: SessionMessage[] = [];
 
+    console.log(`📂 [SessionHistoryService] Loading messages from: ${conversationLogPath}`);
+    console.log(`📂 [SessionHistoryService] File exists: ${fs.existsSync(conversationLogPath)}`);
+
     if (fs.existsSync(conversationLogPath)) {
       // Parse conversation.jsonl if it exists
       const content = fs.readFileSync(conversationLogPath, 'utf-8');
       const lines = content.trim().split('\n').filter(line => line.trim());
+      console.log(`📂 [SessionHistoryService] Found ${lines.length} lines in conversation.jsonl`);
 
       for (const line of lines) {
         try {
           const entry: ConversationLogEntry = JSON.parse(line);
-          messages.push({
+          // Skip tool entries - they're loaded separately in loadToolExecutions
+          if (entry.role === 'tool') {
+            continue;
+          }
+          const message = {
             role: entry.role,
             content: entry.content,
             timestamp: new Date(entry.timestamp),
             toolUseId: entry.metadata?.toolUse
-          });
+          };
+          if (entry.role === 'system') {
+            console.log(`📝 [SessionHistoryService] Loaded system message (${entry.content.substring(0, 50)}...)`);
+          }
+          messages.push(message);
+          console.log(`📝 [SessionHistoryService] Added ${entry.role} message to array (total: ${messages.length})`);
         } catch (error) {
           console.warn(`⚠️  [SessionHistoryService] Failed to parse conversation log line:`, error);
         }
       }
-    } else if (toolExecutions.length > 0) {
+      console.log(`📊 [SessionHistoryService] Loaded ${messages.length} total messages from conversation.jsonl`);
+    } else {
+      console.log(`⚠️  [SessionHistoryService] conversation.jsonl does not exist`);
+    }
+
+    if (toolExecutions.length > 0 && messages.length === 0) {
       // Fallback: Reconstruct messages from tool executions
       for (const execution of toolExecutions) {
         // Add a system message for each tool execution

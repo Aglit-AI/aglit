@@ -88,9 +88,14 @@ export interface SessionMetadata {
  * Entry in the conversation.jsonl log file
  */
 export interface ConversationLogEntry {
-  role: 'user' | 'assistant' | 'system';
+  role: 'user' | 'assistant' | 'system' | 'tool';
   content: string;
   timestamp: string;                   // ISO 8601 timestamp
+  // Tool-specific fields (when role === 'tool')
+  tool_name?: string;                  // Name of the tool executed
+  tool_use_id?: string;                // Unique ID for this tool execution
+  arguments?: Record<string, any>;     // Tool arguments
+  is_error?: boolean;                  // Whether the tool execution resulted in an error
   metadata?: {
     toolUse?: string;                  // Tool name if this message triggered tool use
     sessionId?: string;

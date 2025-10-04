@@ -1,5 +1,9 @@
 import { PathManager } from '@aglit-ai/types';
 import { BaseCommandHandler } from './base-handler';
+import { openTerminalWindow, buildDockerRunCommand, type DockerMountOptions } from '../utils/terminal-launcher';
+import * as os from 'os';
+import * as path from 'path';
+import * as fs from 'fs';
 
 export class ClaudeCliHandler extends BaseCommandHandler {
   protected provider = 'claude';
@@ -55,6 +59,9 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     await this.initializeSessionFolder(agentId, sessionId);
     const sessionPath = this.getSessionPath(agentId, sessionId);
 
+    // Check if agent requires container isolation
+    const needsContainer = await this.requiresContainer(agentId);
+
     // Build the Claude CLI command - since we configured the MCP server with 'claude mcp add',
     // Claude CLI will automatically use it. We can optionally restrict to specific tools.
     const claudeCommand = this.getClaudeCliPath();
@@ -66,6 +73,11 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       console.log(`🎯 Agent: ${agentId}`);
       console.log(`📁 Session: ${sessionPath}`);
       console.log(`📡 MCP Server: ${serverName} (configured in .claude.json)`);
+      if (needsContainer) {
+        console.log(`🐳 Execution Mode: Docker container (sandboxed)`);
+      } else {
+        console.log(`⚡ Execution Mode: Unrestricted (direct spawn)`);
+      }
       if (this.additionalArgs.length > 0) {
         console.log(`📝 Additional arguments: ${this.additionalArgs.join(' ')}`);
       }
@@ -73,7 +85,11 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       console.log(`   ${command}`);
     } else if (!this.oneShot) {
       // Only log "Starting Claude CLI..." if NOT in one-shot mode
-      console.log('Starting Claude CLI…');
+      if (needsContainer) {
+        console.log('🐳 Starting Claude CLI in sandboxed Docker container...');
+      } else {
+        console.log('Starting Claude CLI…');
+      }
     }
 
     if (this.dryRun) {
@@ -99,23 +115,27 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       if (this.verbose) {
         console.log('\n📋 Starting Claude CLI:');
         console.log('  • Claude CLI will start with your configured agent');
+        if (needsContainer) {
+          console.log('  • 🐳 Running in sandboxed Docker container for security');
+        }
         if (this.initial) {
           console.log(`  • Initial message will be sent: "${this.initial.substring(0, 50)}${this.initial.length > 50 ? '...' : ''}"`);
         }
         console.log('  • You can ask "what tools do you have access to" to test the integration');
         console.log('  • Use Ctrl+C to exit Claude CLI when done');
         console.log('  • Your agent tools will be available during the session');
+      } else if (needsContainer) {
+        console.log('🐳 Starting Claude CLI in sandboxed Docker container...');
       }
 
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const claudeCliPath = PathManager.getClaudeCliPath();
 
-    const env = {
-      ...process.env,
+    const env = this.getCommandEnvironment({
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       AGLIT_SESSION_ID: sessionId,
-    };
+    });
 
     // Build args - include session ID and initial message if provided
     const claudeArgs = [...this.providerArgs];
@@ -136,30 +156,91 @@ export class ClaudeCliHandler extends BaseCommandHandler {
 
     // Use current working directory for CLI execution, session path only for storage
     const workingDirectory = process.cwd();
-    const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
-    const sandboxReadDirs = this.getSandboxReadOnlyDirectories([claudeCliPath]);
-    const { child: claudeProcess } = await this.spawnSandboxedProcess(
-      nodeExecutable,
-      [claudeCliPath, ...claudeArgs],
-      {
-        stdio: 'inherit',
-        cwd: workingDirectory,
-        env
-      },
-      sandboxWriteDirs,
-      sandboxReadDirs
-    );
 
-    claudeProcess.on('close', (code: number) => {
-      if (code === 0) {
-        if (this.verbose) {
-          console.log('\n✅ Claude CLI session ended successfully');
+    if (needsContainer) {
+      // Container mode: Use backend terminal profile launch API
+      // This ensures all security settings (read-only dirs, allowed commands, etc.) are enforced
+      console.log(`\n🐳 Launching Claude CLI in sandboxed container...`);
+
+      try {
+        const agentConfig = await this.getAgentConfig(agentId);
+        const terminalProfileId = agentConfig?.securityConfig?.terminalProfileId;
+
+        if (!terminalProfileId) {
+          throw new Error(`Agent ${agentId} requires container but has no terminal profile configured`);
         }
-      } else if (code !== null) {
-        console.log(`\n⚠️  Claude CLI session ended with code ${code}`);
+
+        // Build the Claude CLI command to run in the terminal
+        const claudeCliCommand = `${nodeExecutable} ${claudeCliPath} ${claudeArgs.join(' ')}`;
+
+        // Use the backend API to launch the terminal with proper security
+        const apiUrl = process.env.AGLIT_API_URL || 'http://localhost:49117';
+        const response = await fetch(`${apiUrl}/terminals/profiles/${terminalProfileId}/launch`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            agentId: agentId,
+            executionMode: 'container',
+            autoRunCommand: claudeCliCommand
+          })
+        });
+
+        if (!response.ok) {
+          const error = await response.json();
+          throw new Error(error.message || 'Failed to launch terminal');
+        }
+
+        const result = await response.json();
+
+        console.log(`✅ Container terminal launched successfully`);
+        console.log(`📁 Session: ${result.session?.sessionId || sessionId}`);
+        console.log(`🛡️  Security enforced:`);
+        if (result.securitySettings?.allowedCommands) {
+          console.log(`   - Allowed commands: ${result.securitySettings.allowedCommands.join(', ')}`);
+        }
+        if (result.securitySettings?.allowedReadDirectories) {
+          console.log(`   - Read directories: ${result.securitySettings.allowedReadDirectories.join(', ')}`);
+        }
+        if (result.securitySettings?.allowedWriteDirectories) {
+          console.log(`   - Write directories: ${result.securitySettings.allowedWriteDirectories.join(', ')}`);
+        }
+
+        // Container launched successfully, return early
+        return;
+      } catch (error) {
+        console.error(`❌ Failed to launch container terminal: ${error}`);
+        console.error(`   Falling back to unrestricted mode...`);
+        // Fall through to unrestricted mode
       }
-      process.exit(code || 0);
-    });
+    }
+
+    // Unrestricted mode: Spawn process directly
+    {
+      const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
+      const sandboxReadDirs = this.getSandboxReadOnlyDirectories([claudeCliPath]);
+      const { child: claudeProcess } = await this.spawnSandboxedProcess(
+        nodeExecutable,
+        [claudeCliPath, ...claudeArgs],
+        {
+          stdio: 'inherit',
+          cwd: workingDirectory,
+          env
+        },
+        sandboxWriteDirs,
+        sandboxReadDirs
+      );
+
+      claudeProcess.on('close', (code: number) => {
+        if (code === 0) {
+          if (this.verbose) {
+            console.log('\n✅ Claude CLI session ended successfully');
+          }
+        } else if (code !== null) {
+          console.log(`\n⚠️  Claude CLI session ended with code ${code}`);
+        }
+        process.exit(code || 0);
+      });
+    }
   }
 
   async executeDirectly(): Promise<void> {
@@ -201,12 +282,11 @@ export class ClaudeCliHandler extends BaseCommandHandler {
 
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const claudeCliPath = PathManager.getClaudeCliPath();
-    const env = {
-      ...process.env,
+    const env = this.getCommandEnvironment({
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       AGLIT_SESSION_ID: sessionId,
-    };
+    });
 
     const workingDirectory = process.cwd();
     const sessionFlag = this.sessionId ? '--resume' : '--session-id';
@@ -291,12 +371,11 @@ export class ClaudeCliHandler extends BaseCommandHandler {
 
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const claudeCliPath = PathManager.getClaudeCliPath();
-    const env = {
-      ...process.env,
+    const env = this.getCommandEnvironment({
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       AGLIT_SESSION_ID: sessionId,
-    };
+    });
 
     // Pass session ID to Claude CLI
     // Use current working directory for CLI execution, session path only for storage
