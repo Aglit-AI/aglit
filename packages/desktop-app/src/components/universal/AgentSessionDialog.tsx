@@ -469,9 +469,30 @@ export function AgentSessionDialog({
             return [entry, ...remaining];
           });
 
-          setCurrentSession(prev => prev
-            ? { ...prev, lastActivity: new Date() }
-            : prev);
+          // Add system message to currentSession.messages so SessionViewerDialog can display it
+          setCurrentSession(prev => {
+            if (!prev) return prev;
+
+            const messages = prev.messages ? [...prev.messages] : [];
+
+            // Check if system message already exists
+            const hasSystemMessage = messages.some(msg => msg.role === 'system');
+
+            if (!hasSystemMessage) {
+              // Add system message at the beginning
+              messages.unshift({
+                role: 'system',
+                content: normalizedChunk,
+                timestamp: new Date()
+              });
+            }
+
+            return {
+              ...prev,
+              messages,
+              lastActivity: new Date()
+            };
+          });
 
           return;
         }

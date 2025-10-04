@@ -28,12 +28,15 @@ const DEFAULT_AGENT_ID = 'executive-assistant-default';
 const args = process.argv.slice(2);
 let agentId = DEFAULT_AGENT_ID;
 let agentVersion: string | undefined;
+let sessionPath: string | undefined;
 
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--agent-id' && i + 1 < args.length) {
     agentId = args[i + 1];
   } else if (args[i] === '--version' && i + 1 < args.length) {
     agentVersion = args[i + 1];
+  } else if (args[i] === '--session-path' && i + 1 < args.length) {
+    sessionPath = args[i + 1];
   }
 }
 
@@ -187,10 +190,14 @@ function setupMCPHandlers(server: Server) {
           },
           _meta: {
             userId: '3p-integration', // Default user for Claude Desktop
-            sessionPath: process.env.AGLIT_SESSION_PATH, // Pass session path for logging
+            sessionPath: sessionPath || process.env.AGLIT_SESSION_PATH, // Pass session path for logging (from CLI arg or env var)
           }
         },
       });
+
+      process.stderr.write(`🔍 [MCP Stdio] Session path from CLI arg: ${sessionPath || 'NOT SET'}\n`);
+      process.stderr.write(`🔍 [MCP Stdio] Session path from env: ${process.env.AGLIT_SESSION_PATH || 'NOT SET'}\n`);
+      process.stderr.write(`🔍 [MCP Stdio] Using session path: ${sessionPath || process.env.AGLIT_SESSION_PATH || 'NONE'}\n`);
 
       process.stderr.write(`✅ [MCP Stdio] Tool execution completed: ${toolName}\n`);
 

@@ -217,7 +217,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   };
 
   // MCP-compliant tools execution endpoint with optional streaming
-  const executeToolHandler = (req: any, res: any) => agentManagementService.executeAgentTool(req, res);
+  const executeToolHandler = (req: any, res: any) => {
+    console.log('🔧 [AgentRouter] Direct tool execution via /tools/execute endpoint');
+    return agentManagementService.executeAgentTool(req, res);
+  };
 
   // Versioned tool execution endpoints
   const executeVersionedToolHandler = (req: any, res: any) => {
@@ -1681,7 +1684,9 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
                   '--',
                   mcpServerPath,
                   '--agent-id',
-                  agentId
+                  agentId,
+                  '--session-path',
+                  sessionPath  // Pass session path as CLI argument
                 ],
                 {
                   env: process.env,
@@ -1830,12 +1835,95 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           childProcess.stdin?.end();
         }
 
-        // Tool execution events now come through JSON streaming - no file watcher needed
-        // Keep minimal variables for legacy code that's not removed yet
+        // Watch for tool-use/*.json files to stream MCP tool execution events in real-time
+        // This is needed because Codex CLI doesn't emit MCP tool events in its JSON stream
         const toolUseDir = path.join(sessionPath, 'tool-use');
         const processedToolFiles = new Set<string>();
+        let watcher: any = null;
+
+        console.log('🔍 [AgentRouter] About to set up file watcher for:', toolUseDir);
+
+        // Ensure tool-use directory exists
         if (!fs.existsSync(toolUseDir)) {
           fs.mkdirSync(toolUseDir, { recursive: true });
+          console.log('📁 [AgentRouter] Created tool-use directory:', toolUseDir);
+        } else {
+          console.log('📁 [AgentRouter] Tool-use directory already exists:', toolUseDir);
+        }
+
+        try {
+          watcher = fs.watch(toolUseDir, (eventType: string, filename: string) => {
+            console.log(`📂 [AgentRouter] File watcher triggered: eventType=${eventType}, filename=${filename}`);
+
+            if (!filename || !filename.endsWith('.json')) {
+              console.log(`⏭️ [AgentRouter] Skipping non-JSON file: ${filename}`);
+              return;
+            }
+
+            if (processedToolFiles.has(filename)) {
+              console.log(`⏭️ [AgentRouter] Skipping already processed file: ${filename}`);
+              return;
+            }
+
+            const toolFilePath = path.join(toolUseDir, filename);
+
+            try {
+              // Check if file exists and is readable
+              if (!fs.existsSync(toolFilePath)) return;
+
+              // Read and parse the tool file
+              const toolFileContent = fs.readFileSync(toolFilePath, 'utf-8');
+              const toolData = JSON.parse(toolFileContent);
+
+              // Mark as processed
+              processedToolFiles.add(filename);
+
+              // Extract timestamp from filename (format: 2025-10-01T16-51-58Z_id.json)
+              const timestampMatch = filename.match(/^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)/);
+              const timestamp = timestampMatch
+                ? timestampMatch[1].replace(/-(\d{2})-(\d{2})Z$/, ':$1:$2Z') // Convert back to ISO format
+                : new Date().toISOString();
+
+              // Extract tool execution info
+              const toolExecution = {
+                id: filename.replace('.json', ''),
+                toolName: toolData.request?.toolName || toolData.toolName || 'unknown',
+                arguments: toolData.request?.arguments || toolData.arguments || {},
+                timestamp
+              };
+
+              console.log('🔧 [AgentRouter] MCP tool execution detected:', toolExecution.toolName);
+
+              // Tool-use files are written when complete, so send both start and complete events
+              // Send tool_start event
+              safeWrite({
+                type: 'tool_start',
+                data: toolExecution
+              });
+
+              // Send tool_complete event with full tool data (request + response)
+              const toolComplete = {
+                ...toolExecution,
+                result: toolData.response || toolData.result,
+                isError: toolData.isError || false,
+                // Include full tool data for debugging
+                fullToolData: toolData
+              };
+
+              console.log('✅ [AgentRouter] MCP tool execution completed:', toolExecution.toolName);
+
+              safeWrite({
+                type: 'tool_complete',
+                data: toolComplete
+              });
+            } catch (parseError) {
+              console.warn('⚠️ [AgentRouter] Failed to parse tool file:', filename, parseError);
+            }
+          });
+
+          console.log('👀 [AgentRouter] Watching for MCP tool files in:', toolUseDir);
+        } catch (watchError) {
+          console.warn('⚠️ [AgentRouter] Failed to setup file watcher:', watchError);
         }
 
         const isCodexProvider = effectiveProvider === 'codex';
@@ -2434,6 +2522,17 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           if (terminationTimeout) {
             clearTimeout(terminationTimeout);
             terminationTimeout = null;
+          }
+
+          if (watcher) {
+            try {
+              watcher.close();
+              console.log('👀 [AgentRouter] File watcher closed');
+            } catch (error) {
+              console.warn('⚠️ [AgentRouter] Failed to close file watcher:', error);
+            } finally {
+              watcher = null;
+            }
           }
 
           cleanupBypassFlag();
