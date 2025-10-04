@@ -1119,7 +1119,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     }
   }, [agents, fetchPreferredProvider]);
 
-  const handleEnhanceAgent = useCallback(async () => {
+  const handleEnhanceAgent = useCallback(async (userPrompt?: string) => {
     if (!current) {
       toast.error('Select an agent to enhance first.');
       return;
@@ -1131,18 +1131,20 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     }
 
     try {
-      const prompt = buildAgentEnhancementPrompt({
+      // If user provided a custom prompt (from example phrase), prepend it to the enhancement prompt
+      const basePrompt = buildAgentEnhancementPrompt({
         agent: current,
         formData: detailsFormData,
         selectedTools: selected,
         tools: enhancedTools,
         toolContexts: toolIdToAgentSpecificToolContext,
         securityConfig: agentConfig?.securityConfig ?? current.securityConfig,
+        userQuery: userPrompt,
       });
 
       const provider = await fetchPreferredProvider();
 
-      setEnhanceSessionInitialMessage(prompt);
+      setEnhanceSessionInitialMessage(basePrompt);
       setEnhanceSessionProvider(provider);
       setShowEnhanceSessionDialog(true);
     } catch (error) {
@@ -1204,6 +1206,12 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       size: 'md',
       icon: <Sparkles size={16} />,
       onClick: () => { void handleLaunchAgent(current.id); },
+      onPhraseClick: (phrase: string) => { void handleLaunchAgent(current.id, phrase); },
+      examplePhrases: agentConfig?.examplePhrases || [
+        'Help me analyze this data',
+        'Create a summary of recent changes',
+        'What should I focus on today?'
+      ]
     },
     {
       id: 'enhance',
@@ -1211,8 +1219,13 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       variant: 'secondary',
       icon: <Sparkles size={16} />,
       onClick: () => { void handleEnhanceAgent(); },
+      onPhraseClick: (phrase: string) => { void handleEnhanceAgent(phrase); },
       disabled: current.isDefault,
-      examplePhrases: agentConfig?.examplePhrases || []
+      examplePhrases: [
+        'Add better error handling',
+        'Improve the agent\'s response quality',
+        'Make it handle edge cases better'
+      ]
     }
   ] : [];
 
@@ -1592,7 +1605,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         provider={enhanceSessionProvider}
         initialMessage={enhanceSessionInitialMessage}
         shouldPrefillInitialMessage={false}
-        messagePlaceholder="Ask me anything or describe what you want to do..."
+        messagePlaceholder="Example: Craft an agent that triages customer feedback and files crisp bug reports."
         enhancementTarget={enhanceSessionInitialMessage.includes('AGENT_INTERFACE_REFERENCE') && current ? {
           id: current.id,
           name: current.name || 'Untitled Agent',

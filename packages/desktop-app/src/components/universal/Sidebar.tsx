@@ -471,9 +471,47 @@ export function Sidebar({
           <div className="mt-6 flex-1 overflow-hidden flex flex-col">
             {!collapsed && (
               <RecentConversationsPanel
-                onConversationClick={async (sessionId, agentId) => {
+                onConversationClick={async (summary, context) => {
+                  const { isActive, isSynthetic, activeEntry } = context;
+                  const agentId = summary.agentId;
+                  const sessionId = summary.id;
+
+                  const fallbackProvider = activeEntry?.provider === 'codex' ? 'codex' : 'claude';
+
+                  const openDialog = (
+                    conversation: SessionConversation | null,
+                    provider: 'claude' | 'codex',
+                    overrideAgentId?: string
+                  ) => {
+                    setSessionDialogState({
+                      isOpen: true,
+                      session: conversation,
+                      agentId: overrideAgentId || agentId,
+                      provider
+                    });
+                  };
+
+                  const buildSyntheticConversation = (): SessionConversation => ({
+                    id: sessionId,
+                    agentId,
+                    agentName: summary.agentName,
+                    sessionPath: '',
+                    startTime: new Date(summary.lastActivity),
+                    lastActivity: new Date(summary.lastActivity),
+                    title: summary.title || 'Active session',
+                    messages: [],
+                    toolExecutions: [],
+                    metadata: {
+                      provider: fallbackProvider
+                    }
+                  });
+
+                  if (isActive && isSynthetic) {
+                    openDialog(buildSyntheticConversation(), fallbackProvider);
+                    return;
+                  }
+
                   try {
-                    // Load the full conversation
                     const result = await api.call<{
                       success: boolean;
                       conversation: SessionConversation;
@@ -485,15 +523,21 @@ export function Sidebar({
                     if (result.success && result.conversation) {
                       const providerLabel = result.conversation.metadata?.provider?.toLowerCase();
                       const normalizedProvider = providerLabel === 'codex' ? 'codex' : 'claude';
-                      setSessionDialogState({
-                        isOpen: true,
-                        session: result.conversation,
-                        agentId: result.conversation.agentId || agentId,
-                        provider: normalizedProvider
-                      });
+                      openDialog(
+                        result.conversation,
+                        normalizedProvider,
+                        result.conversation.agentId || agentId
+                      );
+                      return;
                     }
+
+                    console.warn('⚠️ Failed to load conversation from history, falling back to synthetic session.');
+                    openDialog(buildSyntheticConversation(), fallbackProvider);
                   } catch (error) {
                     console.error('Failed to load conversation:', error);
+                    if (isActive) {
+                      openDialog(buildSyntheticConversation(), fallbackProvider);
+                    }
                   }
                 }}
               />

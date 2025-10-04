@@ -51,6 +51,7 @@ export interface ActionConfig {
   disabled?: boolean;
   loading?: boolean;
   onClick: () => void;
+  onPhraseClick?: (phrase: string) => void; // Optional handler when example phrase is clicked
   examplePhrase?: string; // Deprecated: Use examplePhrases instead
   examplePhrases?: string[]; // Optional array of example phrases to display in carousel
 }

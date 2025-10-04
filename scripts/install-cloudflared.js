@@ -13,7 +13,7 @@ const path = require('path');
 const os = require('os');
 
 const CLOUDFLARED_VERSION = 'latest';
-const INSTALL_DIR = path.join(os.homedir(), '.aglit', 'bin');
+const INSTALL_DIR = path.join(os.homedir(), '.aglit-ai', 'bin');
 
 class CloudflaredInstaller {
   constructor() {
@@ -133,7 +133,7 @@ class CloudflaredInstaller {
     const configFile = isZsh ? '.zshrc' : '.bashrc';
     const configPath = path.join(os.homedir(), configFile);
 
-    const pathEntry = `export PATH="${INSTALL_DIR}:$PATH" # Added by AGLIT Enterprise Desktop`;
+    const pathEntry = `export PATH="${INSTALL_DIR}:$PATH" # Added by Aglit AI Desktop`;
 
     try {
       // Check if already in PATH config

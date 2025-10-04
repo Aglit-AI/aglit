@@ -1088,7 +1088,6 @@ export function AgentSessionDialog({
     }
 
     activeStreamingSessionIdRef.current = effectiveSessionId;
-    markSessionActive(effectiveSessionId);
     let trackedSessionId = effectiveSessionId;
 
     try {
@@ -1160,6 +1159,14 @@ export function AgentSessionDialog({
               ...(modelForRequest ? { model: modelForRequest } : {})
             }
           };
+
+      markSessionActive(effectiveSessionId, {
+        agentId,
+        agentName,
+        title: baseSession.title,
+        provider: providerForRequest,
+        lastActivity: Date.now()
+      });
 
       setSessionId(effectiveSessionId);
       setCurrentSession(baseSession);
