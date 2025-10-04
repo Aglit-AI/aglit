@@ -109,7 +109,7 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
   const launchProfileHandler = async (req: Request, res: Response) => {
     try {
       const { profileId } = req.params;
-      const { headless = false, url } = req.body;
+      const { headless = false, url, forkProfile = true } = req.body;
 
       console.log(`🔍 [BrowserProfileRouter] Launch handler called with profileId: "${profileId}"`);
       console.log(`🔍 [BrowserProfileRouter] Request params:`, req.params);
@@ -122,7 +122,8 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
         return res.status(404).json({ error: 'Browser profile not found' });
       }
 
-      console.log(`🚀 [BrowserProfileRouter] Launching browser with profile: ${profile.name} (${profileId})`);
+      const mode = forkProfile ? 'forked (isolated instance)' : 'shared (single instance)';
+      console.log(`🚀 [BrowserProfileRouter] Launching browser with profile ${mode}: ${profile.name} (${profileId})`);
 
       // Mark profile as used
       await deps.browserProfileService.markProfileAsUsed(profileId);
@@ -158,7 +159,8 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
         headless: Boolean(headless),
         allowedOrigins,
         browserProfileId: profileId,
-        timeoutMs: 30000
+        timeoutMs: 30000,
+        forkProfile: Boolean(forkProfile)
       };
 
       // Generate unique session ID while associating with profile

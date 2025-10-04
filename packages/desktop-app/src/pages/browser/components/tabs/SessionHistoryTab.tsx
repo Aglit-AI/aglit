@@ -330,7 +330,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
           <h3 className={typography.subsectionHeader}>
             Usage Statistics
           </h3>
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-2 gap-4">
             <div className={typography.card}>
               <div className={typography.small}>Total Sessions</div>
               <div className={typography.largeValue}>
@@ -341,16 +341,6 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
               <div className={typography.small}>Active Sessions</div>
               <div className={typography.largeValue}>
                 {sessions.filter(s => s.status === 'active').length}
-              </div>
-            </div>
-            <div className={typography.card}>
-              <div className={typography.small}>Current Status</div>
-              <div className={typography.mediumValue}>
-                {item.isActive ? (
-                  <span className={typography.status.success}>Active</span>
-                ) : (
-                  <span className={typography.status.neutral}>Inactive</span>
-                )}
               </div>
             </div>
           </div>
