@@ -1747,6 +1747,31 @@ export class AgentManagementService {
       // Append to conversation.jsonl
       fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
       console.log(`📝 [AgentManagementService] Logged MCP tool to conversation.jsonl: ${toolName}`);
+
+      // Also write to tool-use directory for real-time file watcher detection
+      // (Codex CLI doesn't emit MCP tool events in JSON stream, so we need file watching)
+      const toolUseDir = path.join(sessionPath, 'tool-use');
+      if (!fs.existsSync(toolUseDir)) {
+        fs.mkdirSync(toolUseDir, { recursive: true });
+      }
+
+      const timestamp = new Date().toISOString().replace(/:/g, '-').replace(/\.\d+Z$/, 'Z');
+      const toolFileName = `${timestamp}_${toolLogEntry.tool_use_id}.json`;
+      const toolFilePath = path.join(toolUseDir, toolFileName);
+
+      const toolFileData = {
+        request: {
+          toolName: toolName,
+          arguments: args
+        },
+        response: resultContent,
+        isError: result?.isError || false,
+        timestamp: new Date().toISOString(),
+        metadata: toolLogEntry.metadata
+      };
+
+      fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
+      console.log(`📝 [AgentManagementService] Logged MCP tool to tool-use: ${toolFileName}`);
     } catch (error) {
       // Don't throw - logging failures shouldn't break tool execution
       console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
