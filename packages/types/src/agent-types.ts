@@ -1,6 +1,6 @@
 
 import { ExtendedJSONSchema } from './api';
-import type { AgentConfigReference, AgentToolSettings } from './generated/agent-interface';
+import type { AgentConfigReference, AgentExamplePhrase, AgentToolSettings } from './generated/agent-interface';
 import type { AgentSecurityConfig } from './vm-types';
 
 // Strongly typed tool names shared across clients
@@ -166,7 +166,7 @@ export interface ApiKey {
  * Persisted configuration for an agent, including metadata, tools, and security posture.
  */
 export interface AgentConfig
-  extends Omit<AgentConfigReference, 'toolIds' | 'toolIdToAgentSpecificToolContext'> {
+  extends Omit<AgentConfigReference, 'toolIds' | 'toolIdToAgentSpecificToolContext' | 'examplePhrases'> {
   /** Stable identifier for the agent (UUID). */
   id: string;
   /** Ordered list of tool IDs enabled for this agent. */
@@ -196,6 +196,9 @@ export interface AgentConfig
   isDefault?: boolean;
   /** Arbitrary labels used for search/filtering. */
   tags?: string[];
+
+  /** Example queries users can click to start interacting with the agent. */
+  examplePhrases?: AgentExamplePhrase[];
 }
 
 // Helper functions for managing the consolidated structure
@@ -267,14 +270,14 @@ export const AgentConfigHelpers = {
   },
 };
 
-export type { AgentConfigReference, AgentToolSettings };
+export type { AgentConfigReference, AgentExamplePhrase, AgentToolSettings };
 
 export interface AgentMetadata {
   id: string;
   name: string;
   systemPrompt?: string;
   shortDescription?: string;
-  examplePhrases?: string[];
+  examplePhrases?: AgentExamplePhrase[];
   picture?: string;
   categories?: string[];
 }

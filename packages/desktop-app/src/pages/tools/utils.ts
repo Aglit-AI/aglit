@@ -151,13 +151,18 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     metadata.setup = (body as any).documentation;
   }
 
+  const displayName = tool.displayName || tool.name || 'Untitled Tool';
+  const providerId = 'custom-tools';
+  const derivedName = `${providerId}:${displayName}`;
+
   const listItem: ToolListItem = {
     id: entry.id,
-    name: tool.displayName || tool.name,
+    name: derivedName,
+    displayName,
     description: tool.description,
     shortDescription: tool.description || 'Custom tool',
     categories: Array.isArray(tool.categories) && tool.categories.length > 0 ? tool.categories : ['custom'],
-    providerId: 'custom-tools',
+    providerId,
     inputSchema: tool.inputSchema,
     outputSchema: tool.outputSchema,
     type,
@@ -174,7 +179,8 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
 
 export const mapBuiltinTool = (tool: any): ToolListItem => ({
   id: tool.id,
-  name: tool.displayName || tool.name,
+  displayName: tool.displayName || tool.name,
+  name: `${tool.providerId || 'system'}:${tool.displayName || tool.name}`,
   description: tool.description,
   shortDescription: tool.shortDescription || tool.description || 'Tool description',
   categories: Array.isArray(tool.categories) && tool.categories.length > 0 ? tool.categories : ['system'],

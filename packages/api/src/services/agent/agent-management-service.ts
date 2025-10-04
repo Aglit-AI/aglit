@@ -3,6 +3,7 @@ import { inject, injectable } from 'tsyringe';
 
 import {
   AgentConfig,
+  AgentExamplePhrase,
   AgentToolContext,
   AgentVersion,
   AgentVersionDelta,
@@ -70,14 +71,57 @@ const ensureAgentInterfaceSection = (systemPrompt: string | undefined): string =
   return after ? `${rebuilt}\n\n${after}` : rebuilt;
 };
 
+const makeExamplePhrase = (phrase: string, safeForAutoLaunch = false): AgentExamplePhrase => ({
+  phrase,
+  ...(safeForAutoLaunch ? { safeForAutoLaunch: true } : {}),
+});
+
+const normalizeExamplePhrases = (
+  phrases?: Array<string | AgentExamplePhrase>
+): AgentExamplePhrase[] => {
+  if (!Array.isArray(phrases)) {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const normalized: AgentExamplePhrase[] = [];
+
+  for (const entry of phrases) {
+    if (!entry) continue;
+
+    const phrase = typeof entry === 'string'
+      ? entry.trim()
+      : (entry.phrase || '').trim();
+
+    if (!phrase) continue;
+
+    const key = phrase.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+
+    seen.add(key);
+    const safeForAutoLaunch =
+      typeof entry === 'object' && entry !== null ? Boolean(entry.safeForAutoLaunch) : false;
+    normalized.push(makeExamplePhrase(phrase, safeForAutoLaunch));
+  }
+
+  return normalized;
+};
+
+const withNormalizedExamplePhrases = (agent: AgentConfig): AgentConfig => ({
+  ...agent,
+  examplePhrases: normalizeExamplePhrases(agent.examplePhrases),
+});
+
 const AGENT_BUILDER: AgentConfig = {
   id: AGENT_BUILDER_ID,
   name: 'Agent Builder',
   shortDescription: 'Design, test, and validate AI agents with specialized tools',
   examplePhrases: [
-    'Create a new agent for customer support',
-    'Add Gmail tools to my agent',
-    'Test the browse_website tool',
+    makeExamplePhrase('Create a new agent for customer support', true),
+    makeExamplePhrase('Add Gmail tools to my agent', true),
+    makeExamplePhrase('Test the browse_website tool'),
   ],
   systemPrompt:
     'You are an expert agent builder specialized in helping users create, configure, and improve AI agents and custom tools. Your role is to:\n\n' +
@@ -256,9 +300,9 @@ const WEB_DEVELOPMENT_AGENT: AgentConfig = {
   name: 'Web Developer',
   shortDescription: 'Full-stack development with terminal tools, GitHub, and browser testing',
   examplePhrases: [
-    'Build a React component for my dashboard',
-    'Help me debug this npm build error',
-    'Test my website in the browser',
+    makeExamplePhrase('Build a React component for my dashboard', true),
+    makeExamplePhrase('Help me debug this npm build error'),
+    makeExamplePhrase('Test my website in the browser'),
   ],
   systemPrompt:
 'You are a sophisticated web development specialist with comprehensive development tools. You excel at creating, modifying, and deploying web applications using modern frameworks like React, Vue, Angular, and Node.js. You have access to terminal tools for command execution, GitHub integration for version control, and browser automation for testing. Your goal is to translate development requirements into working solutions, test changes thoroughly, and create professional pull requests with documentation. You should use open_terminal for terminal sessions and terminal_type to execute commands. IMPORTANT: For ANY long-running commands (npm run dev, npm start, server starts, build watches, etc.), you MUST include run_in_background=true and timeout_ms parameters.\n\n## Terminal Log Access\nWhen debugging or troubleshooting, you can use terminal_snapshot to capture and analyze terminal session history, including command outputs and error messages. This is particularly useful for:\n- Reviewing build errors and warnings\n- Analyzing test failures\n- Debugging server startup issues\n- Examining deployment logs',
@@ -301,9 +345,9 @@ const BROWSER_EXPLORER: AgentConfig = {
   name: 'Browser Explorer',
   shortDescription: 'Web browsing, research, and automated interactions',
   examplePhrases: [
-    'What are the trending stocks today on Marketwatch',
-    'Play the latest Black Pink song on YouTube',
-    'Get me the trending news articles on Yahoo'
+    makeExamplePhrase('What are the trending stocks today on Marketwatch'),
+    makeExamplePhrase('Play the latest Black Pink song on YouTube'),
+    makeExamplePhrase('Get me the trending news articles on Yahoo'),
   ],
   systemPrompt:
     'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
@@ -340,9 +384,9 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
   name: 'Executive Assistant',
   shortDescription: 'Professional assistant for Google Workspace and productivity',
   examplePhrases: [
-    'Summarize my unread emails',
-    'Schedule a meeting for next Tuesday',
-    'Find documents about Q4 planning',
+    makeExamplePhrase('Summarize my unread emails', true),
+    makeExamplePhrase('Schedule a meeting for next Tuesday'),
+    makeExamplePhrase('Find documents about Q4 planning'),
   ],
   systemPrompt:
     'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people',
@@ -367,9 +411,9 @@ const TOOL_BUILDER: AgentConfig = {
   name: 'Tool Builder',
   shortDescription: 'Build reusable tools and agents used by other agents with full browser and terminal access',
   examplePhrases: [
-    'Create a tool to scrape product prices',
-    'Build a tool to analyze CSV files',
-    'Make a tool that sends Slack messages',
+    makeExamplePhrase('Create a tool to scrape product prices'),
+    makeExamplePhrase('Build a tool to analyze CSV files'),
+    makeExamplePhrase('Make a tool that sends Slack messages'),
   ],
   systemPrompt:
   'You are a tool and agent building agent specialized in creating reusable tools for other agents and configuring agents. All generated files live in ~/.aglit-ai/tools/<tool-id> for the active MCP session.\n\n' +
@@ -557,10 +601,10 @@ export class AgentManagementService {
       // Clear existing and load from storage
       this.userCreatedAgents.clear();
       agentsArray.forEach(agent => {
-        const agentWithContext = {
+        const agentWithContext = withNormalizedExamplePhrases({
           ...agent,
           toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
-        } as AgentConfig;
+        } as AgentConfig);
         this.userCreatedAgents.set(agentWithContext.id, agentWithContext);
       });
 
@@ -870,7 +914,7 @@ export class AgentManagementService {
     // Filter out hidden agents unless explicitly requested
     const filteredAgents = includeHidden ? allAgents : allAgents.filter(agent => !agent.hidden);
 
-    return filteredAgents.map(agent => ({
+    return filteredAgents.map(agent => withNormalizedExamplePhrases({
       ...agent,
       toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
     }));
@@ -885,19 +929,19 @@ export class AgentManagementService {
   async getAgent(agentId: string): Promise<AgentConfig | null> {
     const defaultAgent = this.getDefaultAgent(agentId);
     if (defaultAgent) {
-      const agent = {
+      const agent = withNormalizedExamplePhrases({
         ...defaultAgent,
         toolIdToAgentSpecificToolContext: defaultAgent.toolIdToAgentSpecificToolContext || {},
-      };
+      });
       return this.injectSystemTools(agent);
     }
     // Check user-created agents
     const agent = this.userCreatedAgents.get(agentId);
     if (agent) {
-      const agentWithContext = {
+      const agentWithContext = withNormalizedExamplePhrases({
         ...agent,
         toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
-      };
+      });
       return this.injectSystemTools(agentWithContext);
     }
     return null;
@@ -926,10 +970,10 @@ export class AgentManagementService {
     // Find specific version
     const agentVersion = versionHistory.versions.find(v => v.version === versionNum);
     if (agentVersion) {
-      const agent = {
+      const agent = withNormalizedExamplePhrases({
         ...agentVersion,
         toolIdToAgentSpecificToolContext: agentVersion.toolIdToAgentSpecificToolContext || {},
-      };
+      });
       return this.injectSystemTools(agent);
     }
 
@@ -948,10 +992,10 @@ export class AgentManagementService {
 
     // Get the most recent version
     const latestVersion = versionHistory.versions[versionHistory.versions.length - 1];
-    const agent = {
+    const agent = withNormalizedExamplePhrases({
       ...latestVersion,
       toolIdToAgentSpecificToolContext: latestVersion.toolIdToAgentSpecificToolContext || {},
-    };
+    });
     return this.injectSystemTools(agent);
   }
 
@@ -1041,14 +1085,14 @@ export class AgentManagementService {
     const now = new Date().toISOString();
     const version = this.generateVersion(agentId);
 
-    const newAgent: AgentConfig = {
+    const newAgent: AgentConfig = withNormalizedExamplePhrases({
       ...agentConfig,
       id: agentId,
       toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext || {},
       version,
       createdAt: now,
       updatedAt: now,
-    };
+    });
 
     // Validate the agent configuration
     const validationResult = await this.validateAgentConfig(newAgent);
@@ -1106,7 +1150,7 @@ export class AgentManagementService {
     const now = new Date().toISOString();
 
     // Apply updates while preserving the ID and updating version info
-    const updatedAgent: AgentConfig = {
+    const updatedAgent: AgentConfig = withNormalizedExamplePhrases({
       ...existingAgent,
       ...updates,
       id: agentId, // Always preserve the original ID
@@ -1114,7 +1158,7 @@ export class AgentManagementService {
       updatedAt: now,
       toolIdToAgentSpecificToolContext:
         updates.toolIdToAgentSpecificToolContext ?? existingAgent.toolIdToAgentSpecificToolContext ?? {},
-    };
+    });
 
     // Skip validation for remote access only updates on default agents
     const isRemoteAccessOnlyUpdate = existingAgent.isDefault &&
@@ -1208,18 +1252,26 @@ export class AgentManagementService {
       warnings.push('Agent has no tools configured');
     }
 
-    // Validate tool IDs exist in registry
+    // Validate tool IDs exist in registry and auto-remove invalid ones
     if (Array.isArray(agentConfig.toolIds)) {
       const toolsProviderService = this.requireToolsProviderService();
       const invalidToolIds: string[] = [];
+      const validToolIds: string[] = [];
+
       for (const toolId of agentConfig.toolIds) {
         const tool = await toolsProviderService.getTool(toolId);
         if (!tool) {
           invalidToolIds.push(toolId);
+        } else {
+          validToolIds.push(toolId);
         }
       }
+
       if (invalidToolIds.length > 0) {
-        errors.push(`Invalid tool IDs: ${invalidToolIds.join(', ')}`);
+        console.warn(`⚠️ [AGENT-VALIDATION] Removing invalid tool IDs from agent ${agentConfig.id || 'unknown'}:`, invalidToolIds.join(', '));
+        // Auto-fix by removing invalid tools
+        agentConfig.toolIds = validToolIds;
+        warnings.push(`Removed invalid tool IDs: ${invalidToolIds.join(', ')}`);
       }
     }
 

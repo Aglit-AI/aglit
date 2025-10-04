@@ -1,20 +1,22 @@
-import React from 'react';
-import { Settings, Upload } from 'lucide-react';
-import { GradientButton } from '../../../../components/universal/GradientButton';
+import { Plus, X } from 'lucide-react';
 import { typography } from '../../../../components/layouts';
 import { Agent } from '../../../../stores/agentStore';
+import type { AgentExamplePhrase } from '@aglit-ai/types';
+
+interface AgentDetailsFormData {
+  name: string;
+  systemPrompt: string;
+  shortDescription: string;
+  picture: string;
+  categories: string[];
+  startDirectory: string;
+  examplePhrases: AgentExamplePhrase[];
+}
 
 interface DetailsTabProps {
   item: Agent;
-  formData: {
-    name: string;
-    systemPrompt: string;
-    shortDescription: string;
-    picture: string;
-    categories: string[];
-    startDirectory: string;
-  };
-  onFormChange: (field: string, value: string | string[]) => void;
+  formData: AgentDetailsFormData;
+  onFormChange: (field: string, value: string | string[] | AgentExamplePhrase[]) => void;
   onSave: () => void;
   onRevert: () => void;
   saveStatus: 'idle' | 'saving' | 'saved';
@@ -125,6 +127,98 @@ export function DetailsTab({
               maxLength={100}
               disabled={item?.isDefault || false}
             />
+          </div>
+
+          {/* Example Phrases */}
+          <div className="mb-6">
+            <h4 className={typography.subsectionHeader}>Example Phrases</h4>
+            <p className={typography.small}>
+              Sample prompts that demonstrate what this agent can help with
+            </p>
+            <div className="space-y-2">
+              {(formData.examplePhrases || []).length === 0 && (
+                <div className="text-sm text-neutral-500 dark:text-neutral-400 italic py-2">
+                  {item?.isDefault
+                    ? 'No example phrases defined for this agent.'
+                    : 'No example phrases yet. Click "Add Example Phrase" to add some.'}
+                </div>
+              )}
+              {(formData.examplePhrases || []).map((phraseEntry, index) => {
+                const phrase = phraseEntry?.phrase || '';
+                const safeForAutoLaunch = Boolean(phraseEntry?.safeForAutoLaunch);
+                return (
+                  <div
+                    key={index}
+                    className="flex flex-col gap-2 rounded-lg border border-neutral-200 dark:border-neutral-700 p-3"
+                  >
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        className="flex-1 px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                        value={phrase}
+                        onChange={e => {
+                          const newPhrases = [...(formData.examplePhrases || [])];
+                          newPhrases[index] = {
+                            ...newPhrases[index],
+                            phrase: e.target.value,
+                          };
+                          onFormChange('examplePhrases', newPhrases);
+                        }}
+                        placeholder="Enter an example prompt..."
+                        disabled={item?.isDefault || false}
+                      />
+                      {!item?.isDefault && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const newPhrases = (formData.examplePhrases || []).filter((_, i) => i !== index);
+                            onFormChange('examplePhrases', newPhrases);
+                          }}
+                          className="p-2 text-neutral-400 hover:text-red-600 dark:text-neutral-500 dark:hover:text-red-400 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
+                          title="Remove phrase"
+                        >
+                          <X size={16} />
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-neutral-600 dark:text-neutral-400">
+                      <span className="italic">Mark safe example phrases to auto-run without additional confirmation.</span>
+                      <label className="inline-flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 rounded border-neutral-300 text-sky-500 focus:ring-sky-500"
+                          checked={safeForAutoLaunch}
+                          onChange={e => {
+                            const newPhrases = [...(formData.examplePhrases || [])];
+                            newPhrases[index] = {
+                              ...newPhrases[index],
+                              phrase,
+                              safeForAutoLaunch: e.target.checked,
+                            };
+                            onFormChange('examplePhrases', newPhrases);
+                          }}
+                          disabled={item?.isDefault || false}
+                        />
+                        <span>Safe for auto launch</span>
+                      </label>
+                    </div>
+                  </div>
+                );
+              })}
+              {!item?.isDefault && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const newPhrases = [...(formData.examplePhrases || []), { phrase: '', safeForAutoLaunch: false }];
+                    onFormChange('examplePhrases', newPhrases);
+                  }}
+                  className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-900/20 rounded-lg transition-colors"
+                >
+                  <Plus size={16} />
+                  Add Example Phrase
+                </button>
+              )}
+            </div>
           </div>
 
           {/* System Prompt */}
