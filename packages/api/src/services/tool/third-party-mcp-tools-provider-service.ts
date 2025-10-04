@@ -624,6 +624,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         const canonicalName = `${providerDescriptorId}:${normalizedName}`;
 
         result.push({
+          id: buildToolId(providerDescriptorId, normalizedName),
           name: canonicalName,
           displayName,
           providerId: providerDescriptorId,
@@ -1834,14 +1835,16 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       const displayName = tool.name || tool.id || 'Unnamed Tool';
       const normalizedName = normalizeToolName(displayName);
       const canonicalName = `mcp-3p:${normalizedProvider}:${normalizedName}`;
+      const providerIdFull = `mcp-3p:${normalizedProvider}`;
 
       return {
+        id: buildToolId(providerIdFull, normalizedName),
         name: canonicalName,
         displayName,
         description: tool.description || '',
         shortDescription: (tool.description || '').substring(0, 100),
         categories: this.inferToolCategories(tool, provider),
-        providerId: `mcp-3p:${normalizedProvider}`,
+        providerId: providerIdFull,
         inputSchema: tool.inputSchema,
         outputSchema: tool.outputSchema,
         requiresAuth: provider.requiresAuth ?? false,

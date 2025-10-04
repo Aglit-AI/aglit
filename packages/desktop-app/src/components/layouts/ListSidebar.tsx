@@ -15,6 +15,7 @@ const DefaultListItem = React.memo(function DefaultListItem<T extends BaseListIt
   icon,
   showTags = true
 }: DefaultListItemProps<T>) {
+  const displayLabel = (item as unknown as { displayName?: string })?.displayName || item.name;
   return (
     <div
       className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
@@ -38,7 +39,7 @@ const DefaultListItem = React.memo(function DefaultListItem<T extends BaseListIt
         )}
         <div className="flex-1 min-w-0 overflow-hidden">
           <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
-            {item.name}
+            {displayLabel}
           </div>
           <div
             className={`text-xs leading-relaxed line-clamp-2 ${
@@ -209,18 +210,7 @@ export function ListSidebar<T extends BaseListItem>({
     />
   ), []);
 
-  // Use stable click handlers to prevent unnecessary re-renders
-  const clickHandlers = React.useMemo(() => {
-    const handlers = new Map<string, () => void>();
-    allItems.forEach(item => {
-      if (item?.id) {
-        handlers.set(item.id, () => onSelect(item.id));
-      }
-    });
-    return handlers;
-  }, [allItems, onSelect]);
-
-  const noopHandler = React.useCallback(() => undefined, []);
+  const emptyClick = React.useCallback(() => undefined, []);
 
   const itemRenderer = renderItem || defaultRenderItem;
 
@@ -322,8 +312,8 @@ export function ListSidebar<T extends BaseListItem>({
 
                     const itemId = item.id;
                     const itemKey = itemId ? `${virtualItem.index}-${itemId}` : `virtual-item-${virtualItem.index}`;
-                    const handler = itemId ? clickHandlers.get(itemId) : undefined;
                     const isSelected = itemId ? selectedId === itemId : false;
+                    const clickHandler = itemId ? () => onSelect(itemId) : undefined;
 
                     return (
                       <div
@@ -337,7 +327,7 @@ export function ListSidebar<T extends BaseListItem>({
                           alignItems: 'stretch'
                         }}
                       >
-                        {itemRenderer(item, isSelected, handler ?? noopHandler)}
+                        {itemRenderer(item, isSelected, clickHandler || emptyClick)}
                       </div>
                     );
                   })}
@@ -366,8 +356,8 @@ export function ListSidebar<T extends BaseListItem>({
 
                           const itemId = item.id;
                           const itemKey = itemId ? `${sectionKey}-${itemId}` : `${sectionKey}-item-${index}`;
-                          const handler = itemId ? clickHandlers.get(itemId) : undefined;
                           const isSelected = itemId ? selectedId === itemId : false;
+                          const clickHandler = itemId ? () => onSelect(itemId) : undefined;
                           return (
                             <div
                               key={itemKey}
@@ -375,7 +365,7 @@ export function ListSidebar<T extends BaseListItem>({
                               data-item-index={index}
                               style={{ width: '100%' }}
                             >
-                              {itemRenderer(item, isSelected, handler ?? noopHandler)}
+                              {itemRenderer(item, isSelected, clickHandler || emptyClick)}
                             </div>
                           );
                         })}
@@ -393,8 +383,8 @@ export function ListSidebar<T extends BaseListItem>({
 
                   const itemId = item.id;
                   const itemKey = itemId ? `flat-${itemId}` : `list-item-${index}`;
-                  const handler = itemId ? clickHandlers.get(itemId) : undefined;
                   const isSelected = itemId ? selectedId === itemId : false;
+                  const clickHandler = itemId ? () => onSelect(itemId) : undefined;
                   return (
                     <div
                       key={itemKey}
@@ -402,7 +392,7 @@ export function ListSidebar<T extends BaseListItem>({
                       data-item-index={index}
                       style={{ width: '100%' }}
                     >
-                      {itemRenderer(item, isSelected, handler ?? noopHandler)}
+                      {itemRenderer(item, isSelected, clickHandler || emptyClick)}
                     </div>
                   );
                 })}

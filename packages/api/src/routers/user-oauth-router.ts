@@ -2,18 +2,18 @@
  * User OAuth Router - Google OAuth authentication for user management
  */
 
+import { SuccessTemplates } from '@aglit-ai/types';
 import { Request, Response } from 'express';
 import { inject, injectable } from 'tsyringe';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { GoogleAuthProvider } from '../tools/providers/google/google-auth';
-import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { SuccessTemplates } from '@aglit-ai/types';
 import {
-  UnifiedOAuthStorage,
-  UserOAuthSession,
+  LegacyUserSession,
   OAuthStorageHelper,
-  LegacyUserSession
+  UnifiedOAuthStorage,
+  UserOAuthSession
 } from '../services/core/oauth-storage-schema';
+import { GoogleAuthProvider } from '../services/tool/tools/providers/google/google-auth';
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 interface OAuthRequestSession {
   state: string;

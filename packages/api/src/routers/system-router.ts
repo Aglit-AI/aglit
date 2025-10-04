@@ -1,14 +1,14 @@
 import { PathManager, StorageInterface } from '@aglit-ai/types';
 import { BrowserWindow, shell } from 'electron';
-import { Router, Request, Response } from 'express';
+import { Request, Response, Router } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 import { RateLimitError, RegistrationError, RemoteAccessService, TunnelError } from '../services/remote/remote-access-service';
-import { BrowserProvider } from '../tools/providers/browser/browser-provider';
-import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { BrowserProvider } from '../services/tool/tools/providers/browser/browser-provider';
 import { UserInformationService } from '../services/user/user-information-service';
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { resolveToolDirectory, touchToolIndexEntry } from '../utils/tool-filesystem';
 
 export interface SystemRouterDependencies {

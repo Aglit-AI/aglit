@@ -1,5 +1,5 @@
-import { Request, Response } from 'express';
 import * as crypto from 'crypto';
+import { Request, Response } from 'express';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -13,7 +13,7 @@ import { FileStorageManager } from '../services/core/file-storage-manager';
 import { AgentChatService } from '../services/legacy/agent-chat-service';
 import { ChatService } from '../services/legacy/chat-service';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
-import { OAuthManager } from '../tools/auth/oauth-manager';
+import { OAuthManager } from '../services/tool/tools/auth/oauth-manager';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 interface CodexToolExecutionState {

@@ -605,6 +605,8 @@ export function ToolsPage() {
     setInitialFormState,
   ]);
 
+  console.log(tools)
+
   // Details form state (similar to AgentsPage)
   const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [detailsFormData, setDetailsFormData] = useState<DetailsFormData>({
@@ -757,7 +759,7 @@ export function ToolsPage() {
 
   // Fetch latest feedback for the current tool
   useEffect(() => {
-    if (!selectedTool?.id) {
+    if (!selectedTool?.id || !selectedTool.isCustom) {
       setLatestFeedback(null);
       return;
     }
@@ -788,14 +790,17 @@ export function ToolsPage() {
         } else {
           setLatestFeedback(null);
         }
-      } catch (error) {
-        console.error('Failed to fetch latest feedback:', error);
+      } catch (error: any) {
+        const status = error?.status ?? error?.response?.status;
+        if (status !== 403) {
+          console.error('Failed to fetch latest feedback:', error);
+        }
         setLatestFeedback(null);
       }
     };
 
     void fetchLatestFeedback();
-  }, [selectedTool?.id]);
+  }, [selectedTool?.id, selectedTool?.displayName, selectedTool?.providerId]);
 
   useEffect(() => {
     if (saveStatus === 'saved') {
@@ -975,22 +980,23 @@ export function ToolsPage() {
       const savedTool = mapCustomTool(data as CustomToolApiModel);
       console.log('[handleCreateTool] Mapped tool:', savedTool);
 
+      const createdTimestamp = data.createdAt || new Date().toISOString();
       const extendedSavedTool = createExtendedTool(
         savedTool,
         {
-          createdAt: data.createdAt || new Date().toISOString(),
+          createdAt: createdTimestamp,
           isActive: false,
           isCustom: true,
           isDefault: false,
           tags: []
         },
-        'created'
+        createdTimestamp
       );
 
       console.log('[handleCreateTool] Adding tool to state:', extendedSavedTool);
       setTools(prev => {
         console.log('[handleCreateTool] Previous tools:', prev.length);
-        const newTools = [extendedSavedTool, ...prev];
+        const newTools = [extendedSavedTool, ...prev].sort(sortTools);
         console.log('[handleCreateTool] New tools:', newTools.length);
         return newTools;
       });
@@ -1043,16 +1049,17 @@ export function ToolsPage() {
       });
 
       const savedTool = mapCustomTool(data as CustomToolApiModel);
+      const clonedTimestamp = data.createdAt || new Date().toISOString();
       const extendedSavedTool = createExtendedTool(
         savedTool,
         {
-          createdAt: data.createdAt || new Date().toISOString(),
+          createdAt: clonedTimestamp,
           isActive: false,
           isCustom: true,
           isDefault: false,
           tags: []
         },
-        'cloned'
+        clonedTimestamp
       );
 
       setTools(prev => [extendedSavedTool, ...prev].sort(sortTools));
@@ -1143,16 +1150,17 @@ export function ToolsPage() {
       });
 
       const savedTool = mapCustomTool(data as CustomToolApiModel);
+      const savedTimestamp = data.createdAt || new Date().toISOString();
       const extendedSavedTool = createExtendedTool(
         savedTool,
         {
-          createdAt: data.createdAt || new Date().toISOString(),
+          createdAt: savedTimestamp,
           isActive: false,
           isCustom: true,
           isDefault: false,
           tags: []
         },
-        'saved'
+        savedTimestamp
       );
 
       setTools(prev => prev.map(tool => (tool.id === selectedTool.id ? extendedSavedTool : tool)).sort(sortTools));
@@ -1228,7 +1236,7 @@ export function ToolsPage() {
         path: '/agents/root-agent/tools/execute',
         body: {
           params: {
-            name: selectedTool.name,
+            name: selectedTool.id,
             arguments: payload
           }
         },
@@ -1367,7 +1375,7 @@ export function ToolsPage() {
     terminalProfileId?: string,
     sessionId?: string
   ) => {
-    const invocationName = tool.name || tool.id;
+    const invocationName = tool.id;
     console.log('Executing tool:', invocationName, `(${tool.displayName || tool.name || tool.id})`, 'with params:', parameters, 'browser profile:', browserProfileId, 'terminal profile:', terminalProfileId);
 
     try {
@@ -1581,10 +1589,9 @@ export function ToolsPage() {
 
   // Custom list item renderer - Memoized for performance
   const renderListItem = React.useCallback((item: ExtendedToolListItem, isSelected: boolean, onClick: () => void) => {
-    const providerForItem = item.providerId ?? 'custom-tools';
     const displayLabel = isSelected && formState
-      ? deriveToolName(providerForItem, formState.name || 'Untitled Tool')
-      : item.name;
+      ? formState.name || 'Untitled Tool'
+      : item.displayName || item.name;
     const displayDescription = isSelected && formState ? formState.description : item.description;
 
     return (
