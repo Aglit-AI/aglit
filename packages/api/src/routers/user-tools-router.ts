@@ -1,7 +1,7 @@
 import { container } from 'tsyringe';
-import { OAuthManager } from '../tools/auth/oauth-manager';
-import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { LocalToolsProviderService } from '../services/tool/local-tools-provider-service';
+import { ToolsProviderService } from '../services/tool/tools-provider-service';
+import { OAuthManager } from '../services/tool/tools/auth/oauth-manager';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface UserToolsRouterDependencies {

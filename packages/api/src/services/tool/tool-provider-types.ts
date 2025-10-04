@@ -5,6 +5,7 @@ import { AgentToolContext, CallToolResult, ExtendedJSONSchema, MCPTool } from '@
  */
 export type ProviderTool = MCPTool & {
   /** Provider identifier that registered the tool */
+  id: string;
   providerId: string;
   /** Normalized tool name (lowercase alphanumeric). Optional for legacy providers. */
   normalizedName?: string;

@@ -46,8 +46,8 @@ export { OAuthCredentialService } from './services/remote/oauth-credential-servi
 export { SessionHistoryService } from './services/session-history-service';
 export { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';
 export { TaskService } from './services/task/task-service';
-export { ToolsProviderService } from './services/tool/tools-provider-service';
 export { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
+export { ToolsProviderService } from './services/tool/tools-provider-service';
 export { UserInformationService } from './services/user/user-information-service';
 export { VMProfileService } from './services/vm-profile-service';
 export { VMService } from './services/vm-service';
@@ -68,12 +68,12 @@ export { StorageFactory } from './services/core/storage-factory';
 
 
 // Export tools and utilities
-export { BrowserBuilderProvider } from './tools/providers/browser-builder/browser-builder-provider';
-export { BrowserProvider } from './tools/providers/browser/browser-provider';
+export { BrowserBuilderProvider } from './services/tool/tools/providers/browser-builder/browser-builder-provider';
+export { BrowserProvider } from './services/tool/tools/providers/browser/browser-provider';
 
-export { OAuthManager } from './tools/auth/oauth-manager';
-export { TerminalBuilderProvider } from './tools/providers/terminal-builder/terminal-builder-provider';
-export { TerminalProvider } from './tools/providers/terminal/terminal-provider';
+export { OAuthManager } from './services/tool/tools/auth/oauth-manager';
+export { TerminalBuilderProvider } from './services/tool/tools/providers/terminal-builder/terminal-builder-provider';
+export { TerminalProvider } from './services/tool/tools/providers/terminal/terminal-provider';
 export { BaseRouter } from './utils/base-router';
 export { RouteRegistry } from './utils/route-registry';
 

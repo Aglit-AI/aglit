@@ -1,15 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container, inject, injectable } from 'tsyringe';
+import { truncateToolOutput } from '../../utils/tool-output-truncator';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { AgentBuilderProvider } from '../../tools/providers/agent-builder/agent-builder-provider';
-import { AppleProvider } from '../../tools/providers/apple/apple-provider';
-import { BrowserBuilderProvider } from '../../tools/providers/browser-builder/browser-builder-provider';
-import { BrowserProvider } from '../../tools/providers/browser/browser-provider';
-import { GitHubProvider } from '../../tools/providers/github/github-provider';
-import { GoogleProvider } from '../../tools/providers/google/google-provider';
-import { SystemToolsProvider } from '../../tools/providers/system/system-tools';
-import { TerminalBuilderProvider } from '../../tools/providers/terminal-builder/terminal-builder-provider';
-import { TerminalProvider } from '../../tools/providers/terminal/terminal-provider';
 import {
   ProviderDescriptor,
   ProviderTool,
@@ -18,8 +10,16 @@ import {
   normalizeProviderId,
   normalizeToolName,
 } from './tool-provider-types';
-import { OAuthManager } from '../../tools/auth/oauth-manager';
-import { truncateToolOutput } from '../../utils/tool-output-truncator';
+import { OAuthManager } from './tools/auth/oauth-manager';
+import { AgentBuilderProvider } from './tools/providers/agent-builder/agent-builder-provider';
+import { AppleProvider } from './tools/providers/apple/apple-provider';
+import { BrowserBuilderProvider } from './tools/providers/browser-builder/browser-builder-provider';
+import { BrowserProvider } from './tools/providers/browser/browser-provider';
+import { GitHubProvider } from './tools/providers/github/github-provider';
+import { GoogleProvider } from './tools/providers/google/google-provider';
+import { SystemToolsProvider } from './tools/providers/system/system-tools';
+import { TerminalBuilderProvider } from './tools/providers/terminal-builder/terminal-builder-provider';
+import { TerminalProvider } from './tools/providers/terminal/terminal-provider';
 
 const FIRST_PARTY_META_PROVIDERS = new Set(['AgentBuilder', 'BrowserBuilder', 'TerminalBuilder', 'System']);
 
@@ -128,6 +128,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     }
 
     for (const tool of provider.getTools()) {
+      const toolId = tool.id
       const displayName = tool.displayName || tool.name;
       const normalizedName = normalizeToolName(tool.name || displayName);
       const providerKey = canonicalProviderId;
@@ -142,6 +143,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
 
       const registered: RegisteredTool = {
         ...tool,
+        id: toolId,
         name: canonicalName,
         displayName,
         providerId: canonicalProviderId,

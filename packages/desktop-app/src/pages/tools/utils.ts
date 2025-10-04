@@ -112,6 +112,7 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     createdAt: createdAtValue,
     updatedAt: updatedAtValue,
     type,
+    originalName: tool.name,
   };
 
   if (entry.storage?.sessionId) {
@@ -190,6 +191,10 @@ export const mapBuiltinTool = (tool: any): ToolListItem => ({
   outputSchema: tool.outputSchema,
   type: 'code',
   isCustom: false,
+  metadata: {
+    ...(tool.metadata ?? {}),
+    originalName: tool.name,
+  },
 });
 
 export const toolToFormState = (tool: ToolListItem): { form: ToolFormState; meta: ToolMetaInfo } => {

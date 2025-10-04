@@ -773,47 +773,6 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     setDetailsFormData(prev => ({ ...prev, systemPrompt }));
   }, []);
 
-  // Check if details form has changes (after all useState declarations)
-  const detailsComparisonSource = agentConfig ?? current;
-
-  const currentDetailsSnapshot = useMemo(() => {
-    return JSON.stringify({
-      name: detailsFormData.name || '',
-      systemPrompt: detailsFormData.systemPrompt || '',
-      shortDescription: detailsFormData.shortDescription || '',
-      picture: detailsFormData.picture || '',
-      categories: [...(detailsFormData.categories || [])],
-      startDirectory: detailsFormData.startDirectory.trim(),
-      examplePhrases: sanitizeExamplePhrases(detailsFormData.examplePhrases || []),
-    });
-  }, [detailsFormData]);
-
-  const savedDetailsSnapshot = useMemo(() => {
-    if (!detailsComparisonSource) return null;
-    return JSON.stringify({
-      name: detailsComparisonSource.name || '',
-      systemPrompt: detailsComparisonSource.systemPrompt || '',
-      shortDescription: detailsComparisonSource.shortDescription || '',
-      picture: detailsComparisonSource.picture || '',
-      categories: [...(detailsComparisonSource.categories || [])],
-      startDirectory: detailsComparisonSource.startDirectory
-        ? detailsComparisonSource.startDirectory.trim()
-        : '',
-      examplePhrases: sanitizeExamplePhrases(detailsComparisonSource.examplePhrases || []),
-    });
-  }, [detailsComparisonSource]);
-
-  const hasDetailsChanges = savedDetailsSnapshot !== null && currentDetailsSnapshot !== savedDetailsSnapshot;
-
-  // Combined unsaved changes state (after all useState declarations)
-  const hasAnyUnsavedChanges = hasUnsavedChanges || hasDetailsChanges || detailsSaveStatus === 'saving';
-
-  useUnsavedChangesGuard(
-    'agents-page',
-    hasAnyUnsavedChanges,
-    'You have unsaved changes on the Agents page. Navigating away will discard them. Continue?'
-  );
-
   const resolvedExamplePhrases = useMemo(() => {
     const fromConfig = sanitizeExamplePhrases(agentConfig?.examplePhrases || []);
     if (fromConfig.length > 0) {
@@ -828,6 +787,60 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     const isDefaultAgent = agentConfig?.isDefault ?? current?.isDefault ?? false;
     return isDefaultAgent ? DEFAULT_EXAMPLE_PHRASES : [];
   }, [agentConfig?.examplePhrases, agentConfig?.isDefault, current?.examplePhrases, current?.isDefault]);
+
+  // Check if details form has changes (after all useState declarations)
+  const detailsComparisonSource = agentConfig ?? current;
+
+  const hasDetailsChanges = useMemo(() => {
+    if (!detailsComparisonSource) return false;
+
+    const sanitizedCurrentExamplePhrases = sanitizeExamplePhrases(detailsFormData.examplePhrases || []);
+    const sanitizedSavedExamplePhrases = sanitizeExamplePhrases(detailsComparisonSource.examplePhrases || []);
+    const sanitizedResolvedExamplePhrases = sanitizeExamplePhrases(resolvedExamplePhrases || []);
+
+    const currentSnapshot = {
+      name: detailsFormData.name || '',
+      systemPrompt: detailsFormData.systemPrompt || '',
+      shortDescription: detailsFormData.shortDescription || '',
+      picture: detailsFormData.picture || '',
+      categories: [...(detailsFormData.categories || [])],
+      startDirectory: detailsFormData.startDirectory.trim(),
+      examplePhrases: sanitizedCurrentExamplePhrases,
+    };
+
+    const savedSnapshot = {
+      name: detailsComparisonSource.name || '',
+      systemPrompt: detailsComparisonSource.systemPrompt || '',
+      shortDescription: detailsComparisonSource.shortDescription || '',
+      picture: detailsComparisonSource.picture || '',
+      categories: [...(detailsComparisonSource.categories || [])],
+      startDirectory: detailsComparisonSource.startDirectory
+        ? detailsComparisonSource.startDirectory.trim()
+        : '',
+      examplePhrases: sanitizedSavedExamplePhrases,
+    };
+
+    const usesDefaultExamplePhraseFallback =
+      sanitizedSavedExamplePhrases.length === 0 &&
+      sanitizedResolvedExamplePhrases.length > 0 &&
+      JSON.stringify(sanitizedCurrentExamplePhrases) === JSON.stringify(sanitizedResolvedExamplePhrases);
+
+    if (usesDefaultExamplePhraseFallback) {
+      currentSnapshot.examplePhrases = [];
+      savedSnapshot.examplePhrases = [];
+    }
+
+    return JSON.stringify(currentSnapshot) !== JSON.stringify(savedSnapshot);
+  }, [detailsComparisonSource, detailsFormData, resolvedExamplePhrases]);
+
+  // Combined unsaved changes state (after all useState declarations)
+  const hasAnyUnsavedChanges = hasUnsavedChanges || hasDetailsChanges || detailsSaveStatus === 'saving';
+
+  useUnsavedChangesGuard(
+    'agents-page',
+    hasAnyUnsavedChanges,
+    'You have unsaved changes on the Agents page. Navigating away will discard them. Continue?'
+  );
 
   // Initialize form data when current agent changes
   React.useEffect(() => {
