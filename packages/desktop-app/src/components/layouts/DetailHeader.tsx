@@ -1,5 +1,6 @@
 import React from 'react';
 import { GradientButton } from '../universal/GradientButton';
+import { ExamplePhraseCarousel } from '../universal/ExamplePhraseCarousel';
 import { ActionConfig, QuickAction } from './types';
 
 interface DetailHeaderProps {
@@ -58,40 +59,59 @@ export function DetailHeader({
 
         {/* Action buttons - fixed to the right, no width constraints */}
         {actions.length > 0 && (
-          <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0">
-            {actions.map(action => (
-              <ActionButton key={action.id} action={action} />
-            ))}
+          <div className="flex flex-col items-end gap-1 flex-shrink-0">
+            {/* Buttons row */}
+            <div className="flex items-center gap-1 sm:gap-2">
+              {actions.map(action => (
+                <GradientButton
+                  key={action.id}
+                  onClick={action.onClick}
+                  disabled={action.disabled || action.loading}
+                  variant={action.variant || 'secondary'}
+                  size={action.size || 'md'}
+                  className={action.id === 'enhance' ? 'animate-pulse-inner' : ''}
+                >
+                  {action.loading ? 'Loading...' : (
+                    <div className="flex items-center gap-2">
+                      {action.icon}
+                      <span>{action.label}</span>
+                    </div>
+                  )}
+                </GradientButton>
+              ))}
+            </div>
+            {/* Example phrases row - fixed height to prevent layout shift */}
+            <div className="h-4 flex items-center justify-end">
+              {(() => {
+                // Collect all example phrases from all actions
+                const allPhrases = actions.reduce<string[]>((acc, action) => {
+                  if (!action.loading) {
+                    if (action.examplePhrases && action.examplePhrases.length > 0) {
+                      return [...acc, ...action.examplePhrases];
+                    } else if (action.examplePhrase) {
+                      return [...acc, action.examplePhrase];
+                    }
+                  }
+                  return acc;
+                }, []);
+
+                // Find the action with example phrases (typically the Enhance button)
+                const actionWithPhrases = actions.find(
+                  action => !action.loading && (action.examplePhrases?.length || action.examplePhrase)
+                );
+
+                return allPhrases.length > 0 && actionWithPhrases ? (
+                  <ExamplePhraseCarousel
+                    phrases={allPhrases}
+                    variant="action-hint"
+                    onClick={() => actionWithPhrases.onClick()}
+                  />
+                ) : null;
+              })()}
+            </div>
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-function ActionButton({ action }: { action: ActionConfig }) {
-  const { variant = 'secondary', size = 'md', disabled = false, loading = false, examplePhrase } = action;
-
-  return (
-    <div className="flex flex-col items-end gap-1">
-      <GradientButton
-        onClick={action.onClick}
-        disabled={disabled || loading}
-        variant={variant}
-        size={size}
-      >
-        {loading ? 'Loading...' : (
-          <div className="flex items-center gap-2">
-            {action.icon}
-            <span>{action.label}</span>
-          </div>
-        )}
-      </GradientButton>
-      {examplePhrase && !loading && (
-        <p className="text-xs text-neutral-500 dark:text-neutral-400 italic max-w-xs text-right">
-          e.g., "{examplePhrase}"
-        </p>
-      )}
     </div>
   );
 }

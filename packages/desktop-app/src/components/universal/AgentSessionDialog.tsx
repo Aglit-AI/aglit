@@ -486,6 +486,7 @@ export function AgentSessionDialog({
   const markSessionActive = useSessionStreamingStore(state => state.markActive);
   const markSessionComplete = useSessionStreamingStore(state => state.markComplete);
   const replaceActiveSessionId = useSessionStreamingStore(state => state.replaceSessionId);
+  const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const agentName = agent?.name || agentId;
 
   const builderType = useMemo<BuilderType | null>(() => {
@@ -915,6 +916,20 @@ export function AgentSessionDialog({
       setSessionId(initialSession.id);
       setShowSessionViewer(true);
       setSelectedProvider(normalizeProvider(initialSession.metadata?.provider));
+
+      // If this session is still actively streaming, restore the streaming UI state
+      // Note: activeSessions is NOT in dependency array to avoid re-running this effect
+      // when unrelated sessions change state
+      const isSessionActive = Boolean(activeSessions[initialSession.id]);
+      if (isSessionActive) {
+        console.log('📋 [AgentSessionDialog] Reopened active session:', initialSession.id);
+        // Set loading state to show stop button and streaming indicators
+        setLoading(true);
+        // The streaming output should be restored from sessionStorage automatically
+      } else {
+        // Session is complete, ensure loading is false
+        setLoading(false);
+      }
     }
   }, [
     enhancementTarget,

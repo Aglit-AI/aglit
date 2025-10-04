@@ -659,8 +659,6 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
   const preferredProviderRef = useRef<SessionProvider>('claude');
 
-  // Feedback state
-  const [latestFeedback, setLatestFeedback] = useState<string | null>(null);
 
   const fetchPreferredProvider = useCallback(async (): Promise<SessionProvider> => {
     try {
@@ -796,47 +794,6 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     });
   }, [allTools, agentConfig?.toolIdToAgentSpecificToolContext]);
 
-  // Fetch latest feedback for the current agent
-  useEffect(() => {
-    if (!current?.id) {
-      setLatestFeedback(null);
-      return;
-    }
-
-    const fetchLatestFeedback = async () => {
-      try {
-        const result = await api.call<{
-          success: boolean;
-          examplePhrase?: string;
-        }>({
-          method: 'POST',
-          path: '/agents/agent-builder/tools/execute',
-          body: {
-            params: {
-              name: 'get_feedback',
-              arguments: {
-                targetType: 'agent',
-                targetId: current.id,
-                includeAddressed: false,
-                limit: 1
-              }
-            }
-          }
-        });
-
-        if (result.success && result.examplePhrase) {
-          setLatestFeedback(result.examplePhrase);
-        } else {
-          setLatestFeedback(null);
-        }
-      } catch (error) {
-        console.error('Failed to fetch latest feedback:', error);
-        setLatestFeedback(null);
-      }
-    };
-
-    void fetchLatestFeedback();
-  }, [current?.id]);
 
   useEffect(() => {
     if (!agentConfig || agentLoading || !currentAgentId) return;
@@ -1255,7 +1212,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       icon: <Sparkles size={16} />,
       onClick: () => { void handleEnhanceAgent(); },
       disabled: current.isDefault,
-      examplePhrase: latestFeedback || undefined
+      examplePhrases: agentConfig?.examplePhrases || []
     }
   ] : [];
 

@@ -302,6 +302,18 @@ h6 {
   }
 }
 
+@keyframes pulse-inner {
+  0%,
+  100% {
+    background-size: 100% 100%;
+    filter: brightness(1);
+  }
+  50% {
+    background-size: 105% 105%;
+    filter: brightness(1.08);
+  }
+}
+
 @keyframes page-transition {
   from {
     opacity: 0;
@@ -378,6 +390,10 @@ h6 {
 
 .animate-wave-flow {
   animation: wave-flow 25s ease-in-out infinite alternate;
+}
+
+.animate-pulse-inner {
+  animation: pulse-inner 2.5s ease-in-out infinite;
 }
 
 /* Glass morphism effect tuned to electric blue accent */

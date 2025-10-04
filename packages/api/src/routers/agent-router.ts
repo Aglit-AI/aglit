@@ -7,6 +7,7 @@ import { container } from 'tsyringe';
 
 import { AgentConfig, AgentToolContext, ApiKey, CompareVersionsResponse, PathManager } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
+import { FeedbackStorageService } from '../services/agent/feedback-storage-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { AgentChatService } from '../services/legacy/agent-chat-service';
@@ -46,6 +47,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const remoteAccessService = deps.remoteAccessService || container.resolve<RemoteAccessService>('RemoteAccessService');
   const apiKeyService = deps.apiKeyService || container.resolve<ApiKeyService>('ApiKeyService');
   const storageManager = container.resolve<FileStorageManager>('StorageManager');
+  const feedbackStorageService = container.resolve(FeedbackStorageService);
 
   // Get all agents handler
   const getAllAgentsHandler = async (req: any, res: any) => {
@@ -92,7 +94,13 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       // Enhance agent with remote access status from RemoteAccessService
       const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agent.id);
 
-      // Return agent with embedded tools data and remote access status
+      // Check for feedback and generate example phrases
+      const feedback = await feedbackStorageService.getFeedback('agent', agent.id, false);
+      const examplePhrases = feedback.length > 0
+        ? [feedback[0].feedback] // Use the latest feedback as example phrase
+        : []; // Return empty array if no feedback exists
+
+      // Return agent with embedded tools data, remote access status, and example phrases
       const agentWithTools = {
         ...agent,
         tools: agentTools,
@@ -100,6 +108,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         remoteAccessEnabled: remoteMapping?.enabled || false,
         remoteAccessDomain: remoteMapping?.domain || undefined,
         remoteAccessPublicKey: remoteMapping?.enabled ? await remoteAccessService.getAppPublicKey() : undefined,
+        examplePhrases,
       };
 
       res.json(agentWithTools);
@@ -917,7 +926,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       const versionHistory = agentManagementService.getAgentVersionHistory(agentId);
 
       if (!versionHistory) {
-        return res.status(404).json({ error: 'No version history found for agent' });
+        return res.json({ versions: [] });
       }
 
       res.json(versionHistory);
@@ -951,7 +960,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       const delta = agentManagementService.compareAgentVersions(agentId, parseInt(fromVersion, 10), parseInt(toVersion, 10));
 
       if (!delta) {
-        return res.status(404).json({ error: 'Could not compare versions - agent or versions not found' });
+        return res.json({ agentId, delta: null });
       }
 
       const response: CompareVersionsResponse = {
