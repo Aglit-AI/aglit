@@ -257,7 +257,7 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
             conversation: SessionConversation;
           }>({
             method: 'GET',
-            path: `/session-history/session/${completedSessionId}?agentId=${agentId}`
+            path: `/sessions/${completedSessionId}?agentId=${agentId}`
           });
 
           console.log('📋 [OneShotDialog] Session loaded:', result);

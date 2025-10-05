@@ -1,10 +1,10 @@
 import * as dotenv from 'dotenv';
+import { EventEmitter } from 'events';
 import * as os from 'os';
 import * as path from 'path';
 import 'reflect-metadata';
 import { container } from 'tsyringe';
 import * as url from 'url';
-import { EventEmitter } from 'events';
 // Conditional Electron imports - only when running in Electron context
 let BrowserWindow: any, Menu: any, Notification: any, app: any, ipcMain: any, BrowserView: any;
 
@@ -31,7 +31,6 @@ import {
   AutoUpdaterService,
   // Utils
   BaseRouter,
-  RouteRegistry,
   BrowserProfileService,
   // Tools
   BrowserProvider,
@@ -39,33 +38,31 @@ import {
   ChatGPTDesktopManager,
   ChatService,
   ClaudeDesktopManager,
-  EvaluationStorageService,
   // Routers
   createAgentRouter,
   createBrowserProfileRouter,
-  createChatRouter,
   createGeminiRouter,
-  createModelRouter,
   createProxyRouter,
   createRemoteAccessRouter,
-  // Agent Router utilities
-  killExecuteOneShotProcess,
   createSessionHistoryRouter,
   createSetupRouter,
   // Middleware
   createSubdomainResolver,
   createSubscriptionRouter,
   createSystemRouter,
+  createTaskRouter,
   createTerminalProfileRouter,
   createTerminalSessionsRouter,
   createToolProvidersRouter,
-  createTaskRouter,
   createUserOAuthRouter,
   createUserRouter,
   createVMInstallationRouter,
   createVMProfileRouter,
   createVMRouter,
   DynamicClientRegistry,
+  EvaluationStorageService,
+  // Agent Router utilities
+  killExecuteOneShotProcess,
   // Services
   OAuthCredentialService,
   OAuthManager,
@@ -74,8 +71,9 @@ import {
   PathManager,
   ProxyService,
   RemoteAccessService,
-  SessionHistoryService,
+  RouteRegistry,
   SessionManager,
+  SessionsService,
   setupCSRFMiddleware,
   StorageManager,
   TaskService,
@@ -331,9 +329,9 @@ async function initializeServices() {
       console.log('✅ SessionManager initialized and registered');
 
       // Initialize and register SessionHistoryService (depends on StorageManager)
-      const sessionHistoryService = container.resolve(SessionHistoryService);
-      container.registerInstance('SessionHistoryService', sessionHistoryService);
-      console.log('✅ SessionHistoryService initialized and registered');
+      const sessionService = container.resolve(SessionsService);
+      container.registerInstance('SessionService', sessionService);
+      console.log('✅ SessionService initialized and registered');
 
       // Initialize and register BrowserProfileService (needed by BrowserService)
       const browserProfileService = container.resolve(BrowserProfileService);
@@ -749,19 +747,6 @@ Disallow: /
       });
       console.log('✅ Subscription router created');
 
-      // Create and mount the chat router (depends on agentRouter)
-      console.log('🔧 Creating chat router...');
-      const chatRouter = createChatRouter({
-        chatService,
-        agentChatService: (agentRouter as any).agentChatService,
-      }); // Uses default IPC-only mode
-      console.log('✅ Chat router created');
-
-      // Create and mount the model router
-      const modelRouter = createModelRouter({
-        ollamaInstaller,
-      });
-
       // Create and mount the proxy router
       const proxyService = container.resolve(ProxyService);
       const proxyRouter = createProxyRouter({
@@ -800,7 +785,7 @@ Disallow: /
       // Create and mount the session history router
       console.log('🔧 Creating session history router...');
       const sessionHistoryRouter = createSessionHistoryRouter({
-        sessionHistoryService
+        sessionHistoryService: sessionService
       });
       console.log('✅ Session history router created');
 
@@ -1163,15 +1148,13 @@ Disallow: /
       validateAndMountRouter('/user', userRouter, 'User');
       validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
       validateAndMountRouter('/subscriptions', subscriptionRouter, 'Subscription');
-      validateAndMountRouter('/chats', chatRouter, 'Chat');
-      validateAndMountRouter('/models', modelRouter, 'Model');
       validateAndMountRouter('/proxy', proxyRouter, 'Proxy');
       validateAndMountRouter('/system', systemRouter, 'System');
       validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
       validateAndMountRouter('/setup', setupRouter, 'Setup');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
-      validateAndMountRouter('/session-history', sessionHistoryRouter, 'Session History');
+      validateAndMountRouter('/sessions', sessionHistoryRouter, 'Session History');
       validateAndMountRouter('/tool-providers', toolProvidersRouter, 'Tool Providers');
       validateAndMountRouter('/vms', vmRouter, 'VM');
       validateAndMountRouter('/vm-profiles', vmProfileRouter, 'VM Profile');

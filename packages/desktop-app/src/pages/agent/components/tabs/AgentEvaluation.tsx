@@ -1,19 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import { BarChart3, ChevronLeft, ChevronRight, Eye, AlertCircle } from 'lucide-react';
+import { AlertCircle, BarChart3, ChevronLeft, ChevronRight, Eye } from 'lucide-react';
 import {
-  CartesianGrid,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
+    CartesianGrid,
+    Line,
+    LineChart,
+    ResponsiveContainer,
+    Tooltip,
+    XAxis,
+    YAxis,
 } from 'recharts';
 
-import { Agent } from '../../../../stores/agentStore';
 import { SessionConversation } from '@aglit-ai/types';
 import { SessionViewerDialog } from '../../../../components/SessionViewerDialog';
+import { Agent } from '../../../../stores/agentStore';
 
 interface AgentEvaluationProps {
   agent: Agent;
@@ -83,7 +83,7 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
             if (evaluation.metadata?.sessionId && evaluation.metadata?.agentId) {
               try {
                 const errorResponse = await fetch(
-                  `http://localhost:49117/session-history/session/${evaluation.metadata.sessionId}/errors?agentId=${evaluation.metadata.agentId}`
+                  `http://localhost:49117/sessions/${evaluation.metadata.sessionId}/errors?agentId=${evaluation.metadata.agentId}`
                 );
                 if (errorResponse.ok) {
                   const errorData = await errorResponse.json();
@@ -240,7 +240,7 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
   // Handle viewing session
   const handleViewSession = async (sessionId: string, agentId: string) => {
     try {
-      const response = await fetch(`http://localhost:49117/session-history/session/${sessionId}?agentId=${agentId}`);
+      const response = await fetch(`http://localhost:49117/sessions/${sessionId}?agentId=${agentId}`);
       if (response.ok) {
         const data = await response.json();
         setSelectedSession(data.conversation);

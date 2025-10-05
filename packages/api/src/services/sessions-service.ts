@@ -1,19 +1,18 @@
-import { injectable, inject } from 'tsyringe';
-import { FileStorageManager } from './core/file-storage-manager';
-import * as fs from 'fs';
-import * as path from 'path';
 import {
   AgentConfig,
-  SessionConversation,
-  SessionMessage,
-  ToolExecutionRecord,
-  ConversationSummary,
-  SessionMetadata,
   ConversationLogEntry,
+  SessionConversation,
   SessionHistoryQuery,
-  SessionHistoryResponse
+  SessionHistoryResponse,
+  SessionMessage,
+  SessionMetadata,
+  ToolExecutionRecord
 } from '@aglit-ai/types';
+import * as fs from 'fs';
+import * as path from 'path';
+import { inject, injectable } from 'tsyringe';
 import { AgentManagementService } from './agent/agent-management-service';
+import { FileStorageManager } from './core/file-storage-manager';
 
 interface ConversationCacheEntry {
   conversation: SessionConversation;
@@ -25,7 +24,7 @@ interface ConversationCacheEntry {
  * conversation history from tool execution logs and conversation.jsonl files.
  */
 @injectable()
-export class SessionHistoryService {
+export class SessionsService {
   private lastScanTime: Date | null = null;
   private conversationCache: Map<string, ConversationCacheEntry> = new Map();
   private agentNameCache: Map<string, string> = new Map();

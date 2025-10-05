@@ -1,20 +1,20 @@
 import React from 'react';
 
 import {
-  Bot,
-  CalendarClock,
-  CheckCircle,
-  ChevronLeft,
-  ChevronRight,
-  Cpu,
-  Crown,
-  Download,
-  Globe,
-  Home,
-  Settings,
-  Terminal,
-  User,
-  Wrench
+    Bot,
+    CalendarClock,
+    CheckCircle,
+    ChevronLeft,
+    ChevronRight,
+    Cpu,
+    Crown,
+    Download,
+    Globe,
+    Home,
+    Settings,
+    Terminal,
+    User,
+    Wrench
 } from 'lucide-react';
 
 import { SessionConversation, User as UserType } from '@aglit-ai/types';
@@ -401,7 +401,7 @@ export function Sidebar({
                       conversation: SessionConversation;
                     }>({
                       method: 'GET',
-                      path: `/session-history/session/${sessionId}?agentId=${agentId}`
+                      path: `/sessions/${sessionId}?agentId=${agentId}`
                     });
 
                     if (result.success && result.conversation) {
@@ -742,7 +742,7 @@ export function Sidebar({
                       try {
                         const result = await api.call<{ success: boolean; deletedCount: number; message: string }>({
                           method: 'DELETE',
-                          path: '/session-history/all'
+                          path: '/sessions/all'
                         });
 
                         if (result.success) {
