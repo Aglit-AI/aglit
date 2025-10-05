@@ -1,48 +1,60 @@
 import { CallToolResult, ManualSetupConfig, SetupContext, SetupResult, SetupStatus } from '@aglit-ai/types';
 import { injectable } from 'tsyringe';
 import { ProviderTool, ToolExecutionContext } from '../../../tool-provider-types';
-import { SendMessageTool } from './tools/send-message';
 import { AppleTool } from './types';
 // import { MakeCallTool } from './tools/make-call'; // HIDDEN FOR NOW
 import { ExecuteAppleScriptTool } from './tools/execute-applescript';
 import { PhotosTool } from './tools/photos';
 
+// Modular Messages Tools
+import { SendMessageTool } from './tools/messages';
+
 // Modular Contacts Tools
-import { CreateContactTool } from './tools/create-contact';
-import { GetContactDetailsTool } from './tools/get-contact-details';
-import { ListContactsTool } from './tools/list-contacts';
-import { SearchContactsTool } from './tools/search-contacts';
+import {
+  CreateContactTool,
+  GetContactDetailsTool,
+  ListContactsTool,
+  SearchContactsTool
+} from './tools/contacts';
 
 // Modular Maps Tools
 
 // Modular Notes Tools
-import { CreateNoteTool } from './tools/create-note';
-import { DeleteNoteTool } from './tools/delete-note';
-import { ListNoteFoldersTool } from './tools/list-note-folders';
-import { ListNotesTool } from './tools/list-notes';
-import { ReadNoteTool } from './tools/read-note';
-import { SearchNotesTool } from './tools/search-notes';
-import { UpdateNoteTool } from './tools/update-note';
+import {
+  CreateNoteTool,
+  DeleteNoteTool,
+  ListNoteFoldersTool,
+  ListNotesTool,
+  ReadNoteTool,
+  SearchNotesTool,
+  UpdateNoteTool
+} from './tools/notes';
 
 // Modular Reminders Tools
-import { CompleteReminderTool } from './tools/complete-reminder';
-import { CreateReminderTool } from './tools/create-reminder';
-import { CreateReminderListTool } from './tools/create-reminder-list';
-import { DeleteReminderTool } from './tools/delete-reminder';
-import { ListReminderListsTool } from './tools/list-reminder-lists';
-import { ListRemindersTool } from './tools/list-reminders';
-import { SearchRemindersTool } from './tools/search-reminders';
+import {
+  CompleteReminderTool,
+  CreateReminderTool,
+  CreateReminderListTool,
+  DeleteReminderTool,
+  ListReminderListsTool,
+  ListRemindersTool,
+  SearchRemindersTool
+} from './tools/reminders';
 
 // Modular Calendar Tools
-import { CreateCalendarEventTool } from './tools/create-calendar-event';
-import { DeleteCalendarEventTool } from './tools/delete-calendar-event';
-import { ListCalendarEventsTool } from './tools/list-calendar-events';
-import { ListCalendarsTool } from './tools/list-calendars';
-import { SearchCalendarEventsTool } from './tools/search-calendar-events';
+import { CreateCalendarEventTool } from './tools/calendar/create-event';
+import { ListCalendarsTool } from './tools/calendar/list-calendars';
+import { DeleteCalendarEventTool } from './tools/calendar/delete-event';
+import { ExportCalendarsTool } from './tools/calendar/export-calendars';
+import { SearchCalendarEventsTool } from './tools/calendar/search-events';
 
 // Modular Mail Tools
-import { SendEmailTool } from './tools/send-email';
-import { MailTool } from './tools/mail';
+import { SendEmailTool } from './tools/mail/send-email';
+import { ReadInboxTool } from './tools/mail/read-inbox';
+import { SearchMessagesTool } from './tools/mail/search-messages';
+import { GetMessageCountTool } from './tools/mail/get-message-count';
+import { ListMailboxesTool } from './tools/mail/list-mailboxes';
+import { ReadMessageTool } from './tools/mail/read-message';
 
 import { REQUIRED_PERMISSIONS } from './constants';
 
@@ -87,13 +99,17 @@ export class AppleProvider {
       CreateReminderListTool,
       // Modular Calendar Tools
       CreateCalendarEventTool,
-      ListCalendarEventsTool,
-      SearchCalendarEventsTool,
-      DeleteCalendarEventTool,
       ListCalendarsTool,
+      DeleteCalendarEventTool,
+      ExportCalendarsTool,
+      SearchCalendarEventsTool,
       // Modular Mail Tools
       SendEmailTool,
-      MailTool
+      ReadInboxTool,
+      SearchMessagesTool,
+      GetMessageCountTool,
+      ListMailboxesTool,
+      ReadMessageTool
     ]);
 
     console.log(`🍎 [AppleProvider] Initialized with ${this.tools.size} Apple Script tools`);

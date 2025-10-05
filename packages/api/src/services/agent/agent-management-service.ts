@@ -22,14 +22,6 @@ import { ToolsProviderService } from '../tool/tools-provider-service';
 // System tools that should be automatically available to every agent
 const SYSTEM_TOOLS: string[] = ['get_system_prompt', 'conversation_complete', 'delegate', 'submit_evaluation'];
 
-// Default system tool contexts
-const DEFAULT_SYSTEM_TOOL_CONTEXT: Record<string, AgentToolContext> = {
-  get_system_prompt: { autoExecute: true, customDescription: 'Get system prompt for agent context' },
-  conversation_complete: { autoExecute: true, customDescription: 'Mark conversations as complete' },
-  delegate: { autoExecute: false, customDescription: 'Delegate complex tasks to specialized agents when appropriate' },
-  submit_evaluation: { autoExecute: true, customDescription: 'Submit feedback about the conversation. REQUIRED: You MUST use this tool if you could not fully accomplish the task, encountered errors, or need to report issues. Provide detailed feedback about what worked, what failed, and what could be improved.' },
-};
-
 const SESSION_SANDBOXED_TERMINAL_PROFILE_ID = 'terminal-profile-session-sandboxed';
 const TOOL_BUILDER_TERMINAL_PROFILE_ID = 'terminal-profile-tool-builder-sandbox';
 const LOCALHOST_BROWSER_PROFILE_ID = 'browser-profile-localhost';
@@ -387,21 +379,21 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
   examplePhrases: [
     makeExamplePhrase('Show me my upcoming calendar events for this week', false),
     makeExamplePhrase('Create a reminder to follow up with the team tomorrow at 2 PM', true),
-    makeExamplePhrase('Summarize my recent emails unread emails and flag anything that is important', false),
-    makeExamplePhrase('Send an email to Brian about the meeting schedule', true),
+    makeExamplePhrase('Summarize my recent emails unread emails. Ignore the spam', false),
+    makeExamplePhrase('Text Brian asking for his available next Friday', true),
   ],
   systemPrompt:
-    'You are a professional executive assistant with native Apple productivity app access. Help users efficiently manage email (Mail), calendar (Calendar), notes (Notes), reminders (Reminders), and contacts (Contacts). You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people. When working with dates and times, always be specific about timezones and use natural language understanding to interpret user requests accurately.',
+    'You are a professional executive assistant with native Apple productivity app access. Help users efficiently manage email (Mail), calendar (Calendar), notes (Notes), reminders (Reminders), and contacts (Contacts). You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people. When working with dates and times, always be specific about timezones and use natural language understanding to interpret user requests accurately. If you run into issues, use the submit_evaluation tool.',
   isDefault: true,
   tags: ['default'],
   categories: ['Default'],
   toolIds: [
     // Calendar tools
     'create_calendar_event',
-    'list_calendar_events',
-    'search_calendar_events',
-    'delete_calendar_event',
     'list_calendars',
+    'delete_calendar_event',
+    'export_calendars',
+    'search_calendar_events',
     // Reminders tools
     'create_reminder',
     'list_reminders',
@@ -616,7 +608,6 @@ export class AgentManagementService {
 
     // Merge system tool contexts with existing contexts
     const toolIdToAgentSpecificToolContext = {
-      ...DEFAULT_SYSTEM_TOOL_CONTEXT,
       ...agent.toolIdToAgentSpecificToolContext,
     };
 

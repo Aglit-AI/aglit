@@ -179,6 +179,58 @@ export function createSessionHistoryRouter(
   };
 
   /**
+   * GET /session-history/session/:sessionId/errors
+   * Get errored tool executions for a specific session
+   */
+  const getSessionErrorsHandler = async (req: Request, res: Response) => {
+    try {
+      const { sessionId } = req.params;
+      const agentId = req.query.agentId as string;
+
+      if (!agentId) {
+        res.status(400).json({
+          success: false,
+          error: 'agentId query parameter is required'
+        });
+        return;
+      }
+
+      const conversation = await sessionHistoryService.getConversationById(sessionId, agentId);
+
+      if (!conversation) {
+        res.status(404).json({
+          success: false,
+          error: `Session not found: ${sessionId} for agent: ${agentId}`
+        });
+        return;
+      }
+
+      // Filter for only errored tool executions
+      const erroredTools = conversation.toolExecutions.filter(tool => tool.isError);
+
+      res.json({
+        success: true,
+        sessionId,
+        agentId,
+        errorCount: erroredTools.length,
+        errors: erroredTools.map(tool => ({
+          toolName: tool.toolName,
+          timestamp: tool.timestamp,
+          arguments: tool.arguments,
+          result: tool.result,
+          metadata: tool.metadata
+        }))
+      });
+    } catch (error: any) {
+      console.error(`❌ [SessionHistoryRouter] Failed to get session errors for ${req.params.sessionId}:`, error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Failed to get session errors'
+      });
+    }
+  };
+
+  /**
    * GET /session-history/summaries
    * Get conversation summaries (lightweight version for sidebar)
    */
@@ -247,6 +299,11 @@ export function createSessionHistoryRouter(
       path: '/session/:sessionId',
       method: 'GET',
       handler: getSessionConversationHandler
+    },
+    {
+      path: '/session/:sessionId/errors',
+      method: 'GET',
+      handler: getSessionErrorsHandler
     },
     {
       path: '/refresh',

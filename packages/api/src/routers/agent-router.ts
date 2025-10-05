@@ -1013,10 +1013,11 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
     try {
       const { agentId } = req.params;
       const includeAddressed = req.query.includeAddressed === 'true';
+      const version = req.query.version as string | undefined;
 
-      // Get evaluations from EvaluationStorageService
-      const evaluations = await evaluationStorageService.getEvaluations('agent', agentId, includeAddressed);
-      const summary = await evaluationStorageService.getEvaluationSummary('agent', agentId);
+      // Get agent evaluations (optionally filtered by version)
+      const evaluations = await evaluationStorageService.getEvaluations(agentId, includeAddressed, version);
+      const summary = await evaluationStorageService.getEvaluationSummary(agentId);
 
       res.json({
         success: true,

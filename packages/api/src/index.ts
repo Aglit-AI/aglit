@@ -29,7 +29,7 @@ export { createVMInstallationRouter, createVMProfileRouter, createVMRouter } fro
 export { AgentManagementService } from './services/agent/agent-management-service';
 export { ChatGPTDesktopAgentManager as ChatGPTDesktopManager } from './services/agent/chatgpt-desktop-agent-manager';
 export { ClaudeDesktopAgentManager as ClaudeDesktopManager } from './services/agent/claude-desktop-agent-manager';
-export { FeedbackStorageService } from './services/agent/feedback-storage-service';
+export { EvaluationStorageService } from './services/agent/evaluation-storage-service';
 export { ApiKeyOAuthProvider } from './services/auth/api-key-oauth-provider';
 export { ApiKeyService } from './services/auth/api-key-service';
 export { AutoUpdaterService } from './services/core/auto-updater-service';

@@ -41,6 +41,7 @@ export interface ToolExecutionParams {
 }
 
 const NORMALIZED_PATTERN = /^[a-z0-9_]+$/;
+const PROVIDER_ID_PATTERN = /^[a-z0-9]+$/;
 
 const normalizeValue = (value: string): string => {
   const normalized = value
@@ -56,17 +57,39 @@ const normalizeValue = (value: string): string => {
   return normalized;
 };
 
-export const normalizeProviderId = (providerId: string): string => normalizeValue(providerId);
+/**
+ * Normalize provider ID by removing all non-alphanumeric characters.
+ * Provider IDs cannot contain underscores or hyphens to ensure clean separation in tool IDs.
+ */
+export const normalizeProviderId = (providerId: string): string => {
+  const normalized = providerId
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');  // Remove all non-alphanumeric characters
+
+  if (!normalized.length) {
+    throw new Error('Provider IDs must include at least one alphanumeric character.');
+  }
+
+  if (!PROVIDER_ID_PATTERN.test(normalized)) {
+    throw new Error('Provider IDs must only contain lowercase alphanumeric characters (no underscores or hyphens).');
+  }
+
+  return normalized;
+};
 
 export const normalizeToolName = (name: string): string => normalizeValue(name);
 
 /**
  * Build a tool ID with the new naming scheme:
- * - 1p_<tool_name> for first-party tools
+ * - 1p_<provider_id>_<tool_name> for first-party tools
  * - local_<tool_name> for custom/local tools
  * - 3p_<provider>_<tool_name> for third-party MCP tools
+ *
+ * @param providerId - The provider identifier (e.g., 'browser', 'apple', 'google-workspace')
+ * @param normalizedName - The normalized tool name
+ * @param firstPartyProviderId - Optional: For first-party tools, the actual provider name (not '1p')
  */
-export const buildToolId = (providerId: string, normalizedName: string): string => {
+export const buildToolId = (providerId: string, normalizedName: string, firstPartyProviderId?: string): string => {
   if (!NORMALIZED_PATTERN.test(normalizedName)) {
     throw new Error('Normalized tool names may only contain lowercase alphanumeric characters.');
   }
@@ -75,7 +98,11 @@ export const buildToolId = (providerId: string, normalizedName: string): string 
 
   // Detect provider type and use appropriate prefix
   if (normalizedProvider === '1p') {
-    return `1p_${normalizedName}`;
+    if (!firstPartyProviderId) {
+      throw new Error('First-party tools must include a provider ID (e.g., browser, apple, system)');
+    }
+    const normalizedFirstPartyProvider = normalizeProviderId(firstPartyProviderId);
+    return `1p_${normalizedFirstPartyProvider}_${normalizedName}`;
   } else if (normalizedProvider === 'local') {
     return `local_${normalizedName}`;
   } else {
@@ -88,6 +115,10 @@ export const buildToolId = (providerId: string, normalizedName: string): string 
 /**
  * Parse a tool ID to extract provider and tool name information
  * Returns { prefix, providerId, toolName, originalId }
+ *
+ * For 1p tools:
+ *   - providerId is always '1p' (the unified first-party provider)
+ *   - originalId contains the actual provider name (apple, browser, system, etc.) for routing
  */
 export const parseToolId = (toolId: string): {
   prefix: '1p' | 'local' | '3p';
@@ -96,12 +127,18 @@ export const parseToolId = (toolId: string): {
   originalId: string;
 } => {
   if (toolId.startsWith('1p_')) {
-    const toolName = toolId.substring(3);
+    // Format: 1p_<provider_id>_<tool_name>
+    const parts = toolId.substring(3).split('_');
+    if (parts.length < 2) {
+      throw new Error(`Invalid 1p tool ID format: ${toolId}. Expected format: 1p_<provider_id>_<tool_name>`);
+    }
+    const actualProvider = parts[0];  // e.g., 'apple', 'browser', 'system'
+    const toolName = parts.slice(1).join('_');
     return {
       prefix: '1p',
-      providerId: '1p',
+      providerId: '1p',  // All first-party tools use the unified '1p' provider
       toolName,
-      originalId: '1p'
+      originalId: actualProvider  // Store actual provider name for routing within first-party service
     };
   } else if (toolId.startsWith('local_')) {
     const toolName = toolId.substring(6);

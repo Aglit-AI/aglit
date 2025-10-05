@@ -126,8 +126,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       const displayName = tool.displayName || tool.name;
       const normalizedName = normalizeToolName(tool.name || displayName);
 
-      // Build new-style tool ID: 1p_<tool_name>
-      const toolId = buildToolId('1p', normalizedName);
+      // Build new-style tool ID: 1p_<provider_id>_<tool_name>
+      const toolId = buildToolId('1p', normalizedName, originalProviderId);
       const canonicalName = toolId;  // Use the new tool ID as the canonical name
 
       if (this.tools.has(canonicalName)) {
@@ -235,23 +235,14 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   async getProviderDescriptors(): Promise<ProviderDescriptor[]> {
     await this.ensureInitialized();
 
-    return Array.from(this.providers.entries()).map(([normalizedId, provider]) => {
-      const canonical = this.normalizedToCanonical.get(normalizedId) ?? provider.name;
-      const displayName = canonical === '1p-tools'
-        ? 'First-Party Tools'
-        : canonical.split('-').map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
-
-      // Use '1p' as the provider ID for consistency with tool naming
-      const providerId = canonical === '1p-tools' ? '1p' : canonical;
-
-      return {
-        id: providerId,
-        displayName,
-        originalId: provider.name,
-        type: 'first-party',
-        requiresAuth: provider.requiresAuth,
-      };
-    });
+    // Return a single unified descriptor for all first-party tools
+    return [{
+      id: '1p',
+      displayName: 'First-Party Tools',
+      originalId: '1p',
+      type: 'first-party',
+      requiresAuth: false,  // Individual tools may require auth, but not the provider itself
+    }];
   }
 
   async listTools(): Promise<ProviderTool[]> {
