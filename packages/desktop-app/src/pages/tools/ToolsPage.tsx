@@ -2,26 +2,26 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { Code, Copy, FileText, Globe, History, MessageSquare, Play, Settings, Shield, SlidersHorizontal, Sparkles, Terminal, Trash2, Zap } from 'lucide-react';
 
+import { AgentSessionDialog } from '../../components/AgentSessionDialog';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FooterAction, ListSidebar, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
-import { ImplementationTab } from '../../components/tools/tabs/ImplementationTab';
-import { InputParametersTab } from '../../components/tools/tabs/InputParametersTab';
-import { OutputStructureTab } from '../../components/tools/tabs/OutputStructureTab';
-import { VersionsTab } from '../../components/tools/tabs/VersionsTab';
-import { ToolFeedback } from '../../components/tools/ToolFeedback';
-import { ToolProvidersModal } from '../../components/tools/ToolProvidersModal';
-import { ToolTestModal } from '../../components/tools/ToolTestModal';
+import api from '../../hooks/api';
+import { useToast } from '../../hooks/useToast';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
+import { TOOL_INTERFACE_REFERENCE } from '../../prompts/toolInterfaceReference';
+import { ImplementationTab } from './tabs/ImplementationTab';
+import { InputParametersTab } from './tabs/InputParametersTab';
+import { OutputStructureTab } from './tabs/OutputStructureTab';
+import { VersionsTab } from './tabs/VersionsTab';
+import { ToolFeedback } from './ToolFeedback';
+import { ToolProvidersModal } from './ToolProvidersModal';
+import { ToolTestModal } from './ToolTestModal';
 import {
   CustomToolType,
   ToolFormErrors,
   ToolFormState,
   ToolListItem,
   ToolMetaInfo,
-} from '../../components/tools/types';
-import { AgentSessionDialog } from '../../components/universal/AgentSessionDialog';
-import api from '../../hooks/api';
-import { useToast } from '../../hooks/useToast';
-import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
-import { TOOL_INTERFACE_REFERENCE } from '../../prompts/toolInterfaceReference';
+} from './types';
 import {
   CustomToolApiModel,
   createDraftTool,

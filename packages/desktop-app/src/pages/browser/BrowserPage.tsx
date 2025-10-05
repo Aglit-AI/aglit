@@ -1,10 +1,10 @@
 import { Edit3, Globe, History, Info, RotateCcw, Shield, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { OnlineStatusIndicator } from '../../components/agents/OnlineStatusIndicator';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, PageFooter, TabConfig, TwoPaneLayout, type FooterAction } from '../../components/layouts';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
+import { OnlineStatusIndicator } from '../agent/components/shared/OnlineStatusIndicator';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';

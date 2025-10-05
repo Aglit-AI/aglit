@@ -23,6 +23,8 @@ import {
   TimeBasedTrigger
 } from '@aglit-ai/types';
 
+import { ConfirmDialog, Dialog } from '../../components/Dialog';
+import { EnhancementSummaryCard } from '../../components/EnhancementSummaryCard';
 import {
   DetailPanel,
   ListSidebar,
@@ -34,8 +36,6 @@ import {
   type FooterAction,
   type TabConfig
 } from '../../components/layouts';
-import { ConfirmDialog, Dialog } from '../../components/universal/Dialog';
-import { EnhancementSummaryCard } from '../../components/universal/EnhancementSummaryCard';
 import { useAgents } from '../../hooks/useAgents';
 import { useCreateTask, useDeleteTask, useRecordTaskRun, useTaskRuns, useTasks, useUpdateTask } from '../../hooks/useTasks';
 import { useToast } from '../../hooks/useToast';

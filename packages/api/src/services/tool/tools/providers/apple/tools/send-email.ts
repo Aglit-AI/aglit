@@ -107,7 +107,8 @@ end tell
       const context: AppleScriptContext = {
         script,
         returnType: 'string',
-        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
+        appName: 'Mail'
       };
 
       const result = await this.executeAppleScript(context);

@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import analyticsService from '@/analytics';
-import { AgentSessionDialog } from '@/components/universal/AgentSessionDialog';
-import { Dialog } from '@/components/universal/Dialog';
+import { AgentSessionDialog } from '@/components/AgentSessionDialog';
+import { Dialog } from '@/components/Dialog';
 import api from '@/hooks/api';
 import { useAgentStore } from '@/stores/agentStore';
-import { useAgentUiStore } from '@/stores/agentUiStore';
-import { useChatStateStore } from '@/stores/chatStateStore';
 import { ensureAskPrefix } from '@/utils/messagePrefix';
-import { Sparkles } from 'lucide-react';
 import type { AgentExamplePhrase } from '@aglit-ai/types';
+import { Sparkles } from 'lucide-react';
 
 interface HomePageProps {
   onNavigateToAgents?: () => void;
@@ -114,8 +112,6 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
 
   const agents = useAgentStore(state => state.agents);
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
-  const setPendingAction = useAgentUiStore(state => state.setPendingAction);
-  const { createChat, setActiveChat } = useChatStateStore();
   const [currentTime, setCurrentTime] = useState(new Date());
   const [remoteConfigStatus, setRemoteConfigStatus] = useState<Record<string, boolean>>({});
   const [showBuildToolDialog, setShowBuildToolDialog] = useState(false);
@@ -132,6 +128,7 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
   const preferredProviderRef = useRef<'claude' | 'codex'>('codex');
   const [sessionInitialMessage, setSessionInitialMessage] = useState('');
   const [sessionAutoLaunch, setSessionAutoLaunch] = useState(false);
+  const [sessionDialogKey, setSessionDialogKey] = useState(0);
 
   // Toast notifications
   useEffect(() => {
@@ -178,28 +175,6 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
     }
   }, [agents]);
 
-  const handleCreateNewChat = async (message: string) => {
-
-    try {
-      // Track chat creation event
-      analyticsService.trackEvent('chat_created', {
-        source: 'home_page',
-        message_preview: message.substring(0, 50),
-        timestamp: Date.now()
-      });
-
-      // Create a new chat WITH the initial message
-      const chatId = await createChat(message); // Pass the message here
-
-      // Navigate to chat view immediately after creating the chat
-      setActiveChat(chatId, 'chat');
-
-      // The createChat function now handles triggering the AI response
-    } catch (error) {
-      console.error('🚀 HomePage: Failed to create chat:', error);
-      // TODO: Show error message to user
-    }
-  };
 
   const featuredAgents = useMemo(
     () =>
@@ -214,20 +189,6 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
       }),
     [agents]
   );
-
-  const handleAgentAction = (agentId: string, action: 'enableLocally' | 'enableRemotely') => {
-    // Track agent interaction
-    analyticsService.trackEvent('agent_action', {
-      agent_id: agentId,
-      action,
-      source: 'home_page',
-      timestamp: Date.now()
-    });
-
-    setCurrentAgent(agentId);
-    setPendingAction(agentId, action);
-    onNavigateToAgents?.();
-  };
 
   const fetchPreferredProvider = useCallback(async (): Promise<'claude' | 'codex'> => {
     try {
@@ -278,6 +239,7 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
       setSessionAgentId(agentId);
       setSessionInitialMessage(starterMessage);
       setSessionAutoLaunch(shouldAutoLaunch);
+      setSessionDialogKey(prev => prev + 1); // Force remount with new key
       setShowSessionDialog(true);
     } catch (error) {
       console.error('❌ [HomePage] Failed to open session dialog:', error);
@@ -287,6 +249,7 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
       setSessionAgentId(agentId);
       setSessionInitialMessage(starterMessage);
       setSessionAutoLaunch(shouldAutoLaunch);
+      setSessionDialogKey(prev => prev + 1);
       setShowSessionDialog(true);
     }
   }, [fetchPreferredProvider]);
@@ -589,9 +552,16 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
                             </div>
                           )}
                           <div className="flex flex-1 flex-col gap-0.5 min-w-0">
-                            <h3 className="text-lg font-semibold text-white leading-tight">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCurrentAgent(agent.id);
+                                onNavigateToAgents?.();
+                              }}
+                              className="text-lg font-semibold text-white leading-tight text-left hover:text-blue-200 transition-colors cursor-pointer focus:outline-none focus:text-blue-200"
+                            >
                               {agent.name}
-                            </h3>
+                            </button>
                             {/* Example phrase carousel */}
                             <ExamplePhraseCarousel
                               phrases={agent.examplePhrases}
@@ -742,6 +712,7 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
 
       {/* One-shot Dialog */}
       <AgentSessionDialog
+        key={sessionDialogKey}
         isOpen={showSessionDialog && Boolean(sessionAgentId)}
         onClose={() => {
           setShowSessionDialog(false);

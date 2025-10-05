@@ -7,6 +7,7 @@ export interface AppleScriptContext {
   script: string;
   timeout?: number;
   returnType?: 'string' | 'json' | 'boolean' | 'number';
+  appName?: string; // Name of the app to ensure is running before execution
 }
 
 /**

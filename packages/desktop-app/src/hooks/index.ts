@@ -1,6 +1,5 @@
 // Re-export all hooks for backward compatibility
 export { useOAuth } from './useOAuth';
-export { useToolExecution } from './useToolExecution';
 export { useHealthCheck } from './useHealthCheck';
 
 // User hooks

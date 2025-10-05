@@ -1,7 +1,7 @@
-import React from 'react';
-import { GradientButton } from '../universal/GradientButton';
-import { ExamplePhraseCarousel } from '../universal/ExamplePhraseCarousel';
 import type { AgentExamplePhrase } from '@aglit-ai/types';
+import React from 'react';
+import { ExamplePhraseCarousel } from '../ExamplePhraseCarousel';
+import { GradientButton } from '../GradientButton';
 import { ActionConfig, QuickAction } from './types';
 
 interface DetailHeaderProps {

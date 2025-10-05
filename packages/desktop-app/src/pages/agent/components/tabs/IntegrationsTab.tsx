@@ -1,17 +1,17 @@
-import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import { AgentConfig } from '@aglit-ai/types';
 import { Sparkles } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { GradientButton } from '../../../../components/GradientButton';
+import { FlexibleTabs } from '../../../../components/layouts/FlexibleTabs';
 import api from '../../../../hooks/api';
+import { useDomainSetup, type RemoteAccessResult } from '../../../../hooks/useDomainSetup';
 import { useUserContext } from '../../../../hooks/useUser';
 import { useAgentStatusStore } from '../../../../stores/agentStatusStore';
 import { useAgentStore } from '../../../../stores/agentStore';
 import { useThemeStore } from '../../../../stores/themeStore';
 import { copyToClipboard, truncateUrl } from '../../../../utils/urlUtils';
-import { FlexibleTabs } from '../../../../components/universal/FlexibleTabs';
-import { GradientButton } from '../../../../components/universal/GradientButton';
-import { MCPEndpointSection } from './shared/MCPEndpointSection';
-import { McpConfigManager } from '../../../../components/agents/McpConfigManager';
-import { AgentConfig } from '@aglit-ai/types';
-import { useDomainSetup, type RemoteAccessResult } from '../../../../hooks/useDomainSetup';
+import { MCPEndpointSection } from '../shared/MCPEndpointSection';
+import { McpConfigManager } from '../shared/McpConfigManager';
 
 type CompanyTab = 'anthropic' | 'openai';
 type AnthropicProvider = 'claude-web' | 'claude-desktop' | 'claude-code';

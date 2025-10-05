@@ -1,8 +1,6 @@
-import React from 'react';
-import { Users } from 'lucide-react';
 import { typography } from '../../../../components/layouts';
 import { Agent } from '../../../../stores/agentStore';
-import { ApiKeysPanel } from '../../../../components/agents/ApiKeysPanel';
+import { ApiKeysPanel } from '../shared/ApiKeysPanel';
 
 interface ApiKeysTabProps {
   item: Agent;

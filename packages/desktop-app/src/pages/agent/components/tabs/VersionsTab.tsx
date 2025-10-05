@@ -1,8 +1,6 @@
-import React from 'react';
-import { Clock } from 'lucide-react';
 import { typography } from '../../../../components/layouts';
 import { Agent } from '../../../../stores/agentStore';
-import { AgentVersions } from '../../../../components/agents/AgentVersions';
+import { AgentVersions } from '../shared/AgentVersions';
 
 interface VersionsTabProps {
   item: Agent;

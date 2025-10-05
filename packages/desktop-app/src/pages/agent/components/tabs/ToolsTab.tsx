@@ -1,11 +1,7 @@
-import React from 'react';
-import { Wrench } from 'lucide-react';
-import { typography } from '../../../../components/layouts';
-import { GradientButton } from '../../../../components/universal/GradientButton';
-import { Agent } from '../../../../stores/agentStore';
-import { AgentToolSelection } from '../../../../components/agents/AgentToolSelection';
-import { MCPTool } from '../../../../types/toolTypes';
 import { AgentToolContext } from '@aglit-ai/types';
+import { Agent } from '../../../../stores/agentStore';
+import { MCPTool } from '../../../../types/toolTypes';
+import { AgentToolSelection } from '../shared/AgentToolSelection';
 
 interface ToolsTabProps {
   item: Agent;

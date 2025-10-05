@@ -1256,38 +1256,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         let cliPath: string;
         let args: string[];
 
-        // Build the effective query with system prompt if this is the first message
-        let effectiveQuery = query;
-        if (!hasConversationHistory && systemPromptForSession) {
-          effectiveQuery = `System: ${systemPromptForSession}\n\n${query}`;
-        }
-
-        if (effectiveProvider === 'claude') {
-          cliPath = PathManager.getClaudeCliPath();
-          const sessionFlag = hasConversationHistory ? '--resume' : '--session-id';
-          args = [
-            '--print',
-            '--output-format', 'stream-json',
-            '--verbose',
-            sessionFlag, actualSessionId,
-            '--dangerously-skip-permissions',
-            effectiveQuery
-          ];
-        } else if (effectiveProvider === 'codex') {
-          cliPath = PathManager.getCodexCliPath();
-          args = [
-            'exec',
-            '--experimental-json',
-            '--skip-git-repo-check',
-            '--dangerously-bypass-approvals-and-sandbox'
-          ];
-        } else {
-          throw new Error(`Unknown provider: ${effectiveProvider}`);
-        }
-
-        const appPath = PathManager.getAppInstallationPath();
-
-        const buildCodexConversationPrefill = (): string | null => {
+        // Build conversation history prefill for both Claude and Codex
+        const buildConversationPrefill = (providerName: string): string | null => {
           try {
             const fsSync = require('fs');
 
@@ -1301,7 +1271,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             }
 
             const lines = raw.split(/\r?\n/);
-            console.log(`📜 [AgentRouter] Codex conversation history: ${lines.length} total lines in conversation.jsonl`);
             const transcriptParts: string[] = [];
 
             for (const line of lines) {
@@ -1334,7 +1303,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
                 transcriptParts.push(`${roleLabel}: ${content}`);
               } catch (parseError) {
-                console.warn('⚠️ [AgentRouter] Failed to parse conversation history line:', parseError);
+                // Skip invalid lines
               }
             }
 
@@ -1344,7 +1313,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
             const transcript = transcriptParts.join('\n');
             return [
-              'You are resuming an ongoing Aglit Codex session.',
+              `You are resuming an ongoing Aglit ${providerName} session.`,
               'Use the following conversation transcript to continue seamlessly:',
               '',
               transcript,
@@ -1352,21 +1321,50 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
               'Continue the conversation naturally from this context.'
             ].join('\n');
           } catch (error) {
-            console.warn('⚠️ [AgentRouter] Failed to build Codex conversation prefill:', error);
+            console.warn(`⚠️ [AgentRouter] Failed to build ${providerName} conversation prefill:`, error);
             return null;
           }
         };
 
-        const codexConversationPrefill = effectiveProvider === 'codex'
-          ? buildCodexConversationPrefill()
+        const conversationPrefill = hasConversationHistory
+          ? buildConversationPrefill(effectiveProvider === 'claude' ? 'Claude' : 'Codex')
           : null;
 
-        if (effectiveProvider === 'codex') {
-          console.log(`📜 [AgentRouter] Codex conversation prefill ${codexConversationPrefill ? `built (${codexConversationPrefill.length} chars)` : 'is null (no history)'}`);
-          if (codexConversationPrefill) {
-            console.log(`📜 [AgentRouter] Prefill preview: ${codexConversationPrefill.substring(0, 200)}...`);
-          }
+        if (conversationPrefill) {
+          console.log(`📜 [AgentRouter] Conversation prefill built (${conversationPrefill.length} chars)`);
         }
+
+        // Build the effective query with conversation history and/or system prompt
+        let effectiveQuery = query;
+        if (conversationPrefill) {
+          effectiveQuery = `${conversationPrefill}\n\nNew request: ${query}`;
+        } else if (!hasConversationHistory && systemPromptForSession) {
+          effectiveQuery = `System: ${systemPromptForSession}\n\n${query}`;
+        }
+
+        if (effectiveProvider === 'claude') {
+          cliPath = PathManager.getClaudeCliPath();
+          // Don't use --resume or --session-id, conversation history built inline above
+          args = [
+            '--print',
+            '--output-format', 'stream-json',
+            '--verbose',
+            '--dangerously-skip-permissions',
+            effectiveQuery
+          ];
+        } else if (effectiveProvider === 'codex') {
+          cliPath = PathManager.getCodexCliPath();
+          args = [
+            'exec',
+            '--experimental-json',
+            '--skip-git-repo-check',
+            '--dangerously-bypass-approvals-and-sandbox'
+          ];
+        } else {
+          throw new Error(`Unknown provider: ${effectiveProvider}`);
+        }
+
+        const appPath = PathManager.getAppInstallationPath();
 
         let codexPromptForLogging: string | null = null;
 
@@ -1408,13 +1406,11 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           }
 
           // Build the full prompt with conversation history and the effective query
-          // (effectiveQuery already includes system prompt if this is the first message)
-          const combinedPrompt = codexConversationPrefill
-            ? `${codexConversationPrefill}\n\nNew request: ${effectiveQuery}`
-            : effectiveQuery;
+          // (effectiveQuery already includes conversation history if it exists, or system prompt if first message)
+          const combinedPrompt = effectiveQuery;
 
           console.log(`📝 [AgentRouter] Codex final prompt (${combinedPrompt.length} chars):`);
-          console.log(`   - Has conversation prefill: ${!!codexConversationPrefill}`);
+          console.log(`   - Has conversation prefill: ${!!conversationPrefill}`);
           console.log(`   - Effective query: ${effectiveQuery.substring(0, 100)}...`);
           console.log(`   - Combined prompt preview: ${combinedPrompt.substring(0, 300)}...`);
 
@@ -1885,6 +1881,13 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
               // Mark as processed
               processedToolFiles.add(filename);
 
+              // Skip emitting tool events for Claude provider - Claude already emits these in its JSON stream
+              // Only emit for Codex since it doesn't emit MCP tool events
+              if (effectiveProvider === 'claude') {
+                console.log('⏭️ [AgentRouter] Skipping tool event emission for Claude provider (already in JSON stream)');
+                return;
+              }
+
               // Extract timestamp from filename (format: 2025-10-01T16-51-58Z_id.json)
               const timestampMatch = filename.match(/^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)/);
               const timestamp = timestampMatch
@@ -1899,7 +1902,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
                 timestamp
               };
 
-              console.log('🔧 [AgentRouter] MCP tool execution detected:', toolExecution.toolName);
+              console.log('🔧 [AgentRouter] MCP tool execution detected for Codex:', toolExecution.toolName);
 
               // Tool-use files are written when complete, so send both start and complete events
               // Send tool_start event
@@ -1917,7 +1920,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
                 fullToolData: toolData
               };
 
-              console.log('✅ [AgentRouter] MCP tool execution completed:', toolExecution.toolName);
+              console.log('✅ [AgentRouter] MCP tool execution completed for Codex:', toolExecution.toolName);
 
               safeWrite({
                 type: 'tool_complete',
@@ -2286,7 +2289,16 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
                       // Assistant text output - log immediately as separate message
                       logAssistantMessage(content.text);
                       assistantOutput += content.text;
-                      safeWrite({ type: 'output', data: content.text });
+
+                      // Send as message_added event (like Codex) to avoid concatenation
+                      safeWrite({
+                        type: 'message_added',
+                        message: {
+                          role: 'assistant',
+                          content: content.text,
+                          timestamp: new Date()
+                        }
+                      });
                     }
                   }
                 } else if (event.type === 'user' && event.message?.content) {

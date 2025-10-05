@@ -92,7 +92,8 @@ export class ListNotesTool extends BaseAppleTool {
       const context: AppleScriptContext = {
         script,
         returnType: 'string',
-        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
+        appName: 'Notes'
       };
 
       const result = await this.executeAppleScript(context);

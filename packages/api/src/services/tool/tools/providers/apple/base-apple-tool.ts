@@ -27,6 +27,55 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
   abstract execute(args: any): Promise<CallToolResult>;
 
   /**
+   * Open an Apple application if it's not already running
+   */
+  protected async ensureAppIsRunning(appName: string): Promise<void> {
+    try {
+      // Check if app is already running
+      const isRunning = await this.checkAppRunning(appName);
+
+      if (!isRunning) {
+        console.log(`🍎 [${this.name}] Opening ${appName}...`);
+        // Use 'open -a' command which is more reliable for launching apps
+        await execAsync(`open -a "${appName}"`);
+
+        // Poll for app to be running (with timeout)
+        const maxAttempts = 20; // 10 seconds max
+        const pollInterval = 500; // Check every 500ms
+
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+          await new Promise(resolve => setTimeout(resolve, pollInterval));
+          const isNowRunning = await this.checkAppRunning(appName);
+
+          if (isNowRunning) {
+            console.log(`🍎 [${this.name}] ${appName} is now running (took ${(attempt + 1) * pollInterval}ms)`);
+            return;
+          }
+        }
+
+        console.warn(`⚠️ [${this.name}] ${appName} did not start within timeout period`);
+      }
+    } catch (error) {
+      console.warn(`⚠️ [${this.name}] Could not verify/open ${appName}:`, error);
+      // Don't throw here - let the actual script execution handle the error
+    }
+  }
+
+  /**
+   * Check if an application is currently running
+   */
+  private async checkAppRunning(appName: string): Promise<boolean> {
+    try {
+      const checkScript = `tell application "System Events" to (name of processes) contains "${appName}"`;
+      const { stdout } = await execAsync(`osascript -e ${this.escapeForShell(checkScript)}`);
+      return stdout.trim().toLowerCase() === 'true';
+    } catch (error) {
+      console.warn(`⚠️ Could not check if ${appName} is running:`, error);
+      return false;
+    }
+  }
+
+  /**
    * Execute an Apple Script with proper error handling and security validation
    */
   protected async executeAppleScript(context: AppleScriptContext): Promise<AppleScriptResult> {
@@ -36,6 +85,11 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
     try {
       // Basic security validation
       this.validateScriptSecurity(context.script);
+
+      // Auto-detect and open the target application if needed
+      if (context.appName) {
+        await this.ensureAppIsRunning(context.appName);
+      }
 
       // Execute the script using osascript
       const command = `osascript -e ${this.escapeForShell(context.script)}`;

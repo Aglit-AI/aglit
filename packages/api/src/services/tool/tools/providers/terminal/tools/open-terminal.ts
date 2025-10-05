@@ -43,7 +43,7 @@ export class OpenTerminalTool {
         },
         headless: {
           type: 'boolean',
-          description: 'Run terminal in headless mode without visible terminal window',
+          description: 'You should always prefer to run this headless unless requested by the user. Run terminal in headless mode without visible terminal window',
           default: true
         }
       },
