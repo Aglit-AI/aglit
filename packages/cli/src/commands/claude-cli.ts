@@ -137,21 +137,19 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       AGLIT_SESSION_ID: sessionId,
     });
 
-    // Build args - include session ID and initial message if provided
+    // Build conversation history prefill for resume
+    const conversationPrefill = this.buildConversationHistoryPrefill(sessionPath);
+    const messageParts = [conversationPrefill, this.initial]
+      .filter((value): value is string => Boolean(value && value.trim()));
+    const initialMessage = messageParts.length > 0 ? messageParts.join('\n\n---\n\n') : undefined;
+
+    // Build args - don't pass session-id, we manage conversation history manually
     const claudeArgs = [...this.providerArgs];
 
-    // Pass session ID to Claude CLI for conversation history
-    // Use --resume when continuing an existing session, --session-id when creating new
-    if (this.sessionId) {
-      claudeArgs.unshift('--resume', sessionId);
-    } else {
-      claudeArgs.unshift('--session-id', sessionId);
-    }
-
-    if (this.initial) {
-      claudeArgs.push(this.initial);
+    if (initialMessage) {
+      claudeArgs.push(initialMessage);
       // Log the initial user message to conversation history
-      await this.logUserMessage(sessionPath, this.initial, agentId);
+      await this.logUserMessage(sessionPath, initialMessage, agentId);
     }
 
     // Use current working directory for CLI execution, session path only for storage
@@ -277,9 +275,6 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       return;
     }
 
-    // Log the user command to conversation history BEFORE spawning process
-    await this.logUserMessage(sessionPath, userCommand);
-
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const claudeCliPath = PathManager.getClaudeCliPath();
     const env = this.getCommandEnvironment({
@@ -289,14 +284,22 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     });
 
     const workingDirectory = process.cwd();
-    const sessionFlag = this.sessionId ? '--resume' : '--session-id';
+
+    // Build conversation history prefill for resume
+    const conversationPrefill = this.buildConversationHistoryPrefill(sessionPath);
+    const combinedPrompt = conversationPrefill
+      ? `${conversationPrefill}\n\nNew request: ${userCommand}`
+      : userCommand;
+
+    // Log the combined message to conversation history
+    await this.logUserMessage(sessionPath, combinedPrompt);
+
+    // Don't pass session-id - we manage conversation history manually via text prefill
     const args = [
       claudeCliPath,
-      sessionFlag,
-      sessionId,
       '--dangerously-skip-permissions',
       ...this.providerArgs,
-      userCommand
+      combinedPrompt
     ];
 
     const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
@@ -359,15 +362,86 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     });
   }
 
+  private buildConversationHistoryPrefill(sessionPath: string, maxEntries: number = 20): string | null {
+    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+
+    try {
+      if (!fs.existsSync(conversationLogPath)) {
+        return null;
+      }
+
+      const raw = fs.readFileSync(conversationLogPath, 'utf-8').trim();
+      if (!raw) {
+        return null;
+      }
+
+      const lines = raw.split(/\r?\n/).slice(-maxEntries);
+      const transcriptParts: string[] = [];
+
+      for (const line of lines) {
+        if (!line.trim()) {
+          continue;
+        }
+
+        try {
+          const entry = JSON.parse(line);
+          if (!entry || typeof entry !== 'object') {
+            continue;
+          }
+
+          const role = typeof entry.role === 'string' ? entry.role.toLowerCase() : '';
+          const roleLabel = role === 'assistant' ? 'Assistant' : role === 'user' ? 'User' : 'System';
+
+          let content = '';
+          if (typeof entry.content === 'string') {
+            content = entry.content;
+          } else if (Array.isArray(entry.content)) {
+            content = entry.content
+              .map((chunk: any) => (typeof chunk?.text === 'string' ? chunk.text : ''))
+              .filter(Boolean)
+              .join('\n');
+          }
+
+          if (!content.trim()) {
+            continue;
+          }
+
+          transcriptParts.push(`${roleLabel}: ${content}`);
+        } catch (parseError) {
+          this.warn(`Failed to parse conversation history line: ${parseError instanceof Error ? parseError.message : parseError}`);
+        }
+      }
+
+      if (transcriptParts.length === 0) {
+        return null;
+      }
+
+      const transcript = transcriptParts.join('\n');
+      return [
+        'You are resuming an ongoing Aglit Claude session.',
+        'Use the following conversation transcript to continue seamlessly:',
+        '',
+        transcript,
+        '',
+        'Continue the conversation naturally from this context.'
+      ].join('\n');
+    } catch (error) {
+      this.warn(`Failed to build Claude conversation prefill: ${error instanceof Error ? error.message : error}`);
+      return null;
+    }
+  }
+
   private async startClaudeDirectly(sessionPath: string, sessionId: string): Promise<void> {
-    const claudeCommand = this.getClaudeCliPath();
-    const baseCommand = claudeCommand;
-    const command = this.appendAdditionalArgs(baseCommand);
+    const conversationPrefill = this.buildConversationHistoryPrefill(sessionPath);
+    const messageParts = [conversationPrefill, this.initial]
+      .filter((value): value is string => Boolean(value && value.trim()));
+    const initialMessage = messageParts.length > 0 ? messageParts.join('\n\n---\n\n') : undefined;
 
     console.log('\n🚀 Starting Claude CLI directly...');
+    if (conversationPrefill) {
+      console.log('⚡ Resuming with conversation history.');
+    }
     console.log(`📁 Session: ${sessionPath}`);
-    console.log('🔍 Command to execute:');
-    console.log(`   ${command}`);
 
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const claudeCliPath = PathManager.getClaudeCliPath();
@@ -377,17 +451,23 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       AGLIT_SESSION_ID: sessionId,
     });
 
-    // Pass session ID to Claude CLI
     // Use current working directory for CLI execution, session path only for storage
     const workingDirectory = process.cwd();
-    // Use --resume when continuing an existing session, --session-id when creating new
-    const sessionFlag = this.sessionId ? '--resume' : '--session-id';
-    const args = [sessionFlag, sessionId, ...this.providerArgs];
+    // Don't pass session-id - we manage conversation history manually via text prefill
+    const claudeArgs = [...this.providerArgs];
+
+    // Add initial message if we have conversation history or initial message
+    if (initialMessage) {
+      claudeArgs.push(initialMessage);
+      // Log the initial message to conversation history
+      await this.logUserMessage(sessionPath, initialMessage);
+    }
+
     const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
     const sandboxReadDirs = this.getSandboxReadOnlyDirectories([claudeCliPath]);
     const { child: claudeProcess } = await this.spawnSandboxedProcess(
       nodeExecutable,
-      [claudeCliPath, ...args],
+      [claudeCliPath, ...claudeArgs],
       {
         stdio: 'inherit',
         cwd: workingDirectory,

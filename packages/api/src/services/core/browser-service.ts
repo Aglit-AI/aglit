@@ -154,6 +154,8 @@ export class BrowserService {
   private static readonly MAX_ACTION_FILES = 100;      // Max action files to keep
   private static readonly MAX_NETWORK_FILES = 200;     // Max network files to keep
 
+  public static readonly TOOL_TIMEOUT_MS = 5000;       // Hard ceiling for tool operations
+
   // Network logging constants
   private static readonly MAX_NETWORK_LOGS = 1000;
   private static readonly MAX_CONSOLE_LOGS = 1000;
@@ -591,6 +593,8 @@ export class BrowserService {
       forkProfile = false
     } = options;
 
+    const toolTimeout = Math.min(timeoutMs, BrowserService.TOOL_TIMEOUT_MS);
+
     let allowedOrigins = optionsAllowedOrigins;
 
     if (browserProfileId) {
@@ -663,7 +667,7 @@ export class BrowserService {
               chromePath,
               sessionProfilePath,
               debuggingPort: debuggingPort!,
-              timeoutMs,
+              timeoutMs: toolTimeout,
               commonArgs,
               previousFrontmostProcess,
               chromiumLauncher
@@ -675,7 +679,7 @@ export class BrowserService {
               headless: false,
               args: [`--remote-debugging-port=${debuggingPort}`, ...commonArgs],
               viewport: { width: 1280, height: 720 },
-              timeout: timeoutMs,
+              timeout: toolTimeout,
               recordVideo: {
                 dir: path.join(sessionProfilePath, 'recordings')
               }
@@ -692,7 +696,7 @@ export class BrowserService {
             headless: false,
             args: [`--remote-debugging-port=${debuggingPort}`, ...commonArgs],
             viewport: { width: 1280, height: 720 },
-            timeout: timeoutMs,
+            timeout: toolTimeout,
             recordVideo: {
               dir: path.join(sessionProfilePath, 'recordings')
             }
@@ -705,9 +709,10 @@ export class BrowserService {
         }
       }
 
-      context.setDefaultTimeout(timeoutMs);
-      context.setDefaultNavigationTimeout(timeoutMs);
-      page.setDefaultTimeout(timeoutMs);
+      const perOperationTimeout = Math.min(timeoutMs, BrowserService.TOOL_TIMEOUT_MS);
+      context.setDefaultTimeout(perOperationTimeout);
+      context.setDefaultNavigationTimeout(perOperationTimeout);
+      page.setDefaultTimeout(perOperationTimeout);
 
       const session: BrowserSession = {
         browser,
@@ -769,10 +774,22 @@ export class BrowserService {
       return session;
 
     } catch (error) {
-      console.error(`❌ [BrowserService] Failed to create ${runtime} session: ${error}`);
       if (runtime === 'chromium') {
         this.sessionPorts.delete(sessionId);
       }
+
+      if (browserProfileId && !shouldForkProfile && this.isProfileInUseError(error)) {
+        console.warn(`🔁 [BrowserService] Shared profile ${browserProfileId} is in use. Retrying session ${sessionId} with forked profile isolation.`);
+
+        const retryOptions: BrowserSecurityOptions = {
+          ...options,
+          forkProfile: true
+        };
+
+        return await this.getOrCreateSession(sessionId, retryOptions, agentId);
+      }
+
+      console.error(`❌ [BrowserService] Failed to create ${runtime} session: ${error}`);
       throw error;
     }
   }
@@ -2378,6 +2395,24 @@ Remember: This data persists until the browser session is closed. Use it to unde
         console.warn(`⚠️ [BrowserService] Could not remove Chrome lock artifact ${artifactPath}:`, error);
       }
     }));
+  }
+
+  private isProfileInUseError(error: unknown): boolean {
+    if (!error) {
+      return false;
+    }
+
+    const message = error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : undefined;
+
+    if (!message) {
+      return false;
+    }
+
+    return /ProcessSingleton/i.test(message) || /profile is already in use/i.test(message);
   }
 
 

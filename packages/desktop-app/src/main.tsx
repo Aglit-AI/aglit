@@ -26,11 +26,9 @@ const queryClient = new QueryClient({
 useThemeStore.getState();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <App />
-      {/* Temporarily disabled ReactQueryDevtools to prevent forced display */}
-      {/* {import.meta.env.DEV && <ReactQueryDevtools initialIsOpen={false} buttonPosition="bottom-right" />} */}
-    </QueryClientProvider>
-  </React.StrictMode>
+  <QueryClientProvider client={queryClient}>
+    <App />
+    {/* Temporarily disabled ReactQueryDevtools to prevent forced display */}
+    {/* {import.meta.env.DEV && <ReactQueryDevtools initialIsOpen={false} buttonPosition="bottom-right" />} */}
+  </QueryClientProvider>
 );

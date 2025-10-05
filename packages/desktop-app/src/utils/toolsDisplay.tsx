@@ -3,12 +3,7 @@ import { SiApple, SiGmail, SiGoogle, SiGooglecalendar, SiGoogledrive } from 'rea
 
 import { Calendar as CalendarIcon, Database, Mail, Search, Settings, Users, Wrench } from 'lucide-react';
 
-import {
-  GmailLogo,
-  GoogleCalendarLogo,
-  GoogleDriveLogo,
-} from '../components/universal/BrandToolIcons';
-import { DatadogLogo, GoogleSuiteLogo, LinearLogo } from '../components/universal/IntegrationLogos';
+import { DatadogLogo, LinearLogo } from '../components/IntegrationLogos';
 
 export function getFriendlyName(toolName: string): string {
   const n = toolName || '';

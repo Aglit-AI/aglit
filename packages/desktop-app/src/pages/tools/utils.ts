@@ -6,7 +6,7 @@ import type {
   ToolFormState,
   ToolListItem,
   ToolMetaInfo,
-} from '../../components/tools/types';
+} from './types';
 
 export interface CustomToolApiModel {
   id: string;

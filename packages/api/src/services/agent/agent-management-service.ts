@@ -15,9 +15,9 @@ import { JSONRPCResponse } from '@modelcontextprotocol/sdk/types.js';
 import os from 'os';
 import path from 'path';
 import { AGENT_INTERFACE_REFERENCE } from '../../generated/agent-interface-reference';
-import { ToolsProviderService } from '../tool/tools-provider-service';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { ToolsProviderService } from '../tool/tools-provider-service';
 
 // System tools that should be automatically available to every agent
 const SYSTEM_TOOLS: string[] = ['get_system_prompt', 'conversation_complete', 'delegate'];
@@ -382,26 +382,82 @@ const BROWSER_EXPLORER: AgentConfig = {
 const EXECUTIVE_ASSISTANT: AgentConfig = {
   id: 'executive-assistant-default',
   name: 'Executive Assistant',
-  shortDescription: 'Professional assistant for Google Workspace and productivity',
+  shortDescription: 'Professional assistant for Apple productivity apps (Mail, Calendar, Notes, Reminders, Contacts)',
   examplePhrases: [
-    makeExamplePhrase('Summarize my unread emails', true),
-    makeExamplePhrase('Schedule a meeting for next Tuesday', true),
-    makeExamplePhrase('Find documents about Q4 planning', true),
+    makeExamplePhrase('Show me my upcoming calendar events for this week', false),
+    makeExamplePhrase('Create a reminder to follow up with the team tomorrow at 2 PM', true),
+    makeExamplePhrase('Summarize my recent emails unread emails and flag anything that is important', false),
+    makeExamplePhrase('Send an email to Brian about the meeting schedule', true),
   ],
   systemPrompt:
-    'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people',
+    'You are a professional executive assistant with native Apple productivity app access. Help users efficiently manage email (Mail), calendar (Calendar), notes (Notes), reminders (Reminders), and contacts (Contacts). You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people. When working with dates and times, always be specific about timezones and use natural language understanding to interpret user requests accurately.',
   isDefault: true,
   tags: ['default'],
   categories: ['Default'],
   toolIds: [
-    'google_drive_list',
-    'google_drive_read_file',
-    'gmail_list_messages',
-    'gmail_send_message',
+    // Calendar tools
+    'create_calendar_event',
+    'list_calendar_events',
+    'search_calendar_events',
+    'delete_calendar_event',
+    'list_calendars',
+    // Reminders tools
+    'create_reminder',
+    'list_reminders',
+    'search_reminders',
+    'complete_reminder',
+    'delete_reminder',
+    'list_reminder_lists',
+    'create_reminder_list',
+    // Notes tools
+    'create_note',
+    'list_notes',
+    'read_note',
+    'search_notes',
+    'update_note',
+    'delete_note',
+    'list_note_folders',
+    // Contacts tools
+    'search_contacts',
+    'create_contact',
+    'get_contact_details',
+    'list_contacts',
+    // Mail tools
+    'send_email',
+    // Messaging tools
+    'send_message',
   ],
   securityConfig: {
     terminalProfileId: SESSION_SANDBOXED_TERMINAL_PROFILE_ID
   },
+  toolIdToAgentSpecificToolContext: {},
+}
+
+const TERMINAL_EXPLORER: AgentConfig = {
+  id: 'terminal-explorer',
+  name: 'Terminal Explorer',
+  shortDescription: 'File system navigation, exploration, and terminal command execution',
+  examplePhrases: [
+    makeExamplePhrase('Tell me what are in my documents folder'),
+    makeExamplePhrase('Say Tung Tung Tung Sahur', true),
+    makeExamplePhrase('Open my most recent receipt'),
+  ],
+  systemPrompt:
+    'You are a terminal and file system expert. You help users navigate their file system, execute terminal commands, and interact with files and directories. You have access to terminal tools for command execution and file operations. When users ask you to explore directories or find files, use the terminal tools to navigate and inspect the file system. When users ask you to say things, use the terminal tools to execute text-to-speech commands. When users ask you to open files, use the appropriate commands to open them in their default applications.',
+  isDefault: true,
+  tags: ['default'],
+  categories: ['Default'],
+  toolIds: [
+    // Core system tools
+    'get_system_prompt',
+    'conversation_complete',
+    // Terminal tools
+    'open_terminal',
+    'terminal_type',
+    'view_terminal',
+    'close_terminal',
+    'terminal_snapshot',
+  ],
   toolIdToAgentSpecificToolContext: {},
 }
 
@@ -498,7 +554,7 @@ const ROOT_AGENT: AgentConfig = {
   hidden: true // Hidden from UI - system agent for internal use only
 }
 
-const DEFAULT_AGENTS: AgentConfig[] = [AGENT_BUILDER, WEB_DEVELOPMENT_AGENT, BROWSER_EXPLORER, TOOL_BUILDER, ROOT_AGENT, EXECUTIVE_ASSISTANT];
+const DEFAULT_AGENTS: AgentConfig[] = [AGENT_BUILDER, WEB_DEVELOPMENT_AGENT, BROWSER_EXPLORER, TOOL_BUILDER, ROOT_AGENT, EXECUTIVE_ASSISTANT, TERMINAL_EXPLORER];
 
 @injectable()
 export class AgentManagementService {

@@ -1,7 +1,7 @@
 import { Plus, Search } from 'lucide-react';
 import React from 'react';
 import { useVirtualization, VirtualizedContainer } from '../../hooks/useVirtualization';
-import { GradientButton } from '../universal/GradientButton';
+import { GradientButton } from '../GradientButton';
 import { FilterPills } from './FilterPills';
 import { BaseListItem, DefaultListItemProps, ListSidebarProps } from './types';
 

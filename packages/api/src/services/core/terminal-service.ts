@@ -797,6 +797,8 @@ export class TerminalService {
       // Open visible terminal window if not headless
       if (!headless) {
         console.log(`🖥️ [TerminalService] Opening visible terminal window for session: ${sessionId}`);
+        console.log(`🖥️ [TerminalService] Session headless setting: ${session.headless}`);
+        console.log(`🖥️ [TerminalService] Execution mode: ${executionMode}`);
 
         if (executionMode === 'container') {
           // For container mode, container session MUST exist at this point
@@ -1738,7 +1740,10 @@ This README is generated once per session and provides guidance for analyzing te
     const { PathManager } = require('@aglit-ai/types');
 
     try {
-      console.log(`🖥️ [TerminalService] Opening terminal window in: ${workingDirectory}`);
+      console.log(`🖥️ [TerminalService] ========== openVisibleTerminal CALLED ==========`);
+      console.log(`🖥️ [TerminalService] sessionId: ${sessionId}`);
+      console.log(`🖥️ [TerminalService] workingDirectory: ${workingDirectory}`);
+      console.log(`🖥️ [TerminalService] Stack trace:`, new Error().stack);
 
       // Create a tmux session for this terminal session
       const tmuxSessionName = `aglit-terminal-${sessionId}`;
@@ -1746,12 +1751,14 @@ This README is generated once per session and provides guidance for analyzing te
       console.log(`📝 [TerminalService] Creating tmux session: ${tmuxSessionName}`);
 
       // Create a new tmux session in the working directory
+      let sessionAlreadyExists = false;
       await new Promise((resolve, reject) => {
         exec(`tmux new-session -d -s "${tmuxSessionName}" -c "${workingDirectory}"`, (error: any, stdout: string) => {
           if (error) {
             const message = typeof error.message === 'string' ? error.message : String(error);
             if (message.includes('duplicate session')) {
               console.log(`ℹ️  [TerminalService] tmux session already exists, reusing: ${tmuxSessionName}`);
+              sessionAlreadyExists = true;
               resolve(stdout);
               return;
             }
@@ -1763,6 +1770,13 @@ This README is generated once per session and provides guidance for analyzing te
           }
         });
       });
+
+      // Only open a new Terminal.app window if this is a new tmux session
+      // If the session already existed, assume a terminal window is already attached
+      if (sessionAlreadyExists) {
+        console.log(`ℹ️  [TerminalService] Skipping terminal window creation - session already has a window attached`);
+        return;
+      }
 
       // Open Terminal.app and attach to the tmux session
       const attachCommand = `osascript -e 'tell application "Terminal" to do script "tmux attach-session -t \\"${tmuxSessionName}\\""' -e 'tell application "Terminal" to activate'`;
@@ -1941,8 +1955,26 @@ This README is generated once per session and provides guidance for analyzing te
       const tmuxSessionName = `aglit-terminal-${sessionId}`;
 
       return new Promise((resolve, reject) => {
-        // Send raw input to tmux (no Enter added automatically)
-        exec(`tmux send-keys -t "${tmuxSessionName}" -l "${input.replace(/"/g, '\\"')}"`, async (error: any) => {
+        // For tmux, we need to handle newlines specially
+        // Split input by newlines and send text + Enter separately
+        const hasNewline = input.includes('\n');
+        let tmuxCommand: string;
+
+        if (hasNewline) {
+          // Remove trailing newline if present and send it as separate Enter key
+          const textWithoutNewline = input.replace(/\n$/, '');
+          const escapedText = textWithoutNewline.replace(/"/g, '\\"');
+
+          // Send text with -l (literal), then send Enter key separately
+          tmuxCommand = `tmux send-keys -t "${tmuxSessionName}" -l "${escapedText}" && tmux send-keys -t "${tmuxSessionName}" Enter`;
+        } else {
+          // No newline, just send the text literally
+          tmuxCommand = `tmux send-keys -t "${tmuxSessionName}" -l "${input.replace(/"/g, '\\"')}"`;
+        }
+
+        console.log(`🔍 [TerminalService] Sending to tmux: ${tmuxCommand}`);
+
+        exec(tmuxCommand, async (error: any) => {
           if (error) {
             console.error(`❌ [TerminalService] Failed to send input to tmux:`, error.message);
             reject(new Error(`Failed to send input to terminal: ${error.message}`));

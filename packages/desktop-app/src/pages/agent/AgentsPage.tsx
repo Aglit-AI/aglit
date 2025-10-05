@@ -4,12 +4,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Clock, Copy, Globe, MessageSquare, Plus, Search, Settings, Shield, Sparkles, Terminal, Trash2, Users, Wrench } from 'lucide-react';
 
 import { AgentExamplePhrase, AgentSecurityConfig, AgentToolContext, ToolName } from '@aglit-ai/types';
-import { AgentFeedback } from '../../components/agents/AgentFeedback';
-import { AgentStatusIndicator } from '../../components/agents/OnlineStatusIndicator';
+import { AgentSessionDialog } from '../../components/AgentSessionDialog';
+import { GradientButton } from '../../components/GradientButton';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FilterPills, FooterAction, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
-import { ToolTestModal } from '../../components/tools/ToolTestModal';
-import { AgentSessionDialog } from '../../components/universal/AgentSessionDialog';
-import { GradientButton } from '../../components/universal/GradientButton';
 import api from '../../hooks/api';
 import { useAgents, useCreateAgent, useDeleteAgent, useExecuteAgentTool, useGetAgent, useUpdateAgent, useUpdateAgentTools } from '../../hooks/useAgents';
 import { useInfiniteScroll } from '../../hooks/useInfiniteScroll';
@@ -17,15 +14,16 @@ import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import {
   useAllTools,
-  useGetUserTools,
-  useUserContext
+  useGetUserTools
 } from '../../hooks/useUser';
 import { AGENT_INTERFACE_REFERENCE } from '../../prompts/agentInterfaceReference';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import type { Agent } from '../../stores/agentStore';
 import { useAgentStore } from '../../stores/agentStore';
-import { useAgentUiStore } from '../../stores/agentUiStore';
 import { MCPTool } from '../../types/toolTypes';
+import { ToolTestModal } from '../tools/ToolTestModal';
+import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
+import { AgentFeedback } from './components/tabs/AgentFeedback';
 import { ApiKeysTab } from './components/tabs/ApiKeysTab';
 import { DetailsTab } from './components/tabs/DetailsTab';
 import { IntegrationsTab } from './components/tabs/IntegrationsTab';
@@ -434,23 +432,12 @@ export function AgentsPage() {
     setAgentToolContext,
   } = useAgentStore();
 
-  const pendingAction = useAgentUiStore(state => state.pendingAction);
-  const clearPendingAction = useAgentUiStore(state => state.clearPendingAction);
-
-  // User context for tier-based features
-  const { subscription } = useUserContext();
 
   // Agent category tab state
   const [activeCategory, setActiveCategory] = useState<AgentCategoryTab>('all');
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
-
-  // Agent creation modal state
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-
-  // Ref for auto-scrolling to newly created agents
-  const agentListRef = useRef<HTMLDivElement>(null);
 
   // Agent data fetching and creation
   const {

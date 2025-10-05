@@ -1,9 +1,7 @@
-import React from 'react';
-import { Shield } from 'lucide-react';
+import { AgentSecurityConfig } from '@aglit-ai/types';
 import { typography } from '../../../../components/layouts';
 import { Agent } from '../../../../stores/agentStore';
-import { AgentSecurity } from '../../../../components/agents/AgentSecurity';
-import { AgentSecurityConfig } from '@aglit-ai/types';
+import { AgentSecurity } from '../shared/AgentSecurity';
 
 interface SecurityTabProps {
   item: Agent;

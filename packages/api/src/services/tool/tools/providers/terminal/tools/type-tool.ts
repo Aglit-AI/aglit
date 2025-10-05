@@ -31,18 +31,18 @@ export class TypeTool {
     return {
       type: 'object' as const,
       properties: {
-        text: {
+        text_to_be_typed: {
           type: 'string',
-          description: 'Text to type into the terminal. Use literal characters: \\n for Enter, \\t for Tab, \\x03 for Ctrl+C, \\x04 for Ctrl+D, etc.'
+          description: 'Required! Text to type into the terminal. If the previous command was invoked with Enter, assume that you need to type something again. Use literal characters: \\n for Enter, \\t for Tab, \\x03 for Ctrl+C, \\x04 for Ctrl+D, etc.'
         }
       },
-      required: ['text']
+      required: ['text_to_be_typed']
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.text || typeof args.text !== 'string') {
-      throw new Error('text is required and must be a string');
+    if (!args.text_to_be_typed || typeof args.text_to_be_typed !== 'string') {
+      throw new Error('text_to_be_typed is required and must be a string');
     }
   }
 
@@ -63,7 +63,7 @@ export class TypeTool {
         };
       }
 
-      const { text } = args;
+      const { text_to_be_typed: text } = args;
 
       // Get the terminal session
       const session = terminalService.getSession(sessionId);

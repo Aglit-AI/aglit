@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
 import { ensureCliProviderLogin } from '@/utils/cliAuth';
-import { Dialog } from '../universal/Dialog';
-import { GradientButton } from '../universal/GradientButton';
+import { useState } from 'react';
+import { Dialog } from '../Dialog';
+import { GradientButton } from '../GradientButton';
 
 interface LLMProviderSetupDialogProps {
   isOpen: boolean;

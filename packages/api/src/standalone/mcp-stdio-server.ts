@@ -108,10 +108,11 @@ async function getAgentConfig() {
 // Server will be created after loading agent config
 let server: Server | null = null;
 
-// Generate unique session ID for this MCP connection
-// Each Claude Desktop conversation spawns a new process, so this ensures session isolation
+// Use AGLIT_SESSION_ID from environment if available, otherwise generate random UUID
+// This allows sessions to persist across conversation resumes
 const crypto = require('crypto');
-const mcpSessionId = crypto.randomUUID();
+const mcpSessionId = process.env.AGLIT_SESSION_ID || sessionPath?.split('/').pop() || crypto.randomUUID();
+process.stderr.write(`📝 [MCP Stdio] Session ID: ${mcpSessionId}${process.env.AGLIT_SESSION_ID ? ' (from AGLIT_SESSION_ID env)' : sessionPath ? ' (from session path)' : ' (random UUID)'}\n`);
 
 // Setup MCP handlers function
 function setupMCPHandlers(server: Server) {

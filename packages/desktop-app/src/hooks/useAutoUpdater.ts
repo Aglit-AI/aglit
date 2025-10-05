@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { UpdateInfo, UpdateProgress } from '../components/ui/UpdateNotification';
+import { UpdateInfo, UpdateProgress } from '../components/UpdateNotification';
 
 interface UpdateNotification {
   id: string;

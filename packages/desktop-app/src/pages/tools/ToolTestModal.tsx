@@ -1,0 +1,760 @@
+import React, { useEffect, useState } from 'react';
+import ReactDOM from 'react-dom';
+
+import { Code, Eye, Globe, Play, Sparkles, Terminal, X } from 'lucide-react';
+import { MarkdownRenderer, hasMarkdownMimeType } from '../../components/MarkdownRenderer';
+
+import { TabContent } from '../../components/layouts/TabContent';
+import api from '../../hooks/api';
+import { MCPTool } from '../../types/toolTypes';
+
+interface BrowserProfile {
+  id: string;
+  name: string;
+  description: string;
+  isActive: boolean;
+}
+
+interface TerminalProfile {
+  id: string;
+  name: string;
+  description: string;
+  isActive?: boolean;
+}
+
+interface ToolTestModalProps {
+  tool: MCPTool | null;
+  isOpen: boolean;
+  onClose: () => void;
+  onExecuteTool: (
+    tool: MCPTool,
+    parameters: Record<string, any>,
+    browserProfileId?: string,
+    terminalProfileId?: string,
+    sessionId?: string
+  ) => Promise<any>;
+  chatId?: string; // Optional chat context for variable substitution
+  hideBrowserAndTerminalProfiles?: boolean; // Hide browser/terminal profiles for agent-based testing
+}
+
+const DEFAULT_BROWSER_PROFILE_ID = 'browser-profile-global';
+
+export function ToolTestModal({
+  tool,
+  isOpen,
+  onClose,
+  onExecuteTool,
+  hideBrowserAndTerminalProfiles = false,
+}: ToolTestModalProps) {
+  const [parameters, setParameters] = useState<Record<string, any>>({});
+  const [result, setResult] = useState<any>(null);
+  const [isExecuting, setIsExecuting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
+  const [terminalProfiles, setTerminalProfiles] = useState<TerminalProfile[]>([]);
+  const [selectedBrowserProfile, setSelectedBrowserProfile] = useState<string>('');
+  const [selectedTerminalProfile, setSelectedTerminalProfile] = useState<string>('');
+  const [loadingProfiles, setLoadingProfiles] = useState(false);
+  const [renderAsMarkdown, setRenderAsMarkdown] = useState(true);
+  const [sessionId, setSessionId] = useState<string>('');
+
+  const isBrowserTool = tool ? isToolBrowserRelated(tool) : false;
+  const isTerminalTool = tool ? isToolTerminalRelated(tool) : false;
+
+  // Load browser and terminal profiles
+  useEffect(() => {
+    if (isOpen) {
+      void loadProfiles(isBrowserTool, isTerminalTool);
+    }
+  }, [isOpen, isBrowserTool, isTerminalTool]);
+
+  const loadProfiles = async (loadBrowserProfiles: boolean, loadTerminalProfiles: boolean) => {
+    if (!loadBrowserProfiles && !loadTerminalProfiles) {
+      setBrowserProfiles([]);
+      setSelectedBrowserProfile('');
+      setTerminalProfiles([]);
+      setSelectedTerminalProfile('');
+      setLoadingProfiles(false);
+      return;
+    }
+
+    setLoadingProfiles(true);
+    try {
+      if (loadBrowserProfiles) {
+        const browserData = await api.call({
+          method: 'GET',
+          path: '/browser-profiles'
+        });
+        const profiles: BrowserProfile[] = browserData.profiles || [];
+        setBrowserProfiles(profiles);
+
+        const activeBrowser = profiles.find((p: BrowserProfile) => p.isActive);
+        const defaultBrowser = activeBrowser
+          || profiles.find((p) => p.id === DEFAULT_BROWSER_PROFILE_ID)
+          || profiles[0];
+        setSelectedBrowserProfile(defaultBrowser?.id ?? '');
+      } else {
+        setBrowserProfiles([]);
+        setSelectedBrowserProfile('');
+      }
+
+      if (loadTerminalProfiles) {
+        const terminalData = await api.call({
+          method: 'GET',
+          path: '/terminals/profiles'
+        });
+        const terminalList: TerminalProfile[] = terminalData.profiles || [];
+        setTerminalProfiles(terminalList);
+
+        const activeTerminal = terminalList.find((p: TerminalProfile) => p.isActive);
+        if (activeTerminal) {
+          setSelectedTerminalProfile(activeTerminal.id);
+        } else if (terminalList.length === 1) {
+          setSelectedTerminalProfile(terminalList[0].id);
+        } else {
+          setSelectedTerminalProfile('');
+        }
+      } else {
+        setTerminalProfiles([]);
+        setSelectedTerminalProfile('');
+      }
+    } catch (err) {
+      console.error('Failed to load profiles:', err);
+    } finally {
+      setLoadingProfiles(false);
+    }
+  };
+
+  // Generate example parameters based on tool schema
+  const getExampleParameters = (tool: MCPTool): Record<string, any> => {
+    if (!tool.inputSchema?.properties) return {};
+
+    const examples: Record<string, any> = {};
+
+    switch (tool.id) {
+      case 'google_calendar_list':
+        return {
+          calendarId: 'primary',
+          timeMin: new Date().toISOString(),
+          timeMax: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+          maxResults: 10,
+        };
+      case 'google_drive_list':
+        return {
+          search: 'presentation',
+          maxResults: 10,
+        };
+      case 'google_gmail_list':
+        return {
+          query: 'from:me',
+          maxResults: 10,
+        };
+      case 'google_gmail_send':
+        return {
+          to: 'example@example.com',
+          subject: 'Test email',
+          body: 'This is a test email from the tool test interface.',
+        };
+      case 'google_find_contact':
+        return {
+          query: 'John',
+          pageSize: 5,
+        };
+      default:
+        // Generate defaults based on schema
+        Object.entries(tool.inputSchema.properties).forEach(([key, schema]: [string, any]) => {
+          if (schema.default !== undefined) {
+            examples[key] = schema.default;
+          } else if (schema.type === 'string') {
+            if (schema.description?.includes('email')) {
+              examples[key] = 'example@example.com';
+            } else if (key.toLowerCase().includes('url')) {
+              examples[key] = 'https://example.com';
+            } else {
+              examples[key] = '';
+            }
+          } else if (schema.type === 'number') {
+            examples[key] = 0;
+          } else if (schema.type === 'boolean') {
+            examples[key] = false;
+          }
+        });
+    }
+
+    return examples;
+  };
+
+  React.useEffect(() => {
+    if (tool && isOpen) {
+      const exampleParams = getExampleParameters(tool);
+      const { sanitizedParams, extractedSessionId } = extractSessionIdFromParameters(exampleParams);
+      const defaultSessionId = extractedSessionId || (isBrowserTool || isTerminalTool ? 'default' : '');
+
+      setParameters(sanitizedParams);
+      setSessionId(defaultSessionId);
+      setResult(null);
+      setError(null);
+    }
+  }, [tool, isOpen, isBrowserTool, isTerminalTool]);
+
+  function isToolBrowserRelated(target: MCPTool): boolean {
+    const providerId = (target.providerId || '').toLowerCase();
+    return providerId.includes('browser');
+  }
+
+  function isToolTerminalRelated(target: MCPTool): boolean {
+    const categories = (target.categories || []).map(category => category.toLowerCase());
+    const providerId = (target.providerId || '').toLowerCase();
+
+    if (providerId.includes('terminal')) {
+      return true;
+    }
+
+    if (categories.some(category => category.includes('terminal') || category.includes('shell'))) {
+      return true;
+    }
+
+    return false;
+  }
+
+  const handleExecute = async () => {
+    if (!tool) return;
+
+    setIsExecuting(true);
+    setError(null);
+
+    try {
+      const preparedParameters = prepareParametersWithSession(parameters, sessionParamKeys, sessionId);
+      const result = await onExecuteTool(
+        tool,
+        preparedParameters,
+        isBrowserTool ? (selectedBrowserProfile || undefined) : undefined,
+        isTerminalTool ? (selectedTerminalProfile || undefined) : undefined,
+        sessionId || undefined
+      );
+      setResult(result);
+    } catch (err: any) {
+      setError(err.message || 'Failed to execute tool');
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const updateParameter = (key: string, value: any) => {
+    // Handle nested paths (e.g., "params.user_id")
+    if (key.includes('.')) {
+      setParameters(prev => {
+        const newParams = { ...prev };
+        const keys = key.split('.');
+        let current: any = newParams;
+
+        // Navigate to the nested object, creating objects as needed
+        for (let i = 0; i < keys.length - 1; i++) {
+          if (!current[keys[i]] || typeof current[keys[i]] !== 'object') {
+            current[keys[i]] = {};
+          }
+          current = current[keys[i]];
+        }
+
+        // Set the final value
+        current[keys[keys.length - 1]] = value;
+        return newParams;
+      });
+    } else {
+      setParameters(prev => ({ ...prev, [key]: value }));
+    }
+  };
+
+  // Flatten nested schema properties into dot notation
+  const flattenSchema = (schema: any, prefix = ''): Array<{ key: string; schema: any; required: boolean }> => {
+    if (!schema?.properties) return [];
+
+    const flattened: Array<{ key: string; schema: any; required: boolean }> = [];
+
+    Object.entries(schema.properties).forEach(([key, propSchema]: [string, any]) => {
+      const fullKey = prefix ? `${prefix}.${key}` : key;
+      const isRequired = schema.required?.includes(key) || false;
+
+      if (propSchema.type === 'object' && propSchema.properties) {
+        // Recursively flatten nested objects
+        flattened.push(...flattenSchema(propSchema, fullKey));
+      } else {
+        flattened.push({ key: fullKey, schema: propSchema, required: isRequired });
+      }
+    });
+
+    return flattened;
+  };
+
+  // Early return if modal is not open or tool is null
+  if (!isOpen || !tool) return null;
+
+  // Get flattened parameters for display
+  const flattenedParams = tool.inputSchema ? flattenSchema(tool.inputSchema) : [];
+  const sessionParamKeys = flattenedParams
+    .filter(param => param.key.toLowerCase().endsWith('sessionid'))
+    .map(param => param.key);
+  const visibleParams = flattenedParams.filter(param => !sessionParamKeys.includes(param.key));
+
+  // Helper to get nested value from parameters
+  const getNestedValue = (obj: any, path: string): any => {
+    const keys = path.split('.');
+    let current = obj;
+    for (const key of keys) {
+      if (current === undefined || current === null) return '';
+      current = current[key];
+    }
+    return current ?? '';
+  };
+
+  const shouldShowSecuritySection = !hideBrowserAndTerminalProfiles && (isBrowserTool || isTerminalTool);
+
+  return ReactDOM.createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up" onClick={onClose}>
+      <div className="relative max-w-5xl w-full h-[90vh] bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
+        {/* Header */}
+        <div className="flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
+          <div className="flex-1 pr-8">
+            <div className="flex items-center gap-3 mb-2">
+              <Sparkles className="h-6 w-6 text-cyan-300" />
+              <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">{tool.displayName || tool.name}</h2>
+            </div>
+            <p className="text-sm text-blue-100/70 line-clamp-2">{tool.description}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-full hover:bg-blue-500/20 transition-colors duration-300"
+          >
+            <X className="h-6 w-6 text-blue-300" />
+          </button>
+        </div>
+
+        {/* Content Area - 2 columns with 1/3 and 2/3 split */}
+        <TabContent className="flex-1 overflow-hidden min-h-0">
+          <div className="grid grid-cols-3 h-full">
+            {/* Left side: Profile Selection and Parameters (1/3 width) */}
+            <div className="col-span-1 border-r border-gray-200 dark:border-gray-700 overflow-y-scroll">
+              <div className="h-full">
+                <div className="p-6 space-y-6">
+                  {/* Parameters */}
+                  <div>
+                    <h3 className="font-semibold mb-3">Parameters</h3>
+                    <div className="space-y-3">
+                      {visibleParams.length > 0 ? (
+                        visibleParams.map(
+                          (param) => {
+                            const currentValue = getNestedValue(parameters, param.key);
+                            return (
+                              <div key={param.key} className="space-y-1">
+                                {param.schema.type === 'boolean' ? (
+                                  <label className="flex items-center text-sm font-medium text-gray-700 dark:text-gray-300">
+                                    <input
+                                      type="checkbox"
+                                      checked={currentValue ?? false}
+                                      onChange={e => updateParameter(param.key, e.target.checked)}
+                                      className="h-4 w-4 text-blue-600 border-gray-300 dark:border-gray-600 rounded focus:ring-blue-500 focus:ring-2 mr-2"
+                                    />
+                                    {param.key}
+                                    {param.required && (
+                                      <span className="text-red-500 ml-1">*</span>
+                                    )}
+                                  </label>
+                                ) : (
+                                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                                    {param.key}
+                                    {param.required && (
+                                      <span className="text-red-500 ml-1">*</span>
+                                    )}
+                                  </label>
+                                )}
+                                <div className="relative">
+                                  {param.schema.type !== 'boolean' && (
+                                    <input
+                                      type={param.schema.type === 'number' ? 'number' : 'text'}
+                                      value={currentValue ?? ''}
+                                      onChange={e =>
+                                        updateParameter(
+                                          param.key,
+                                          param.schema.type === 'number' ? Number(e.target.value) : e.target.value
+                                        )
+                                      }
+                                      placeholder={param.schema.description || `Enter ${param.key}`}
+                                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                                    />
+                                  )}
+                                </div>
+                                {param.schema.description && (
+                                  <p className="text-xs text-gray-500 dark:text-gray-400">{param.schema.description}</p>
+                                )}
+                              </div>
+                            );
+                          }
+                        )
+                      ) : (
+                        <p className="text-sm text-gray-600 dark:text-gray-400">No parameters required</p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Security */}
+                  {shouldShowSecuritySection && (
+                    <div>
+                      <h3 className="font-semibold mb-3">Security</h3>
+                      <div className="space-y-4">
+                        {/* Browser profiles only for browser-capable tools */}
+                        {isBrowserTool && (
+                            <div>
+                              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                                <Globe size={16} className="inline mr-1" />
+                                Browser Profile
+                              </label>
+                              <select
+                                value={selectedBrowserProfile}
+                                onChange={(e) => setSelectedBrowserProfile(e.target.value)}
+                                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                                disabled={loadingProfiles || browserProfiles.length === 0}
+                              >
+                                {browserProfiles.map((profile) => (
+                                  <option key={profile.id} value={profile.id}>
+                                    {profile.name} {profile.isActive ? '(Active)' : ''}
+                                  </option>
+                                ))}
+                              </select>
+                              {selectedBrowserProfile && (
+                                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                                  {browserProfiles.find(p => p.id === selectedBrowserProfile)?.description}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {isTerminalTool && (
+                            <div>
+                              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                                <Terminal size={16} className="inline mr-1" />
+                                Terminal Profile
+                              </label>
+                              <select
+                                value={selectedTerminalProfile}
+                                onChange={(e) => setSelectedTerminalProfile(e.target.value)}
+                                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                                disabled={loadingProfiles}
+                              >
+                                <option value="">No terminal profile</option>
+                                {terminalProfiles.map((profile) => (
+                                  <option key={profile.id} value={profile.id}>
+                                    {profile.name} {profile.isActive ? '(Active)' : ''}
+                                  </option>
+                                ))}
+                              </select>
+                              {selectedTerminalProfile && (
+                                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                                  {terminalProfiles.find(p => p.id === selectedTerminalProfile)?.description}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {loadingProfiles && (
+                            <div className="text-sm text-gray-600 dark:text-gray-400 flex items-center">
+                              <div className="animate-spin h-4 w-4 border-2 border-gray-300 dark:border-gray-600 border-t-gray-600 dark:border-t-gray-300 rounded-full mr-2"></div>
+                              Loading profiles...
+                            </div>
+                          )}
+                        </div>
+                    </div>
+                  )}
+
+                  {/* Session */}
+                  <div>
+                    <h3 className="font-semibold mb-3">Session</h3>
+                    <div className="space-y-2">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                          Session ID
+                        </label>
+                        <input
+                          type="text"
+                          value={sessionId}
+                          onChange={(e) => setSessionId(e.target.value)}
+                          placeholder="Defaults to MCP session context"
+                          className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                        />
+                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                          Leave blank to let the MCP server manage the session automatically.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Right side: Results (2/3 width) */}
+            <div className="col-span-2 flex flex-col min-h-0">
+              <div className="overflow-y-auto flex-1 min-h-0">
+                <div className="p-6 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-semibold">Results</h3>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => setRenderAsMarkdown(false)}
+                        className={`inline-flex items-center gap-1 px-3 py-1 text-xs rounded-md transition-colors ${
+                          !renderAsMarkdown
+                            ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100'
+                            : 'text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'
+                        }`}
+                      >
+                        <Code size={12} />
+                        Raw
+                      </button>
+                      <button
+                        onClick={() => setRenderAsMarkdown(true)}
+                        className={`inline-flex items-center gap-1 px-3 py-1 text-xs rounded-md transition-colors ${
+                          renderAsMarkdown
+                            ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100'
+                            : 'text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'
+                        }`}
+                      >
+                        <Eye size={12} />
+                        Markdown
+                      </button>
+                    </div>
+                  </div>
+
+                  {isExecuting && (
+                    <div className="border border-blue-200 dark:border-blue-800 rounded-lg p-8 bg-blue-50 dark:bg-blue-900/50 text-center">
+                      <div className="flex items-center justify-center mb-4">
+                        <svg className="animate-spin h-8 w-8 text-blue-600" viewBox="0 0 24 24">
+                          <circle
+                            className="opacity-25"
+                            cx="12"
+                            cy="12"
+                            r="10"
+                            stroke="currentColor"
+                            strokeWidth="4"
+                          ></circle>
+                          <path
+                            className="opacity-75"
+                            fill="currentColor"
+                            d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+                          ></path>
+                        </svg>
+                      </div>
+                      <p className="text-blue-700 dark:text-blue-300 font-medium mb-2">Executing Tool...</p>
+                      <p className="text-sm text-blue-600 dark:text-blue-400">Please wait while the tool processes your request</p>
+                    </div>
+                  )}
+
+                  {error && !isExecuting && (
+                    <div className="border border-red-200 dark:border-red-800 rounded-lg p-4 bg-red-50 dark:bg-red-900/50">
+                      <div className="flex items-center gap-2 text-red-800 dark:text-red-300 font-medium mb-2">
+                        <Code size={16} />
+                        Error
+                      </div>
+                      <pre className="text-sm text-red-700 dark:text-red-300 whitespace-pre-wrap">{error}</pre>
+                    </div>
+                  )}
+
+                  {result && !isExecuting && (
+                    <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-gray-50 dark:bg-gray-800">
+                      {(() => {
+
+
+                        const processedResult = result;
+                        const resultText = typeof processedResult === 'string'
+                          ? processedResult
+                          : JSON.stringify(processedResult, null, 2);
+
+                        const isMarkdownResult = hasMarkdownMimeType(processedResult);
+
+                        // Extract text from nested result structure: result.content[0].text
+                        let markdownContent = resultText;
+                        if (processedResult?.result?.content?.[0]?.text) {
+                          markdownContent = processedResult.result.content[0].text;
+                        } else if (processedResult?.content?.[0]?.text) {
+                          markdownContent = processedResult.content[0].text;
+                        } else if (processedResult?.content?.[0]) {
+                          markdownContent = typeof processedResult.content[0] === 'string'
+                            ? processedResult.content[0]
+                            : JSON.stringify(processedResult.content[0], null, 2);
+                        }
+
+                        if (renderAsMarkdown || isMarkdownResult) {
+                          return (
+                            <div className="space-y-3">
+                              <MarkdownRenderer
+                                content={markdownContent}
+                                enableBreaks
+                                className="text-sm text-gray-700 dark:text-gray-300 overflow-auto max-h-96 prose prose-sm max-w-none dark:prose-invert"
+                                components={{
+                                  p: ({ children }) => <p className="mb-2">{children}</p>,
+                                }}
+                              />
+
+                              {!renderAsMarkdown && isMarkdownResult && (
+                                <details className="text-xs text-gray-500 dark:text-gray-400">
+                                  <summary className="cursor-pointer select-none">View raw content</summary>
+                                  <pre className="mt-2 text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap overflow-auto max-h-64 border border-gray-200 dark:border-gray-700 rounded-md p-3 bg-white dark:bg-gray-900">
+                                    {resultText}
+                                  </pre>
+                                </details>
+                              )}
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <pre className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap overflow-auto max-h-96">
+                            {resultText}
+                          </pre>
+                        );
+                      })()}
+                    </div>
+                  )}
+
+                  {!result && !error && !isExecuting && (
+                    <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-8 bg-gray-50 dark:bg-gray-800 text-center">
+                      <Code size={24} className="mx-auto text-gray-400 dark:text-gray-500 mb-2" />
+                      <p className="text-gray-600 dark:text-gray-400">Execute the tool to see results here</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </TabContent>
+
+        {/* Footer with Test button */}
+        <div className="border-t border-blue-400/20 px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl">
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={handleExecute}
+              disabled={isExecuting}
+              className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isExecuting ? (
+                <>
+                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  Executing...
+                </>
+              ) : (
+                <>
+                  <Play size={16} className="group-hover:rotate-[360deg] transition-all duration-500" />
+                  Execute Tool
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+function extractSessionIdFromParameters(params: Record<string, any> | undefined) {
+  if (!params) {
+    return { sanitizedParams: {}, extractedSessionId: undefined as string | undefined };
+  }
+
+  const clonedParams = JSON.parse(JSON.stringify(params));
+  let extractedSessionId: string | undefined;
+
+  if (typeof clonedParams.sessionId === 'string') {
+    extractedSessionId = clonedParams.sessionId;
+    delete clonedParams.sessionId;
+  }
+
+  if (clonedParams.context && typeof clonedParams.context === 'object') {
+    const context = { ...clonedParams.context };
+    if (typeof context.sessionId === 'string' && !extractedSessionId) {
+      extractedSessionId = context.sessionId;
+    }
+    delete context.sessionId;
+    if (Object.keys(context).length === 0) {
+      delete clonedParams.context;
+    } else {
+      clonedParams.context = context;
+    }
+  }
+
+  return { sanitizedParams: clonedParams, extractedSessionId };
+}
+
+function prepareParametersWithSession(
+  params: Record<string, any>,
+  sessionParamKeys: string[],
+  sessionId?: string
+) {
+  const preparedParams: Record<string, any> = JSON.parse(JSON.stringify(params || {}));
+
+  const trimmedSessionId = sessionId?.trim();
+
+  if (trimmedSessionId) {
+    preparedParams.sessionId = trimmedSessionId;
+
+    if (typeof preparedParams.context === 'object' && preparedParams.context !== null) {
+      preparedParams.context = { ...preparedParams.context, sessionId: trimmedSessionId };
+    }
+
+    sessionParamKeys.forEach(path => {
+      const keys = path.split('.');
+      let current = preparedParams;
+
+      for (let i = 0; i < keys.length - 1; i++) {
+        const key = keys[i];
+        if (typeof current[key] !== 'object' || current[key] === null) {
+          current[key] = {};
+        }
+        current = current[key];
+      }
+
+      current[keys[keys.length - 1]] = trimmedSessionId;
+    });
+  } else {
+    delete preparedParams.sessionId;
+
+    if (preparedParams.context && typeof preparedParams.context === 'object') {
+      const { sessionId: _removed, ...rest } = preparedParams.context;
+      if (Object.keys(rest).length === 0) {
+        delete preparedParams.context;
+      } else {
+        preparedParams.context = rest;
+      }
+    }
+
+    sessionParamKeys.forEach(path => {
+      const keys = path.split('.');
+      const parents: Array<{ parent: any; key: string }> = [];
+      let current: any = preparedParams;
+
+      for (let i = 0; i < keys.length - 1; i++) {
+        const key = keys[i];
+        if (current?.[key] === undefined) {
+          current = undefined;
+          break;
+        }
+        parents.push({ parent: current, key });
+        current = current[key];
+      }
+
+      if (current && typeof current === 'object') {
+        delete current[keys[keys.length - 1]];
+
+        for (let i = parents.length - 1; i >= 0; i--) {
+          const { parent, key } = parents[i];
+          if (parent[key] && typeof parent[key] === 'object' && Object.keys(parent[key]).length === 0) {
+            delete parent[key];
+          } else {
+            break;
+          }
+        }
+      }
+    });
+  }
+
+  return preparedParams;
+}

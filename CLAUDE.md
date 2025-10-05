@@ -13,6 +13,69 @@ The application implements several key architectural patterns:
 - **Persistent Development Environment**: Stable processes for efficient development
 - **Secure OAuth Integration**: Production-ready OAuth flow with Cloudflare Worker backend
 
+## Recent Architecture Refactoring
+
+### Component Reorganization (January 2025)
+
+The codebase underwent a major reorganization to improve component locality and reduce complexity:
+
+#### Component Location Changes
+- **Agent Components**: Moved from `src/components/agents/` to `src/pages/agent/components/tabs/shared/`
+  - Improves component locality (components live near where they're used)
+  - Better organization for page-specific shared components
+  - Affected components:
+    - AgentCreateModal, AgentSecurity, AgentToolSelection, AgentVersions
+    - ApiKeyGenerator, ApiKeysPanel, BackupRestoreButton, CategoryFilter
+    - EnableAgentModal, EnableLocallyModal, McpConfigManager
+    - OnlineStatusIndicator, PublishModal, RemoteSdkSnippets
+    - SettingsModal, ToolCard, ToolConfigureDialog, ToolsPagination
+    - Provider tabs (AnthropicProviderTab)
+
+- **Agent Feedback**: Moved from `src/components/agents/` to `src/pages/agent/components/tabs/`
+  - Now tab-level component rather than global component
+
+#### Removed Components
+- **Background Execution System**: Completely removed as no longer needed
+  - BackgroundExecutionNotification
+  - BackgroundTaskMonitor
+  - BackgroundTaskStatusBar
+
+- **Evaluation Tab**: Removed EvaluationTab component
+
+- **Legacy Tool Providers**: Removed from desktop-app package
+  - browser-builder provider and base tool
+  - terminal-builder provider
+
+#### State Management Simplification
+Removed 7 legacy Zustand stores (~2,600 lines) and their utilities:
+- `actionPreferencesStore.ts` - Action preference management
+- `agentUiStore.ts` - Agent UI state
+- `chatStateStore.ts` - Chat state management
+- `executionStore.ts` - Execution tracking
+- `messageStore.ts` - Message handling
+- `toolStore.ts` - Tool state management
+- `toolsStore.ts` - Tools collection management
+
+Removed store utility modules:
+- `messageStreamHandler.ts` - Message streaming logic
+- `messageValidation.ts` - Message validation utilities
+- `streamRouter.ts` - Stream routing logic
+- `streamUtils.ts` - Stream utility functions
+
+Added simplified state management:
+- `pageStore.ts` - Lightweight page state management
+
+#### Removed Hooks
+- `useToolExecution.ts` - Legacy tool execution hook (replaced by unified API system)
+
+#### Impact Summary
+- **Deleted**: ~10,666 lines of legacy code
+- **Added**: ~639 lines of simplified, reorganized code
+- **Net Reduction**: ~10,000 lines (significant complexity reduction)
+- **Files Changed**: 95 files across api and desktop-app packages
+
+This refactoring aligns with the unified API architecture and eliminates unnecessary abstraction layers, making the codebase more maintainable and easier to understand.
+
 ## OAuth Authentication Architecture
 
 ### Overview

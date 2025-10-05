@@ -81,6 +81,20 @@ export class CreateReminderTool extends BaseAppleTool {
         'high': 9
       };
 
+      // Parse and format the due date for AppleScript
+      let dueDateScript = '';
+      if (due_date) {
+        const parsedDate = this.parseAndFormatDate(due_date);
+        dueDateScript = `
+          try
+            ${parsedDate}
+            set due date of newReminder to parsedDueDate
+          on error errMsg
+            log "Date parsing error: " & errMsg
+          end try
+        `;
+      }
+
       const script = `
         tell application "Reminders"
           try
@@ -95,16 +109,7 @@ export class CreateReminderTool extends BaseAppleTool {
           ${notes ? `set body of newReminder to "${this.escapeAppleScriptString(notes)}"` : ''}
           ${priority !== 'none' ? `set priority of newReminder to ${priorityMap[priority]}` : ''}
 
-          ${due_date ? `
-          try
-            set due date of newReminder to date "${this.escapeAppleScriptString(due_date)}"
-          on error
-            -- If date parsing fails, try alternative format
-            try
-              set due date of newReminder to (current date) + (1 * days)
-            end try
-          end try
-          ` : ''}
+          ${dueDateScript}
 
           return "Reminder created: " & name of newReminder & " in list " & name of targetList
         end tell
@@ -113,7 +118,8 @@ export class CreateReminderTool extends BaseAppleTool {
       const context: AppleScriptContext = {
         script,
         returnType: 'string',
-        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
+        appName: 'Reminders'
       };
 
       const result = await this.executeAppleScript(context);
@@ -127,5 +133,34 @@ export class CreateReminderTool extends BaseAppleTool {
       console.error(`❌ [CreateReminderTool] Error:`, error);
       return this.formatErrorResult(error.message || 'Failed to create reminder');
     }
+  }
+
+  /**
+   * Parse date string and generate AppleScript code to create the date
+   */
+  private parseAndFormatDate(dateString: string): string {
+    // Parse the input date
+    const date = new Date(dateString);
+
+    if (isNaN(date.getTime())) {
+      // If parsing fails, return script for tomorrow at 9am
+      return `set parsedDueDate to (current date) + (1 * days)
+set time of parsedDueDate to 9 * hours`;
+    }
+
+    // Extract date components
+    const year = date.getFullYear();
+    const month = date.getMonth() + 1; // JavaScript months are 0-indexed
+    const day = date.getDate();
+    const hours = date.getHours();
+    const minutes = date.getMinutes();
+
+    // Generate AppleScript to construct the date
+    // AppleScript months: 1=January, 2=February, etc.
+    return `set parsedDueDate to current date
+set year of parsedDueDate to ${year}
+set month of parsedDueDate to ${month}
+set day of parsedDueDate to ${day}
+set time of parsedDueDate to (${hours} * hours) + (${minutes} * minutes)`;
   }
 }

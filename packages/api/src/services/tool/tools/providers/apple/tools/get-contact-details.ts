@@ -107,7 +107,8 @@ export class GetContactDetailsTool extends BaseAppleTool {
       const context: AppleScriptContext = {
         script,
         returnType: 'string',
-        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
+        appName: 'Contacts'
       };
 
       const result = await this.executeAppleScript(context);

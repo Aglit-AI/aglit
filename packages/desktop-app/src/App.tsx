@@ -1,13 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
-import analyticsService from './analytics';
-import { BackgroundTaskStatusBar } from './components/background/BackgroundTaskStatusBar';
+import { ConfirmDialog } from './components/Dialog';
+import { ErrorToastContainer } from './components/ErrorToast';
 import { LLMProviderSetupDialog } from './components/settings/LLMProviderSetupDialog';
-import { ErrorToastContainer } from './components/ui/ErrorToast';
-import { ToastContainer } from './components/ui/ToastNotification';
-import { UpdateNotificationContainer } from './components/ui/UpdateNotification';
-import { Sidebar } from './components/universal/Sidebar';
-import { ConfirmDialog } from './components/universal/Dialog';
+import { Sidebar } from './components/Sidebar';
+import { ToastContainer } from './components/ToastNotification';
+import { UpdateNotificationContainer } from './components/UpdateNotification';
 import api from './hooks/api';
 import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
@@ -15,31 +13,20 @@ import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { useToastStore } from './hooks/useToast';
 import { useSubscriptionSync } from './hooks/useUser';
 import { AgentsPage } from './pages/agent/AgentsPage';
-import { TasksPage } from './pages/task/TasksPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { HomePage } from './pages/HomePage';
+import { TasksPage } from './pages/task/TasksPage';
 import { TerminalPage } from './pages/terminal/TerminalPage';
 import { ToolsPage } from './pages/tools/ToolsPage';
 import { VMPage } from './pages/vm/VMPage';
-import { View, useChatStateStore } from './stores/chatStateStore';
+import { usePageStore, View } from './stores/pageStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 
 // Window typings are declared in src/electron.d.ts
-
 // Aglit AI - AI-powered workspace with modern design and chat functionality
 export default function App() {
-  const {
-    currentView,
-    chats,
-    createChat,
-    currentChatId,
-    getChat,
-    listChats,
-    setActiveChat,
-  } = useChatStateStore();
-
-  const currentChat = currentChatId ? getChat(currentChatId) : undefined;
-
+  const currentView = usePageStore(state => state.currentView);
+  const setCurrentView = usePageStore(state => state.setCurrentView);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const trafficLightRef = useRef<HTMLDivElement>(null);
 
@@ -112,15 +99,6 @@ export default function App() {
     }
   };
 
-  // Initialize analytics tracking
-  useEffect(() => {
-    // Track app initialization
-    analyticsService.trackEvent('app_initialized', {
-      view: currentView,
-      timestamp: Date.now()
-    });
-  }, []);
-
   // Sync subscription status when user is authenticated
   useEffect(() => {
     if (!isAuthenticated) {
@@ -146,16 +124,6 @@ export default function App() {
     syncSubscriptionStatus();
   }, [syncNow, isAuthenticated]);
 
-  // Track view changes with custom analytics
-  useEffect(() => {
-    const title = `Aglit AI - ${currentView.charAt(0).toUpperCase() + currentView.slice(1)}`;
-
-    // Track page view as if from aglit.ai
-    analyticsService.trackPageView(`/${currentView}`, title, {
-      view: currentView,
-      timestamp: Date.now()
-    });
-  }, [currentView]);
 
   // Global keyboard shortcuts for input fields
   useEffect(() => {
@@ -208,18 +176,6 @@ export default function App() {
     }
   }, []);
 
-  // Start streaming chats for real-time sync
-  useEffect(() => {
-    const initializeChats = async () => {
-      try {
-        await listChats();
-      } catch (error) {
-        console.warn('Failed to initialize chats:', error);
-      }
-    };
-
-    initializeChats();
-  }, [listChats]);
 
   // Handle sidebar navigation
   const handleSidebarClick = useCallback(
@@ -233,9 +189,9 @@ export default function App() {
         return;
       }
 
-      setActiveChat(null, view);
+      setCurrentView(view);
     },
-    [currentView, hasUnsavedChanges, setActiveChat]
+    [currentView, hasUnsavedChanges, setCurrentView]
   );
 
   const handleConfirmNavigation = useCallback(() => {
@@ -243,9 +199,9 @@ export default function App() {
       return;
     }
 
-    setActiveChat(null, pendingNavigationView);
+    setCurrentView(pendingNavigationView);
     setPendingNavigationView(null);
-  }, [pendingNavigationView, setActiveChat]);
+  }, [pendingNavigationView, setCurrentView]);
 
   const handleCancelNavigation = useCallback(() => {
     setPendingNavigationView(null);
@@ -344,11 +300,6 @@ export default function App() {
           </div>
         </main>
       </div>
-
-      {/* Background Task Status Bar */}
-      {currentChat && (
-        <BackgroundTaskStatusBar agentId={currentChat.agentId || 'browser-explorer'} />
-      )}
 
       {/* Error Toast Container */}
       <ErrorToastContainer errors={errors} onRemoveError={removeError} />
