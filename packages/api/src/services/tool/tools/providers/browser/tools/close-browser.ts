@@ -12,11 +12,11 @@ export class CloseBrowserTool {
   ) {}
 
   get id(): string {
-    return 'close_browser';
+    return '1p_browser_close_browser';
   }
 
   get name(): string {
-    return 'Close Browser';
+    return '1p_browser_close_browser';
   }
 
   get description(): string {
@@ -35,6 +35,9 @@ export class CloseBrowserTool {
     return 'system';
   }
 
+  get autoExecute(): boolean {
+    return false; // Write operation requires user approval
+  }
 
   get inputSchema() {
     return {

@@ -70,6 +70,7 @@ export interface AppleTool {
     required?: string[];
   };
   readonly requiredApp: string | undefined; // macOS app name to auto-open, or undefined if none
+  readonly autoExecute: boolean; // Whether to auto-execute without user approval (true for read, false for write)
 
   execute(args: any): Promise<CallToolResult>;
   validateArgs?(args: any): void;

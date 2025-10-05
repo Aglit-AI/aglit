@@ -10,12 +10,8 @@ import { PhotosTool } from './tools/photos';
 import { SendMessageTool } from './tools/messages';
 
 // Modular Contacts Tools
-import {
-  CreateContactTool,
-  GetContactDetailsTool,
-  ListContactsTool,
-  SearchContactsTool
-} from './tools/contacts';
+import { CreateContactTool } from './tools/contacts/create-contact';
+import { GetContactsDatabaseTool } from './tools/contacts/get-contacts-database';
 
 // Modular Maps Tools
 
@@ -46,7 +42,6 @@ import { CreateCalendarEventTool } from './tools/calendar/create-event';
 import { ListCalendarsTool } from './tools/calendar/list-calendars';
 import { DeleteCalendarEventTool } from './tools/calendar/delete-event';
 import { ExportCalendarsTool } from './tools/calendar/export-calendars';
-import { SearchCalendarEventsTool } from './tools/calendar/search-events';
 
 // Modular Mail Tools
 import { SendEmailTool } from './tools/mail/send-email';
@@ -77,10 +72,8 @@ export class AppleProvider {
       // OpenLocationTool,
       // SearchNearbyTool,
       // Modular Contacts Tools
-      SearchContactsTool,
       CreateContactTool,
-      GetContactDetailsTool,
-      ListContactsTool,
+      GetContactsDatabaseTool,
       // Modular Notes Tools
       ListNotesTool,
       ReadNoteTool,
@@ -102,7 +95,6 @@ export class AppleProvider {
       ListCalendarsTool,
       DeleteCalendarEventTool,
       ExportCalendarsTool,
-      SearchCalendarEventsTool,
       // Modular Mail Tools
       SendEmailTool,
       ReadInboxTool,
@@ -203,6 +195,7 @@ export class AppleProvider {
       categories: tool.categories || ['Apple'],
       providerId: 'apple',
       requiresAuth: this.requiresAuth,
+      autoExecute: tool.autoExecute,
       inputSchema: tool.inputSchema as any
     }));
   }

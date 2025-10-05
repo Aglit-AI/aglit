@@ -5,11 +5,11 @@ import { ToolExecutionContext } from '../../../../tool-provider-types';
 
 export class ViewTerminalTool {
   get name(): string {
-    return 'View Terminal';
+    return '1p_terminal_view_terminal';
   }
 
   get id(): string {
-    return 'view_terminal';
+    return '1p_terminal_view_terminal';
   }
 
   get description(): string {

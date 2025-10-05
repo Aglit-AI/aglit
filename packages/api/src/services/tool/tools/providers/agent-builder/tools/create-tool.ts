@@ -25,15 +25,15 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
  */
 export class CreateToolTool extends BaseAgentBuilderTool {
   get id(): string {
-    return 'create_tool';
+    return '1p_agent_builder_create_tool';
   }
 
   get name(): string {
-    return 'Create Tool';
+    return '1p_agent_builder_create_tool';
   }
 
   get description(): string {
-    return 'Create a new tool under ~/.aglit-ai/tools/<session-id>/<tool-id>/. For scripts supply bash code for main.sh; for browser automations provide recorded browser tool actions in main.actions. Always test the generated files afterwards.';
+    return 'Create a new tool under ~/.aglit-ai/tools/<session-id>/<tool-id>/. For scripts supply bash code for main.sh; for browser automations provide recorded browser tool actions in main.actions. Include commitId parameter to specify which git commit version to use when executing. Initialize git repo and commit changes to track versions.';
   }
 
   get shortDescription(): string {
@@ -46,6 +46,10 @@ export class CreateToolTool extends BaseAgentBuilderTool {
 
   get providerId(): string {
     return 'agent-builder';
+  }
+
+  get autoExecute(): boolean {
+    return false; // Write operation requires user approval
   }
 
   get inputSchema() {

@@ -12,11 +12,11 @@ export class OpenBrowserTool {
   ) {}
 
   get id(): string {
-    return 'open_browser';
+    return '1p_browser_open_browser';
   }
 
   get name(): string {
-    return 'Open Browser';
+    return '1p_browser_open_browser';
   }
 
   get description(): string {

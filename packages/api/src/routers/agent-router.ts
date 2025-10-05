@@ -38,6 +38,53 @@ export interface AgentRouterDependencies {
   apiKeyService?: ApiKeyService; // Optional - will resolve from container if not provided
 }
 
+// Store active CLI processes for cancellation
+const activeCliProcesses = new Map<string, {
+  process: any;
+  agentId: string;
+  startTime: number;
+}>();
+
+/**
+ * Kill an active execute-one-shot CLI process
+ */
+export function killExecuteOneShotProcess(streamId: string): boolean {
+  const entry = activeCliProcesses.get(streamId);
+  if (!entry) {
+    console.log(`⚠️ [AgentRouter] No active process found for streamId: ${streamId}`);
+    return false;
+  }
+
+  const { process: childProcess, agentId } = entry;
+
+  try {
+    console.log(`🛑 [AgentRouter] Killing CLI process for agent ${agentId}, streamId: ${streamId}`);
+
+    // Kill the process
+    if (childProcess && typeof childProcess.kill === 'function') {
+      childProcess.kill('SIGTERM');
+
+      // Force kill after 2 seconds if not terminated
+      setTimeout(() => {
+        if (activeCliProcesses.has(streamId)) {
+          console.log(`⚠️ [AgentRouter] Force killing process for streamId: ${streamId}`);
+          try {
+            childProcess.kill('SIGKILL');
+          } catch (killError) {
+            console.warn('Failed to force kill process:', killError);
+          }
+        }
+      }, 2000);
+
+      return true;
+    }
+  } catch (error) {
+    console.error(`❌ [AgentRouter] Failed to kill process for streamId ${streamId}:`, error);
+  }
+
+  return false;
+}
+
 export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRouterConfig) {
   const baseRouter = new BaseRouter(config);
 
@@ -1111,7 +1158,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
     try {
       const { agentId } = req.params;
-      const { provider, query, sessionId, model } = req.body;
+      const { provider, query, sessionId, model, streamId } = req.body;
 
       if (!provider || !query) {
         console.log('❌ [AgentRouter] Missing provider or query');
@@ -1119,6 +1166,11 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         res.write(`data: ${JSON.stringify({ type: 'error', error: 'Provider and query are required' })}\n\n`);
         res.end();
         return;
+      }
+
+      // Log streamId if provided (used for process tracking and cancellation)
+      if (streamId) {
+        console.log('📡 [AgentRouter] Stream ID for process tracking:', streamId);
       }
 
       if (!['claude', 'codex'].includes(provider)) {
@@ -1571,6 +1623,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           AGLIT_SESSION_PATH: sessionPath,
           AGLIT_SESSION_ID: actualSessionId,
           AGLIT_AI_PATH: appPath,
+          IS_AGLIT_DESKTOP_APP_SESSION: 'true', // Flag for MCP server to detect desktop sessions
           // Disable buffering for real-time output
           PYTHONUNBUFFERED: '1',
           NODE_NO_READLINE: '1'
@@ -1804,6 +1857,16 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             env,
             stdio: ['pipe', 'pipe', 'pipe']
           });
+        }
+
+        // Store process reference for cancellation (if streamId provided)
+        if (streamId && childProcess) {
+          activeCliProcesses.set(streamId, {
+            process: childProcess,
+            agentId,
+            startTime: Date.now()
+          });
+          console.log(`📦 [AgentRouter] Stored CLI process for streamId: ${streamId}`);
         }
 
         const terminateChild = (signal: NodeJS.Signals = 'SIGTERM') => {
@@ -2578,6 +2641,12 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
         // Handle completion
         childProcess.on('close', (code: number) => {
+          // Clean up process reference from activeCliProcesses Map
+          if (streamId && activeCliProcesses.has(streamId)) {
+            activeCliProcesses.delete(streamId);
+            console.log(`🧹 [AgentRouter] Cleaned up CLI process for streamId: ${streamId}`);
+          }
+
           if (typeof code === 'number') {
             childExitCode = code;
           }

@@ -13,11 +13,11 @@ export class NavigateTool {
   ) {}
 
   get id(): string {
-    return 'navigate';
+    return '1p_browser_navigate';
   }
 
   get name(): string {
-    return 'Navigate';
+    return '1p_browser_navigate';
   }
 
   get description(): string {
@@ -36,6 +36,9 @@ export class NavigateTool {
     return 'system';
   }
 
+  get autoExecute(): boolean {
+    return false; // Write operation requires user approval
+  }
 
   get inputSchema() {
     return {

@@ -53,6 +53,8 @@ export interface ToolExecutionRecord {
   duration?: number;                   // Execution time in milliseconds (if available)
   metadata?: Record<string, any>;      // Metadata captured alongside the tool execution
   fullToolData?: any;                  // Original tool-use payload for debugging/JSON view
+  requiresApproval?: boolean;          // Whether this tool requires user approval before execution
+  approvalStatus?: 'pending' | 'approved' | 'rejected';  // Approval state
 }
 
 /**

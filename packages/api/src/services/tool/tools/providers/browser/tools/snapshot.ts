@@ -12,11 +12,11 @@ export class SnapshotTool {
   ) {}
 
   get id(): string {
-    return 'snapshot';
+    return '1p_browser_snapshot';
   }
 
   get name(): string {
-    return 'Snapshot';
+    return '1p_browser_snapshot';
   }
 
   get description(): string {

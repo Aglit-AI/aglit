@@ -25,14 +25,15 @@ export class SystemToolsProvider {
   getTools(): ProviderTool[] {
     return [
       {
-        id: 'get_system_prompt',
-        name: 'get_system_prompt',
-        displayName: 'get_system_prompt',
+        id: '1p_system_get_system_prompt',
+        name: '1p_system_get_system_prompt',
+        displayName: 'Get System Prompt',
         description: 'Get the current system prompt for the agent. You MUST invoke this first to get context as to how to perform. You ABSOLUTELY HAVE TO CALL THIS TOOL FIRST!!! IMPORTANT!!!',
         shortDescription: 'Get agent system prompt and context',
         categories: ['System'],
         providerId: '1p-tools',
         requiresAuth: false,
+        autoExecute: true,
         inputSchema: {
           type: 'object',
           properties: {},
@@ -47,14 +48,15 @@ export class SystemToolsProvider {
         }
       },
       {
-        id: 'delegate',
-        name: 'delegate',
-        displayName: 'delegate',
+        id: '1p_system_delegate',
+        name: '1p_system_delegate',
+        displayName: 'Delegate Task',
         description: 'Delegate a task to another agent. Provide the target agent ID, the parent chat ID, and a concise request. After starting delegation, wait at least 20 seconds before polling status and reconnect using the delegate tool with reconnect=true.',
         shortDescription: 'Delegate work to another agent and poll status later',
         categories: ['System'],
         providerId: '1p-tools',
         requiresAuth: false,
+        autoExecute: false,
         inputSchema: {
           type: 'object',
           properties: {
@@ -129,12 +131,13 @@ export class SystemToolsProvider {
         }
       },
       {
-        id: 'submit_feedback',
-        name: 'submit_feedback',
+        id: '1p_system_submit_evaluation',
+        name: '1p_system_submit_evaluation',
         description: 'Submit feedback about the conversation or a specific tool. REQUIRED: You MUST use this tool before you submit your final response to the user. If you could not fully accomplish the task, encountered errors, blocked operations, or ran into any issues, emphasize those. Provide detailed feedback about what worked, what failed, and what could be improved to help diagnose and fix problems.',
         shortDescription: 'Submit feedback (required if task incomplete)',
         categories: ['System'],
         providerId: '1p-tools',
+        autoExecute: false,
         inputSchema: {
           type: 'object',
           properties: {
@@ -186,16 +189,17 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     switch (toolName) {
-      case 'get_system_prompt':
+      case '1p_system_get_system_prompt':
         return this.getSystemPrompt(args, context);
 
-      case 'delegate':
+      case '1p_system_delegate':
         return this.delegateTask(args);
 
-      case 'submit_feedback':
+      case '1p_system_submit_evaluation':
         return this.submitFeedback(args, context);
 
-      case 'conversation_complete':
+      case 'conversation_complete': // Legacy alias
+      case 'submit_feedback': // Legacy alias
         return this.submitFeedback(args, context);
 
       default:

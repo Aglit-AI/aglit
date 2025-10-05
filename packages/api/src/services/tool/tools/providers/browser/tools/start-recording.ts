@@ -12,11 +12,11 @@ export class StartRecordingTool {
   ) {}
 
   get id(): string {
-    return 'start_recording';
+    return '1p_browser_start_recording';
   }
 
   get name(): string {
-    return 'Start Recording';
+    return '1p_browser_start_recording';
   }
 
   get description(): string {

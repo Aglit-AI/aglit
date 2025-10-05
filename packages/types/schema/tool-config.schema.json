@@ -37,6 +37,10 @@
     "outputSchema": {
       "type": "object",
       "description": "JSON schema describing the tool outputs."
+    },
+    "commitId": {
+      "type": "string",
+      "description": "Git commit ID to use when executing this tool. Each tool version is associated with a commit. Use git worktrees to manage versions."
     }
   }
 }

@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../constants';
  */
 export class OpenLocationTool extends BaseAppleTool {
   get id(): string {
-    return 'open_location';
+    return '1p_apple_open_location';
   }
 
   get name(): string {
-    return 'Open Location';
+    return '1p_apple_open_location';
   }
 
   get description(): string {
@@ -33,6 +33,10 @@ export class OpenLocationTool extends BaseAppleTool {
 
   get requiredApp(): string | undefined {
     return "Maps";
+  }
+
+  get autoExecute(): boolean {
+    return false; // Write operation requires user approval
   }
 
   get inputSchema() {

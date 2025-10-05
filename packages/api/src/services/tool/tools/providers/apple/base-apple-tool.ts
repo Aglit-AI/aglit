@@ -26,6 +26,13 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
   // Return undefined if no app needs to be auto-opened
   abstract get requiredApp(): string | undefined;
 
+  /**
+   * Default autoExecute setting - read tools should be true, write tools should override to false
+   */
+  get autoExecute(): boolean {
+    return true; // Default to true for read operations
+  }
+
   abstract execute(args: any): Promise<CallToolResult>;
 
   /**

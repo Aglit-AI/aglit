@@ -8,11 +8,11 @@ export class ExecuteJavaScriptTool extends BaseTool {
   }
 
   get id(): string {
-    return 'execute_javascript';
+    return '1p_browser_execute_javascript';
   }
 
   get name(): string {
-    return 'Execute JavaScript';
+    return '1p_browser_execute_javascript';
   }
 
   get description(): string {
@@ -31,6 +31,9 @@ export class ExecuteJavaScriptTool extends BaseTool {
     return 'system';
   }
 
+  get autoExecute(): boolean {
+    return false; // Write operation requires user approval
+  }
 
   get inputSchema() {
     return {

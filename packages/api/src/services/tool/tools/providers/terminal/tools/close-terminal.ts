@@ -3,11 +3,11 @@ import { TerminalService } from '../../../../../core/terminal-service';
 
 export class CloseTerminalTool {
   get name(): string {
-    return 'Close Terminal';
+    return '1p_terminal_close_terminal';
   }
 
   get id(): string {
-    return 'close_terminal';
+    return '1p_terminal_close_terminal';
   }
 
   get description(): string {

@@ -6,11 +6,11 @@ import { BaseMailTool } from './base-mail-tool';
  */
 export class ListMailboxesTool extends BaseMailTool {
   get id(): string {
-    return 'list_mailboxes';
+    return '1p_apple_list_mailboxes';
   }
 
   get name(): string {
-    return 'List Mailboxes';
+    return '1p_apple_list_mailboxes';
   }
 
   get description(): string {

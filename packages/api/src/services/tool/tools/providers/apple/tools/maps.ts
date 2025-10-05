@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS, ERROR_MESSAGES } from '../constants';
  */
 export class MapsTool extends BaseAppleTool {
   get id(): string {
-    return 'maps';
+    return '1p_apple_maps';
   }
 
   get name(): string {
-    return 'Maps';
+    return '1p_apple_maps';
   }
 
   get description(): string {

@@ -6,7 +6,7 @@ import { GoogleToolBase } from './google-tool-base';
  * Google Drive Search Tool - Search for files in Google Drive by name, content, or properties
  */
 export class GoogleDriveListTool extends GoogleToolBase {
-  protected readonly toolId = 'google_drive_list';
+  protected readonly toolId = '1p_google_google_drive_list';
   protected readonly toolName = 'Google Drive Search';
   protected readonly toolDescription = 'Search for files in Google Drive by name, content, or properties';
   protected readonly requiredScope = 'https://www.googleapis.com/auth/drive.readonly';

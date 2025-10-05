@@ -12,11 +12,11 @@ export class CloseTabTool {
   ) {}
 
   get id(): string {
-    return 'close_tab';
+    return '1p_browser_close_tab';
   }
 
   get name(): string {
-    return 'Close Tab';
+    return '1p_browser_close_tab';
   }
 
   get description(): string {
@@ -33,6 +33,10 @@ export class CloseTabTool {
 
   get providerId(): string {
     return 'system';
+  }
+
+  get autoExecute(): boolean {
+    return false; // Write operation requires user approval
   }
 
   get inputSchema() {

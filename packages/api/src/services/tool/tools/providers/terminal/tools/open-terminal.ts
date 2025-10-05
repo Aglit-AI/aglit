@@ -10,11 +10,11 @@ export class OpenTerminalTool {
     @inject('TerminalProfileService') private terminalProfileService: TerminalProfileService
   ) {}
   get name(): string {
-    return 'Open Terminal';
+    return '1p_terminal_open_terminal';
   }
 
   get id(): string {
-    return 'open_terminal';
+    return '1p_terminal_open_terminal';
   }
 
   get description(): string {

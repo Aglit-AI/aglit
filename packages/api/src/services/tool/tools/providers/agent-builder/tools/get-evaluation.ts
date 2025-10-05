@@ -11,11 +11,11 @@ export class GetEvaluationTool extends BaseAgentBuilderTool {
   protected evaluationService?: any;
 
   get id(): string {
-    return 'get_evaluation';
+    return '1p_agent_builder_get_evaluation';
   }
 
   get name(): string {
-    return 'Get Evaluation';
+    return '1p_agent_builder_get_evaluation';
   }
 
   get description(): string {

@@ -7,11 +7,11 @@ import { AppleScriptContext } from '../../types';
  */
 export class CreateCalendarEventTool extends BaseAppleTool {
   get id(): string {
-    return 'create_calendar_event';
+    return '1p_apple_create_calendar_event';
   }
 
   get name(): string {
-    return 'Create Calendar Event';
+    return '1p_apple_create_calendar_event';
   }
 
   get description(): string {
@@ -32,6 +32,10 @@ export class CreateCalendarEventTool extends BaseAppleTool {
 
   get requiredApp(): string | undefined {
     return "Calendar";
+  }
+
+  get autoExecute(): boolean {
+    return false; // Write operation requires user approval
   }
 
   get inputSchema() {

@@ -23,11 +23,11 @@ export class GitHubOperationsTool {
   }
 
   get name(): string {
-    return 'GitHub Operations';
+    return '1p_github_github_operations';
   }
 
   get id(): string {
-    return 'github_operations';
+    return '1p_github_github_operations';
   }
 
   get description(): string {

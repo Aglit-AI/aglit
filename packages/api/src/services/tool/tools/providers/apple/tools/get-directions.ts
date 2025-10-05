@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../constants';
  */
 export class GetDirectionsTool extends BaseAppleTool {
   get id(): string {
-    return 'get_directions';
+    return '1p_apple_get_directions';
   }
 
   get name(): string {
-    return 'Get Directions';
+    return '1p_apple_get_directions';
   }
 
   get description(): string {

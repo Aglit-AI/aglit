@@ -18,9 +18,10 @@ import { AGENT_INTERFACE_REFERENCE } from '../../generated/agent-interface-refer
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { ToolsProviderService } from '../tool/tools-provider-service';
+import type { ToolId } from '@aglit-ai/types';
 
 // System tools that should be automatically available to every agent
-const SYSTEM_TOOLS: string[] = ['get_system_prompt', 'conversation_complete', 'delegate', 'submit_evaluation'];
+const SYSTEM_TOOLS: ToolId[] = ['1p_system_get_system_prompt', '1p_system_submit_evaluation', '1p_system_delegate', '1p_system_submit_evaluation'];
 
 const SESSION_SANDBOXED_TERMINAL_PROFILE_ID = 'terminal-profile-session-sandboxed';
 const TOOL_BUILDER_TERMINAL_PROFILE_ID = 'terminal-profile-tool-builder-sandbox';
@@ -126,14 +127,20 @@ const AGENT_BUILDER: AgentConfig = {
     '5. **Update Existing Agents**: Use `update_agent` to modify agent configurations, prompts, and tool assignments\n' +
     '6. **Manage Agents**: Use `list_agents` and `get_agent` to explore existing agents\n\n' +
     '## Tool Building\n' +
-    '7. **Create Custom Tools**: Use `Create Tool` to build new tools from scripts or browser automation\n' +
-    '8. **Update Tools**: Use `Update Tool` to modify existing tools with automatic backup\n' +
-    '9. **Test Tools**: Use `Test Tool` to verify tool functionality with various inputs\n\n' +
-    '## Custom Tool Structure (for Create Tool)\n' +
-    'When creating tools, they are stored in ~/.aglit-ai/tools/<session-id>/<tool-id>/ with:\n' +
+    '7. **Create Custom Tools**: Use `create_tool` to build new tools from scripts or browser automation\n' +
+    '8. **Update Tools**: Use `update_tool` to modify existing tools\n' +
+    '9. **Test Tools**: Use `test_tool` to verify tool functionality\n\n' +
+    '## Custom Tool Structure\n' +
+    'Tools are stored in ~/.aglit-ai/tools/<session-id>/<tool-id>/ with:\n' +
     '- `main.sh` for script tools (shell entry point)\n' +
     '- `main.actions` for browser automation (ordered list of browser tool invocations)\n' +
     '- Supporting assets saved alongside the entry script in the same folder\n\n' +
+    '## Tool Version Control\n' +
+    '**Tools should use git for version control:**\n' +
+    '- Each tool version is identified by a git commit ID\n' +
+    '- Use `commitId` parameter in create_tool/update_tool to specify which version to execute\n' +
+    '- Git worktrees allow testing specific versions at `versions/v<commit-id>/`\n' +
+    '- Tools are initialized with git, committed after changes, and versions tracked via commits\n\n' +
     '## Best Practices\n' +
     'When helping users build agents:\n' +
     '- Start by understanding their goals and use cases\n' +
@@ -159,28 +166,28 @@ const AGENT_BUILDER: AgentConfig = {
   categories: ['Default'],
   toolIds: [
     // Core system tools
-    'get_system_prompt',
-    'conversation_complete',
-    'delegate',
+    '1p_system_get_system_prompt',
+    '1p_system_submit_evaluation',
+    '1p_system_delegate',
     // Agent Builder specific tools
-    'list_tool_names',
-    'get_tool_details',
-    'execute_tool',
-    'create_agent',
-    'update_agent',
-    'list_agents',
-    'get_agent',
-    'create_tool',
-    'update_tool',
-    'test_tool',
+    '1p_agent_builder_list_tool_names',
+    '1p_agent_builder_get_tool_details',
+    '1p_agent_builder_execute_tool',
+    '1p_agent_builder_create_agent',
+    '1p_agent_builder_update_agent',
+    '1p_agent_builder_list_agents',
+    '1p_agent_builder_get_agent',
+    '1p_agent_builder_create_tool',
+    '1p_agent_builder_update_tool',
+    '1p_agent_builder_test_tool',
   ],
   toolIdToAgentSpecificToolContext: {
     delegate: {
       customDescription: 'Delegate complex tool authoring tasks to the Tool Builder agent.',
       autoExecute: true,
       toolMetadata: {
-        id: 'delegate',
-        name: 'delegate',
+        id: '1p_system_delegate',
+        name: '1p_system_delegate',
         description: 'Delegate to the Tool Builder agent for focused tool-creation workflows.',
         providerId: 'system',
         category: 'Delegation',
@@ -307,27 +314,27 @@ const WEB_DEVELOPMENT_AGENT: AgentConfig = {
   },
   toolIds: [
     // Core system tools
-    'get_system_prompt',
-    'conversation_complete',
+    '1p_system_get_system_prompt',
+    '1p_system_submit_evaluation',
     // Browser tools
-    'open_browser',
-    'navigate',
-    'click',
-    'type',
-    'close_browser',
-    'snapshot', // Capture complete browser state for debugging
-    'list_tabs',
-    'open_tab',
-    'close_tab',
-    'switch_tab',
-    'start_recording',
-    'stop_recording',
+    '1p_browser_open_browser',
+    '1p_browser_navigate',
+    '1p_browser_click',
+    '1p_browser_browser_type',
+    '1p_browser_close_browser',
+    '1p_browser_snapshot', // Capture complete browser state for debugging
+    '1p_browser_list_tabs',
+    '1p_browser_open_tab',
+    '1p_browser_close_tab',
+    '1p_browser_switch_tab',
+    '1p_browser_start_recording',
+    '1p_browser_stop_recording',
     // Terminal tools
-    'open_terminal',
-    'terminal_type',
-    'view_terminal',
-    'close_terminal',
-    'terminal_snapshot',
+    '1p_terminal_open_terminal',
+    '1p_terminal_terminal_type',
+    '1p_terminal_view_terminal',
+    '1p_terminal_close_terminal',
+    '1p_terminal_terminal_snapshot',
   ],
   toolIdToAgentSpecificToolContext: {},
 }
@@ -349,25 +356,25 @@ const BROWSER_EXPLORER: AgentConfig = {
   categories: ['Default'],
   toolIds: [
     // Core system tools (automatically injected)
-    'get_system_prompt',
-    'conversation_complete',
+    '1p_system_get_system_prompt',
+    '1p_system_submit_evaluation',
     // Available Browser Tools
-    'open_browser',
-    'navigate',
-    'click',
-    'browser_type',  // Updated from 'type' to 'browser_type'
-    'close_browser',
-    'execute_javascript',
-    'snapshot', // Capture complete browser state for user flow recreation
-    'list_tabs',
-    'open_tab',
-    'close_tab',
-    'switch_tab',
-    'close_terminal',
-    'open_terminal',
-    'terminal_snapshot',
-    'terminal_type',
-    'view_terminal'
+    '1p_browser_open_browser',
+    '1p_browser_navigate',
+    '1p_browser_click',
+    '1p_browser_browser_type',  // Updated from '1p_browser_browser_type' to '1p_browser_browser_type'
+    '1p_browser_close_browser',
+    '1p_browser_execute_javascript',
+    '1p_browser_snapshot', // Capture complete browser state for user flow recreation
+    '1p_browser_list_tabs',
+    '1p_browser_open_tab',
+    '1p_browser_close_tab',
+    '1p_browser_switch_tab',
+    '1p_terminal_close_terminal',
+    '1p_terminal_open_terminal',
+    '1p_terminal_terminal_snapshot',
+    '1p_terminal_terminal_type',
+    '1p_terminal_view_terminal'
   ],
   toolIdToAgentSpecificToolContext: {},
 }
@@ -389,37 +396,32 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
   categories: ['Default'],
   toolIds: [
     // Calendar tools
-    'create_calendar_event',
-    'list_calendars',
-    'delete_calendar_event',
-    'export_calendars',
-    'search_calendar_events',
+    '1p_apple_create_calendar_event',
+    '1p_apple_list_calendars',
+    '1p_apple_delete_calendar_event',
     // Reminders tools
-    'create_reminder',
-    'list_reminders',
-    'search_reminders',
-    'complete_reminder',
-    'delete_reminder',
-    'list_reminder_lists',
-    'create_reminder_list',
+    '1p_apple_create_reminder',
+    '1p_apple_list_reminders',
+    '1p_apple_search_reminders',
+    '1p_apple_complete_reminder',
+    '1p_apple_delete_reminder',
+    '1p_apple_list_reminder_lists',
+    '1p_apple_create_reminder_list',
     // Notes tools
-    'create_note',
-    'list_notes',
-    'read_note',
-    'search_notes',
-    'update_note',
-    'delete_note',
-    'list_note_folders',
+    '1p_apple_create_note',
+    '1p_apple_list_notes',
+    '1p_apple_read_note',
+    '1p_apple_search_notes',
+    '1p_apple_update_note',
+    '1p_apple_delete_note',
+    '1p_apple_list_note_folders',
     // Contacts tools
-    'search_contacts',
-    'create_contact',
-    'get_contact_details',
-    'list_contacts',
+    '1p_apple_create_contact',
+    '1p_apple_get_contacts_database',
     // Mail tools
-    'send_email',
-    'mail',
+    '1p_apple_send_email',
     // Messaging tools
-    'send_message',
+    '1p_apple_send_message',
   ],
   securityConfig: {
     terminalProfileId: SESSION_SANDBOXED_TERMINAL_PROFILE_ID
@@ -443,14 +445,14 @@ const TERMINAL_EXPLORER: AgentConfig = {
   categories: ['Default'],
   toolIds: [
     // Core system tools
-    'get_system_prompt',
-    'conversation_complete',
+    '1p_system_get_system_prompt',
+    '1p_system_submit_evaluation',
     // Terminal tools
-    'open_terminal',
-    'terminal_type',
-    'view_terminal',
-    'close_terminal',
-    'terminal_snapshot',
+    '1p_terminal_open_terminal',
+    '1p_terminal_terminal_type',
+    '1p_terminal_view_terminal',
+    '1p_terminal_close_terminal',
+    '1p_terminal_terminal_snapshot',
   ],
   toolIdToAgentSpecificToolContext: {},
 }
@@ -473,13 +475,30 @@ const TOOL_BUILDER: AgentConfig = {
   '- For action automation tools: `main.actions` (ordered list of MCP tool invocations)\n' +
   '- Any additional configuration, state, or helper scripts must remain inside the same tool directory. You can use any langauge\n' +
   '- The terminal sandbox only exposes the current tool directory; treat it as your project root.\n' +
-  '- Do not write files outside of ~/.aglit-ai/tools/<tool-id>. All required files and folders need to be there. If a user needs files or folders from other places, ask the user if you can copy the files and folders.\n' +
+  '- Do not write files outside of ~/.aglit-ai/tools/<tool-id>. All required files and folders need to be there. If a user needs files or folders from other places, ask the user if you can copy the files and folders.\n\n' +
+  '## Git Version Control for Tools\n' +
+  '**Every tool should be version controlled using git:**\n' +
+  '1. **Initialize Git**: When creating a new tool, initialize a git repository in the tool directory using `git init`\n' +
+  '2. **Commit Versions**: After each significant change, commit using `git add -A && git commit -m "Description"`\n' +
+  '3. **Track Commit IDs**: Each tool version is identified by its git commit ID (SHA hash)\n' +
+  '4. **Use Worktrees for Versions**: Use `git worktree add versions/v<commit-id> <commit-id>` to create isolated versions\n' +
+  '   - Main tool directory contains the latest/development version\n' +
+  '   - `versions/v<commit-id>/` directories contain specific committed versions\n' +
+  '   - Worktrees allow testing different versions without affecting the main directory\n' +
+  '5. **Pass commitId**: When calling create_tool or update_tool, include the commitId parameter to specify which version to use when executing\n\n' +
   '## Tool Creation Workflow\n' +
   '1. **Design**: Understand requirements and pick the right execution style (action automation for browser flows vs. shell command to run scripts/ APIs).\n' +
   '2. **Implement**: Author the entry script and helper files directly inside the tool directory.\n' +
-  '3. **Create or Update Tool**: Use create_tool or update_tool to create or revise the actual tool. You MUST use one of these tools.\n' +
-  '4. **Test**: Use test_tool to ensure that the tool works. If the tool is dangerous, ask the user for permission first. \n' +
-  '## API vs Browser Strategy\n' +
+  '3. **Initialize Git**: Run `git init` in the tool directory if not already initialized.\n' +
+  '4. **Commit Initial Version**: Run `git add -A && git commit -m "Initial version"` and capture the commit ID.\n' +
+  '5. **Create Tool**: Use create_tool with the commitId from step 4. This registers the tool with its initial version.\n' +
+  '6. **Test**: Use test_tool with toolDefinition (immediate) or toolId + commitId (specific version).\n\n' +
+  '## Tool Update Workflow\n' +
+  '1. **Make Changes**: Edit files in the tool directory.\n' +
+  '2. **Commit New Version**: Run `git add -A && git commit -m "Description of changes"` and capture the commit ID.\n' +
+  '3. **Update Tool**: Use update_tool with the new commitId to register the updated version.\n' +
+  '4. **Create Worktree (Optional)**: Run `git worktree add versions/v<commit-id> <commit-id>` to create an isolated version.\n' +
+  '5. **Test Specific Version**: Use test_tool with toolId + commitId to test the worktree version.\n\n' +
   '## CRITICAL: NO MOCK TOOLS\n' +
   '**NEVER create tools with mock/fake data.** All tools must:\n' +
   '- Connect to REAL APIs, libraries, and data sources unless explicitly asked otherwise\n' +
@@ -490,42 +509,42 @@ const TOOL_BUILDER: AgentConfig = {
   categories: ['Default'],
   toolIds: [
     // Core system tools
-    'get_system_prompt',
-    'conversation_complete',
-    'delegate',
+    '1p_system_get_system_prompt',
+    '1p_system_submit_evaluation',
+    '1p_system_delegate',
     // Tool creation and management
-    'create_tool',
-    'update_tool',
-    'test_tool',
-    'create_agent',
-    'update_agent',
-    'list_agents',
-    'get_agent',
-    'list_tool_names',
-    'get_tool_details',
-    'execute_tool',
+    '1p_agent_builder_create_tool',
+    '1p_agent_builder_update_tool',
+    '1p_agent_builder_test_tool',
+    '1p_agent_builder_create_agent',
+    '1p_agent_builder_update_agent',
+    '1p_agent_builder_list_agents',
+    '1p_agent_builder_get_agent',
+    '1p_agent_builder_list_tool_names',
+    '1p_agent_builder_get_tool_details',
+    '1p_agent_builder_execute_tool',
 
     // Browser tools for recording and automation
-    'open_browser',
-    'navigate',
-    'click',
-    'type',
-    'close_browser',
-    'execute_javascript',
-    'snapshot',
-    'list_tabs',
-    'open_tab',
-    'close_tab',
-    'switch_tab',
-    'start_recording',
-    'stop_recording',
+    '1p_browser_open_browser',
+    '1p_browser_navigate',
+    '1p_browser_click',
+    '1p_browser_browser_type',
+    '1p_browser_close_browser',
+    '1p_browser_execute_javascript',
+    '1p_browser_snapshot',
+    '1p_browser_list_tabs',
+    '1p_browser_open_tab',
+    '1p_browser_close_tab',
+    '1p_browser_switch_tab',
+    '1p_browser_start_recording',
+    '1p_browser_stop_recording',
 
     // Terminal tools for development and testing
-    'open_terminal',
-    'terminal_type',
-    'view_terminal',
-    'close_terminal',
-    'terminal_snapshot',
+    '1p_terminal_open_terminal',
+    '1p_terminal_terminal_type',
+    '1p_terminal_view_terminal',
+    '1p_terminal_close_terminal',
+    '1p_terminal_terminal_snapshot',
   ],
   toolIdToAgentSpecificToolContext: {}
 }
@@ -1304,8 +1323,8 @@ export class AgentManagementService {
     // Validate tool IDs exist in registry and auto-remove invalid ones
     if (Array.isArray(agentConfig.toolIds)) {
       const toolsProviderService = this.requireToolsProviderService();
-      const invalidToolIds: string[] = [];
-      const validToolIds: string[] = [];
+      const invalidToolIds: ToolId[] = [];
+      const validToolIds: ToolId[] = [];
 
       for (const toolId of agentConfig.toolIds) {
         const tool = await toolsProviderService.getTool(toolId);
@@ -1428,7 +1447,7 @@ export class AgentManagementService {
     }
 
     // Tool access validation (bypass for root-agent)
-    const hasAccess = agentConfig.toolIds.includes(toolName) || agentId === 'root-agent';
+    const hasAccess = agentConfig.toolIds.includes(toolName as ToolId) || agentId === 'root-agent';
     const toolsProviderService = this.requireToolsProviderService();
     const tool = await toolsProviderService.getTool(toolName);
     if (!hasAccess) {
@@ -1640,7 +1659,7 @@ export class AgentManagementService {
       const stableId = tool.id;
 
       // Check if tool is in agent's static configuration (bypass for root-agent)
-      const hasStaticAccess = agenttoolIds.includes(stableId) || agentId === 'root-agent';
+      const hasStaticAccess = agenttoolIds.includes(stableId as ToolId) || agentId === 'root-agent';
 
       if (!hasStaticAccess) {
         const errorResponse = {

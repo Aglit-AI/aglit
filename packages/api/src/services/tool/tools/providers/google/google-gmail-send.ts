@@ -6,10 +6,11 @@ import { GoogleToolBase } from './google-tool-base';
  * Gmail Send Message Tool - Send email messages via Gmail
  */
 export class GmailSendTool extends GoogleToolBase {
-  protected readonly toolId = 'gmail_send_message';
+  protected readonly toolId = '1p_google_gmail_send_message';
   protected readonly toolName = 'Gmail Send Message';
   protected readonly toolDescription = 'Send email messages via Gmail';
   protected readonly requiredScope = 'https://www.googleapis.com/auth/gmail.send';
+  protected readonly autoExecute = false;  // Write operation requires approval
 
   get shortDescription(): string {
     return 'Send Gmail messages';

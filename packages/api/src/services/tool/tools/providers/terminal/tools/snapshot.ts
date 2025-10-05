@@ -6,11 +6,11 @@ import { TerminalService } from '../../../../../core/terminal-service';
  */
 export class TerminalSnapshotTool {
   get name(): string {
-    return 'Terminal Snapshot';
+    return '1p_terminal_terminal_snapshot';
   }
 
   get id(): string {
-    return 'terminal_snapshot';
+    return '1p_terminal_terminal_snapshot';
   }
 
   get description(): string {

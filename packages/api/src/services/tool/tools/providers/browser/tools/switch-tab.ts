@@ -12,11 +12,11 @@ export class SwitchTabTool {
   ) {}
 
   get id(): string {
-    return 'switch_tab';
+    return '1p_browser_switch_tab';
   }
 
   get name(): string {
-    return 'Switch Tab';
+    return '1p_browser_switch_tab';
   }
 
   get description(): string {

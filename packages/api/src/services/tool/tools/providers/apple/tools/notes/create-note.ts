@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../../constants';
  */
 export class CreateNoteTool extends BaseAppleTool {
   get id(): string {
-    return 'create_note';
+    return '1p_apple_create_note';
   }
 
   get name(): string {
-    return 'Create Note';
+    return '1p_apple_create_note';
   }
 
   get description(): string {
@@ -33,6 +33,10 @@ export class CreateNoteTool extends BaseAppleTool {
 
   get requiredApp(): string | undefined {
     return "Notes";
+  }
+
+  get autoExecute(): boolean {
+    return false; // Write operation requires user approval
   }
 
   get inputSchema() {
