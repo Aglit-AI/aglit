@@ -42,6 +42,7 @@ import { SearchCalendarEventsTool } from './tools/search-calendar-events';
 
 // Modular Mail Tools
 import { SendEmailTool } from './tools/send-email';
+import { MailTool } from './tools/mail';
 
 import { REQUIRED_PERMISSIONS } from './constants';
 
@@ -91,7 +92,8 @@ export class AppleProvider {
       DeleteCalendarEventTool,
       ListCalendarsTool,
       // Modular Mail Tools
-      SendEmailTool
+      SendEmailTool,
+      MailTool
     ]);
 
     console.log(`🍎 [AppleProvider] Initialized with ${this.tools.size} Apple Script tools`);
@@ -153,6 +155,11 @@ export class AppleProvider {
       tool.validateArgs?.(args);
 
       console.log(`🍎 [AppleProvider] Executing tool: ${tool.name}`);
+
+      // Automatically ensure required app is running before executing tool
+      if (tool.requiredApp && tool.ensureAppIsRunning) {
+        await tool.ensureAppIsRunning(tool.requiredApp);
+      }
 
       // Execute the tool
       return await tool.execute(args);

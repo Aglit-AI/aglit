@@ -118,19 +118,9 @@ export class ClickTool {
       const title = await session.page.title();
       const currentUrl = session.page.url();
 
-      console.log(`✅ [Click] Click successful at (${args.x}, ${args.y}). Triggering background capture...`);
+      console.log(`✅ [Click] Click completed at (${args.x}, ${args.y})`);
 
-      // Trigger background capture (fire-and-forget - don't wait for it)
-      (async () => {
-        try {
-          console.log(`📄 [Click] Starting background capture after click`);
-          const capturePath = await this.browserService.saveFullPageCapture(sessionId, currentUrl);
-          await this.browserService.takeTraceSnapshot(sessionId);
-          console.log(`✅ [Click] Background capture completed`);
-        } catch (error) {
-          console.warn(`⚠️ [Click] Background capture failed:`, error);
-        }
-      })();
+      // Background capture is automatically triggered by browser provider after tool execution
 
       // Generate minimal metadata without waiting for full capture
       const { metadata, preview: metadataPreview } = await this.browserService.getMetadataWithPreview(sessionId);

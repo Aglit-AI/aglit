@@ -174,7 +174,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
         path: '/agents/root-agent/tools/execute',
         body: {
           params: {
-            name: 'close_browser',
+            name: '1p_close_browser',
             arguments: {
               closeAll: true
             }

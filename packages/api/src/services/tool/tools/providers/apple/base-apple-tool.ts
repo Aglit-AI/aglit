@@ -22,14 +22,16 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
     required?: string[];
   };
 
-
+  // Abstract: Return the macOS app name this tool requires (e.g., "Mail", "Notes")
+  // Return undefined if no app needs to be auto-opened
+  abstract get requiredApp(): string | undefined;
 
   abstract execute(args: any): Promise<CallToolResult>;
 
   /**
    * Open an Apple application if it's not already running
    */
-  protected async ensureAppIsRunning(appName: string): Promise<void> {
+  async ensureAppIsRunning(appName: string): Promise<void> {
     try {
       // Check if app is already running
       const isRunning = await this.checkAppRunning(appName);

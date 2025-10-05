@@ -49,6 +49,11 @@ export class NavigateTool {
         url: {
           type: 'string',
           description: 'The URL to navigate to'
+        },
+        displayNumber: {
+          type: 'number',
+          description: 'Which display/screen to open the browser on (0 = primary, 1 = secondary, etc.)',
+          default: 0
         }
       },
       required: ['url']
@@ -84,7 +89,8 @@ export class NavigateTool {
       // Get or create session (always use getOrCreateSession to handle agent ID updates)
       const session = await this.browserService.getOrCreateSession(sessionId, {
         // headless: false,  // Commented out - always run in headed mode
-        browserProfileId: args.browserProfileId
+        browserProfileId: args.browserProfileId,
+        displayNumber: args.displayNumber
       }, agentId);
 
       console.log(`🌐 [Navigate] Navigating to: ${args.url} (session: ${session.sessionId})`);
@@ -102,18 +108,7 @@ export class NavigateTool {
 
       console.log(`✅ [Navigate] Navigation completed: ${title}`);
 
-      // Trigger background capture (fire-and-forget - don't wait for it)
-      // This allows navigation to return quickly while still capturing all data
-      (async () => {
-        try {
-          console.log(`📄 [Navigate] Starting background capture for: ${currentUrl}`);
-          const capturePath = await this.browserService.saveFullPageCapture(sessionId, args.url);
-          await this.browserService.takeTraceSnapshot(sessionId);
-          console.log(`✅ [Navigate] Background capture completed for: ${currentUrl}`);
-        } catch (error) {
-          console.warn(`⚠️ [Navigate] Background capture failed for ${currentUrl}:`, error);
-        }
-      })();
+      // Background capture is automatically triggered by browser provider after tool execution
 
       // Generate minimal metadata without waiting for full capture
       const { metadata, preview: metadataPreview } = await this.browserService.getMetadataWithPreview(session.sessionId);

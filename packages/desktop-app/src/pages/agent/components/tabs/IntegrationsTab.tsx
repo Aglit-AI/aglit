@@ -2,7 +2,6 @@ import { AgentConfig } from '@aglit-ai/types';
 import { Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GradientButton } from '../../../../components/GradientButton';
-import { FlexibleTabs } from '../../../../components/layouts/FlexibleTabs';
 import api from '../../../../hooks/api';
 import { useDomainSetup, type RemoteAccessResult } from '../../../../hooks/useDomainSetup';
 import { useUserContext } from '../../../../hooks/useUser';
@@ -13,9 +12,7 @@ import { copyToClipboard, truncateUrl } from '../../../../utils/urlUtils';
 import { MCPEndpointSection } from '../shared/MCPEndpointSection';
 import { McpConfigManager } from '../shared/McpConfigManager';
 
-type CompanyTab = 'anthropic' | 'openai';
-type AnthropicProvider = 'claude-web' | 'claude-desktop' | 'claude-code';
-type OpenAIProvider = 'chatgpt' | 'codex';
+type Provider = 'claude-code' | 'claude-desktop' | 'claude-web' | 'chatgpt' | 'codex';
 
 interface IntegrationsTabProps {
   item: AgentConfig;
@@ -23,14 +20,10 @@ interface IntegrationsTabProps {
 }
 
 export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabProps) {
-  // Company tab state
-  const [activeCompanyTab, setActiveCompanyTab] = useState<CompanyTab>('anthropic');
-  const hasUserSelectedCompanyTab = useRef(false);
-  const [preferredCompanyTab, setPreferredCompanyTab] = useState<CompanyTab | null>(null);
+  // Provider state
+  const [activeProvider, setActiveProvider] = useState<Provider>('claude-code');
 
-  // Provider states
-  const [activeAnthropicProvider, setActiveAnthropicProvider] = useState<AnthropicProvider>('claude-code');
-  const [activeOpenAIProvider, setActiveOpenAIProvider] = useState<OpenAIProvider>('codex');
+  // Provider config states
   const [claudeWebConfigStatus, setClaudeWebConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
   const [claudeDesktopConfigStatus, setClaudeDesktopConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
   const [claudeCodeConfigStatus, setClaudeCodeConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
@@ -211,54 +204,6 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
   }, [agent?.id, syncSubscriptionStatus]);
 
   useEffect(() => {
-    hasUserSelectedCompanyTab.current = false;
-
-    let isCancelled = false;
-
-    const fetchPreferredProvider = async () => {
-      try {
-        const response = await api.call<{
-          success: boolean;
-          settings?: { llmProvider?: 'anthropic' | 'openai' };
-        }>({
-          method: 'GET',
-          path: '/system/user-settings',
-        });
-
-        if (isCancelled) {
-          return;
-        }
-
-        const preferredProvider = response.settings?.llmProvider ?? null;
-
-        setPreferredCompanyTab(preferredProvider);
-
-        if (preferredProvider && !hasUserSelectedCompanyTab.current) {
-          setActiveCompanyTab(preferredProvider);
-        }
-      } catch (error) {
-        console.error('Failed to fetch preferred LLM provider:', error);
-      }
-    };
-
-    fetchPreferredProvider();
-
-    return () => {
-      isCancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!preferredCompanyTab) {
-      return;
-    }
-
-    if (activeCompanyTab !== preferredCompanyTab) {
-      setActiveCompanyTab(preferredCompanyTab);
-    }
-  }, [preferredCompanyTab, activeCompanyTab]);
-
-  useEffect(() => {
     if (domainStatus === 'idle') return;
 
     if (domainStatus === 'success') {
@@ -309,124 +254,75 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
     }
   }, [agent?.id, unpublishRemoteAccess, setAgentRemoteAccess, refreshAgents]);
 
-  const getAnthropicProviderIcon = (provider: AnthropicProvider) => {
+  const getProviderIcon = (provider: Provider) => {
     switch (provider) {
       case 'claude-web':
-        return <img src="/claude.png" alt="Claude Web/Mobile" className="w-5 h-5 rounded" />;
       case 'claude-desktop':
-        return <img src="/claude.png" alt="Claude Desktop" className="w-5 h-5 rounded" />;
       case 'claude-code':
-        return <img src="/claude.png" alt="Claude Code" className="w-5 h-5 rounded" />;
-    }
-  };
-
-  const getOpenAIProviderIcon = (provider: OpenAIProvider) => {
-    switch (provider) {
+        return <img src="/claude.png" alt={getProviderLabel(provider)} className="w-5 h-5 rounded" />;
       case 'chatgpt':
-        return <img src="/chat-gpt.png" alt="ChatGPT" className="w-5 h-5 rounded" />;
       case 'codex':
-        return <img src="/chat-gpt.png" alt="OpenAI Codex" className="w-5 h-5 rounded" />;
+        return <img src="/chat-gpt.png" alt={getProviderLabel(provider)} className="w-5 h-5 rounded" />;
     }
   };
 
-  const getAnthropicProviderStatus = (provider: AnthropicProvider) => {
+  const getProviderLabel = (provider: Provider) => {
+    switch (provider) {
+      case 'claude-web': return 'Claude Web';
+      case 'claude-desktop': return 'Claude Desktop';
+      case 'claude-code': return 'Claude Code';
+      case 'chatgpt': return 'ChatGPT';
+      case 'codex': return 'Codex';
+    }
+  };
+
+  const getProviderStatus = (provider: Provider) => {
     switch (provider) {
       case 'claude-web': return claudeWebConfigStatus;
       case 'claude-desktop': return claudeDesktopConfigStatus;
       case 'claude-code': return claudeCodeConfigStatus;
-    }
-  };
-
-  const getOpenAIProviderStatus = (provider: OpenAIProvider) => {
-    switch (provider) {
       case 'chatgpt': return chatgptConfigStatus;
       case 'codex': return codexConfigStatus;
     }
   };
 
-  const getAnthropicProviderHandler = (provider: AnthropicProvider) => {
+  const getProviderHandler = (provider: Provider) => {
     switch (provider) {
       case 'claude-web': return handleEnableForClaudeWeb;
       case 'claude-desktop': return handleEnableForClaudeDesktop;
       case 'claude-code': return handleEnableForClaudeCode;
-    }
-  };
-
-  const getOpenAIProviderHandler = (provider: OpenAIProvider) => {
-    switch (provider) {
       case 'chatgpt': return handleEnableForChatGPT;
       case 'codex': return handleEnableForCodex;
     }
   };
 
-  const companyTabs = useMemo(() => {
-    const tabs = [
-      {
-        id: 'anthropic' as CompanyTab,
-        name: 'Anthropic',
-        icon: <img src="/anthropic.png" alt="Anthropic" className="w-4 h-4 rounded" />,
-      },
-      {
-        id: 'openai' as CompanyTab,
-        name: 'OpenAI',
-        icon: <img src="/chat-gpt.png" alt="OpenAI" className="w-4 h-4 rounded" />,
-      }
-    ];
-
-    if (preferredCompanyTab) {
-      return tabs.filter(tab => tab.id === preferredCompanyTab);
-    }
-
-    return tabs;
-  }, [preferredCompanyTab]);
-
-  const showCompanyTabSelector = companyTabs.length > 1;
+  const allProviders: Provider[] = ['claude-code', 'claude-desktop', 'claude-web', 'chatgpt', 'codex'];
 
   return (
-    <div className="space-y-6">
-      {/* Company Tab Navigation */}
-      {showCompanyTabSelector && (
-        <div className="-mt-4">
-          <FlexibleTabs
-            tabs={companyTabs}
-            activeTab={activeCompanyTab}
-            onTabChange={tabId => {
-              hasUserSelectedCompanyTab.current = true;
-              setActiveCompanyTab(tabId as CompanyTab);
-            }}
-            tone="glass"
-            variant="pills"
-          />
+    <div className="pt-8">
+      {/* Provider Pills - Horizontal Scroll */}
+      <div className="overflow-x-auto pb-4 mb-6">
+        <div className="flex gap-2 min-w-max">
+          {allProviders.map((provider) => (
+            <button
+              key={provider}
+              onClick={() => setActiveProvider(provider)}
+              className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-colors whitespace-nowrap ${
+                activeProvider === provider
+                  ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-600'
+              }`}
+            >
+              {getProviderIcon(provider)}
+              {getProviderLabel(provider)}
+            </button>
+          ))}
         </div>
-      )}
+      </div>
 
-      {/* Content */}
-      <div>
-        {activeCompanyTab === 'anthropic' && (
-          <div className="space-y-4">
-            {/* Anthropic Provider Pills */}
-            <div className="flex flex-wrap gap-2">
-              {(['claude-code', 'claude-desktop', 'claude-web'] as AnthropicProvider[]).map((provider) => (
-                <button
-                  key={provider}
-                  onClick={() => setActiveAnthropicProvider(provider)}
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
-                    activeAnthropicProvider === provider
-                      ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
-                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-600'
-                  }`}
-                >
-                  {getAnthropicProviderIcon(provider)}
-                  {provider === 'claude-web' ? 'Claude Web/Mobile' :
-                   provider === 'claude-desktop' ? 'Claude Desktop' :
-                   provider === 'claude-code' ? 'Claude Code' : provider}
-                </button>
-              ))}
-            </div>
-
-            {/* Anthropic Provider Content */}
-            <div className="space-y-4">
-              {activeAnthropicProvider === 'claude-web' && (
+      {/* Provider Content */}
+      <div className="space-y-4">
+        {activeProvider === 'claude-web' && (
                 <div>
                   {(remoteAccessEnabled) ? (
                     <div className="space-y-3">
@@ -511,7 +407,7 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
                 </div>
               )}
 
-              {activeAnthropicProvider === 'claude-desktop' && (
+              {activeProvider === 'claude-desktop' && (
                 <div>
                   <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
                     <p className="mb-2 font-medium">Setup Instructions:</p>
@@ -523,7 +419,7 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
                       <i>Note: We recommend disabling your other connectors to avoid confusing the LLM.</i>
                     </ol>
                   </div>
-                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'success' && (
+                  {getProviderStatus(activeProvider) === 'success' && (
                     <div className="p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg mb-3">
                       <div className="flex items-center space-x-2">
                         <div className="w-2 h-2 bg-green-500 rounded-full"></div>
@@ -531,7 +427,7 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
                       </div>
                     </div>
                   )}
-                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'error' && (
+                  {getProviderStatus(activeProvider) === 'error' && (
                     <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg mb-3">
                       <span className="text-sm text-red-800 dark:text-red-300">❌ Configuration failed. Use the Configure button below to try again.</span>
                     </div>
@@ -551,22 +447,22 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
                   <div className="flex justify-end">
                     <GradientButton
                       variant="primary"
-                      onClick={getAnthropicProviderHandler(activeAnthropicProvider)}
-                      disabled={getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring'}
+                      onClick={getProviderHandler(activeProvider)}
+                      disabled={getProviderStatus(activeProvider) === 'configuring'}
                     >
                       <Sparkles className="h-4 w-4" />
                       <span>
-                        {getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring' && 'Configuring...'}
-                        {getAnthropicProviderStatus(activeAnthropicProvider) === 'success' && '✅ Configured'}
-                        {getAnthropicProviderStatus(activeAnthropicProvider) === 'error' && 'Try Again'}
-                        {getAnthropicProviderStatus(activeAnthropicProvider) === 'idle' && 'Configure'}
+                        {getProviderStatus(activeProvider) === 'configuring' && 'Configuring...'}
+                        {getProviderStatus(activeProvider) === 'success' && '✅ Configured'}
+                        {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
+                        {getProviderStatus(activeProvider) === 'idle' && 'Configure'}
                       </span>
                     </GradientButton>
                   </div>
                 </div>
               )}
 
-              {activeAnthropicProvider === 'claude-code' && (
+              {activeProvider === 'claude-code' && (
                 <div>
                   <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
                     <p className="mb-2 font-medium">Setup Instructions:</p>
@@ -599,47 +495,22 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
                   <div className="flex justify-end">
                     <GradientButton
                       variant="primary"
-                      onClick={handleEnableForClaudeCode}
-                      disabled={claudeCodeConfigStatus === 'configuring'}
+                      onClick={getProviderHandler(activeProvider)}
+                      disabled={getProviderStatus(activeProvider) === 'configuring'}
                     >
                       <Sparkles className="h-4 w-4" />
                       <span>
-                        {claudeCodeConfigStatus === 'configuring' && 'Launching...'}
-                        {claudeCodeConfigStatus === 'success' && '✅ Launched'}
-                        {claudeCodeConfigStatus === 'error' && 'Try Again'}
-                        {claudeCodeConfigStatus === 'idle' && 'Launch'}
+                        {getProviderStatus(activeProvider) === 'configuring' && 'Launching...'}
+                        {getProviderStatus(activeProvider) === 'success' && '✅ Launched'}
+                        {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
+                        {getProviderStatus(activeProvider) === 'idle' && 'Launch'}
                       </span>
                     </GradientButton>
                   </div>
                 </div>
               )}
-            </div>
-          </div>
-        )}
 
-        {activeCompanyTab === 'openai' && (
-          <div className="space-y-4">
-            {/* OpenAI Provider Pills */}
-            <div className="flex flex-wrap gap-2">
-              {(['chatgpt', 'codex'] as OpenAIProvider[]).map((provider) => (
-                <button
-                  key={provider}
-                  onClick={() => setActiveOpenAIProvider(provider)}
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
-                    activeOpenAIProvider === provider
-                      ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
-                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-600'
-                  }`}
-                >
-                  {getOpenAIProviderIcon(provider)}
-                  {provider === 'chatgpt' ? 'ChatGPT' : 'Codex'}
-                </button>
-              ))}
-            </div>
-
-            {/* OpenAI Provider Content */}
-            <div className="space-y-4">
-              {activeOpenAIProvider === 'chatgpt' && (
+              {activeProvider === 'chatgpt' && (
                 <div>
                   <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
                     ChatGPT (Custom Instructions)
@@ -649,7 +520,7 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
                     a custom GPT with this agent's capabilities.
                   </p>
 
-                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'success' && localInstructions && (
+                  {getProviderStatus(activeProvider) === 'success' && localInstructions && (
                     <div className="mb-4 p-4 bg-neutral-50 dark:bg-neutral-900 rounded-lg">
                       <div className="flex items-center justify-between mb-2">
                         <h4 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
@@ -675,22 +546,22 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
                   <div className="flex justify-end">
                     <GradientButton
                       variant="primary"
-                      onClick={getOpenAIProviderHandler(activeOpenAIProvider)}
-                      disabled={getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring'}
+                      onClick={getProviderHandler(activeProvider)}
+                      disabled={getProviderStatus(activeProvider) === 'configuring'}
                     >
                       <Sparkles className="h-4 w-4" />
                       <span>
-                        {getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring' && 'Generating...'}
-                        {getOpenAIProviderStatus(activeOpenAIProvider) === 'success' && '✅ Generated'}
-                        {getOpenAIProviderStatus(activeOpenAIProvider) === 'error' && 'Try Again'}
-                        {getOpenAIProviderStatus(activeOpenAIProvider) === 'idle' && 'Generate Instructions'}
+                        {getProviderStatus(activeProvider) === 'configuring' && 'Generating...'}
+                        {getProviderStatus(activeProvider) === 'success' && '✅ Generated'}
+                        {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
+                        {getProviderStatus(activeProvider) === 'idle' && 'Generate Instructions'}
                       </span>
                     </GradientButton>
                   </div>
                 </div>
               )}
 
-              {activeOpenAIProvider === 'codex' && (
+              {activeProvider === 'codex' && (
                 <div>
                   <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
                     <p className="mb-2 font-medium">Setup Instructions:</p>
@@ -723,23 +594,20 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
                   <div className="flex justify-end">
                     <GradientButton
                       variant="primary"
-                      onClick={handleEnableForCodex}
-                      disabled={codexConfigStatus === 'configuring'}
+                      onClick={getProviderHandler(activeProvider)}
+                      disabled={getProviderStatus(activeProvider) === 'configuring'}
                     >
                       <Sparkles className="h-4 w-4" />
                       <span>
-                        {codexConfigStatus === 'configuring' && 'Launching...'}
-                        {codexConfigStatus === 'success' && '✅ Launched'}
-                        {codexConfigStatus === 'error' && 'Try Again'}
-                        {codexConfigStatus === 'idle' && 'Launch'}
+                        {getProviderStatus(activeProvider) === 'configuring' && 'Launching...'}
+                        {getProviderStatus(activeProvider) === 'success' && '✅ Launched'}
+                        {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
+                        {getProviderStatus(activeProvider) === 'idle' && 'Launch'}
                       </span>
                     </GradientButton>
                   </div>
                 </div>
               )}
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

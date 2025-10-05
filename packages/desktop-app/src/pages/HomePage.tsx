@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, memo } from 'react';
 
 import analyticsService from '@/analytics';
 import { AgentSessionDialog } from '@/components/AgentSessionDialog';
@@ -6,15 +6,15 @@ import { Dialog } from '@/components/Dialog';
 import api from '@/hooks/api';
 import { useAgentStore } from '@/stores/agentStore';
 import { ensureAskPrefix } from '@/utils/messagePrefix';
-import type { AgentExamplePhrase } from '@aglit-ai/types';
+import type { Agent, AgentExamplePhrase } from '@aglit-ai/types';
 import { Sparkles } from 'lucide-react';
 
 interface HomePageProps {
   onNavigateToAgents?: () => void;
 }
 
-// Carousel component for example phrases
-function ExamplePhraseCarousel({
+// Carousel component for example phrases - Memoized to prevent unnecessary re-renders
+const ExamplePhraseCarousel = memo(function ExamplePhraseCarousel({
   phrases,
   agentId,
   agentName,
@@ -79,7 +79,7 @@ function ExamplePhraseCarousel({
       </button>
     </div>
   );
-}
+});
 
 const normalizeExamplePhrase = (input?: AgentExamplePhrase | string | null): AgentExamplePhrase | null => {
   if (!input) {
@@ -100,6 +100,93 @@ const normalizeExamplePhrase = (input?: AgentExamplePhrase | string | null): Age
     ...(input.safeForAutoLaunch ? { safeForAutoLaunch: true } : {}),
   };
 };
+
+// Memoized agent card to prevent unnecessary re-renders during scroll
+const AgentCard = memo(function AgentCard({
+  agent,
+  onLaunchAgent,
+  onNavigateToAgent,
+  onPhraseClick
+}: {
+  agent: Agent;
+  onLaunchAgent: (agentId: string) => void;
+  onNavigateToAgent: (agentId: string) => void;
+  onPhraseClick: (agentId: string, phrase: AgentExamplePhrase) => void;
+}) {
+  const initials = agent.name
+    .split(' ')
+    .map(part => part.charAt(0))
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+  const trimmedDescription = agent.shortDescription?.trim();
+  const displayDescription = trimmedDescription
+    ? `${trimmedDescription.slice(0, 160)}${
+        trimmedDescription.length > 160 ? '…' : ''
+      }`
+    : 'No description provided yet.';
+
+  return (
+    <article
+      key={agent.id}
+      className="group relative flex min-w-[300px] sm:min-w-[320px] max-w-[360px] flex-1 basis-[300px] snap-start rounded-2xl p-[1px] transition duration-300 hover:-translate-y-1 h-[220px]"
+    >
+      <span
+        className="absolute inset-0 rounded-3xl bg-gradient-to-br from-blue-500/30 via-slate-700/30 to-cyan-500/30"
+        aria-hidden
+      />
+      {/* Radial glow effect around entire card */}
+      <div className="relative flex h-full w-full flex-col justify-between rounded-[1.45rem] border border-blue-400/20 bg-slate-800/80 backdrop-blur-xl p-5 shadow-sm">
+        <div className="flex items-center gap-3">
+          {agent.picture ? (
+            <img
+              src={agent.picture}
+              alt={agent.name}
+              loading="eager"
+              className="w-11 h-11 rounded-lg object-cover shadow-sm flex-shrink-0"
+            />
+          ) : (
+            <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg bg-cyan-500/20 text-base font-semibold text-cyan-300 border border-cyan-400/30">
+              {initials}
+            </div>
+          )}
+          <div className="flex flex-1 flex-col gap-0.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => onNavigateToAgent(agent.id)}
+              className="text-lg font-semibold text-white leading-tight text-left hover:text-blue-200 transition-colors cursor-pointer focus:outline-none focus:text-blue-200"
+            >
+              {agent.name}
+            </button>
+            {/* Example phrase carousel */}
+            <ExamplePhraseCarousel
+              phrases={agent.examplePhrases}
+              agentId={agent.id}
+              agentName={agent.name}
+              onPhraseClick={onPhraseClick}
+            />
+          </div>
+        </div>
+
+        <p className="text-sm leading-relaxed text-blue-100/80 line-clamp-3 mt-1">
+          {displayDescription}
+        </p>
+
+        {/* Launch buttons footer */}
+        <div className="flex">
+          <button
+            type="button"
+            onClick={() => onLaunchAgent(agent.id)}
+            className="flex-1 group inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-3 py-2.5 text-sm font-bold text-white shadow-[0_0_20px_rgba(59,130,246,0.3)] hover:shadow-[0_0_40px_rgba(59,130,246,0.6)] hover:scale-105 transition-all duration-300"
+          >
+            <Sparkles size={14} />
+            <span>Launch</span>
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+});
 
 export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const AGENT_BUILDER_ID = 'agent-builder';
@@ -254,13 +341,18 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
     }
   }, [fetchPreferredProvider]);
 
-  const handlePhraseClick = async (agentId: string, phrase: AgentExamplePhrase) => {
+  const handlePhraseClick = useCallback(async (agentId: string, phrase: AgentExamplePhrase) => {
     try {
       await handleLaunchAgent(agentId, phrase);
     } catch (error) {
       console.error('Failed to handle phrase click:', error);
     }
-  };
+  }, [handleLaunchAgent]);
+
+  const handleNavigateToAgent = useCallback((agentId: string) => {
+    setCurrentAgent(agentId);
+    onNavigateToAgents?.();
+  }, [setCurrentAgent, onNavigateToAgents]);
 
   const handleBuildAgent = async () => {
     if (!agentDescription.trim()) return;
@@ -415,23 +507,24 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
             </div>
 
             {/* Compact Headline */}
-            <div className="space-y-2">
+            <div className="space-y-2" style={{ overflow: 'visible' }}>
               <h1
-                className="mx-auto flex w-full max-w-5xl flex-nowrap items-baseline justify-center whitespace-nowrap text-center font-black leading-[1.05] tracking-tight sm:tracking-tighter"
-                style={{ fontSize: 'clamp(0.6rem, 4vw, 4.5rem)' }}
+                className="mx-auto flex w-full max-w-5xl flex-nowrap items-baseline justify-center whitespace-nowrap text-center font-black leading-[1.05] tracking-tight sm:tracking-tighter px-4"
+                style={{ fontSize: 'clamp(0.6rem, 4vw, 4.5rem)', overflow: 'visible' }}
               >
-                <span className="inline-flex pr-[0.05em] text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]" style={{ animationDelay: '0.1s' }}>
+                <span className="inline-flex pr-[0.1em] text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]" style={{ animationDelay: '0.1s' }}>
                   Build agents in
                 </span>
-                <span className="relative inline-flex mx-[0.04em] opacity-0 animate-fade-in-up" style={{ animationDelay: '0.3s' }}>
-                  {/* Triple layer glow effect */}
-                  <span className="pointer-events-none absolute inset-0 blur-[28px] bg-gradient-to-r from-blue-600 via-cyan-400 to-sky-400 opacity-70 animate-pulse"></span>
-                  <span className="pointer-events-none absolute inset-0 blur-[18px] bg-gradient-to-r from-blue-500 via-cyan-300 to-sky-500 opacity-60"></span>
-                  <span className="pointer-events-none absolute inset-0 blur-[10px] bg-gradient-to-r from-blue-400 to-sky-400 opacity-50 animate-pulse" style={{ animationDelay: '0.5s' }}></span>
-                  {/* Main text with animated gradient */}
-                  <span className="relative text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-sky-400 animate-gradient bg-[length:200%_auto] drop-shadow-[0_0_24px_rgba(56,189,248,0.7)] hover:scale-105 transition-transform duration-300">minutes</span>
+                <span className="relative inline-block mx-[0.04em] opacity-0 animate-fade-in-up" style={{ animationDelay: '0.3s' }}>
+                  {/* Main text with animated gradient and natural glow */}
+                  <span
+                    className="relative text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-sky-400 animate-gradient bg-[length:200%_auto] hover:scale-105 transition-transform duration-300"
+                    style={{
+                      filter: 'drop-shadow(0 0 40px rgba(56, 189, 248, 0.5)) drop-shadow(0 0 20px rgba(56, 189, 248, 0.4))',
+                    }}
+                  >minutes</span>
                 </span>
-                <span className="inline-flex pl-[0.05em] text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]" style={{ animationDelay: '0.5s' }}>
+                <span className="inline-flex pl-[0.1em] text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]" style={{ animationDelay: '0.5s' }}>
                   not months
                 </span>
               </h1>
@@ -493,8 +586,6 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
             <div
               className="flex gap-6 overflow-x-auto overflow-y-visible px-6 pb-12 pt-8 sm:px-10 lg:px-16 scrollbar-hide"
               style={{
-                willChange: 'scroll-position',
-                transform: 'translateZ(0)',
                 WebkitMaskImage: 'linear-gradient(to right, rgba(0,0,0,0) 0, rgba(0,0,0,1) 32px, rgba(0,0,0,1) calc(100% - 32px), rgba(0,0,0,0) 100%)',
                 maskImage: 'linear-gradient(to right, rgba(0,0,0,0) 0, rgba(0,0,0,1) 32px, rgba(0,0,0,1) calc(100% - 32px), rgba(0,0,0,0) 100%)'
               }}
@@ -514,83 +605,15 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
                   </div>
                 </div>
               ) : (
-                featuredAgents.map(agent => {
-                  const initials = agent.name
-                    .split(' ')
-                    .map(part => part.charAt(0))
-                    .join('')
-                    .slice(0, 2)
-                    .toUpperCase();
-                  const trimmedDescription = agent.shortDescription?.trim();
-                  const displayDescription = trimmedDescription
-                    ? `${trimmedDescription.slice(0, 160)}${
-                        trimmedDescription.length > 160 ? '…' : ''
-                      }`
-                    : 'No description provided yet.';
-
-                  return (
-                    <article
-                      key={agent.id}
-                      className="group relative flex min-w-[300px] sm:min-w-[320px] max-w-[360px] flex-1 basis-[300px] snap-start rounded-2xl p-[1px] transition duration-300 hover:-translate-y-1 h-[220px]"
-                    >
-                      <span
-                        className="absolute inset-0 rounded-3xl bg-gradient-to-br from-blue-500/30 via-slate-700/30 to-cyan-500/30"
-                        aria-hidden
-                      />
-                      {/* Radial glow effect around entire card */}
-                      <div className="relative flex h-full w-full flex-col justify-between rounded-[1.45rem] border border-blue-400/20 bg-slate-800/80 backdrop-blur-xl p-5 shadow-sm">
-                        <div className="flex items-center gap-3">
-                          {agent.picture ? (
-                            <img
-                              src={agent.picture}
-                              alt={agent.name}
-                              className="w-11 h-11 rounded-lg object-cover shadow-sm flex-shrink-0"
-                            />
-                          ) : (
-                            <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg bg-cyan-500/20 text-base font-semibold text-cyan-300 border border-cyan-400/30">
-                              {initials}
-                            </div>
-                          )}
-                          <div className="flex flex-1 flex-col gap-0.5 min-w-0">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCurrentAgent(agent.id);
-                                onNavigateToAgents?.();
-                              }}
-                              className="text-lg font-semibold text-white leading-tight text-left hover:text-blue-200 transition-colors cursor-pointer focus:outline-none focus:text-blue-200"
-                            >
-                              {agent.name}
-                            </button>
-                            {/* Example phrase carousel */}
-                            <ExamplePhraseCarousel
-                              phrases={agent.examplePhrases}
-                              agentId={agent.id}
-                              agentName={agent.name}
-                              onPhraseClick={handlePhraseClick}
-                            />
-                          </div>
-                        </div>
-
-                        <p className="text-sm leading-relaxed text-blue-100/80 line-clamp-3 mt-1">
-                          {displayDescription}
-                        </p>
-
-                        {/* Launch buttons footer */}
-                        <div className="flex">
-                          <button
-                            type="button"
-                            onClick={() => handleLaunchAgent(agent.id)}
-                            className="flex-1 group inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-3 py-2.5 text-sm font-bold text-white shadow-[0_0_20px_rgba(59,130,246,0.3)] hover:shadow-[0_0_40px_rgba(59,130,246,0.6)] hover:scale-105 transition-all duration-300"
-                          >
-                            <Sparkles size={14} />
-                            <span>Launch</span>
-                          </button>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })
+                featuredAgents.map(agent => (
+                  <AgentCard
+                    key={agent.id}
+                    agent={agent}
+                    onLaunchAgent={handleLaunchAgent}
+                    onNavigateToAgent={handleNavigateToAgent}
+                    onPhraseClick={handlePhraseClick}
+                  />
+                ))
               )}
             </div>
           </div>

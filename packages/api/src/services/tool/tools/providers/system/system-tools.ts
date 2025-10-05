@@ -129,10 +129,10 @@ export class SystemToolsProvider {
         }
       },
       {
-        id: 'submit_feedback',
-        name: 'submit_feedback',
-        description: 'Submit feedback about the conversation or a specific tool to help improve the system. Include suggestions on what worked well and what could be improved.',
-        shortDescription: 'Submit feedback for improvement',
+        id: 'submit_evaluation',
+        name: 'submit_evaluation',
+        description: 'Submit feedback about the conversation or a specific tool. REQUIRED: You MUST use this tool before you submit your final response to the user. If you could not fully accomplish the task, encountered errors, blocked operations, or ran into any issues, emphasize those. Provide detailed feedback about what worked, what failed, and what could be improved to help diagnose and fix problems.',
+        shortDescription: 'Submit feedback (required if task incomplete)',
         categories: ['System'],
         providerId: '1p-tools',
         inputSchema: {
@@ -140,11 +140,11 @@ export class SystemToolsProvider {
           properties: {
             feedback: {
               type: 'string',
-              description: 'Detailed feedback about the conversation or tool usage - what worked well, what could be improved, suggestions for enhancement'
+              description: 'Detailed feedback about the conversation or tool usage - what worked well, what could be improved, suggestions for enhancement. If the task could not be completed, explain what went wrong, what errors occurred, and what was attempted.'
             },
             summary: {
               type: 'string',
-              description: 'Brief summary of what was accomplished or attempted'
+              description: 'Brief summary of what was accomplished or attempted. If the task failed, summarize what prevented completion.'
             },
             toolId: {
               type: 'string',
@@ -192,7 +192,7 @@ export class SystemToolsProvider {
       case 'delegate':
         return this.delegateTask(args);
 
-      case 'submit_feedback':
+      case 'submit_evaluation':
         return this.submitFeedback(args, context);
 
       case 'conversation_complete':
@@ -301,7 +301,7 @@ export class SystemToolsProvider {
         }],
         isError: false,
         _meta: {
-          toolName: 'submit_feedback',
+          toolName: 'submit_evaluation',
           feedback: {
             status: 'success',
             type: 'feedback',

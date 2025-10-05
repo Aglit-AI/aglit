@@ -24,20 +24,20 @@ export const ErrorToast: React.FC<ErrorToastProps> = ({
   }, [autoClose, duration, onClose]);
 
   return (
-    <div className="bg-red-50 border border-red-200 rounded-lg p-4 shadow-lg min-w-80 max-w-md">
+    <div className="bg-gray-50 border border-red-300/50 dark:bg-neutral-800 dark:border-red-700/30 rounded-lg p-4 shadow-lg min-w-80 max-w-md">
       <div className="flex items-start gap-3">
-        <AlertTriangle className="h-5 w-5 text-red-600 flex-shrink-0 mt-0.5" />
+        <AlertTriangle className="h-5 w-5 text-red-600 dark:text-red-500 flex-shrink-0 mt-0.5" />
         <div className="flex-1 min-w-0">
-          <p className="text-sm text-red-800 break-words font-medium">
+          <p className="text-sm text-gray-700 dark:text-gray-300 break-words font-medium">
             Console Error
           </p>
-          <p className="text-sm text-red-700 mt-1 break-words font-mono">
+          <p className="text-sm text-gray-600 dark:text-gray-400 mt-1 break-words font-mono">
             {message}
           </p>
         </div>
         <button
           onClick={onClose}
-          className="text-red-400 hover:text-red-600 flex-shrink-0"
+          className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 flex-shrink-0"
         >
           <X className="h-4 w-4" />
         </button>

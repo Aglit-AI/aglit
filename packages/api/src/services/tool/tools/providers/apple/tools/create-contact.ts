@@ -31,6 +31,10 @@ export class CreateContactTool extends BaseAppleTool {
     return 'apple';
   }
 
+  get requiredApp(): string | undefined {
+    return "Contacts";
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

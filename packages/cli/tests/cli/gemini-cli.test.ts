@@ -1,5 +1,4 @@
-import { CLITestHelper, TEST_AGENTS, TEST_APPLICATIONS, COMMON_ADDITIONAL_ARGS } from './shared/cli-test-helpers';
-import { MOCK_CLI_RESPONSES, EXPECTED_TOOL_NAMES } from './shared/mock-cli-responses';
+import { CLITestHelper, COMMON_ADDITIONAL_ARGS, TEST_AGENTS, TEST_APPLICATIONS } from './shared/cli-test-helpers';
 
 describe('Gemini CLI Integration', () => {
   const testAgent = TEST_AGENTS.EXECUTIVE_ASSISTANT;
@@ -196,7 +195,7 @@ describe('Gemini CLI Integration', () => {
           tool.includes('google_drive') || tool.includes('drive')
         );
         const hasFeedbackTools = toolsResult.tools.some(tool =>
-          tool.includes('submit_feedback')
+          tool.includes('submit_evaluation')
         );
 
         expect(hasGoogleDriveTools || hasFeedbackTools).toBe(true);

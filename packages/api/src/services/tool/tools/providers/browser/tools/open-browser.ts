@@ -53,6 +53,11 @@ export class OpenBrowserTool {
           type: 'boolean',
           description: 'Launch the browser window in the foreground. Set to false for background automation to avoid distracting the user (recommended for AI agents). Defaults to true.',
           default: true
+        },
+        displayNumber: {
+          type: 'number',
+          description: 'Which display/screen to open the browser on (0 = primary, 1 = secondary, etc.)',
+          default: 0
         }
       },
       required: ['url']
@@ -72,7 +77,8 @@ export class OpenBrowserTool {
         timeoutMs: 10000,
         browserProfileId: args.browserProfileId,
         runtime: 'chromium',
-        startInFocus: args.startInFocus !== undefined ? Boolean(args.startInFocus) : true
+        startInFocus: args.startInFocus !== undefined ? Boolean(args.startInFocus) : true,
+        displayNumber: args.displayNumber
       };
 
       console.log(`🚀 [OpenBrowser] Creating browser session: ${sessionId}`);
@@ -100,24 +106,26 @@ export class OpenBrowserTool {
         agentId
       );
 
-      // Navigate to URL if provided (async, don't wait)
+      // Navigate to URL if provided (wait for navigation to capture data)
       let navigationText = '';
       if (args.url) {
         try {
-          console.log(`🌐 [OpenBrowser] Starting navigation to: ${args.url}`);
-          // Start navigation but don't wait for completion - return immediately
-          session.page.goto(args.url, {
-            waitUntil: 'domcontentloaded',
+          console.log(`🌐 [OpenBrowser] Navigating to: ${args.url}`);
+
+          // Wait for navigation to complete before returning
+          await session.page.goto(args.url, {
+            waitUntil: 'commit', // Fast - just wait for navigation to commit
             timeout: options.timeoutMs
-          }).then(() => {
-            console.log(`✅ [OpenBrowser] Navigation completed to: ${args.url}`);
-          }).catch((navError) => {
-            console.error(`❌ [OpenBrowser] Navigation error: ${navError}`);
           });
 
-          navigationText = `\n\nNavigating to: ${args.url}`;
+          const title = await session.page.title();
+          console.log(`✅ [OpenBrowser] Navigation completed: ${title}`);
+          navigationText = `\n\nNavigated to: ${args.url}\nTitle: ${title}`;
+
+          // Background capture is automatically triggered by browser provider after tool execution
+
         } catch (navError) {
-          console.error(`❌ [OpenBrowser] Navigation start error: ${navError}`);
+          console.error(`❌ [OpenBrowser] Navigation error: ${navError}`);
           navigationText = `\n\n⚠️ Failed to navigate to ${args.url}: ${navError instanceof Error ? navError.message : navError}`;
         }
       }

@@ -120,19 +120,9 @@ export class TypeTool {
       const title = await session.page.title();
       const currentUrl = session.page.url();
 
-      console.log(`✅ [Type] Typing completed: "${args.text}". Triggering background capture...`);
+      console.log(`✅ [Type] Typing completed: "${args.text}"`);
 
-      // Trigger background capture (fire-and-forget - don't wait for it)
-      (async () => {
-        try {
-          console.log(`📄 [Type] Starting background capture after typing`);
-          const capturePath = await this.browserService.saveFullPageCapture(sessionId, currentUrl);
-          await this.browserService.takeTraceSnapshot(sessionId);
-          console.log(`✅ [Type] Background capture completed`);
-        } catch (error) {
-          console.warn(`⚠️ [Type] Background capture failed:`, error);
-        }
-      })();
+      // Background capture is automatically triggered by browser provider after tool execution
 
       // Generate minimal metadata without waiting for full capture
       const { metadata, preview: metadataPreview } = await this.browserService.getMetadataWithPreview(sessionId);

@@ -166,10 +166,11 @@ export class BrowserProvider {
       // Get browser profile from agent configuration
       const browserProfileId = await this.getBrowserProfileFromAgent(context, toolArgs.browserProfileId);
 
-      // Add agent context and browser profile to args
+      // Add agent context, session ID, and browser profile to args
       const toolArgsWithContext = {
         ...toolArgs,
         agentId: context.agentId,
+        sessionId: context.sessionId,
         browserProfileId
       };
 
@@ -205,7 +206,16 @@ export class BrowserProvider {
       }
 
       // Synchronous execution
-      return await tool.execute(toolArgsWithContext, context);
+      const result = await tool.execute(toolArgsWithContext, context);
+
+      // Automatically trigger background capture after successful tool execution
+      // This ensures screenshots and network dumps are captured for all browser interactions
+      if (!result.isError && context.sessionId) {
+        const currentUrl = await this.browserService.getSession(context.sessionId)?.page?.url();
+        this.browserService.triggerBackgroundCapture(context.sessionId, currentUrl, toolName);
+      }
+
+      return result;
 
     } catch (error) {
       console.error(`❌ [BrowserProvider] Error in ${toolName}:`, error);
@@ -229,8 +239,9 @@ export class BrowserProvider {
   }
 
   async cleanup() {
-    await this.browserService.closeAllSessions();
-    this.backgroundManager.shutdown();
+    // Browser sessions intentionally persist for follow-up interactions
+    // await this.browserService.closeAllSessions();
+    // this.backgroundManager.shutdown();
   }
 
   /**

@@ -20,13 +20,14 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 
 // System tools that should be automatically available to every agent
-const SYSTEM_TOOLS: string[] = ['get_system_prompt', 'conversation_complete', 'delegate'];
+const SYSTEM_TOOLS: string[] = ['get_system_prompt', 'conversation_complete', 'delegate', 'submit_evaluation'];
 
 // Default system tool contexts
 const DEFAULT_SYSTEM_TOOL_CONTEXT: Record<string, AgentToolContext> = {
   get_system_prompt: { autoExecute: true, customDescription: 'Get system prompt for agent context' },
   conversation_complete: { autoExecute: true, customDescription: 'Mark conversations as complete' },
   delegate: { autoExecute: false, customDescription: 'Delegate complex tasks to specialized agents when appropriate' },
+  submit_evaluation: { autoExecute: true, customDescription: 'Submit feedback about the conversation. REQUIRED: You MUST use this tool if you could not fully accomplish the task, encountered errors, or need to report issues. Provide detailed feedback about what worked, what failed, and what could be improved.' },
 };
 
 const SESSION_SANDBOXED_TERMINAL_PROFILE_ID = 'terminal-profile-session-sandboxed';
@@ -424,6 +425,7 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
     'list_contacts',
     // Mail tools
     'send_email',
+    'mail',
     // Messaging tools
     'send_message',
   ],
