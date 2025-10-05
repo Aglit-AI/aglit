@@ -31,6 +31,10 @@ export class SearchMapsTool extends BaseAppleTool {
     return 'apple';
   }
 
+  get requiredApp(): string | undefined {
+    return "Maps";
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

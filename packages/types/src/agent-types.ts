@@ -16,7 +16,7 @@ export type ToolName =
   | 'google_find_contact'
   | 'get_system_prompt'
   | 'conversation_complete'
-  | 'submit_feedback'
+  | 'submit_evaluation'
   | 'cite_document'
   | 'list_tool_names'
   | 'get_tool_details'
@@ -94,13 +94,13 @@ export interface AgentTool {
 }
 
 /**
- * Feedback submitted for agents or tools
+ * Evaluation submitted for agents or tools
  */
-export interface AgentToolFeedback {
+export interface AgentToolEvaluation {
   id: string;
   targetType: 'agent' | 'tool';
   targetId: string; // Agent ID or Tool ID
-  feedback: string;
+  evaluation: string;
   createdAt: string;
   addressed: boolean;
   addressedAt?: string;
@@ -108,6 +108,9 @@ export interface AgentToolFeedback {
     version?: string;
     chatId?: string;
     toolExecutionId?: string;
+    sessionId?: string;
+    summary?: string;
+    subscores?: Record<string, any>;
     [key: string]: any;
   };
 }

@@ -69,7 +69,7 @@ class ResumeApiTest {
   ): Promise<ApiResponse<T>> {
     const url = `${BASE_URL}${endpoint}`;
     this.log(`🚀 ${method} ${endpoint}`);
-    
+
     try {
       const response = await fetch(url, {
         method,
@@ -95,7 +95,7 @@ class ResumeApiTest {
 
   private async createChat(): Promise<Chat> {
     this.log('🆕 Creating new chat for resume analysis...');
-    
+
     const response = await this.apiCall<{ chat: Chat }>('POST', '/chats', {
       title: 'Resume Analysis Test',
       initialMessage: 'Find all resumes and make a table of name, school, year graduated, email, and current company. Rank them by who you think would be the best as a frontend engineer'
@@ -112,7 +112,7 @@ class ResumeApiTest {
 
   private async sendMessage(content: string): Promise<any> {
     this.log(`📤 Sending message to agent: "${content.substring(0, 100)}..."`);
-    
+
     const response = await this.apiCall('POST', `/agents/${AGENT_ID}/send`, {
       chatId: this.chatId,
       message: content,
@@ -129,7 +129,7 @@ class ResumeApiTest {
 
   private async getChat(): Promise<Chat> {
     const response = await this.apiCall<{ chat: Chat }>('GET', `/chats/${this.chatId}`);
-    
+
     if (!response.chat) {
       throw new Error('Failed to get chat');
     }
@@ -140,7 +140,7 @@ class ResumeApiTest {
   private async executeToolIfNeeded(chat: Chat): Promise<void> {
     // Check for pending tool executions in the latest message
     const latestMessage = chat.messages[chat.messages.length - 1];
-    
+
     if (!latestMessage || !latestMessage.toolExecutions) {
       return;
     }
@@ -151,7 +151,7 @@ class ResumeApiTest {
 
     for (const execution of pendingExecutions) {
       this.log(`🔧 Executing tool: ${execution.toolName} with args: ${JSON.stringify(execution.arguments).substring(0, 100)}...`);
-      
+
       try {
         const toolResponse = await this.apiCall('POST', `/agents/${AGENT_ID}/tools/execute`, {
           chatId: this.chatId,
@@ -182,20 +182,20 @@ class ResumeApiTest {
     }
 
     this.log(`👀 Monitoring ${this.delegatedChats.length} delegated chats...`);
-    
+
     for (const delegatedChatId of this.delegatedChats) {
       try {
         const delegatedChat = await this.apiCall<{ chat: Chat }>('GET', `/chats/${delegatedChatId}`);
-        
+
         if (delegatedChat.chat) {
           this.log(`📊 Delegated chat ${delegatedChatId}: ${delegatedChat.chat.messages.length} messages`);
-          
-          // Check if delegation is complete (has submit_feedback tool execution)
+
+          // Check if delegation is complete (has submit_evaluation tool execution)
           const lastMessage = delegatedChat.chat.messages[delegatedChat.chat.messages.length - 1];
           const hasCompletion = lastMessage?.toolExecutions?.some(
-            (te: any) => te.toolName === 'submit_feedback'
+            (te: any) => te.toolName === 'submit_evaluation'
           );
-          
+
           if (hasCompletion) {
             this.log(`🎉 Delegated chat ${delegatedChatId} completed!`);
           } else {
@@ -211,43 +211,43 @@ class ResumeApiTest {
 
   private async waitForProcessing(maxDuration: number = 300000): Promise<Chat> {
     const startTime = Date.now();
-    
+
     this.log(`⏳ Waiting for processing (max ${maxDuration/1000}s)...`);
-    
+
     while (Date.now() - startTime < maxDuration) {
       await new Promise(resolve => setTimeout(resolve, 5000)); // Check every 5 seconds
-      
+
       try {
         const chat = await this.getChat();
-        
+
         // Execute any pending tools
         await this.executeToolIfNeeded(chat);
-        
+
         // Monitor delegated chats
         await this.monitorDelegatedChats();
-        
+
         // Check if we have a table in the final response
         const hasTable = this.analyzeForTable(chat);
         if (hasTable) {
           this.log(`🎉 Resume table detected in chat!`);
           return chat;
         }
-        
+
         // Check if processing seems complete (no pending tool executions)
-        const hasPendingTools = chat.messages.some(msg => 
+        const hasPendingTools = chat.messages.some(msg =>
           msg.toolExecutions?.some(te => te.status === 'pending' || te.status === 'running')
         );
-        
+
         if (!hasPendingTools && chat.messages.length > 1) {
           this.log(`✅ Processing appears complete (no pending tools)`);
           return chat;
         }
-        
+
       } catch (error) {
         this.log(`⚠️ Error during monitoring: ${error}`);
       }
     }
-    
+
     // Return the last known state
     return await this.getChat();
   }
@@ -256,7 +256,7 @@ class ResumeApiTest {
     // Check all messages for table content
     for (const message of chat.messages) {
       const content = message.content.toLowerCase();
-      
+
       // Look for table indicators
       const hasTableStructure = (
         content.includes('name') && content.includes('school') && content.includes('frontend') ||
@@ -264,7 +264,7 @@ class ResumeApiTest {
         content.includes('table') && content.includes('resume') ||
         content.includes('rank') && content.includes('engineer')
       );
-      
+
       if (hasTableStructure) {
         this.log(`📊 Table structure found in message ${message.index}`);
         this.log(`📝 Content preview: ${message.content.substring(0, 200)}...`);
@@ -280,7 +280,7 @@ class ResumeApiTest {
     this.log(`Total messages: ${chat.messages.length}`);
     this.log(`Tool executions: ${this.toolExecutions.length}`);
     this.log(`Delegated chats: ${this.delegatedChats.length}`);
-    
+
     // Analyze messages
     this.log('\n💬 MESSAGE ANALYSIS:');
     chat.messages.forEach((msg, idx) => {
@@ -291,16 +291,16 @@ class ResumeApiTest {
         });
       }
     });
-    
+
     // Check for table content
     this.log('\n📋 TABLE ANALYSIS:');
     const hasTable = this.analyzeForTable(chat);
     this.log(`Table detected: ${hasTable ? '✅ YES' : '❌ NO'}`);
-    
+
     // Check for specific content
     this.log('\n🎯 CONTENT ANALYSIS:');
     const fullContent = chat.messages.map(m => m.content).join(' ').toLowerCase();
-    
+
     const contentChecks = {
       'google drive files': fullContent.includes('google drive') || fullContent.includes('drive'),
       'delegation workflow': this.delegatedChats.length > 0,
@@ -308,11 +308,11 @@ class ResumeApiTest {
       'ranking/evaluation': fullContent.includes('rank') || fullContent.includes('best') || fullContent.includes('frontend engineer'),
       'table structure': fullContent.includes('table') || fullContent.includes('|') || fullContent.includes('name'),
     };
-    
+
     Object.entries(contentChecks).forEach(([check, result]) => {
       this.log(`  ${check}: ${result ? '✅' : '❌'}`);
     });
-    
+
     // Variable substitution check
     if (chat.contextVariables && Object.keys(chat.contextVariables).length > 0) {
       this.log('\n🔧 CONTEXT VARIABLES:');
@@ -321,17 +321,17 @@ class ResumeApiTest {
         this.log(`  ${varName}`);
       });
     }
-    
+
     // Success assessment
     this.log('\n🏆 SUCCESS ASSESSMENT:');
     const delegationSuccess = this.delegatedChats.length > 0;
     const processingSuccess = this.toolExecutions.length > 0;
     const contentSuccess = hasTable || contentChecks['ranking/evaluation'];
-    
+
     this.log(`Delegation workflow: ${delegationSuccess ? '✅' : '❌'}`);
     this.log(`Tool processing: ${processingSuccess ? '✅' : '❌'}`);
     this.log(`Content generation: ${contentSuccess ? '✅' : '❌'}`);
-    
+
     const overallSuccess = delegationSuccess && processingSuccess && contentSuccess;
     this.log(`\n🎯 OVERALL: ${overallSuccess ? '🎉 SUCCESS' : '⚠️ PARTIAL SUCCESS'}`);
   }
@@ -339,22 +339,22 @@ class ResumeApiTest {
   async run(): Promise<void> {
     console.log('🚀 Starting Resume Delegation API Test');
     console.log('=====================================\n');
-    
+
     try {
       // Step 1: Create chat
       const chat = await this.createChat();
-      
+
       // Step 2: Send the resume analysis message
       await this.sendMessage(
         'Find all resumes and make a table of name, school, year graduated, email, and current company. Rank them by who you think would be the best as a frontend engineer'
       );
-      
+
       // Step 3: Wait for processing and monitor
       const finalChat = await this.waitForProcessing();
-      
+
       // Step 4: Analyze results
       this.analyzeResults(finalChat);
-      
+
     } catch (error) {
       this.log(`💥 Test failed with error: ${error}`);
       throw error;

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { BarChart3, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
@@ -28,8 +28,51 @@ export function AgentFeedback({ agent, versionHistory }: AgentEvaluationProps) {
   const [evaluationPage, setEvaluationPage] = useState(1);
   const [evaluationPageSize] = useState(3);
 
+  const [feedbackData, setFeedbackData] = useState<{
+    feedback: Array<{
+      id: string;
+      targetType: string;
+      targetId: string;
+      feedback: string;
+      createdAt: string;
+      addressed: boolean;
+      addressedAt?: string;
+      metadata?: any;
+    }>;
+    summary: {
+      total: number;
+      unaddressed: number;
+      addressed: number;
+    };
+  } | null>(null);
+
+  // Fetch feedback from API
+  useEffect(() => {
+    if (!agent?.id) return;
+
+    const fetchFeedback = async () => {
+      try {
+        console.log('[AgentFeedback] Fetching feedback for agent:', agent.id);
+        const response = await fetch(`http://localhost:49117/agents/${agent.id}/feedback?includeAddressed=true`);
+        console.log('[AgentFeedback] Response status:', response.status);
+        if (response.ok) {
+          const data = await response.json();
+          console.log('[AgentFeedback] Received feedback data:', data);
+          setFeedbackData(data);
+        }
+      } catch (error) {
+        console.error('[AgentFeedback] Failed to fetch feedback:', error);
+      }
+    };
+
+    fetchFeedback();
+  }, [agent?.id]);
+
   const evaluationEntries = useMemo(() => {
-    if (!agent?.id)
+    console.log('[AgentFeedback] Building evaluation entries. Agent ID:', agent?.id, 'Feedback data:', feedbackData);
+
+    if (!agent?.id || !feedbackData?.feedback) {
+      console.log('[AgentFeedback] No data available - returning empty array');
       return [] as Array<{
         id: string;
         summary: string;
@@ -40,7 +83,9 @@ export function AgentFeedback({ agent, versionHistory }: AgentEvaluationProps) {
         completedAt?: string;
         chatTitle?: string;
         agentVersion?: string;
+        subscores?: Record<string, any>;
       }>;
+    }
 
     const entries: Array<{
       id: string;
@@ -52,7 +97,27 @@ export function AgentFeedback({ agent, versionHistory }: AgentEvaluationProps) {
       completedAt?: string;
       chatTitle?: string;
       agentVersion?: string;
+      subscores?: Record<string, any>;
     }> = [];
+
+    // Transform feedback data into evaluation entries
+    feedbackData.feedback.forEach((item) => {
+      entries.push({
+        id: item.id,
+        summary: item.metadata?.summary || 'Feedback',
+        score: 0.75, // Default score since feedback doesn't include scores
+        rawScore: 75,
+        feedback: item.feedback,
+        toolsUsed: item.metadata?.toolsUsed || [],
+        completedAt: item.createdAt,
+        chatTitle: item.metadata?.chatTitle,
+        agentVersion: item.metadata?.version,
+        subscores: item.metadata?.subscores
+      });
+    });
+
+    console.log('[AgentFeedback] Built', entries.length, 'evaluation entries');
+
     // TODO: Repalce with new data structures
     // chats
     //   .filter(chat => {
@@ -490,7 +555,33 @@ export function AgentFeedback({ agent, versionHistory }: AgentEvaluationProps) {
                     </td>
                     <td className="px-4 py-3 align-top text-neutral-700 dark:text-neutral-200 text-xs">
                       {entry.feedback ? (
-                        entry.feedback
+                        <div>
+                          <div className="mb-2">{entry.feedback}</div>
+                          {entry.subscores && Object.keys(entry.subscores).length > 0 && (
+                            <div className="mt-2 pt-2 border-t border-neutral-200 dark:border-neutral-700">
+                              <div className="text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-1">
+                                Subscores:
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                {Object.entries(entry.subscores).map(([key, value]) => (
+                                  <div
+                                    key={key}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-neutral-100 dark:bg-neutral-800 text-xs"
+                                  >
+                                    <span className="font-medium text-neutral-700 dark:text-neutral-300">
+                                      {key}:
+                                    </span>
+                                    <span className="text-neutral-600 dark:text-neutral-400">
+                                      {typeof value === 'number'
+                                        ? (value > 1 ? Math.round(value) : Math.round(value * 100)) + '%'
+                                        : String(value)}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
                       ) : (
                         <span className="text-xs text-neutral-500">No feedback provided</span>
                       )}

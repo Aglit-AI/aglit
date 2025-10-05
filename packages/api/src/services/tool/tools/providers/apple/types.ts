@@ -69,7 +69,9 @@ export interface AppleTool {
     properties: Record<string, any>;
     required?: string[];
   };
+  readonly requiredApp: string | undefined; // macOS app name to auto-open, or undefined if none
 
   execute(args: any): Promise<CallToolResult>;
   validateArgs?(args: any): void;
+  ensureAppIsRunning?(appName: string): Promise<void>;
 }

@@ -1,5 +1,6 @@
 import { PathManager } from '@aglit-ai/types';
 import { exec, execFile } from 'child_process';
+import { screen } from 'electron';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
@@ -23,6 +24,7 @@ export interface BrowserSecurityOptions {
   electronMainPath?: string;
   startInFocus?: boolean;
   forkProfile?: boolean; // If true, clone profile data to isolated session directory
+  displayNumber?: number; // Which display/screen to open the window on (0 = primary, 1 = secondary, etc.)
 }
 
 export interface BrowserSession {
@@ -547,22 +549,9 @@ export class BrowserService {
       }
     }
 
-    // Check if there's already a session using the same browser profile
-    // Only reuse if NOT forking (forked sessions should be isolated)
-    const requestedProfileId = options.browserProfileId;
-    const shouldForkProfile = options.forkProfile || false;
-
-    if (requestedProfileId && !shouldForkProfile) {
-      const existingProfileSession = Array.from(this.sessions.values()).find(
-        session => session.browserProfileId === requestedProfileId && session.runtime === runtime
-      );
-
-      if (existingProfileSession) {
-        console.log(`🔗 [BrowserService] Reusing existing session ${existingProfileSession.sessionId} for browser profile: ${requestedProfileId}`);
-        this.updateAgentActiveSession(agentId, existingProfileSession.sessionId);
-        return existingProfileSession;
-      }
-    }
+    // Each new sessionId gets its own isolated browser instance with forked profile
+    // This ensures proper isolation between different agent sessions
+    // Note: If the same sessionId is requested again, it will be found above and reused
 
     // Check if we're reopening a previously closed session
     const sessionPath = this.getSessionFolderPath(sessionId, agentId);
@@ -590,7 +579,8 @@ export class BrowserService {
       allowedOrigins: optionsAllowedOrigins,
       electronMainPath,
       startInFocus = false,
-      forkProfile = false
+      forkProfile = true,  // Default to true - each sessionId gets isolated browser instance
+      displayNumber  // Which display/screen to open the window on
     } = options;
 
     const toolTimeout = Math.min(timeoutMs, BrowserService.TOOL_TIMEOUT_MS);
@@ -670,7 +660,8 @@ export class BrowserService {
               timeoutMs: toolTimeout,
               commonArgs,
               previousFrontmostProcess,
-              chromiumLauncher
+              chromiumLauncher,
+              displayNumber
             }));
           } catch (macLaunchError) {
             console.warn(`⚠️ [BrowserService] Background launch failed on macOS, falling back to standard launch:`, macLaunchError);
@@ -678,7 +669,7 @@ export class BrowserService {
               executablePath: chromePath,
               headless: false,
               args: [`--remote-debugging-port=${debuggingPort}`, ...commonArgs],
-              viewport: { width: 1280, height: 720 },
+              viewport: null, // Use full window size
               timeout: toolTimeout,
               recordVideo: {
                 dir: path.join(sessionProfilePath, 'recordings')
@@ -695,7 +686,7 @@ export class BrowserService {
             executablePath: chromePath,
             headless: false,
             args: [`--remote-debugging-port=${debuggingPort}`, ...commonArgs],
-            viewport: { width: 1280, height: 720 },
+            viewport: null, // Use full window size
             timeout: toolTimeout,
             recordVideo: {
               dir: path.join(sessionProfilePath, 'recordings')
@@ -778,7 +769,7 @@ export class BrowserService {
         this.sessionPorts.delete(sessionId);
       }
 
-      if (browserProfileId && !shouldForkProfile && this.isProfileInUseError(error)) {
+      if (browserProfileId && !forkProfile && this.isProfileInUseError(error)) {
         console.warn(`🔁 [BrowserService] Shared profile ${browserProfileId} is in use. Retrying session ${sessionId} with forked profile isolation.`);
 
         const retryOptions: BrowserSecurityOptions = {
@@ -791,6 +782,138 @@ export class BrowserService {
 
       console.error(`❌ [BrowserService] Failed to create ${runtime} session: ${error}`);
       throw error;
+    }
+  }
+
+  /**
+   * Create a new macOS Space and return its index
+   */
+  private async createNewSpace(): Promise<number | null> {
+    if (process.platform !== 'darwin') {
+      return null;
+    }
+
+    try {
+      // Use Mission Control to create a new Space
+      await execFileAsync('osascript', [
+        '-e',
+        'tell application "System Events" to tell process "Dock"',
+        '-e',
+        'set frontmost to true',
+        '-e',
+        'keystroke "F3" using {control down}',
+        '-e',
+        'delay 0.5',
+        '-e',
+        'click button 1 of group 1 of group 1', // Click "Add Desktop" button
+        '-e',
+        'delay 0.5',
+        '-e',
+        'keystroke "F3" using {control down}', // Exit Mission Control
+        '-e',
+        'end tell'
+      ]);
+
+      console.log('✅ [BrowserService] Created new macOS Space');
+
+      // Get the count of Spaces to determine the new Space number
+      const { stdout } = await execFileAsync('osascript', [
+        '-e',
+        'tell application "System Events" to tell process "Dock"',
+        '-e',
+        'return count of list 1 of group 1 of group 1',
+        '-e',
+        'end tell'
+      ]);
+
+      const spaceCount = parseInt(stdout.trim(), 10);
+      return isNaN(spaceCount) ? null : spaceCount;
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to create new Space: ${error}`);
+      return null;
+    }
+  }
+
+  /**
+   * Get window position arguments for a specific display
+   */
+  private getDisplayWindowPosition(displayNumber?: number): string[] {
+    if (displayNumber === undefined || displayNumber === 0) {
+      // Use primary display with maximized window
+      return ['--start-maximized'];
+    }
+
+    try {
+      const displays = screen.getAllDisplays();
+
+      if (displayNumber >= displays.length) {
+        console.warn(`⚠️ [BrowserService] Display ${displayNumber} not found, using primary display`);
+        return ['--start-maximized'];
+      }
+
+      const targetDisplay = displays[displayNumber];
+      const { x, y, width, height } = targetDisplay.bounds;
+
+      // Position window on the target display
+      return [
+        `--window-position=${x},${y}`,
+        `--window-size=${width},${height}`
+      ];
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to get display bounds: ${error}`);
+      return ['--start-maximized'];
+    }
+  }
+
+  /**
+   * Move Chrome window to a specific macOS Space
+   */
+  private async moveWindowToSpace(spaceNumber: number): Promise<void> {
+    if (process.platform !== 'darwin') {
+      return;
+    }
+
+    try {
+      // Wait a moment for the window to appear
+      await new Promise(resolve => setTimeout(resolve, 1000));
+
+      // Use Accessibility API to move the window
+      await execFileAsync('osascript', [
+        '-e',
+        'tell application "System Events"',
+        '-e',
+        `set theWindows to windows of application process "Google Chrome"`,
+        '-e',
+        'if (count of theWindows) > 0 then',
+        '-e',
+        'set theWindow to item 1 of theWindows',
+        '-e',
+        `set value of attribute "AXFullScreen" of theWindow to false`,
+        '-e',
+        'end if',
+        '-e',
+        'end tell',
+        '-e',
+        'tell application "System Events" to tell process "Dock"',
+        '-e',
+        'keystroke "F3" using {control down}',
+        '-e',
+        'delay 0.5',
+        '-e',
+        'end tell',
+        '-e',
+        `delay 0.2`,
+        '-e',
+        'tell application "System Events"',
+        '-e',
+        'keystroke "F3" using {control down}',
+        '-e',
+        'end tell'
+      ]);
+
+      console.log(`✅ [BrowserService] Moved window to Space ${spaceNumber}`);
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to move window to Space: ${error}`);
     }
   }
 
@@ -827,21 +950,28 @@ export class BrowserService {
     commonArgs: string[];
     previousFrontmostProcess: string | null;
     chromiumLauncher: typeof import('playwright')['chromium'];
+    displayNumber?: number;
   }): Promise<{ browser: Browser; context: BrowserContext; page: Page }>
   {
-    const { chromePath, sessionProfilePath, debuggingPort, timeoutMs, commonArgs, previousFrontmostProcess, chromiumLauncher } = params;
+    const { chromePath, sessionProfilePath, debuggingPort, timeoutMs, commonArgs, previousFrontmostProcess, chromiumLauncher, displayNumber } = params;
 
     if (process.platform !== 'darwin') {
       throw new Error('launchMacBackgroundChrome can only be used on macOS');
     }
 
     const chromeAppPath = path.dirname(path.dirname(path.dirname(chromePath)));
+    const displayArgs = this.getDisplayWindowPosition(displayNumber);
+
+    if (displayNumber !== undefined && displayNumber > 0) {
+      console.log(`🖥️ [BrowserService] Opening browser on display ${displayNumber}`);
+    }
+
     const chromeArgs = [
       `--remote-debugging-port=${debuggingPort}`,
       `--user-data-dir=${sessionProfilePath}`,
       '--no-first-run',
       '--no-default-browser-check',
-      '--window-size=1280,720',
+      ...displayArgs, // Use display-specific positioning
       ...commonArgs
     ];
 
@@ -876,11 +1006,7 @@ export class BrowserService {
       page = await context.newPage();
     }
 
-    try {
-      await page.setViewportSize({ width: 1280, height: 720 });
-    } catch (viewportError) {
-      console.warn(`⚠️ [BrowserService] Unable to set viewport size: ${viewportError}`);
-    }
+    // Viewport size automatically matches window size when viewport: null is set
 
     context.setDefaultTimeout(timeoutMs);
     context.setDefaultNavigationTimeout(timeoutMs);
@@ -950,13 +1076,7 @@ export class BrowserService {
         throw new Error('Electron application did not create a window');
       }
 
-      if (!launchingBundle) {
-        try {
-          await page.setViewportSize({ width: 1280, height: 720 });
-        } catch (viewportError) {
-          console.warn(`⚠️ [BrowserService] Unable to set Electron viewport size: ${viewportError}`);
-        }
-      }
+      // Viewport size automatically matches window size
 
       const context = page.context();
       return { context, page, electronApp };
@@ -1000,8 +1120,8 @@ const startUrl = process.env.PLAYWRIGHT_ELECTRON_START_URL || 'about:blank';
 
 function createWindow() {
   const win = new BrowserWindow({
-    width: 1280,
-    height: 720,
+    width: 1920,
+    height: 1080,
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -1286,6 +1406,24 @@ app.on('window-all-closed', () => {
 
     console.log(`✅ [BrowserService] Hybrid page capture completed: current logs in root, historical in ${path.basename(capturePath)}`);
     return capturePath;
+  }
+
+  /**
+   * Trigger background page capture (fire-and-forget)
+   * Use this helper in browser tools after state-changing operations
+   */
+  triggerBackgroundCapture(sessionId: string, url?: string, toolName?: string): void {
+    (async () => {
+      try {
+        const logPrefix = toolName ? `[${toolName}]` : '[BackgroundCapture]';
+        console.log(`📄 ${logPrefix} Starting background capture for session: ${sessionId}`);
+        await this.saveFullPageCapture(sessionId, url);
+        await this.takeTraceSnapshot(sessionId);
+        console.log(`✅ ${logPrefix} Background capture completed`);
+      } catch (error) {
+        console.warn(`⚠️ ${toolName || 'BackgroundCapture'} Background capture failed:`, error);
+      }
+    })();
   }
 
   /**

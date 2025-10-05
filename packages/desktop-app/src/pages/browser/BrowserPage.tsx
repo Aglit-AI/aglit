@@ -1,4 +1,4 @@
-import { Edit3, Globe, History, Info, RotateCcw, Shield, Trash2 } from 'lucide-react';
+import { Edit3, Globe, History, Info, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, PageFooter, TabConfig, TwoPaneLayout, type FooterAction } from '../../components/layouts';
@@ -100,6 +100,7 @@ export function BrowserPage() {
   const [newProfileDescription, setNewProfileDescription] = useState('');
   const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [isClosingAllBrowsers, setIsClosingAllBrowsers] = useState(false);
   const [editingProfile, setEditingProfile] = useState<BrowserProfile | null>(null);
   const [showEditModal, setShowEditModal] = useState(false);
   const [editProfileName, setEditProfileName] = useState('');
@@ -459,6 +460,34 @@ export function BrowserPage() {
     setSecuritySaveSignal(prev => prev + 1);
   }, [hasUnsavedChanges, isSelectedProfileDefault, profileInfoSaving, securitySaving]);
 
+  const handleCloseAllBrowsers = async () => {
+    try {
+      setIsClosingAllBrowsers(true);
+      console.log('Closing all browser sessions...');
+
+      await api.call({
+        method: 'POST',
+        path: '/agents/root-agent/tools/execute',
+        body: {
+          params: {
+            name: '1p_close_browser',
+            arguments: {
+              closeAll: true
+            }
+          }
+        }
+      });
+
+      toast.success('All browser sessions closed successfully');
+      setShowSettingsModal(false);
+    } catch (error) {
+      console.error('Failed to close all browsers:', error);
+      toast.error('Failed to close all browser sessions');
+    } finally {
+      setIsClosingAllBrowsers(false);
+    }
+  };
+
   const leftFooterActions: FooterAction[] = selectedProfile ? [
     {
       id: 'reset',
@@ -537,6 +566,15 @@ export function BrowserPage() {
         <ListSidebar
           title="Browsers"
           description="Manage browser profiles and security settings for automated browser tasks"
+          headerActions={
+            <button
+              onClick={() => setShowSettingsModal(true)}
+              className="p-1.5 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
+              title="Browser Settings"
+            >
+              <Settings size={16} />
+            </button>
+          }
           items={filteredProfiles}
           selectedId={selectedProfileId}
           onSelect={setSelectedProfileId}
@@ -732,6 +770,43 @@ export function BrowserPage() {
                 className="px-4 py-2 text-sm font-medium text-white bg-sky-600 hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
               >
                 Save Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Browser Settings Modal */}
+      {showSettingsModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white dark:bg-neutral-800 rounded-lg p-6 w-96 max-w-md mx-4">
+            <h3 className="text-lg font-semibold mb-4 text-neutral-900 dark:text-neutral-100">Browser Settings</h3>
+
+            <div className="space-y-4">
+              <div className="p-4 bg-neutral-50 dark:bg-neutral-700/50 rounded-lg">
+                <h4 className="text-sm font-medium mb-2 text-neutral-900 dark:text-neutral-100">
+                  Close All Browser Sessions
+                </h4>
+                <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-4">
+                  This will close all active browser sessions including all forked profile instances. This action cannot be undone.
+                </p>
+                <button
+                  onClick={handleCloseAllBrowsers}
+                  disabled={isClosingAllBrowsers}
+                  className="w-full px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors flex items-center justify-center gap-2"
+                >
+                  <Trash2 size={16} />
+                  {isClosingAllBrowsers ? 'Closing...' : 'Close All Browsers'}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-3 mt-6">
+              <button
+                onClick={() => setShowSettingsModal(false)}
+                className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-lg transition-colors"
+              >
+                Close
               </button>
             </div>
           </div>

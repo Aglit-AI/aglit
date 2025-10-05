@@ -31,6 +31,10 @@ export class SendEmailTool extends BaseAppleTool {
     return 'apple';
   }
 
+  get requiredApp(): string | undefined {
+    return "Mail";
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

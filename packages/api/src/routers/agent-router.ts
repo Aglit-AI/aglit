@@ -7,7 +7,7 @@ import { container } from 'tsyringe';
 
 import { AgentConfig, AgentExamplePhrase, AgentToolContext, ApiKey, CompareVersionsResponse, PathManager } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
-import { FeedbackStorageService } from '../services/agent/feedback-storage-service';
+import { EvaluationStorageService } from '../services/agent/evaluation-storage-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { AgentChatService } from '../services/legacy/agent-chat-service';
@@ -47,7 +47,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const remoteAccessService = deps.remoteAccessService || container.resolve<RemoteAccessService>('RemoteAccessService');
   const apiKeyService = deps.apiKeyService || container.resolve<ApiKeyService>('ApiKeyService');
   const storageManager = container.resolve<FileStorageManager>('StorageManager');
-  const feedbackStorageService = container.resolve(FeedbackStorageService);
+  const evaluationStorageService = container.resolve(EvaluationStorageService);
 
   // Get all agents handler
   const getAllAgentsHandler = async (req: any, res: any) => {
@@ -94,11 +94,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       // Enhance agent with remote access status from RemoteAccessService
       const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agent.id);
 
-      // Check for feedback and generate example phrases
-      const feedback = await feedbackStorageService.getFeedback('agent', agent.id, false);
-      const examplePhrases: AgentExamplePhrase[] = feedback.length > 0
-        ? [{ phrase: feedback[0].feedback, safeForAutoLaunch: false }]
-        : [];
+      // Example phrases (feedback now only appears in Feedback tab)
+      const examplePhrases: AgentExamplePhrase[] = [];
 
       // Return agent with embedded tools data, remote access status, and example phrases
       const agentWithTools = {
@@ -1010,6 +1007,27 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
     }
   };
 
+
+  // Agent evaluation handlers
+  const getAgentEvaluationsHandler = async (req: Request, res: Response) => {
+    try {
+      const { agentId } = req.params;
+      const includeAddressed = req.query.includeAddressed === 'true';
+
+      // Get evaluations from EvaluationStorageService
+      const evaluations = await evaluationStorageService.getEvaluations('agent', agentId, includeAddressed);
+      const summary = await evaluationStorageService.getEvaluationSummary('agent', agentId);
+
+      res.json({
+        success: true,
+        evaluations,
+        summary
+      });
+    } catch (error) {
+      console.error('Failed to get agent evaluations:', error);
+      res.status(500).json({ error: 'Failed to get agent evaluations' });
+    }
+  };
 
   const ansiRegex = /[\u001B\u009B][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
 
@@ -2809,6 +2827,11 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       path: '/:agentId/status',
       method: 'GET',
       handler: getAgentStatusHandler
+    },
+    {
+      path: '/:agentId/evaluations',
+      method: 'GET',
+      handler: getAgentEvaluationsHandler
     }
   ]);
 

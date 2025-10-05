@@ -36,8 +36,8 @@ export function ToolFeedback({ toolId, toolName }: ToolFeedbackProps) {
     //     try {
     //       const parsed = JSON.parse(message.content);
 
-    //       // Only process submit_feedback tool
-    //       if (parsed?.toolName !== 'submit_feedback') return;
+    //       // Only process submit_evaluation tool
+    //       if (parsed?.toolName !== 'submit_evaluation') return;
 
     //       const feedbackData = parsed?._meta?.feedback;
     //       if (!feedbackData || typeof feedbackData !== 'object') return;

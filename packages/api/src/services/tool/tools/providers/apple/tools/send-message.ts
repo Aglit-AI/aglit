@@ -31,6 +31,10 @@ export class SendMessageTool extends BaseAppleTool {
     return 'apple';
   }
 
+  get requiredApp(): string | undefined {
+    return "Messages";
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

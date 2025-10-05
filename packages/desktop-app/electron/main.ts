@@ -39,7 +39,7 @@ import {
   ChatGPTDesktopManager,
   ChatService,
   ClaudeDesktopManager,
-  FeedbackStorageService,
+  EvaluationStorageService,
   // Routers
   createAgentRouter,
   createBrowserProfileRouter,
@@ -373,10 +373,10 @@ async function initializeServices() {
       container.registerInstance('AgentManagementService', agentManagementService);
       console.log('✅ Agent management service initialized and agents loaded from disk');
 
-      // Initialize FeedbackStorageService
-      const feedbackStorageService = new FeedbackStorageService(storageManager);
-      container.registerInstance('FeedbackStorageService', feedbackStorageService);
-      console.log('✅ Feedback storage service initialized');
+      // Initialize EvaluationStorageService
+      const evaluationStorageService = new EvaluationStorageService(storageManager);
+      container.registerInstance('EvaluationStorageService', evaluationStorageService);
+      console.log('✅ Evaluation storage service initialized');
 
       // Initialize RSA service for secure remote access (needed by OAuthCredentialService)
       const rsaKeyManager = new RSAKeyManagerService(storageManager as any);

@@ -25,39 +25,39 @@ export const ToastNotification: React.FC<ToastNotificationProps> = ({ toast, onC
   const getIcon = () => {
     switch (toast.type) {
       case 'success':
-        return <CheckCircle className="h-5 w-5 text-green-600 dark:text-green-400 flex-shrink-0" />;
+        return <CheckCircle className="h-5 w-5 text-green-600 dark:text-green-500 flex-shrink-0" />;
       case 'error':
-        return <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-400 flex-shrink-0" />;
+        return <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-500 flex-shrink-0" />;
       case 'info':
-        return <Info className="h-5 w-5 text-blue-600 dark:text-blue-400 flex-shrink-0" />;
+        return <Info className="h-5 w-5 text-blue-600 dark:text-blue-500 flex-shrink-0" />;
       default:
-        return <CheckCircle className="h-5 w-5 text-green-600 dark:text-green-400 flex-shrink-0" />;
+        return <CheckCircle className="h-5 w-5 text-green-600 dark:text-green-500 flex-shrink-0" />;
     }
   };
 
   const getBgColor = () => {
     switch (toast.type) {
       case 'success':
-        return 'bg-green-50 border-green-200 dark:bg-green-900 dark:border-green-800';
+        return 'bg-gray-50 border-green-300/50 dark:bg-neutral-800 dark:border-green-700/30';
       case 'error':
-        return 'bg-red-50 border-red-200 dark:bg-red-900 dark:border-red-800';
+        return 'bg-gray-50 border-red-300/50 dark:bg-neutral-800 dark:border-red-700/30';
       case 'info':
-        return 'bg-blue-50 border-blue-200 dark:bg-blue-900 dark:border-blue-800';
+        return 'bg-gray-50 border-blue-300/50 dark:bg-neutral-800 dark:border-blue-700/30';
       default:
-        return 'bg-green-50 border-green-200 dark:bg-green-900 dark:border-green-800';
+        return 'bg-gray-50 border-green-300/50 dark:bg-neutral-800 dark:border-green-700/30';
     }
   };
 
   const getTextColor = () => {
     switch (toast.type) {
       case 'success':
-        return 'text-green-800 dark:text-green-200';
+        return 'text-gray-700 dark:text-gray-300';
       case 'error':
-        return 'text-red-800 dark:text-red-200';
+        return 'text-gray-700 dark:text-gray-300';
       case 'info':
-        return 'text-blue-800 dark:text-blue-200';
+        return 'text-gray-700 dark:text-gray-300';
       default:
-        return 'text-green-800 dark:text-green-200';
+        return 'text-gray-700 dark:text-gray-300';
     }
   };
 

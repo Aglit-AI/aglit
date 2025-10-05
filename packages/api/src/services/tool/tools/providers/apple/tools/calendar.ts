@@ -31,6 +31,10 @@ export class CalendarTool extends BaseAppleTool {
     return 'apple';
   }
 
+  get requiredApp(): string | undefined {
+    return "Calendar";
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

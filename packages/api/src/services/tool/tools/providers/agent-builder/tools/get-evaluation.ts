@@ -1,33 +1,33 @@
-import { AgentToolFeedback, CallToolResult } from '@aglit-ai/types';
+import { AgentToolEvaluation, CallToolResult } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 /**
- * Tool for retrieving feedback about agents or tools
- * Use this to get improvement suggestions and user feedback
+ * Tool for retrieving evaluation about agents or tools
+ * Use this to get improvement suggestions and user evaluation
  */
-export class GetFeedbackTool extends BaseAgentBuilderTool {
-  // Feedback service will be injected via setDependencies
-  protected feedbackService?: any;
+export class GetEvaluationTool extends BaseAgentBuilderTool {
+  // Evaluation service will be injected via setDependencies
+  protected evaluationService?: any;
 
   get id(): string {
-    return 'get_feedback';
+    return 'get_evaluation';
   }
 
   get name(): string {
-    return 'Get Feedback';
+    return 'Get Evaluation';
   }
 
   get description(): string {
-    return 'Retrieve feedback for an agent or tool. Returns all feedback entries including suggestions, issues, and improvement ideas. You can filter to show only unaddressed feedback. Use this before updating an agent or tool to incorporate user feedback.';
+    return 'Retrieve evaluation for an agent or tool. Returns all evaluation entries including suggestions, issues, and improvement ideas. You can filter to show only unaddressed evaluation. Use this before updating an agent or tool to incorporate user evaluation.';
   }
 
   get shortDescription(): string {
-    return 'Retrieve feedback for agents or tools';
+    return 'Retrieve evaluation for agents or tools';
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'Feedback'];
+    return ['Agent', 'Development', 'Evaluation'];
   }
 
   get providerId(): string {
@@ -41,20 +41,20 @@ export class GetFeedbackTool extends BaseAgentBuilderTool {
         targetType: {
           type: 'string',
           enum: ['agent', 'tool'],
-          description: 'Whether to get feedback for an agent or a tool'
+          description: 'Whether to get evaluation for an agent or a tool'
         },
         targetId: {
           type: 'string',
-          description: 'The ID of the agent or tool to get feedback for'
+          description: 'The ID of the agent or tool to get evaluation for'
         },
         includeAddressed: {
           type: 'boolean',
-          description: 'Whether to include feedback that has already been addressed. Default is true (show all feedback)',
+          description: 'Whether to include evaluation that has already been addressed. Default is true (show all evaluation)',
           default: true
         },
         limit: {
           type: 'number',
-          description: 'Maximum number of feedback entries to return. If not specified, returns all feedback.',
+          description: 'Maximum number of evaluation entries to return. If not specified, returns all evaluation.',
         }
       },
       required: ['targetType', 'targetId'] as string[]
@@ -67,18 +67,18 @@ export class GetFeedbackTool extends BaseAgentBuilderTool {
       properties: {
         success: {
           type: 'boolean',
-          description: 'Whether feedback was retrieved successfully'
+          description: 'Whether evaluation was retrieved successfully'
         },
-        feedback: {
+        evaluation: {
           type: 'array',
-          description: 'Array of feedback entries',
+          description: 'Array of evaluation entries',
           items: {
             type: 'object',
             properties: {
               id: { type: 'string' },
               targetType: { type: 'string' },
               targetId: { type: 'string' },
-              feedback: { type: 'string' },
+              evaluation: { type: 'string' },
               createdAt: { type: 'string' },
               addressed: { type: 'boolean' },
               addressedAt: { type: 'string' },
@@ -88,7 +88,7 @@ export class GetFeedbackTool extends BaseAgentBuilderTool {
         },
         summary: {
           type: 'object',
-          description: 'Summary of feedback counts',
+          description: 'Summary of evaluation counts',
           properties: {
             total: { type: 'number' },
             unaddressed: { type: 'number' },
@@ -97,32 +97,32 @@ export class GetFeedbackTool extends BaseAgentBuilderTool {
         },
         examplePhrase: {
           type: 'string',
-          description: 'Example phrase from the most recent unaddressed feedback (for UI display)'
+          description: 'Example phrase from the most recent unaddressed evaluation (for UI display)'
         }
       },
-      required: ['success', 'feedback', 'summary'] as string[]
+      required: ['success', 'evaluation', 'summary'] as string[]
     };
   }
 
   /**
-   * Set dependencies including the feedback service
+   * Set dependencies including the evaluation service
    */
   public setDependencies(
     toolsProviderService?: any,
     agentManagementService?: any,
     userToolsService?: any,
-    feedbackService?: any
+    evaluationService?: any
   ): void {
-    super.setDependencies(toolsProviderService, agentManagementService, userToolsService, feedbackService);
-    this.feedbackService = feedbackService;
+    super.setDependencies(toolsProviderService, agentManagementService, userToolsService, evaluationService);
+    this.evaluationService = evaluationService;
   }
 
   async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       const { targetType, targetId, includeAddressed = true, limit } = args;
 
-      if (!this.feedbackService) {
-        return this.createErrorResult('Feedback service not available');
+      if (!this.evaluationService) {
+        return this.createErrorResult('Evaluation service not available');
       }
 
       if (!targetType || !targetId) {
@@ -133,64 +133,64 @@ export class GetFeedbackTool extends BaseAgentBuilderTool {
         return this.createErrorResult('targetType must be either "agent" or "tool"');
       }
 
-      this.logExecution('Retrieving feedback', {
+      this.logExecution('Retrieving evaluation', {
         targetType,
         targetId,
         includeAddressed,
         limit
       });
 
-      // Get feedback from storage service
-      let feedback = await this.feedbackService.getFeedback(targetType, targetId, includeAddressed);
+      // Get evaluation from storage service
+      let evaluation = await this.evaluationService.getEvaluations(targetType, targetId, includeAddressed);
 
       // Apply limit if specified
       if (limit && typeof limit === 'number' && limit > 0) {
-        feedback = feedback.slice(0, limit);
+        evaluation = evaluation.slice(0, limit);
       }
 
       // Get summary
-      const summary = await this.feedbackService.getFeedbackSummary(targetType, targetId);
+      const summary = await this.evaluationService.getEvaluationSummary(targetType, targetId);
 
-      // Get latest unaddressed feedback for example phrase
-      const latestUnaddressed = await this.feedbackService.getLatestUnaddressedFeedback(targetType, targetId, 1);
+      // Get latest unaddressed evaluation for example phrase
+      const latestUnaddressed = await this.evaluationService.getLatestUnaddressedEvaluation(targetType, targetId, 1);
       const examplePhrase = latestUnaddressed.length > 0
-        ? this.truncateForExample(latestUnaddressed[0].feedback)
+        ? this.truncateForExample(latestUnaddressed[0].evaluation)
         : undefined;
 
       const result = {
         success: true,
-        feedback,
+        evaluation,
         summary,
         examplePhrase,
-        message: `Retrieved ${feedback.length} feedback entries for ${targetType} ${targetId} (${summary.unaddressed} unaddressed)`
+        message: `Retrieved ${evaluation.length} evaluation entries for ${targetType} ${targetId} (${summary.unaddressed} unaddressed)`
       };
 
       // Format the output message
-      let outputMessage = `Retrieved ${feedback.length} feedback entries for ${targetType} ${targetId}\n\n`;
+      let outputMessage = `Retrieved ${evaluation.length} evaluation entries for ${targetType} ${targetId}\n\n`;
       outputMessage += `Summary:\n`;
       outputMessage += `- Total: ${summary.total}\n`;
       outputMessage += `- Unaddressed: ${summary.unaddressed}\n`;
       outputMessage += `- Addressed: ${summary.addressed}\n\n`;
 
-      if (feedback.length > 0) {
-        outputMessage += `Feedback entries:\n\n`;
-        feedback.forEach((f: AgentToolFeedback, idx: number) => {
+      if (evaluation.length > 0) {
+        outputMessage += `Evaluation entries:\n\n`;
+        evaluation.forEach((f: AgentToolEvaluation, idx: number) => {
           outputMessage += `${idx + 1}. [${f.addressed ? 'ADDRESSED' : 'UNADDRESSED'}] (${f.createdAt})\n`;
           outputMessage += `   ID: ${f.id}\n`;
-          outputMessage += `   ${f.feedback}\n\n`;
+          outputMessage += `   ${f.evaluation}\n\n`;
         });
       } else {
-        outputMessage += `No feedback found for this ${targetType}.\n`;
+        outputMessage += `No evaluation found for this ${targetType}.\n`;
       }
 
       return this.createSuccessResult(result, outputMessage);
     } catch (error) {
-      return this.createErrorResult(`Failed to retrieve feedback: ${error}`);
+      return this.createErrorResult(`Failed to retrieve evaluation: ${error}`);
     }
   }
 
   /**
-   * Truncate feedback text for example phrase display
+   * Truncate evaluation text for example phrase display
    */
   private truncateForExample(text: string, maxLength: number = 60): string {
     if (text.length <= maxLength) {

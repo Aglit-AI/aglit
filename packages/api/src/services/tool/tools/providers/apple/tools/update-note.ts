@@ -31,6 +31,10 @@ export class UpdateNoteTool extends BaseAppleTool {
     return 'apple';
   }
 
+  get requiredApp(): string | undefined {
+    return "Notes";
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,
