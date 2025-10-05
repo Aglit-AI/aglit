@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { inject, injectable } from 'tsyringe';
 
+import type { ToolId } from '@aglit-ai/types';
 import {
   AgentConfig,
   AgentExamplePhrase,
@@ -18,7 +19,6 @@ import { AGENT_INTERFACE_REFERENCE } from '../../generated/agent-interface-refer
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { ToolsProviderService } from '../tool/tools-provider-service';
-import type { ToolId } from '@aglit-ai/types';
 
 // System tools that should be automatically available to every agent
 const SYSTEM_TOOLS: ToolId[] = ['1p_system_get_system_prompt', '1p_system_submit_evaluation', '1p_system_delegate', '1p_system_submit_evaluation'];
@@ -181,118 +181,6 @@ const AGENT_BUILDER: AgentConfig = {
     '1p_agent_builder_update_tool',
     '1p_agent_builder_test_tool',
   ],
-  toolIdToAgentSpecificToolContext: {
-    delegate: {
-      customDescription: 'Delegate complex tool authoring tasks to the Tool Builder agent.',
-      autoExecute: true,
-      toolMetadata: {
-        id: '1p_system_delegate',
-        name: '1p_system_delegate',
-        description: 'Delegate to the Tool Builder agent for focused tool-creation workflows.',
-        providerId: 'system',
-        category: 'Delegation',
-        inputSchema: {
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            targetAgentId: {
-              type: 'string',
-              enum: ['tool-builder'],
-              default: 'tool-builder',
-              description: 'ID of the agent that will execute the delegated request.',
-              'x-type': 'id'
-            },
-            targetAgentName: {
-              type: 'string',
-              enum: ['Tool Builder'],
-              default: 'Tool Builder',
-              description: 'Friendly name for the delegated agent.'
-            },
-            request: {
-              type: 'string',
-              minLength: 1,
-              maxLength: 4000,
-              description: 'Detailed instructions for the Tool Builder agent to execute.'
-            },
-            parentChatId: {
-              type: 'string',
-              minLength: 1,
-              description: 'ID of the chat initiating the delegation.',
-              'x-type': 'id'
-            },
-            userId: {
-              type: 'string',
-              description: 'User context for delegation.',
-              'x-type': 'id'
-            },
-            reconnect: {
-              type: 'boolean',
-              description: 'Set to true when polling an existing delegated chat.',
-              default: false
-            },
-            delegatedChatId: {
-              type: 'string',
-              minLength: 1,
-              description: 'Existing delegated chat ID to reconnect to.',
-              'x-type': 'id'
-            }
-          },
-          required: ['targetAgentId', 'targetAgentName', 'parentChatId', 'request'],
-          allOf: [
-            {
-              if: {
-                properties: { reconnect: { const: true } },
-                required: ['reconnect']
-              },
-              then: {
-                required: ['delegatedChatId']
-              }
-            },
-            {
-              if: {
-                properties: { delegatedChatId: { type: 'string' } },
-                required: ['delegatedChatId']
-              },
-              then: {
-                required: ['reconnect']
-              }
-            }
-          ]
-        },
-        outputSchema: {
-          type: 'object',
-          properties: {
-            delegatedChatId: {
-              type: 'string',
-              description: 'Identifier of the delegated chat that was created or inspected.',
-              'x-type': 'id'
-            },
-            parentChatId: {
-              type: 'string',
-              description: 'The parent chat for the delegation.',
-              'x-type': 'id'
-            },
-            reconnectHint: {
-              type: 'boolean',
-              description: 'Indicates if the tool recommends reconnect usage.'
-            },
-            sleepSeconds: {
-              type: 'number',
-              description: 'Suggested delay before the next status check.'
-            },
-            isComplete: {
-              type: 'boolean',
-              description: 'Whether the delegated chat reports completion.'
-            },
-            messageCount: {
-              type: 'number',
-              description: 'Current message count in the delegated chat.'
-            }
-          }
-        }
-      }
-    }
-  },
 }
 
 const WEB_DEVELOPMENT_AGENT: AgentConfig = {
@@ -336,7 +224,6 @@ const WEB_DEVELOPMENT_AGENT: AgentConfig = {
     '1p_terminal_close_terminal',
     '1p_terminal_terminal_snapshot',
   ],
-  toolIdToAgentSpecificToolContext: {},
 }
 
 
@@ -376,7 +263,6 @@ const BROWSER_EXPLORER: AgentConfig = {
     '1p_terminal_terminal_type',
     '1p_terminal_view_terminal'
   ],
-  toolIdToAgentSpecificToolContext: {},
 }
 
 const EXECUTIVE_ASSISTANT: AgentConfig = {
@@ -426,7 +312,6 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
   securityConfig: {
     terminalProfileId: SESSION_SANDBOXED_TERMINAL_PROFILE_ID
   },
-  toolIdToAgentSpecificToolContext: {},
 }
 
 const TERMINAL_EXPLORER: AgentConfig = {
@@ -454,7 +339,6 @@ const TERMINAL_EXPLORER: AgentConfig = {
     '1p_terminal_close_terminal',
     '1p_terminal_terminal_snapshot',
   ],
-  toolIdToAgentSpecificToolContext: {},
 }
 
 // Root agent with dynamic tool access - gets all available tools from ToolsProviderService
@@ -546,7 +430,6 @@ const TOOL_BUILDER: AgentConfig = {
     '1p_terminal_close_terminal',
     '1p_terminal_terminal_snapshot',
   ],
-  toolIdToAgentSpecificToolContext: {}
 }
 
 const ROOT_AGENT: AgentConfig = {
@@ -558,12 +441,6 @@ const ROOT_AGENT: AgentConfig = {
   tags: ['default', 'system'],
   categories: ['Default'],
   toolIds: [], // Will be populated dynamically from ToolsProviderService
-  toolIdToAgentSpecificToolContext: {
-    browse_website: {
-      autoExecute: true,
-      customDescription: 'Launch browser sessions for automation and browsing'
-    }
-  },
   hidden: true // Hidden from UI - system agent for internal use only
 }
 
@@ -1426,157 +1303,6 @@ export class AgentManagementService {
     });
 
     return clonedAgent;
-  }
-
-  // Programmatic tool execution method for MCP and other non-Express use cases
-  async executeToolForAgent(
-    agentId: string,
-    toolName: string,
-    args: Record<string, any>,
-    version?: string,
-    sessionId?: string
-  ): Promise<CallToolResult> {
-    // Agent access validation
-    const agentConfig = version
-      ? await this.getAgentByVersion(agentId, version)
-      : await this.getAgent(agentId);
-
-    if (!agentConfig) {
-      const versionInfo = version ? ` version ${version}` : '';
-      throw new Error(`Agent${versionInfo} not found`);
-    }
-
-    // Tool access validation (bypass for root-agent)
-    const hasAccess = agentConfig.toolIds.includes(toolName as ToolId) || agentId === 'root-agent';
-    const toolsProviderService = this.requireToolsProviderService();
-    const tool = await toolsProviderService.getTool(toolName);
-    if (!hasAccess) {
-      if (!tool) {
-        throw new Error(`Tool ${toolName} does not exist`);
-      }
-      throw new Error(`Agent ${agentId} does not have access to tool: ${toolName}`);
-    }
-
-    if (!tool) {
-      throw new Error(`Tool ${toolName} does not exist`);
-    }
-
-    // Use new executeTool method that extracts provider from tool ID
-    return toolsProviderService.executeTool(
-      toolName,  // toolName is now the full tool ID (e.g., "1p_open_browser")
-      args,
-      {
-        agentId,
-        sessionId,
-      }
-    );
-  }
-
-  // Streaming version of executeAgentTool for real-time updates
-  async executeAgentToolStreaming(req: Request, res: Response) {
-    try {
-      const { agentId } = req.params;
-      const { toolName, arguments: args } = req.body;
-      const sessionIdFromMeta = typeof req.body?._meta?.sessionId === 'string' ? req.body._meta.sessionId : undefined;
-      const sessionIdFromBody = typeof req.body?.sessionId === 'string' ? req.body.sessionId : undefined;
-      const sessionIdFromContext = typeof req.body?.context?.sessionId === 'string' ? req.body.context.sessionId : undefined;
-      const requestSessionId = sessionIdFromMeta || sessionIdFromBody || sessionIdFromContext;
-      const requestToolContext = this.extractToolContext({
-        toolContext: req.body?.toolContext,
-        securitySettings: req.body?.securitySettings,
-      });
-
-      if (!toolName) {
-        res.status(400).json({ error: 'toolName is required' });
-        return;
-      }
-
-      // Look up agent tools from the agent management service with DEFAULT_AGENTS fallback
-      const agentConfig = await this.getAgent(agentId);
-      if (!agentConfig) {
-        res.status(404).json({ error: 'Agent not found' });
-        return;
-      }
-
-      const toolsProviderService = this.requireToolsProviderService();
-      const agenttoolIds = agentConfig.toolIds;
-
-      // Check if tool is in agent's static configuration (bypass for root-agent)
-      const hasStaticAccess = agenttoolIds.includes(toolName) || agentId === 'root-agent';
-
-      // If not in static config, check if it's a dynamically loaded tool that the agent should have access to
-      const toolExists = await toolsProviderService.getTool(toolName);
-
-      if (!hasStaticAccess && !toolExists) {
-        res.status(403).json({
-          error: `Agent ${agentId} does not have access to tool: ${toolName}`,
-          availableTools: agenttoolIds,
-        });
-        return;
-      }
-
-      // For dynamically loaded tools, agent must have explicit access
-      if (!hasStaticAccess && toolExists) {
-        res.status(403).json({
-          error: `Agent ${agentId} does not have access to tool: ${toolName}`,
-          availableTools: agenttoolIds,
-        });
-        return;
-      }
-
-      // Set up Server-Sent Events streaming
-      res.writeHead(200, {
-        'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache',
-        'Connection': 'keep-alive',
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'Cache-Control',
-      });
-
-      try {
-        // Execute the tool without streaming support using typed method
-        const tool = await toolsProviderService.getTool(toolName);
-        if (!tool) {
-          throw new Error(`Tool ${toolName} does not exist`);
-        }
-
-        const result = await toolsProviderService.executeTool(
-          toolName,  // Use toolName which is the full tool ID
-          args,
-          {
-            agentId,
-            toolContext: requestToolContext,
-            sessionId: requestSessionId
-          }
-        );
-
-        const resultSizeKB = Math.round(JSON.stringify(result || {}).length / 1024);
-
-        // Send only the final result
-        const event = JSON.stringify({ type: 'result', data: result, timestamp: Date.now() });
-        res.write(`data: ${event}\n\n`);
-
-      } catch (toolError: any) {
-        console.error(`Tool execution error for ${toolName}:`, toolError);
-        const event = JSON.stringify({
-          type: 'error',
-          data: {
-            error: toolError.message || 'Tool execution failed',
-            stack: toolError.stack
-          },
-          timestamp: Date.now()
-        });
-        res.write(`data: ${event}\n\n`);
-      } finally {
-        res.end();
-      }
-
-    } catch (error: any) {
-      console.error('Stream setup error:', error);
-      if (!res.headersSent) {
-        res.status(500).json({ error: 'Failed to start tool execution stream' });
-      }
-    }
   }
 
   async executeAgentTool(req: Request, res: Response) {

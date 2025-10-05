@@ -1,10 +1,10 @@
-import { Request, Response } from 'express';
-import { SessionHistoryService } from '../services/session-history-service';
-import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { SessionHistoryQuery } from '@aglit-ai/types';
+import { Request, Response } from 'express';
+import { SessionsService } from '../services/sessions-service';
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface SessionHistoryRouterDependencies {
-  sessionHistoryService: SessionHistoryService;
+  sessionHistoryService: SessionsService;
 }
 
 /**
@@ -19,11 +19,11 @@ export function createSessionHistoryRouter(
 
   const baseRouter = new BaseRouter({
     ...config,
-    prefix: 'session-history'
+    prefix: 'sessions'
   });
 
   /**
-   * GET /session-history/recent
+   * GET /sessions/recent
    * Get recent conversations across all agents
    */
   const getRecentConversationsHandler = async (req: Request, res: Response) => {
@@ -53,7 +53,7 @@ export function createSessionHistoryRouter(
   };
 
   /**
-   * GET /session-history/agent/:agentId
+   * GET /sessions/agent/:agentId
    * Get conversations for a specific agent
    */
   const getAgentConversationsHandler = async (req: Request, res: Response) => {
@@ -85,7 +85,7 @@ export function createSessionHistoryRouter(
   };
 
   /**
-   * GET /session-history/session/:sessionId
+   * GET /sessions/:sessionId
    * Get full conversation details for a specific session
    */
   const getSessionConversationHandler = async (req: Request, res: Response) => {
@@ -125,7 +125,7 @@ export function createSessionHistoryRouter(
   };
 
   /**
-   * POST /session-history/refresh
+   * POST /sessions/refresh
    * Force refresh of session history cache
    */
   const refreshSessionHistoryHandler = async (req: Request, res: Response) => {
@@ -157,7 +157,7 @@ export function createSessionHistoryRouter(
   };
 
   /**
-   * DELETE /session-history/all
+   * DELETE /sessions/all
    * Delete all agent session data from filesystem
    */
   const deleteAllSessionsHandler = async (req: Request, res: Response) => {
@@ -179,7 +179,7 @@ export function createSessionHistoryRouter(
   };
 
   /**
-   * GET /session-history/session/:sessionId/errors
+   * GET /sessions/:sessionId/errors
    * Get errored tool executions for a specific session
    */
   const getSessionErrorsHandler = async (req: Request, res: Response) => {
@@ -231,7 +231,7 @@ export function createSessionHistoryRouter(
   };
 
   /**
-   * GET /session-history/summaries
+   * GET /sessions/summaries
    * Get conversation summaries (lightweight version for sidebar)
    */
   const getConversationSummariesHandler = async (req: Request, res: Response) => {

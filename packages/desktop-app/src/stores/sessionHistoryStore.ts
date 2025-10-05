@@ -1,5 +1,5 @@
-import { create } from 'zustand';
 import { ConversationSummary, SessionConversation } from '@aglit-ai/types';
+import { create } from 'zustand';
 import api from '../hooks/api';
 
 interface SessionHistoryState {
@@ -43,7 +43,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         lastScanTime: string;
       }>({
         method: 'GET',
-        path: `/session-history/summaries?${queryParams.toString()}`
+        path: `/sessions/summaries?${queryParams.toString()}`
       });
 
       if (result.success) {
@@ -73,7 +73,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         conversation: SessionConversation;
       }>({
         method: 'GET',
-        path: `/session-history/session/${sessionId}?agentId=${agentId}`
+        path: `/sessions/${sessionId}?agentId=${agentId}`
       });
 
       if (result.success) {
@@ -96,7 +96,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     try {
       await api.call({
         method: 'POST',
-        path: '/session-history/refresh',
+        path: '/sessions/refresh',
         body: {}
       });
 

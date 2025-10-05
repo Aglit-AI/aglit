@@ -1,6 +1,6 @@
 import analyticsService from '@/analytics';
 import { AgentConfig, SessionConversation } from '@aglit-ai/types';
-import { Bot, Play, RefreshCcw, Send } from 'lucide-react';
+import { Play } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import api from '../hooks/api';
@@ -10,9 +10,8 @@ import { useAgentStore } from '../stores/agentStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { MCPTool } from '../types/toolTypes';
 import { ensureAskPrefix } from '../utils/messagePrefix';
-import { BuilderHighlightsPanel, BuilderHighlight, ToolHighlight, AgentHighlight } from './BuilderHighlightsPanel';
+import { AgentHighlight, BuilderHighlight, ToolHighlight } from './BuilderHighlightsPanel';
 import { Dialog } from './Dialog';
-import { EnhancementSummaryCard } from './EnhancementSummaryCard';
 import { SessionViewerDialog, ThinkingLogEntry } from './SessionViewerDialog';
 
 type Provider = 'claude' | 'codex';
@@ -851,11 +850,7 @@ export function AgentSessionDialog({
         startTime: new Date(),
         lastActivity: new Date(),
         title: normalizedInitial ? normalizedInitial.substring(0, 60) + (normalizedInitial.length > 60 ? '...' : '') : 'New Session',
-        messages: normalizedInitial && !autoLaunch ? [{
-          role: 'user',
-          content: normalizedInitial,
-          timestamp: new Date()
-        }] : [],
+        messages: [],
         toolExecutions: [],
         metadata: { provider }
       };
@@ -1116,7 +1111,7 @@ export function AgentSessionDialog({
       let streamingAccumulator = '';
       let streamError: Error | null = null;
 
-      const processEvent = (event: any, { throwOnError }: { throwOnError: boolean }) => {
+      const processEvent = async (event: any, { throwOnError }: { throwOnError: boolean }) => {
         if (!event || typeof event !== 'object') {
           return;
         }
@@ -1265,9 +1260,31 @@ export function AgentSessionDialog({
 
           // Check if tool requires approval
           const toolId = event.data?.toolName;
-          const requiresApproval = agent && toolId
-            ? (agent.toolIdToAgentSpecificToolContext?.[toolId]?.autoExecute === false)
-            : false;
+          let requiresApproval = false;
+
+          if (agent && toolId) {
+            // Check agent-specific override first
+            const agentOverride = agent.toolIdToAgentSpecificToolContext?.[toolId];
+            if (agentOverride && agentOverride.autoExecute !== undefined) {
+              requiresApproval = agentOverride.autoExecute !== true;
+              console.log(`🔍 [AgentSessionDialog] Tool ${toolId} has agent override autoExecute:`, agentOverride.autoExecute, '→ requiresApproval:', requiresApproval);
+            } else {
+              // No agent override - fetch tool definition and check base autoExecute
+              try {
+                const toolsResponse = await api.call<{ tools?: any[] }>({
+                  method: 'GET',
+                  path: '/user/tools'
+                });
+                const tool = toolsResponse.tools?.find((t: any) => t.id === toolId || t.name === toolId);
+                // Only auto-execute if explicitly true (fail-safe)
+                requiresApproval = tool?.autoExecute !== true;
+                console.log(`🔍 [AgentSessionDialog] Tool ${toolId} base autoExecute:`, tool?.autoExecute, '→ requiresApproval:', requiresApproval);
+              } catch (error) {
+                console.warn('⚠️ [AgentSessionDialog] Failed to fetch tool definition, assuming requires approval:', error);
+                requiresApproval = true; // Fail-safe
+              }
+            }
+          }
 
           if (requiresApproval) {
             console.log('⚠️ [AgentSessionDialog] Tool requires approval:', toolId);
@@ -1605,7 +1622,7 @@ export function AgentSessionDialog({
           conversation: SessionConversation;
         }>({
           method: 'GET',
-          path: `/session-history/session/${finalSessionId}?agentId=${agentId}`
+          path: `/sessions/${finalSessionId}?agentId=${agentId}`
         });
 
         if (result.success && result.conversation) {

@@ -2416,13 +2416,13 @@ Each subfolder represents a page navigation with timestamp and URL:
 - \`external-asset-references.json\` - References to external assets (not downloaded)
 - \`page-metadata.json\` - Page information and capture stats
 
-### session-history.json
+### sessions.json
 Timeline of all page navigations in this session with timestamps.
 
 ## Analysis Priorities
 
 ### 1. User Journey Analysis
-- Check \`session-history.json\` for navigation timeline
+- Check \`sessions.json\` for navigation timeline
 - Compare page captures to understand user flow
 - Look for patterns in page transitions
 

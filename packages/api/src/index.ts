@@ -7,13 +7,11 @@
 export { createAgentRouter, killExecuteOneShotProcess } from './routers/agent-router';
 export { createBrowserProfileRouter } from './routers/browser-profile-router';
 export { createGeminiRouter } from './routers/gemini-router';
-export { createChatRouter } from './routers/legacy/chat-router';
-export { createModelRouter } from './routers/legacy/model-router';
 export { createMCPHttpRouter } from './routers/mcp-http-router';
 // MCP SDK OAuth integration completed - files removed
 export { createProxyRouter } from './routers/proxy-router';
 export { createRemoteAccessRouter } from './routers/remote-access-router';
-export { createSessionHistoryRouter } from './routers/session-history-router';
+export { createSessionHistoryRouter } from './routers/sessions-router';
 export { createSetupRouter } from './routers/setup-router';
 export { createSubscriptionRouter } from './routers/subscription-router';
 export { createSystemRouter } from './routers/system-router';
@@ -43,7 +41,7 @@ export { ProxyService } from './services/legacy/proxy-service';
 export { BrowserProfileService } from './services/profile/browser-profile-service';
 export { TerminalProfileService } from './services/profile/terminal-profile-service';
 export { OAuthCredentialService } from './services/remote/oauth-credential-service';
-export { SessionHistoryService } from './services/session-history-service';
+export { SessionsService } from './services/sessions-service';
 export { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';
 export { TaskService } from './services/task/task-service';
 export { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
