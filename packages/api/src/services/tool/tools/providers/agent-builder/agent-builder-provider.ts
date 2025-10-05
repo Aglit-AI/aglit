@@ -11,16 +11,17 @@ import { ToolsProviderService } from '../../../tools-provider-service';
 import { BaseAgentBuilderTool } from './base-agent-builder-tool';
 
 // Import individual tool classes
-import { ClearFeedbackTool } from './tools/clear-feedback';
+import { ClearEvaluationTool } from './tools/clear-evaluation';
 import { CreateAgentTool } from './tools/create-agent';
 import { CreateToolTool } from './tools/create-tool';
 import { ExecuteToolTool } from './tools/execute-tool';
 import { GetAgentTool } from './tools/get-agent';
-import { GetFeedbackTool } from './tools/get-feedback';
+import { GetEvaluationTool } from './tools/get-evaluation';
 import { GetToolDetailsTool } from './tools/get-tool-details';
 import { IntegrateWithMcpTool } from './tools/integrate-with-mcp';
 import { ListAgentsTool } from './tools/list-agents';
 import { ListToolNamesTool } from './tools/list-tool-names';
+import { SubmitEvaluationTool } from './tools/submit-evaluation';
 import { TestToolTool } from './tools/test-tool';
 import { UpdateAgentTool } from './tools/update-agent';
 import { UpdateToolTool } from './tools/update-tool';
@@ -48,18 +49,18 @@ export class AgentBuilderProvider {
   private toolsProviderService?: ToolsProviderService;
   private agentManagementService?: any;
   private userToolsService?: LocalToolsProviderService;
-  private feedbackService?: any;
+  private evaluationService?: any;
 
   constructor(
     @inject(delay(() => ToolsProviderService)) toolsProviderService?: ToolsProviderService,
     @inject('AgentManagementService') agentManagementService?: any,
     @inject(delay(() => LocalToolsProviderService)) userToolsService?: LocalToolsProviderService,
-    @inject('FeedbackStorageService') feedbackService?: any
+    @inject('EvaluationStorageService') evaluationService?: any
   ) {
     this.toolsProviderService = toolsProviderService;
     this.agentManagementService = agentManagementService;
     this.userToolsService = userToolsService;
-    this.feedbackService = feedbackService;
+    this.evaluationService = evaluationService;
 
     // Register all agent builder tools dynamically
     this.registerTools([
@@ -74,8 +75,9 @@ export class AgentBuilderProvider {
       UpdateToolTool,
       TestToolTool,
       IntegrateWithMcpTool,
-      GetFeedbackTool,
-      ClearFeedbackTool
+      SubmitEvaluationTool,
+      GetEvaluationTool,
+      ClearEvaluationTool
     ]);
 
     console.log(`🔧 [AgentBuilderProvider] Initialized with ${this.tools.size} agent builder tools`);
@@ -101,7 +103,7 @@ export class AgentBuilderProvider {
         }
 
         // Set dependencies for the tool
-        tool.setDependencies?.(this.toolsProviderService, this.agentManagementService, this.userToolsService, this.feedbackService);
+        tool.setDependencies?.(this.toolsProviderService, this.agentManagementService, this.userToolsService, this.evaluationService);
 
         // Register by both ID and name for compatibility
         this.tools.set(tool.id, tool);
@@ -145,7 +147,7 @@ export class AgentBuilderProvider {
       }
 
       // Ensure dependencies are set (in case delayed injection resolved after construction)
-      tool.setDependencies?.(this.toolsProviderService, this.agentManagementService, this.userToolsService, this.feedbackService);
+      tool.setDependencies?.(this.toolsProviderService, this.agentManagementService, this.userToolsService, this.evaluationService);
 
       // Validate arguments using tool's validation method
       if (tool.validateArgs) {
@@ -180,16 +182,16 @@ export class AgentBuilderProvider {
     toolsProviderService?: ToolsProviderService,
     agentManagementService?: any,
     userToolsService?: LocalToolsProviderService,
-    feedbackService?: any
+    evaluationService?: any
   ): void {
     this.toolsProviderService = toolsProviderService;
     this.agentManagementService = agentManagementService;
     this.userToolsService = userToolsService;
-    this.feedbackService = feedbackService;
+    this.evaluationService = evaluationService;
 
     for (const tool of this.tools.values()) {
       if (typeof tool.setDependencies === 'function') {
-        tool.setDependencies(this.toolsProviderService, this.agentManagementService, this.userToolsService, this.feedbackService);
+        tool.setDependencies(this.toolsProviderService, this.agentManagementService, this.userToolsService, this.evaluationService);
       }
     }
 

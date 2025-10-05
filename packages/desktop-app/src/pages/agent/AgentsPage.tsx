@@ -23,7 +23,7 @@ import { useAgentStore } from '../../stores/agentStore';
 import { MCPTool } from '../../types/toolTypes';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
-import { AgentFeedback } from './components/tabs/AgentFeedback';
+import { AgentEvaluation } from './components/tabs/AgentEvaluation';
 import { ApiKeysTab } from './components/tabs/ApiKeysTab';
 import { DetailsTab } from './components/tabs/DetailsTab';
 import { IntegrationsTab } from './components/tabs/IntegrationsTab';
@@ -312,8 +312,8 @@ const VersionsTabContent = ({ item }: { item: Agent }) => (
   <VersionsTab item={item} />
 );
 
-const FeedbackTabContent = ({ item }: { item: Agent }) => (
-  <AgentFeedback agent={item} />
+const EvaluationTabContent = ({ item }: { item: Agent }) => (
+  <AgentEvaluation agent={item} />
 );
 
 interface IntegrationsTabContentProps {
@@ -1346,7 +1346,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         onPhraseClick: (phrase) => { void handleEnhanceAgent(phrase.phrase); },
         disabled: current.isDefault,
         examplePhrases: [
-          { phrase: 'Address the feedback to improve the agent' },
+          { phrase: 'Address the evaluations to improve the agent' },
           { phrase: 'Improve the agent\'s response quality' },
           { phrase: 'Make it handle edge cases better' },
         ],
@@ -1458,10 +1458,10 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       component: VersionsTabContent,
     },
     {
-      id: 'feedback',
-      label: 'Feedback',
+      id: 'evaluations',
+      label: 'Evaluations',
       icon: <MessageSquare size={16} />,
-      component: FeedbackTabContent,
+      component: EvaluationTabContent,
     },
   ], [
     detailsFormData,

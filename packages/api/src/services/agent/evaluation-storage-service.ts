@@ -44,60 +44,71 @@ export class EvaluationStorageService {
   }
 
   /**
-   * Submit evaluation for an agent or tool
+   * Submit evaluation for an agent
    */
   async submitEvaluation(
-    targetType: 'agent' | 'tool',
-    targetId: string,
+    agentId: string,
     evaluation: string,
     metadata?: {
       version?: string;
+      agentVersion?: string;
       chatId?: string;
       toolExecutionId?: string;
       sessionId?: string;
       summary?: string;
+      overallScore?: number;
       subscores?: Record<string, any>;
       [key: string]: any;
     }
   ): Promise<AgentToolEvaluation> {
     const evaluationEntry: AgentToolEvaluation = {
-      id: `${targetType}-${targetId}-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
-      targetType,
-      targetId,
+      id: `agent-${agentId}-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
+      targetType: 'agent',
+      targetId: agentId,
       evaluation,
       createdAt: new Date().toISOString(),
       addressed: false,
       metadata,
     };
 
-    const key = `${targetType}:${targetId}`;
+    const key = agentId;
     const existing = this.evaluationCache.get(key) || [];
     existing.push(evaluationEntry);
     this.evaluationCache.set(key, existing);
 
     await this.saveEvaluationCache();
 
-    console.log(`✅ [EvaluationStorageService] Submitted evaluation for ${targetType} ${targetId}:`, evaluationEntry.id);
+    console.log(`✅ [EvaluationStorageService] Submitted evaluation for agent ${agentId} (version: ${metadata?.agentVersion || 'N/A'}):`, evaluationEntry.id);
 
     return evaluationEntry;
   }
 
   /**
-   * Get all evaluations for a specific agent or tool
+   * Get all evaluations for a specific agent
+   * Optionally filter by version
    */
   async getEvaluations(
-    targetType: 'agent' | 'tool',
-    targetId: string,
-    includeAddressed: boolean = true
+    agentId: string,
+    includeAddressed: boolean = true,
+    version?: string
   ): Promise<AgentToolEvaluation[]> {
-    const key = `${targetType}:${targetId}`;
-    const evaluations = this.evaluationCache.get(key) || [];
+    const evaluations = this.evaluationCache.get(agentId) || [];
 
+    let filtered = evaluations;
+
+    // Filter by addressed status
     if (!includeAddressed) {
-      return evaluations.filter(f => !f.addressed);
+      filtered = filtered.filter(f => !f.addressed);
     }
 
-    return evaluations;
+    // Filter by version if specified
+    if (version) {
+      filtered = filtered.filter(f =>
+        f.metadata?.agentVersion === version || f.metadata?.version === version
+      );
+    }
+
+    return filtered;
   }
 
   /**
@@ -139,13 +150,12 @@ export class EvaluationStorageService {
   }
 
   /**
-   * Get a summary of evaluation counts
+   * Get a summary of evaluation counts for an agent
    */
   async getEvaluationSummary(
-    targetType: 'agent' | 'tool',
-    targetId: string
+    agentId: string
   ): Promise<{ total: number; unaddressed: number; addressed: number }> {
-    const evaluations = await this.getEvaluations(targetType, targetId);
+    const evaluations = await this.getEvaluations(agentId, true);
     const unaddressed = evaluations.filter(f => !f.addressed).length;
 
     return {
@@ -163,24 +173,23 @@ export class EvaluationStorageService {
     targetId: string,
     limit: number = 1
   ): Promise<AgentToolEvaluation[]> {
-    const evaluations = await this.getEvaluations(targetType, targetId, false);
+    const evaluations = await this.getEvaluations(targetId, false);
     return evaluations
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
       .slice(0, limit);
   }
 
   /**
-   * Delete all evaluations for a target (used when deleting agents/tools)
+   * Delete all evaluations for an agent
    */
-  async deleteEvaluationsForTarget(targetType: 'agent' | 'tool', targetId: string): Promise<number> {
-    const key = `${targetType}:${targetId}`;
-    const evaluations = this.evaluationCache.get(key);
+  async deleteEvaluationsForAgent(agentId: string): Promise<number> {
+    const evaluations = this.evaluationCache.get(agentId);
     const count = evaluations?.length || 0;
 
-    this.evaluationCache.delete(key);
+    this.evaluationCache.delete(agentId);
     await this.saveEvaluationCache();
 
-    console.log(`✅ [EvaluationStorageService] Deleted ${count} evaluation entries for ${targetType} ${targetId}`);
+    console.log(`✅ [EvaluationStorageService] Deleted ${count} evaluation entries for agent ${agentId}`);
 
     return count;
   }

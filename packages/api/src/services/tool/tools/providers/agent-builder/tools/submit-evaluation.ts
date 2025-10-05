@@ -38,39 +38,18 @@ export class SubmitEvaluationTool extends BaseAgentBuilderTool {
     return {
       type: 'object' as const,
       properties: {
-        targetType: {
-          type: 'string',
-          enum: ['agent', 'tool'],
-          description: 'Whether this evaluation is for an agent or a tool'
-        },
-        targetId: {
-          type: 'string',
-          description: 'The ID of the agent or tool this evaluation is about'
-        },
-        evaluation: {
+        summary: {
           type: 'string',
           description: 'The evaluation message. Be specific and actionable - describe what could be improved, what is working well, or what issues were encountered.'
+        },
+        overallScore: {
+          type: 'number',
+          description: "The overall score based on how well the user's request was fulfilled"
         },
         metadata: {
           type: 'object',
           description: 'Optional metadata about the evaluation context. Session ID is automatically added from MCP context.',
           properties: {
-            version: {
-              type: 'string',
-              description: 'Version of the agent or tool this evaluation is about'
-            },
-            chatId: {
-              type: 'string',
-              description: 'Chat ID where the issue was encountered (if applicable)'
-            },
-            toolExecutionId: {
-              type: 'string',
-              description: 'Tool execution ID related to this evaluation (if applicable)'
-            },
-            summary: {
-              type: 'string',
-              description: 'Brief summary of the evaluation (used in UI display)'
-            },
             subscores: {
               type: 'object',
               description: 'Optional subscores as key-value pairs (e.g., {"accuracy": 0.8, "completeness": 0.9, "relevance": 0.75}). Values can be numeric (0-1 or 0-100) or any type.',
@@ -79,7 +58,7 @@ export class SubmitEvaluationTool extends BaseAgentBuilderTool {
           }
         }
       },
-      required: ['targetType', 'targetId', 'evaluation'] as string[]
+      required: ['summary', 'overallScore'] as string[]
     };
   }
 
@@ -119,38 +98,51 @@ export class SubmitEvaluationTool extends BaseAgentBuilderTool {
 
   async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
-      const { targetType, targetId, evaluation, metadata = {} } = args;
+      const { summary, overallScore, metadata = {} } = args;
 
       if (!this.evaluationService) {
         return this.createErrorResult('Evaluation service not available');
       }
 
-      if (!targetType || !targetId || !evaluation) {
-        return this.createErrorResult('targetType, targetId, and evaluation are required');
+      if (!summary || overallScore === undefined) {
+        return this.createErrorResult('summary and overallScore are required');
       }
 
-      if (targetType !== 'agent' && targetType !== 'tool') {
-        return this.createErrorResult('targetType must be either "agent" or "tool"');
-      }
+      // Infer targetType and targetId from context
+      // Default to 'agent' type with the current agent ID
+      const targetType = 'agent';
+      const targetId = context?.agentId || 'unknown';
 
-      // Automatically add sessionId from MCP context if available
+      // Normalize overallScore to 0-1 range
+      let normalizedScore = Number(overallScore);
+      if (normalizedScore > 1) {
+        normalizedScore = normalizedScore / 100;
+      }
+      normalizedScore = Math.max(0, Math.min(1, normalizedScore));
+
+      // Build enriched metadata with sessionId, overallScore, and subscores
       const enrichedMetadata = {
         ...metadata,
-        sessionId: context?.sessionId || metadata.sessionId
+        summary, // Store summary in metadata for easy access
+        overallScore: normalizedScore,
+        sessionId: context?.sessionId || metadata.sessionId,
+        agentId: context?.agentId,
+        subscores: metadata.subscores || {}
       };
 
       this.logExecution('Submitting evaluation', {
         targetType,
         targetId,
-        evaluationLength: evaluation.length,
+        summaryLength: summary.length,
+        overallScore: normalizedScore,
         sessionId: enrichedMetadata.sessionId
       });
 
       // Submit evaluation to the storage service
+      // Use summary as the evaluation text
       const evaluationEntry = await this.evaluationService.submitEvaluation(
-        targetType,
-        targetId,
-        evaluation,
+        targetId, // agentId
+        summary, // Store summary as the main evaluation text
         enrichedMetadata
       );
 
@@ -161,9 +153,13 @@ export class SubmitEvaluationTool extends BaseAgentBuilderTool {
         evaluationEntry
       };
 
+      const subscoresText = metadata.subscores && Object.keys(metadata.subscores).length > 0
+        ? `\nSubscores: ${JSON.stringify(metadata.subscores, null, 2)}`
+        : '';
+
       return this.createSuccessResult(
         result,
-        `Evaluation submitted successfully:\n\nEvaluation ID: ${evaluationEntry.id}\nTarget: ${targetType} ${targetId}\nCreated: ${evaluationEntry.createdAt}\nSession ID: ${enrichedMetadata.sessionId || 'N/A'}\n\nYou can retrieve this evaluation later using the get_evaluation tool.`
+        `Evaluation submitted successfully:\n\nEvaluation ID: ${evaluationEntry.id}\nTarget: ${targetType} ${targetId}\nOverall Score: ${Math.round(normalizedScore * 100)}%${subscoresText}\nCreated: ${evaluationEntry.createdAt}\nSession ID: ${enrichedMetadata.sessionId || 'N/A'}\n\nYou can retrieve this evaluation later using the get_evaluation tool.`
       );
     } catch (error) {
       return this.createErrorResult(`Failed to submit evaluation: ${error}`);

@@ -6,7 +6,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
-import { FeedbackStorageService } from '../../../../agent/feedback-storage-service';
+import { EvaluationStorageService } from '../../../../agent/evaluation-storage-service';
 import { ChatService } from '../../../../legacy/chat-service';
 import { ProviderTool, ToolExecutionContext } from '../../../tool-provider-types';
 
@@ -18,7 +18,7 @@ export class SystemToolsProvider {
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
     @inject('ChatService') private chatService: ChatService,
-    @inject('FeedbackStorageService') private feedbackService: FeedbackStorageService
+    @inject('EvaluationStorageService') private evaluationService: EvaluationStorageService
   ) {
   }
 
@@ -129,8 +129,8 @@ export class SystemToolsProvider {
         }
       },
       {
-        id: 'submit_evaluation',
-        name: 'submit_evaluation',
+        id: 'submit_feedback',
+        name: 'submit_feedback',
         description: 'Submit feedback about the conversation or a specific tool. REQUIRED: You MUST use this tool before you submit your final response to the user. If you could not fully accomplish the task, encountered errors, blocked operations, or ran into any issues, emphasize those. Provide detailed feedback about what worked, what failed, and what could be improved to help diagnose and fix problems.',
         shortDescription: 'Submit feedback (required if task incomplete)',
         categories: ['System'],
@@ -192,7 +192,7 @@ export class SystemToolsProvider {
       case 'delegate':
         return this.delegateTask(args);
 
-      case 'submit_evaluation':
+      case 'submit_feedback':
         return this.submitFeedback(args, context);
 
       case 'conversation_complete':
@@ -281,38 +281,39 @@ export class SystemToolsProvider {
         historyLength: conversationHistory?.length || 0
       });
 
-      // Store feedback using FeedbackStorageService
-      const feedbackEntry = await this.feedbackService.submitFeedback(
-        toolId ? 'tool' : 'agent',
-        toolId || context?.agentId || 'unknown',
-        feedback || summary || 'No feedback provided',
+      // Store evaluation using EvaluationStorageService
+      const agentId = context?.agentId || 'unknown';
+      const evaluationEntry = await this.evaluationService.submitEvaluation(
+        agentId,
+        feedback || summary || 'No evaluation provided',
         {
           summary,
           agentId: context?.agentId,
           sessionId: context?.sessionId,
-          conversationHistory: conversationHistory ? JSON.stringify(conversationHistory) : undefined
+          conversationHistory: conversationHistory ? JSON.stringify(conversationHistory) : undefined,
+          toolId // Store which tool the feedback was about
         }
       );
 
       return {
         content: [{
           type: 'text',
-          text: `✅ Feedback submitted successfully!\n\nFeedback ID: ${feedbackEntry.id}\nSummary: ${summary}\n\nFeedback: ${feedback}${toolId ? `\n\nTool: ${toolId}` : ''}\n\nThank you for helping improve the system!`
+          text: `✅ Feedback submitted successfully!\n\nFeedback ID: ${evaluationEntry.id}\nSummary: ${summary}\n\nFeedback: ${feedback}${toolId ? `\n\nTool: ${toolId}` : ''}\n\nThank you for helping improve the system!`
         }],
         isError: false,
         _meta: {
-          toolName: 'submit_evaluation',
+          toolName: 'submit_feedback',
           feedback: {
             status: 'success',
             type: 'feedback',
-            id: feedbackEntry.id,
+            id: evaluationEntry.id,
             summary,
             feedback,
             toolId,
             conversationHistory,
             agentId: context?.agentId,
             sessionId: context?.sessionId,
-            timestamp: feedbackEntry.createdAt
+            timestamp: evaluationEntry.createdAt
           }
         }
       };
