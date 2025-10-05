@@ -8,11 +8,11 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
  */
 export class IntegrateWithMcpTool extends BaseAgentBuilderTool {
   get id(): string {
-    return 'integrate_with_mcp';
+    return '1p_agent_builder_integrate_with_mcp';
   }
 
   get name(): string {
-    return 'Integrate with MCP';
+    return '1p_agent_builder_integrate_with_mcp';
   }
 
   get description(): string {

@@ -1,8 +1,10 @@
-import { SessionConversation } from '@aglit-ai/types';
+import { AgentConfig, SessionConversation } from '@aglit-ai/types';
 import { Bot, ChevronDown, ChevronUp, MessageCircle, Send, Wrench, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
+import { MCPTool } from '../types/toolTypes';
+import { BuilderHighlightsPanel, BuilderHighlight } from './BuilderHighlightsPanel';
 import { EnhancementSummaryCard } from './EnhancementSummaryCard';
 import MarkdownRenderer from './MarkdownRenderer';
 
@@ -47,6 +49,19 @@ interface SessionViewerDialogProps {
     delegatedChatId?: string;
     startedAt: Date;
   } | null;
+  builderType?: 'agent' | 'tool' | null;
+  builderHighlights?: BuilderHighlight[];
+  builderSyncing?: boolean;
+  onTestTool?: (tool: MCPTool) => void;
+  onTestAgent?: (agent: AgentConfig) => void;
+  pendingToolApproval?: {
+    toolExecutionId: string;
+    toolName: string;
+    arguments: Record<string, any>;
+    timestamp: Date;
+  } | null;
+  onApproveTool?: (toolExecutionId: string) => Promise<void>;
+  onRejectTool?: (toolExecutionId: string) => Promise<void>;
 }
 
 export function SessionViewerDialog({
@@ -68,7 +83,15 @@ export function SessionViewerDialog({
   viewMode = 'full',
   examplePhrases = [],
   enhancementSummary = null,
-  delegationState = null
+  delegationState = null,
+  builderType = null,
+  builderHighlights = [],
+  builderSyncing = false,
+  onTestTool,
+  onTestAgent,
+  pendingToolApproval = null,
+  onApproveTool,
+  onRejectTool
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [showRawJson, setShowRawJson] = useState<Set<number>>(new Set());
@@ -350,10 +373,12 @@ export function SessionViewerDialog({
   const modelLabel = session.metadata.model ?? 'default';
 
   const content = (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-      <div className="relative w-full max-w-4xl max-h-[90vh] m-4 bg-slate-900 rounded-2xl shadow-2xl border border-slate-700 flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-2 sm:p-4">
+      <div className={`relative w-full ${builderType ? 'max-w-6xl' : 'max-w-4xl'} max-h-[95vh] sm:max-h-[90vh] ${builderType ? 'flex flex-col lg:flex-row gap-2 sm:gap-4' : ''}`}>
+        {/* Main Dialog */}
+        <div className={`bg-slate-900 rounded-2xl shadow-2xl border border-slate-700 flex flex-col overflow-hidden ${builderType ? 'flex-1 min-h-0' : 'w-full max-h-[95vh] sm:max-h-[90vh]'}`}>
         {/* Header */}
-        <div className="p-6 border-b border-slate-700 flex-shrink-0">
+        <div className="p-4 sm:p-6 border-b border-slate-700 flex-shrink-0">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="flex-1 min-w-0">
               <h2 className="text-xl font-semibold text-white truncate">
@@ -401,7 +426,7 @@ export function SessionViewerDialog({
         {/* Content */}
         <div
           ref={scrollContainerRef}
-          className="flex-1 overflow-y-auto p-6"
+          className="flex-1 overflow-y-auto p-4 sm:p-6 min-h-0"
           style={{
             WebkitOverflowScrolling: 'touch',
             backfaceVisibility: 'hidden',
@@ -587,18 +612,20 @@ export function SessionViewerDialog({
                     return text.length > 150 ? text.substring(0, 150) + '...' : text;
                   };
 
+                  const isPendingApproval = execution.requiresApproval && execution.approvalStatus === 'pending';
+
                   return (
                     <div key={`tool-${index}`} className="flex justify-start">
-                      <div className="w-2/3 p-4 rounded-lg bg-purple-500/10 border border-purple-500/20">
+                      <div className={`w-2/3 p-4 rounded-lg ${isPendingApproval ? 'bg-amber-500/10 border border-amber-500/40' : 'bg-purple-500/10 border border-purple-500/20'}`}>
                       <button
                         onClick={() => toggleToolExpanded(index)}
                         className="w-full text-left"
                         type="button"
                       >
                         <div className="flex items-center gap-2 min-w-0">
-                          <Wrench size={14} className="text-purple-400 flex-shrink-0" />
+                          <Wrench size={14} className={`${isPendingApproval ? 'text-amber-400' : 'text-purple-400'} flex-shrink-0`} />
                           <span
-                            className="text-sm font-semibold text-purple-300 truncate"
+                            className={`text-sm font-semibold ${isPendingApproval ? 'text-amber-300' : 'text-purple-300'} truncate`}
                             style={{ direction: 'rtl', textAlign: 'left' }}
                             title={execution.toolName}
                           >
@@ -612,16 +639,45 @@ export function SessionViewerDialog({
                           <span className="text-xs text-slate-500 ml-auto flex-shrink-0">
                             {formatTimestamp(execution.timestamp)}
                           </span>
+                          {isPendingApproval && (
+                            <span className="text-xs text-amber-400 flex-shrink-0 font-semibold">Awaiting Approval</span>
+                          )}
                           {execution.isError && (
                             <span className="text-xs text-red-400 flex-shrink-0">Error</span>
                           )}
                           {isToolExpanded ? (
-                            <ChevronUp size={14} className="text-purple-400 flex-shrink-0" />
+                            <ChevronUp size={14} className={`${isPendingApproval ? 'text-amber-400' : 'text-purple-400'} flex-shrink-0`} />
                           ) : (
-                            <ChevronDown size={14} className="text-purple-400 flex-shrink-0" />
+                            <ChevronDown size={14} className={`${isPendingApproval ? 'text-amber-400' : 'text-purple-400'} flex-shrink-0`} />
                           )}
                         </div>
                       </button>
+
+                      {/* Approval UI for pending tools */}
+                      {isPendingApproval && onApproveTool && onRejectTool && (
+                        <div className="mt-3 flex items-center gap-3 p-3 bg-amber-950/30 rounded border border-amber-500/30">
+                          <div className="flex-1">
+                            <p className="text-xs text-amber-200 font-semibold mb-1">This tool requires your approval to execute</p>
+                            <p className="text-xs text-slate-400">Review the arguments below and choose to approve or reject</p>
+                          </div>
+                          <div className="flex gap-2">
+                            <button
+                              onClick={() => onRejectTool(execution.id)}
+                              className="px-4 py-2 rounded-lg bg-red-500/20 border border-red-500/40 text-red-200 text-sm font-semibold hover:bg-red-500/30 transition-colors"
+                              type="button"
+                            >
+                              Reject
+                            </button>
+                            <button
+                              onClick={() => onApproveTool(execution.id)}
+                              className="px-4 py-2 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-200 text-sm font-semibold hover:bg-emerald-500/30 transition-colors"
+                              type="button"
+                            >
+                              Approve
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       {/* Result Preview - Collapsed mode */}
                       {!isToolExpanded && execution.result && (
@@ -724,7 +780,7 @@ export function SessionViewerDialog({
         </div>
 
         {onSendFollowUp && onFollowUpMessageChange && (
-          <div className="border-t border-slate-700 bg-slate-900/80 p-6 flex-shrink-0 space-y-4">
+          <div className="border-t border-slate-700 bg-slate-900/80 p-4 sm:p-6 flex-shrink-0 space-y-4">
             {onFollowUpProviderChange && followUpProvider && (
               <div className="flex flex-col gap-2">
                 <span className="text-xs font-semibold text-slate-300 uppercase tracking-wide">Provider</span>
@@ -754,7 +810,7 @@ export function SessionViewerDialog({
                   value={followUpMessage}
                   onChange={event => onFollowUpMessageChange(event.target.value)}
                   placeholder={placeholderText}
-                  className="w-full h-28 pr-12 pl-4 py-3 bg-slate-800/60 border border-slate-600/50 rounded-lg text-slate-200 placeholder-slate-400/60 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
+                  className="w-full h-20 sm:h-28 pr-12 pl-4 py-3 bg-slate-800/60 border border-slate-600/50 rounded-lg text-slate-200 placeholder-slate-400/60 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
                 />
                 {onAbort ? (
                   <button
@@ -783,6 +839,20 @@ export function SessionViewerDialog({
                 </p>
               )}
             </div>
+          </div>
+        )}
+      </div>
+
+        {/* Builder Panel */}
+        {builderType && onTestTool && onTestAgent && (
+          <div className="w-full lg:w-[320px] xl:w-[360px] flex-shrink-0 max-h-[40vh] lg:max-h-none overflow-hidden">
+            <BuilderHighlightsPanel
+              highlights={builderHighlights}
+              isLoading={builderSyncing}
+              onTestTool={onTestTool}
+              onTestAgent={onTestAgent}
+              onClose={onClose}
+            />
           </div>
         )}
       </div>

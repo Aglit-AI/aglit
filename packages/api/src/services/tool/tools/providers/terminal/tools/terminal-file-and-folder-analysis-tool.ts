@@ -18,11 +18,11 @@ export class TerminalFileAndFolderAnalysisTool {
   }
 
   get name(): string {
-    return 'Analyze Directory';
+    return '1p_terminal_analyze_file_and_folder';
   }
 
   get id(): string {
-    return 'analyze_file_and_folder';
+    return '1p_terminal_analyze_file_and_folder';
   }
 
   get description(): string {

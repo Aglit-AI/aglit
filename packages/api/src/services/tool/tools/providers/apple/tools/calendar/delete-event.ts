@@ -7,11 +7,11 @@ import { AppleScriptContext } from '../../types';
  */
 export class DeleteCalendarEventTool extends BaseAppleTool {
   get id(): string {
-    return 'delete_calendar_event';
+    return '1p_apple_delete_calendar_event';
   }
 
   get name(): string {
-    return 'Delete Calendar Event';
+    return '1p_apple_delete_calendar_event';
   }
 
   get description(): string {
@@ -32,6 +32,10 @@ export class DeleteCalendarEventTool extends BaseAppleTool {
 
   get requiredApp(): string | undefined {
     return "Calendar";
+  }
+
+  get autoExecute(): boolean {
+    return false; // Write operation requires user approval
   }
 
   get inputSchema() {

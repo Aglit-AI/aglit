@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../constants';
  */
 export class SearchNearbyTool extends BaseAppleTool {
   get id(): string {
-    return 'search_nearby';
+    return '1p_apple_search_nearby';
   }
 
   get name(): string {
-    return 'Search Nearby';
+    return '1p_apple_search_nearby';
   }
 
   get description(): string {

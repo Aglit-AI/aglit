@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../../constants';
  */
 export class ListNoteFoldersTool extends BaseAppleTool {
   get id(): string {
-    return 'list_note_folders';
+    return '1p_apple_list_note_folders';
   }
 
   get name(): string {
-    return 'List Note Folders';
+    return '1p_apple_list_note_folders';
   }
 
   get description(): string {

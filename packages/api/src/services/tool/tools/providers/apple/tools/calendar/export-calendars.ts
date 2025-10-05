@@ -19,11 +19,11 @@ export class ExportCalendarsTool extends BaseAppleTool {
   }
 
   get id(): string {
-    return 'export_calendars';
+    return '1p_apple_export_calendars';
   }
 
   get name(): string {
-    return 'Export Calendars to .ics Files';
+    return '1p_apple_export_calendars';
   }
 
   get description(): string {

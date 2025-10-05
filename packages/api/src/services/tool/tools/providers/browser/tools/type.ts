@@ -13,11 +13,11 @@ export class TypeTool {
   ) {}
 
   get id(): string {
-    return 'browser_type';
+    return '1p_browser_browser_type';
   }
 
   get name(): string {
-    return 'Browser Type';
+    return '1p_browser_browser_type';
   }
 
   get description(): string {
@@ -36,6 +36,9 @@ export class TypeTool {
     return 'system';
   }
 
+  get autoExecute(): boolean {
+    return false; // Write operation requires user approval
+  }
 
   get inputSchema() {
     return {

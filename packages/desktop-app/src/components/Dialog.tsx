@@ -56,7 +56,7 @@ export function Dialog({
 
   const dialogContent = (
     <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
+      className="fixed inset-0 z-[9999] flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
       onClick={(e) => {
         // Close on backdrop click
         if (e.target === e.currentTarget) {
@@ -64,12 +64,12 @@ export function Dialog({
         }
       }}
     >
-      <div className={`relative w-full bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden ${maxWidthClass}`} onClick={(e) => e.stopPropagation()}>
+      <div className={`relative w-full max-h-[95vh] sm:max-h-[90vh] flex flex-col bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden ${maxWidthClass}`} onClick={(e) => e.stopPropagation()}>
         {/* Header */}
-        <div className="flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
+        <div className="flex items-center justify-between px-4 sm:px-8 py-4 sm:py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
           <div className="flex items-center gap-3">
-            <Sparkles className="h-6 w-6 text-cyan-300" />
-            <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
+            <Sparkles className="h-5 w-5 sm:h-6 sm:w-6 text-cyan-300" />
+            <h2 className="text-lg sm:text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
               {title}
             </h2>
           </div>
@@ -80,13 +80,13 @@ export function Dialog({
               className="p-2 rounded-full hover:bg-blue-500/20 transition-colors duration-300"
               aria-label="Close dialog"
             >
-              <X className="h-6 w-6 text-blue-300" />
+              <X className="h-5 w-5 sm:h-6 sm:w-6 text-blue-300" />
             </button>
           )}
         </div>
 
         {/* Content */}
-        <div className="px-8 py-6">
+        <div className="px-4 sm:px-8 py-4 sm:py-6 overflow-y-auto flex-1 min-h-0">
           {children}
         </div>
       </div>

@@ -12,11 +12,11 @@ export class FocusBrowserTool {
   ) {}
 
   get id(): string {
-    return 'focus_browser';
+    return '1p_browser_focus_browser';
   }
 
   get name(): string {
-    return 'Focus Browser';
+    return '1p_browser_focus_browser';
   }
 
   get description(): string {

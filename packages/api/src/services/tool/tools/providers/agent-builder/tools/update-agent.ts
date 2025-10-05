@@ -8,11 +8,11 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
  */
 export class UpdateAgentTool extends BaseAgentBuilderTool {
   get id(): string {
-    return 'update_agent';
+    return '1p_agent_builder_update_agent';
   }
 
   get name(): string {
-    return 'Update Agent';
+    return '1p_agent_builder_update_agent';
   }
 
   get description(): string {
@@ -29,6 +29,10 @@ export class UpdateAgentTool extends BaseAgentBuilderTool {
 
   get providerId(): string {
     return 'agent-builder';
+  }
+
+  get autoExecute(): boolean {
+    return false; // Write operation requires user approval
   }
 
   get inputSchema() {

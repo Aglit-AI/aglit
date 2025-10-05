@@ -14,6 +14,12 @@ export abstract class GoogleToolBase {
   protected abstract readonly requiredScope: string;
 
   /**
+   * Default autoExecute setting - read tools should be true, write tools should be false
+   * Override in specific tools to change this behavior
+   */
+  protected readonly autoExecute: boolean = true;
+
+  /**
    * Create authenticated Google API client
    */
   protected createAuthClient(userConnection?: any): any {
@@ -290,6 +296,7 @@ export abstract class GoogleToolBase {
       categories: ['google'],
       providerId: 'Google Tools',
       requiresAuth: true,
+      autoExecute: this.autoExecute,
       inputSchema: this.getInputSchema(),
       outputSchema: this.getOutputSchema(),
       execute: this.execute.bind(this)

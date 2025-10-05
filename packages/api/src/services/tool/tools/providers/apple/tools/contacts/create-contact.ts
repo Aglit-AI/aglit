@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../../constants';
  */
 export class CreateContactTool extends BaseAppleTool {
   get id(): string {
-    return 'create_contact';
+    return '1p_apple_create_contact';
   }
 
   get name(): string {
-    return 'Create Contact';
+    return '1p_apple_create_contact';
   }
 
   get description(): string {
@@ -33,6 +33,10 @@ export class CreateContactTool extends BaseAppleTool {
 
   get requiredApp(): string | undefined {
     return "Contacts";
+  }
+
+  get autoExecute(): boolean {
+    return false; // Write operation requires user approval
   }
 
   get inputSchema() {

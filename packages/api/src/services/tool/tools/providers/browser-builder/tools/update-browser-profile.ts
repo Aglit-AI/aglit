@@ -38,6 +38,10 @@ export class UpdateBrowserProfileTool extends BaseBrowserBuilderTool {
     return 'browser-builder';
   }
 
+  get autoExecute(): boolean {
+    return false; // Write operation requires user approval
+  }
+
   get inputSchema() {
     const schema: ExtendedJSONSchema = {
       type: 'object',

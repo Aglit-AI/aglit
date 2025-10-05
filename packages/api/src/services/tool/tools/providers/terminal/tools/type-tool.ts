@@ -4,11 +4,11 @@ import { ToolExecutionContext } from '../../../../tool-provider-types';
 
 export class TypeTool {
   get name(): string {
-    return 'Terminal Type';
+    return '1p_terminal_terminal_type';
   }
 
   get id(): string {
-    return 'terminal_type';
+    return '1p_terminal_terminal_type';
   }
 
   get description(): string {

@@ -8,11 +8,11 @@ import * as path from 'path';
  */
 export class ReadInboxTool extends BaseMailTool {
   get id(): string {
-    return 'read_inbox';
+    return '1p_apple_read_inbox';
   }
 
   get name(): string {
-    return 'Read Inbox';
+    return '1p_apple_read_inbox';
   }
 
   get description(): string {

@@ -21,6 +21,12 @@ export abstract class BaseTool {
     return undefined;
   }
 
+  /**
+   * Default autoExecute setting - read tools should be true, write tools should override to false
+   */
+  get autoExecute(): boolean {
+    return true; // Default to true for read operations
+  }
 
   abstract execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult>;
 

@@ -74,6 +74,7 @@
     "@commitlint/config-conventional": "^19.8.1",
     "@electron/rebuild": "^4.0.1",
     "@types/passport": "^1.0.17",
+    "chokidar": "^4.0.3",
     "concurrently": "^8.2.2",
     "husky": "^9.1.7",
     "pino": "^9.11.0",

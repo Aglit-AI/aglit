@@ -6,7 +6,7 @@ import { GoogleToolBase } from './google-tool-base';
  * Gmail List Messages Tool - Search and list messages from Gmail
  */
 export class GmailListTool extends GoogleToolBase {
-  protected readonly toolId = 'gmail_list_messages';
+  protected readonly toolId = '1p_google_gmail_list_messages';
   protected readonly toolName = 'Gmail List Messages';
   protected readonly toolDescription = 'Search and list messages from Gmail inbox';
   protected readonly requiredScope = 'https://www.googleapis.com/auth/gmail.readonly';

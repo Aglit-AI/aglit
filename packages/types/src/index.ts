@@ -28,6 +28,7 @@ export type {
 export * from './agent-types';
 export * from './generated/agent-interface';
 export * from './generated/tool-builder-input';
+export * from './generated/tool-ids';
 
 // Task types
 export * from './task-types';

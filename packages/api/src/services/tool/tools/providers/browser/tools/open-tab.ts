@@ -12,11 +12,11 @@ export class OpenTabTool {
   ) {}
 
   get id(): string {
-    return 'open_tab';
+    return '1p_browser_open_tab';
   }
 
   get name(): string {
-    return 'Open Tab';
+    return '1p_browser_open_tab';
   }
 
   get description(): string {

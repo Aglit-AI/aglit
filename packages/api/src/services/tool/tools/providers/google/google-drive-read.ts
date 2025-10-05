@@ -7,7 +7,7 @@ import { GoogleToolBase } from './google-tool-base';
  * Google Drive Read Tool - Read content from Google Drive files
  */
 export class GoogleDriveReadTool extends GoogleToolBase {
-  protected readonly toolId = 'google_drive_read_file';
+  protected readonly toolId = '1p_google_google_drive_read_file';
   protected readonly toolName = 'Google Drive Read File';
   protected readonly toolDescription = 'Read content from a Google Drive file using Google\'s built-in text extraction';
   protected readonly requiredScope = 'https://www.googleapis.com/auth/drive';

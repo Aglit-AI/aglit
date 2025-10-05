@@ -12,11 +12,11 @@ export class ListTabsTool {
   ) {}
 
   get id(): string {
-    return 'list_tabs';
+    return '1p_browser_list_tabs';
   }
 
   get name(): string {
-    return 'List Tabs';
+    return '1p_browser_list_tabs';
   }
 
   get description(): string {

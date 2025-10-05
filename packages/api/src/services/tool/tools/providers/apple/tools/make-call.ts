@@ -8,11 +8,11 @@ import { APPLESCRIPT_TEMPLATES, EXECUTION_TIMEOUTS, ERROR_MESSAGES } from '../co
  */
 export class MakeCallTool extends BaseAppleTool {
   get id(): string {
-    return 'make_call';
+    return '1p_apple_make_call';
   }
 
   get name(): string {
-    return 'Make Call';
+    return '1p_apple_make_call';
   }
 
   get description(): string {
@@ -33,6 +33,10 @@ export class MakeCallTool extends BaseAppleTool {
 
   get requiredApp(): string | undefined {
     return undefined;
+  }
+
+  get autoExecute(): boolean {
+    return false; // Write operation requires user approval
   }
 
   get inputSchema() {

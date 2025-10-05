@@ -14,11 +14,11 @@ const execAsync = promisify(exec);
  */
 export class ReadMessageTool extends BaseMailTool {
   get id(): string {
-    return 'read_message';
+    return '1p_apple_read_message';
   }
 
   get name(): string {
-    return 'Read Message';
+    return '1p_apple_read_message';
   }
 
   get description(): string {

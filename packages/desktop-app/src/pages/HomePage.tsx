@@ -109,7 +109,7 @@ const AgentCard = memo(function AgentCard({
   onPhraseClick
 }: {
   agent: Agent;
-  onLaunchAgent: (agentId: string) => void;
+  onLaunchAgent: (agentId: string, examplePhrase?: AgentExamplePhrase | string) => void;
   onNavigateToAgent: (agentId: string) => void;
   onPhraseClick: (agentId: string, phrase: AgentExamplePhrase) => void;
 }) {
@@ -196,19 +196,30 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
   { phrase: 'Make a tool that gets the top 10 stocks today from Yahoo Finance' },
   { phrase: 'Watch what I do in the browser and make a tool for it' }
 ];
+const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
+  { phrase: 'Build an agent that helps me triage customer support tickets' },
+  { phrase: 'Create an agent that analyzes code reviews and suggests improvements' },
+  { phrase: 'Make an agent that coordinates my daily standup updates' }
+];
 
   const agents = useAgentStore(state => state.agents);
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
   const [currentTime, setCurrentTime] = useState(new Date());
   const [remoteConfigStatus, setRemoteConfigStatus] = useState<Record<string, boolean>>({});
-  const [showBuildToolDialog, setShowBuildToolDialog] = useState(false);
-  const [showBuildAgentDialog, setShowBuildAgentDialog] = useState(false);
-  const [toolDescription, setToolDescription] = useState('');
-  const openBuildToolDialog = useCallback(() => {
-    setToolDescription('');
-    setShowBuildToolDialog(true);
+  const openBuildToolDialog = useCallback(async () => {
+    try {
+      const resolvedProvider = await fetchPreferredProvider();
+      setSessionProvider(resolvedProvider);
+      setSessionAgentId(TOOL_BUILDER_ID);
+      // Use first sample phrase as default - user can manually click Send to start
+      const defaultPhrase = TOOL_BUILDER_SAMPLE_PHRASES[0]?.phrase || 'Build a tool for me';
+      setSessionInitialMessage(defaultPhrase);
+      setSessionDialogKey(prev => prev + 1);
+      setShowSessionDialog(true);
+    } catch (error) {
+      console.error('❌ [HomePage] Failed to open tool builder:', error);
+    }
   }, []);
-  const [agentDescription, setAgentDescription] = useState('');
   const [showSessionDialog, setShowSessionDialog] = useState(false);
   const [sessionAgentId, setSessionAgentId] = useState('');
   const [sessionProvider, setSessionProvider] = useState<'claude' | 'codex'>('codex');
@@ -354,100 +365,6 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
     onNavigateToAgents?.();
   }, [setCurrentAgent, onNavigateToAgents]);
 
-  const handleBuildAgent = async () => {
-    if (!agentDescription.trim()) return;
-
-    try {
-      // Track build agent event
-      analyticsService.trackEvent('build_agent_started', {
-        source: 'home_page',
-        timestamp: Date.now()
-      });
-
-
-      // Get user's LLM provider preference
-      const preferredProvider = await fetchPreferredProvider();
-
-      if (!preferredProvider) {
-        throw new Error('LLM provider not configured. Please complete setup in Settings.');
-      }
-
-      const provider = preferredProvider;
-
-      // Get available terminal profiles
-      const profilesResponse = await api.call<{ profiles: any[] }>({
-        method: 'GET',
-        path: '/terminals/profiles'
-      });
-
-
-      const profiles = profilesResponse.profiles || [];
-      const selectProfile = (name: string) => profiles.find((profile: any) =>
-        typeof profile?.name === 'string' && profile.name.toLowerCase() === name.toLowerCase()
-      );
-
-      const sandboxProfile = selectProfile('Session Sandbox');
-      const globalProfile = selectProfile('Default Global');
-
-      const profileId = sandboxProfile?.id || globalProfile?.id || profiles[0]?.id;
-      if (!profileId) {
-        throw new Error('No terminal profiles available');
-      }
-
-      const agentBuilderId = AGENT_BUILDER_ID; // Agent Builder UUID
-      const agentBuilderName = agents.find(agent => agent.id === agentBuilderId)?.name || 'Agent Builder';
-      const query = `I want to build an agent. Here's what it should do:\n\n${agentDescription}`;
-      const prefixedQuery = ensureAskPrefix(agentBuilderName, query);
-      const escapedQuery = prefixedQuery.replace(/'/g, "'\\''");
-      const command = `aglit -p ${provider} -a ${agentBuilderId} -i '${escapedQuery}'`;
-
-
-      // Launch terminal with aglit CLI command for agent-builder
-      const result = await api.call({
-        method: 'POST',
-        path: '/terminals/profiles/:profileId/launch',
-        params: { profileId },
-        body: {
-          executionMode: 'unrestricted',
-          autoRunCommand: command,
-          agentId: agentBuilderId
-        }
-      });
-
-
-      setShowBuildAgentDialog(false);
-      setAgentDescription('');
-    } catch (error) {
-      console.error('❌ [HomePage] Failed to build agent:', error);
-    }
-  };
-
-  const handleBuildTool = async () => {
-    if (!toolDescription.trim()) return;
-
-    try {
-      // Track build tool event
-      analyticsService.trackEvent('build_tool_started', {
-        source: 'home_page',
-        timestamp: Date.now()
-      });
-
-
-      // Get user's LLM provider preference
-      const toolBuilderId = TOOL_BUILDER_ID; // Tool Builder UUID
-      const toolBuilderName = agents.find(agent => agent.id === toolBuilderId)?.name || 'Tool Builder';
-      const query = ` ${toolDescription}`;
-      const prefixedQuery = ensureAskPrefix(toolBuilderName, query);
-
-      setShowBuildToolDialog(false);
-      setToolDescription('');
-
-      await handleLaunchAgent(toolBuilderId, prefixedQuery);
-    } catch (error) {
-      console.error('❌ [HomePage] Failed to build tool:', error);
-    }
-  };
-
 
   const heroStats = [
     { label: '# Agents', value: '5', hint: 'from launch to first prompt' },
@@ -456,7 +373,7 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
   ];
 
   return (
-    <div className="relative flex h-full flex-col overflow-y-auto bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 dark:from-slate-950 dark:via-slate-900 dark:to-neutral-950 justify-center items-center">
+    <div className="relative flex h-full flex-col overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 dark:from-slate-950 dark:via-slate-900 dark:to-neutral-950">
       {/* Epic animated mesh background - Fixed position for smooth scrolling */}
       <div className="fixed inset-0 overflow-hidden pointer-events-none" style={{ willChange: 'transform' }}>
         {/* Large animated orbs */}
@@ -472,31 +389,10 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
       {/* Animated grid overlay - Fixed position */}
       <div className="fixed inset-0 bg-[linear-gradient(rgba(56,189,248,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.03)_1px,transparent_1px)] bg-[size:100px_100px] [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)] animate-pulse pointer-events-none" style={{ animationDuration: '4s', transform: 'translateZ(0)' }}></div>
 
-      {/* Floating particles - Reduced count for performance */}
-      <div className="fixed inset-0 overflow-hidden pointer-events-none" style={{ transform: 'translateZ(0)' }}>
-        {[...Array(20)].map((_, i) => (
-          <div
-            key={i}
-            className="absolute rounded-full"
-            style={{
-              width: `${2 + Math.random() * 4}px`,
-              height: `${2 + Math.random() * 4}px`,
-              background: i % 3 === 0 ? 'rgba(56, 189, 248, 0.4)' : i % 3 === 1 ? 'rgba(37, 99, 235, 0.4)' : 'rgba(147, 197, 253, 0.3)',
-              left: `${Math.random() * 100}%`,
-              top: `${Math.random() * 100}%`,
-              animation: `float ${5 + Math.random() * 10}s ease-in-out infinite`,
-              animationDelay: `${Math.random() * 5}s`,
-              boxShadow: '0 0 10px currentColor',
-              transform: 'translateZ(0)'
-            }}
-          />
-        ))}
-      </div>
-
       {/* Content Container - Centered */}
-      <div className="relative z-10 mx-auto flex w-full flex-1 flex-col items-center justify-center px-4 sm:px-8 lg:px-12 max-w-6xl">
+      <div className="relative z-10 mx-auto flex w-full flex-1 flex-col items-center justify-center max-w-6xl">
         {/* Hero Section */}
-        <div className="mx-auto flex flex-col items-center justify-center gap-4 p-4 sm:px-8 lg:px-12 py-8">
+        <div className="mx-auto flex flex-col items-center justify-center gap-4 px-6 sm:px-8 lg:px-12 py-8">
           <div className="text-center space-y-4 w-full max-w-5xl">
             {/* Epic Badge */}
             <div className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-blue-500/20 via-slate-800/20 to-blue-500/20 border border-blue-400/40 px-4 py-2 backdrop-blur-2xl shadow-[0_0_40px_rgba(56,189,248,0.3)] hover:shadow-[0_0_80px_rgba(56,189,248,0.6)] transition-all duration-500 group opacity-0 animate-fade-in-up animate-float hover:scale-110">
@@ -540,7 +436,20 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
               <div className="flex flex-wrap items-center justify-center gap-3 pt-3 opacity-0 animate-fade-in-up" style={{ animationDelay: '0.9s' }}>
                 <button
                   type="button"
-                  onClick={() => setShowBuildAgentDialog(true)}
+                  onClick={async () => {
+                    try {
+                      const resolvedProvider = await fetchPreferredProvider();
+                      setSessionProvider(resolvedProvider);
+                      setSessionAgentId(AGENT_BUILDER_ID);
+                      // Use first sample phrase as default - user can manually click Send to start
+                      const defaultPhrase = AGENT_BUILDER_SAMPLE_PHRASES[0]?.phrase || 'Build an agent for me';
+                      setSessionInitialMessage(defaultPhrase);
+                      setSessionDialogKey(prev => prev + 1);
+                      setShowSessionDialog(true);
+                    } catch (error) {
+                      console.error('❌ [HomePage] Failed to open agent builder:', error);
+                    }
+                  }}
                   className="group relative inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 text-sm font-bold text-white shadow-[0_0_60px_rgba(59,130,246,0.6)] hover:shadow-[0_0_100px_rgba(59,130,246,1)] hover:scale-110 transition-all duration-500"
                 >
                   <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-700" />
@@ -574,17 +483,17 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
         </div>
 
         {/* Featured Agents Section */}
-        <div className="mx-auto w-full max-w-6xl px-6 sm:px-10 lg:px-16 pb-6">
-        <section className="px-6 pt-2">
+        <div className="mx-auto w-full max-w-6xl pb-6">
+        <section className="px-6 sm:px-8 lg:px-12 pt-2">
           <h2 className="text-xl font-semibold text-white dark:text-white sm:text-2xl">
             <span className="bg-gradient-to-r from-blue-300 via-cyan-300 to-slate-300 bg-clip-text text-transparent">Your Agents</span>
           </h2>
         </section>
 
-        <section className="px-6 flex-1 pb-3">
-          <div className="relative -mx-6 sm:-mx-10 lg:-mx-16">
+        <section className="flex-1 pb-3">
+          <div className="relative">
             <div
-              className="flex gap-6 overflow-x-auto overflow-y-visible px-6 pb-12 pt-8 sm:px-10 lg:px-16 scrollbar-hide"
+              className="flex gap-6 overflow-x-auto overflow-y-visible px-6 sm:px-8 lg:px-12 pb-12 pt-8 scrollbar-hide"
               style={{
                 WebkitMaskImage: 'linear-gradient(to right, rgba(0,0,0,0) 0, rgba(0,0,0,1) 32px, rgba(0,0,0,1) calc(100% - 32px), rgba(0,0,0,0) 100%)',
                 maskImage: 'linear-gradient(to right, rgba(0,0,0,0) 0, rgba(0,0,0,1) 32px, rgba(0,0,0,1) calc(100% - 32px), rgba(0,0,0,0) 100%)'
@@ -621,119 +530,7 @@ const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
         </div>
       </div>
 
-      {/* Build Agent Dialog */}
-      <Dialog
-        isOpen={showBuildAgentDialog}
-        onClose={() => setShowBuildAgentDialog(false)}
-        title="Build a Custom Agent"
-        maxWidth="3xl"
-      >
-        <div className="space-y-4">
-          <div>
-            <label className="block text-sm font-semibold text-blue-200 mb-2">
-              Describe what your agent should do
-            </label>
-            <textarea
-              value={agentDescription}
-              onChange={(e) => setAgentDescription(e.target.value)}
-              className="w-full h-40 px-4 py-3 bg-slate-800/50 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
-              placeholder="Example: I want an agent that can monitor my GitHub repositories and automatically create pull requests to fix common code quality issues like unused imports, missing type hints, and formatting problems."
-            />
-          </div>
-
-          <div className="bg-blue-500/10 border border-blue-400/20 rounded-lg p-4">
-            <p className="text-sm text-blue-100/80 leading-relaxed">
-              <span className="font-semibold text-blue-200">💡 Tip:</span> Be specific about:
-            </p>
-            <ul className="mt-2 space-y-1 text-sm text-blue-100/70 list-disc list-inside ml-2">
-              <li>What tasks the agent should automate</li>
-              <li>What services or APIs it needs to integrate with</li>
-              <li>How it should make decisions or respond to events</li>
-            </ul>
-          </div>
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex items-center justify-end gap-3 pt-4 border-t border-blue-400/20">
-          <button
-            type="button"
-            onClick={() => setShowBuildAgentDialog(false)}
-            className="px-6 py-3 rounded-lg text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleBuildAgent}
-            disabled={!agentDescription.trim()}
-            className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
-            <span>Build Agent</span>
-          </button>
-        </div>
-      </Dialog>
-
-      {/* Build Tool Dialog */}
-      <Dialog
-        isOpen={showBuildToolDialog}
-        onClose={() => {
-          setShowBuildToolDialog(false);
-          setToolDescription('');
-        }}
-        title="Build a Custom Tool"
-        maxWidth="3xl"
-      >
-        <div className="space-y-4">
-          <div>
-            <label className="block text-sm font-semibold text-blue-200 mb-2">
-              Describe what you want to build
-            </label>
-            <textarea
-              value={toolDescription}
-              onChange={(e) => setToolDescription(e.target.value)}
-              className="w-full h-40 px-4 py-3 bg-slate-800/50 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
-              placeholder="Example: I frequently run into issues where my internal crypto ledger doesn't match what's on the public block chain. I want a tool that can easily look at the public ledger to view transactions for a wallet and find it's current value for Ethereum."
-            />
-          </div>
-
-          <div className="bg-blue-500/10 border border-blue-400/20 rounded-lg p-4">
-            <p className="text-sm text-blue-100/80 leading-relaxed">
-              <span className="font-semibold text-blue-200">💡 Tip:</span> Be specific about:
-            </p>
-            <ul className="mt-2 space-y-1 text-sm text-blue-100/70 list-disc list-inside ml-2">
-              <li>What problem you're trying to solve</li>
-              <li>What data sources or APIs you want to use</li>
-              <li>What the tool should output or accomplish</li>
-            </ul>
-          </div>
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex items-center justify-end gap-3 pt-4 border-t border-blue-400/20">
-          <button
-            type="button"
-            onClick={() => {
-              setShowBuildToolDialog(false);
-              setToolDescription('');
-            }}
-            className="px-6 py-3 rounded-lg text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleBuildTool}
-            disabled={!toolDescription.trim()}
-            className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
-            <span>Build Tool</span>
-          </button>
-        </div>
-      </Dialog>
-
-      {/* One-shot Dialog */}
+      {/* Session Dialog */}
       <AgentSessionDialog
         key={sessionDialogKey}
         isOpen={showSessionDialog && Boolean(sessionAgentId)}

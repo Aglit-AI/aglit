@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../constants';
  */
 export class ExecuteAppleScriptTool extends BaseAppleTool {
   get id(): string {
-    return 'execute_applescript';
+    return '1p_apple_execute_applescript';
   }
 
   get name(): string {
-    return 'Execute Apple Script';
+    return '1p_apple_execute_applescript';
   }
 
   get description(): string {
@@ -33,6 +33,10 @@ export class ExecuteAppleScriptTool extends BaseAppleTool {
 
   get requiredApp(): string | undefined {
     return undefined;
+  }
+
+  get autoExecute(): boolean {
+    return false; // Write operation requires user approval
   }
 
   get inputSchema() {

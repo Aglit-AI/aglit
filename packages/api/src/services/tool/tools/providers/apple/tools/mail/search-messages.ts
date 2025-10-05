@@ -9,11 +9,11 @@ import * as path from 'path';
  */
 export class SearchMessagesTool extends BaseMailTool {
   get id(): string {
-    return 'search_messages';
+    return '1p_apple_search_messages';
   }
 
   get name(): string {
-    return 'Search Messages';
+    return '1p_apple_search_messages';
   }
 
   get description(): string {

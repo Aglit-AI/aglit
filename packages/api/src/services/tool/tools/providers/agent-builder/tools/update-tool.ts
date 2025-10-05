@@ -16,15 +16,15 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
  */
 export class UpdateToolTool extends BaseAgentBuilderTool {
   get id(): string {
-    return 'update_tool';
+    return '1p_agent_builder_update_tool';
   }
 
   get name(): string {
-    return 'Update Tool';
+    return '1p_agent_builder_update_tool';
   }
 
   get description(): string {
-    return 'Update an existing custom tool at ~/.aglit-ai/tools/<tool-id>/. Can update the entry script and supporting files. Automatically creates backups before updating. Perfect for iterating on Doordash tools, fixing bugs, or adding new features.';
+    return 'Update an existing custom tool at ~/.aglit-ai/tools/<tool-id>/. Can update the entry script and supporting files. Include commitId parameter to specify which git commit version to use when executing. Commit changes after updating to create new versions tracked via git.';
   }
 
   get shortDescription(): string {
@@ -37,6 +37,10 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
 
   get providerId(): string {
     return 'agent-builder';
+  }
+
+  get autoExecute(): boolean {
+    return false; // Write operation requires user approval
   }
 
   get inputSchema() {

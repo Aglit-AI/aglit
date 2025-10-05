@@ -13,11 +13,11 @@ export class ClickTool {
   ) {}
 
   get id(): string {
-    return 'click';
+    return '1p_browser_click';
   }
 
   get name(): string {
-    return 'Click';
+    return '1p_browser_click';
   }
 
   get description(): string {
@@ -36,6 +36,9 @@ export class ClickTool {
     return 'system';
   }
 
+  get autoExecute(): boolean {
+    return false; // Write operation requires user approval
+  }
 
   get inputSchema() {
     return {

@@ -189,6 +189,10 @@ function setupMCPHandlers(server: Server) {
 
       process.stderr.write(`🔧 [MCP Stdio] Executing tool: ${toolId} with args: ${JSON.stringify(args)}${agentVersion ? ` (version: ${agentVersion})` : ''}\n`);
 
+      // Note: Tool approval is handled by the desktop app via SSE streaming for desktop sessions.
+      // MCP clients (like Claude CLI) execute tools directly without approval checks.
+      // The desktop app's AgentSessionDialog detects tool_start events and shows approval UI when needed.
+
       // Call the agent tool execution endpoint with version support
       const versionPath = agentVersion ? `/${agentVersion}` : '';
       const url = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}${versionPath}/tools/execute`;

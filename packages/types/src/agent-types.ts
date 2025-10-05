@@ -80,7 +80,10 @@ export type ToolName =
   | 'codex_agent_select'
   | 'codex_config';
 
-export type ToolIdentifier = ToolName | string;
+// Import strongly-typed tool IDs (auto-generated from actual tool implementations)
+import type { ToolId } from './generated/tool-ids';
+
+export type ToolIdentifier = ToolId;
 
 export interface AgentTool {
   id: string;

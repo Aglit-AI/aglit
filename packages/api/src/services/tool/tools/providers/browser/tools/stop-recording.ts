@@ -12,11 +12,11 @@ export class StopRecordingTool {
   ) {}
 
   get id(): string {
-    return 'stop_recording';
+    return '1p_browser_stop_recording';
   }
 
   get name(): string {
-    return 'Stop Recording';
+    return '1p_browser_stop_recording';
   }
 
   get description(): string {

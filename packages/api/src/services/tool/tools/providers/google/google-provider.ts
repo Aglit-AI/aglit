@@ -46,7 +46,8 @@ export class GoogleProvider {
         providerId: this.name,
         inputSchema: toolDefinition.inputSchema,
         outputSchema: toolDefinition.outputSchema,
-        requiresAuth: true
+        requiresAuth: true,
+        autoExecute: toolDefinition.autoExecute
       });
     }
 

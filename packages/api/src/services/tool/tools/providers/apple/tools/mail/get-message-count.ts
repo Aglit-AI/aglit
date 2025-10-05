@@ -6,11 +6,11 @@ import { BaseMailTool } from './base-mail-tool';
  */
 export class GetMessageCountTool extends BaseMailTool {
   get id(): string {
-    return 'get_message_count';
+    return '1p_apple_get_message_count';
   }
 
   get name(): string {
-    return 'Get Message Count';
+    return '1p_apple_get_message_count';
   }
 
   get description(): string {

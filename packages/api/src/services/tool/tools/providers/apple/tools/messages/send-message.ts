@@ -8,11 +8,11 @@ import { APPLESCRIPT_TEMPLATES, EXECUTION_TIMEOUTS, ERROR_MESSAGES } from '../..
  */
 export class SendMessageTool extends BaseMessageTool {
   get id(): string {
-    return 'send_message';
+    return '1p_apple_send_message';
   }
 
   get name(): string {
-    return 'Send Message';
+    return '1p_apple_send_message';
   }
 
   get description(): string {
@@ -21,6 +21,10 @@ export class SendMessageTool extends BaseMessageTool {
 
   get shortDescription(): string {
     return 'Send iMessages or SMS';
+  }
+
+  get autoExecute(): boolean {
+    return false; // Write operation requires user approval
   }
 
   get inputSchema() {

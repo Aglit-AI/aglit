@@ -17,11 +17,11 @@ export class CodeImplementationTool {
   }
 
   get name(): string {
-    return 'Code Feature';
+    return '1p_terminal_code_feature';
   }
 
   get id(): string {
-    return 'code_feature';
+    return '1p_terminal_code_feature';
   }
 
   get description(): string {

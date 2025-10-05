@@ -48,6 +48,8 @@ import {
   createModelRouter,
   createProxyRouter,
   createRemoteAccessRouter,
+  // Agent Router utilities
+  killExecuteOneShotProcess,
   createSessionHistoryRouter,
   createSetupRouter,
   // Middleware
@@ -1367,6 +1369,19 @@ Disallow: /
               return;
             }
 
+            console.log(`🛑 [IPC] Cancelling execute-one-shot stream: ${streamId}`);
+
+            // First, kill the CLI process in the backend
+            try {
+              const killed = killExecuteOneShotProcess(streamId);
+              if (killed) {
+                console.log(`✅ [IPC] Successfully killed CLI process for streamId: ${streamId}`);
+              }
+            } catch (killError) {
+              console.warn('⚠️ [IPC] Failed to kill CLI process:', killError);
+            }
+
+            // Then abort the stream to clean up frontend
             const stream = activeExecuteOneShotStreams.get(streamId);
             if (stream) {
               try {
@@ -1478,6 +1493,7 @@ Disallow: /
             const requestBody: Record<string, any> = {
               provider,
               query,
+              streamId: resolvedStreamId, // Pass streamId for process tracking
             };
 
             if (sessionId) {

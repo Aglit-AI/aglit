@@ -12,6 +12,12 @@ export abstract class BaseAgentBuilderTool extends BaseTool {
   abstract get name(): string;
   abstract get description(): string;
 
+  /**
+   * Default autoExecute setting - read tools should be true, write tools should override to false
+   */
+  get autoExecute(): boolean {
+    return true; // Default to true for read operations
+  }
 
   abstract get outputSchema(): ExtendedJSONSchema;
 

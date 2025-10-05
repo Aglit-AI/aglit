@@ -7,11 +7,11 @@ import { AppleScriptContext } from '../../types';
  */
 export class ListCalendarsTool extends BaseAppleTool {
   get id(): string {
-    return 'list_calendars';
+    return '1p_apple_list_calendars';
   }
 
   get name(): string {
-    return 'List Calendars';
+    return '1p_apple_list_calendars';
   }
 
   get description(): string {
@@ -83,7 +83,7 @@ export class ListCalendarsTool extends BaseAppleTool {
       const calendars = (result.output || '').trim().split('\n');
       const totalCount = calendars.length;
 
-      return this.formatSuccessResult(`📅 **Available Calendars**\n\n📅 Available calendars (${totalCount} total):\n${calendars.join('\n')}\n\n**Tip:** Use search_calendar_events tool to find specific events across calendars.`);
+      return this.formatSuccessResult(`📅 **Available Calendars**\n\n📅 Available calendars (${totalCount} total):\n${calendars.join('\n')}\n\n**Tip:** Use export_calendars tool to export calendars to .ics files, then search with Glob and Read tools.`);
     } catch (error: any) {
       console.error(`❌ [ListCalendarsTool] Error:`, error);
       return this.formatErrorResult(error.message || 'Failed to list calendars');

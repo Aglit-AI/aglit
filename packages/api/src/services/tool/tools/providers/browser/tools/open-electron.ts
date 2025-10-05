@@ -12,11 +12,11 @@ export class OpenElectronTool {
   ) {}
 
   get id(): string {
-    return 'open_electron';
+    return '1p_browser_open_electron';
   }
 
   get name(): string {
-    return 'Open Electron';
+    return '1p_browser_open_electron';
   }
 
   get description(): string {
