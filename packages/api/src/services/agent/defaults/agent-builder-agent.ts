@@ -6,7 +6,7 @@ export const AGENT_BUILDER: AgentConfig = {
     shortDescription: 'Design, test, and validate AI agents with specialized tools',
     examplePhrases: [
         {
-            phrase: 'Create a news anchor agent that finds the top 5 news articles in Yahoo and reads out loud a summary about them in a British accent.',
+            phrase: 'Create a news anchor agent that finds the top news from Yahoo and rnarrates them in a British accent.',
             safeForAutoLaunch: true
         },
         {
@@ -14,15 +14,15 @@ export const AGENT_BUILDER: AgentConfig = {
             safeForAutoLaunch: true
         },
         {
-            phrase: 'Create a web dev agent implements the feature I describe with a git worktree, records a video of that feature being tested, and submits PRs via Github with the testing video attached.',
+            phrase: 'Create a web dev agent implements feature, records a video, and submits a PR in Github with the video.',
             safeForAutoLaunch: true
         },
         {
-            phrase: 'Create an executive assistant agent that can read through my emails and messages for summaries, manage my calendar for scheduling conflicts.',
+            phrase: 'Create an executive assistant agent that can read and manage my emails, messages, contacts, and calendars.',
             safeForAutoLaunch: true
         },
         {
-            phrase: 'Create a diary agent that looks through my photos from today and creates a new document in Notion  that has all my photos with the location in the name and a map of all those locations from the photos.',
+            phrase: 'Create a diary agent that looks through my photos from today and creates a new page in Notion with photos, locations, and map.',
             safeForAutoLaunch: true
         },
     ],

@@ -100,14 +100,9 @@ export class TestToolTool extends BaseAgentBuilderTool {
               additionalProperties: { type: 'string' }
             }
           },
-          required: ['toolId']
+          required: []
         }
-      },
-      oneOf: [
-        { required: ['toolId'] },
-        { required: ['toolDefinition'] },
-        { required: ['proposedTool'] }
-      ]
+      }
     };
   }
 

@@ -114,7 +114,6 @@ export class CreateContactTool extends BaseAppleTool {
         script,
         returnType: 'string',
         timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
-        appName: 'Contacts'
       };
 
       const result = await this.executeAppleScript(context);

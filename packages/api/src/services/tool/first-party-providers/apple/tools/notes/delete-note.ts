@@ -95,7 +95,6 @@ export class DeleteNoteTool extends BaseAppleTool {
         script,
         returnType: 'string',
         timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
-        appName: 'Notes'
       };
 
       const result = await this.executeAppleScript(context);

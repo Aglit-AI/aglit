@@ -1,5 +1,5 @@
 import analyticsService from '@/analytics';
-import { AgentConfig, SessionConversation, SessionPausedAction, ToolName } from '@aglit-ai/types';
+import { AgentConfig, SessionConversation, SessionPausedAction, ToolExecutionRecord, ToolName } from '@aglit-ai/types';
 import { Play } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -12,7 +12,7 @@ import { MCPTool } from '../types/toolTypes';
 import { ensureAskPrefix } from '../utils/messagePrefix';
 import { AgentHighlight, BuilderHighlight, ToolHighlight } from './LiveTestPanel';
 import { Dialog } from './Dialog';
-import { SessionViewerDialog, ThinkingLogEntry } from './SessionViewerDialog';
+import { SessionViewerDialog } from './SessionViewerDialog';
 
 type Provider = 'claude' | 'codex';
 
@@ -33,6 +33,149 @@ interface AgentQuickTestModalProps {
   onClose: () => void;
   initialMessage?: string;
 }
+
+const isMcpToolExecution = (execution: ToolExecutionRecord): boolean => {
+  const name = typeof execution.toolName === 'string' ? execution.toolName : '';
+  return name.startsWith('mcp__');
+};
+
+const extractCanonicalToolName = (execution: ToolExecutionRecord): string => {
+  const resolvedId = typeof execution.metadata?.resolvedToolId === 'string'
+    ? execution.metadata.resolvedToolId.trim()
+    : '';
+  const rawName = typeof execution.toolName === 'string' ? execution.toolName.trim() : '';
+  const source = resolvedId || rawName;
+  if (!source) {
+    return '';
+  }
+  const parts = source.split('__');
+  const candidate = parts[parts.length - 1] || source;
+  return candidate.toLowerCase();
+};
+
+const getTimestampBucketSeconds = (execution: ToolExecutionRecord): number => {
+  const date = execution.timestamp instanceof Date
+    ? execution.timestamp
+    : new Date(execution.timestamp ?? Date.now());
+  const time = date.getTime();
+  if (Number.isNaN(time)) {
+    return Math.floor(Date.now() / 1000);
+  }
+  return Math.floor(time / 1000);
+};
+
+const getCanonicalToolKey = (execution: ToolExecutionRecord): { key: string; canonical: string; timestampSeconds: number } => {
+  const canonicalName = extractCanonicalToolName(execution);
+  const timestampSeconds = getTimestampBucketSeconds(execution);
+
+  if (canonicalName) {
+    return {
+      key: `${canonicalName}|${timestampSeconds}`,
+      canonical: canonicalName,
+      timestampSeconds
+    };
+  }
+
+  const idCandidate = typeof execution.id === 'string' ? execution.id.trim().toLowerCase() : '';
+  const fallback = idCandidate || 'unknown';
+  return {
+    key: `${fallback}|${timestampSeconds}`,
+    canonical: fallback,
+    timestampSeconds
+  };
+};
+
+const pickPreferredExecution = (
+  existing: ToolExecutionRecord,
+  candidate: ToolExecutionRecord
+): ToolExecutionRecord => {
+  const existingIsMcp = isMcpToolExecution(existing);
+  const candidateIsMcp = isMcpToolExecution(candidate);
+  if (existingIsMcp !== candidateIsMcp) {
+    return candidateIsMcp ? existing : candidate;
+  }
+
+  const existingHasResult = existing?.result != null;
+  const candidateHasResult = candidate?.result != null;
+  if (existingHasResult !== candidateHasResult) {
+    return candidateHasResult ? candidate : existing;
+  }
+
+  const existingCompleted = existing.approvalStatus && existing.approvalStatus !== 'pending';
+  const candidateCompleted = candidate.approvalStatus && candidate.approvalStatus !== 'pending';
+  if (existingCompleted !== candidateCompleted) {
+    return candidateCompleted ? candidate : existing;
+  }
+
+  return candidate;
+};
+
+const dedupeToolExecutions = (
+  executions: ToolExecutionRecord[] | undefined,
+  provider?: string
+): ToolExecutionRecord[] => {
+  if (!executions || executions.length === 0) {
+    return [];
+  }
+
+  const isClaude = (provider ?? '').toLowerCase() === 'claude';
+  if (!isClaude) {
+    return [...executions];
+  }
+
+  const results: ToolExecutionRecord[] = [];
+  const keyIndexMap = new Map<string, number>();
+  const canonicalMap = new Map<string, { index: number; timestampSeconds: number; isMcp: boolean }>();
+
+  executions.forEach((execution) => {
+    if (!execution) {
+      return;
+    }
+
+    const { key, canonical, timestampSeconds } = getCanonicalToolKey(execution);
+    const isMcp = isMcpToolExecution(execution);
+
+    if (isMcp) {
+      const existingCanonical = canonicalMap.get(canonical);
+      if (existingCanonical && !existingCanonical.isMcp) {
+        const diff = Math.abs(timestampSeconds - existingCanonical.timestampSeconds);
+        if (diff <= 3) {
+          return;
+        }
+      }
+    }
+
+    const existingIndex = keyIndexMap.get(key);
+    if (existingIndex === undefined) {
+      keyIndexMap.set(key, results.length);
+      results.push(execution);
+      canonicalMap.set(canonical, { index: results.length - 1, timestampSeconds, isMcp });
+      return;
+    }
+
+    const preferred = pickPreferredExecution(results[existingIndex], execution);
+    results[existingIndex] = preferred;
+    canonicalMap.set(canonical, { index: existingIndex, timestampSeconds, isMcp: isMcpToolExecution(preferred) });
+  });
+
+  return results;
+};
+
+const dedupeSessionToolExecutions = (session: SessionConversation): SessionConversation => {
+  const originalExecutions = session.toolExecutions ?? [];
+  const deduped = dedupeToolExecutions(originalExecutions, session.metadata?.provider);
+  const isUnchanged = deduped.length === originalExecutions.length
+    && deduped.every((execution, index) => execution === originalExecutions[index]);
+
+  if (isUnchanged) {
+    return session;
+  }
+
+  return {
+    ...session,
+    toolExecutions: deduped
+  };
+};
 
 function AgentQuickTestModal({ agent, isOpen, provider, onClose, initialMessage }: AgentQuickTestModalProps) {
   const [message, setMessage] = useState('');
@@ -355,7 +498,6 @@ export function AgentSessionDialog({
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
   const persistedSessionRef = useRef<SessionConversation | null>(null);
   const [streamingOutput, setStreamingOutput] = useState('');
-  const [thinkingLog, setThinkingLog] = useState<ThinkingLogEntry[]>([]);
   const [delegateSessionState, setDelegateSessionState] = useState<
     | {
         status: 'running' | 'completed';
@@ -374,6 +516,7 @@ export function AgentSessionDialog({
   const codexStreamBufferRef = useRef('');
   const approvalPauseRef = useRef(false);
   const awaitingApprovalRef = useRef(false);
+  const initializingSessionRef = useRef(false);
   const autoLaunchTriggeredRef = useRef(false);
   const activeStreamStorageKeyRef = useRef<string | null>(null);
   const activeStreamingSessionIdRef = useRef<string | null>(null);
@@ -419,6 +562,50 @@ export function AgentSessionDialog({
   const [agentTestInitialMessage, setAgentTestInitialMessage] = useState('');
   const [showToolTestModal, setShowToolTestModal] = useState(false);
   const [showAgentTestModal, setShowAgentTestModal] = useState(false);
+  const initRequestedRef = useRef(false);
+
+  const resetAndClose = useCallback(() => {
+    if (streamCleanupRef.current) {
+      streamCleanupRef.current();
+      streamCleanupRef.current = null;
+    }
+    if (activeStreamId && window.electronAPI?.agentSessions) {
+      window.electronAPI.agentSessions.removeExecuteOneShotListeners(activeStreamId);
+    }
+    setActiveStreamId(null);
+
+    setMessage('');
+    setSessionId(null);
+    setCurrentSession(null);
+    setStreamingOutput('');
+    setDelegateSessionState(null);
+    setAbortController(null);
+    setLoading(false);
+    persistedSessionRef.current = null;
+    initRequestedRef.current = false;
+    if (activeStreamStorageKeyRef.current) {
+      sessionStorage.removeItem(activeStreamStorageKeyRef.current);
+      activeStreamStorageKeyRef.current = null;
+    }
+    activeStreamingSessionIdRef.current = null;
+    initialMessageRef.current = '';
+    setTargetInfo(null);
+    setRecentTargetUpdate(null);
+    if (targetRefreshTimeoutRef.current) {
+      clearTimeout(targetRefreshTimeoutRef.current);
+      targetRefreshTimeoutRef.current = null;
+    }
+    if (builderRefreshTimeoutRef.current) {
+      clearTimeout(builderRefreshTimeoutRef.current);
+      builderRefreshTimeoutRef.current = null;
+    }
+    onClose();
+  }, [activeStreamId, onClose]);
+
+  const resetAndCloseRef = useRef(resetAndClose);
+  useEffect(() => {
+    resetAndCloseRef.current = resetAndClose;
+  }, [resetAndClose]);
 
   const safeStringify = useCallback((value: unknown): string => {
     try {
@@ -1108,22 +1295,24 @@ export function AgentSessionDialog({
 
     initialMessageRef.current = normalizedInitial;
 
-    setMessage(shouldPrefillInitialMessage ? normalizedInitial : '');
+    const shouldPrefillMessage = shouldPrefillInitialMessage && !autoLaunch;
+    setMessage(shouldPrefillMessage ? normalizedInitial : '');
     setSelectedProvider(provider);
     if (initialSession) {
       persistedSessionRef.current = initialSession;
+      initRequestedRef.current = true;
       setSessionId(initialSession.id);
       setCurrentSession(initialSession);
       persistedSessionRef.current = initialSession;
     } else if (persistedSessionRef.current) {
       setSessionId(persistedSessionRef.current.id);
+      initRequestedRef.current = true;
       setCurrentSession(persistedSessionRef.current);
     } else {
       setSessionId(null);
       setCurrentSession(null);
     }
     setStreamingOutput('');
-    setThinkingLog([]);
     setAbortController(null);
     setLoading(false);
 
@@ -1182,27 +1371,78 @@ export function AgentSessionDialog({
       } else {
         setLoading(false);
       }
-    } else {
-      // Create new session
-      const newSessionId = crypto.randomUUID();
+    } else if (!initRequestedRef.current && !initializingSessionRef.current) {
+      initRequestedRef.current = true;
+      initializingSessionRef.current = true;
+      let cancelled = false;
 
-      const newSession: SessionConversation = {
-        id: newSessionId,
-        agentId,
-        agentName,
-        sessionPath: '',
-        startTime: new Date(),
-        lastActivity: new Date(),
-        title: normalizedInitial ? normalizedInitial.substring(0, 60) + (normalizedInitial.length > 60 ? '...' : '') : 'New Session',
-        messages: [],
-        toolExecutions: [],
-        metadata: { provider }
+      (async () => {
+        try {
+          const init = await api.call<{
+            success: boolean;
+            sessionId?: string;
+            provider?: string;
+            model?: string | null;
+          }>({
+            method: 'POST',
+            path: `/agents/${agentId}/sessions/init`,
+            body: {
+              provider
+            }
+          });
+
+          if (!init?.success || typeof init.sessionId !== 'string' || !init.sessionId.trim()) {
+            throw new Error('Session initialization failed');
+          }
+
+          if (cancelled) {
+            return;
+          }
+
+          const initializedSessionId = init.sessionId.trim();
+          const normalizedProvider = init.provider === 'codex' ? 'codex' : 'claude';
+          const normalizedModel = typeof init.model === 'string' && init.model.trim()
+            ? init.model.trim()
+            : undefined;
+
+          const newSession: SessionConversation = {
+            id: initializedSessionId,
+            agentId,
+            agentName,
+            sessionPath: '',
+            startTime: new Date(),
+            lastActivity: new Date(),
+            title: normalizedInitial
+              ? normalizedInitial.substring(0, 60) + (normalizedInitial.length > 60 ? '...' : '')
+              : 'New Session',
+            messages: [],
+            toolExecutions: [],
+            metadata: {
+              provider: normalizedProvider,
+              ...(normalizedModel ? { model: normalizedModel } : {})
+            }
+          };
+
+          persistedSessionRef.current = newSession;
+          initRequestedRef.current = true;
+          setSessionId(initializedSessionId);
+          setCurrentSession(newSession);
+          setSelectedProvider(normalizedProvider);
+        } catch (initError) {
+          console.error('❌ [AgentSessionDialog] Failed to initialize session:', initError);
+          if (!cancelled) {
+            alert(`Failed to start session: ${initError instanceof Error ? initError.message : 'Unknown error'}`);
+            resetAndCloseRef.current?.();
+          }
+          initRequestedRef.current = false;
+        } finally {
+          initializingSessionRef.current = false;
+        }
+      })();
+
+      return () => {
+        cancelled = true;
       };
-
-      if (!autoLaunch) {
-        setSessionId(newSessionId);
-      }
-      setCurrentSession(newSession);
     }
   }, [
     agentId,
@@ -1218,7 +1458,6 @@ export function AgentSessionDialog({
     scheduleTargetRefresh,
     shouldPrefillInitialMessage
   ]);
-
 
   useEffect(() => {
     if (!isOpen) {
@@ -1252,47 +1491,6 @@ export function AgentSessionDialog({
       sessionStorage.removeItem(key);
     }
   }, [streamingOutput]);
-
-  const resetAndClose = useCallback(() => {
-    if (streamCleanupRef.current) {
-      streamCleanupRef.current();
-      streamCleanupRef.current = null;
-    }
-    if (activeStreamId && window.electronAPI?.agentSessions) {
-      window.electronAPI.agentSessions.removeExecuteOneShotListeners(activeStreamId);
-    }
-    setActiveStreamId(null);
-
-    setMessage('');
-    setSessionId(null);
-    setCurrentSession(null);
-    setStreamingOutput('');
-    setDelegateSessionState(null);
-    setAbortController(null);
-    setLoading(false);
-    persistedSessionRef.current = null;
-    if (activeStreamStorageKeyRef.current) {
-      sessionStorage.removeItem(activeStreamStorageKeyRef.current);
-      activeStreamStorageKeyRef.current = null;
-    }
-    // Don't mark session as complete when just closing the dialog
-    // The session should remain active in the store until the stream actually completes
-    // This ensures the "Responding" indicator stays visible in the recent panel
-    // markSessionComplete is called when the stream finishes in executeMessage
-    activeStreamingSessionIdRef.current = null;
-    initialMessageRef.current = '';
-    setTargetInfo(null);
-    setRecentTargetUpdate(null);
-    if (targetRefreshTimeoutRef.current) {
-      clearTimeout(targetRefreshTimeoutRef.current);
-      targetRefreshTimeoutRef.current = null;
-    }
-    if (builderRefreshTimeoutRef.current) {
-      clearTimeout(builderRefreshTimeoutRef.current);
-      builderRefreshTimeoutRef.current = null;
-    }
-    onClose();
-  }, [activeStreamId, markSessionComplete, onClose]);
 
   const handleCancel = useCallback((options?: { silent?: boolean; keepActive?: boolean }) => {
     console.log('🛑 [AgentSessionDialog] Cancelling active request');
@@ -1343,8 +1541,11 @@ export function AgentSessionDialog({
     sessionId
   ]);
 
-  const executeMessage = useCallback(async (overrideMessage?: string) => {
-    if (awaitingApprovalRef.current || pendingToolApproval) {
+  const executeMessage = useCallback(async (
+    overrideMessage?: string,
+    options?: { bypassApprovalGuard?: boolean; clearDraft?: boolean; suppressUserEcho?: boolean }
+  ) => {
+    if (!options?.bypassApprovalGuard && (awaitingApprovalRef.current || pendingToolApproval)) {
       console.warn('⚠️ [AgentSessionDialog] Attempted to send while a tool approval is pending.');
       return;
     }
@@ -1370,7 +1571,9 @@ export function AgentSessionDialog({
 
     if (!combinedMessage) return;
 
-    if (!overrideMessage) {
+    const shouldRecordUser = !options?.suppressUserEcho;
+
+    if (!overrideMessage || options?.clearDraft || options?.suppressUserEcho) {
       setMessage('');
     }
     const messageContent = isFollowUp
@@ -1389,10 +1592,13 @@ export function AgentSessionDialog({
     setLoading(true);
 
     let sessionToUse = existingSessionId;
+    let effectiveProvider: 'claude' | 'codex' = providerForRequest;
+    let effectiveModel = modelForRequest ?? null;
+    let sourceSession = currentSession ?? persistedSessionRef.current;
 
     if (!sessionToUse) {
       try {
-        const init = await api.call<{ success: boolean; sessionId?: string }>(
+        const init = await api.call<{ success: boolean; sessionId?: string; provider?: string; model?: string | null }>(
           {
             method: 'POST',
             path: `/agents/${agentId}/sessions/init`,
@@ -1403,10 +1609,28 @@ export function AgentSessionDialog({
           }
         );
 
-        if (init?.success && typeof init.sessionId === 'string' && init.sessionId.trim()) {
-          sessionToUse = init.sessionId.trim();
-        } else {
+        if (!(init?.success && typeof init.sessionId === 'string' && init.sessionId.trim())) {
           throw new Error('Session initialization failed');
+        }
+
+        sessionToUse = init.sessionId.trim();
+        if (init.provider === 'claude' || init.provider === 'codex') {
+          effectiveProvider = init.provider;
+        }
+        if (typeof init.model === 'string' && init.model.trim()) {
+          effectiveModel = init.model.trim();
+        }
+
+        if (sourceSession) {
+          sourceSession = {
+            ...sourceSession,
+            id: sessionToUse,
+            metadata: {
+              ...sourceSession.metadata,
+              provider: effectiveProvider,
+              ...(effectiveModel ? { model: effectiveModel } : {})
+            }
+          };
         }
       } catch (initError) {
         console.error('❌ [AgentSessionDialog] Failed to initialize session:', initError);
@@ -1434,13 +1658,12 @@ export function AgentSessionDialog({
       cancelRequestedRef.current = false;
 
       setStreamingOutput('');
-      setThinkingLog([]);
       setDelegateSessionState(null);
       setAbortController(null);
 
       analyticsService.trackEvent('agent_one_shot_launched', {
         agent_id: agentId,
-        provider: providerForRequest,
+        provider: effectiveProvider,
         source: existingSessionId ? 'agent_session_dialog_follow_up' : 'agent_session_dialog',
         timestamp: Date.now(),
         session_id: sessionToUse
@@ -1448,33 +1671,35 @@ export function AgentSessionDialog({
 
       console.log('🚀 [AgentSessionDialog] Sending message', {
         agentId,
-        provider: providerForRequest,
+        provider: effectiveProvider,
         sessionId: sessionToUse
       });
 
-      const sourceSession = currentSession ?? persistedSessionRef.current;
-
       const baseSession: SessionConversation = sourceSession
-        ? {
-            ...sourceSession,
-            id: sourceSession.id || sessionToUse,
-            lastActivity: new Date(),
-            metadata: {
-              ...sourceSession.metadata,
-              provider: providerForRequest,
-              ...(modelForRequest ? { model: modelForRequest } : {})
-            },
-            messages: [
-              ...(sourceSession.messages || []),
-              {
+        ? (() => {
+            const messages = sourceSession.messages ? [...sourceSession.messages] : [];
+            if (shouldRecordUser) {
+              messages.push({
                 role: 'user',
                 content: messageContent,
                 timestamp: new Date()
-              }
-            ],
-            toolExecutions: sourceSession.toolExecutions ? [...sourceSession.toolExecutions] : [],
-            pausedAction: sourceSession.pausedAction ?? null
-          }
+              });
+            }
+
+            return {
+              ...sourceSession,
+              id: sessionToUse,
+              lastActivity: new Date(),
+              metadata: {
+                ...sourceSession.metadata,
+                provider: effectiveProvider,
+                ...(effectiveModel ? { model: effectiveModel } : {})
+              },
+              messages,
+              toolExecutions: sourceSession.toolExecutions ? [...sourceSession.toolExecutions] : [],
+              pausedAction: sourceSession.pausedAction ?? null
+            };
+          })()
         : {
             id: sessionToUse,
             agentId,
@@ -1483,45 +1708,35 @@ export function AgentSessionDialog({
             startTime: new Date(),
             lastActivity: new Date(),
             title: messageContent.substring(0, 60) + (messageContent.length > 60 ? '...' : ''),
-            messages: [
-              {
-                role: 'user',
-                content: messageContent,
-                timestamp: new Date()
-              }
-            ],
+            messages: shouldRecordUser
+              ? [{
+                  role: 'user',
+                  content: messageContent,
+                  timestamp: new Date()
+                }]
+              : [],
             toolExecutions: [],
             pausedAction: null,
             metadata: {
-              provider: providerForRequest,
-              ...(modelForRequest ? { model: modelForRequest } : {})
+              provider: effectiveProvider,
+              ...(effectiveModel ? { model: effectiveModel } : {})
             }
         };
 
-      persistedSessionRef.current = baseSession;
+      const normalizedBaseSession = dedupeSessionToolExecutions(baseSession);
+
+      persistedSessionRef.current = normalizedBaseSession;
+      initRequestedRef.current = true;
       markSessionActive(sessionToUse, {
         agentId,
         agentName,
-        title: baseSession.title,
-        provider: providerForRequest,
+        title: normalizedBaseSession.title,
+        provider: effectiveProvider,
         lastActivity: Date.now()
       });
 
       setSessionId(sessionToUse);
-
-      if (existingSessionId) {
-        markSessionActive(existingSessionId, {
-          agentId,
-          agentName,
-          title: baseSession.title,
-          provider: providerForRequest,
-          lastActivity: Date.now()
-        });
-        setSessionId(existingSessionId);
-      } else {
-        setSessionId(null);
-      }
-      setCurrentSession(baseSession);
+      setCurrentSession(normalizedBaseSession);
       if (enhancementTarget) {
         scheduleTargetRefresh();
       }
@@ -1568,22 +1783,6 @@ export function AgentSessionDialog({
             return;
           }
 
-          setThinkingLog(prev => {
-            const entry: ThinkingLogEntry = {
-              id: 'system-prompt',
-              text: normalizedChunk,
-              timestamp: new Date(),
-              kind: 'thinking'
-            };
-
-            if (prev.length > 0 && prev[0].id === 'system-prompt' && prev[0].text === normalizedChunk) {
-              return prev;
-            }
-
-            const remaining = prev.filter(existing => existing.id !== 'system-prompt');
-            return [entry, ...remaining];
-          });
-
           // Add system message to currentSession.messages so SessionViewerDialog can display it
           setCurrentSession(prev => {
             if (!prev) return prev;
@@ -1612,25 +1811,20 @@ export function AgentSessionDialog({
           return;
         }
 
-        if (event.type === 'thinking_full_replace') {
-          // No longer used with JSON mode - thinking is not streamed
-          return;
-        }
-
-        if (event.type === 'thinking') {
-          // No longer used with JSON mode - thinking is not streamed
-          return;
-        }
-
         if (event.type === 'output' || event.type === 'error_output') {
           const normalizedChunk = typeof event.data === 'string'
             ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
             : '';
 
           if (!normalizedChunk) {
-            setCurrentSession(prev => prev
-              ? { ...prev, lastActivity: new Date() }
-              : prev);
+      setCurrentSession(prev => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          toolExecutions: dedupeToolExecutions(prev.toolExecutions, prev.metadata?.provider),
+          lastActivity: new Date()
+        };
+      });
             return;
           }
 
@@ -1638,24 +1832,20 @@ export function AgentSessionDialog({
           streamingAccumulator += normalizedChunk;
           setStreamingOutput(streamingAccumulator);
 
-          // Update messages in real-time during streaming
           setCurrentSession(prev => {
             if (!prev) return prev;
             const messages = prev.messages ? [...prev.messages] : [];
 
-            // Find the last assistant message and update it, or create a new one
             const lastMessageIndex = messages.length - 1;
             const lastMessage = messages[lastMessageIndex];
 
             if (lastMessage && lastMessage.role === 'assistant') {
-              // Update existing streaming message
               messages[lastMessageIndex] = {
                 ...lastMessage,
                 content: streamingAccumulator,
                 timestamp: new Date()
               };
             } else {
-              // Create new streaming message
               messages.push({
                 role: 'assistant',
                 content: streamingAccumulator,
@@ -1781,10 +1971,11 @@ export function AgentSessionDialog({
               };
             }
 
+            const dedupedExecutions = dedupeToolExecutions(toolExecutions, snapshot.metadata?.provider);
             const nextSession = {
               ...snapshot,
               id: pausedAction.sessionId || snapshot.id,
-              toolExecutions,
+              toolExecutions: dedupedExecutions,
               lastActivity: new Date(),
               pausedAction
             };
@@ -1880,7 +2071,6 @@ export function AgentSessionDialog({
 
           if (normalizedResolvedSessionKey) {
             markSessionActive(normalizedResolvedSessionKey, { hasPendingApproval: false, pausedAction: null });
-            markSessionComplete(normalizedResolvedSessionKey);
             trackedSessionId = normalizedResolvedSessionKey;
             activeStreamingSessionIdRef.current = normalizedResolvedSessionKey;
             setSessionId(prev => (prev === normalizedResolvedSessionKey ? prev : normalizedResolvedSessionKey));
@@ -1909,10 +2099,11 @@ export function AgentSessionDialog({
                 };
               }
 
+              const dedupedExecutions = dedupeToolExecutions(toolExecutions, snapshot.metadata?.provider);
               const nextSession = {
                 ...snapshot,
                 id: resolvedAction.sessionId || snapshot.id,
-                toolExecutions,
+                toolExecutions: dedupedExecutions,
                 lastActivity: new Date(),
                 pausedAction: resolvedAction.status === 'pending' ? resolvedAction : null
               };
@@ -1969,7 +2160,6 @@ export function AgentSessionDialog({
 
           if (resumeSessionId) {
             markSessionActive(resumeSessionId, { hasPendingApproval: false, pausedAction: null });
-            markSessionComplete(resumeSessionId);
           }
 
           if (resumeData.action && resumeData.action.id) {
@@ -1997,9 +2187,10 @@ export function AgentSessionDialog({
                 };
               }
 
+              const dedupedExecutions = dedupeToolExecutions(toolExecutions, snapshot.metadata?.provider);
               const nextSession = {
                 ...snapshot,
-                toolExecutions,
+                toolExecutions: dedupedExecutions,
                 lastActivity: new Date()
               };
               persistedSessionRef.current = nextSession;
@@ -2023,11 +2214,13 @@ export function AgentSessionDialog({
               });
 
               if (result.success && result.conversation) {
-                setCurrentSession(result.conversation);
+                const normalizedConversation = dedupeSessionToolExecutions(result.conversation);
+                setCurrentSession(normalizedConversation);
                 const convoProvider = result.conversation.metadata?.provider;
                 if (convoProvider === 'claude' || convoProvider === 'codex') {
                   setSelectedProvider(convoProvider);
                 }
+                persistedSessionRef.current = normalizedConversation;
               }
             } catch (resumeError) {
               console.warn('⚠️ [AgentSessionDialog] Failed to refresh session after resume:', resumeError);
@@ -2081,15 +2274,6 @@ export function AgentSessionDialog({
               startedAt: new Date(),
             });
             setStreamingOutput(targetAgentName);
-            setThinkingLog(prev => [
-              {
-                id: `delegate-start-${Date.now()}`,
-                text: `Delegating to ${targetAgentName}…`,
-                timestamp: new Date(),
-                kind: 'status',
-              },
-              ...prev,
-            ]);
           }
           setCurrentSession(prev => {
             if (!prev) return prev;
@@ -2118,9 +2302,9 @@ export function AgentSessionDialog({
               });
             }
 
-            return {
+           return {
               ...prev,
-              toolExecutions,
+              toolExecutions: dedupeToolExecutions(toolExecutions, prev.metadata?.provider),
               lastActivity: new Date()
             };
           });
@@ -2146,16 +2330,6 @@ export function AgentSessionDialog({
                 : prev
             );
 
-            setThinkingLog(prev => [
-              {
-                id: `delegate-complete-${Date.now()}`,
-                text: 'Delegated agent finished. Resuming original agent…',
-                timestamp: new Date(),
-                kind: 'status',
-              },
-              ...prev,
-            ]);
-
             setStreamingOutput('');
           }
           setCurrentSession(prev => {
@@ -2163,32 +2337,32 @@ export function AgentSessionDialog({
             const toolExecutions = prev.toolExecutions ? [...prev.toolExecutions] : [];
             const index = toolExecutions.findIndex(tool => tool.id === event.data.id);
 
-            if (index !== -1) {
-              toolExecutions[index] = {
-                ...toolExecutions[index],
-                result: event.data.result,
-                isError: event.data.isError,
-                fullToolData: event.data.fullToolData,
-                metadata: event.data.metadata
-              } as any;
-            } else {
-              toolExecutions.push({
-                id: event.data.id,
-                toolName: event.data.toolName,
-                arguments: event.data.arguments,
-                result: event.data.result,
-                isError: event.data.isError,
-                timestamp: new Date(event.data.timestamp),
-                filePath: '',
-                duration: undefined,
-                fullToolData: event.data.fullToolData,
-                metadata: event.data.metadata
-              } as any);
-            }
+           if (index !== -1) {
+             toolExecutions[index] = {
+               ...toolExecutions[index],
+               result: event.data.result,
+               isError: event.data.isError,
+               fullToolData: event.data.fullToolData,
+               metadata: event.data.metadata
+             } as any;
+           } else {
+             toolExecutions.push({
+               id: event.data.id,
+               toolName: event.data.toolName,
+               arguments: event.data.arguments,
+               result: event.data.result,
+               isError: event.data.isError,
+               timestamp: new Date(event.data.timestamp),
+               filePath: '',
+               duration: undefined,
+               fullToolData: event.data.fullToolData,
+               metadata: event.data.metadata
+             } as any);
+           }
 
             return {
               ...prev,
-              toolExecutions,
+              toolExecutions: dedupeToolExecutions(toolExecutions, prev.metadata?.provider),
               lastActivity: new Date()
             };
           });
@@ -2312,7 +2486,7 @@ export function AgentSessionDialog({
         try {
           await electronAPI!.agentSessions.executeOneShot({
             agentId,
-            provider: providerForRequest,
+            provider: effectiveProvider,
             query: messageContent,
             sessionId: sessionToUse,
             streamId
@@ -2339,10 +2513,10 @@ export function AgentSessionDialog({
             'Content-Type': 'application/json'
           },
           body: JSON.stringify({
-            provider: providerForRequest,
+            provider: effectiveProvider,
             query: messageContent,
             sessionId: sessionToUse,
-            ...(modelForRequest ? { model: modelForRequest } : {})
+            ...(effectiveModel ? { model: effectiveModel } : {})
           }),
           signal: controller.signal
         });
@@ -2414,8 +2588,11 @@ export function AgentSessionDialog({
             const hasTools = (result.conversation.toolExecutions?.length ?? 0) > 0;
 
             if (hasMessages || hasTools) {
-              setCurrentSession(result.conversation);
-              const convoProvider = result.conversation.metadata?.provider;
+              const normalizedConversation = dedupeSessionToolExecutions(result.conversation);
+              setCurrentSession(normalizedConversation);
+              persistedSessionRef.current = normalizedConversation;
+              initRequestedRef.current = true;
+              const convoProvider = normalizedConversation.metadata?.provider;
               if (convoProvider === 'claude' || convoProvider === 'codex') {
                 setSelectedProvider(convoProvider);
               }
@@ -2521,7 +2698,7 @@ export function AgentSessionDialog({
     autoLaunchTriggeredRef.current = true;
     void (async () => {
       try {
-        await executeMessage(starter);
+        await executeMessage(starter, { clearDraft: true });
       } finally {
         onAutoLaunchComplete?.();
       }
@@ -2687,7 +2864,6 @@ export function AgentSessionDialog({
         session={displayedSession}
         isStreaming={loading && !pendingToolApproval}
         streamingOutput={streamingOutput}
-        thinkingLog={thinkingLog}
         onAbort={loading ? handleCancel : undefined}
         followUpMessage={message}
         onFollowUpMessageChange={setMessage}
@@ -2741,9 +2917,10 @@ export function AgentSessionDialog({
                 };
               }
 
+              const dedupedExecutions = dedupeToolExecutions(toolExecutions, snapshot.metadata?.provider);
               const nextSession = {
                 ...snapshot,
-                toolExecutions,
+                toolExecutions: dedupedExecutions,
                 lastActivity: new Date()
               };
               persistedSessionRef.current = nextSession;
@@ -2756,12 +2933,16 @@ export function AgentSessionDialog({
             const sessionKey = currentSession?.id || sessionId || activeStreamingSessionIdRef.current;
             if (sessionKey) {
               markSessionActive(sessionKey, { hasPendingApproval: false, pausedAction: null });
-              markSessionComplete(sessionKey);
             }
 
-            // Resume the session - we can't easily resume the LLM session,
-            // so we mark it as complete for now
-            info('Tool approved and executed. Session paused - you can continue with a follow-up message.');
+            info('Tool approved. Resuming the agent...');
+
+            try {
+              await executeMessage('Continue.', { bypassApprovalGuard: true, suppressUserEcho: true });
+            } catch (continueError) {
+              console.error('⚠️ [AgentSessionDialog] Failed to resume after approval:', continueError);
+              info('Tool approved. You can continue with a follow-up message.');
+            }
           } catch (error) {
             console.error('❌ [AgentSessionDialog] Failed to execute approved tool:', error);
             setPendingToolApproval(prev => prev && prev.id === toolExecutionId
@@ -2796,33 +2977,33 @@ export function AgentSessionDialog({
               };
             }
 
+            const dedupedExecutions = dedupeToolExecutions(toolExecutions, snapshot.metadata?.provider);
             const nextSession = {
               ...snapshot,
-              toolExecutions,
+              toolExecutions: dedupedExecutions,
               lastActivity: new Date()
             };
             persistedSessionRef.current = nextSession;
             return nextSession;
           });
 
-          setPendingToolApproval(null);
-          approvalPauseRef.current = false;
-          const sessionKey = currentSession?.id || sessionId || activeStreamingSessionIdRef.current;
-          if (sessionKey) {
-            markSessionActive(sessionKey, { hasPendingApproval: false, pausedAction: null });
-            markSessionComplete(sessionKey);
-          }
+        setPendingToolApproval(null);
+        approvalPauseRef.current = false;
+        const sessionKey = currentSession?.id || sessionId || activeStreamingSessionIdRef.current;
+        if (sessionKey) {
+          markSessionActive(sessionKey, { hasPendingApproval: false, pausedAction: null });
+        }
 
-          try {
-            await api.call({
-              method: 'POST',
-              path: `/agents/${agentId}/tools/approval/${toolExecutionId}/reject`,
-              body: {
-                reason: 'User rejected the request.'
-              }
-            });
-            info('Tool rejected. Session paused - you can continue with a follow-up message.');
-          } catch (error) {
+            try {
+              await api.call({
+                method: 'POST',
+                path: `/agents/${agentId}/tools/approval/${toolExecutionId}/reject`,
+                body: {
+                  reason: 'User rejected the request.'
+                }
+              });
+              info('Tool rejected. You can continue with a follow-up message.');
+            } catch (error) {
             console.warn('⚠️ [AgentSessionDialog] Failed to notify rejection:', error);
           }
         }}

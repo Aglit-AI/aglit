@@ -153,7 +153,6 @@ export class CreateCalendarEventTool extends BaseAppleTool {
         script,
         returnType: 'string',
         timeout: 0, // No timeout
-        appName: 'Calendar'
       };
 
       const result = await this.executeAppleScript(context);

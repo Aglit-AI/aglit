@@ -149,7 +149,6 @@ export class ExportCalendarsTool extends BaseAppleTool {
         script,
         returnType: 'string',
         timeout: 0, // No timeout
-        appName: 'Calendar'
       };
 
       const result = await this.executeAppleScript(scriptContext);
@@ -181,7 +180,6 @@ export class ExportCalendarsTool extends BaseAppleTool {
         script: listScript,
         returnType: 'string',
         timeout: 0,
-        appName: 'Calendar'
       };
 
       const listResult = await this.executeAppleScript(listContext);
@@ -199,7 +197,6 @@ export class ExportCalendarsTool extends BaseAppleTool {
           script: exportScript,
           returnType: 'string',
           timeout: 0,
-          appName: 'Calendar'
         };
 
         const exportResult = await this.executeAppleScript(exportContext);

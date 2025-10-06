@@ -42,7 +42,7 @@ export const ToastNotification: React.FC<ToastNotificationProps> = ({ toast, onC
       case 'error':
         return 'bg-gray-50 border-red-300/50 dark:bg-neutral-800 dark:border-red-700/30';
       case 'info':
-        return 'bg-gray-50 border-blue-300/50 dark:bg-neutral-800 dark:border-blue-700/30';
+        return 'bg-blue-50 border-blue-300/60 dark:bg-blue-900/40 dark:border-blue-500/40';
       default:
         return 'bg-gray-50 border-green-300/50 dark:bg-neutral-800 dark:border-green-700/30';
     }
@@ -55,7 +55,7 @@ export const ToastNotification: React.FC<ToastNotificationProps> = ({ toast, onC
       case 'error':
         return 'text-gray-700 dark:text-gray-300';
       case 'info':
-        return 'text-gray-700 dark:text-gray-300';
+        return 'text-blue-900 dark:text-blue-200';
       default:
         return 'text-gray-700 dark:text-gray-300';
     }
