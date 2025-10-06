@@ -137,6 +137,14 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             ? normalizedPausedAction
             : existingEntry?.pausedAction;
 
+          console.log('📡 [SessionStreamingStore] markActive', {
+            sessionId,
+            hasPendingApproval,
+            streamId: nextEntry.streamId,
+            pausedAction: pausedActionValue,
+            metadata: metadataWithoutPaused
+          });
+
           if (pausedActionValue !== undefined) {
             nextEntry.pausedAction = pausedActionValue;
           } else {
@@ -158,6 +166,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           if (!state.activeSessions[sessionId]) {
             return state;
           }
+          console.log('📡 [SessionStreamingStore] markComplete', { sessionId });
           const next = { ...state.activeSessions };
           delete next[sessionId];
           return { activeSessions: next };

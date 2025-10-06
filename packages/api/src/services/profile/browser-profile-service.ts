@@ -24,7 +24,7 @@ const MANAGED_BROWSER_PROFILES = [
     version: 1
   },
   {
-    id: 'browser-profile-global',
+    id: 'browser-profile-no-sandbox',
     slug: 'global',
     name: 'No Sandbox',
     description: 'Full internet access with no restrictions',

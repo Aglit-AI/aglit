@@ -1,6 +1,6 @@
 import { AgentConfig, SessionConversation, SessionPausedAction } from '@aglit-ai/types';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { AlertTriangle, Bot, ChevronDown, ChevronUp, MessageCircle, Send, Wrench, X } from 'lucide-react';
+import { Bot, ChevronDown, ChevronUp, MessageCircle, Send, Wrench, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
@@ -9,6 +9,7 @@ import { dedupeToolExecutions } from '../utils/toolExecutionUtils';
 import { EnhancementSummaryCard } from './EnhancementSummaryCard';
 import { BuilderHighlight, LiveTestPanel } from './LiveTestPanel';
 import MarkdownRenderer from './MarkdownRenderer';
+import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 
 const BUILDER_ACTION_KEYWORDS = ['create_tool', 'update_tool', 'create_agent', 'update_agent'];
 
@@ -89,6 +90,7 @@ export function SessionViewerDialog({
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const wasAtBottomRef = useRef(true);
+  const mutationObserverRef = useRef<MutationObserver | null>(null);
 
   const latestAssistantMessage = useMemo(() => {
     if (!session?.messages) {
@@ -216,6 +218,74 @@ export function SessionViewerDialog({
     });
   }, [session?.messages, session?.toolExecutions, streamingOutput, isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) {
+      return () => {};
+    }
+
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return () => {};
+    }
+
+    const observer = new MutationObserver(() => {
+      if (!wasAtBottomRef.current) {
+        return;
+      }
+      requestAnimationFrame(() => {
+        const target = scrollContainerRef.current;
+        if (!target) return;
+        target.scrollTop = target.scrollHeight - target.clientHeight;
+      });
+    });
+
+    observer.observe(container, {
+      childList: true,
+      subtree: true
+    });
+
+    mutationObserverRef.current = observer;
+
+    return () => {
+      observer.disconnect();
+      if (mutationObserverRef.current === observer) {
+        mutationObserverRef.current = null;
+      }
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    const wasAtBottom = wasAtBottomRef.current;
+    const rafId = requestAnimationFrame(() => {
+      const container = scrollContainerRef.current;
+      if (!container || !wasAtBottom) return;
+      container.scrollTop = container.scrollHeight - container.clientHeight;
+    });
+
+    const timeoutId = window.setTimeout(() => {
+      const container = scrollContainerRef.current;
+      if (!container || !wasAtBottomRef.current) return;
+      container.scrollTop = container.scrollHeight - container.clientHeight;
+    }, 120);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      clearTimeout(timeoutId);
+    };
+  }, [
+    isOpen,
+    session?.messages?.length,
+    session?.toolExecutions?.length,
+    expandedTools.size,
+    expandedArgs.size,
+    showRawJson.size,
+    streamingOutput
+  ]);
+
   // Ensure we always follow the latest output while the dialog is open
   useEffect(() => {
     if (!isOpen || !scrollContainerRef.current) {
@@ -283,7 +353,21 @@ export function SessionViewerDialog({
     { value: 'codex' as const, label: 'Codex' }
   ];
 
-  const followUpDisabled = isSendingFollowUp || isStreaming || !followUpMessage.trim();
+  const sessionId = session?.id ?? null;
+  const streamingEntry = useSessionStreamingStore(useCallback(state => (
+    sessionId ? state.activeSessions[sessionId] : undefined
+  ), [sessionId]));
+
+  const storeHasStream = Boolean(streamingEntry?.streamId);
+  const storePending = Boolean(streamingEntry?.hasPendingApproval || streamingEntry?.pausedAction?.status === 'pending');
+
+  const followUpDisabled = Boolean(
+    isSendingFollowUp ||
+    isStreaming ||
+    storeHasStream ||
+    storePending ||
+    !followUpMessage.trim()
+  );
 
   const handleSendClick = useCallback(() => {
     if (followUpDisabled || !onSendFollowUp) {
@@ -389,7 +473,6 @@ export function SessionViewerDialog({
   }
 
   const filteredTimeline = timelineItems;
-  console.log(session)
   const providerLabel = session.metadata.provider || 'unknown';
   const isCodexProvider = providerLabel.toLowerCase() === 'codex';
   const modelLabel = session.metadata.model ?? 'default';
@@ -551,6 +634,27 @@ export function SessionViewerDialog({
       onRejectTool
     );
 
+    const hasResult = (() => {
+      if (resultPreview) {
+        return true;
+      }
+      const { result } = execution;
+      if (typeof result === 'string') {
+        const trimmed = result.trim();
+        return trimmed.length > 0 && trimmed.toUpperCase() !== 'PENDING_APPROVAL';
+      }
+      if (Array.isArray(result)) {
+        return result.length > 0;
+      }
+      if (result && typeof result === 'object') {
+        if (Array.isArray((result as any).content)) {
+          return (result as any).content.length > 0;
+        }
+        return Object.keys(result as Record<string, unknown>).length > 0;
+      }
+      return false;
+    })();
+
     return (
       <div className="mb-4 flex justify-start">
         <div className="w-2/3 rounded-xl border border-slate-700/60 bg-slate-800/60 p-4 shadow-lg">
@@ -584,11 +688,7 @@ export function SessionViewerDialog({
                 </svg>
                 Executing
               </span>
-            ) : execution.approvalStatus === 'pending' ? (
-              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-blue-500/40 bg-blue-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-blue-200">
-                Pending
-              </span>
-            ) : execution.approvalStatus === 'approved' || execution.result ? (
+            ) : hasResult || execution.approvalStatus === 'approved' ? (
               <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-200">
                 Done
               </span>
@@ -614,11 +714,11 @@ export function SessionViewerDialog({
             </div>
             {hasDetailedArgs ? (
               isArgsExpanded ? (
-                <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap bg-slate-950/40 p-3 text-[11px] font-mono text-slate-200/80">
+                <pre className="mt-2 max-h-60 overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/40 p-3 text-[11px] font-mono text-slate-200/80">
                   {fullArgsJson}
                 </pre>
               ) : (
-                <pre className="mt-2 whitespace-pre-wrap bg-slate-950/30 p-3 text-[11px] font-mono text-slate-200/80">
+                <pre className="mt-2 whitespace-pre-wrap bg-slate-950/30 p-3 text-[11px] font-mono text-slate-200/80 overflow-x-auto">
                   {argsPreview || 'No arguments provided.'}
                 </pre>
               )
@@ -637,7 +737,7 @@ export function SessionViewerDialog({
                 <span>Executing tool in background...</span>
               </div>
             </div>
-          ) : !(showPendingState || !execution.result) && (
+          ) : hasResult && !showPendingState && (
             <div className="mt-3 rounded-lg border border-slate-700/40 bg-slate-900/40">
             <div className="flex items-center justify-between gap-2 border-b border-slate-700/40 px-3 py-2">
               <span className="text-[11px] uppercase tracking-wide text-slate-400">
@@ -654,7 +754,7 @@ export function SessionViewerDialog({
             <div className="px-4 py-3 text-sm text-slate-200">
               {isToolExpanded ? (
                 isRawJson ? (
-                  <pre className="max-h-60 overflow-auto whitespace-pre bg-slate-950/40 p-3 text-xs text-slate-200/80">
+                  <pre className="max-h-60 overflow-x-auto overflow-y-auto whitespace-pre bg-slate-950/40 p-3 text-xs text-slate-200/80">
                     {JSON.stringify(rawResultData, null, 2)}
                   </pre>
                 ) : resultPreview ? (

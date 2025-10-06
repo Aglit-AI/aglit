@@ -37,7 +37,7 @@ interface ToolTestModalProps {
   hideBrowserAndTerminalProfiles?: boolean; // Hide browser/terminal profiles for agent-based testing
 }
 
-const DEFAULT_BROWSER_PROFILE_ID = 'browser-profile-global';
+const DEFAULT_BROWSER_PROFILE_ID = 'browser-profile-no-sandbox';
 
 export function ToolTestModal({
   tool,
