@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { MCPTool } from '../types/toolTypes';
-import { BuilderHighlightsPanel, BuilderHighlight } from './BuilderHighlightsPanel';
+import { LiveTestPanel, BuilderHighlight } from './LiveTestPanel';
 import { EnhancementSummaryCard } from './EnhancementSummaryCard';
 import MarkdownRenderer from './MarkdownRenderer';
 
@@ -15,6 +15,8 @@ export interface ThinkingLogEntry {
   timestamp: Date;
   kind: 'thinking' | 'status';
 }
+
+const BUILDER_ACTION_KEYWORDS = ['create_tool', 'update_tool', 'create_agent', 'update_agent'];
 
 interface SessionViewerDialogProps {
   isOpen: boolean;
@@ -54,12 +56,13 @@ interface SessionViewerDialogProps {
   builderHighlights?: BuilderHighlight[];
   builderSyncing?: boolean;
   onTestTool?: (tool: MCPTool) => void;
-  onTestAgent?: (agent: AgentConfig) => void;
+  onTestAgent?: (agent: AgentConfig, initialMessage?: string) => void;
   pendingToolApproval?: {
     toolExecutionId: string;
     toolName: string;
     arguments: Record<string, any>;
     timestamp: Date;
+    resolvedToolId?: string | null;
   } | null;
   onApproveTool?: (toolExecutionId: string) => Promise<void>;
   onRejectTool?: (toolExecutionId: string) => Promise<void>;
@@ -95,6 +98,7 @@ export function SessionViewerDialog({
   onRejectTool
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
+  const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
   const [showRawJson, setShowRawJson] = useState<Set<number>>(new Set());
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -173,6 +177,34 @@ export function SessionViewerDialog({
     items.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
     return items;
   }, [isOpen, session]);
+
+  const lastTimelineEntry = timelineItems.length > 0 ? timelineItems[timelineItems.length - 1] : null;
+
+  const lastAssistantMessageIsBuilderProposal = useMemo(() => {
+    if (!lastTimelineEntry || lastTimelineEntry.type !== 'message') {
+      return false;
+    }
+    const message = lastTimelineEntry.data;
+    if (!message || message.role !== 'assistant') {
+      return false;
+    }
+    const rawContent = typeof message.content === 'string' ? message.content : '';
+    const normalized = rawContent.toLowerCase();
+    return BUILDER_ACTION_KEYWORDS.some(keyword => normalized.includes(keyword));
+  }, [lastTimelineEntry]);
+
+  const pendingBuilderProposal = useMemo(() => {
+    if (!pendingToolApproval) {
+      return false;
+    }
+    const toolName = (pendingToolApproval.resolvedToolId || pendingToolApproval.toolName || '').toLowerCase();
+    return BUILDER_ACTION_KEYWORDS.some(keyword => toolName.includes(keyword));
+  }, [pendingToolApproval]);
+
+  const shouldShowLiveTestPanel = Boolean(
+    builderType &&
+    (pendingBuilderProposal || lastAssistantMessageIsBuilderProposal)
+  );
 
   // Track whether the user is near the bottom so we can resume auto-scroll when new content arrives
   useEffect(() => {
@@ -319,8 +351,8 @@ export function SessionViewerDialog({
     });
   };
 
-  const toggleRawJson = (index: number) => {
-    setShowRawJson(prev => {
+  const toggleArgsExpanded = (index: number) => {
+    setExpandedArgs(prev => {
       const next = new Set(prev);
       if (next.has(index)) {
         next.delete(index);
@@ -331,23 +363,16 @@ export function SessionViewerDialog({
     });
   };
 
-  // Generate a brief preview of tool arguments for inline display
-  const getArgsPreview = (args: Record<string, any>): string => {
-    if (!args || Object.keys(args).length === 0) return '';
-
-    // Get first 2 meaningful arguments
-    const entries = Object.entries(args)
-      .filter(([key, value]) => value !== null && value !== undefined)
-      .slice(0, 2);
-
-    return entries
-      .map(([key, value]) => {
-        const strValue = typeof value === 'string' ? value : JSON.stringify(value);
-        // Truncate more aggressively to fit timestamp on one line (max 20 chars per value)
-        const truncated = strValue.length > 20 ? strValue.substring(0, 20) + '...' : strValue;
-        return `${key}: ${truncated}`;
-      })
-      .join(', ');
+  const toggleRawJson = (index: number) => {
+    setShowRawJson(prev => {
+      const next = new Set(prev);
+      if (next.has(index)) {
+        next.delete(index);
+      } else {
+        next.add(index);
+      }
+      return next;
+    });
   };
 
   // Extract text content from tool result for markdown rendering
@@ -510,160 +535,171 @@ export function SessionViewerDialog({
     const execution = item.data;
     const isToolExpanded = expandedTools.has(index);
     const isRawJson = showRawJson.has(index);
-    const argsPreview = getArgsPreview(execution.arguments);
-    const getResultPreview = (result: any): string => {
-      if (!result) return 'No result';
-      const text = getToolResultText(result);
-      if (!text) return 'No text result';
-      return text.length > 150 ? text.substring(0, 150) + '...' : text;
-    };
+    const resultPreview = getToolResultText(execution.result);
+    const fullArgsJson = JSON.stringify(execution.arguments ?? {}, null, 2);
+    const hasDetailedArgs = fullArgsJson && fullArgsJson !== '{}' && fullArgsJson !== 'null';
+    const isArgsExpanded = expandedArgs.has(index);
+    const shouldShowArgsExpand = hasDetailedArgs && fullArgsJson.length > 240;
+    const displayedArgs = hasDetailedArgs
+      ? shouldShowArgsExpand && !isArgsExpanded
+        ? `${fullArgsJson.slice(0, 240)}…`
+        : fullArgsJson
+      : 'No arguments provided.';
+    const argsClassName = `mt-2 font-mono text-[11px] text-slate-200/80 whitespace-pre-wrap ${
+      shouldShowArgsExpand && !isArgsExpanded ? 'max-h-24 overflow-hidden' : 'max-h-60 overflow-auto'
+    }`;
+    const rawResultData = (execution as any).fullToolData || execution.result;
+    const shouldShowResultExpand = Boolean(
+      rawResultData && (
+        (typeof rawResultData === 'string' && rawResultData.length > 360) ||
+        typeof rawResultData !== 'string'
+      )
+    );
 
-    const isPendingApproval = execution.requiresApproval && execution.approvalStatus === 'pending';
+    const isPendingApproval = Boolean(
+      pendingToolApproval?.toolExecutionId === execution.id ||
+      (execution.requiresApproval && execution.approvalStatus === 'pending')
+    );
+    const showApprovalControls = Boolean(
+      pendingToolApproval?.toolExecutionId === execution.id &&
+      onApproveTool &&
+      onRejectTool
+    );
 
     return (
-      <div className="mb-4">
-        <div className="flex items-start gap-3">
-          <div className="rounded-full bg-slate-800 border border-slate-600 p-2">
-            <Wrench size={16} className="text-slate-300" />
+      <div className="mb-4 flex justify-start">
+        <div className="w-2/3 rounded-xl border border-slate-700/60 bg-slate-800/60 p-4 shadow-lg">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+            <span className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-900/60 px-2 py-0.5 font-semibold text-[11px] uppercase tracking-wide">
+              <Wrench size={12} className="text-slate-200" />
+              <span>Tool</span>
+            </span>
+            <span className="font-semibold text-slate-200">
+              {execution.toolName || 'Unnamed tool'}
+            </span>
+            <span className="opacity-60">•</span>
+            <span className="font-mono text-[11px] text-slate-400">
+              {formatTimestamp(execution.timestamp)}
+            </span>
+            {execution.duration != null && (
+              <>
+                <span className="opacity-60">•</span>
+                <span>{Math.round(execution.duration)}ms</span>
+              </>
+            )}
+            {execution.isError ? (
+              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-red-200">
+                Error
+              </span>
+            ) : (
+              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-200">
+                Done
+              </span>
+            )}
           </div>
-          <div className="flex-1 rounded-xl border border-slate-700/60 bg-slate-800/60 p-4 shadow-lg">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
-              <span className="inline-flex items-center gap-1 rounded-full border border-slate-600/60 bg-slate-900/60 px-2 py-0.5 font-semibold text-[11px] uppercase tracking-wide">
-                Tool
-              </span>
-              <span className="font-semibold text-slate-200">
-                {execution.toolName || 'Unnamed tool'}
-              </span>
-              <span className="opacity-60">•</span>
-              <span className="font-mono text-[11px] text-slate-400">
-                {formatTimestamp(execution.timestamp)}
-              </span>
-              {execution.duration != null && (
-                <>
-                  <span className="opacity-60">•</span>
-                  <span>{Math.round(execution.duration)}ms</span>
-                </>
+
+          <div className="mt-3 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
+            <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-wide text-slate-400">
+              <span>Arguments</span>
+              {shouldShowArgsExpand && (
+                <button
+                  type="button"
+                  className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
+                  onClick={() => toggleArgsExpanded(index)}
+                >
+                  {isArgsExpanded ? 'Collapse' : 'Expand'}
+                </button>
               )}
-              {execution.isError ? (
-                <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-red-200">
-                  Error
-                </span>
+            </div>
+            {hasDetailedArgs ? (
+              <pre className={argsClassName}>{displayedArgs}</pre>
+            ) : (
+              <span className="mt-2 block text-[11px] text-slate-500">No structured arguments captured.</span>
+            )}
+          </div>
+
+          <div className="mt-3 rounded-lg border border-slate-700/40 bg-slate-900/40">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-700/40 px-3 py-2">
+              <span className="text-[11px] uppercase tracking-wide text-slate-400">
+                Result Preview
+              </span>
+              {shouldShowResultExpand && (
+                <button
+                  type="button"
+                  className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
+                  onClick={() => toggleToolExpanded(index)}
+                >
+                  {isToolExpanded ? 'Collapse' : 'Expand'}
+                </button>
+              )}
+            </div>
+            <div className="px-4 py-3 text-sm text-slate-200">
+              {resultPreview ? (
+                <MarkdownRenderer
+                  content={resultPreview}
+                  className="prose prose-invert prose-sm max-w-none"
+                  enableBreaks
+                />
               ) : (
-                <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-200">
-                  Done
-                </span>
+                <span className="text-slate-400 italic">No text result returned.</span>
               )}
             </div>
+          </div>
 
-            <div className="mt-3 rounded-lg bg-slate-900/60 border border-slate-700/60 px-3 py-2 text-xs text-slate-300">
-              <div className="flex items-center gap-2 text-[11px] uppercase tracking-wide text-slate-400">
-                Arguments
-              </div>
-              <div className="mt-2 font-mono text-[11px] text-slate-200/80 whitespace-pre-wrap">
-                {argsPreview}
-              </div>
-            </div>
-
-            <div className="mt-3 rounded-lg bg-slate-900/40 border border-slate-700/40">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-700/40 px-3 py-2">
-                <span className="text-[11px] uppercase tracking-wide text-slate-400">
-                  Result Preview
-                </span>
-                <div className="flex items-center gap-2">
-                  {execution.result && (
-                    <button
-                      onClick={() => toggleRawJson(index)}
-                      className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
-                    >
-                      {isRawJson ? 'Formatted' : 'Raw'}
-                    </button>
-                  )}
+          {isToolExpanded && shouldShowResultExpand && (
+            <div className="mt-3 space-y-3 rounded-lg border border-slate-700/50 bg-slate-950/40 p-3">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-semibold text-slate-400">Result Details</div>
+                {rawResultData && (
                   <button
-                    onClick={() => {
-                      setExpandedTools(prev => {
-                        const next = new Set(prev);
-                        if (next.has(index)) {
-                          next.delete(index);
-                        } else {
-                          next.add(index);
-                        }
-                        return next;
-                      });
-                    }}
-                    className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
+                    type="button"
+                    onClick={() => toggleRawJson(index)}
+                    className="text-xs text-purple-400 hover:text-purple-300 transition-colors"
                   >
-                    {isToolExpanded ? 'Collapse' : 'Expand'}
+                    {isRawJson ? 'Show Formatted' : 'Show Raw JSON'}
                   </button>
-                </div>
-              </div>
-
-              <div className="px-4 py-3 text-sm text-slate-200">
-                {execution.result ? getResultPreview(execution.result) : 'No result'}
-              </div>
-            </div>
-
-            {isToolExpanded && (
-              <div className="space-y-3 mt-3">
-                <div className="text-xs text-slate-400 mb-2 font-mono">
-                  {execution.toolName}
-                </div>
-                <div>
-                  <div className="text-xs font-semibold text-slate-400 mb-1">Arguments:</div>
-                  <pre className="text-xs p-3 bg-slate-950/50 rounded overflow-x-auto text-slate-300">
-                    {JSON.stringify(execution.arguments, null, 2)}
-                  </pre>
-                </div>
-                {execution.result && (
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <div className="text-xs font-semibold text-slate-400">Result:</div>
-                      <button
-                        onClick={() => toggleRawJson(index)}
-                        className="text-xs text-purple-400 hover:text-purple-300 transition-colors"
-                      >
-                        {isRawJson ? 'Show Formatted' : 'Show Raw JSON'}
-                      </button>
-                    </div>
-                    {isRawJson ? (
-                      <pre className="text-xs p-3 bg-slate-950/50 rounded overflow-x-auto max-h-60 text-slate-300">
-                        {JSON.stringify(
-                          (execution as any).fullToolData || execution.result,
-                          null,
-                          2
-                        )}
-                      </pre>
-                    ) : (
-                      <div className="text-xs p-3 bg-slate-950/50 rounded max-h-60 overflow-y-auto text-slate-300 prose prose-invert prose-sm max-w-none">
-                        {(() => {
-                          const textContent = getToolResultText(execution.result);
-                          if (textContent) {
-                            return (
-                              <MarkdownRenderer
-                                content={textContent}
-                                className="text-xs text-slate-300 prose prose-invert prose-sm max-w-none"
-                                enableBreaks
-                              />
-                            );
-                          }
-                          return (
-                            <div className="text-slate-500 italic">
-                              No text content available. Toggle to Raw JSON to see the full response.
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    )}
-                  </div>
                 )}
               </div>
-            )}
+              {isRawJson ? (
+                <pre className="max-h-60 overflow-auto rounded bg-slate-950/60 p-3 text-xs text-slate-300">
+                  {JSON.stringify(rawResultData, null, 2)}
+                </pre>
+              ) : resultPreview ? (
+                <MarkdownRenderer
+                  content={resultPreview}
+                  className="prose prose-invert prose-sm max-w-none"
+                  enableBreaks
+                />
+              ) : (
+                <span className="text-xs text-slate-500 italic">
+                  No formatted content available. Switch to raw JSON to inspect the full payload.
+                </span>
+              )}
+            </div>
+          )}
 
-            {isPendingApproval && (
-              <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 flex items-center justify-between">
-                <span>Awaiting your approval to continue.</span>
-              </div>
-            )}
-          </div>
+          {showApprovalControls && (
+            <div className="mt-3 flex gap-2">
+              <button
+                onClick={() => onApproveTool?.(execution.id)}
+                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-500/80 px-3 py-2 text-xs font-semibold text-emerald-950 shadow hover:bg-emerald-400"
+              >
+                Approve Tool
+              </button>
+              <button
+                onClick={() => onRejectTool?.(execution.id)}
+                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-rose-500/80 px-3 py-2 text-xs font-semibold text-rose-50 shadow hover:bg-rose-400"
+              >
+                Reject
+              </button>
+            </div>
+          )}
+
+          {!showApprovalControls && isPendingApproval && (
+            <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+              Awaiting approval to continue.
+            </div>
+          )}
         </div>
       </div>
     );
@@ -919,14 +955,15 @@ export function SessionViewerDialog({
         )}
       </div>
 
-        {/* Builder Panel */}
-        {builderType && onTestTool && onTestAgent && (
+        {/* Live Test Panel */}
+        {shouldShowLiveTestPanel && onTestTool && onTestAgent && (
           <div className="w-full lg:w-[320px] xl:w-[360px] flex-shrink-0 max-h-[40vh] lg:max-h-none overflow-hidden">
-            <BuilderHighlightsPanel
+            <LiveTestPanel
               highlights={builderHighlights}
               isLoading={builderSyncing}
               onTestTool={onTestTool}
               onTestAgent={onTestAgent}
+              fallbackExamplePhrases={examplePhrases}
               onClose={onClose}
             />
           </div>

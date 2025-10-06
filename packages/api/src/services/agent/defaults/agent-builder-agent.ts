@@ -1,4 +1,4 @@
-import { AgentConfig } from "@aglit-ai/types";
+import { AgentConfig, ToolId } from "@aglit-ai/types";
 
 export const AGENT_BUILDER: AgentConfig = {
     id: 'agent-builder',
@@ -6,15 +6,23 @@ export const AGENT_BUILDER: AgentConfig = {
     shortDescription: 'Design, test, and validate AI agents with specialized tools',
     examplePhrases: [
         {
-            phrase: 'Create a new agent for customer support',
+            phrase: 'Create a news anchor agent that finds the top 5 news articles in Yahoo and reads out loud a summary about them in a British accent.',
             safeForAutoLaunch: true
         },
         {
-            phrase: 'Add Gmail tools to my agent',
+            phrase: 'Create a crypto accountant agent that can calculate balances and find transactions for an ethereum wallet.',
             safeForAutoLaunch: true
         },
         {
-            phrase: 'Test the browse_website tool',
+            phrase: 'Create a web dev agent implements the feature I describe with a git worktree, records a video of that feature being tested, and submits PRs via Github with the testing video attached.',
+            safeForAutoLaunch: true
+        },
+        {
+            phrase: 'Create an executive assistant agent that can read through my emails and messages for summaries, manage my calendar for scheduling conflicts.',
+            safeForAutoLaunch: true
+        },
+        {
+            phrase: 'Create a diary agent that looks through my photos from today and creates a new document in Notion  that has all my photos with the location in the name and a map of all those locations from the photos.',
             safeForAutoLaunch: true
         },
     ],
@@ -30,7 +38,8 @@ export const AGENT_BUILDER: AgentConfig = {
       '## Tool Building\n' +
       '7. **Create Custom Tools**: Use `create_tool` to build new tools from scripts or browser automation\n' +
       '8. **Update Tools**: Use `update_tool` to modify existing tools\n' +
-      '9. **Test Tools**: Use `test_tool` to verify tool functionality\n\n' +
+      '9. **Test Tools**: Use `test_tool` to verify tool functionality\n' +
+      '10. **Integrate MCP Servers**: Use `integrate_with_mcp` to connect helpful MCP providers (authentication handled automatically)\n\n' +
       '## Custom Tool Structure\n' +
       'Tools are stored in ~/.aglit-ai/tools/<session-id>/<tool-id>/ with:\n' +
       '- `main.sh` for script tools (shell entry point)\n' +
@@ -61,7 +70,9 @@ export const AGENT_BUILDER: AgentConfig = {
       '- Use actual authentication when required\n' +
       '- Return real, actionable information\n' +
       '- If real API access is unavailable, clearly state this limitation instead of creating mock data\n\n' +
-      'Focus on creating agents and tools that are purpose-built, efficient, and reliable.',
+      'Focus on creating agents and tools that are purpose-built, efficient, and reliable.\n\n' +
+      '## Delegation\n' +
+      '- When tool refinement or implementation work is needed, delegate to the Tool Builder agent using the `delegate` tool. Provide clear goals, required tooling changes, and success criteria when delegating.',
     isDefault: true,
     tags: ['default'],
     categories: ['Default'],
@@ -81,5 +92,19 @@ export const AGENT_BUILDER: AgentConfig = {
       '1p_agent_builder_create_tool',
       '1p_agent_builder_update_tool',
       '1p_agent_builder_test_tool',
+      '1p_agent_builder_test_agent' as ToolId,
+      '1p_agent_builder_view_session' as ToolId,
+      '1p_agent_builder_integrate_with_mcp' as ToolId,
     ],
+    toolIdToAgentSpecificToolContext: {
+      '1p_system_delegate': {
+        customDescription: 'Delegate focused build or refactor tasks to the Tool Builder agent when deeper implementation work is required. Provide the current context, goals, and acceptance criteria.',
+        delegateTargets: [
+          {
+            id: 'tool-builder',
+            name: 'Tool Builder'
+          }
+        ]
+      }
+    }
   }

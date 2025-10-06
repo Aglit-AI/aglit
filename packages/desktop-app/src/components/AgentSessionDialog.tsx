@@ -10,7 +10,7 @@ import { useAgentStore } from '../stores/agentStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { MCPTool } from '../types/toolTypes';
 import { ensureAskPrefix } from '../utils/messagePrefix';
-import { AgentHighlight, BuilderHighlight, ToolHighlight } from './BuilderHighlightsPanel';
+import { AgentHighlight, BuilderHighlight, ToolHighlight } from './LiveTestPanel';
 import { Dialog } from './Dialog';
 import { SessionViewerDialog, ThinkingLogEntry } from './SessionViewerDialog';
 
@@ -31,15 +31,17 @@ interface AgentQuickTestModalProps {
   isOpen: boolean;
   provider: Provider;
   onClose: () => void;
+  initialMessage?: string;
 }
 
-function AgentQuickTestModal({ agent, isOpen, provider, onClose }: AgentQuickTestModalProps) {
+function AgentQuickTestModal({ agent, isOpen, provider, onClose, initialMessage }: AgentQuickTestModalProps) {
   const [message, setMessage] = useState('');
   const [output, setOutput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const lastAppliedInitialMessageRef = useRef('');
 
   useEffect(() => {
     if (!isOpen) {
@@ -54,8 +56,28 @@ function AgentQuickTestModal({ agent, isOpen, provider, onClose }: AgentQuickTes
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
       }
+      lastAppliedInitialMessageRef.current = '';
     }
   }, [isOpen, activeStreamId]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    const normalized = (initialMessage || '').trim();
+    if (!normalized) {
+      return;
+    }
+
+    if (
+      normalized !== lastAppliedInitialMessageRef.current ||
+      message.trim().length === 0
+    ) {
+      setMessage(normalized);
+      lastAppliedInitialMessageRef.current = normalized;
+    }
+  }, [initialMessage, isOpen, message]);
 
   const handleCancel = useCallback(() => {
     try {
@@ -331,6 +353,7 @@ export function AgentSessionDialog({
   const [loading, setLoading] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
+  const persistedSessionRef = useRef<SessionConversation | null>(null);
   const [streamingOutput, setStreamingOutput] = useState('');
   const [thinkingLog, setThinkingLog] = useState<ThinkingLogEntry[]>([]);
   const [delegateSessionState, setDelegateSessionState] = useState<
@@ -397,6 +420,7 @@ export function AgentSessionDialog({
   const [builderSyncing, setBuilderSyncing] = useState(false);
   const [toolTestCandidate, setToolTestCandidate] = useState<(MCPTool & { updatedAt?: string | null; version?: number | null }) | null>(null);
   const [agentTestCandidate, setAgentTestCandidate] = useState<AgentConfig | null>(null);
+  const [agentTestInitialMessage, setAgentTestInitialMessage] = useState('');
   const [showToolTestModal, setShowToolTestModal] = useState(false);
   const [showAgentTestModal, setShowAgentTestModal] = useState(false);
 
@@ -911,8 +935,9 @@ export function AgentSessionDialog({
     setShowToolTestModal(true);
   }, []);
 
-  const handleOpenAgentTest = useCallback((agentConfig: AgentConfig) => {
+  const handleOpenAgentTest = useCallback((agentConfig: AgentConfig, initialPrompt?: string) => {
     setAgentTestCandidate(agentConfig);
+    setAgentTestInitialMessage(initialPrompt ? initialPrompt.trim() : '');
     setShowAgentTestModal(true);
   }, []);
 
@@ -986,8 +1011,26 @@ export function AgentSessionDialog({
   }, [enhancementTarget, isOpen, refreshTargetInfo]);
 
   useEffect(() => {
+    if (currentSession) {
+      persistedSessionRef.current = currentSession;
+    }
+  }, [currentSession]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    // When a one-click example launches a fresh session we set autoLaunch to true and
+    // immediately start streaming. That streaming updates activeSessions which would
+    // normally retrigger this effect. Without this guard we would constantly reset the
+    // session state, call executeMessage again, and create infinite sessions.
+    const autoLaunchInFlight = autoLaunch && autoLaunchTriggeredRef.current && !initialSession;
+    if (autoLaunchInFlight) {
+      return;
+    }
+
     autoLaunchTriggeredRef.current = false;
-    if (!isOpen) return;
 
     if (streamCleanupRef.current) {
       streamCleanupRef.current();
@@ -2235,9 +2278,11 @@ export function AgentSessionDialog({
           agent={agentTestCandidate}
           isOpen={showAgentTestModal}
           provider={selectedProvider}
+          initialMessage={agentTestInitialMessage}
           onClose={() => {
             setShowAgentTestModal(false);
             setAgentTestCandidate(null);
+            setAgentTestInitialMessage('');
           }}
         />
       ) : null}

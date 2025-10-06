@@ -999,16 +999,19 @@ export class AgentManagementService {
               toolContext: requestToolContext,
               sessionId: requestSessionId,
               streamUpdate: (type: string, data: any) => {
-                // Send MCP JSON-RPC progress notifications
+                const payload = { type, data };
+                res.write(`data: ${JSON.stringify(payload)}\n\n`);
+
+                // Maintain backward-compatibility with MCP progress notifications when token supplied
                 if (progressToken) {
                   const progressNotification = {
                     jsonrpc: '2.0',
                     method: 'notifications/progress',
                     params: {
                       progressToken,
-                      progress: data.progress || ((data.completedFiles || 0) / (data.totalFiles || 1)) * 100,
-                      total: data.totalFiles || 100,
-                      message: data.status || data.message || `${type}: Processing...`
+                      progress: data?.progress ?? ((data?.completedFiles || 0) / (data?.totalFiles || 1)) * 100,
+                      total: data?.totalFiles || 100,
+                      message: data?.status || data?.message || `${type}: Processing...`
                     }
                   };
                   res.write(`data: ${JSON.stringify(progressNotification)}\n\n`);
