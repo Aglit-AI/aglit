@@ -1983,6 +1983,7 @@ export function AgentSessionDialog({
                   result: resolvedAction.status === 'approved' && data.result !== undefined
                     ? data.result
                     : toolExecutions[index].result,
+                  requiresApproval: false,
                   metadata: {
                     ...(toolExecutions[index].metadata || {}),
                     resolvedToolId: resolvedAction.tool.resolvedId,
@@ -2038,6 +2039,8 @@ export function AgentSessionDialog({
                             approvalStatus: execution.approvalStatus && execution.approvalStatus !== 'pending'
                               ? execution.approvalStatus
                               : 'approved',
+                            requiresApproval: false,
+                            result: execution.result,
                             metadata: {
                               ...(execution.metadata || {}),
                               isExecuting: false
@@ -2667,6 +2670,11 @@ export function AgentSessionDialog({
           }
           return {
             ...executionRecord,
+            approvalStatus: executionRecord.approvalStatus && executionRecord.approvalStatus !== 'pending'
+              ? executionRecord.approvalStatus
+              : 'approved',
+            requiresApproval: false,
+            result: execution.result ?? executionRecord.result,
             metadata: {
               ...(executionRecord.metadata || {}),
               isExecuting: false
@@ -2674,9 +2682,11 @@ export function AgentSessionDialog({
           } as ToolExecutionRecord;
         });
 
+        const normalizedExecutions = dedupeToolExecutions(mergedExecutions, conversation.metadata?.provider);
+
         const nextSession: SessionConversation = {
           ...conversation,
-          toolExecutions: mergedExecutions,
+          toolExecutions: normalizedExecutions,
           pausedAction: null
         };
 
@@ -2979,6 +2989,7 @@ export function AgentSessionDialog({
                   result: undefined, // Don't show placeholder result, wait for real result
                   isError: false,
                   approvalStatus: 'approved',
+                  requiresApproval: false,
                   metadata: {
                     ...(toolExecutions[index].metadata || {}),
                     resolvedToolId: pendingApproval.tool.resolvedId ?? pendingApproval.tool.name,

@@ -216,6 +216,21 @@ export function SessionViewerDialog({
     });
   }, [session?.messages, session?.toolExecutions, streamingOutput, isOpen]);
 
+  // Ensure we always follow the latest output while the dialog is open
+  useEffect(() => {
+    if (!isOpen || !scrollContainerRef.current) {
+      return;
+    }
+
+    requestAnimationFrame(() => {
+      const container = scrollContainerRef.current;
+      if (!container) {
+        return;
+      }
+      container.scrollTop = container.scrollHeight - container.clientHeight;
+    });
+  }, [isOpen, session?.messages?.length, session?.toolExecutions?.length, streamingOutput]);
+
   useEffect(() => {
     if (!session?.messages) {
       setCollapsedMessages({});
@@ -344,7 +359,13 @@ export function SessionViewerDialog({
   // Handles both streaming format (full response object) and loaded format (content array)
   const getToolResultText = (result: any): string | null => {
     if (!result) return null;
-    if (typeof result === 'string') return result;
+    if (typeof result === 'string') {
+      const trimmed = result.trim();
+      if (trimmed.toUpperCase() === 'PENDING_APPROVAL') {
+        return null;
+      }
+      return result;
+    }
 
     // Case 1: Full response object with content array (streaming)
     // Format: { content: [{ type: 'text', text: '...' }], ... }
@@ -517,22 +538,18 @@ export function SessionViewerDialog({
       )
     );
 
-    const isPendingApproval = Boolean(
-      pendingToolApproval?.id === execution.id ||
+    const pendingMatches = pendingToolApproval?.id === execution.id && pendingToolApproval?.status === 'pending';
+    const isExecuting = Boolean((execution as any).metadata?.isExecuting);
+    const awaitingApproval = Boolean(
+      pendingMatches ||
       (execution.requiresApproval && execution.approvalStatus === 'pending')
     );
+    const showPendingState = awaitingApproval && !isExecuting;
     const showApprovalControls = Boolean(
-      pendingToolApproval?.id === execution.id &&
+      pendingMatches &&
       onApproveTool &&
       onRejectTool
     );
-
-    const isResolving = Boolean(
-      pendingToolApproval?.id === execution.id &&
-      pendingToolApproval?.status === 'approved'
-    );
-
-    const isExecuting = Boolean((execution as any).metadata?.isExecuting);
 
     return (
       <div className="mb-4 flex justify-start">
@@ -555,7 +572,7 @@ export function SessionViewerDialog({
               <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-red-200">
                 Error
               </span>
-            ) : isPendingApproval ? (
+            ) : showPendingState ? (
               <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-200">
                 Pending
               </span>
@@ -620,7 +637,7 @@ export function SessionViewerDialog({
                 <span>Executing tool in background...</span>
               </div>
             </div>
-          ) : !(isPendingApproval || !execution.result) && (
+          ) : !(showPendingState || !execution.result) && (
             <div className="mt-3 rounded-lg border border-slate-700/40 bg-slate-900/40">
             <div className="flex items-center justify-between gap-2 border-b border-slate-700/40 px-3 py-2">
               <span className="text-[11px] uppercase tracking-wide text-slate-400">
@@ -664,7 +681,7 @@ export function SessionViewerDialog({
             </div>
           )}
 
-          {isToolExpanded && execution.result && !isPendingApproval && !isExecuting && (
+          {isToolExpanded && execution.result && !showPendingState && !isExecuting && (
             <div className="mt-3 flex justify-end">
               <button
                 type="button"
@@ -693,12 +710,6 @@ export function SessionViewerDialog({
             </div>
           )}
 
-          {!showApprovalControls && isPendingApproval && (
-            <div className="mt-3 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
-              <AlertTriangle className="h-4 w-4 flex-shrink-0 text-amber-300" />
-              <span className="leading-tight">Approval required to continue.</span>
-            </div>
-          )}
         </div>
       </div>
     );

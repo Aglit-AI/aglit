@@ -5,6 +5,39 @@ const isMcpToolExecution = (execution: ToolExecutionRecord): boolean => {
   return name.startsWith('mcp__');
 };
 
+const isPlaceholderResult = (value: any): boolean => {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  return value.trim().toUpperCase() === 'PENDING_APPROVAL';
+};
+
+const hasMeaningfulResult = (execution: ToolExecutionRecord | undefined): boolean => {
+  if (!execution) {
+    return false;
+  }
+  const result = execution.result;
+  if (result === null || typeof result === 'undefined') {
+    return false;
+  }
+  if (isPlaceholderResult(result)) {
+    return false;
+  }
+  return true;
+};
+
+const sanitizeExecutionResult = (execution: ToolExecutionRecord): ToolExecutionRecord => {
+  if (isPlaceholderResult(execution.result)) {
+    return {
+      ...execution,
+      result: undefined,
+      approvalStatus: execution.approvalStatus === 'pending' ? 'pending' : execution.approvalStatus,
+      requiresApproval: execution.approvalStatus === 'pending' ? execution.requiresApproval : false
+    };
+  }
+  return execution;
+};
+
 const extractCanonicalToolName = (execution: ToolExecutionRecord): string => {
   const resolvedId = typeof execution.metadata?.resolvedToolId === 'string'
     ? execution.metadata.resolvedToolId.trim()
@@ -61,8 +94,8 @@ const pickPreferredExecution = (
     return candidateIsMcp ? existing : candidate;
   }
 
-  const existingHasResult = existing?.result != null;
-  const candidateHasResult = candidate?.result != null;
+  const existingHasResult = hasMeaningfulResult(existing);
+  const candidateHasResult = hasMeaningfulResult(candidate);
   if (existingHasResult !== candidateHasResult) {
     return candidateHasResult ? candidate : existing;
   }
@@ -124,7 +157,9 @@ export const dedupeToolExecutions = (
     }
   });
 
-  return executions.filter((_, index) => keepIndices.has(index));
+  return executions
+    .filter((_, index) => keepIndices.has(index))
+    .map(execution => sanitizeExecutionResult(execution));
 };
 
 export const dedupeSessionToolExecutions = (session: SessionConversation): SessionConversation => {
@@ -139,4 +174,3 @@ export const dedupeSessionToolExecutions = (session: SessionConversation): Sessi
     toolExecutions: deduped
   };
 };
-
