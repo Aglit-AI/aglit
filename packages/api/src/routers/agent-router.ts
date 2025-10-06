@@ -1125,7 +1125,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
     try {
       const { agentId } = req.params;
-      const { provider, query, sessionId, model, streamId } = req.body;
+      const { provider, query, sessionId, model, streamId, suppressUserMessageLog } = req.body;
 
       if (!provider || !query) {
         console.log('❌ [AgentRouter] Missing provider or query');
@@ -1138,6 +1138,10 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       // Log streamId if provided (used for process tracking and cancellation)
       if (streamId) {
         console.log('📡 [AgentRouter] Stream ID for process tracking:', streamId);
+      }
+
+      if (suppressUserMessageLog) {
+        console.log('🔇 [AgentRouter] Suppressing user message logging to conversation.jsonl');
       }
 
       if (!['claude', 'codex'].includes(provider)) {
@@ -1474,19 +1478,23 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           pendingSystemMessage = systemPromptForSession;
         }
 
-        // Log the user's message to conversation.jsonl
-        const userLogEntry = {
-          role: 'user',
-          content: query,
-          timestamp: new Date().toISOString(),
-          metadata: {
-            provider: effectiveProvider,
-            mode: 'one-shot',
-            ...(effectiveModel ? { model: effectiveModel } : {})
-          }
-        };
-        fs.appendFileSync(conversationLogPath, JSON.stringify(userLogEntry) + '\n', 'utf-8');
-        console.log('📝 [AgentRouter] Logged user message to conversation.jsonl');
+        // Log the user's message to conversation.jsonl (unless suppressed)
+        if (!suppressUserMessageLog) {
+          const userLogEntry = {
+            role: 'user',
+            content: query,
+            timestamp: new Date().toISOString(),
+            metadata: {
+              provider: effectiveProvider,
+              mode: 'one-shot',
+              ...(effectiveModel ? { model: effectiveModel } : {})
+            }
+          };
+          fs.appendFileSync(conversationLogPath, JSON.stringify(userLogEntry) + '\n', 'utf-8');
+          console.log('📝 [AgentRouter] Logged user message to conversation.jsonl');
+        } else {
+          console.log('🔇 [AgentRouter] Skipped logging user message to conversation.jsonl (suppressUserMessageLog=true)');
+        }
 
         // Configure .claude.json for this session (if using Claude)
         if (effectiveProvider === 'claude') {

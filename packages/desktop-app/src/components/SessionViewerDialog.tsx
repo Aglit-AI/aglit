@@ -5,10 +5,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { MCPTool } from '../types/toolTypes';
+import { dedupeToolExecutions } from '../utils/toolExecutionUtils';
 import { EnhancementSummaryCard } from './EnhancementSummaryCard';
 import { BuilderHighlight, LiveTestPanel } from './LiveTestPanel';
 import MarkdownRenderer from './MarkdownRenderer';
-import { dedupeToolExecutions } from '../utils/toolExecutionUtils';
 
 const BUILDER_ACTION_KEYWORDS = ['create_tool', 'update_tool', 'create_agent', 'update_agent'];
 
@@ -532,18 +532,17 @@ export function SessionViewerDialog({
       pendingToolApproval?.status === 'approved'
     );
 
+    const isExecuting = Boolean((execution as any).metadata?.isExecuting);
+
     return (
       <div className="mb-4 flex justify-start">
         <div className="w-2/3 rounded-xl border border-slate-700/60 bg-slate-800/60 p-4 shadow-lg">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
-            <span className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-900/60 px-2 py-0.5 font-semibold text-[11px] uppercase tracking-wide">
               <Wrench size={12} className="text-slate-200" />
-            </span>
             <span className="font-semibold text-slate-200" title={rawToolName}>
               {displayToolName}
             </span>
-            <span className="opacity-60">•</span>
-            <span className="font-mono text-[11px] text-slate-400">
+            <span className="text-xs text-slate-500">
               {formatTimestamp(execution.timestamp)}
             </span>
             {execution.duration != null && (
@@ -559,6 +558,14 @@ export function SessionViewerDialog({
             ) : isPendingApproval ? (
               <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-200">
                 Pending
+              </span>
+            ) : isExecuting ? (
+              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-blue-500/40 bg-blue-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-blue-200">
+                <svg className="animate-spin h-3 w-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                Executing
               </span>
             ) : execution.approvalStatus === 'pending' ? (
               <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-blue-500/40 bg-blue-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-blue-200">
@@ -603,7 +610,17 @@ export function SessionViewerDialog({
             )}
           </div>
 
-          {!(isPendingApproval || !execution.result) && (
+          {isExecuting ? (
+            <div className="mt-3 rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3">
+              <div className="flex items-center gap-2 text-sm text-blue-200">
+                <svg className="animate-spin h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                <span>Executing tool in background...</span>
+              </div>
+            </div>
+          ) : !(isPendingApproval || !execution.result) && (
             <div className="mt-3 rounded-lg border border-slate-700/40 bg-slate-900/40">
             <div className="flex items-center justify-between gap-2 border-b border-slate-700/40 px-3 py-2">
               <span className="text-[11px] uppercase tracking-wide text-slate-400">
@@ -647,7 +664,7 @@ export function SessionViewerDialog({
             </div>
           )}
 
-          {isToolExpanded && execution.result && !isPendingApproval && (
+          {isToolExpanded && execution.result && !isPendingApproval && !isExecuting && (
             <div className="mt-3 flex justify-end">
               <button
                 type="button"
@@ -659,7 +676,7 @@ export function SessionViewerDialog({
             </div>
           )}
 
-          {showApprovalControls && !isResolving && (
+          {showApprovalControls && !isExecuting && (
             <div className="mt-3 flex gap-2">
               <button
                 onClick={() => onApproveTool?.(execution.id)}
@@ -673,17 +690,6 @@ export function SessionViewerDialog({
               >
                 Reject
               </button>
-            </div>
-          )}
-
-          {isResolving && (
-            <div className="mt-3 flex items-center gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-xs text-blue-100">
-              <span className="flex gap-1">
-                <span className="w-2 h-2 bg-blue-300 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
-                <span className="w-2 h-2 bg-blue-300 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
-                <span className="w-2 h-2 bg-blue-300 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
-              </span>
-              <span className="leading-tight">Running approved tool…</span>
             </div>
           )}
 
