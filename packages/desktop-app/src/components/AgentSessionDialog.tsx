@@ -1,5 +1,5 @@
 import analyticsService from '@/analytics';
-import { AgentConfig, SessionConversation, SessionPausedAction, ToolExecutionRecord, ToolName } from '@aglit-ai/types';
+import { AgentConfig, SessionConversation, SessionPausedAction, ToolName } from '@aglit-ai/types';
 import { Play } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -13,6 +13,7 @@ import { ensureAskPrefix } from '../utils/messagePrefix';
 import { AgentHighlight, BuilderHighlight, ToolHighlight } from './LiveTestPanel';
 import { Dialog } from './Dialog';
 import { SessionViewerDialog } from './SessionViewerDialog';
+import { dedupeSessionToolExecutions, dedupeToolExecutions } from '../utils/toolExecutionUtils';
 
 type Provider = 'claude' | 'codex';
 
@@ -33,149 +34,6 @@ interface AgentQuickTestModalProps {
   onClose: () => void;
   initialMessage?: string;
 }
-
-const isMcpToolExecution = (execution: ToolExecutionRecord): boolean => {
-  const name = typeof execution.toolName === 'string' ? execution.toolName : '';
-  return name.startsWith('mcp__');
-};
-
-const extractCanonicalToolName = (execution: ToolExecutionRecord): string => {
-  const resolvedId = typeof execution.metadata?.resolvedToolId === 'string'
-    ? execution.metadata.resolvedToolId.trim()
-    : '';
-  const rawName = typeof execution.toolName === 'string' ? execution.toolName.trim() : '';
-  const source = resolvedId || rawName;
-  if (!source) {
-    return '';
-  }
-  const parts = source.split('__');
-  const candidate = parts[parts.length - 1] || source;
-  return candidate.toLowerCase();
-};
-
-const getTimestampBucketSeconds = (execution: ToolExecutionRecord): number => {
-  const date = execution.timestamp instanceof Date
-    ? execution.timestamp
-    : new Date(execution.timestamp ?? Date.now());
-  const time = date.getTime();
-  if (Number.isNaN(time)) {
-    return Math.floor(Date.now() / 1000);
-  }
-  return Math.floor(time / 1000);
-};
-
-const getCanonicalToolKey = (execution: ToolExecutionRecord): { key: string; canonical: string; timestampSeconds: number } => {
-  const canonicalName = extractCanonicalToolName(execution);
-  const timestampSeconds = getTimestampBucketSeconds(execution);
-
-  if (canonicalName) {
-    return {
-      key: `${canonicalName}|${timestampSeconds}`,
-      canonical: canonicalName,
-      timestampSeconds
-    };
-  }
-
-  const idCandidate = typeof execution.id === 'string' ? execution.id.trim().toLowerCase() : '';
-  const fallback = idCandidate || 'unknown';
-  return {
-    key: `${fallback}|${timestampSeconds}`,
-    canonical: fallback,
-    timestampSeconds
-  };
-};
-
-const pickPreferredExecution = (
-  existing: ToolExecutionRecord,
-  candidate: ToolExecutionRecord
-): ToolExecutionRecord => {
-  const existingIsMcp = isMcpToolExecution(existing);
-  const candidateIsMcp = isMcpToolExecution(candidate);
-  if (existingIsMcp !== candidateIsMcp) {
-    return candidateIsMcp ? existing : candidate;
-  }
-
-  const existingHasResult = existing?.result != null;
-  const candidateHasResult = candidate?.result != null;
-  if (existingHasResult !== candidateHasResult) {
-    return candidateHasResult ? candidate : existing;
-  }
-
-  const existingCompleted = existing.approvalStatus && existing.approvalStatus !== 'pending';
-  const candidateCompleted = candidate.approvalStatus && candidate.approvalStatus !== 'pending';
-  if (existingCompleted !== candidateCompleted) {
-    return candidateCompleted ? candidate : existing;
-  }
-
-  return candidate;
-};
-
-const dedupeToolExecutions = (
-  executions: ToolExecutionRecord[] | undefined,
-  provider?: string
-): ToolExecutionRecord[] => {
-  if (!executions || executions.length === 0) {
-    return [];
-  }
-
-  const isClaude = (provider ?? '').toLowerCase() === 'claude';
-  if (!isClaude) {
-    return [...executions];
-  }
-
-  const results: ToolExecutionRecord[] = [];
-  const keyIndexMap = new Map<string, number>();
-  const canonicalMap = new Map<string, { index: number; timestampSeconds: number; isMcp: boolean }>();
-
-  executions.forEach((execution) => {
-    if (!execution) {
-      return;
-    }
-
-    const { key, canonical, timestampSeconds } = getCanonicalToolKey(execution);
-    const isMcp = isMcpToolExecution(execution);
-
-    if (isMcp) {
-      const existingCanonical = canonicalMap.get(canonical);
-      if (existingCanonical && !existingCanonical.isMcp) {
-        const diff = Math.abs(timestampSeconds - existingCanonical.timestampSeconds);
-        if (diff <= 3) {
-          return;
-        }
-      }
-    }
-
-    const existingIndex = keyIndexMap.get(key);
-    if (existingIndex === undefined) {
-      keyIndexMap.set(key, results.length);
-      results.push(execution);
-      canonicalMap.set(canonical, { index: results.length - 1, timestampSeconds, isMcp });
-      return;
-    }
-
-    const preferred = pickPreferredExecution(results[existingIndex], execution);
-    results[existingIndex] = preferred;
-    canonicalMap.set(canonical, { index: existingIndex, timestampSeconds, isMcp: isMcpToolExecution(preferred) });
-  });
-
-  return results;
-};
-
-const dedupeSessionToolExecutions = (session: SessionConversation): SessionConversation => {
-  const originalExecutions = session.toolExecutions ?? [];
-  const deduped = dedupeToolExecutions(originalExecutions, session.metadata?.provider);
-  const isUnchanged = deduped.length === originalExecutions.length
-    && deduped.every((execution, index) => execution === originalExecutions[index]);
-
-  if (isUnchanged) {
-    return session;
-  }
-
-  return {
-    ...session,
-    toolExecutions: deduped
-  };
-};
 
 function AgentQuickTestModal({ agent, isOpen, provider, onClose, initialMessage }: AgentQuickTestModalProps) {
   const [message, setMessage] = useState('');
