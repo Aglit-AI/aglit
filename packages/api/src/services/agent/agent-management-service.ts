@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import { Request, Response } from 'express';
 import { inject, injectable } from 'tsyringe';
 
@@ -9,14 +10,28 @@ import {
   AgentVersionDelta,
   AgentVersionHistory,
   CallToolResult,
-  VersionChange
+  VersionChange,
+  JSONRPCResponse
 } from '@aglit-ai/types';
-import { JSONRPCResponse } from '@modelcontextprotocol/sdk/types.js';
 import os from 'os';
 import path from 'path';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { ToolsProviderService } from '../tool/tools-provider-service';
+import { ProviderTool } from '../tool/tool-provider-types';
+import { emitEventToSession, killProcessBySessionId } from '../../routers/execute-one-shot-registry';
+import { registerPendingApproval, consumePendingApproval, getPendingApproval } from './pending-approval-registry';
+
+type PendingApprovalMetadata = {
+  approvalRequired: true;
+  toolName: string;
+  agentId: string;
+  sessionId?: string;
+  requestedAt: string;
+  toolExecutionId: string;
+  arguments: any;
+  resolvedToolId?: string | null;
+};
 import { AGENT_BUILDER } from './defaults/agent-builder-agent';
 import { BROWSER_EXPLORER } from './defaults/browser-explorer-agent';
 import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
@@ -974,6 +989,16 @@ export class AgentManagementService {
         return;
       }
 
+      const approvalBypassed = this.isApprovalBypassed(_meta);
+      const requiresApproval = this.toolRequiresApproval(agentConfig, tool, toolName);
+
+      const sessionPathFromMeta = _meta?.sessionPath;
+      let sessionPath = sessionPathFromMeta;
+      if (!sessionPath && requestSessionId) {
+        const agentSessionsPath = path.join(os.homedir(), '.aglit-ai', 'agents', agentId, 'sessions');
+        sessionPath = path.join(agentSessionsPath, requestSessionId);
+      }
+
       if (stream) {
         // Set up Server-Sent Events streaming response
         res.writeHead(200, {
@@ -984,13 +1009,54 @@ export class AgentManagementService {
           'Access-Control-Allow-Headers': 'Cache-Control',
         });
 
-        try {
-          // Execute tool with streaming callback using typed method
-          const tool = await toolsProviderService.findTool(toolName);
-          if (!tool) {
-            throw new Error(`Tool ${toolName} does not exist`);
+        if (requiresApproval && !approvalBypassed) {
+          const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
+          const approvalMetadata: PendingApprovalMetadata = {
+            approvalRequired: true,
+            toolName,
+            agentId,
+            sessionId: requestSessionId,
+            requestedAt: new Date().toISOString(),
+            toolExecutionId: crypto.randomUUID(),
+            arguments: args,
+            resolvedToolId
+          };
+
+          if (sessionPath) {
+            await this.logPendingApproval(agentId, toolName, args, approvalMetadata, sessionPath);
           }
 
+          if (requestSessionId) {
+            const emitted = emitEventToSession(requestSessionId, {
+              type: 'tool_approval_required',
+              data: approvalMetadata
+            });
+            if (!emitted) {
+              console.warn('⚠️ [AgentManagementService] Failed to emit approval event to session:', requestSessionId);
+            }
+
+            const killed = killProcessBySessionId(requestSessionId);
+            if (!killed) {
+              console.warn('⚠️ [AgentManagementService] Failed to terminate CLI process for approval pause:', {
+                agentId,
+                sessionId: requestSessionId
+              });
+            }
+          }
+
+          console.log('⏸️ [AgentManagementService] Tool execution paused for approval (stream):', {
+            toolName,
+            agentId,
+            sessionId: requestSessionId
+          });
+
+          // Do not send JSON-RPC response – terminate stream quietly
+          res.end();
+          return;
+        }
+
+        try {
+          // Execute tool with streaming callback using typed method
           const result = await toolsProviderService.executeTool(
             toolName,  // Use toolName which is the full tool ID
             args,
@@ -1047,12 +1113,61 @@ export class AgentManagementService {
           res.end();
         }
       } else {
-        // Non-streaming execution using typed method
-        const tool = await toolsProviderService.findTool(toolName);
-        if (!tool) {
-          throw new Error(`Tool ${toolName} does not exist`);
+        if (requiresApproval && !approvalBypassed) {
+          const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
+          const approvalMetadata: PendingApprovalMetadata = {
+            approvalRequired: true,
+            toolName,
+            agentId,
+            sessionId: requestSessionId,
+            requestedAt: new Date().toISOString(),
+            toolExecutionId: crypto.randomUUID(),
+            arguments: args,
+            resolvedToolId
+          };
+
+          if (sessionPath) {
+            await this.logPendingApproval(agentId, toolName, args, approvalMetadata, sessionPath);
+          }
+
+          if (requestSessionId) {
+            const emitted = emitEventToSession(requestSessionId, {
+              type: 'tool_approval_required',
+              data: approvalMetadata
+            });
+            if (!emitted) {
+              console.warn('⚠️ [AgentManagementService] Failed to emit approval event to session:', requestSessionId);
+            }
+
+            const killed = killProcessBySessionId(requestSessionId);
+            if (!killed) {
+              console.warn('⚠️ [AgentManagementService] Failed to terminate CLI process for approval pause:', {
+                agentId,
+                sessionId: requestSessionId
+              });
+            }
+          }
+
+          console.log('⏸️ [AgentManagementService] Tool execution paused for approval:', {
+            toolName,
+            agentId,
+            sessionId: requestSessionId
+          });
+
+          const pendingResponse: JSONRPCResponse = {
+            jsonrpc: '2.0',
+            id: req.body.id || null,
+            result: {
+              status: 'pending_approval',
+              approval: approvalMetadata
+            }
+          };
+
+          res.status(202).json(pendingResponse);
+          return;
         }
 
+        // Non-streaming execution using typed method
         const result = await toolsProviderService.executeTool(
           toolName,  // Use toolName which is the full tool ID
           args,
@@ -1067,16 +1182,6 @@ export class AgentManagementService {
 
         // Result should already be in MCP format
         const mcpResult: CallToolResult = result;
-
-        // Log tool execution to filesystem using session ID to construct path
-        const sessionPathFromMeta = _meta?.sessionPath;
-
-        // Construct session path from session ID if not provided
-        let sessionPath = sessionPathFromMeta;
-        if (!sessionPath && requestSessionId) {
-          const agentSessionsPath = path.join(os.homedir(), '.aglit-ai', 'agents', agentId, 'sessions');
-          sessionPath = path.join(agentSessionsPath, requestSessionId);
-        }
 
         console.log(`🔍 [AgentManagementService] Tool execution logging:`, {
           toolName,
@@ -1135,6 +1240,41 @@ export class AgentManagementService {
       };
       res.status(500).json(errorResponse);
     }
+  }
+
+  private isApprovalBypassed(meta: Record<string, any> | undefined): boolean {
+    if (!meta) {
+      return false;
+    }
+
+    if (meta.approvalBypassed === true || meta.bypassApprovals === true) {
+      return true;
+    }
+
+    if (meta?.flags && Array.isArray(meta.flags)) {
+      return meta.flags.includes('bypass-approvals');
+    }
+
+    return false;
+  }
+
+  private toolRequiresApproval(agentConfig: AgentConfig, tool: ProviderTool, requestedToolName: string): boolean {
+    const contexts: Record<string, AgentToolContext | undefined> = agentConfig.toolIdToAgentSpecificToolContext || {};
+
+    const override =
+      contexts[tool.id] ||
+      contexts[tool.name || ''] ||
+      contexts[requestedToolName];
+
+    if (override && typeof override.autoExecute === 'boolean') {
+      return override.autoExecute === false;
+    }
+
+    if (typeof tool.autoExecute === 'boolean') {
+      return tool.autoExecute === false;
+    }
+
+    return false;
   }
 
   async listAgents(req: Request, res: Response) {
@@ -1239,6 +1379,212 @@ export class AgentManagementService {
     } catch (error) {
       // Don't throw - logging failures shouldn't break tool execution
       console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
+    }
+  }
+
+  private async logPendingApproval(
+    agentId: string,
+    toolName: string,
+    args: any,
+    approvalMetadata: PendingApprovalMetadata,
+    sessionPath: string
+  ): Promise<void> {
+    try {
+      if (!sessionPath) {
+        return;
+      }
+
+      const fs = require('fs');
+      const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+
+      const toolLogEntry = {
+        role: 'tool',
+        tool_name: toolName,
+        tool_use_id: approvalMetadata.toolExecutionId,
+        content: 'PENDING_APPROVAL',
+        arguments: args,
+        is_error: false,
+        timestamp: approvalMetadata.requestedAt,
+        metadata: {
+          provider: 'mcp',
+          agentId,
+          mode: 'one-shot',
+          approvalStatus: 'pending'
+        }
+      };
+
+      fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
+
+      const toolUseDir = path.join(sessionPath, 'tool-use');
+      if (!fs.existsSync(toolUseDir)) {
+        fs.mkdirSync(toolUseDir, { recursive: true });
+      }
+
+      const timestamp = approvalMetadata.requestedAt.replace(/:/g, '-').replace(/\./g, '-');
+      const toolFileName = `${timestamp}_${approvalMetadata.toolExecutionId}.json`;
+      const toolFilePath = path.join(toolUseDir, toolFileName);
+
+      const toolFileData = {
+        request: {
+          toolName,
+          arguments: args
+        },
+        response: {
+          status: 'pending_approval',
+          approvalRequired: true
+        },
+        isError: false,
+        approvalRequired: true,
+        metadata: approvalMetadata
+      };
+
+      fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
+      console.log(`📝 [AgentManagementService] Logged pending approval to tool-use: ${toolFileName}`);
+
+      registerPendingApproval({
+        toolExecutionId: approvalMetadata.toolExecutionId,
+        agentId,
+        toolName,
+        resolvedToolId: approvalMetadata.resolvedToolId || toolName,
+        arguments: args,
+        sessionId: approvalMetadata.sessionId,
+        sessionPath,
+        requestedAt: approvalMetadata.requestedAt
+      });
+    } catch (error) {
+      console.warn('⚠️ [AgentManagementService] Failed to log pending approval:', error);
+    }
+  }
+
+  async approvePendingTool(agentId: string, toolExecutionId: string): Promise<CallToolResult> {
+    const entry = consumePendingApproval(toolExecutionId);
+    if (!entry || entry.agentId !== agentId) {
+      throw new Error(`Pending approval not found for toolExecutionId ${toolExecutionId}`);
+    }
+
+    const { resolvedToolId, arguments: toolArgs, sessionId, sessionPath } = entry;
+    const toolsProviderService = this.requireToolsProviderService();
+
+    const result = await toolsProviderService.executeTool(resolvedToolId, toolArgs, {
+      agentId,
+      sessionId,
+      toolContext: { autoExecute: true }
+    });
+
+    if (sessionPath) {
+      await this.logToolExecution(agentId, resolvedToolId, toolArgs, result, sessionPath);
+    }
+
+    if (sessionId) {
+      emitEventToSession(sessionId, {
+        type: 'tool_approval_resolved',
+        data: {
+          toolExecutionId,
+          status: 'approved',
+          result
+        }
+      });
+    }
+
+    return result;
+  }
+
+  async rejectPendingTool(agentId: string, toolExecutionId: string, reason?: string): Promise<void> {
+    const entry = consumePendingApproval(toolExecutionId);
+    if (!entry || entry.agentId !== agentId) {
+      throw new Error(`Pending approval not found for toolExecutionId ${toolExecutionId}`);
+    }
+
+    const { resolvedToolId, arguments: toolArgs, sessionId, sessionPath, requestedAt } = entry;
+
+    if (sessionPath) {
+      await this.logToolRejection(agentId, resolvedToolId, toolArgs, {
+        toolExecutionId,
+        rejectedAt: new Date().toISOString(),
+        requestedAt,
+        reason
+      }, sessionPath);
+    }
+
+    if (sessionId) {
+      emitEventToSession(sessionId, {
+        type: 'tool_approval_resolved',
+        data: {
+          toolExecutionId,
+          status: 'rejected',
+          reason: reason || 'User rejected the request.'
+        }
+      });
+    }
+  }
+
+  private async logToolRejection(
+    agentId: string,
+    toolName: string,
+    args: any,
+    rejection: {
+      toolExecutionId: string;
+      rejectedAt: string;
+      requestedAt: string;
+      reason?: string;
+    },
+    sessionPath: string
+  ): Promise<void> {
+    try {
+      if (!sessionPath) return;
+
+      const fs = require('fs');
+      const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+
+      const toolLogEntry = {
+        role: 'tool',
+        tool_name: toolName,
+        tool_use_id: rejection.toolExecutionId,
+        content: 'REJECTED',
+        arguments: args,
+        is_error: true,
+        timestamp: rejection.rejectedAt,
+        metadata: {
+          provider: 'mcp',
+          agentId,
+          mode: 'one-shot',
+          approvalStatus: 'rejected',
+          reason: rejection.reason
+        }
+      };
+
+      fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
+
+      const toolUseDir = path.join(sessionPath, 'tool-use');
+      if (!fs.existsSync(toolUseDir)) {
+        fs.mkdirSync(toolUseDir, { recursive: true });
+      }
+
+      const timestamp = rejection.rejectedAt.replace(/:/g, '-').replace(/\./g, '-');
+      const toolFileName = `${timestamp}_${rejection.toolExecutionId}.json`;
+      const toolFilePath = path.join(toolUseDir, toolFileName);
+
+      const toolFileData = {
+        request: {
+          toolName,
+          arguments: args
+        },
+        response: {
+          status: 'rejected',
+          approvalRequired: true,
+          reason: rejection.reason || 'User rejected the request.'
+        },
+        isError: true,
+        metadata: {
+          agentId,
+          rejectedAt: rejection.rejectedAt,
+          requestedAt: rejection.requestedAt
+        }
+      };
+
+      fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
+    } catch (error) {
+      console.warn('⚠️ [AgentManagementService] Failed to log tool rejection:', error);
     }
   }
 }

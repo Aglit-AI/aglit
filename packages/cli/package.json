@@ -8,7 +8,7 @@
     "aglit": "bin/aglit.js"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/install.js",
     "build:watch": "tsc --watch",
     "dev": "tsc --watch",
     "type-check": "tsc --noEmit",

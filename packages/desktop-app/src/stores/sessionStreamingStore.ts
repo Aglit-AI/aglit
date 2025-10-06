@@ -9,6 +9,7 @@ interface ActiveSessionMetadata {
   provider?: string;
   lastActivity?: number;
   streamId?: string | null;
+  hasPendingApproval?: boolean;
 }
 
 interface ActiveSessionEntry extends ActiveSessionMetadata {

@@ -23,6 +23,7 @@ export interface SessionConversation {
     project?: string;                  // Working directory/project path
     totalToolCalls?: number;           // Total number of tool executions
     hasError?: boolean;                // Whether any tool execution failed
+    hasPendingApproval?: boolean;      // Whether any tool execution is awaiting approval
     provider: string;                  // LLM provider used (claude, codex, etc.)
     model?: string;                    // Model name (undefined = "default")
   };
@@ -55,6 +56,7 @@ export interface ToolExecutionRecord {
   fullToolData?: any;                  // Original tool-use payload for debugging/JSON view
   requiresApproval?: boolean;          // Whether this tool requires user approval before execution
   approvalStatus?: 'pending' | 'approved' | 'rejected';  // Approval state
+  provider?: string;                   // Provider that emitted this tool execution (claude, mcp, etc.)
 }
 
 /**
@@ -69,6 +71,7 @@ export interface ConversationSummary {
   messageCount: number;
   toolExecutionCount: number;
   hasErrors: boolean;
+  hasPendingApproval?: boolean;
   preview?: string;                    // First user message preview
 }
 

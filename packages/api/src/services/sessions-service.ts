@@ -315,11 +315,14 @@ export class SessionsService {
     const { provider, model } = await this.extractLLMInfo(sessionPath);
 
     // Build metadata
+    const hasPendingApproval = toolExecutions.some(tool => tool.approvalStatus === 'pending');
+
     const conversationMetadata = {
       totalToolCalls: toolExecutions.length,
       hasError: toolExecutions.some(t => t.isError),
       provider,
-      ...(model ? { model } : {})
+      ...(model ? { model } : {}),
+      hasPendingApproval
     };
 
     return {
@@ -357,6 +360,10 @@ export class SessionsService {
         try {
           const entry: ConversationLogEntry = JSON.parse(line);
           if (entry.role === 'tool') {
+            const entryMetadata = entry.metadata as Record<string, any> | undefined;
+            const approvalStatus = entryMetadata?.approvalStatus as ('pending' | 'approved' | 'rejected' | undefined);
+            const provider = (entryMetadata?.provider || '').toLowerCase();
+            const isAglitSynthetic = provider === 'mcp';
             const toolRecord = {
               id: entry.tool_use_id || `tool-${Date.now()}`,
               toolName: entry.tool_name || 'unknown',
@@ -365,7 +372,9 @@ export class SessionsService {
               isError: entry.is_error || false,
               timestamp: new Date(entry.timestamp),
               filePath: conversationLogPath,
-              metadata: entry.metadata
+              metadata: entry.metadata,
+              provider,
+              approvalStatus: approvalStatus || (entry.content === 'PENDING_APPROVAL' ? 'pending' : undefined)
             };
             console.log(`📝 [SessionHistoryService] Loaded tool: ${toolRecord.toolName} with args:`, toolRecord.arguments);
             executions.push(toolRecord);
