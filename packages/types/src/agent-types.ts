@@ -198,6 +198,8 @@ export interface AgentConfig
   description?: string;
   /** When true, hide this agent from standard UI listings. */
   hidden?: boolean;
+  /** When true, the agent can be managed but cannot be launched. */
+  disabled?: boolean;
   /** Indicates whether the agent shipped with the product (immutable). */
   isDefault?: boolean;
   /** Arbitrary labels used for search/filtering. */

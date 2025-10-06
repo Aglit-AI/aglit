@@ -95,6 +95,35 @@ const MANAGED_TERMINAL_PROFILES = [
     version: 1
   },
   {
+    id: 'terminal-profile-aglit-dev',
+    slug: 'aglit-dev',
+    name: 'Aglit Repository Sandbox',
+    description: 'Unrestricted tooling within the Aglit AI repository for debugging the desktop app.',
+    securitySettings: {
+      shell: 'bash',
+      executionMode: 'unrestricted',
+      allowedCommands: [
+        ...DEFAULT_ALLOWED_COMMANDS,
+        'npm',
+        'npx',
+        'node',
+        'yarn',
+        'pnpm',
+        'git',
+        'kill',
+        'lsof',
+        'ps',
+        'open'
+      ],
+      allowedReadDirectories: ['${workspace}'],
+      allowedWriteDirectories: ['${workspace}'],
+      timeoutSeconds: 900,
+      maxProcesses: 10,
+      primaryProvider: 'default'
+    },
+    version: 1
+  },
+  {
     id: 'terminal-profile-no-sandbox',
     slug: 'no-sandbox',
     name: 'No Sandbox',

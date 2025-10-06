@@ -42,6 +42,8 @@ export interface Agent extends Omit<AgentConfig, 'toolIds' | 'toolIdToAgentSpeci
   toolIds: ToolName[];
   toolIdToAgentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
 
+  disabled?: boolean;
+
   examplePhrases?: AgentExamplePhrase[];
 
   // UI-specific fields not in AgentConfig

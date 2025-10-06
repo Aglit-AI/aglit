@@ -42,6 +42,10 @@
         "type": "string"
       }
     },
+    "disabled": {
+      "type": "boolean",
+      "description": "When true, the agent is visible for management but cannot be launched."
+    },
     "picture": {
       "type": "string",
       "description": "Optional image URL or data URI used as the agent avatar."

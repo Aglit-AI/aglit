@@ -29,11 +29,13 @@ import { ROOT_AGENT, ROOT_AGENT_ID } from './defaults/root-agent';
 import { TERMINAL_EXPLORER } from './defaults/terminal-explorer';
 import { TOOL_BUILDER } from './defaults/tool-builder-agent';
 import { WEB_DEVELOPMENT_AGENT } from './defaults/web-development-agent';
+import { AGLIT_AI_DEVELOPER_AGENT } from './defaults/aglit-ai-developer-agent';
 
 
 const DEFAULT_AGENTS: AgentConfig[] = [
   AGENT_BUILDER,
   WEB_DEVELOPMENT_AGENT,
+  AGLIT_AI_DEVELOPER_AGENT,
   BROWSER_EXPLORER,
   TOOL_BUILDER,
   ROOT_AGENT,

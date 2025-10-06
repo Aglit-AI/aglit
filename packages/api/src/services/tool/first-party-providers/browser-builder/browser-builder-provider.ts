@@ -6,6 +6,7 @@ import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 import { BaseBrowserBuilderTool } from './base-browser-builder-tool';
 import { GetBrowserProfileTool } from './tools/get-browser-profile';
 import { UpdateBrowserProfileTool } from './tools/update-browser-profile';
+import { CreateBrowserProfileTool } from './tools/create-browser-profile';
 
 const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
   const normalized: ExtendedJSONSchema = {
@@ -33,6 +34,7 @@ export class BrowserBuilderProvider {
     this.registerTools([
       GetBrowserProfileTool,
       UpdateBrowserProfileTool,
+      CreateBrowserProfileTool,
     ]);
   }
 

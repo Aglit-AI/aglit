@@ -1521,6 +1521,8 @@ export function AgentSessionDialog({
     let effectiveModel = modelForRequest ?? null;
     let sourceSession = currentSession ?? persistedSessionRef.current;
 
+    let finalSessionId: string | null = null;
+
     if (!sessionToUse) {
       try {
         const init = await api.call<{ success: boolean; sessionId?: string; provider?: string; model?: string | null }>(
@@ -2608,38 +2610,19 @@ export function AgentSessionDialog({
         return;
       }
 
-      const finalSessionId = streamedSessionId || trackedSessionId || sessionToUse;
+      finalSessionId = streamedSessionId || trackedSessionId || sessionToUse;
       setSessionId(finalSessionId);
 
       if (!approvalPauseRef.current) {
         try {
           await new Promise(resolve => setTimeout(resolve, 500));
-          const result = await api.call<{
-            success: boolean;
-            conversation: SessionConversation;
-          }>({
-            method: 'GET',
-            path: `/sessions/${finalSessionId}?agentId=${agentId}`
-          });
-
-          if (result.success && result.conversation) {
-            const hasMessages = (result.conversation.messages?.length ?? 0) > 0;
-            const hasTools = (result.conversation.toolExecutions?.length ?? 0) > 0;
-
-            if (hasMessages || hasTools) {
-              const normalizedConversation = dedupeSessionToolExecutions(result.conversation);
-              setCurrentSession(normalizedConversation);
-              persistedSessionRef.current = normalizedConversation;
-              initRequestedRef.current = true;
-              const convoProvider = normalizedConversation.metadata?.provider;
-              if (convoProvider === 'claude' || convoProvider === 'codex') {
-                setSelectedProvider(convoProvider);
-              }
-            } else {
-              console.warn('⚠️ [AgentSessionDialog] Session reload returned no content yet, keeping streaming data');
-            }
-          } else {
-            console.warn('⚠️ [AgentSessionDialog] Session reload failed, keeping streaming data');
+          if (finalSessionId) {
+            await refreshSessionFromServer(finalSessionId);
+          }
+          initRequestedRef.current = true;
+          const providerFromSession = persistedSessionRef.current?.metadata?.provider;
+          if (providerFromSession === 'claude' || providerFromSession === 'codex') {
+            setSelectedProvider(providerFromSession);
           }
           if (enhancementTarget) {
             scheduleTargetRefresh(250);
@@ -2674,7 +2657,7 @@ export function AgentSessionDialog({
         streamCleanupRef.current = null;
       }
       cancelRequestedRef.current = false;
-      if (!activeStreamStorageKeyRef.current) {
+      if (!activeStreamStorageKeyRef.current && finalSessionId) {
         // Always update the storage key for the final session so a reload can recover the transcript
         activeStreamStorageKeyRef.current = `agent-session-stream-${finalSessionId}`;
       }
@@ -2723,6 +2706,7 @@ export function AgentSessionDialog({
     message,
     markSessionActive,
     markSessionComplete,
+    refreshSessionFromServer,
     refreshBuilderCatalog,
     scheduleTargetRefresh,
     selectedProvider,
