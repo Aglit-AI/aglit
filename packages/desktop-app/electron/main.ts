@@ -36,13 +36,11 @@ import {
   BrowserProvider,
   BrowserService,
   ChatGPTDesktopManager,
-  ChatService,
   ClaudeDesktopManager,
   // Routers
   createAgentRouter,
   createBrowserProfileRouter,
   createGeminiRouter,
-  createProxyRouter,
   createRemoteAccessRouter,
   createSessionHistoryRouter,
   createSetupRouter,
@@ -69,7 +67,6 @@ import {
   // LLM
   OllamaInstaller,
   PathManager,
-  ProxyService,
   RemoteAccessService,
   RouteRegistry,
   SessionManager,
@@ -347,7 +344,6 @@ async function initializeServices() {
       container.registerInstance('ApiKeyService', apiKeyService);
 
       // Register and resolve core services using dependency injection
-      const chatService = container.resolve(ChatService);
       const oauthManager = container.resolve(OAuthManager);
       const terminalProfileService = container.resolve(TerminalProfileService);
       const vmService = container.resolve(VMService);
@@ -355,7 +351,6 @@ async function initializeServices() {
       const terminalService = container.resolve(TerminalService);
 
       // Register core services in container first
-      container.registerInstance('ChatService', chatService);
       container.registerInstance('OAuthManager', oauthManager);
       container.registerInstance('TerminalProfileService', terminalProfileService);
       container.registerInstance('TerminalService', terminalService);
@@ -477,8 +472,6 @@ async function initializeServices() {
         console.log('✅ All services initialized successfully');
         return; // Exit early, don't start Express server or Electron UI
       }
-
-      // chatService already created above
 
 
       // Now start the Express server
@@ -702,14 +695,12 @@ Disallow: /
       });
       console.log('✅ Robots.txt endpoint added for subdomain privacy');
 
-      // chatService already created above
-
       // Create agent and user routers first (needed by chat router)
       console.log('🔧 Creating agent router...');
       const agentRouter = createAgentRouter({
-        oauthManager,
-        chatService,
-        agentManagementService, // Share the same instance
+        agentManagementService,
+        remoteAccessService,
+        apiKeyService,
       }, {
         prefix: 'agents'
       }) as any; // Type as any to access the exposed methods
@@ -746,12 +737,6 @@ Disallow: /
         storageManager: storageManager,
       });
       console.log('✅ Subscription router created');
-
-      // Create and mount the proxy router
-      const proxyService = container.resolve(ProxyService);
-      const proxyRouter = createProxyRouter({
-        proxyService,
-      });
 
       // Create and mount the system router
       const systemRouter = createSystemRouter();
@@ -1148,7 +1133,6 @@ Disallow: /
       validateAndMountRouter('/user', userRouter, 'User');
       validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
       validateAndMountRouter('/subscriptions', subscriptionRouter, 'Subscription');
-      validateAndMountRouter('/proxy', proxyRouter, 'Proxy');
       validateAndMountRouter('/system', systemRouter, 'System');
       validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
       validateAndMountRouter('/setup', setupRouter, 'Setup');

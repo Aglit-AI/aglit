@@ -9,6 +9,7 @@ import { ensureToolDirectory, getToolIndexEntry, resolveToolDirectory } from '..
 import { commitToolVersion } from '../../utils/tool-git';
 import { truncateToolOutput } from '../../utils/tool-output-truncator';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { OAuthManager } from './auth/oauth-manager';
 import {
   ProviderDescriptor,
   ProviderTool,
@@ -20,7 +21,6 @@ import {
   normalizeToolName,
 } from './tool-provider-types';
 import { ToolsProviderService } from './tools-provider-service';
-import { OAuthManager } from './tools/auth/oauth-manager';
 
 type StoredToolDefinition = {
   id: string;

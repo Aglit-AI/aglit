@@ -12,7 +12,7 @@ import {
   UnifiedOAuthStorage,
   UserOAuthSession
 } from '../services/core/oauth-storage-schema';
-import { GoogleAuthProvider } from '../services/tool/tools/providers/google/google-auth';
+import { GoogleAuthProvider } from '../services/tool/first-party-providers/google/google-auth';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 interface OAuthRequestSession {

@@ -2,35 +2,23 @@ import { CallToolResult } from '@aglit-ai/types';
 import { container, inject, injectable } from 'tsyringe';
 import { truncateToolOutput } from '../../utils/tool-output-truncator';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { OAuthManager } from './auth/oauth-manager';
+import { AgentBuilderProvider } from './first-party-providers/agent-builder/agent-builder-provider';
+import { AppleProvider } from './first-party-providers/apple/apple-provider';
+import { BrowserBuilderProvider } from './first-party-providers/browser-builder/browser-builder-provider';
+import { BrowserProvider } from './first-party-providers/browser/browser-provider';
+import { GitHubProvider } from './first-party-providers/github/github-provider';
+import { GoogleProvider } from './first-party-providers/google/google-provider';
+import { SystemToolsProvider } from './first-party-providers/system/system-tools';
+import { TerminalBuilderProvider } from './first-party-providers/terminal-builder/terminal-builder-provider';
+import { TerminalProvider } from './first-party-providers/terminal/terminal-provider';
 import {
   ProviderDescriptor,
   ProviderTool,
   ToolExecutionContext,
   ToolProviderAdapter,
   normalizeProviderId,
-  normalizeToolName,
-  buildToolId,
 } from './tool-provider-types';
-import { OAuthManager } from './tools/auth/oauth-manager';
-import { AgentBuilderProvider } from './tools/providers/agent-builder/agent-builder-provider';
-import { AppleProvider } from './tools/providers/apple/apple-provider';
-import { BrowserBuilderProvider } from './tools/providers/browser-builder/browser-builder-provider';
-import { BrowserProvider } from './tools/providers/browser/browser-provider';
-import { GitHubProvider } from './tools/providers/github/github-provider';
-import { GoogleProvider } from './tools/providers/google/google-provider';
-import { SystemToolsProvider } from './tools/providers/system/system-tools';
-import { TerminalBuilderProvider } from './tools/providers/terminal-builder/terminal-builder-provider';
-import { TerminalProvider } from './tools/providers/terminal/terminal-provider';
-
-const FIRST_PARTY_META_PROVIDERS = new Set(['AgentBuilder', 'BrowserBuilder', 'TerminalBuilder', 'System']);
-
-const PROVIDER_CANONICAL_MAP: Record<string, string> = {
-  'browser-provider': 'browser',
-  'terminal-provider': 'terminal',
-  'apple-provider': 'apple',
-  'GitHub': 'github',
-  'Google Workspace': 'google-workspace',
-};
 
 /**
  * Contract implemented by first-party tool providers.
@@ -57,22 +45,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   private tools = new Map<string, RegisteredTool>();
   private providers = new Map<string, FirstPartyToolProvider>();
   private toolToProviderId = new Map<string, string>();
-  private aliasToToolName = new Map<string, string>();
-
-  private normalizedToCanonical = new Map<string, string>();
-  private canonicalToNormalized = new Map<string, string>();
-
-  private registerAlias(alias: string | undefined, canonicalName: string): void {
-    if (!alias) return;
-    this.aliasToToolName.set(alias.toLowerCase(), canonicalName);
-  }
-
-  private resolveCanonicalProviderId(originalId: string): { canonical: string; normalized: string } {
-    // All first-party tools should be under the '1p' provider
-    const canonical = '1p';
-    const normalized = normalizeProviderId(canonical);
-    return { canonical, normalized };
-  }
 
   constructor(
     @inject('OAuthManager') private readonly oauthManager?: OAuthManager,
@@ -109,39 +81,32 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   }
 
   private async registerProvider(provider: FirstPartyToolProvider): Promise<void> {
-    const originalProviderId = provider.name;
-    const { canonical: canonicalProviderId, normalized: normalizedProviderId } = this.resolveCanonicalProviderId(originalProviderId);
-
-    this.providers.set(normalizedProviderId, provider);
-    this.normalizedToCanonical.set(normalizedProviderId, canonicalProviderId);
-    this.canonicalToNormalized.set(normalizeProviderId(canonicalProviderId), normalizedProviderId);
-    this.canonicalToNormalized.set(normalizeProviderId(originalProviderId), normalizedProviderId);
-    for (const [legacyProviderId, mappedCanonical] of Object.entries(PROVIDER_CANONICAL_MAP)) {
-      if (mappedCanonical === canonicalProviderId) {
-        this.canonicalToNormalized.set(normalizeProviderId(legacyProviderId), normalizedProviderId);
-      }
-    }
+    const providerKey = this.normalizeFirstPartyProvider(provider.name);
+    this.providers.set(providerKey, provider);
 
     for (const tool of provider.getTools()) {
-      const displayName = tool.displayName || tool.name;
-      const normalizedName = normalizeToolName(tool.name || displayName);
+      const toolId = tool.id;
+      if (!toolId || typeof toolId !== 'string') {
+        throw new Error(`Tool from provider ${provider.name} is missing an id`);
+      }
 
-      // Build new-style tool ID: 1p_<provider_id>_<tool_name>
-      const toolId = buildToolId('1p', normalizedName, originalProviderId);
-      const canonicalName = toolId;  // Use the new tool ID as the canonical name
+      if (!toolId.startsWith('1p_')) {
+        throw new Error(`First-party tool ids must start with '1p_': ${toolId}`);
+      }
 
-      if (this.tools.has(canonicalName)) {
-        throw new Error(`Duplicate tool registration detected for ${canonicalName}`);
+      if (this.tools.has(toolId)) {
+        throw new Error(`Duplicate tool registration detected for ${toolId}`);
       }
 
       const shortDescription = tool.shortDescription || tool.description?.slice(0, 100) || '';
+      const displayName = tool.displayName || this.deriveDisplayName(toolId, provider.name);
 
       const registered: RegisteredTool = {
         ...tool,
-        id: normalizedName,  // Keep stable ID for agent access checks
-        name: canonicalName,  // Full tool ID for execution
-        displayName: tool.displayName || tool.name, // Legacy tools use to populate name
-        providerId: "1p",
+        id: toolId,
+        name: toolId,
+        displayName,
+        providerId: '1p',
         shortDescription,
         requiresAuth: tool.requiresAuth ?? provider.requiresAuth,
         execute: async (args: Record<string, any>, context: ToolExecutionContext) => {
@@ -154,7 +119,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
             };
           }
 
-          const providerIdLower = (tool.providerId || '').toLowerCase();
+          const providerIdLower = (tool.providerId || provider.name || '').toLowerCase();
           const shouldInjectBrowserProfile = providerIdLower.includes('browser');
           const shouldInjectTerminalProfile = providerIdLower.includes('terminal');
 
@@ -185,14 +150,14 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
             tool.validateArgs(finalArgs);
           }
 
-          const result = await provider.executeTool(normalizedName, finalArgs, undefined, context);
+          const result = await provider.executeTool(toolId, finalArgs, undefined, context);
 
           if (this.storageManager && context?.agentId) {
             const sessionId = context.sessionId || 'default-session';
             return truncateToolOutput(result, {
               agentId: context.agentId,
               sessionId,
-              toolName: canonicalName,
+              toolName: toolId,
               arguments: finalArgs,
               context,
               storageManager: this.storageManager,
@@ -203,32 +168,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         },
       };
 
-      this.tools.set(registered.name, registered);
-      this.toolToProviderId.set(registered.name, normalizedProviderId);
-
-      // Register aliases for compatibility
-      this.registerAlias(canonicalName, registered.name);
-      this.registerAlias(normalizedName, registered.name);
-      this.registerAlias(`${originalProviderId}:${normalizedName}`, registered.name);
-      this.registerAlias(`${canonicalProviderId}:${normalizedName}`, registered.name);
-      this.registerAlias(`${normalizeProviderId(originalProviderId)}:${normalizedName}`, registered.name);
-      this.registerAlias(`${normalizedProviderId}:${normalizedName}`, registered.name);
-      for (const [legacyProviderId, mappedCanonical] of Object.entries(PROVIDER_CANONICAL_MAP)) {
-        if (mappedCanonical === canonicalProviderId) {
-          this.registerAlias(`${legacyProviderId}:${normalizedName}`, registered.name);
-          this.registerAlias(`${normalizeProviderId(legacyProviderId)}:${normalizedName}`, registered.name);
-          if (displayName && displayName !== normalizedName) {
-            this.registerAlias(`${legacyProviderId}:${displayName}`, registered.name);
-            this.registerAlias(`${normalizeProviderId(legacyProviderId)}:${displayName}`, registered.name);
-          }
-        }
-      }
-      if (displayName && displayName !== normalizedName) {
-        this.registerAlias(displayName, registered.name);
-        this.registerAlias(`${canonicalProviderId}:${displayName}`, registered.name);
-        this.registerAlias(`${originalProviderId}:${displayName}`, registered.name);
-        this.registerAlias(`${normalizeProviderId(originalProviderId)}:${displayName}`, registered.name);
-      }
+      this.tools.set(registered.id, registered);
+      this.toolToProviderId.set(registered.id, providerKey);
     }
   }
 
@@ -248,7 +189,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   async listTools(): Promise<ProviderTool[]> {
     await this.ensureInitialized();
 
-    return Array.from(this.tools.values()).map(({ execute: _execute, legacyName: _legacyName, ...tool }) => ({ ...tool }));
+    return Array.from(this.tools.values()).map(({ execute: _execute, ...tool }) => ({ ...tool }));
   }
 
   async executeTool(
@@ -259,55 +200,26 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   ): Promise<CallToolResult> {
     await this.ensureInitialized();
 
-    const canonicalName = this.resolveToolName(toolName, providerId);
-    const tool = this.tools.get(canonicalName);
+    if (!toolName.startsWith('1p_')) {
+      throw new Error(`Unsupported first-party tool id: ${toolName}`);
+    }
+
+    const tool = this.tools.get(toolName);
     if (!tool) {
       throw new Error(`Unknown tool ${toolName}`);
     }
 
-    const { normalized: normalizedProviderId } = this.resolveCanonicalProviderId(providerId);
-    const actualProviderId = this.toolToProviderId.get(canonicalName);
+    const normalizedProviderId = normalizeProviderId(providerId);
+    if (normalizedProviderId !== '1p') {
+      throw new Error(`Unsupported provider ${providerId} for first-party tools`);
+    }
+
+    const actualProviderId = this.toolToProviderId.get(toolName);
     if (!actualProviderId) {
       throw new Error(`No provider registered for tool ${toolName}`);
     }
 
-    if (actualProviderId !== normalizedProviderId) {
-      throw new Error(`Tool ${toolName} is not registered under provider ${providerId}`);
-    }
-
     return tool.execute(args, context || {});
-  }
-
-  private resolveToolName(candidate: string, providerId: string): string {
-    const normalizedCandidate = candidate.toLowerCase();
-    const aliasMatch = this.aliasToToolName.get(normalizedCandidate);
-    if (aliasMatch) {
-      return aliasMatch;
-    }
-
-    const { canonical: canonicalProviderId, normalized: normalizedProviderId } = this.resolveCanonicalProviderId(providerId);
-
-    const aliasKeys = [
-      `${providerId}:${candidate}`,
-      `${providerId}:${normalizedCandidate}`,
-      `${normalizeProviderId(providerId)}:${candidate}`,
-      `${normalizeProviderId(providerId)}:${normalizedCandidate}`,
-      `${canonicalProviderId}:${candidate}`,
-      `${canonicalProviderId}:${normalizedCandidate}`,
-      `${canonicalProviderId}:${normalizeToolName(candidate)}`,
-      `${normalizedProviderId}:${candidate}`,
-      `${normalizedProviderId}:${normalizedCandidate}`,
-      `${normalizedProviderId}:${normalizeToolName(candidate)}`,
-    ];
-
-    for (const key of aliasKeys) {
-      const match = this.aliasToToolName.get(key.toLowerCase());
-      if (match) {
-        return match;
-      }
-    }
-
-    return `${canonicalProviderId}:${candidate}`;
   }
 
   getOAuthProviderIdForTool(toolName: string): string | undefined {
@@ -323,5 +235,41 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
 
     const normalized = normalizeProviderId(providerId);
     return map[providerId] || map[normalized] || undefined;
+  }
+
+  private deriveDisplayName(toolId: string, providerName: string): string {
+    const parts = toolId.split('_');
+    if (parts.length >= 3 && parts[0] === '1p') {
+      const providerPart = parts[1];
+      const toolPart = parts.slice(2).join('_');
+      return `${this.titleCase(providerPart)}: ${this.titleCase(toolPart)}`;
+    }
+
+    if (parts.length >= 2 && parts[0] === '1p') {
+      return `${this.titleCase(parts[1])}`;
+    }
+
+    return `${this.titleCase(providerName)}: ${this.titleCase(toolId)}`;
+  }
+
+  private titleCase(value: string): string {
+    return value
+      .split(/[_\s-]+/)
+      .filter(Boolean)
+      .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+      .join(' ');
+  }
+
+  private normalizeFirstPartyProvider(name: string): string {
+    if (!name || typeof name !== 'string') {
+      throw new Error('First-party provider name is required');
+    }
+
+    const normalized = name.trim().toLowerCase();
+    if (normalized.includes('_') || normalized.includes(' ')) {
+      throw new Error(`First-party provider names must be a single word without underscores: ${name}`);
+    }
+
+    return normalized;
   }
 }

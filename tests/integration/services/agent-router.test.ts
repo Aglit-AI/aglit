@@ -31,11 +31,6 @@ const mockAgentManagementService = {
   removeAgentTools: jest.fn(),
 };
 
-const mockAgentChatService = {
-  sendMessage: jest.fn(),
-  cancelStream: jest.fn(),
-};
-
 const mockDeps = {
   oauthManager: mockOAuthManager,
   toolRegistry: mockToolRegistry,
@@ -53,12 +48,7 @@ describe('Agent Router', () => {
     jest.clearAllMocks();
 
     // Set up container mock to return our mocked services
-    mockContainer.resolve.mockImplementation((token: any) => {
-      if (token.name === 'AgentChatService') {
-        return mockAgentChatService;
-      }
-      return {};
-    });
+    mockContainer.resolve.mockImplementation(() => ({}));
 
     router = createAgentRouter(mockDeps as any);
     
