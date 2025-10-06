@@ -1,6 +1,7 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 import { ToolsProviderService } from '../../tools-provider-service';
+import { SessionsService } from '../../../sessions-service';
 import { BaseTool } from '../base-tool';
 
 /**
@@ -29,6 +30,7 @@ export abstract class BaseAgentBuilderTool extends BaseTool {
   protected agentManagementService?: any;
   protected userToolsService?: any;
   protected feedbackService?: any;
+  protected sessionsService?: SessionsService;
 
   /**
    * Initialize dependencies for this tool
@@ -37,13 +39,15 @@ export abstract class BaseAgentBuilderTool extends BaseTool {
     toolsProviderService?: ToolsProviderService,
     agentManagementService?: any,
     userToolsService?: any,
-    feedbackService?: any
+    feedbackService?: any,
+    sessionsService?: SessionsService
   ): void {
     this.toolsProviderService = toolsProviderService;
     this.toolRegistry = toolsProviderService;
     this.agentManagementService = agentManagementService;
     this.userToolsService = userToolsService;
     this.feedbackService = feedbackService;
+    this.sessionsService = sessionsService;
   }
 
 

@@ -182,7 +182,7 @@ export function DetailsTab({
                         }}
                         disabled={item?.isDefault || false}
                       />
-                      <span>Safe for auto launch</span>
+                      <span>Enable 1-click launch</span>
                     </label>
                     {!item?.isDefault && (
                       <button

@@ -31,6 +31,7 @@ export function SecurityTab({
           disabled={item?.isDefault || false}
         />
       </div>
+      <br/>
       <div className={typography.section}>
         <ApiKeysPanel agent={item} />
       </div>

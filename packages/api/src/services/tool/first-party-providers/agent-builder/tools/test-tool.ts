@@ -1,9 +1,16 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { CallToolResult, ToolBuilderRequest } from '@aglit-ai/types';
 import { exec } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { promisify } from 'util';
 import { resolveEntryPoint, resolveToolDirectory } from '../../../../../utils/tool-filesystem';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
+
+type ProposedToolUpdate = ToolBuilderRequest & {
+  files?: Record<string, string>;
+};
 
 const execAsync = promisify(exec);
 
@@ -22,7 +29,7 @@ export class TestToolTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Test a custom tool by executing its entry script. Supports three modes: (1) Test specific git commit version using toolId + commitId (uses worktree at versions/v<commit-id>/), (2) Test raw tool definition immediately after creation, (3) Test current version with just toolId. Captures stdout, stderr, and exit code.';
+    return 'Test a custom tool by executing its entry script. Supports four modes: (1) Test specific git commit version using toolId + commitId (uses worktree at versions/v<commit-id>/), (2) Test raw tool definition immediately after creation, (3) Test current version with just toolId, (4) Stage a proposed update (metadata + file overrides) before publishing. Captures stdout, stderr, and exit code.';
   }
 
   get shortDescription(): string {
@@ -75,11 +82,31 @@ export class TestToolTool extends BaseAgentBuilderTool {
           type: 'number',
           description: 'Execution timeout in milliseconds (default: 30000)',
           default: 30000
+        },
+        proposedTool: {
+          type: 'object',
+          description: 'Proposed tool update payload to evaluate before calling update_tool. Accepts metadata changes and optional file overrides.',
+          properties: {
+            toolId: { type: 'string', description: 'Identifier of the tool to stage for testing' },
+            name: { type: 'string' },
+            description: { type: 'string' },
+            categories: { type: 'array', items: { type: 'string' } },
+            type: { type: 'string', enum: ['script', 'actions'] },
+            inputSchema: { type: 'object' },
+            outputSchema: { type: 'object' },
+            files: {
+              type: 'object',
+              description: 'Map of relative file paths to their proposed contents',
+              additionalProperties: { type: 'string' }
+            }
+          },
+          required: ['toolId']
         }
       },
       oneOf: [
         { required: ['toolId'] },
-        { required: ['toolDefinition'] }
+        { required: ['toolDefinition'] },
+        { required: ['proposedTool'] }
       ]
     };
   }
@@ -100,11 +127,14 @@ export class TestToolTool extends BaseAgentBuilderTool {
   }
 
   async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+    let cleanupTempDir: (() => Promise<void>) | undefined;
     try {
-      const { toolId, commitId, toolDefinition, action, args: toolArgs, timeout = 30000 } = args;
+      const { toolId, commitId, toolDefinition, proposedTool, action, args: toolArgs, timeout = 30000 } = args;
 
       let toolPath: string;
       let entryPoint: any;
+      let identifier = toolId || (toolDefinition ? 'inline-definition' : undefined);
+      let resolvedCommitId = commitId as string | undefined;
 
       // Handle raw tool definition (immediate testing after create_tool)
       if (toolDefinition) {
@@ -117,10 +147,23 @@ export class TestToolTool extends BaseAgentBuilderTool {
           relativePath: toolDefinition.entryPoint || 'main.sh',
           absolutePath: `${toolPath}/${toolDefinition.entryPoint || 'main.sh'}`
         };
+        identifier = 'inline-definition';
+      } else if (proposedTool) {
+        const preparation = await this.prepareProposedTool(proposedTool, context?.sessionId);
+        toolPath = preparation.toolPath;
+        entryPoint = resolveEntryPoint(toolPath);
+        if (!entryPoint) {
+          await preparation.cleanup();
+          return this.createErrorResult(
+            `Entry point not found while staging proposed update for ${proposedTool.toolId}. Ensure main.sh or main.actions exists.`
+          );
+        }
+        cleanupTempDir = preparation.cleanup;
+        identifier = `${proposedTool.toolId}@proposed`;
       } else {
         // Handle toolId with optional commitId (worktree-based testing)
         if (!toolId) {
-          return this.createErrorResult('Either toolId or toolDefinition is required');
+          return this.createErrorResult('Either toolId, toolDefinition, or proposedTool is required');
         }
 
         const baseToolPath = resolveToolDirectory(toolId, context?.sessionId);
@@ -129,8 +172,8 @@ export class TestToolTool extends BaseAgentBuilderTool {
         }
 
         // If commitId provided, use worktree path
-        if (commitId) {
-          const worktreePath = `${baseToolPath}/versions/v${commitId}`;
+        if (resolvedCommitId) {
+          const worktreePath = `${baseToolPath}/versions/v${resolvedCommitId}`;
           toolPath = worktreePath;
           this.logExecution(`Testing from worktree: ${worktreePath}`);
         } else {
@@ -140,12 +183,20 @@ export class TestToolTool extends BaseAgentBuilderTool {
         entryPoint = resolveEntryPoint(toolPath);
         if (!entryPoint) {
           return this.createErrorResult(
-            `Entry point not found for tool: ${toolId}${commitId ? ` at commit ${commitId}` : ''}. Expected main.sh or main.actions within ${toolPath}.`
+            `Entry point not found for tool: ${toolId}${resolvedCommitId ? ` at commit ${resolvedCommitId}` : ''}. Expected main.sh or main.actions within ${toolPath}.`
           );
         }
       }
 
       if (entryPoint.type === 'main-actions') {
+        if (cleanupTempDir) {
+          try {
+            await cleanupTempDir();
+          } catch (cleanupError) {
+            console.warn('[TestToolTool] Failed to remove staged proposed tool directory:', cleanupError);
+          }
+          cleanupTempDir = undefined;
+        }
         return this.createErrorResult(
           'main.actions workflows are declarative and not directly executable. Use the browser tool suite to replay these actions instead of test_tool.'
         );
@@ -179,7 +230,9 @@ export class TestToolTool extends BaseAgentBuilderTool {
         }
       }
 
-      this.logExecution(`Testing tool: ${toolId}`, { command });
+      const resolvedIdentifier = identifier || toolId || 'unknown';
+
+      this.logExecution(`Testing tool: ${resolvedIdentifier}`, { command });
 
       // Execute the tool
       const startTime = Date.now();
@@ -203,13 +256,12 @@ export class TestToolTool extends BaseAgentBuilderTool {
 
       const executionTime = Date.now() - startTime;
 
-      const identifier = toolId || (toolDefinition ? 'inline-definition' : 'unknown');
-      const versionInfo = commitId ? ` (commit: ${commitId})` : '';
+      const versionInfo = resolvedCommitId ? ` (commit: ${resolvedCommitId})` : '';
 
       const result = {
         success: exitCode === 0,
-        toolId: identifier,
-        commitId: commitId || null,
+        toolId: resolvedIdentifier,
+        commitId: resolvedCommitId || null,
         exitCode,
         stdout,
         stderr,
@@ -217,8 +269,8 @@ export class TestToolTool extends BaseAgentBuilderTool {
       };
 
       this.logExecution('Tool test completed', {
-        toolId: identifier,
-        commitId,
+        toolId: resolvedIdentifier,
+        commitId: resolvedCommitId,
         exitCode,
         executionTime,
         outputLength: stdout.length
@@ -226,7 +278,7 @@ export class TestToolTool extends BaseAgentBuilderTool {
 
       return this.createSuccessResult(
         result,
-        `Test results for "${identifier}"${versionInfo}:\n\n` +
+        `Test results for "${resolvedIdentifier}"${versionInfo}:\n\n` +
         `Exit Code: ${exitCode}\n` +
         `Execution Time: ${executionTime}ms\n\n` +
         `=== STDOUT ===\n${stdout}\n\n` +
@@ -235,6 +287,97 @@ export class TestToolTool extends BaseAgentBuilderTool {
       );
     } catch (error) {
       return this.createErrorResult(`Failed to test tool: ${error}`);
+    } finally {
+      if (cleanupTempDir) {
+        try {
+          await cleanupTempDir();
+        } catch (cleanupError) {
+          console.warn('[TestToolTool] Failed to remove staged proposed tool directory:', cleanupError);
+        }
+        cleanupTempDir = undefined;
+      }
+    }
+  }
+
+  private async prepareProposedTool(proposed: ProposedToolUpdate, sessionId?: string): Promise<{ toolPath: string; cleanup: () => Promise<void> }> {
+    const { toolId } = proposed;
+    if (!toolId) {
+      throw new Error('proposedTool.toolId is required');
+    }
+
+    const baseToolPath = resolveToolDirectory(toolId, sessionId);
+    if (!baseToolPath) {
+      throw new Error(`Tool not found: ${toolId}. Could not stage proposed update.`);
+    }
+
+    const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `aglit-tool-proposed-${toolId.replace(/[^a-z0-9_-]/gi, '-')}-`));
+    await this.copyDirectoryRecursive(baseToolPath, tempDir);
+
+    const metadataPath = path.join(tempDir, 'metadata.json');
+    let metadata: Record<string, any> = {};
+    if (fs.existsSync(metadataPath)) {
+      try {
+        metadata = JSON.parse(await fs.promises.readFile(metadataPath, 'utf-8'));
+      } catch (error) {
+        console.warn('[TestToolTool] Failed to parse metadata.json during staging:', error);
+      }
+    }
+
+    const stagedMetadata: Record<string, any> = {
+      ...metadata,
+      ...(proposed.name ? { name: proposed.name } : {}),
+      ...(proposed.description ? { description: proposed.description } : {}),
+      ...(Array.isArray(proposed.categories) ? { categories: proposed.categories } : {}),
+      ...(proposed.inputSchema ? { inputSchema: proposed.inputSchema } : {}),
+      ...(proposed.outputSchema ? { outputSchema: proposed.outputSchema } : {})
+    };
+
+    if (proposed.type) {
+      stagedMetadata.type = proposed.type;
+      if (proposed.type === 'script') {
+        stagedMetadata.entryPoint = stagedMetadata.entryPoint || 'main.sh';
+      } else if (proposed.type === 'actions') {
+        stagedMetadata.entryPoint = stagedMetadata.entryPoint || 'main.actions';
+      }
+    }
+
+    await fs.promises.writeFile(metadataPath, JSON.stringify(stagedMetadata, null, 2), 'utf-8');
+
+    if (proposed.files) {
+      for (const [relativePath, fileContent] of Object.entries(proposed.files)) {
+        const destination = path.join(tempDir, relativePath);
+        await fs.promises.mkdir(path.dirname(destination), { recursive: true });
+        await fs.promises.writeFile(destination, fileContent, 'utf-8');
+        if (relativePath === 'main.sh') {
+          await fs.promises.chmod(destination, 0o755).catch(() => undefined);
+        }
+      }
+    }
+
+    return {
+      toolPath: tempDir,
+      cleanup: async () => {
+        await fs.promises.rm(tempDir, { recursive: true, force: true });
+      }
+    };
+  }
+
+  private async copyDirectoryRecursive(source: string, destination: string): Promise<void> {
+    const entries = await fs.promises.readdir(source, { withFileTypes: true });
+    await fs.promises.mkdir(destination, { recursive: true });
+
+    for (const entry of entries) {
+      const srcPath = path.join(source, entry.name);
+      const destPath = path.join(destination, entry.name);
+
+      if (entry.isDirectory()) {
+        await this.copyDirectoryRecursive(srcPath, destPath);
+      } else if (entry.isSymbolicLink()) {
+        const link = await fs.promises.readlink(srcPath);
+        await fs.promises.symlink(link, destPath);
+      } else {
+        await fs.promises.copyFile(srcPath, destPath);
+      }
     }
   }
 }

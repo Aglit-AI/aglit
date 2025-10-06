@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
+import type { StateStorage } from 'zustand/middleware';
 
 interface ActiveSessionMetadata {
   agentId?: string;
@@ -6,6 +8,7 @@ interface ActiveSessionMetadata {
   title?: string;
   provider?: string;
   lastActivity?: number;
+  streamId?: string | null;
 }
 
 interface ActiveSessionEntry extends ActiveSessionMetadata {
@@ -21,61 +24,91 @@ interface SessionStreamingState {
   clearAll: () => void;
 }
 
-export const useSessionStreamingStore = create<SessionStreamingState>((set, get) => ({
-  activeSessions: {},
+const fallbackStorage: StateStorage = {
+  getItem: () => null,
+  setItem: () => undefined,
+  removeItem: () => undefined
+};
 
-  markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => {
-    if (!sessionId) return;
-    set(state => {
-      const existingEntry = state.activeSessions[sessionId];
-      const startedAt = existingEntry?.startedAt ?? Date.now();
-      const nextEntry: ActiveSessionEntry = {
-        ...existingEntry,
-        ...metadata,
-        startedAt,
-        lastActivity: metadata?.lastActivity ?? Date.now()
-      };
+export const useSessionStreamingStore = create<SessionStreamingState>()(
+  persist(
+    (set, get) => ({
+      activeSessions: {},
 
-      return {
-        activeSessions: {
-          ...state.activeSessions,
-          [sessionId]: nextEntry
+      markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => {
+        if (!sessionId) return;
+        set(state => {
+          const existingEntry = state.activeSessions[sessionId];
+          const startedAt = existingEntry?.startedAt ?? Date.now();
+          const nextEntry: ActiveSessionEntry = {
+            ...existingEntry,
+            ...metadata,
+            startedAt,
+            lastActivity: metadata?.lastActivity ?? Date.now(),
+            streamId: metadata?.streamId !== undefined ? metadata.streamId : existingEntry?.streamId ?? null
+          };
+
+          if (!nextEntry.streamId) {
+            delete nextEntry.streamId; // avoid storing nulls in persisted state
+          }
+
+          return {
+            activeSessions: {
+              ...state.activeSessions,
+              [sessionId]: nextEntry
+            }
+          };
+        });
+      },
+
+      markComplete: (sessionId: string) => {
+        if (!sessionId) return;
+        set(state => {
+          if (!state.activeSessions[sessionId]) {
+            return state;
+          }
+          const next = { ...state.activeSessions };
+          delete next[sessionId];
+          return { activeSessions: next };
+        });
+      },
+
+      replaceSessionId: (currentId: string, nextId: string) => {
+        if (!currentId || !nextId || currentId === nextId) {
+          return;
         }
-      };
-    });
-  },
+        set(state => {
+          const currentEntry = state.activeSessions[currentId];
+          if (!currentEntry) {
+            return state;
+          }
+          const next = { ...state.activeSessions };
+          delete next[currentId];
+          next[nextId] = currentEntry;
+          return { activeSessions: next };
+        });
+      },
 
-  markComplete: (sessionId: string) => {
-    if (!sessionId) return;
-    set(state => {
-      if (!state.activeSessions[sessionId]) {
-        return state;
-      }
-      const next = { ...state.activeSessions };
-      delete next[sessionId];
-      return { activeSessions: next };
-    });
-  },
+      isActive: (sessionId: string) => Boolean(get().activeSessions[sessionId]),
 
-  replaceSessionId: (currentId: string, nextId: string) => {
-    if (!currentId || !nextId || currentId === nextId) {
-      return;
+      clearAll: () => set({ activeSessions: {} })
+    }),
+    {
+      name: 'agent-session-streaming',
+      storage: createJSONStorage(() => {
+        if (typeof window === 'undefined') {
+          return fallbackStorage;
+        }
+        try {
+          return window.sessionStorage;
+        } catch (error) {
+          console.warn('⚠️ [SessionStreamingStore] sessionStorage unavailable, falling back to in-memory store:', error);
+          return fallbackStorage;
+        }
+      }),
+      partialize: state => ({ activeSessions: state.activeSessions })
     }
-    set(state => {
-      const currentEntry = state.activeSessions[currentId];
-      if (!currentEntry) {
-        return state;
-      }
-      const next = { ...state.activeSessions };
-      delete next[currentId];
-      next[nextId] = currentEntry;
-      return { activeSessions: next };
-    });
-  },
-
-  isActive: (sessionId: string) => Boolean(get().activeSessions[sessionId]),
-
-  clearAll: () => set({ activeSessions: {} })
-}));
+  )
+);
 
 export type { ActiveSessionEntry, ActiveSessionMetadata };

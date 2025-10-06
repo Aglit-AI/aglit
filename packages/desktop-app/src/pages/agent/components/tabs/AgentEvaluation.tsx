@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { BarChart3, ChevronLeft, ChevronRight, Eye } from 'lucide-react';
+import { BarChart3, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
     CartesianGrid,
     Line,
@@ -13,6 +13,7 @@ import {
 
 import { SessionConversation } from '@aglit-ai/types';
 import { Dialog } from '../../../../components/Dialog';
+import { AgentSessionDialog } from '../../../../components/AgentSessionDialog';
 import { FlexibleTabs } from '../../../../components/layouts/FlexibleTabs';
 import { SessionViewerDialog } from '../../../../components/SessionViewerDialog';
 import { Agent } from '../../../../stores/agentStore';
@@ -40,6 +41,8 @@ type EvaluationEntry = {
   sessionId?: string;
   agentId?: string;
 };
+
+const TRY_AGAIN_MESSAGE = 'Try again';
 
 export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps) {
 
@@ -88,6 +91,11 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
   const [detailsTab, setDetailsTab] = useState<'request' | 'scores' | 'tools'>('request');
+  const [retryDialogOpen, setRetryDialogOpen] = useState(false);
+  const [retryAgentId, setRetryAgentId] = useState<string | null>(null);
+  const [retryProvider, setRetryProvider] = useState<'claude' | 'codex'>('codex');
+  const [retryInitialSession, setRetryInitialSession] = useState<SessionConversation | null>(null);
+  const [retryDialogKey, setRetryDialogKey] = useState(0);
 
   const getSessionCacheKey = useCallback((sessionId: string, agentId: string) => {
     return `${agentId}::${sessionId}`;
@@ -116,6 +124,22 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
     ],
     []
   );
+
+  const resolveRetryProvider = useCallback((session?: SessionConversation | null): 'claude' | 'codex' => {
+    const rawProvider = typeof session?.metadata?.provider === 'string'
+      ? session.metadata.provider.toLowerCase()
+      : '';
+
+    if (rawProvider.includes('claude') || rawProvider.includes('anthropic')) {
+      return 'claude';
+    }
+
+    if (rawProvider.includes('codex') || rawProvider.includes('openai')) {
+      return 'codex';
+    }
+
+    return 'codex';
+  }, []);
 
   // Fetch evaluations from API
   useEffect(() => {
@@ -456,6 +480,35 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
       setSelectedSession(conversation);
       setViewerOpen(true);
     }
+  };
+
+  const handleTryAgain = async (entry: EvaluationEntry) => {
+    if (!entry.agentId) {
+      return;
+    }
+
+    let conversation: SessionConversation | null = null;
+
+    if (entry.sessionId) {
+      const cacheKey = getSessionCacheKey(entry.sessionId, entry.agentId);
+      conversation = sessionCache[cacheKey] || null;
+
+      if (!conversation) {
+        const fetchedConversation = await fetchSessionData(entry.sessionId, entry.agentId);
+        if (fetchedConversation) {
+          conversation = fetchedConversation;
+          setSessionCache(prev => ({ ...prev, [cacheKey]: fetchedConversation }));
+        }
+      }
+    }
+
+    const provider = resolveRetryProvider(conversation);
+
+    setRetryInitialSession(conversation);
+    setRetryAgentId(entry.agentId);
+    setRetryProvider(provider);
+    setRetryDialogKey(prev => prev + 1);
+    setRetryDialogOpen(true);
   };
 
   const handleOpenDetails = (entry: EvaluationEntry) => {
@@ -860,46 +913,56 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
                 <th className="px-4 py-3 text-left font-semibold">Feedback</th>
                 <th className="px-4 py-3 text-left font-semibold">Timestamp</th>
                 <th className="px-4 py-3 text-left font-semibold">Agent Version</th>
-                <th className="px-4 py-3 text-left font-semibold">Details</th>
-                <th className="px-4 py-3 text-left font-semibold">Session</th>
+                <th className="px-4 py-3 text-left font-semibold">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-              {paginatedEvaluations.map(entry => (
-                <tr key={entry.id} className="bg-white dark:bg-neutral-900/30">
-                  <td className="px-4 py-3 align-top text-neutral-700 dark:text-neutral-200 text-xs">
-                    {entry.feedback ? entry.feedback : <span className="text-neutral-500">No feedback provided</span>}
-                  </td>
-                  <td className="px-4 py-3 align-top text-neutral-600 dark:text-neutral-400 text-xs">
-                    {entry.completedAt ? new Date(entry.completedAt).toLocaleString() : 'Unknown'}
-                  </td>
-                  <td className="px-4 py-3 align-top text-neutral-600 dark:text-neutral-400 text-xs">
-                    {entry.agentVersion || versionHistory?.currentVersion || 'v1.0'}
-                  </td>
-                  <td className="px-4 py-3 align-top">
-                    <button
-                      onClick={() => handleOpenDetails(entry)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors"
-                    >
-                      <BarChart3 size={14} />
-                      Details
-                    </button>
-                  </td>
-                  <td className="px-4 py-3 align-top">
-                    {entry.sessionId && entry.agentId ? (
-                      <button
-                        onClick={() => handleViewSession(entry.sessionId!, entry.agentId!)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white transition-colors"
-                      >
-                        <Eye size={14} />
-                        Open Session
-                      </button>
-                    ) : (
-                      <span className="text-neutral-400 dark:text-neutral-600 text-xs">N/A</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {paginatedEvaluations.map(entry => {
+                const canOpenSession = Boolean(entry.sessionId && entry.agentId);
+                return (
+                  <tr key={entry.id} className="bg-white dark:bg-neutral-900/30">
+                    <td className="px-4 py-3 align-top text-neutral-700 dark:text-neutral-200 text-xs min-w-[280px] max-w-[520px]">
+                      {entry.feedback ? (
+                        <div className="line-clamp-3 leading-relaxed whitespace-pre-wrap">
+                          {entry.feedback}
+                        </div>
+                      ) : (
+                        <span className="text-neutral-500">No feedback provided</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 align-top text-neutral-600 dark:text-neutral-400 text-xs whitespace-nowrap">
+                      {entry.completedAt ? new Date(entry.completedAt).toLocaleString() : 'Unknown'}
+                    </td>
+                    <td className="px-4 py-3 align-top text-neutral-600 dark:text-neutral-400 text-xs whitespace-nowrap">
+                      {entry.agentVersion || versionHistory?.currentVersion || 'v1.0'}
+                    </td>
+                    <td className="px-4 py-3 align-top">
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          onClick={() => handleOpenDetails(entry)}
+                          className="px-3 py-1.5 text-xs font-medium rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors"
+                        >
+                          Details
+                        </button>
+                        <button
+                          onClick={() => entry.sessionId && entry.agentId && handleViewSession(entry.sessionId, entry.agentId)}
+                          disabled={!canOpenSession}
+                          className="px-3 py-1.5 text-xs font-medium rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          View
+                        </button>
+                        <button
+                          onClick={() => handleTryAgain(entry)}
+                          disabled={!canOpenSession}
+                          className="px-3 py-1.5 text-xs font-medium rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          Try Again
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -1096,6 +1159,23 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
         }}
         session={selectedSession}
       />
+      {retryAgentId && (
+        <AgentSessionDialog
+          key={retryDialogKey}
+          isOpen={retryDialogOpen}
+          onClose={() => {
+            setRetryDialogOpen(false);
+            setRetryAgentId(null);
+            setRetryInitialSession(null);
+          }}
+          agentId={retryAgentId}
+          provider={retryProvider}
+          initialMessage={TRY_AGAIN_MESSAGE}
+          autoLaunch
+          initialSession={retryInitialSession}
+          shouldPrefillInitialMessage={false}
+        />
+      )}
     </div>
   );
 }

@@ -111,9 +111,10 @@ export class GetEvaluationTool extends BaseAgentBuilderTool {
     toolsProviderService?: any,
     agentManagementService?: any,
     userToolsService?: any,
-    evaluationService?: any
+    evaluationService?: any,
+    sessionsService?: any
   ): void {
-    super.setDependencies(toolsProviderService, agentManagementService, userToolsService, evaluationService);
+    super.setDependencies(toolsProviderService, agentManagementService, userToolsService, evaluationService, sessionsService);
     this.evaluationService = evaluationService;
   }
 
