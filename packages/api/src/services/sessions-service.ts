@@ -6,6 +6,7 @@ import {
   SessionHistoryResponse,
   SessionMessage,
   SessionMetadata,
+  SessionPausedAction,
   ToolExecutionRecord
 } from '@aglit-ai/types';
 import * as fs from 'fs';
@@ -289,6 +290,37 @@ export class SessionsService {
       ? await this.loadToolExecutions(sessionPath)
       : [];
 
+    let pausedAction: SessionPausedAction | null = null;
+    if (toolExecutions.length > 0) {
+      for (let index = toolExecutions.length - 1; index >= 0; index -= 1) {
+        const execution = toolExecutions[index];
+        if (execution.approvalStatus === 'pending') {
+          const metadata = execution.metadata as Record<string, any> | undefined;
+          const resolvedId = metadata && typeof metadata.resolvedToolId === 'string'
+            ? metadata.resolvedToolId
+            : undefined;
+          const message = metadata && typeof metadata.message === 'string'
+            ? metadata.message
+            : undefined;
+          pausedAction = {
+            id: execution.id,
+            type: 'tool',
+            status: 'pending',
+            createdAt: execution.timestamp,
+            agentId,
+            sessionId,
+            tool: {
+              name: execution.toolName,
+              resolvedId,
+              arguments: execution.arguments || {}
+            },
+            message
+          };
+          break;
+        }
+      }
+    }
+
     // Use messages based on options
     const messages = options.includeMessages ? allMessages : [];
 
@@ -315,7 +347,7 @@ export class SessionsService {
     const { provider, model } = await this.extractLLMInfo(sessionPath);
 
     // Build metadata
-    const hasPendingApproval = toolExecutions.some(tool => tool.approvalStatus === 'pending');
+    const hasPendingApproval = Boolean(pausedAction);
 
     const conversationMetadata = {
       totalToolCalls: toolExecutions.length,
@@ -335,6 +367,7 @@ export class SessionsService {
       title,
       messages,
       toolExecutions,
+      pausedAction,
       metadata: conversationMetadata
     };
   }
@@ -355,6 +388,7 @@ export class SessionsService {
     try {
       const content = fs.readFileSync(conversationLogPath, 'utf-8');
       const lines = content.trim().split('\n').filter(line => line.trim());
+      const indexById = new Map<string, number>();
 
       for (const line of lines) {
         try {
@@ -364,7 +398,7 @@ export class SessionsService {
             const approvalStatus = entryMetadata?.approvalStatus as ('pending' | 'approved' | 'rejected' | undefined);
             const provider = (entryMetadata?.provider || '').toLowerCase();
             const isAglitSynthetic = provider === 'mcp';
-            const toolRecord = {
+            const toolRecord: ToolExecutionRecord = {
               id: entry.tool_use_id || `tool-${Date.now()}`,
               toolName: entry.tool_name || 'unknown',
               arguments: entry.arguments || {},
@@ -377,7 +411,36 @@ export class SessionsService {
               approvalStatus: approvalStatus || (entry.content === 'PENDING_APPROVAL' ? 'pending' : undefined)
             };
             console.log(`📝 [SessionHistoryService] Loaded tool: ${toolRecord.toolName} with args:`, toolRecord.arguments);
-            executions.push(toolRecord);
+
+            const executionId = toolRecord.id;
+            const existingIndex = executionId ? indexById.get(executionId) : undefined;
+            const isFinalStatus = toolRecord.approvalStatus && toolRecord.approvalStatus !== 'pending';
+
+            if (existingIndex !== undefined) {
+              const existing = executions[existingIndex];
+              const existingIsFinal = existing.approvalStatus && existing.approvalStatus !== 'pending';
+
+              if (isFinalStatus || (!existingIsFinal && toolRecord.result && toolRecord.result !== 'PENDING_APPROVAL')) {
+                executions[existingIndex] = {
+                  ...existing,
+                  ...toolRecord,
+                  approvalStatus: toolRecord.approvalStatus ?? existing.approvalStatus,
+                  result: toolRecord.result ?? existing.result,
+                  isError: toolRecord.isError
+                } as ToolExecutionRecord;
+
+                if (executionId) {
+                  indexById.set(executionId, existingIndex);
+                }
+
+                // No need to mutate pausedAction here – handled after executions are loaded
+              }
+            } else {
+              executions.push(toolRecord);
+              if (executionId) {
+                indexById.set(executionId, executions.length - 1);
+              }
+            }
           }
         } catch (error) {
           console.warn(`⚠️  [SessionHistoryService] Failed to parse conversation log line:`, error);
