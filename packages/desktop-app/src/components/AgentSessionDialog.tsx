@@ -1,5 +1,5 @@
 import analyticsService from '@/analytics';
-import { AgentConfig, SessionConversation, SessionPausedAction, ToolName } from '@aglit-ai/types';
+import { AgentConfig, SessionConversation, SessionPausedAction, ToolExecutionRecord, ToolName } from '@aglit-ai/types';
 import { Play } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -374,6 +374,8 @@ export function AgentSessionDialog({
   const codexStreamBufferRef = useRef('');
   const approvalPauseRef = useRef(false);
   const awaitingApprovalRef = useRef(false);
+  const backgroundToolWatchersRef = useRef<Map<string, { cancelled: boolean }>>(new Map());
+  const resolvedToolIdsRef = useRef<Set<string>>(new Set());
   const initializingSessionRef = useRef(false);
   const autoLaunchTriggeredRef = useRef(false);
   const activeStreamStorageKeyRef = useRef<string | null>(null);
@@ -1075,7 +1077,23 @@ export function AgentSessionDialog({
     const pendingExecution = session.toolExecutions
       ?.slice()
       .reverse()
-      .find(execution => execution?.approvalStatus === 'pending' || execution?.result === 'PENDING_APPROVAL');
+      .find(execution => {
+        if (!execution) {
+          return false;
+        }
+        if (resolvedToolIdsRef.current.has(execution.id)) {
+          return false;
+        }
+        const metadata = execution.metadata as Record<string, any> | undefined;
+        const awaitingApproval = execution.approvalStatus === 'pending' || execution.result === 'PENDING_APPROVAL';
+        if (!awaitingApproval) {
+          return false;
+        }
+        if (metadata?.isExecuting) {
+          return false;
+        }
+        return true;
+      });
 
     if (pendingExecution) {
       const metadata = pendingExecution.metadata as Record<string, any> | undefined;
@@ -1109,7 +1127,11 @@ export function AgentSessionDialog({
       if (sessionKey) {
         markSessionActive(sessionKey, { hasPendingApproval: true, pausedAction: pendingAction });
       }
-    } else if (session.pausedAction && session.pausedAction.status === 'pending') {
+    } else if (
+      session.pausedAction &&
+      session.pausedAction.status === 'pending' &&
+      !resolvedToolIdsRef.current.has(session.pausedAction.id)
+    ) {
       awaitingApprovalRef.current = true;
       setPendingToolApproval(prev => (prev && prev.id === session.pausedAction?.id ? prev : session.pausedAction || null));
       approvalPauseRef.current = true;
@@ -1784,6 +1806,7 @@ export function AgentSessionDialog({
 
           approvalPauseRef.current = true;
           awaitingApprovalRef.current = true;
+          resolvedToolIdsRef.current.delete(pausedAction.id);
           setPendingToolApproval(pausedAction);
 
           const normalizedSessionKey = sessionKey || sessionToUse;
@@ -1906,6 +1929,9 @@ export function AgentSessionDialog({
           approvalPauseRef.current = false;
           awaitingApprovalRef.current = false;
           setPendingToolApproval(null);
+          if (resolvedAction?.id) {
+            resolvedToolIdsRef.current.add(resolvedAction.id);
+          }
 
           const incomingResolvedId = resolvedAction?.sessionId && resolvedAction.sessionId.trim()
             ? resolvedAction.sessionId.trim()
@@ -1996,7 +2022,42 @@ export function AgentSessionDialog({
                     const hasTools = (result.conversation.toolExecutions?.length ?? 0) > 0;
 
                     if (hasMessages || hasTools) {
-                      setCurrentSession(result.conversation);
+                      const normalizedConversation: SessionConversation = (() => {
+                        if (resolvedToolIdsRef.current.size === 0) {
+                          return result.conversation;
+                        }
+
+                        const resolvedIds = resolvedToolIdsRef.current;
+                        const adjustedExecutions = (result.conversation.toolExecutions || []).map(execution => {
+                          if (!execution || !resolvedIds.has(execution.id)) {
+                            return execution;
+                          }
+
+                          return {
+                            ...execution,
+                            approvalStatus: execution.approvalStatus && execution.approvalStatus !== 'pending'
+                              ? execution.approvalStatus
+                              : 'approved',
+                            metadata: {
+                              ...(execution.metadata || {}),
+                              isExecuting: false
+                            }
+                          } as ToolExecutionRecord;
+                        });
+
+                        const adjustedPausedAction = result.conversation.pausedAction && resolvedIds.has(result.conversation.pausedAction.id)
+                          ? null
+                          : result.conversation.pausedAction;
+
+                        return {
+                          ...result.conversation,
+                          toolExecutions: adjustedExecutions,
+                          pausedAction: adjustedPausedAction
+                        };
+                      })();
+
+                      setCurrentSession(normalizedConversation);
+                      persistedSessionRef.current = normalizedConversation;
                     }
                   }
 
@@ -2543,6 +2604,138 @@ export function AgentSessionDialog({
     pendingToolApproval
   ]);
 
+  const monitorBackgroundToolExecution = useCallback(async (toolExecutionId: string, sessionKey: string) => {
+    if (!toolExecutionId || !sessionKey) {
+      return;
+    }
+
+    if (backgroundToolWatchersRef.current.has(toolExecutionId)) {
+      return;
+    }
+
+    const controller = { cancelled: false };
+    backgroundToolWatchersRef.current.set(toolExecutionId, controller);
+
+    const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+    const maxAttempts = 60;
+
+    try {
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        if (controller.cancelled) {
+          return;
+        }
+
+        const delayMs = attempt < 5 ? 1000 : 2000;
+        await wait(delayMs);
+
+        if (controller.cancelled) {
+          return;
+        }
+
+        let sessionResponse: { success: boolean; conversation: SessionConversation } | null = null;
+
+        try {
+          sessionResponse = await api.call<{ success: boolean; conversation: SessionConversation }>(
+            {
+              method: 'GET',
+              path: `/sessions/${sessionKey}?agentId=${agentId}`
+            }
+          );
+        } catch (pollError) {
+          console.warn('⚠️ [AgentSessionDialog] Failed to poll session for background tool completion:', pollError);
+          continue;
+        }
+
+        if (!sessionResponse?.success || !sessionResponse.conversation) {
+          continue;
+        }
+
+        if (controller.cancelled) {
+          return;
+        }
+
+        const conversation = dedupeSessionToolExecutions(sessionResponse.conversation);
+        const execution = conversation.toolExecutions?.find((tool: ToolExecutionRecord) => tool.id === toolExecutionId);
+
+        if (!execution || execution.approvalStatus === 'pending') {
+          continue;
+        }
+
+        const mergedExecutions = (conversation.toolExecutions ?? []).map(executionRecord => {
+          if (executionRecord.id !== toolExecutionId) {
+            return executionRecord;
+          }
+          return {
+            ...executionRecord,
+            metadata: {
+              ...(executionRecord.metadata || {}),
+              isExecuting: false
+            }
+          } as ToolExecutionRecord;
+        });
+
+        const nextSession: SessionConversation = {
+          ...conversation,
+          toolExecutions: mergedExecutions,
+          pausedAction: null
+        };
+
+        persistedSessionRef.current = nextSession;
+        setCurrentSession(nextSession);
+
+        approvalPauseRef.current = false;
+        awaitingApprovalRef.current = false;
+        setPendingToolApproval(null);
+        resolvedToolIdsRef.current.add(toolExecutionId);
+
+        if (nextSession.id) {
+          setSessionId(prev => (prev === nextSession.id ? prev : nextSession.id));
+          markSessionActive(nextSession.id, { hasPendingApproval: false, pausedAction: null });
+        }
+
+        const resultPayload = execution.result;
+        const hasError = Boolean(
+          execution.isError ||
+          (typeof resultPayload === 'string' && resultPayload.trim().toLowerCase().startsWith('error:')) ||
+          (resultPayload && typeof resultPayload === 'object' && 'error' in resultPayload)
+        );
+
+        if (execution.approvalStatus === 'approved') {
+          if (hasError) {
+            console.log('⚠️ [AgentSessionDialog] Background tool completed with error');
+            info('Tool execution failed. Resuming agent with error details...');
+          } else {
+            info('Tool executed successfully. Resuming the agent...');
+          }
+
+          try {
+            await executeMessage('Continue.', { bypassApprovalGuard: true, suppressUserEcho: true });
+          } catch (continueError) {
+            console.error('⚠️ [AgentSessionDialog] Failed to auto-continue after background tool:', continueError);
+            info('Tool executed. You can continue with a follow-up message.');
+          }
+        }
+
+        return;
+      }
+
+      console.warn('⚠️ [AgentSessionDialog] Background tool monitoring timed out', {
+        toolExecutionId,
+        sessionKey
+      });
+    } finally {
+      backgroundToolWatchersRef.current.delete(toolExecutionId);
+    }
+  }, [
+    agentId,
+    api,
+    executeMessage,
+    info,
+    markSessionActive,
+    setCurrentSession,
+    setSessionId
+  ]);
+
   useEffect(() => {
     if (!isOpen || !autoLaunch || autoLaunchTriggeredRef.current || pendingToolApproval) {
       return;
@@ -2607,6 +2800,7 @@ export function AgentSessionDialog({
           clearTimeout(builderRefreshTimeoutRef.current);
           builderRefreshTimeoutRef.current = null;
         }
+        resolvedToolIdsRef.current.clear();
       }
       return;
     }
@@ -2624,6 +2818,7 @@ export function AgentSessionDialog({
         clearTimeout(builderRefreshTimeoutRef.current);
         builderRefreshTimeoutRef.current = null;
       }
+      resolvedToolIdsRef.current.clear();
       return;
     }
 
@@ -2674,6 +2869,15 @@ export function AgentSessionDialog({
         clearTimeout(builderRefreshTimeoutRef.current);
         builderRefreshTimeoutRef.current = null;
       }
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      backgroundToolWatchersRef.current.forEach(controller => {
+        controller.cancelled = true;
+      });
+      backgroundToolWatchersRef.current.clear();
     };
   }, []);
 
@@ -2745,13 +2949,15 @@ export function AgentSessionDialog({
         onApproveTool={async (toolExecutionId: string) => {
           if (!pendingToolApproval) return;
 
+          const pendingApproval = pendingToolApproval;
+
           try {
             setPendingToolApproval(prev => prev && prev.id === toolExecutionId
               ? { ...prev, status: 'approved', updatedAt: new Date() }
               : prev
             );
 
-            console.log('✅ [AgentSessionDialog] Approving tool:', pendingToolApproval.tool.name);
+            console.log('✅ [AgentSessionDialog] Approving tool:', pendingApproval.tool.name);
 
             const response = await api.call<{ success: boolean; result: any }>({
               method: 'POST',
@@ -2775,7 +2981,7 @@ export function AgentSessionDialog({
                   approvalStatus: 'approved',
                   metadata: {
                     ...(toolExecutions[index].metadata || {}),
-                    resolvedToolId: pendingToolApproval.tool.resolvedId ?? pendingToolApproval.tool.name,
+                    resolvedToolId: pendingApproval.tool.resolvedId ?? pendingApproval.tool.name,
                     isExecuting: true // Mark as executing to show loading indicator
                   }
                 };
@@ -2785,7 +2991,8 @@ export function AgentSessionDialog({
               const nextSession = {
                 ...snapshot,
                 toolExecutions: dedupedExecutions,
-                lastActivity: new Date()
+                lastActivity: new Date(),
+                pausedAction: null
               };
               persistedSessionRef.current = nextSession;
               return nextSession;
@@ -2794,9 +3001,15 @@ export function AgentSessionDialog({
             // Clear pending approval - continuation will happen when tool result arrives
             setPendingToolApproval(null);
             approvalPauseRef.current = false;
-            const sessionKey = currentSession?.id || sessionId || activeStreamingSessionIdRef.current;
+            awaitingApprovalRef.current = false;
+            const sessionKey = pendingApproval.sessionId
+              || currentSession?.id
+              || sessionId
+              || activeStreamingSessionIdRef.current
+              || null;
             if (sessionKey) {
               markSessionActive(sessionKey, { hasPendingApproval: false, pausedAction: null });
+              void monitorBackgroundToolExecution(toolExecutionId, sessionKey);
             }
           } catch (error) {
             console.error('❌ [AgentSessionDialog] Failed to execute approved tool:', error);
@@ -2836,18 +3049,20 @@ export function AgentSessionDialog({
             const nextSession = {
               ...snapshot,
               toolExecutions: dedupedExecutions,
-              lastActivity: new Date()
+              lastActivity: new Date(),
+              pausedAction: null
             };
             persistedSessionRef.current = nextSession;
             return nextSession;
           });
+          resolvedToolIdsRef.current.add(toolExecutionId);
 
-        setPendingToolApproval(null);
-        approvalPauseRef.current = false;
-        const sessionKey = currentSession?.id || sessionId || activeStreamingSessionIdRef.current;
-        if (sessionKey) {
-          markSessionActive(sessionKey, { hasPendingApproval: false, pausedAction: null });
-        }
+          setPendingToolApproval(null);
+          approvalPauseRef.current = false;
+          const sessionKey = currentSession?.id || sessionId || activeStreamingSessionIdRef.current;
+          if (sessionKey) {
+            markSessionActive(sessionKey, { hasPendingApproval: false, pausedAction: null });
+          }
 
             try {
               await api.call({

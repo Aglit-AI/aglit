@@ -1328,7 +1328,12 @@ export class AgentManagementService {
     toolName: string,
     args: any,
     result: any,
-    sessionPath: string
+    sessionPath: string,
+    options?: {
+      toolExecutionId?: string;
+      approvalStatus?: 'approved' | 'rejected';
+      message?: string;
+    }
   ): Promise<void> {
     try {
       // Session path is required for logging
@@ -1354,19 +1359,25 @@ export class AgentManagementService {
       }
 
       // Create log entry matching conversation.jsonl format (same as Bash tools)
+      const toolUseId = options?.toolExecutionId
+        || `mcp-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
+      const metadata = {
+        provider: 'mcp',
+        agentId: agentId,
+        mode: 'one-shot',
+        ...(options?.approvalStatus ? { approvalStatus: options.approvalStatus } : {}),
+        ...(options?.message ? { message: options.message } : {})
+      };
+
       const toolLogEntry = {
         role: 'tool',
         tool_name: toolName,
-        tool_use_id: `mcp-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`,
+        tool_use_id: toolUseId,
         content: resultContent,
         arguments: args,
         is_error: result?.isError || false,
         timestamp: new Date().toISOString(),
-        metadata: {
-          provider: 'mcp',
-          agentId: agentId,
-          mode: 'one-shot'
-        }
+        metadata
       };
 
       // Append to conversation.jsonl
@@ -1497,7 +1508,11 @@ export class AgentManagementService {
         });
 
         if (sessionPath) {
-          await this.logToolExecution(agentId, resolvedToolId, toolArgs, result, sessionPath);
+          await this.logToolExecution(agentId, resolvedToolId, toolArgs, result, sessionPath, {
+            toolExecutionId,
+            approvalStatus: 'approved',
+            message: entry.message
+          });
         }
 
         console.log('✅ [AgentManagementService] Tool execution completed:', {
@@ -1517,6 +1532,24 @@ export class AgentManagementService {
       } catch (error) {
         console.error('❌ [AgentManagementService] Tool execution failed:', error);
         const errorMessage = error instanceof Error ? error.message : 'Tool execution failed';
+
+        if (sessionPath) {
+          const failureResult = {
+            isError: true,
+            content: [
+              {
+                type: 'text' as const,
+                text: `Error: ${errorMessage}`
+              }
+            ]
+          };
+
+          await this.logToolExecution(agentId, resolvedToolId, toolArgs, failureResult, sessionPath, {
+            toolExecutionId,
+            approvalStatus: 'approved',
+            message: entry.message ?? `Error: ${errorMessage}`
+          });
+        }
 
         if (sessionId) {
           emitEventToSession(sessionId, {
