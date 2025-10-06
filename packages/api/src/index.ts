@@ -1,3 +1,5 @@
+import 'reflect-metadata';
+
 /**
  * @aglit-ai/api
  * Core API services and routers for Aglit AI
@@ -64,6 +66,10 @@ export { StorageFactory } from './services/core/storage-factory';
 // Export tools and utilities
 export { BaseRouter } from './utils/base-router';
 export { RouteRegistry } from './utils/route-registry';
+
+// CLI bootstrap helpers
+export { initializeCliEnvironment } from './bootstrap/cli-environment';
+export type { CliBootstrapServices } from './bootstrap/cli-environment';
 
 // Export middleware
 export { csrfMiddleware, setupCSRFMiddleware } from './middleware/csrf-middleware';

@@ -67,8 +67,52 @@ try {
   };
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
 
+  // On POSIX systems, create ~/.local/bin/aglit symlink automatically
+  let symlinkCreated = false;
+  if (process.platform !== 'win32') {
+    const userBinDir = path.join(homeDir, '.local', 'bin');
+    const desiredLink = path.join(userBinDir, 'aglit');
+    try {
+      fs.mkdirSync(userBinDir, { recursive: true });
+      const linkTarget = shimPath;
+      let shouldCreate = true;
+
+      if (fs.existsSync(desiredLink)) {
+        try {
+          const stats = fs.lstatSync(desiredLink);
+          if (stats.isSymbolicLink()) {
+            const currentTarget = fs.readlinkSync(desiredLink);
+            if (path.resolve(path.dirname(desiredLink), currentTarget) === linkTarget) {
+              shouldCreate = false;
+            } else {
+              fs.unlinkSync(desiredLink);
+            }
+          } else {
+            fs.unlinkSync(desiredLink);
+          }
+        } catch (linkError) {
+          console.warn(`⚠️  Unable to inspect existing ~/.local/bin/aglit: ${linkError.message}`);
+          fs.unlinkSync(desiredLink);
+        }
+      }
+
+      if (shouldCreate) {
+        fs.symlinkSync(linkTarget, desiredLink);
+        console.log(`🔗 Linked ${desiredLink} → ${linkTarget}`);
+        symlinkCreated = true;
+      }
+    } catch (linkSetupError) {
+      console.warn(`⚠️  Failed to create ~/.local/bin/aglit symlink automatically: ${linkSetupError.message}`);
+      console.log(`➡️  Add ${binTarget} to your PATH or create a symlink manually to use 'aglit' globally.`);
+    }
+  } else {
+    console.log(`➡️  Add ${binTarget} to your PATH or create a shim to use 'aglit' globally.`);
+  }
+
   console.log(`✅ Installed aglit CLI to ${cliTarget}`);
-  console.log(`➡️  Add ${binTarget} to your PATH or symlink to use 'aglit' globally.`);
+  if (!symlinkCreated && process.platform !== 'win32') {
+    console.log(`➡️  Add ${binTarget} to your PATH or create a symlink manually to use 'aglit' globally.`);
+  }
 } catch (error) {
   console.error('❌ Failed to install aglit CLI to ~/.aglit-ai:', error);
   process.exit(1);

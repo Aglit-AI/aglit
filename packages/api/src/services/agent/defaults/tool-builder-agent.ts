@@ -60,8 +60,8 @@ export const TOOL_BUILDER: AgentConfig = {
     categories: ['Default'],
     toolIds: [
       // Core system tools
-      '1p_system_get_system_prompt',
-      '1p_system_submit_evaluation',
+    //   '1p_system_get_system_prompt',
+    //   '1p_system_submit_evaluation',
       '1p_system_delegate',
       // Tool creation and management
       '1p_agent_builder_create_tool',

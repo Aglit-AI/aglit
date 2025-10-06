@@ -63,8 +63,8 @@ In the system prompt, make sure to hint for the agent to sleep after making code
     terminalProfileId: AGLIT_TERMINAL_PROFILE_ID,
   },
   toolIds: [
-    '1p_system_get_system_prompt',
-    '1p_system_submit_evaluation',
+    // '1p_system_get_system_prompt',
+    // '1p_system_submit_evaluation',
     '1p_browser_open_electron',
     '1p_browser_open_browser',
     '1p_browser_navigate',

@@ -3,15 +3,8 @@ import { container, inject, injectable } from 'tsyringe';
 import { truncateToolOutput } from '../../utils/tool-output-truncator';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { OAuthManager } from './auth/oauth-manager';
-import { AgentBuilderProvider } from './first-party-providers/agent-builder/agent-builder-provider';
-import { AppleProvider } from './first-party-providers/apple/apple-provider';
-import { BrowserBuilderProvider } from './first-party-providers/browser-builder/browser-builder-provider';
-import { BrowserProvider } from './first-party-providers/browser/browser-provider';
-import { GitHubProvider } from './first-party-providers/github/github-provider';
-import { GoogleProvider } from './first-party-providers/google/google-provider';
-import { SystemToolsProvider } from './first-party-providers/system/system-tools';
-import { TerminalBuilderProvider } from './first-party-providers/terminal-builder/terminal-builder-provider';
-import { TerminalProvider } from './first-party-providers/terminal/terminal-provider';
+type ProviderCtor = new (...args: any[]) => FirstPartyToolProvider;
+type ProviderLoader = () => Promise<ProviderCtor>;
 import {
   ProviderDescriptor,
   ProviderTool,
@@ -62,21 +55,38 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   }
 
   private async initializeProviders(): Promise<void> {
-    const providerClasses = [
-      BrowserProvider,
-      GoogleProvider,
-      GitHubProvider,
-      AppleProvider,
-      TerminalProvider,
-      AgentBuilderProvider,
-      BrowserBuilderProvider,
-      TerminalBuilderProvider,
-      SystemToolsProvider,
+    const providerLoaders: ProviderLoader[] = [
+      async () => (await import('./first-party-providers/browser/browser-provider')).BrowserProvider,
+      async () => (await import('./first-party-providers/google/google-provider')).GoogleProvider,
+      async () => (await import('./first-party-providers/github/github-provider')).GitHubProvider,
+      async () => (await import('./first-party-providers/apple/apple-provider')).AppleProvider,
+      async () => (await import('./first-party-providers/terminal/terminal-provider')).TerminalProvider,
+      async () => (await import('./first-party-providers/agent-builder/agent-builder-provider')).AgentBuilderProvider,
+      async () => (await import('./first-party-providers/browser-builder/browser-builder-provider')).BrowserBuilderProvider,
+      async () => (await import('./first-party-providers/terminal-builder/terminal-builder-provider')).TerminalBuilderProvider,
+      async () => (await import('./first-party-providers/system/system-tools')).SystemToolsProvider,
     ];
 
-    for (const ProviderClass of providerClasses) {
-      const provider = container.resolve(ProviderClass as any) as FirstPartyToolProvider;
-      await this.registerProvider(provider);
+    for (const loadProvider of providerLoaders) {
+      let ProviderClass: ProviderCtor | null = null;
+      try {
+        ProviderClass = await loadProvider();
+      } catch (loadError) {
+        console.warn('⚠️ [FirstPartyTools] Failed to load provider module:', loadError);
+        continue;
+      }
+
+      if (!ProviderClass) {
+        continue;
+      }
+
+      try {
+        const provider = container.resolve(ProviderClass as any) as FirstPartyToolProvider;
+        await this.registerProvider(provider);
+      } catch (error) {
+        const providerName = ProviderClass?.name || 'UnknownProvider';
+        console.warn(`⚠️ [FirstPartyTools] Skipping provider ${providerName}:`, error);
+      }
     }
   }
 

@@ -30,8 +30,8 @@ export const WEB_DEVELOPMENT_AGENT: AgentConfig = {
     },
     toolIds: [
       // Core system tools
-      '1p_system_get_system_prompt',
-      '1p_system_submit_evaluation',
+      // '1p_system_get_system_prompt',
+      // '1p_system_submit_evaluation',
       // Browser tools
       '1p_browser_open_browser',
       '1p_browser_navigate',

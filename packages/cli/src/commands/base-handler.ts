@@ -5,7 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import type { AgentConfig, AgentToolContext, ToolId } from '@aglit-ai/types';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { Client } from '@modelcontextprotocol/sdk/client';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { fetchAgentConfig as loadAgentConfig, fetchTerminalProfile as loadTerminalProfile } from '../utils/local-services';
 

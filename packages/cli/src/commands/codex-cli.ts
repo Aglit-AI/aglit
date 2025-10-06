@@ -82,6 +82,39 @@ export class CodexCliHandler extends BaseCommandHandler {
         // Copy config to backup location
         fs.copyFileSync(configPath, backupPath);
         this.log(`✅ Backed up config to: ${backupPath}`);
+
+        try {
+          const configRaw = fs.readFileSync(configPath, 'utf-8');
+          const parsed = JSON.parse(configRaw || '{}');
+          if (parsed && typeof parsed === 'object') {
+            const servers = parsed.mcpServers && typeof parsed.mcpServers === 'object'
+              ? parsed.mcpServers
+              : {};
+            const entries = Object.entries(servers as Record<string, any>);
+            if (entries.length > 0) {
+              const cleaned: Record<string, any> = {};
+              let removedCount = 0;
+              for (const [name, definition] of entries) {
+                const commandPath = definition?.command;
+                const shouldDrop = typeof commandPath !== 'string'
+                  || commandPath.includes('enterprise-desktop')
+                  || !fs.existsSync(commandPath);
+                if (shouldDrop) {
+                  removedCount++;
+                  continue;
+                }
+                cleaned[name] = definition;
+              }
+              if (removedCount > 0) {
+                parsed.mcpServers = cleaned;
+                fs.writeFileSync(configPath, JSON.stringify(parsed, null, 2), 'utf-8');
+                this.log(`🧹 Cleared ${removedCount} stale Codex MCP entries from config.json`);
+              }
+            }
+          }
+        } catch (configError) {
+          this.warn(`Failed to sanitize Codex config automatically: ${configError instanceof Error ? configError.message : configError}`);
+        }
       } else {
         this.log('No existing Codex CLI config found to backup');
       }
@@ -249,6 +282,7 @@ done`;
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       AGLIT_SESSION_ID: sessionId,
+      AGLIT_MCP_USE_LOCAL_SERVICES: '1',
     });
 
     // Use current working directory for CLI execution, session path only for storage

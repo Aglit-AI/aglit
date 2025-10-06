@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import 'reflect-metadata';
+import './utils/ensure-reflect';
 
 import { Command } from 'commander';
 import { PathManager } from './utils/path-manager';
