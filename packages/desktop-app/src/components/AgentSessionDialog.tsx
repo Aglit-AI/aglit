@@ -2806,6 +2806,13 @@ export function AgentSessionDialog({
         resolvedToolIdsRef.current.add(toolExecutionId);
         approvedToolIdsRef.current.delete(toolExecutionId);
 
+        markSessionActive(sessionKey, {
+          hasPendingApproval: false,
+          pausedAction: null,
+          streamId: null,
+          lastActivity: Date.now()
+        });
+
         if (nextSession.id) {
           setSessionId(prev => (prev === nextSession.id ? prev : nextSession.id));
           markSessionActive(nextSession.id, { hasPendingApproval: false, pausedAction: null });
@@ -3132,7 +3139,12 @@ export function AgentSessionDialog({
               || activeStreamingSessionIdRef.current
               || null;
             if (sessionKey) {
-              markSessionActive(sessionKey, { hasPendingApproval: false, pausedAction: null });
+              markSessionActive(sessionKey, {
+                hasPendingApproval: false,
+                pausedAction: null,
+                streamId: `tool:${toolExecutionId}`,
+                lastActivity: Date.now()
+              });
               void monitorBackgroundToolExecution(toolExecutionId, sessionKey);
             }
           } catch (error) {
@@ -3183,10 +3195,15 @@ export function AgentSessionDialog({
 
           setPendingToolApproval(null);
           approvalPauseRef.current = false;
-          const sessionKey = currentSession?.id || sessionId || activeStreamingSessionIdRef.current;
-          if (sessionKey) {
-            markSessionActive(sessionKey, { hasPendingApproval: false, pausedAction: null });
-          }
+            const sessionKey = currentSession?.id || sessionId || activeStreamingSessionIdRef.current;
+            if (sessionKey) {
+              markSessionActive(sessionKey, {
+                hasPendingApproval: false,
+                pausedAction: null,
+                streamId: null,
+                lastActivity: Date.now()
+              });
+            }
           approvedToolIdsRef.current.delete(toolExecutionId);
 
             try {
