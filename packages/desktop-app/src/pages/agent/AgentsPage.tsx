@@ -1,20 +1,19 @@
 /* eslint-disable max-lines */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Clock, Copy, Globe, MessageSquare, Plus, Search, Settings, Shield, Sparkles, Terminal, Trash2, Users, Wrench } from 'lucide-react';
+import { Clock, Copy, Globe, MessageSquare, Plus, Search, Settings, Shield, Sparkles, Trash2, Wrench } from 'lucide-react';
 
 import { AgentExamplePhrase, AgentSecurityConfig, AgentToolContext, ToolName } from '@aglit-ai/types';
 import { AgentSessionDialog } from '../../components/AgentSessionDialog';
 import { GradientButton } from '../../components/GradientButton';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FilterPills, FooterAction, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
 import api from '../../hooks/api';
-import { useAgents, useCreateAgent, useDeleteAgent, useExecuteAgentTool, useGetAgent, useUpdateAgent, useUpdateAgentTools } from '../../hooks/useAgents';
+import { useAgents, useCreateAgent, useDeleteAgent, useGetAgent, useUpdateAgent, useUpdateAgentTools } from '../../hooks/useAgents';
 import { useInfiniteScroll } from '../../hooks/useInfiniteScroll';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import {
-  useAllTools,
-  useGetUserTools
+  useAllTools
 } from '../../hooks/useUser';
 import { AGENT_INTERFACE_REFERENCE } from '../../prompts/agentInterfaceReference';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
@@ -24,7 +23,6 @@ import { MCPTool } from '../../types/toolTypes';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
 import { AgentEvaluation } from './components/tabs/AgentEvaluation';
-import { ApiKeysTab } from './components/tabs/ApiKeysTab';
 import { DetailsTab } from './components/tabs/DetailsTab';
 import { IntegrationsTab } from './components/tabs/IntegrationsTab';
 import { SecurityTab } from './components/tabs/SecurityTab';
@@ -304,10 +302,6 @@ const SecurityTabContent = ({
   />
 );
 
-const ApiKeysTabContent = ({ item }: { item: Agent }) => (
-  <ApiKeysTab item={item} />
-);
-
 const VersionsTabContent = ({ item }: { item: Agent }) => (
   <VersionsTab item={item} />
 );
@@ -358,67 +352,6 @@ const getAgentIcon = (agent: Agent) => {
     </div>
   );
 };
-
-const COMPANY_CONFIGS = {
-  anthropic: {
-    id: 'anthropic',
-    name: 'Anthropic',
-    icon: <img src="/anthropic.png" alt="Anthropic" className="w-5 h-5 rounded" />,
-    products: [
-      {
-        id: 'claude-desktop',
-        name: 'Claude Desktop',
-        description: 'MCP Server integration with Claude Desktop application',
-        icon: <img src="/claude.png" alt="Claude Desktop" className="w-4 h-4 rounded" />,
-      },
-      {
-        id: 'claude-cli',
-        name: 'Claude CLI',
-        description: 'Command line interface for Claude AI',
-        icon: <Terminal className="w-4 h-4 text-orange-600 dark:text-orange-400" />,
-      },
-    ],
-  },
-  openai: {
-    id: 'openai',
-    name: 'OpenAI',
-    icon: <img src="/chat-gpt.png" alt="OpenAI" className="w-5 h-5 rounded" />,
-    products: [
-      {
-        id: 'codex-cli',
-        name: 'Codex CLI',
-        description: 'Code generation and completion via OpenAI CLI',
-        icon: <Terminal className="w-4 h-4 text-green-600 dark:text-green-400" />,
-      },
-    ],
-  },
-  google: {
-    id: 'google',
-    name: 'Google',
-    icon: <img src="/google.png" alt="Google" className="w-5 h-5 rounded" />,
-    products: [
-      {
-        id: 'gemini-cli',
-        name: 'Gemini CLI',
-        description: 'MCP server integration with Gemini AI',
-        icon: <Terminal className="w-4 h-4 text-blue-600 dark:text-blue-400" />,
-      },
-    ],
-  },
-  xai: {
-    id: 'xai',
-    name: 'xAI',
-    icon: <img src="/xai.png" alt="xAI" className="w-5 h-5 rounded" />,
-    products: [
-      {
-        id: 'grok-cli',
-        name: 'Grok CLI',
-        description: 'Future integration with Grok AI (coming soon)',
-        icon: <Terminal className="w-4 h-4 text-purple-600 dark:text-purple-400" />,
-      },
-    ],
-  },
-} as const;
 
 export function AgentsPage() {
   const toast = useToast();
@@ -660,13 +593,6 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
   // Derived state for save-related variables
   const saveLoading = saveStatus === 'saving';
 
-
-  const [isDevMode, setIsDevMode] = useState(false); // TODO: Connect to actual settings store
-  const [activeTab, setActiveTab] = useState<
-    'details' | 'tools' | 'security' | 'versions' | 'evaluation' | 'api-keys'
-  >('details');
-  const { getUserTools } = useGetUserTools();
-  const { executeAgentTool } = useExecuteAgentTool();
   const { updateAgentTools } = useUpdateAgentTools();
   const {
     data: agentConfig,

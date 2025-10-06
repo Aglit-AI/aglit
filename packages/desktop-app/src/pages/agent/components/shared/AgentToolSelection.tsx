@@ -53,65 +53,12 @@ export function AgentToolSelection({
   const HIDDEN_CATEGORIES = new Set<string>([]);
 
   // Priority order for filter badges (these appear first)
-  const PRIORITY_CATEGORIES = ['selected', 'all', 'terminal', 'filesystem', 'Browser Automation'];
+  const PRIORITY_CATEGORIES = ['selected', 'all'];
 
-  // Human-readable category names
-  const CATEGORY_NAMES: Record<string, string> = {
-    all: 'All',
-    selected: 'Selected',
-    terminal: 'Terminal',
-    'agent-builder': 'Agent',
-    'Browser Automation': 'Browser',
-    google: 'Google',
-    drive: 'Google Drive',
-    gmail: 'Gmail',
-    calendar: 'Calendar',
-    filesystem: 'Filesystem',
-    system: 'System',
-  };
-
-  // Human-readable tool names for technical IDs
-  const TOOL_NAMES: Record<string, string> = {
-    // Browser tools
-    browse_website: 'Browse Website',
-    search_network_logs: 'Search Network Logs',
-    get_page_elements: 'Get Page Elements',
-    click_element: 'Click Element',
-    input_text: 'Input Text',
-    scroll_actions: 'Scroll Actions',
-    extract_page_content: 'Extract Page Content',
-    execute_javascript: 'Execute JavaScript',
-    get_console_logs: 'Get Console Logs',
-
-    // Google tools
-    google_drive_list: 'Google Drive Search',
-    google_drive_read_file: 'Google Drive Read File',
-    google_drive_write_file: 'Google Drive Write File',
-    google_gmail_list: 'Gmail List',
-    google_gmail_send: 'Gmail Send',
-    google_find_contact: 'Google Find Contact',
-
-    // Terminal tools
-    open_terminal: 'Open Terminal',
-    terminal_type: 'Type in Terminal',
-    view_terminal: 'View Terminal Output',
-    close_terminal: 'Close Terminal',
-    terminal_snapshot: 'Terminal Snapshot',
-    file_operations: 'File Operations',
-
-    // Anthropic tools
-    claude_code: 'Claude Code',
-
-    // System tools
-    get_system_prompt: 'Get System Prompt',
-    conversation_complete: 'Mark Complete',
-    delegate: 'Delegate Task',
-    cite_document: 'Cite Document',
-  };
 
   // Get display name for tool
   const getToolDisplayName = (tool: MCPTool): string => {
-    return tool.displayName || tool.name || TOOL_NAMES[tool.id] || tool.id;
+    return tool.displayName || ''
   };
 
   // Get unique categories and generate dynamic badges
@@ -153,12 +100,12 @@ export function AgentToolSelection({
     const badges = [
       ...priorityCategories.map(cat => ({
         id: cat as string,
-        name: CATEGORY_NAMES[cat as string] || (cat as string).charAt(0).toUpperCase() + (cat as string).slice(1),
+        name: (cat as string).charAt(0).toUpperCase() + (cat as string).slice(1),
         count: categoryCounts[cat as string] || 0,
       })),
       ...remainingCategories.map(cat => ({
         id: cat as string,
-        name: CATEGORY_NAMES[cat as string] || (cat as string).charAt(0).toUpperCase() + (cat as string).slice(1),
+        name: (cat as string).charAt(0).toUpperCase() + (cat as string).slice(1),
         count: categoryCounts[cat as string] || 0,
       })),
     ];

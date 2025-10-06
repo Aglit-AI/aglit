@@ -2317,8 +2317,10 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           // Process complete JSON lines
           let newlineIndex = jsonLineBuffer.indexOf('\n');
           while (newlineIndex !== -1) {
-            const line = jsonLineBuffer.slice(0, newlineIndex).trim();
+            const rawLine = jsonLineBuffer.slice(0, newlineIndex);
             jsonLineBuffer = jsonLineBuffer.slice(newlineIndex + 1);
+
+            const line = rawLine.trim();
 
             // Skip non-JSON lines (stderr debug messages, etc)
             if (!line.startsWith('{')) {
@@ -2555,6 +2557,12 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
                 }
               }
             } catch (parseError) {
+              if (parseError instanceof SyntaxError) {
+                // Likely incomplete JSON chunk; restore to buffer and wait for more data
+                jsonLineBuffer = rawLine + '\n' + jsonLineBuffer;
+                break;
+              }
+
               console.warn('⚠️ [JSON Parse Error]', line, parseError);
             }
 

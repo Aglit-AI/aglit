@@ -21,22 +21,61 @@ function getInstallationPath() {
   }
 }
 
+function resolveCliPath(installPath) {
+  const candidates = [];
+
+  if (installPath) {
+    candidates.push(
+      path.join(installPath, '../cli/bin/aglit.js'),
+      path.join(installPath, 'cli/bin/aglit.js'),
+      path.join(installPath, '../../cli/bin/aglit.js')
+    );
+  }
+
+  if (process.resourcesPath) {
+    candidates.push(
+      path.join(process.resourcesPath, 'cli/bin/aglit.js'),
+      path.join(process.resourcesPath, '../cli/bin/aglit.js')
+    );
+  }
+
+  candidates.push(
+    path.resolve(__dirname, '../../cli/bin/aglit.js'),
+    path.resolve(__dirname, '../../../cli/bin/aglit.js'),
+    path.resolve(process.cwd(), 'packages/cli/bin/aglit.js'),
+    path.resolve(process.cwd(), 'cli/bin/aglit.js')
+  );
+
+  const uniqueCandidates = [...new Set(candidates.map((candidate) => path.normalize(candidate)))];
+
+  for (const candidate of uniqueCandidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
 // Get system binary directory
 function getBinDirectory() {
   const platform = os.platform();
 
   if (platform === 'darwin' || platform === 'linux') {
-    // Try user-local bin directory first
+    // Prefer user-local bin directory and create parent folders if needed
     const userBin = path.join(os.homedir(), '.local', 'bin');
-    if (fs.existsSync(path.dirname(userBin))) {
-      // Create .local/bin if it doesn't exist
+
+    try {
       if (!fs.existsSync(userBin)) {
         fs.mkdirSync(userBin, { recursive: true });
+        console.log(`📂 Created user bin directory: ${userBin}`);
       }
       return userBin;
+    } catch (error) {
+      console.warn('⚠️  Failed to prepare user-local bin directory, falling back to system bin:', error instanceof Error ? error.message : error);
     }
 
-    // Fallback to /usr/local/bin (requires sudo)
+    // Fallback to /usr/local/bin (may require elevated permissions)
     return '/usr/local/bin';
   } else if (platform === 'win32') {
     // On Windows, use a directory that's typically in PATH
@@ -51,7 +90,7 @@ function getBinDirectory() {
 function installCLI() {
   try {
     const installPath = getInstallationPath();
-    const cliPath = path.join(installPath, '../cli/bin/aglit.js');
+    const cliPath = resolveCliPath(installPath);
     const binDir = getBinDirectory();
     const symlinkPath = path.join(binDir, 'aglit');
 
@@ -61,7 +100,7 @@ function installCLI() {
     console.log(`🔗 Target: ${symlinkPath}`);
 
     // Check if CLI source exists
-    if (!fs.existsSync(cliPath)) {
+    if (!cliPath || !fs.existsSync(cliPath)) {
       console.warn(`⚠️  CLI source not found at: ${cliPath}`);
       console.warn('   Skipping CLI installation');
       return;
@@ -73,10 +112,17 @@ function installCLI() {
       fs.mkdirSync(binDir, { recursive: true });
     }
 
-    // Remove existing symlink/file if it exists
-    if (fs.existsSync(symlinkPath)) {
-      console.log(`🗑️  Removing existing CLI: ${symlinkPath}`);
-      fs.unlinkSync(symlinkPath);
+    // Remove existing symlink/file if it exists (even when broken)
+    try {
+      const symlinkStats = fs.lstatSync(symlinkPath);
+      if (symlinkStats.isSymbolicLink() || symlinkStats.isFile()) {
+        console.log(`🗑️  Removing existing CLI: ${symlinkPath}`);
+        fs.unlinkSync(symlinkPath);
+      }
+    } catch (error) {
+      if (!(error instanceof Error) || error.code !== 'ENOENT') {
+        throw error;
+      }
     }
 
     const platform = os.platform();

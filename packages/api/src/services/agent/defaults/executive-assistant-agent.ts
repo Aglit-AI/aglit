@@ -53,6 +53,10 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
       '1p_apple_get_contacts_database',
       // Mail tools
       '1p_apple_send_email',
+      '1p_apple_read_inbox',
+      '1p_apple_list_mailboxes',
+      '1p_apple_search_messages',
+      '1p_apple_read_message',
       // Messaging tools
       '1p_apple_send_message',
 

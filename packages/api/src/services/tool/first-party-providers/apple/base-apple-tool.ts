@@ -13,7 +13,6 @@ const execAsync = promisify(exec);
 export abstract class BaseAppleTool extends BaseTool implements AppleTool {
   // Abstract getters that each tool must implement
   abstract get id(): string;
-  abstract get name(): string;
   abstract get description(): string;
   abstract get categories(): string[];
   abstract get inputSchema(): {

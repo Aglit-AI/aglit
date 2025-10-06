@@ -62,6 +62,7 @@ export interface AppleToolContext {
 export interface AppleTool {
   readonly id: string;
   readonly name: string;
+  readonly displayName: string;
   readonly description: string;
   readonly categories: string[];
   readonly inputSchema: {

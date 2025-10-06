@@ -296,12 +296,12 @@ export function createSessionHistoryRouter(
       handler: getAgentConversationsHandler
     },
     {
-      path: '/session/:sessionId',
+      path: '/:sessionId',
       method: 'GET',
       handler: getSessionConversationHandler
     },
     {
-      path: '/session/:sessionId/errors',
+      path: '/:sessionId/errors',
       method: 'GET',
       handler: getSessionErrorsHandler
     },

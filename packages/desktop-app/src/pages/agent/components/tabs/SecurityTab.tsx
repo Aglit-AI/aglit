@@ -2,6 +2,7 @@ import { AgentSecurityConfig } from '@aglit-ai/types';
 import { typography } from '../../../../components/layouts';
 import { Agent } from '../../../../stores/agentStore';
 import { AgentSecurity } from '../shared/AgentSecurity';
+import { ApiKeysPanel } from '../shared/ApiKeysPanel';
 
 interface SecurityTabProps {
   item: Agent;
@@ -29,6 +30,9 @@ export function SecurityTab({
           saveStatus={saveStatus}
           disabled={item?.isDefault || false}
         />
+      </div>
+      <div className={typography.section}>
+        <ApiKeysPanel agent={item} />
       </div>
     </div>
   );

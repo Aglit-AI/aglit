@@ -350,6 +350,7 @@ export function AgentSessionDialog({
     toolName: string;
     arguments: Record<string, any>;
     timestamp: Date;
+    resolvedToolId?: string | null;
   } | null>(null);
   const streamCleanupRef = useRef<(() => void) | null>(null);
   const cancelRequestedRef = useRef(false);
@@ -388,6 +389,9 @@ export function AgentSessionDialog({
   const builderHistoryRef = useRef<Map<string, string>>(new Map());
   const builderInitializedRef = useRef(false);
   const sessionCreatedItemsRef = useRef<Set<string>>(new Set());
+  const toolMetadataCacheRef = useRef<Map<string, { autoExecute: boolean | null; canonicalId: string | null }>>(new Map());
+  const toolMetadataLoadedRef = useRef(false);
+  const toolMetadataLoadPromiseRef = useRef<Promise<void> | null>(null);
   const [builderHighlights, setBuilderHighlights] = useState<BuilderHighlight[]>([]);
   const [builderSyncing, setBuilderSyncing] = useState(false);
   const [toolTestCandidate, setToolTestCandidate] = useState<(MCPTool & { updatedAt?: string | null; version?: number | null }) | null>(null);
@@ -444,6 +448,166 @@ export function AgentSessionDialog({
     },
     []
   );
+
+  const registerToolMetadata = useCallback((raw: any) => {
+    if (!raw || typeof raw !== 'object') {
+      return;
+    }
+
+    const autoExecuteValue = typeof raw.autoExecute === 'boolean'
+      ? raw.autoExecute
+      : typeof raw.metadata?.autoExecute === 'boolean'
+        ? raw.metadata.autoExecute
+        : null;
+
+    const canonicalId = typeof raw.name === 'string' && raw.name.trim()
+      ? raw.name.trim()
+      : typeof raw.id === 'string' && raw.id.trim()
+        ? raw.id.trim()
+        : null;
+
+    const cache = toolMetadataCacheRef.current;
+    const keys = new Set<string>();
+
+    const addKey = (value?: string) => {
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (trimmed) {
+          keys.add(trimmed);
+        }
+      }
+    };
+
+    const addUnderscoreVariants = (value?: string) => {
+      if (!value || typeof value !== 'string' || !value.includes('_')) {
+        return;
+      }
+      const parts = value.split('_').filter(Boolean);
+      for (let i = parts.length; i > 0; i--) {
+        const suffix = parts.slice(-i).join('_');
+        if (suffix) {
+          keys.add(suffix);
+        }
+      }
+    };
+
+    addKey(raw.id as string | undefined);
+    addKey(raw.name as string | undefined);
+    addKey(raw.normalizedName as string | undefined);
+
+    const nameString = typeof raw.name === 'string' ? raw.name : undefined;
+    if (nameString && nameString.includes(':')) {
+      const suffix = nameString.slice(nameString.lastIndexOf(':') + 1);
+      addKey(suffix);
+    }
+
+    addUnderscoreVariants(raw.id as string | undefined);
+    addUnderscoreVariants(nameString);
+
+    keys.forEach(key => {
+      cache.set(key, {
+        autoExecute: autoExecuteValue,
+        canonicalId
+      });
+    });
+  }, []);
+
+  const ensureToolMetadataLoaded = useCallback(async () => {
+    if (toolMetadataLoadedRef.current) {
+      return;
+    }
+
+    if (!toolMetadataLoadPromiseRef.current) {
+      toolMetadataLoadPromiseRef.current = (async () => {
+        try {
+          const response = await api.call<{
+            tools?: any[];
+            availableTools?: any[];
+            unavailableTools?: any[];
+            customTools?: any[];
+          }>({
+            method: 'GET',
+            path: '/user/tools'
+          });
+
+          const available = response.tools || response.availableTools || [];
+          available.forEach(registerToolMetadata);
+
+          if (Array.isArray(response.unavailableTools)) {
+            response.unavailableTools.forEach(registerToolMetadata);
+          }
+
+          if (Array.isArray(response.customTools)) {
+            for (const custom of response.customTools) {
+              if (!custom) continue;
+              if (custom.tool && typeof custom.tool === 'object') {
+                const toolData = {
+                  ...(custom.tool as any),
+                  id: typeof custom.id === 'string' ? custom.id : (custom.tool as any).id,
+                  name: (custom.tool as any).name || custom.id,
+                };
+                registerToolMetadata(toolData);
+              }
+            }
+          }
+        } catch (error) {
+          console.warn('⚠️ [AgentSessionDialog] Failed to load tool metadata for approval checks:', error);
+        } finally {
+          toolMetadataLoadedRef.current = true;
+          toolMetadataLoadPromiseRef.current = null;
+        }
+      })();
+    }
+
+    await toolMetadataLoadPromiseRef.current;
+  }, [registerToolMetadata]);
+
+  const resolveAutoExecute = useCallback(async (toolId: string): Promise<{ autoExecute: boolean | null; canonicalId: string | null } | null> => {
+    if (!toolId) {
+      return null;
+    }
+
+    const cache = toolMetadataCacheRef.current;
+    const lookup = (key?: string): { autoExecute: boolean | null; canonicalId: string | null } | undefined => {
+      if (!key) {
+        return undefined;
+      }
+      return cache.get(key);
+    };
+
+    let cached = lookup(toolId);
+    if (cached) {
+      return cached;
+    }
+
+    await ensureToolMetadataLoaded();
+
+    cached = lookup(toolId);
+    if (cached) {
+      return cached;
+    }
+
+    if (toolId.includes(':')) {
+      const suffix = toolId.slice(toolId.lastIndexOf(':') + 1);
+      const colonMatch = lookup(suffix);
+      if (colonMatch) {
+        return colonMatch;
+      }
+    }
+
+    if (toolId.includes('_')) {
+      const parts = toolId.split('_').filter(Boolean);
+      for (let i = parts.length; i > 0; i--) {
+        const candidate = parts.slice(-i).join('_');
+        const match = lookup(candidate);
+        if (match) {
+          return match;
+        }
+      }
+    }
+
+    return null;
+  }, [ensureToolMetadataLoaded]);
 
   const fetchBuilderEntries = useCallback(async (): Promise<BuilderCatalogEntry<any>[]> => {
     if (!builderType) {
@@ -968,8 +1132,6 @@ export function AgentSessionDialog({
 
     setAbortController(null);
     setLoading(false);
-    setStreamingOutput('');
-    setThinkingLog([]);
     setDelegateSessionState(null);
     info('Session request cancelled');
     if (activeStreamingSessionIdRef.current) {
@@ -1035,39 +1197,6 @@ export function AgentSessionDialog({
       setLoading(true);
       setStreamingOutput('');
       setThinkingLog([]);
-  useEffect(() => {
-    if (!isOpen || !autoLaunch || autoLaunchTriggeredRef.current) {
-      return;
-    }
-
-    const starter = (initialMessageRef.current || initialMessage || '').trim();
-    if (!starter) {
-      return;
-    }
-
-    const activeSessionId = currentSession?.id || sessionId;
-    if (!activeSessionId && !currentSession) {
-      return;
-    }
-
-    autoLaunchTriggeredRef.current = true;
-    void (async () => {
-      try {
-        await executeMessage(starter);
-      } finally {
-        onAutoLaunchComplete?.();
-      }
-    })();
-  }, [
-    autoLaunch,
-    currentSession,
-    executeMessage,
-    initialMessage,
-    isOpen,
-    onAutoLaunchComplete,
-    sessionId
-  ]);
-
       setDelegateSessionState(null);
       setAbortController(null);
 
@@ -1296,27 +1425,19 @@ export function AgentSessionDialog({
           const toolId = event.data?.toolName;
           let requiresApproval = false;
 
+          let resolvedToolId: string | null = null;
+
           if (agent && toolId) {
-            // Check agent-specific override first
             const agentOverride = agent.toolIdToAgentSpecificToolContext?.[toolId];
-            if (agentOverride && agentOverride.autoExecute !== undefined) {
-              requiresApproval = agentOverride.autoExecute !== true;
+            if (typeof agentOverride?.autoExecute === 'boolean') {
+              requiresApproval = agentOverride.autoExecute === false;
               console.log(`🔍 [AgentSessionDialog] Tool ${toolId} has agent override autoExecute:`, agentOverride.autoExecute, '→ requiresApproval:', requiresApproval);
             } else {
-              // No agent override - fetch tool definition and check base autoExecute
-              try {
-                const toolsResponse = await api.call<{ tools?: any[] }>({
-                  method: 'GET',
-                  path: '/user/tools'
-                });
-                const tool = toolsResponse.tools?.find((t: any) => t.id === toolId || t.name === toolId);
-                // Only auto-execute if explicitly true (fail-safe)
-                requiresApproval = tool?.autoExecute !== true;
-                console.log(`🔍 [AgentSessionDialog] Tool ${toolId} base autoExecute:`, tool?.autoExecute, '→ requiresApproval:', requiresApproval);
-              } catch (error) {
-                console.warn('⚠️ [AgentSessionDialog] Failed to fetch tool definition, assuming requires approval:', error);
-                requiresApproval = true; // Fail-safe
-              }
+              const toolMetadata = await resolveAutoExecute(toolId);
+              const autoExecute = toolMetadata?.autoExecute ?? null;
+              resolvedToolId = toolMetadata?.canonicalId ?? null;
+              requiresApproval = autoExecute === false;
+              console.log(`🔍 [AgentSessionDialog] Tool ${toolId} base autoExecute:`, autoExecute, '→ requiresApproval:', requiresApproval, 'canonicalId:', resolvedToolId);
             }
           }
 
@@ -1328,7 +1449,8 @@ export function AgentSessionDialog({
               toolExecutionId: event.data.id,
               toolName: event.data.toolName,
               arguments: event.data.arguments,
-              timestamp: new Date(event.data.timestamp)
+              timestamp: new Date(event.data.timestamp),
+              resolvedToolId: resolvedToolId || event.data.toolName
             });
 
             // Cancel the session using existing infrastructure
@@ -1729,6 +1851,39 @@ export function AgentSessionDialog({
     shouldPrefillInitialMessage
   ]);
 
+  useEffect(() => {
+    if (!isOpen || !autoLaunch || autoLaunchTriggeredRef.current) {
+      return;
+    }
+
+    const starter = (initialMessageRef.current || initialMessage || '').trim();
+    if (!starter) {
+      return;
+    }
+
+    const activeSessionId = currentSession?.id || sessionId;
+    if (!activeSessionId && !currentSession) {
+      return;
+    }
+
+    autoLaunchTriggeredRef.current = true;
+    void (async () => {
+      try {
+        await executeMessage(starter);
+      } finally {
+        onAutoLaunchComplete?.();
+      }
+    })();
+  }, [
+    autoLaunch,
+    currentSession,
+    executeMessage,
+    initialMessage,
+    isOpen,
+    onAutoLaunchComplete,
+    sessionId
+  ]);
+
   const handleClose = useCallback(() => {
     if (loading) {
       handleCancel();
@@ -1886,7 +2041,7 @@ export function AgentSessionDialog({
               path: `/agents/${agentId}/tools/execute`,
               body: {
                 params: {
-                  name: pendingToolApproval.toolName,
+                  name: pendingToolApproval.resolvedToolId || pendingToolApproval.toolName,
                   arguments: pendingToolApproval.arguments
                 }
               }

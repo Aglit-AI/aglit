@@ -183,7 +183,7 @@ export function SessionViewerDialog({
 
     const handleScroll = () => {
       const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
-      wasAtBottomRef.current = distanceFromBottom < 100;
+      wasAtBottomRef.current = distanceFromBottom <= 48;
     };
 
     container.addEventListener('scroll', handleScroll);
@@ -206,11 +206,15 @@ export function SessionViewerDialog({
       return;
     }
 
-    const container = scrollContainerRef.current;
-
     requestAnimationFrame(() => {
-      if (scrollContainerRef.current) {
-        scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+      const container = scrollContainerRef.current;
+      if (!container || !wasAtBottomRef.current) {
+        return;
+      }
+
+      const targetScrollTop = container.scrollHeight - container.clientHeight;
+      if (Math.abs(container.scrollTop - targetScrollTop) > 1) {
+        container.scrollTop = targetScrollTop;
       }
     });
   }, [session?.messages, session?.toolExecutions, streamingOutput, isOpen]);
@@ -268,6 +272,13 @@ export function SessionViewerDialog({
   ];
 
   const followUpDisabled = isSendingFollowUp || isStreaming || !followUpMessage.trim();
+
+  const handleSendClick = useCallback(() => {
+    if (followUpDisabled || !onSendFollowUp) {
+      return;
+    }
+    onSendFollowUp();
+  }, [followUpDisabled, onSendFollowUp]);
 
   // Cycle through example phrases with slower transitions
   const [currentPhraseIndex, setCurrentPhraseIndex] = useState(0);
@@ -823,9 +834,13 @@ export function SessionViewerDialog({
                   </button>
                 ) : (
                   <button
-                    onClick={onSendFollowUp}
+                    onClick={handleSendClick}
                     disabled={followUpDisabled}
-                    className="absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white shadow-[0_0_20px_rgba(59,130,246,0.35)] hover:shadow-[0_0_35px_rgba(59,130,246,0.55)] transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+                    className={`absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
+                      followUpDisabled
+                        ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
+                        : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-900 ring-sky-300/60'
+                    }`}
                     type="button"
                     aria-label="Send follow-up"
                   >

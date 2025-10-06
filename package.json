@@ -101,6 +101,7 @@
     "node-pty": "^1.0.0",
     "oauth2-server": "^3.1.1",
     "passport": "^0.7.0",
-    "passport-oauth2": "^1.8.0"
+    "passport-oauth2": "^1.8.0",
+    "plist": "^3.1.0"
   }
 }

@@ -64,8 +64,6 @@ import {
   // Services
   OAuthCredentialService,
   OAuthManager,
-  // LLM
-  OllamaInstaller,
   PathManager,
   RemoteAccessService,
   RouteRegistry,
@@ -222,6 +220,24 @@ global.createBrowserViewFromTool = async function(url: string, userProfilePath?:
 // Detect if we're running as MCP server for Claude Desktop
 // When Claude Desktop runs this, it expects stdio MCP only, no Express server
 const isElectronContext = !!app; // Electron app object is available
+
+async function ensureCliSymlink(stage: 'electron' | 'node') {
+  try {
+    // Lazy-load installer so build-time environments without the script don't crash
+    const { installCLI } = require('../scripts/install-cli.js') as { installCLI?: () => void };
+
+    if (typeof installCLI !== 'function') {
+      console.warn(`⚠️  CLI installer export missing during ${stage} startup`);
+      return;
+    }
+
+    // Run synchronously but wrap in Promise.resolve for consistent async handling
+    await Promise.resolve(installCLI());
+    console.log(`✅ CLI symlink ensured during ${stage} startup`);
+  } catch (error) {
+    console.warn(`⚠️  Skipping CLI setup during ${stage} startup:`, error instanceof Error ? error.message : error);
+  }
+}
 const isMCPOnly = (process.argv.includes('--mcp-only') ||
   process.env.MCP_MODE === 'true' ||
   !isElectronContext) && // Running as pure Node.js (Claude Desktop scenario)
@@ -303,10 +319,6 @@ async function initializeServices() {
 
     // Initialize system dependencies (run in background)
     // DependencyInstallationService removed - dependency installation disabled
-
-    // Initialize Ollama installer
-    const ollamaInstaller = new OllamaInstaller();
-    console.log('✅ Ollama installer initialized');
 
     // Start MCP Service immediately (don't wait for Express server)
     try {
@@ -1883,6 +1895,7 @@ if (isElectronContext) {
   // Electron application startup
   app.whenReady().then(async () => {
     try {
+      await ensureCliSymlink('electron');
       await initializeServices();
 
       // OAuth uses localhost callback, no custom protocol needed
@@ -2021,6 +2034,10 @@ if (isElectronContext) {
 } else {
   // Pure Node.js startup for Claude Desktop
   console.log('🚀 Starting MCP Server in Node.js mode...');
+
+  ensureCliSymlink('node').catch((error) => {
+    console.warn('⚠️  CLI setup failed during node startup:', error instanceof Error ? error.message : error);
+  });
 
   initializeServices()
     .then(() => {

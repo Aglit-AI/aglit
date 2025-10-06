@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { AlertCircle, BarChart3, ChevronLeft, ChevronRight, Eye } from 'lucide-react';
+import { BarChart3, ChevronLeft, ChevronRight, Eye } from 'lucide-react';
 import {
     CartesianGrid,
     Line,
@@ -12,6 +12,8 @@ import {
 } from 'recharts';
 
 import { SessionConversation } from '@aglit-ai/types';
+import { Dialog } from '../../../../components/Dialog';
+import { FlexibleTabs } from '../../../../components/layouts/FlexibleTabs';
 import { SessionViewerDialog } from '../../../../components/SessionViewerDialog';
 import { Agent } from '../../../../stores/agentStore';
 
@@ -23,6 +25,21 @@ interface AgentEvaluationProps {
     currentVersion: string;
   } | null;
 }
+
+type EvaluationEntry = {
+  id: string;
+  summary: string;
+  score: number | null;
+  rawScore: number | null;
+  feedback: string;
+  toolsUsed: string[];
+  completedAt?: string;
+  chatTitle?: string;
+  agentVersion?: string;
+  subscores?: Record<string, any>;
+  sessionId?: string;
+  agentId?: string;
+};
 
 export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps) {
 
@@ -62,6 +79,43 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
   // Session viewer state
   const [viewerOpen, setViewerOpen] = useState(false);
   const [selectedSession, setSelectedSession] = useState<SessionConversation | null>(null);
+  const [sessionCache, setSessionCache] = useState<Record<string, SessionConversation>>({});
+
+  // Evaluation details dialog state
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detailsEntry, setDetailsEntry] = useState<EvaluationEntry | null>(null);
+  const [detailsSession, setDetailsSession] = useState<SessionConversation | null>(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [detailsTab, setDetailsTab] = useState<'request' | 'scores' | 'tools'>('request');
+
+  const getSessionCacheKey = useCallback((sessionId: string, agentId: string) => {
+    return `${agentId}::${sessionId}`;
+  }, []);
+
+  const fetchSessionData = useCallback(async (sessionId: string, agentId: string) => {
+    try {
+      const response = await fetch(`http://localhost:49117/sessions/${sessionId}?agentId=${agentId}`);
+      if (!response.ok) {
+        console.warn('[AgentEvaluation] Session fetch failed with status', response.status);
+        return null;
+      }
+      const data = await response.json();
+      return data.conversation as SessionConversation;
+    } catch (error) {
+      console.error('[AgentEvaluation] Failed to fetch session:', error);
+      return null;
+    }
+  }, []);
+
+  const detailTabs = useMemo(
+    () => [
+      { id: 'request', name: 'Last Request' },
+      { id: 'scores', name: 'Scores' },
+      { id: 'tools', name: 'Failed Tools' }
+    ],
+    []
+  );
 
   // Fetch evaluations from API
   useEffect(() => {
@@ -109,57 +163,206 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
 
     if (!agent?.id || !evaluationData?.evaluations) {
       console.log('[AgentEvaluation] No data available - returning empty array');
-      return [] as Array<{
-        id: string;
-        summary: string;
-        score: number;
-        rawScore: number;
-        feedback: string;
-        toolsUsed: string[];
-        completedAt?: string;
-        chatTitle?: string;
-        agentVersion?: string;
-        subscores?: Record<string, any>;
-        sessionId?: string;
-        agentId?: string;
-      }>;
+      return [] as EvaluationEntry[];
     }
 
-    const entries: Array<{
-      id: string;
-      summary: string;
-      score: number;
-      rawScore: number;
-      feedback: string;
-      toolsUsed: string[];
-      completedAt?: string;
-      chatTitle?: string;
-      agentVersion?: string;
-      subscores?: Record<string, any>;
-      sessionId?: string;
-      agentId?: string;
-    }> = [];
+    const normalizeCandidate = (value: unknown): number | null => {
+      if (value === null || value === undefined) {
+        return null;
+      }
+
+      let parsedValue = value;
+
+      if (typeof parsedValue === 'string') {
+        const trimmed = parsedValue.trim();
+        if (!trimmed) {
+          return null;
+        }
+
+        const percentageMatch = trimmed.match(/^(-?\d+(?:\.\d+)?)%$/);
+        if (percentageMatch) {
+          parsedValue = Number(percentageMatch[1]) / 100;
+        } else {
+          parsedValue = Number(trimmed);
+        }
+      }
+
+      const numeric = Number(parsedValue);
+      if (!Number.isFinite(numeric)) {
+        return null;
+      }
+
+      const normalized = numeric > 1 ? numeric / 100 : numeric;
+      if (!Number.isFinite(normalized)) {
+        return null;
+      }
+
+      return Math.max(0, Math.min(1, normalized));
+    };
+
+    const deriveScore = (
+      metadata: Record<string, any> | undefined,
+      evaluationId: string,
+      evaluationText?: string
+    ): number | null => {
+      if (!metadata) {
+        const errors = sessionErrors[evaluationId];
+        return errors && errors.errorCount > 0 ? 0 : null;
+      }
+
+      const candidateKeys = [
+        'overallScore',
+        'overall_score',
+        'score',
+        'normalizedScore',
+        'normalized_score',
+        'rawScore',
+        'raw_score',
+      ];
+
+      for (const key of candidateKeys) {
+        const normalized = normalizeCandidate(metadata[key]);
+        if (normalized !== null) {
+          return normalized;
+        }
+      }
+
+      const nestedCandidates = [
+        metadata?.result?.overallScore,
+        metadata?.result?.score,
+        metadata?.result?.normalizedScore,
+        metadata?.evaluation?.overallScore,
+        metadata?.evaluation?.score,
+        metadata?.evaluation?.normalizedScore,
+        metadata?.evaluationResult?.overallScore,
+        metadata?.evaluationResult?.score,
+        metadata?.evaluationResult?.normalizedScore,
+      ];
+
+      for (const value of nestedCandidates) {
+        const normalized = normalizeCandidate(value);
+        if (normalized !== null) {
+          return normalized;
+        }
+      }
+
+      if (typeof metadata.success === 'boolean') {
+        return metadata.success ? 1 : 0;
+      }
+
+      if (metadata.status && typeof metadata.status === 'string') {
+        const status = metadata.status.toLowerCase();
+        if (status.includes('fail') || status.includes('error')) {
+          return 0;
+        }
+        if (status.includes('success') || status.includes('complete')) {
+          return 1;
+        }
+      }
+
+      if (metadata.outcome && typeof metadata.outcome === 'string') {
+        const outcome = metadata.outcome.toLowerCase();
+        if (outcome.includes('fail') || outcome.includes('error')) {
+          return 0;
+        }
+      }
+
+      if (metadata.subscores && typeof metadata.subscores === 'object') {
+        const numericValues = Object.values(metadata.subscores)
+          .map(value => normalizeCandidate(value))
+          .filter((value): value is number => value !== null);
+
+        if (numericValues.length > 0) {
+          const average = numericValues.reduce((sum, value) => sum + value, 0) / numericValues.length;
+          if (Number.isFinite(average)) {
+            return Math.max(0, Math.min(1, average));
+          }
+        }
+      }
+
+      const errors = sessionErrors[evaluationId];
+      if (errors && errors.errorCount > 0) {
+        return 0;
+      }
+
+      if (evaluationText) {
+        const scoreLabelMatch = evaluationText.match(/score[:\s]+(-?\d+(?:\.\d+)?)/i);
+        if (scoreLabelMatch) {
+          const normalized = normalizeCandidate(scoreLabelMatch[1]);
+          if (normalized !== null) {
+            return normalized;
+          }
+        }
+
+        const fractionMatch = evaluationText.match(/(-?\d+(?:\.\d+)?)\s*\/\s*(-?\d+(?:\.\d+)?)/);
+        if (fractionMatch) {
+          const numerator = Number(fractionMatch[1]);
+          const denominator = Number(fractionMatch[2]);
+          if (Number.isFinite(numerator) && Number.isFinite(denominator) && denominator !== 0) {
+            const normalized = normalizeCandidate(numerator / denominator);
+            if (normalized !== null) {
+              return normalized;
+            }
+          }
+        }
+
+        const evaluationLower = evaluationText.toLowerCase();
+        const failureKeywordPresent = (evaluationLower.includes('failed') || evaluationLower.includes('failure'))
+          && !evaluationLower.includes('no failure')
+          && !evaluationLower.includes('no failures')
+          && !evaluationLower.includes('without failure');
+        const errorKeywordPresent = evaluationLower.includes('error')
+          && !evaluationLower.includes('no error')
+          && !evaluationLower.includes('no errors')
+          && !evaluationLower.includes('without error');
+        const indicatesError = (
+          failureKeywordPresent ||
+          errorKeywordPresent ||
+          evaluationLower.includes('did not complete') ||
+          evaluationLower.includes('unable to')
+        );
+
+        if (indicatesError) {
+          return 0;
+        }
+
+        const indicatesSuccess = (
+          evaluationLower.includes('successfully completed') ||
+          evaluationLower.includes('completed successfully') ||
+          evaluationLower.includes('succeeded')
+        );
+
+        if (indicatesSuccess) {
+          return 1;
+        }
+      }
+
+      return null;
+    };
+
+    const entries: EvaluationEntry[] = [];
 
     // Transform evaluation data into evaluation entries
     evaluationData.evaluations.forEach((item) => {
-      // Extract overallScore from metadata, default to 0.75 if not present
-      const overallScore = item.metadata?.overallScore ?? 0.75;
-      // Normalize to 0-1 range if needed
-      const normalizedScore = overallScore > 1 ? overallScore / 100 : overallScore;
+      const metadata = item.metadata as Record<string, any> | undefined;
+      const evaluationText = typeof metadata?.summary === 'string' && metadata.summary.trim().length > 0
+        ? metadata.summary
+        : item.evaluation;
+      const normalizedScore = deriveScore(metadata, item.id, evaluationText);
 
       entries.push({
         id: item.id,
-        summary: item.metadata?.summary || item.evaluation || 'Evaluation',
+        summary: metadata?.summary || item.evaluation || 'Evaluation',
         score: normalizedScore,
-        rawScore: Math.round(normalizedScore * 100),
+        rawScore: typeof normalizedScore === 'number' ? Math.round(normalizedScore * 100) : null,
         feedback: item.evaluation,
-        toolsUsed: item.metadata?.toolsUsed || [],
+        toolsUsed: metadata?.toolsUsed || [],
         completedAt: item.createdAt,
-        chatTitle: item.metadata?.chatTitle,
-        agentVersion: item.metadata?.version,
-        subscores: item.metadata?.subscores,
-        sessionId: item.metadata?.sessionId,
-        agentId: item.metadata?.agentId
+        chatTitle: metadata?.chatTitle,
+        agentVersion: metadata?.version,
+        subscores: metadata?.subscores,
+        sessionId: metadata?.sessionId,
+        agentId: metadata?.agentId
       });
     });
 
@@ -235,21 +438,86 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
     }
 
     return entries;
-  }, [agent?.id, evaluationData]);
+  }, [agent?.id, evaluationData, sessionErrors]);
 
   // Handle viewing session
   const handleViewSession = async (sessionId: string, agentId: string) => {
-    try {
-      const response = await fetch(`http://localhost:49117/sessions/${sessionId}?agentId=${agentId}`);
-      if (response.ok) {
-        const data = await response.json();
-        setSelectedSession(data.conversation);
-        setViewerOpen(true);
-      }
-    } catch (error) {
-      console.error('[AgentEvaluation] Failed to fetch session:', error);
+    const cacheKey = getSessionCacheKey(sessionId, agentId);
+    const cached = sessionCache[cacheKey];
+    if (cached) {
+      setSelectedSession(cached);
+      setViewerOpen(true);
+      return;
+    }
+
+    const conversation = await fetchSessionData(sessionId, agentId);
+    if (conversation) {
+      setSessionCache(prev => ({ ...prev, [cacheKey]: conversation }));
+      setSelectedSession(conversation);
+      setViewerOpen(true);
     }
   };
+
+  const handleOpenDetails = (entry: EvaluationEntry) => {
+    setDetailsEntry(entry);
+    setDetailsSession(null);
+    setDetailsTab('request');
+    setDetailsError(null);
+    setDetailsLoading(false);
+    setDetailsOpen(true);
+
+    if (!(entry.sessionId && entry.agentId)) {
+      return;
+    }
+
+    const cacheKey = getSessionCacheKey(entry.sessionId, entry.agentId);
+    const cached = sessionCache[cacheKey];
+    if (cached) {
+      setDetailsSession(cached);
+      return;
+    }
+
+    setDetailsLoading(true);
+    fetchSessionData(entry.sessionId, entry.agentId)
+      .then(conversation => {
+        if (conversation) {
+          setSessionCache(prev => ({ ...prev, [cacheKey]: conversation }));
+          setDetailsSession(conversation);
+        } else {
+          setDetailsError('Unable to load session details for this evaluation.');
+        }
+      })
+      .catch(error => {
+        console.error('[AgentEvaluation] Failed to load session details:', error);
+        setDetailsError('Unable to load session details for this evaluation.');
+      })
+      .finally(() => {
+        setDetailsLoading(false);
+      });
+  };
+
+  const handleCloseDetails = () => {
+    setDetailsOpen(false);
+    setDetailsEntry(null);
+    setDetailsSession(null);
+    setDetailsError(null);
+    setDetailsLoading(false);
+  };
+
+  const lastUserRequest = useMemo(() => {
+    if (!detailsSession?.messages) {
+      return null;
+    }
+
+    for (let index = detailsSession.messages.length - 1; index >= 0; index -= 1) {
+      const message = detailsSession.messages[index];
+      if (message.role === 'user') {
+        return message;
+      }
+    }
+
+    return null;
+  }, [detailsSession]);
 
   const scoreTrend = useMemo(() => {
     return [...evaluationEntries].sort((a, b) => {
@@ -270,10 +538,11 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
 
   // Calculate weighted average trend data for line chart (aggregated by day)
   const trendData = useMemo(() => {
-    if (scoreTrend.length === 0) return [];
+    const scoredEntries = scoreTrend.filter(entry => typeof entry.score === 'number' && Number.isFinite(entry.score));
+    if (scoredEntries.length === 0) return [];
 
     // Sort by completion time to create chronological trend
-    const chronological = [...scoreTrend].sort((a, b) => {
+    const chronological = [...scoredEntries].sort((a, b) => {
       const dateA = a.completedAt ? new Date(a.completedAt).getTime() : 0;
       const dateB = b.completedAt ? new Date(b.completedAt).getTime() : 0;
       return dateA - dateB;
@@ -300,11 +569,11 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
 
       entries.forEach((entry, idx) => {
         const weight = idx + 1; // Linear weighting within the day
-        weightedSum += entry.score * weight;
+        weightedSum += (entry.score as number) * weight;
         totalWeight += weight;
       });
 
-      const weightedAverage = weightedSum / totalWeight;
+      const weightedAverage = totalWeight > 0 ? weightedSum / totalWeight : 0;
       const date = new Date(dayKey);
 
       return {
@@ -338,7 +607,7 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
         totalWeight += weight;
       });
 
-      const weightedAverage = weightedSum / totalWeight;
+      const weightedAverage = totalWeight > 0 ? weightedSum / totalWeight : 0;
       const currentDay = dailyEntries[i];
 
       const dateStr = currentDay.dateObj.toLocaleDateString('en-US', {
@@ -581,124 +850,56 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
             Evaluation Feedback
           </h3>
           <p className="text-xs text-neutral-600 dark:text-neutral-400">
-            Detailed feedback and tool usage for each completed task
+            Review feedback quickly and open detailed evaluation context
           </p>
         </div>
         <div>
           <table className="min-w-full text-sm">
             <thead className="bg-neutral-50 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 text-xs uppercase">
               <tr>
-                <th className="px-4 py-3 text-left font-semibold">Task</th>
-                <th className="px-4 py-3 text-left font-semibold">Score</th>
-                <th className="px-4 py-3 text-left font-semibold">Version</th>
                 <th className="px-4 py-3 text-left font-semibold">Feedback</th>
-                <th className="px-4 py-3 text-left font-semibold">Session Errors</th>
-                <th className="px-4 py-3 text-left font-semibold">Completed</th>
-                <th className="px-4 py-3 text-left font-semibold">Actions</th>
+                <th className="px-4 py-3 text-left font-semibold">Timestamp</th>
+                <th className="px-4 py-3 text-left font-semibold">Agent Version</th>
+                <th className="px-4 py-3 text-left font-semibold">Details</th>
+                <th className="px-4 py-3 text-left font-semibold">Session</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-              {paginatedEvaluations.map((entry, idx) => {
-                const percentage = Math.round(entry.score * 100);
-                // Calculate the report number based on chronological order in scoreTrend
-                const reportIndex = scoreTrend.findIndex(scoreEntry => scoreEntry.id === entry.id);
-                const reportNumber = reportIndex >= 0 ? reportIndex + 1 : idx + 1;
-                return (
-                  <tr key={entry.id} className="bg-white dark:bg-neutral-900/30">
-                    <td className="px-4 py-3 align-top">
-                      <div className="text-xs text-neutral-700 dark:text-neutral-300">
-                        {entry.summary}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 align-top text-neutral-800 dark:text-neutral-200">
-                      {percentage}%
-                    </td>
-                    <td className="px-4 py-3 align-top text-neutral-600 dark:text-neutral-400 text-xs">
-                      {entry.agentVersion || versionHistory?.currentVersion || 'v1.0'}
-                    </td>
-                    <td className="px-4 py-3 align-top text-neutral-700 dark:text-neutral-200 text-xs">
-                      {entry.feedback ? (
-                        <div>
-                          <div className="mb-2">{entry.feedback}</div>
-                          {entry.subscores && Object.keys(entry.subscores).length > 0 && (
-                            <div className="mt-2 pt-2 border-t border-neutral-200 dark:border-neutral-700">
-                              <div className="text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-1">
-                                Subscores:
-                              </div>
-                              <div className="flex flex-wrap gap-2">
-                                {Object.entries(entry.subscores).map(([key, value]) => (
-                                  <div
-                                    key={key}
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-neutral-100 dark:bg-neutral-800 text-xs"
-                                  >
-                                    <span className="font-medium text-neutral-700 dark:text-neutral-300">
-                                      {key}:
-                                    </span>
-                                    <span className="text-neutral-600 dark:text-neutral-400">
-                                      {typeof value === 'number'
-                                        ? (value > 1 ? Math.round(value) : Math.round(value * 100)) + '%'
-                                        : String(value)}
-                                    </span>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="text-xs text-neutral-500">No feedback provided</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 align-top text-neutral-600 dark:text-neutral-400 text-xs">
-                      {sessionErrors[entry.id] ? (
-                        <div className="space-y-2">
-                          <div className="flex items-center gap-1 text-red-600 dark:text-red-400">
-                            <AlertCircle size={14} />
-                            <span className="font-medium">{sessionErrors[entry.id].errorCount} error{sessionErrors[entry.id].errorCount !== 1 ? 's' : ''}</span>
-                          </div>
-                          {sessionErrors[entry.id].errors.length > 0 && (
-                            <div className="space-y-1">
-                              {sessionErrors[entry.id].errors.map((error: any, idx: number) => (
-                                <div key={idx} className="text-xs bg-red-50 dark:bg-red-900/20 p-2 rounded border border-red-200 dark:border-red-800">
-                                  <div className="font-medium text-red-700 dark:text-red-300">{error.toolName}</div>
-                                  <div className="text-neutral-600 dark:text-neutral-400 mt-1">
-                                    <div className="font-medium">Input:</div>
-                                    <pre className="text-xs overflow-x-auto whitespace-pre-wrap">{JSON.stringify(error.arguments, null, 2)}</pre>
-                                  </div>
-                                  <div className="text-neutral-600 dark:text-neutral-400 mt-1">
-                                    <div className="font-medium">Output:</div>
-                                    <pre className="text-xs overflow-x-auto whitespace-pre-wrap">{typeof error.result === 'string' ? error.result : JSON.stringify(error.result, null, 2)}</pre>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      ) : entry.sessionId ? (
-                        <span className="text-neutral-500 dark:text-neutral-500">No errors</span>
-                      ) : (
-                        <span className="text-neutral-400 dark:text-neutral-600">N/A</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 align-top text-neutral-600 dark:text-neutral-400 text-xs">
-                      {entry.completedAt ? new Date(entry.completedAt).toLocaleString() : 'Unknown'}
-                    </td>
-                    <td className="px-4 py-3 align-top">
-                      {entry.sessionId && entry.agentId ? (
-                        <button
-                          onClick={() => handleViewSession(entry.sessionId!, entry.agentId!)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white transition-colors"
-                        >
-                          <Eye size={14} />
-                          View Session
-                        </button>
-                      ) : (
-                        <span className="text-neutral-400 dark:text-neutral-600 text-xs">N/A</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
+              {paginatedEvaluations.map(entry => (
+                <tr key={entry.id} className="bg-white dark:bg-neutral-900/30">
+                  <td className="px-4 py-3 align-top text-neutral-700 dark:text-neutral-200 text-xs">
+                    {entry.feedback ? entry.feedback : <span className="text-neutral-500">No feedback provided</span>}
+                  </td>
+                  <td className="px-4 py-3 align-top text-neutral-600 dark:text-neutral-400 text-xs">
+                    {entry.completedAt ? new Date(entry.completedAt).toLocaleString() : 'Unknown'}
+                  </td>
+                  <td className="px-4 py-3 align-top text-neutral-600 dark:text-neutral-400 text-xs">
+                    {entry.agentVersion || versionHistory?.currentVersion || 'v1.0'}
+                  </td>
+                  <td className="px-4 py-3 align-top">
+                    <button
+                      onClick={() => handleOpenDetails(entry)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors"
+                    >
+                      <BarChart3 size={14} />
+                      Details
+                    </button>
+                  </td>
+                  <td className="px-4 py-3 align-top">
+                    {entry.sessionId && entry.agentId ? (
+                      <button
+                        onClick={() => handleViewSession(entry.sessionId!, entry.agentId!)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white transition-colors"
+                      >
+                        <Eye size={14} />
+                        Open Session
+                      </button>
+                    ) : (
+                      <span className="text-neutral-400 dark:text-neutral-600 text-xs">N/A</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
@@ -733,6 +934,158 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
           </div>
         )}
       </div>
+
+      <Dialog
+        isOpen={detailsOpen}
+        onClose={handleCloseDetails}
+        title="Evaluation Details"
+        maxWidth="3xl"
+      >
+        {detailsEntry ? (
+          <div className="space-y-6 text-blue-100">
+            <div className="space-y-2">
+              <div className="text-xs uppercase tracking-wide text-blue-200/80">Feedback Summary</div>
+              <p className="text-sm leading-relaxed text-blue-100/90">
+                {detailsEntry.feedback || 'No feedback provided for this evaluation.'}
+              </p>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div>
+                <div className="text-xs uppercase tracking-wide text-blue-200/80">Overall Score</div>
+                <div className="mt-1 text-2xl font-semibold text-white">
+                  {typeof detailsEntry.score === 'number'
+                    ? `${Math.round(detailsEntry.score * 100)}%`
+                    : 'N/A'}
+                </div>
+              </div>
+              <div>
+                <div className="text-xs uppercase tracking-wide text-blue-200/80">Completed</div>
+                <div className="mt-1 text-sm text-blue-100/90">
+                  {detailsEntry.completedAt ? new Date(detailsEntry.completedAt).toLocaleString() : 'Unknown'}
+                </div>
+              </div>
+              <div>
+                <div className="text-xs uppercase tracking-wide text-blue-200/80">Agent Version</div>
+                <div className="mt-1 text-sm text-blue-100/90">
+                  {detailsEntry.agentVersion || versionHistory?.currentVersion || 'v1.0'}
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-blue-400/30 bg-white/5">
+              <FlexibleTabs
+                tabs={detailTabs}
+                activeTab={detailsTab}
+                onTabChange={tabId => setDetailsTab(tabId as typeof detailsTab)}
+                variant="pills"
+                tone="glass"
+                className="border-b border-white/10"
+              />
+              <div className="p-6">
+                {detailsTab === 'request' && (
+                  <div className="space-y-3">
+                    <div className="text-xs uppercase tracking-wide text-blue-200/80">User's Last Request</div>
+                    {detailsLoading && <p className="text-sm text-blue-100/80">Loading session data…</p>}
+                    {!detailsLoading && detailsError && (
+                      <p className="text-sm text-red-200/80">{detailsError}</p>
+                    )}
+                    {!detailsLoading && lastUserRequest && (
+                      <div className="rounded-md border border-blue-400/20 bg-slate-950/60 p-4 text-sm text-blue-100/90 whitespace-pre-wrap">
+                        {lastUserRequest.content}
+                      </div>
+                    )}
+                    {!detailsLoading && !lastUserRequest && (
+                      <p className="text-sm text-blue-100/70">
+                        {detailsEntry.sessionId ? 'No user messages were found in this session.' : 'Session data is not available for this evaluation.'}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {detailsTab === 'scores' && (
+                  <div className="space-y-4">
+                    <div>
+                      <div className="text-xs uppercase tracking-wide text-blue-200/80">Score Breakdown</div>
+                      <p className="mt-2 text-sm text-blue-100/80">
+                        {detailsEntry.summary}
+                      </p>
+                      {typeof detailsEntry.score !== 'number' && (
+                        <p className="mt-2 text-xs text-blue-100/60">
+                          No quantitative score was recorded for this evaluation.
+                        </p>
+                      )}
+                    </div>
+                    {detailsEntry.subscores && Object.keys(detailsEntry.subscores).length > 0 ? (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {Object.entries(detailsEntry.subscores).map(([key, value]) => (
+                          <div key={key} className="rounded-md border border-blue-400/20 bg-slate-950/60 p-3 text-sm text-blue-100/90">
+                            <div className="text-xs uppercase tracking-wide text-blue-200/70">{key}</div>
+                            <div className="mt-1 text-lg font-semibold text-white">
+                              {typeof value === 'number'
+                                ? `${value > 1 ? Math.round(value) : Math.round(value * 100)}%`
+                                : String(value)}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-sm text-blue-100/70">No subscore data available.</p>
+                    )}
+                  </div>
+                )}
+
+                {detailsTab === 'tools' && (
+                  <div className="space-y-3">
+                    <div className="text-xs uppercase tracking-wide text-blue-200/80">Failed Tool Executions</div>
+                    {detailsEntry.sessionId ? (
+                      (() => {
+                        const errors = detailsEntry ? sessionErrors[detailsEntry.id] : undefined;
+                        if (detailsError) {
+                          return <p className="text-sm text-red-200/80">{detailsError}</p>;
+                        }
+                        if (!errors || errors.errorCount === 0) {
+                          return <p className="text-sm text-blue-100/70">No failed tools were recorded for this session.</p>;
+                        }
+                        return (
+                          <div className="space-y-3">
+                            {errors.errors.map((errorRecord, index) => (
+                              <div
+                                key={`${errorRecord.toolName}-${index}`}
+                                className="rounded-md border border-red-400/30 bg-red-500/10 p-4 text-sm text-red-100/90"
+                              >
+                                <div className="font-semibold text-red-100">{errorRecord.toolName}</div>
+                                <div className="mt-2">
+                                  <div className="text-xs uppercase tracking-wide text-red-200/70">Input</div>
+                                  <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap rounded border border-red-400/20 bg-red-500/10 p-2 text-xs text-red-100/90">
+                                    {JSON.stringify(errorRecord.arguments, null, 2)}
+                                  </pre>
+                                </div>
+                                <div className="mt-3">
+                                  <div className="text-xs uppercase tracking-wide text-red-200/70">Output</div>
+                                  <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap rounded border border-red-400/20 bg-red-500/10 p-2 text-xs text-red-100/90">
+                                    {typeof errorRecord.result === 'string'
+                                      ? errorRecord.result
+                                      : JSON.stringify(errorRecord.result, null, 2)}
+                                  </pre>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })()
+                    ) : (
+                      <p className="text-sm text-blue-100/70">Session data is not available for this evaluation.</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm text-blue-100/80">Select an evaluation to view its details.</p>
+        )}
+      </Dialog>
 
       {/* Session Viewer Dialog */}
       <SessionViewerDialog

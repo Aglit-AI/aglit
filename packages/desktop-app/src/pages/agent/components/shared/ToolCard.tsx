@@ -1,9 +1,8 @@
-import { AgentToolContext } from '@aglit-ai/types';
 import { MCPTool } from '@/types/toolTypes';
+import { AgentToolContext } from '@aglit-ai/types';
 
-import React, { useState } from 'react';
 
-import { Check, ChevronDown, Play, Settings } from 'lucide-react';
+import { Check, Play, Settings } from 'lucide-react';
 
 interface ToolCardProps {
   tool: MCPTool;
@@ -22,125 +21,13 @@ interface ToolCardProps {
 export function ToolCard({
   tool,
   isSelected,
-  toolContext,
   showTestButtons,
   onToggle,
   onTestTool,
   onConfigureTool,
-  onToolContextChange,
-  getToolDisplayName,
   isMandatory = false,
   disabled = false,
 }: ToolCardProps) {
-  const [expandedFlags, setExpandedFlags] = useState(false);
-
-  const renderFlagInput = (flagName: string, flagSchema: any, currentValue: any) => {
-    const handleFlagChange = (value: any) => {
-      const updatedSecuritySettings = { ...toolContext?.securitySettings, [flagName]: value };
-      onToolContextChange({ securitySettings: updatedSecuritySettings });
-    };
-
-    switch (flagSchema.type) {
-      case 'boolean':
-        return (
-          <label key={flagName} className="flex items-center justify-between py-2">
-            <span className="text-xs text-neutral-700 dark:text-neutral-400 flex-1">
-              {flagSchema.description || flagName}
-            </span>
-            <div className="relative ml-3">
-              <input
-                type="checkbox"
-                className="sr-only"
-                checked={currentValue || flagSchema.default || false}
-                onChange={e => handleFlagChange(e.target.checked)}
-              />
-              <div
-                className={`w-6 h-3 rounded-full transition-all duration-200 flex items-center cursor-pointer ${
-                  currentValue || flagSchema.default
-                    ? 'bg-neutral-500'
-                    : 'bg-neutral-300 dark:bg-neutral-400'
-                }`}
-                onClick={() => handleFlagChange(!(currentValue || flagSchema.default))}
-              >
-                <div
-                  className={`w-2 h-2 bg-white rounded-full shadow-sm transition-transform duration-200 ${
-                    currentValue || flagSchema.default
-                      ? 'transform translate-x-3'
-                      : 'transform translate-x-0.5'
-                  }`}
-                />
-              </div>
-            </div>
-          </label>
-        );
-
-      case 'number': {
-        const displayValue =
-          currentValue !== null && currentValue !== undefined && currentValue !== 0
-            ? currentValue.toString()
-            : '';
-
-        return (
-          <div key={flagName} className="py-2">
-            <label className="block text-xs text-neutral-700 dark:text-neutral-400 mb-1">
-              {flagSchema.description || flagName}
-            </label>
-            <input
-              type="number"
-              value={displayValue}
-              onChange={e => {
-                const value = e.target.value === '' ? null : Number(e.target.value);
-                handleFlagChange(value);
-              }}
-              className="w-full px-3 py-2 bg-white dark:bg-neutral-50 border border-neutral-200 dark:border-neutral-300 rounded text-xs text-neutral-800 dark:text-neutral-700 placeholder-neutral-400 focus:ring-2 focus:ring-neutral-500/20 focus:border-neutral-500 transition-all duration-200"
-              placeholder={flagSchema.description?.includes('leave blank') ? '' : '0'}
-            />
-          </div>
-        );
-      }
-
-      case 'array': {
-        const arrayValue = currentValue || flagSchema.default || [];
-        return (
-          <div key={flagName} className="py-2">
-            <label className="block text-xs text-neutral-700 dark:text-neutral-400 mb-1">
-              {flagSchema.description || flagName}
-            </label>
-            <textarea
-              rows={2}
-              value={Array.isArray(arrayValue) ? arrayValue.join(', ') : ''}
-              onChange={e => {
-                const value = e.target.value
-                  .split(',')
-                  .map(v => v.trim())
-                  .filter(v => v);
-                handleFlagChange(value);
-              }}
-              className="w-full px-3 py-2 bg-white dark:bg-neutral-50 border border-neutral-200 dark:border-neutral-300 rounded text-xs resize-none text-neutral-800 dark:text-neutral-700 placeholder-neutral-400 focus:ring-2 focus:ring-neutral-500/20 focus:border-neutral-500 transition-all duration-200"
-              placeholder="Enter comma-separated values"
-            />
-          </div>
-        );
-      }
-
-      default:
-        return (
-          <div key={flagName} className="py-2">
-            <label className="block text-xs text-neutral-700 dark:text-neutral-400 mb-1">
-              {flagSchema.description || flagName}
-            </label>
-            <input
-              type="text"
-              value={currentValue || flagSchema.default || ''}
-              onChange={e => handleFlagChange(e.target.value)}
-              className="w-full px-3 py-2 bg-white dark:bg-neutral-50 border border-neutral-200 dark:border-neutral-300 rounded text-xs text-neutral-800 dark:text-neutral-700 placeholder-neutral-400 focus:ring-2 focus:ring-neutral-500/20 focus:border-neutral-500 transition-all duration-200"
-              placeholder={flagSchema.default || ''}
-            />
-          </div>
-        );
-    }
-  };
-
   return (
     <div
       className={`rounded-lg transition-all duration-200 group border flex flex-col ${
@@ -165,7 +52,7 @@ export function ToolCard({
                   : 'text-neutral-800 dark:text-neutral-100'
               }`}
             >
-              {getToolDisplayName(tool)}
+              {tool.displayName || tool.name}
             </h4>
             {isMandatory && (
               <span className="px-1.5 py-0.5 text-xs font-medium bg-blue-100 text-blue-700 rounded">

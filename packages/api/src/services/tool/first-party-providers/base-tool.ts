@@ -12,13 +12,27 @@ export abstract class BaseTool {
 
   // Abstract getters that each tool must implement
   abstract get id(): string;
-  abstract get name(): string;
   abstract get description(): string;
   abstract get inputSchema(): ExtendedJSONSchema;
 
   // Optional getters with default implementations
   get outputSchema(): ExtendedJSONSchema | undefined {
     return undefined;
+  }
+
+  /**
+   * Tool name defaults to the unique id. Subclasses can override as needed.
+   */
+  get name(): string {
+    return this.id;
+  }
+
+  /**
+   * Human-readable display name derived from the tool id. Subclasses can override
+   * for custom branding if desired.
+   */
+  get displayName(): string {
+    return BaseTool.formatDisplayName(this.id);
   }
 
   /**
@@ -86,5 +100,47 @@ export abstract class BaseTool {
    */
   protected logExecution(action: string, details?: any): void {
     console.log(`🔧 [${this.name.toUpperCase().replace(/ /g, '-')}] ${action}`, details || '');
+  }
+
+  private static formatDisplayName(toolId: string): string {
+    if (!toolId) {
+      return 'Tool';
+    }
+
+    const parts = toolId.split('_').filter(Boolean);
+    if (parts.length === 0) {
+      return 'Tool';
+    }
+
+    const titleCase = (value: string) =>
+      value
+        .split(/[-\s]+/)
+        .filter(Boolean)
+        .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+        .join(' ');
+
+    const formatAction = (actionParts: string[]) =>
+      actionParts
+        .map(segment => segment.split('-').map(titleCase).join('-'))
+        .join(' ')
+        .replace(/\bId\b/g, 'ID');
+
+    if (parts[0] === '1p' && parts.length >= 3) {
+      const provider = titleCase(parts[1]);
+      const action = formatAction(parts.slice(2));
+      return `${provider}: ${action}`;
+    }
+
+    if ((parts[0] === '3p' || parts[0] === '1p') && parts.length >= 2) {
+      const provider = titleCase(parts[1]);
+      const action = formatAction(parts.slice(2));
+      return action ? `${provider}: ${action}` : provider;
+    }
+
+    if (parts[0] === 'local' && parts.length >= 2) {
+      return `Custom: ${formatAction(parts.slice(1))}`;
+    }
+
+    return formatAction(parts);
   }
 }

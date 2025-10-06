@@ -1,7 +1,7 @@
+import type { AgentExamplePhrase } from '@aglit-ai/types';
 import { Plus, X } from 'lucide-react';
 import { typography } from '../../../../components/layouts';
 import { Agent } from '../../../../stores/agentStore';
-import type { AgentExamplePhrase } from '@aglit-ai/types';
 
 interface AgentDetailsFormData {
   name: string;
@@ -149,59 +149,54 @@ export function DetailsTab({
                 return (
                   <div
                     key={index}
-                    className="flex flex-col gap-2 rounded-lg border border-neutral-200 dark:border-neutral-700 p-3"
+                    className="flex items-center gap-2"
                   >
-                    <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      className="flex-1 px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                      value={phrase}
+                      onChange={e => {
+                        const newPhrases = [...(formData.examplePhrases || [])];
+                        newPhrases[index] = {
+                          ...newPhrases[index],
+                          phrase: e.target.value,
+                        };
+                        onFormChange('examplePhrases', newPhrases);
+                      }}
+                      placeholder="Enter an example prompt..."
+                      disabled={item?.isDefault || false}
+                    />
+                    <label className="inline-flex items-center gap-2 text-xs text-neutral-600 dark:text-neutral-400" title="Mark safe example phrases to auto-run on click.">
                       <input
-                        type="text"
-                        className="flex-1 px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
-                        value={phrase}
+                        type="checkbox"
+                        className="h-4 w-4 rounded border-neutral-300 text-sky-500 focus:ring-sky-500"
+                        checked={safeForAutoLaunch}
                         onChange={e => {
                           const newPhrases = [...(formData.examplePhrases || [])];
                           newPhrases[index] = {
                             ...newPhrases[index],
-                            phrase: e.target.value,
+                            phrase,
+                            safeForAutoLaunch: e.target.checked,
                           };
                           onFormChange('examplePhrases', newPhrases);
                         }}
-                        placeholder="Enter an example prompt..."
                         disabled={item?.isDefault || false}
                       />
-                      {!item?.isDefault && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const newPhrases = (formData.examplePhrases || []).filter((_, i) => i !== index);
-                            onFormChange('examplePhrases', newPhrases);
-                          }}
-                          className="p-2 text-neutral-400 hover:text-red-600 dark:text-neutral-500 dark:hover:text-red-400 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
-                          title="Remove phrase"
-                        >
-                          <X size={16} />
-                        </button>
-                      )}
-                    </div>
-                    <div className="flex items-center justify-between text-xs text-neutral-600 dark:text-neutral-400">
-                      <span className="italic">Mark safe example phrases to auto-run without additional confirmation.</span>
-                      <label className="inline-flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          className="h-4 w-4 rounded border-neutral-300 text-sky-500 focus:ring-sky-500"
-                          checked={safeForAutoLaunch}
-                          onChange={e => {
-                            const newPhrases = [...(formData.examplePhrases || [])];
-                            newPhrases[index] = {
-                              ...newPhrases[index],
-                              phrase,
-                              safeForAutoLaunch: e.target.checked,
-                            };
-                            onFormChange('examplePhrases', newPhrases);
-                          }}
-                          disabled={item?.isDefault || false}
-                        />
-                        <span>Safe for auto launch</span>
-                      </label>
-                    </div>
+                      <span>Safe for auto launch</span>
+                    </label>
+                    {!item?.isDefault && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const newPhrases = (formData.examplePhrases || []).filter((_, i) => i !== index);
+                          onFormChange('examplePhrases', newPhrases);
+                        }}
+                        className="p-2 text-neutral-400 hover:text-red-600 dark:text-neutral-500 dark:hover:text-red-400 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
+                        title="Remove phrase"
+                      >
+                        <X size={16} />
+                      </button>
+                    )}
                   </div>
                 );
               })}
