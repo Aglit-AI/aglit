@@ -25,7 +25,6 @@ try {
 // Import API services and routers from the centralized API package
 import {
   AgentManagementService,
-  AgentRemoteStatusService,
   ApiKeyOAuthProvider,
   ApiKeyService,
   AutoUpdaterService,
@@ -390,12 +389,7 @@ async function initializeServices() {
       container.registerInstance('RSAKeyManagerService', rsaKeyManager);
       console.log('✅ RSA key manager service initialized');
 
-      // Initialize Agent Remote Status Service (required by RemoteAccessService)
-      const agentRemoteStatusService = new AgentRemoteStatusService();
-      container.registerInstance('AgentRemoteStatusService', agentRemoteStatusService);
-      console.log('✅ Agent remote status service initialized');
-
-      // Now resolve RemoteAccessService (which depends on AgentRemoteStatusService)
+      // Resolve RemoteAccessService (handles agent status tracking internally)
       const remoteAccessService = container.resolve(RemoteAccessService);
       container.registerInstance('RemoteAccessService', remoteAccessService);
       console.log('✅ Remote access service initialized');
@@ -953,25 +947,8 @@ Disallow: /
           const statusMap: Record<string, any> = {};
 
           for (const agentId of agentIds) {
-            let status = agentRemoteStatusService.getAgentStatus(agentId);
+            const status = await remoteAccessService.ensureAgentStatus(agentId);
 
-            if (!status) {
-              // Check if agent has valid remote access mapping but isn't registered with status service
-              const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
-
-              if (remoteAccessMapping && remoteAccessMapping.enabled) {
-                // Auto-register the agent with status service
-                agentRemoteStatusService.registerAgent(agentId, {
-                  subdomainHash: remoteAccessMapping.subdomainHash,
-                  allowedPlatforms: ['desktop', 'web']
-                });
-
-                // Re-check status after registration
-                status = agentRemoteStatusService.getAgentStatus(agentId);
-              }
-            }
-
-            // Add to response map
             statusMap[agentId] = status ? {
               isOnline: status.isOnline,
               lastHeartbeat: status.lastHeartbeat,
@@ -999,35 +976,15 @@ Disallow: /
           // Reduced log verbosity - only log for single agent requests
           // console.log(`📊 [AGENT_STATUS] Getting status for agent: ${agentId}`);
 
-          let status = agentRemoteStatusService.getAgentStatus(agentId);
+          const status = await remoteAccessService.ensureAgentStatus(agentId);
 
           if (!status) {
-            // Check if agent has valid remote access mapping but isn't registered with status service
-            const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
-
-            if (remoteAccessMapping && remoteAccessMapping.enabled) {
-              console.log(`🔄 [AGENT_STATUS] Agent ${agentId} has enabled mapping but not registered - auto-registering`);
-
-              // Auto-register the agent with status service
-              agentRemoteStatusService.registerAgent(agentId, {
-                subdomainHash: remoteAccessMapping.subdomainHash,
-                allowedPlatforms: ['desktop', 'web']
-              });
-
-              // Re-check status after registration
-              status = agentRemoteStatusService.getAgentStatus(agentId);
-              console.log(`📊 [AGENT_STATUS] Auto-registered ${agentId}, new status: ${status ? 'found' : 'still null'}`);
-            }
-
-            if (!status) {
-              // Return offline status for agents that aren't registered for remote access
-              console.log(`📊 [AGENT_STATUS] Agent ${agentId} not registered for remote access, returning offline`);
-              res.json({
-                isOnline: false,
-                lastHeartbeat: null
-              });
-              return;
-            }
+            console.log(`📊 [AGENT_STATUS] Agent ${agentId} not registered for remote access, returning offline`);
+            res.json({
+              isOnline: false,
+              lastHeartbeat: null
+            });
+            return;
           }
 
           console.log(`📊 [AGENT_STATUS] Agent ${agentId} status:`, {

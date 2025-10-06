@@ -4,7 +4,7 @@
  */
 
 import { describe, test, expect, beforeAll, afterAll, beforeEach } from '@jest/globals';
-import { RemoteAccessService, AgentRemoteStatusService } from '../../packages/api/src/services';
+import { RemoteAccessService } from '../../packages/api/src/services';
 import { MockCloudflareWorkersService } from '../../packages/api/src/services/tests/security/domain-verification/mock-cloudflare-workers-service';
 import { StorageManager } from '../../packages/types/src';
 import * as crypto from 'crypto';
@@ -86,10 +86,9 @@ class RemoteAccessTestUtils {
    */
   static createTestServices() {
     const mockWorker = new MockCloudflareWorkersService();
-    const statusService = new AgentRemoteStatusService();
     const storageManager = this.createTestStorageManager();
 
-    const remoteAccessService = new RemoteAccessService(storageManager, statusService);
+    const remoteAccessService = new RemoteAccessService(storageManager);
 
     // Mock the verification service call to use our mock worker
     const originalCallVerificationService = (remoteAccessService as any).callVerificationService;
@@ -102,7 +101,6 @@ class RemoteAccessTestUtils {
 
     return {
       remoteAccessService,
-      statusService,
       mockWorker,
       storageManager: storageManager as StorageManager & { cleanup: () => void }
     };
@@ -128,11 +126,11 @@ describe('Remote Access Subdomain Integration Tests', () => {
 
   describe('Complete Registration Flow', () => {
     test('should register agent with subdomain and establish heartbeat', async () => {
-      const { remoteAccessService, statusService, mockWorker } = testServices;
+      const { remoteAccessService, mockWorker } = testServices;
       const agentId = 'test-agent-1';
 
       // Verify initial state
-      expect(statusService.getAgentStatus(agentId)).toBeNull();
+      expect(remoteAccessService.getAgentStatus(agentId)).toBeNull();
       expect(remoteAccessService.getRemoteAccessMapping(agentId)).toBeNull();
 
       // Enable remote access (this should trigger registration)
@@ -144,7 +142,7 @@ describe('Remote Access Subdomain Integration Tests', () => {
       expect(result.subdomainHash).toBeDefined();
 
       // Verify agent is registered with status service
-      const agentStatus = statusService.getAgentStatus(agentId);
+      const agentStatus = remoteAccessService.getAgentStatus(agentId);
       expect(agentStatus).toBeDefined();
       expect(agentStatus?.subdomainHash).toBe(result.subdomainHash);
 
@@ -256,18 +254,18 @@ describe('Remote Access Subdomain Integration Tests', () => {
 
   describe('Agent Status Service Integration', () => {
     test('should register and track agent status correctly', async () => {
-      const { remoteAccessService, statusService } = testServices;
+      const { remoteAccessService } = testServices;
       const agentId = 'test-agent-status';
 
       // Initial state
-      expect(statusService.getAgentStatus(agentId)).toBeNull();
+      expect(remoteAccessService.getAgentStatus(agentId)).toBeNull();
 
       // Enable remote access
       const result = await remoteAccessService.enableRemoteAccess(agentId);
       expect(result.success).toBe(true);
 
       // Verify agent is now tracked by status service
-      const agentStatus = statusService.getAgentStatus(agentId);
+      const agentStatus = remoteAccessService.getAgentStatus(agentId);
       expect(agentStatus).toBeDefined();
       expect(agentStatus?.subdomainHash).toBe(result.subdomainHash);
       expect(agentStatus?.allowedPlatforms).toContain('desktop');
@@ -277,7 +275,7 @@ describe('Remote Access Subdomain Integration Tests', () => {
       await remoteAccessService.disableRemoteAccess(agentId);
 
       // Verify agent is unregistered from status service
-      expect(statusService.getAgentStatus(agentId)).toBeNull();
+      expect(remoteAccessService.getAgentStatus(agentId)).toBeNull();
     }, 30000);
 
     test('should recover agent status on service restart', async () => {
@@ -289,22 +287,18 @@ describe('Remote Access Subdomain Integration Tests', () => {
       expect(result.success).toBe(true);
 
       // Create new services (simulating restart)
-      const newStatusService = new AgentRemoteStatusService();
-      const newRemoteAccessService = new RemoteAccessService(storageManager, newStatusService);
-
-      // Initially, status service won't know about the agent
-      expect(newStatusService.getAgentStatus(agentId)).toBeNull();
+      const newRemoteAccessService = new RemoteAccessService(storageManager);
 
       // But the mapping should still exist
-      const mapping = newRemoteAccessService.getRemoteAccessMapping(agentId);
+      const mapping = await newRemoteAccessService.getRemoteAccessMapping(agentId);
       expect(mapping).toBeDefined();
       expect(mapping?.enabled).toBe(true);
 
       // Initialize mappings (this should register agents with status service)
-      (newRemoteAccessService as any).loadMappingsFromDisk();
+      await (newRemoteAccessService as any).loadMappingsFromDisk();
 
-      // Now status service should know about the agent
-      const recoveredStatus = newStatusService.getAgentStatus(agentId);
+      // Now status tracker should know about the agent
+      const recoveredStatus = newRemoteAccessService.getAgentStatus(agentId);
       expect(recoveredStatus).toBeDefined();
       expect(recoveredStatus?.subdomainHash).toBe(result.subdomainHash);
     }, 30000);

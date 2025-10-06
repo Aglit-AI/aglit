@@ -993,6 +993,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
       // Get remote access status from RemoteAccessService
       const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
+      const agentStatus = await remoteAccessService.ensureAgentStatus(agentId);
 
       // Determine if agent is published based on mapping state
       // Published means: enabled=true AND (has domain OR has tunnelUrl for free users)
@@ -1001,11 +1002,9 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         (remoteAccessMapping.tunnelUrl && remoteAccessMapping.tunnelUrl.length > 0) // Free users with tunnel URL
       );
 
-      // Get online status from AgentRemoteStatusService if available
-      // Note: AgentRemoteStatusService is not injected yet, but remote access status is what we need for unpublish bug
       const status = {
-        isOnline: false, // TODO: Connect to AgentRemoteStatusService when available
-        lastHeartbeat: null,
+        isOnline: agentStatus?.isOnline ?? false,
+        lastHeartbeat: agentStatus?.lastHeartbeat ? agentStatus.lastHeartbeat.toISOString() : null,
         remoteAccessEnabled: isPublished,
         remoteAccessDomain: remoteAccessMapping?.domain || null,
         tunnelStatus: remoteAccessMapping?.tunnelStatus || null,

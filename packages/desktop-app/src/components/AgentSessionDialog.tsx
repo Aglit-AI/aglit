@@ -10,10 +10,10 @@ import { useAgentStore } from '../stores/agentStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { MCPTool } from '../types/toolTypes';
 import { ensureAskPrefix } from '../utils/messagePrefix';
-import { AgentHighlight, BuilderHighlight, ToolHighlight } from './LiveTestPanel';
-import { Dialog } from './Dialog';
-import { SessionViewerDialog } from './SessionViewerDialog';
 import { dedupeSessionToolExecutions, dedupeToolExecutions } from '../utils/toolExecutionUtils';
+import { Dialog } from './Dialog';
+import { AgentHighlight, BuilderHighlight, ToolHighlight } from './LiveTestPanel';
+import { SessionViewerDialog } from './SessionViewerDialog';
 
 type Provider = 'claude' | 'codex';
 
@@ -1942,10 +1942,18 @@ export function AgentSessionDialog({
               const index = toolExecutions.findIndex(tool => tool.id === resolvedAction.id);
 
               if (index !== -1) {
+                // Check if result contains an error
+                const hasError = data.result && (
+                  data.result.isError === true ||
+                  typeof data.result.error === 'string' ||
+                  (Array.isArray(data.result.content) &&
+                   data.result.content.some((c: any) => c.type === 'text' && c.text?.startsWith('Error:')))
+                );
+
                 toolExecutions[index] = {
                   ...toolExecutions[index],
                   approvalStatus: resolvedAction.status,
-                  isError: resolvedAction.status === 'rejected',
+                  isError: resolvedAction.status === 'rejected' || hasError,
                   result: resolvedAction.status === 'approved' && data.result !== undefined
                     ? data.result
                     : toolExecutions[index].result,
@@ -1992,10 +2000,22 @@ export function AgentSessionDialog({
                     }
                   }
 
-                  // Auto-continue after tool result is available (only for approved tools)
+                  // Auto-continue after tool result is available (for both successful and failed executions)
                   if (resolvedAction.status === 'approved') {
-                    console.log('✅ [AgentSessionDialog] Tool execution completed, auto-continuing session...');
-                    info('Tool executed successfully. Resuming the agent...');
+                    const hasError = data.result && (
+                      data.result.isError === true ||
+                      typeof data.result.error === 'string' ||
+                      (Array.isArray(data.result.content) &&
+                       data.result.content.some((c: any) => c.type === 'text' && c.text?.startsWith('Error:')))
+                    );
+
+                    if (hasError) {
+                      console.log('⚠️ [AgentSessionDialog] Tool execution failed, auto-continuing with error...');
+                      info('Tool execution failed. Resuming agent with error details...');
+                    } else {
+                      console.log('✅ [AgentSessionDialog] Tool execution completed, auto-continuing session...');
+                      info('Tool executed successfully. Resuming the agent...');
+                    }
 
                     try {
                       await executeMessage('Continue.', { bypassApprovalGuard: true, suppressUserEcho: true });
@@ -2778,8 +2798,6 @@ export function AgentSessionDialog({
             if (sessionKey) {
               markSessionActive(sessionKey, { hasPendingApproval: false, pausedAction: null });
             }
-
-            info('Tool approved. Executing in background...');
           } catch (error) {
             console.error('❌ [AgentSessionDialog] Failed to execute approved tool:', error);
             setPendingToolApproval(prev => prev && prev.id === toolExecutionId

@@ -74,6 +74,24 @@ export interface TunnelStatusEvent {
   timestamp: Date;
 }
 
+export interface AgentRemoteStatus {
+  agentId: string;
+  isOnline: boolean;
+  subdomainHash?: string;
+  lastHeartbeat: Date;
+  lastVerified?: Date;
+  verificationUrl?: string;
+  allowedPlatforms: string[];
+  connectionCount: number;
+}
+
+export interface AgentStatusEvent {
+  agentId: string;
+  status: 'online' | 'offline' | 'verified' | 'error';
+  timestamp: Date;
+  metadata?: any;
+}
+
 interface TryCloudflareConfig {
   localPort: number;
   debug?: boolean;
@@ -129,6 +147,10 @@ export class RemoteAccessService extends EventEmitter {
   // Agent-based heartbeat storage (independent of tunnel entries)
   private agentHeartbeats: Map<string, NodeJS.Timeout> = new Map();
 
+  // Agent remote status tracking
+  private agentStatus: Map<string, AgentRemoteStatus> = new Map();
+  private statusOfflineTimeoutMs = 90000; // 90 seconds
+
   // Agent-specific Express app management
   private agentExpressApps: Map<string, AgentRouterInfo> = new Map(); // agentId -> router info
   private nextAvailablePort: number = 49117; // Start from 49117 to avoid conflicts
@@ -139,8 +161,7 @@ export class RemoteAccessService extends EventEmitter {
 
 
   constructor(
-    @inject('StorageManager') private storageManager: FileStorageManager,
-    @inject('AgentRemoteStatusService') private agentStatusService?: any
+    @inject('StorageManager') private storageManager: FileStorageManager
   ) {
     super();
     // Use storage manager for remote access configs
@@ -272,6 +293,189 @@ export class RemoteAccessService extends EventEmitter {
     return null;
   }
 
+  // ===============================
+  // AGENT STATUS MANAGEMENT
+  // ===============================
+
+  private registerAgentStatus(agentId: string, config: {
+    subdomainHash?: string;
+    allowedPlatforms?: string[];
+  }): AgentRemoteStatus {
+    const now = new Date();
+    let status = this.agentStatus.get(agentId);
+
+    if (!status) {
+      status = {
+        agentId,
+        isOnline: false,
+        subdomainHash: config.subdomainHash,
+        lastHeartbeat: now,
+        lastVerified: undefined,
+        verificationUrl: config.subdomainHash ? `https://${config.subdomainHash}.aglit.ai` : undefined,
+        allowedPlatforms: config.allowedPlatforms || [],
+        connectionCount: 0
+      };
+      this.agentStatus.set(agentId, status);
+      this.emit('agent-registered', { agentId, status: 'offline', timestamp: now } as AgentStatusEvent);
+    } else {
+      status.subdomainHash = config.subdomainHash ?? status.subdomainHash;
+      status.allowedPlatforms = config.allowedPlatforms ?? status.allowedPlatforms;
+      status.verificationUrl = status.subdomainHash ? `https://${status.subdomainHash}.aglit.ai` : undefined;
+      status.lastHeartbeat = now;
+    }
+
+    return status;
+  }
+
+  private unregisterAgentStatus(agentId: string): void {
+    const status = this.agentStatus.get(agentId);
+    if (status) {
+      this.agentStatus.delete(agentId);
+      this.emit('agent-unregistered', { agentId, status: 'offline', timestamp: new Date() } as AgentStatusEvent);
+    }
+  }
+
+  public getAgentStatus(agentId: string): AgentRemoteStatus | null {
+    const status = this.agentStatus.get(agentId);
+    return status ? { ...status } : null;
+  }
+
+  public getAllAgentStatus(): Map<string, AgentRemoteStatus> {
+    return new Map(this.agentStatus);
+  }
+
+  public async ensureAgentStatus(agentId: string): Promise<AgentRemoteStatus | null> {
+    const existing = this.agentStatus.get(agentId);
+    if (existing) {
+      return { ...existing };
+    }
+
+    const mapping = await this.getRemoteAccessMapping(agentId);
+    if (mapping && mapping.enabled) {
+      const status = this.registerAgentStatus(agentId, {
+        subdomainHash: mapping.subdomainHash,
+        allowedPlatforms: ['desktop', 'web']
+      });
+      await this.refreshAgentStatus(agentId);
+      return { ...status };
+    }
+
+    return null;
+  }
+
+  public getStatusSummary(): {
+    totalAgents: number;
+    onlineAgents: number;
+    offlineAgents: number;
+    lastUpdate: Date;
+  } {
+    const statuses = Array.from(this.agentStatus.values());
+    return {
+      totalAgents: statuses.length,
+      onlineAgents: statuses.filter(status => status.isOnline).length,
+      offlineAgents: statuses.filter(status => !status.isOnline).length,
+      lastUpdate: new Date()
+    };
+  }
+
+  private markAgentOnline(agentId: string, metadata?: any): void {
+    const status = this.agentStatus.get(agentId);
+    if (!status) {
+      return;
+    }
+
+    status.isOnline = true;
+    status.lastHeartbeat = new Date();
+    status.lastVerified = new Date();
+    status.connectionCount += 1;
+
+    this.emit('agent-online', {
+      agentId,
+      status: 'online',
+      timestamp: status.lastHeartbeat,
+      metadata
+    } as AgentStatusEvent);
+  }
+
+  private markAgentOffline(agentId: string, metadata?: any): void {
+    const status = this.agentStatus.get(agentId);
+    if (!status) {
+      return;
+    }
+
+    if (status.isOnline) {
+      status.isOnline = false;
+      this.emit('agent-offline', {
+        agentId,
+        status: 'offline',
+        timestamp: new Date(),
+        metadata
+      } as AgentStatusEvent);
+    }
+  }
+
+  private evaluateAgentTimeout(agentId: string): void {
+    const status = this.agentStatus.get(agentId);
+    if (!status || !status.isOnline) {
+      return;
+    }
+
+    const now = Date.now();
+    const lastHeartbeat = status.lastHeartbeat.getTime();
+    if (now - lastHeartbeat > this.statusOfflineTimeoutMs) {
+      status.isOnline = false;
+      this.emit('agent-timeout', {
+        agentId,
+        status: 'offline',
+        timestamp: new Date(),
+        metadata: { reason: 'timeout', timeSinceLastHeartbeat: now - lastHeartbeat }
+      } as AgentStatusEvent);
+    }
+  }
+
+  private async checkAgentStatus(agentId: string): Promise<boolean> {
+    const status = this.agentStatus.get(agentId);
+    if (!status || !status.subdomainHash) {
+      return false;
+    }
+
+    try {
+      const fetch = await getFetch();
+      const managementServiceUrl = process.env.AGLIT_DOMAIN_URL || this.managementServiceUrl;
+      const response = await fetch(`${managementServiceUrl}/api/subdomains/status`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          subdomain: status.subdomainHash
+        }),
+        // Abort after 10 seconds to prevent hanging
+        signal: AbortSignal.timeout(10000)
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        if (data.success) {
+          this.markAgentOnline(agentId, data.data);
+          return true;
+        }
+      }
+
+      this.markAgentOffline(agentId);
+      return false;
+    } catch (error: any) {
+      console.warn(`⚠️ Failed to check status for agent ${agentId}:`, error);
+      this.markAgentOffline(agentId, { error: error instanceof Error ? error.message : 'Unknown error' });
+      return false;
+    }
+  }
+
+  private async refreshAgentStatus(agentId: string): Promise<void> {
+    await this.checkAgentStatus(agentId);
+    this.evaluateAgentTimeout(agentId);
+  }
+
   /**
    * Enable remote access for an agent
    * Simplified: just get/generate app RSA key, calculate subdomain, add to enabled agents
@@ -349,17 +553,15 @@ export class RemoteAccessService extends EventEmitter {
       }
       // No separate expressPort needed since we're using dynamic routing
 
-      // Step 6: Store mapping and register with status service
+      // Step 6: Store mapping and register with status tracker
       await this.saveMapping(mapping);
       console.log(`✅ [RemoteAccess] Enabled remote access for ${agentId}: ${domain} (Router mounted on main port ${process.env.SERVER_PORT || '49117'})`);
 
-      // Register agent with status service for heartbeat monitoring
-      if (this.agentStatusService) {
-        this.agentStatusService.registerAgent(agentId, {
-          subdomainHash,
-          allowedPlatforms: ['desktop', 'web']
-        });
-      }
+      // Register agent for status monitoring
+      this.registerAgentStatus(agentId, {
+        subdomainHash,
+        allowedPlatforms: ['desktop', 'web']
+      });
 
       // Start heartbeat to handle tunnel creation and domain registration
       this.startAgentHeartbeat(agentId);
@@ -368,6 +570,7 @@ export class RemoteAccessService extends EventEmitter {
       console.log(`🚀 [RemoteAccess] Immediately creating tunnel for ${agentId} (no need to wait 60 seconds)`);
       try {
         await this.monitorAgentTunnel(agentId);
+        await this.refreshAgentStatus(agentId);
         console.log(`✅ [RemoteAccess] Immediate tunnel creation completed for ${agentId}`);
       } catch (error) {
         console.error(`❌ [RemoteAccess] Immediate tunnel creation failed for ${agentId}:`, error);
@@ -461,11 +664,9 @@ export class RemoteAccessService extends EventEmitter {
       void this.cleanupAgentTunnel(agentId);
       console.log(`✅ [RemoteAccess] Agent tunnel stopped and resources cleaned up`);
 
-      // Unregister from agent status service
-      if (this.agentStatusService) {
-        this.agentStatusService.unregisterAgent(agentId);
-        console.log(`📊 [RemoteAccess] Unregistered agent ${agentId} from status service`);
-      }
+      // Unregister from agent status tracking
+      this.unregisterAgentStatus(agentId);
+      console.log(`📊 [RemoteAccess] Unregistered agent ${agentId} from status tracker`);
 
       // Check if any agents still need remote access
       const stillEnabledAgents = await this.getEnabledRemoteAccessMappings();
@@ -1180,7 +1381,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
-   * Load mappings from disk and register enabled agents with status service
+   * Load mappings from disk and register enabled agents with status tracker
    */
   private async loadMappingsFromDisk(): Promise<void> {
     try {
@@ -1194,7 +1395,7 @@ export class RemoteAccessService extends EventEmitter {
       if (cleanMappings.length > 0) {
         console.log(`📖 [RemoteAccess] ${cleanMappings.length} remote access mappings available in storage`);
 
-        // Load enabled agents into memory and register with status service
+        // Load enabled agents into memory and register with status tracker
         const enabledMappings = cleanMappings.filter(mapping => mapping.enabled);
         if (enabledMappings.length > 0) {
           console.log(`🔄 [RemoteAccess] Loading ${enabledMappings.length} enabled agents into memory`);
@@ -1203,14 +1404,12 @@ export class RemoteAccessService extends EventEmitter {
             // Add to in-memory enabled agents set
             this.enabledAgents.add(mapping.agentId);
 
-            // Register with status service for recovery
-            if (this.agentStatusService) {
-              this.agentStatusService.registerAgent(mapping.agentId, {
-                subdomainHash: mapping.subdomainHash,
-                allowedPlatforms: ['desktop', 'web']
-              });
-              console.log(`📊 [RemoteAccess] Registered agent ${mapping.agentId} with status service during recovery`);
-            }
+            // Register agent for status monitoring during recovery
+            this.registerAgentStatus(mapping.agentId, {
+              subdomainHash: mapping.subdomainHash,
+              allowedPlatforms: ['desktop', 'web']
+            });
+            console.log(`📊 [RemoteAccess] Registered agent ${mapping.agentId} with status tracker during recovery`);
 
             // Restore tunnel entry to in-memory map if we have persisted info
             if (mapping.tunnelPid && mapping.tunnelUrl) {
@@ -1794,6 +1993,9 @@ export class RemoteAccessService extends EventEmitter {
 
       // Monitor and restart tunnel if needed
       await this.monitorAgentTunnel(agentId);
+
+      // Refresh remote status from management service
+      await this.refreshAgentStatus(agentId);
 
       // Cleanup orphaned tunnels on every heartbeat cycle
       // await this.cleanupOrphanedTunnels();  // COMMENTED OUT - causing premature tunnel termination

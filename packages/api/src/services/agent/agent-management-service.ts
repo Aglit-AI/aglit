@@ -1516,13 +1516,16 @@ export class AgentManagementService {
         }
       } catch (error) {
         console.error('❌ [AgentManagementService] Tool execution failed:', error);
+        const errorMessage = error instanceof Error ? error.message : 'Tool execution failed';
+
         if (sessionId) {
           emitEventToSession(sessionId, {
             type: 'paused_action_resolved',
             data: {
               action: pausedAction,
               result: {
-                error: error instanceof Error ? error.message : 'Tool execution failed'
+                content: [{ type: 'text' as const, text: `Error: ${errorMessage}` }],
+                isError: true
               }
             }
           });
