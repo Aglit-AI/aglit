@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { AgentRemoteStatusService } from '../agent/agent-remote-status-service';
 import { RemoteAccessService } from './remote-access-service';
 
 // Simple mock for StorageManager
@@ -47,9 +46,8 @@ class HeartbeatTestUtils {
    * Create test services with mocked tunnel creation
    */
   static createTestServices() {
-    const statusService = new AgentRemoteStatusService();
     const storageManager = this.createTestStorageManager();
-    const remoteAccessService = new RemoteAccessService(storageManager, statusService);
+    const remoteAccessService = new RemoteAccessService(storageManager);
 
     // Mock tunnel creation to avoid actual cloudflared processes
     const mockTunnelUrls = new Map<string, string>();
@@ -122,7 +120,6 @@ class HeartbeatTestUtils {
 
     return {
       remoteAccessService,
-      statusService,
       storageManager,
       mockTunnelUrls,
       getRegistrations: () => Array.from(registrations.values())
@@ -143,7 +140,7 @@ describe('Heartbeat System Integration Tests', () => {
 
   describe('Subdomain Registration via Heartbeat', () => {
     test('should register subdomain when tunnel is active', async () => {
-      const { remoteAccessService, statusService } = testServices;
+      const { remoteAccessService } = testServices;
       const agentId = 'test-agent-heartbeat';
 
       // Enable remote access (this should create tunnel and register subdomain)
@@ -165,7 +162,7 @@ describe('Heartbeat System Integration Tests', () => {
       expect(tunnelEntry.heartbeatInterval).toBeDefined();
 
       // Verify agent status is registered
-      const agentStatus = statusService.getAgentStatus(agentId);
+      const agentStatus = remoteAccessService.getAgentStatus(agentId);
       expect(agentStatus).toBeDefined();
     }, 30000);
 

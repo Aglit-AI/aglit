@@ -368,7 +368,7 @@ export function SessionViewerDialog({
   }
 
   const filteredTimeline = timelineItems;
-
+  console.log(session)
   const providerLabel = session.metadata.provider || 'unknown';
   const isCodexProvider = providerLabel.toLowerCase() === 'codex';
   const modelLabel = session.metadata.model ?? 'default';

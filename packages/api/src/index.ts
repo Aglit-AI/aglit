@@ -48,7 +48,6 @@ export { UserInformationService } from './services/user/user-information-service
 export { VMProfileService } from './services/vm-profile-service';
 export { VMService } from './services/vm-service';
 // RSA services
-export { AgentRemoteStatusService } from './services/agent/agent-remote-status-service';
 export { DynamicClientRegistry } from './services/remote/dynamic-client-registry';
 export { RemoteAccessService } from './services/remote/remote-access-service';
 export {

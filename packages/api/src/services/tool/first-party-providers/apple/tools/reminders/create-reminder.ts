@@ -103,23 +103,16 @@ export class CreateReminderTool extends BaseAppleTool {
         `;
       }
 
+      // Build properties object for faster creation
+      const properties: string[] = [`name:"${this.escapeAppleScriptString(title)}"`];
+      if (notes) properties.push(`body:"${this.escapeAppleScriptString(notes)}"`);
+      if (priority !== 'none') properties.push(`priority:${priorityMap[priority]}`);
+
       const script = `
         tell application "Reminders"
-          try
-            set targetList to list "${this.escapeAppleScriptString(list_name)}"
-          on error
-            -- Create list if it doesn't exist
-            set targetList to make new list with properties {name:"${this.escapeAppleScriptString(list_name)}"}
-          end try
-
-          set newReminder to make new reminder in targetList with properties {name:"${this.escapeAppleScriptString(title)}"}
-
-          ${notes ? `set body of newReminder to "${this.escapeAppleScriptString(notes)}"` : ''}
-          ${priority !== 'none' ? `set priority of newReminder to ${priorityMap[priority]}` : ''}
-
+          set newReminder to make new reminder in list "${this.escapeAppleScriptString(list_name)}" with properties {${properties.join(', ')}}
           ${dueDateScript}
-
-          return "Reminder created: " & name of newReminder & " in list " & name of targetList
+          return id of newReminder
         end tell
       `;
 
@@ -136,7 +129,7 @@ export class CreateReminderTool extends BaseAppleTool {
         return this.formatErrorResult(result.error || 'Failed to create reminder');
       }
 
-      return this.formatSuccessResult(`✅ **Reminder Created**\n\n${result.output}`);
+      return this.formatSuccessResult(`✅ **Reminder Created**\n\n"${title}" in list "${list_name}"`);
     } catch (error: any) {
       console.error(`❌ [CreateReminderTool] Error:`, error);
       return this.formatErrorResult(error.message || 'Failed to create reminder');
