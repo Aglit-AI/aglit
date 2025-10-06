@@ -1381,9 +1381,10 @@ Disallow: /
               sessionId?: string;
               streamId?: string;
               model?: string;
+              suppressUserMessageLog?: boolean;
             }
           ) => {
-            const { agentId, provider, query, sessionId, streamId, model } = args || {};
+            const { agentId, provider, query, sessionId, streamId, model, suppressUserMessageLog } = args || {};
 
             if (!agentId || !provider || !query) {
               throw new Error('agentId, provider, and query are required');
@@ -1481,6 +1482,10 @@ Disallow: /
 
             if (model) {
               requestBody.model = model;
+            }
+
+            if (suppressUserMessageLog) {
+              requestBody.suppressUserMessageLog = suppressUserMessageLog;
             }
 
             const req: any = Object.assign(requestEmitter, {

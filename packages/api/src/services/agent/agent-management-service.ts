@@ -1478,45 +1478,62 @@ export class AgentManagementService {
     const { resolvedToolId, arguments: toolArgs, sessionId, sessionPath } = entry;
     const toolsProviderService = this.requireToolsProviderService();
 
-    const result = await toolsProviderService.executeTool(resolvedToolId, toolArgs, {
-      agentId,
-      sessionId,
-      toolContext: { autoExecute: true }
-    });
-
-    if (sessionPath) {
-      await this.logToolExecution(agentId, resolvedToolId, toolArgs, result, sessionPath);
-    }
-
     const pausedAction = toSessionPausedAction(entry);
 
-    console.log('▶️ [AgentManagementService] Paused action approved:', {
+    console.log('▶️ [AgentManagementService] Paused action approved, executing tool in background:', {
       toolExecutionId,
       agentId,
       sessionId,
       toolName: resolvedToolId
     });
 
-    if (sessionId) {
-      emitEventToSession(sessionId, {
-        type: 'paused_action_resolved',
-        data: {
-          action: pausedAction,
-          result
-        }
-      });
+    // Execute tool asynchronously in background - don't block the approval response
+    void (async () => {
+      try {
+        const result = await toolsProviderService.executeTool(resolvedToolId, toolArgs, {
+          agentId,
+          sessionId,
+          toolContext: { autoExecute: true }
+        });
 
-      emitEventToSession(sessionId, {
-        type: 'session_resume',
-        data: {
-          action: pausedAction,
-          toolResult: result,
-          resumedAt: new Date().toISOString()
+        if (sessionPath) {
+          await this.logToolExecution(agentId, resolvedToolId, toolArgs, result, sessionPath);
         }
-      });
-    }
 
-    return result;
+        console.log('✅ [AgentManagementService] Tool execution completed:', {
+          toolExecutionId,
+          toolName: resolvedToolId
+        });
+
+        if (sessionId) {
+          emitEventToSession(sessionId, {
+            type: 'paused_action_resolved',
+            data: {
+              action: pausedAction,
+              result
+            }
+          });
+        }
+      } catch (error) {
+        console.error('❌ [AgentManagementService] Tool execution failed:', error);
+        if (sessionId) {
+          emitEventToSession(sessionId, {
+            type: 'paused_action_resolved',
+            data: {
+              action: pausedAction,
+              result: {
+                error: error instanceof Error ? error.message : 'Tool execution failed'
+              }
+            }
+          });
+        }
+      }
+    })();
+
+    // Return immediately with a placeholder result
+    return {
+      content: [{ type: 'text' as const, text: 'Tool execution started in background...' }]
+    };
   }
 
   async rejectPendingTool(agentId: string, toolExecutionId: string, reason?: string): Promise<void> {
@@ -1555,15 +1572,6 @@ export class AgentManagementService {
         type: 'paused_action_resolved',
         data: {
           action: pausedAction,
-          reason: reason || 'User rejected the request.'
-        }
-      });
-
-      emitEventToSession(sessionId, {
-        type: 'session_resume',
-        data: {
-          action: pausedAction,
-          resumedAt: new Date().toISOString(),
           reason: reason || 'User rejected the request.'
         }
       });
