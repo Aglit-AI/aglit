@@ -27,7 +27,7 @@ interface AgentSecurityProps {
   disabled?: boolean;
 }
 
-const DEFAULT_BROWSER_PROFILE_ID = 'browser-profile-global';
+const DEFAULT_BROWSER_PROFILE_ID = 'browser-profile-no-sandbox';
 
 export function AgentSecurity({
   agent,
@@ -70,18 +70,10 @@ export function AgentSecurity({
       return;
     }
 
-    if (agent.securityConfig?.browserProfileId) {
-      return;
-    }
-
-    const defaultProfile = browserProfiles.find((profile) => profile.id === DEFAULT_BROWSER_PROFILE_ID) || browserProfiles[0];
-    if (!defaultProfile) {
-      return;
-    }
-
     const updatedConfig = {
       ...(agent.securityConfig || {}),
-      browserProfileId: defaultProfile.id,
+      browserProfileId: agent.securityConfig?.browserProfileId || 'browser-profile-no-sandbox',
+      terminalProfileId: agent.securityConfig?.terminalProfileId || 'terminal-profile-no-sandbox'
     };
 
     onSecurityConfigChange(updatedConfig);
@@ -221,7 +213,6 @@ export function AgentSecurity({
           onChange={(e) => handleTerminalProfileChange(e.target.value)}
           className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
         >
-          <option value="">Default Terminal Profile</option>
           {terminalProfiles.map((profile) => (
             <option key={profile.id} value={profile.id}>
               {profile.name}{profile.description ? ` • ${profile.description}` : ''}

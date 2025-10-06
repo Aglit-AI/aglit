@@ -1,5 +1,5 @@
 import { ConversationSummary, SessionPausedAction } from '@aglit-ai/types';
-import { AlertTriangle, MessageCircle } from 'lucide-react';
+import { AlertTriangle, MessageCircle, Square } from 'lucide-react';
 import React from 'react';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import {
@@ -28,6 +28,11 @@ export function RecentConversationsPanel({
     loadRecentConversations
   } = useSessionHistoryStore();
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
+  const markSessionComplete = useSessionStreamingStore(state => state.markComplete);
+
+  React.useEffect(() => {
+    console.log('📡 [RecentConversations] activeSessions changed', activeSessions);
+  }, [activeSessions]);
 
   // Load conversations on mount
   React.useEffect(() => {
@@ -142,9 +147,10 @@ export function RecentConversationsPanel({
       const existing = entries.get(sessionId);
       const lastActivity = activeEntry.lastActivity ?? activeEntry.startedAt;
       const pausedAction = convertPausedAction(activeEntry.pausedAction) ?? existing?.summary.pausedAction ?? null;
-      const pendingFlag = pausedAction
-        ? true
-        : activeEntry.hasPendingApproval ?? existing?.summary.hasPendingApproval ?? false;
+      const pendingFlag = Boolean(
+        (pausedAction && pausedAction.status === 'pending') ||
+        activeEntry.hasPendingApproval === true
+      );
 
       const syntheticSummary: ConversationSummary = existing?.summary ?? {
         id: sessionId,
@@ -174,7 +180,11 @@ export function RecentConversationsPanel({
         : { ...syntheticSummary, hasPendingApproval: pendingFlag, pausedAction };
 
       entries.set(sessionId, {
-        summary: mergedSummary,
+        summary: {
+          ...mergedSummary,
+          hasPendingApproval: pendingFlag,
+          pausedAction
+        },
         isActive: true,
         isSynthetic: !existing,
         activeEntry
@@ -228,12 +238,12 @@ export function RecentConversationsPanel({
                   <div className="flex flex-col gap-1">
                     <div className="flex items-start gap-2">
                       {summary.hasPendingApproval ? (
-                        <AlertTriangle size={14} className="mt-0.5 flex-shrink-0 text-amber-300" />
+                        <AlertTriangle size={14} className="mt-[2px] flex-shrink-0 text-amber-300" />
                       ) : isActive ? (
-                        <div className="mt-0.5 flex-shrink-0 flex items-center gap-[2px]">
-                          <span className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce" style={{ animationDelay: '0ms', animationDuration: '1s' }} />
-                          <span className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce" style={{ animationDelay: '200ms', animationDuration: '1s' }} />
-                          <span className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce" style={{ animationDelay: '400ms', animationDuration: '1s' }} />
+                        <div className="flex-shrink-0 flex items-center gap-[2px] mt-[2px]">
+                          <span className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce" style={{ animationDelay: '0ms', animationDuration: '900ms' }} />
+                          <span className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce" style={{ animationDelay: '220ms', animationDuration: '900ms' }} />
+                          <span className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce" style={{ animationDelay: '440ms', animationDuration: '900ms' }} />
                         </div>
                       ) : (
                         <MessageCircle size={12} className="mt-0.5 flex-shrink-0 text-slate-400" />
@@ -241,6 +251,7 @@ export function RecentConversationsPanel({
                       <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
                         {summary.title || (isActive ? 'Active session' : 'Session')}
                       </div>
+                      {/* No inline stop control; users can cancel from the session dialog */}
                     </div>
                     <div className="flex items-center gap-2 text-[10px] text-slate-400">
                       <span className="flex-shrink-0">{summary.agentName}</span>

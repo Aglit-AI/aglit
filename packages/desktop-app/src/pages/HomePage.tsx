@@ -1,11 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, memo } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import analyticsService from '@/analytics';
 import { AgentSessionDialog } from '@/components/AgentSessionDialog';
-import { Dialog } from '@/components/Dialog';
 import api from '@/hooks/api';
 import { useAgentStore } from '@/stores/agentStore';
-import { ensureAskPrefix } from '@/utils/messagePrefix';
 import type { Agent, AgentExamplePhrase } from '@aglit-ai/types';
 import { Sparkles } from 'lucide-react';
 
@@ -442,7 +440,7 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
                 className="mx-auto w-full max-w-5xl whitespace-nowrap text-center text-blue-100/90 leading-relaxed font-light pt-1 opacity-0 animate-fade-in-up"
                 style={{ animationDelay: '0.7s', fontSize: 'clamp(0.65rem, 1.8vw, 1.125rem)' }}
               >
-                <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1">One click.</span> <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1">Production-ready AI agents.</span>
+                <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1">One click. Production-ready AI agents.</span>
               </p>
 
               {/* CTA Buttons */}

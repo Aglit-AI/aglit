@@ -118,7 +118,7 @@ export function HomePage() {
               </h1>
 
               <p className="home-page__tagline text-sm sm:text-base md:text-lg text-blue-100/90 max-w-3xl mx-auto leading-relaxed font-light pt-1 animate-fade-in-up" style={{ animationDelay: '0.7s' }}>
-                <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1 overflow-visible">One click.</span> <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1 overflow-visible">Production-ready AI agents.</span>
+                <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1 overflow-visible">One click. Production-ready AI agents.</span>
               </p>
 
               {/* Epic CTA with explosion effect */}

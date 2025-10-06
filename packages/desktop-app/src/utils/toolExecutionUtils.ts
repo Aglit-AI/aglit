@@ -9,7 +9,7 @@ const isPlaceholderResult = (value: any): boolean => {
   if (typeof value !== 'string') {
     return false;
   }
-  return value.trim().toUpperCase() === 'PENDING_APPROVAL';
+  return value.trim().toUpperCase().includes('PENDING_APPROVAL');
 };
 
 const hasMeaningfulResult = (execution: ToolExecutionRecord | undefined): boolean => {
@@ -32,9 +32,17 @@ const sanitizeExecutionResult = (execution: ToolExecutionRecord): ToolExecutionR
       ...execution,
       result: undefined,
       approvalStatus: execution.approvalStatus === 'pending' ? 'pending' : execution.approvalStatus,
-      requiresApproval: execution.approvalStatus === 'pending' ? execution.requiresApproval : false
+      requiresApproval: execution.approvalStatus === 'pending' ? true : false
     };
   }
+
+  if (execution.approvalStatus && execution.approvalStatus !== 'pending' && execution.requiresApproval) {
+    return {
+      ...execution,
+      requiresApproval: false
+    };
+  }
+
   return execution;
 };
 
@@ -106,6 +114,18 @@ const pickPreferredExecution = (
     return candidateCompleted ? candidate : existing;
   }
 
+  const candidateIsPlaceholder = isPlaceholderResult(candidate.result);
+  const existingIsPlaceholder = isPlaceholderResult(existing.result);
+  if (existingIsPlaceholder !== candidateIsPlaceholder) {
+    return candidateIsPlaceholder ? existing : candidate;
+  }
+
+  const existingIsPending = existing.approvalStatus === 'pending';
+  const candidateIsPending = candidate.approvalStatus === 'pending';
+  if (existingIsPending !== candidateIsPending) {
+    return candidateIsPending ? existing : candidate;
+  }
+
   return candidate;
 };
 
@@ -115,11 +135,6 @@ export const dedupeToolExecutions = (
 ): ToolExecutionRecord[] => {
   if (!executions || executions.length === 0) {
     return [];
-  }
-
-  const isClaude = (provider ?? '').toLowerCase() === 'claude';
-  if (!isClaude) {
-    return [...executions];
   }
 
   const keyIndexMap = new Map<string, number>();
