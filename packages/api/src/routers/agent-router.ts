@@ -10,10 +10,7 @@ import { AgentManagementService } from '../services/agent/agent-management-servi
 import { EvaluationStorageService } from '../services/agent/evaluation-storage-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { AgentChatService } from '../services/legacy/agent-chat-service';
-import { ChatService } from '../services/legacy/chat-service';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
-import { OAuthManager } from '../services/tool/tools/auth/oauth-manager';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 interface CodexToolExecutionState {
@@ -31,8 +28,6 @@ interface CodexToolExecutionState {
 }
 
 export interface AgentRouterDependencies {
-  oauthManager: OAuthManager;
-  chatService: ChatService;
   agentManagementService?: AgentManagementService; // Optional - will create new if not provided
   remoteAccessService?: RemoteAccessService; // Optional - will resolve from container if not provided
   apiKeyService?: ApiKeyService; // Optional - will resolve from container if not provided
@@ -90,7 +85,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
   // Initialize services - use provided services or resolve from container
   const agentManagementService = deps.agentManagementService || container.resolve(AgentManagementService);
-  const agentChatService = container.resolve(AgentChatService);
   const remoteAccessService = deps.remoteAccessService || container.resolve<RemoteAccessService>('RemoteAccessService');
   const apiKeyService = deps.apiKeyService || container.resolve<ApiKeyService>('ApiKeyService');
   const storageManager = container.resolve<FileStorageManager>('StorageManager');
@@ -287,7 +281,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   };
 
   // // Send message to agent
-  // router.post('/:agentId/send', (req, res) => agentChatService.sendMessage(req, res));
 
   // Configure Claude Desktop with MCP server for this agent
   const configureClaudeHandler = async (req: any, res: any) => {
@@ -732,7 +725,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
   //       return res.status(400).json({ error: 'chatId is required' });
   //     }
 
-  //     const cancelled = agentChatService.cancelStream(chatId);
   //     res.json({
   //       success: true,
   //       cancelled,
@@ -748,7 +740,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
   // router.post('/emergency/cancel-all-streams', (req, res) => {
   //   try {
   //     console.log('🚨 [EMERGENCY] Cancelling all active streams to prevent GPU overload');
-  //     const cancelled = agentChatService.cancelAllStreams();
   //     res.json({
   //       success: true,
   //       cancelled,
@@ -768,12 +759,10 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
   //     console.log(`🚨 [ENHANCED-EMERGENCY] Full stop initiated, forceUnload: ${forceUnload}`);
 
   //     // Cancel all active streams
-  //     const cancelledCount = agentChatService.cancelAllStreams();
 
   //     let unloadResult = null;
   //     if (forceUnload) {
   //       // Force unload model if requested
-  //       await agentChatService.forceUnloadModel();
   //       unloadResult = 'Model force unload requested';
   //     }
 
@@ -798,7 +787,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
   // router.post('/emergency/unload-model', async (req, res) => {
   //   try {
   //     console.log('🔥 [EMERGENCY] Force unloading Ollama model');
-  //     await agentChatService.forceUnloadModel();
   //     res.json({
   //       success: true,
   //       message: 'Emergency model unload completed'
@@ -2904,9 +2892,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       handler: getAgentEvaluationsHandler
     }
   ]);
-
-  // Expose the agentChatService for external access
-  (baseRouter as any).agentChatService = agentChatService;
 
   return baseRouter.getRouter();
 }

@@ -1,0 +1,156 @@
+import { CallToolResult } from '@aglit-ai/types';
+import { inject, injectable } from 'tsyringe';
+import { TerminalService } from '../../../../core/terminal-service';
+import { TerminalProfileService } from '../../../../profile/terminal-profile-service';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+
+@injectable()
+export class OpenTerminalTool {
+  constructor(
+    @inject('TerminalProfileService') private terminalProfileService: TerminalProfileService
+  ) {}
+  get name(): string {
+    return '1p_terminal_open_terminal';
+  }
+
+  get id(): string {
+    return '1p_terminal_open_terminal';
+  }
+
+  get description(): string {
+    return 'Create a new terminal session with unique ID for command execution. Supports terminal app selection and profile-based security controls.';
+  }
+
+  get shortDescription(): string {
+    return 'Open new terminal sessions';
+  }
+
+  get categories(): string[] {
+    return ['Terminal', 'Command Line', 'System'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        workingDirectory: {
+          type: 'string',
+          description: 'Optional starting working directory. Defaults to home directory or terminal profile setting.'
+        },
+        headless: {
+          type: 'boolean',
+          description: 'You should always prefer to run this headless unless requested by the user. Run terminal in headless mode without visible terminal window',
+          default: true
+        }
+      },
+      required: []
+    };
+  }
+
+  validateArgs(args: any): void {
+    if (args.headless !== undefined && typeof args.headless !== 'boolean') {
+      throw new Error('headless must be a boolean');
+    }
+  }
+
+  async execute(terminalService: TerminalService, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+    try {
+      this.validateArgs(args);
+
+      console.log(`🚀 [OpenTerminalTool] Creating terminal session with args:`, args);
+
+      const sessionId = context?.sessionId;
+      if (!sessionId) {
+        return {
+          content: [{
+            type: 'text',
+            text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.'
+          }],
+          isError: true
+        };
+      }
+
+      // Extract browserProfile from agent tool context security settings
+      const browserProfile = context?.toolContext?.securitySettings?.browserProfile;
+      const headless = args.headless ?? true; // Default to headless
+      console.log(`🔍 [OpenTerminalTool] Browser profile from agent context:`, browserProfile);
+      console.log(`🔍 [OpenTerminalTool] Headless mode:`, headless);
+
+      // Create security options from the provided arguments
+      // Terminal profile integration would be handled by the terminal service or agent context
+      const securityOptions = {
+        workingDirectory: args.workingDirectory,
+        environmentVariables: {},
+        headless: headless
+      };
+
+      const session = await terminalService.getOrCreateSession(sessionId, securityOptions, context?.agentId);
+
+      const availableApps = ['terminal', 'iterm2', 'system'];
+
+      return {
+        content: [{
+          type: 'text',
+          text: `✅ Terminal session created successfully
+
+**Session ID:** \`${session.sessionId}\`
+**Shell:** ${session.shell}
+**Working Directory:** ${session.workingDirectory}
+**Headless Mode:** ${headless ? 'Yes' : 'No'}
+**Created:** ${session.createdAt.toISOString()}
+**Execution Mode:** ${session.executionMode}
+${!headless ? '**Terminal Window:** Opened in Terminal.app' : ''}
+
+Use this session ID with other terminal tools:
+- \`terminal_type\` - Run commands in this session
+- \`view_terminal\` - View session history
+- \`close_terminal\` - Close this session
+
+Available terminal apps on this system: ${availableApps.join(', ')}`
+        }],
+        isError: false,
+        _meta: {
+          sessionId: session.sessionId,
+          workingDirectory: session.workingDirectory,
+          shell: session.shell,
+          executionMode: session.executionMode,
+          headless: headless,
+          browserProfile: browserProfile, // Include browserProfile from agent context for security section display
+          agentId: context?.agentId,
+          terminalOpened: !headless
+        }
+      };
+    } catch (error: any) {
+      console.error(`❌ [OpenTerminalTool] Error creating terminal session:`, error);
+
+      return {
+        content: [{
+          type: 'text',
+          text: `**Terminal Session Creation Error**
+
+**Error:** ${error.message}
+
+**Common issues:**
+- Invalid terminal profile ID
+- Insufficient permissions for working directory
+- Shell not available on system
+- Terminal app not installed
+- Unable to open terminal window (for non-headless mode)
+
+Please check your configuration and try again.`
+        }],
+        isError: true,
+        _meta: {
+          error: error.message,
+          toolName: 'open_terminal',
+          headless: args.headless ?? true,
+          browserProfile: context?.toolContext?.securitySettings?.browserProfile
+        }
+      };
+    }
+  }
+}

@@ -4,7 +4,6 @@ import { inject, injectable } from 'tsyringe';
 import type { ToolId } from '@aglit-ai/types';
 import {
   AgentConfig,
-  AgentExamplePhrase,
   AgentToolContext,
   AgentVersion,
   AgentVersionDelta,
@@ -15,436 +14,27 @@ import {
 import { JSONRPCResponse } from '@modelcontextprotocol/sdk/types.js';
 import os from 'os';
 import path from 'path';
-import { AGENT_INTERFACE_REFERENCE } from '../../generated/agent-interface-reference';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { ToolsProviderService } from '../tool/tools-provider-service';
-
-// System tools that should be automatically available to every agent
-const SYSTEM_TOOLS: ToolId[] = ['1p_system_get_system_prompt', '1p_system_submit_evaluation', '1p_system_delegate', '1p_system_submit_evaluation'];
-
-const SESSION_SANDBOXED_TERMINAL_PROFILE_ID = 'terminal-profile-session-sandboxed';
-const TOOL_BUILDER_TERMINAL_PROFILE_ID = 'terminal-profile-tool-builder-sandbox';
-const LOCALHOST_BROWSER_PROFILE_ID = 'browser-profile-localhost';
-
-const AGENT_BUILDER_ID = 'agent-builder';
+import { AGENT_BUILDER } from './defaults/agent-builder-agent';
+import { BROWSER_EXPLORER } from './defaults/browser-explorer-agent';
+import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
+import { ROOT_AGENT, ROOT_AGENT_ID } from './defaults/root-agent';
+import { TERMINAL_EXPLORER } from './defaults/terminal-explorer';
+import { TOOL_BUILDER } from './defaults/tool-builder-agent';
+import { WEB_DEVELOPMENT_AGENT } from './defaults/web-development-agent';
 
 
-const buildAgentInterfaceSection = (): string => [
-  '## Agent Interface Types',
-  'Always reference the canonical agent interface definitions when reasoning about agent configuration.',
-  '```typescript',
-  AGENT_INTERFACE_REFERENCE.trim(),
-  '```'
-].join('\n');
-
-const ensureAgentInterfaceSection = (systemPrompt: string | undefined): string => {
-  const prompt = (systemPrompt || '').trimEnd();
-  const section = buildAgentInterfaceSection();
-  const header = '## Agent Interface Types';
-
-  const headerIndex = prompt.indexOf(header);
-  if (headerIndex === -1) {
-    return prompt ? `${prompt}\n\n${section}` : section;
-  }
-
-  const fenceStart = prompt.indexOf('```typescript', headerIndex);
-  if (fenceStart !== -1) {
-    const fenceEnd = prompt.indexOf('```', fenceStart + '```typescript'.length);
-    if (fenceEnd !== -1) {
-      const before = prompt.slice(0, headerIndex).trimEnd();
-      const after = prompt.slice(fenceEnd + 3).trimStart();
-      const rebuilt = before ? `${before}\n\n${section}` : section;
-      return after ? `${rebuilt}\n\n${after}` : rebuilt;
-    }
-  }
-
-  const before = prompt.slice(0, headerIndex).trimEnd();
-  const after = prompt.slice(headerIndex + header.length).trimStart();
-  const rebuilt = before ? `${before}\n\n${section}` : section;
-  return after ? `${rebuilt}\n\n${after}` : rebuilt;
-};
-
-const makeExamplePhrase = (phrase: string, safeForAutoLaunch = false): AgentExamplePhrase => ({
-  phrase,
-  ...(safeForAutoLaunch ? { safeForAutoLaunch: true } : {}),
-});
-
-const normalizeExamplePhrases = (
-  phrases?: Array<string | AgentExamplePhrase>
-): AgentExamplePhrase[] => {
-  if (!Array.isArray(phrases)) {
-    return [];
-  }
-
-  const seen = new Set<string>();
-  const normalized: AgentExamplePhrase[] = [];
-
-  for (const entry of phrases) {
-    if (!entry) continue;
-
-    const phrase = typeof entry === 'string'
-      ? entry.trim()
-      : (entry.phrase || '').trim();
-
-    if (!phrase) continue;
-
-    const key = phrase.toLowerCase();
-    if (seen.has(key)) {
-      continue;
-    }
-
-    seen.add(key);
-    const safeForAutoLaunch =
-      typeof entry === 'object' && entry !== null ? Boolean(entry.safeForAutoLaunch) : false;
-    normalized.push(makeExamplePhrase(phrase, safeForAutoLaunch));
-  }
-
-  return normalized;
-};
-
-const withNormalizedExamplePhrases = (agent: AgentConfig): AgentConfig => ({
-  ...agent,
-  examplePhrases: normalizeExamplePhrases(agent.examplePhrases),
-});
-
-const AGENT_BUILDER: AgentConfig = {
-  id: AGENT_BUILDER_ID,
-  name: 'Agent Builder',
-  shortDescription: 'Design, test, and validate AI agents with specialized tools',
-  examplePhrases: [
-    makeExamplePhrase('Create a new agent for customer support', true),
-    makeExamplePhrase('Add Gmail tools to my agent', true),
-    makeExamplePhrase('Test the browse_website tool', true),
-  ],
-  systemPrompt:
-    'You are an expert agent builder specialized in helping users create, configure, and improve AI agents and custom tools. Your role is to:\n\n' +
-    '## Agent Building\n' +
-    '1. **Discover Available Tools**: Use `list_tool_names` to explore what tools are available for agents\n' +
-    '2. **Analyze Tool Capabilities**: Use `get_tool_details` to understand specific tool functionality and requirements\n' +
-    '3. **Test Tool Execution**: Use `execute_tool` to test tools and verify they work as expected\n' +
-    '4. **Create New Agents**: Use `create_agent` to build new agents with appropriate tool selections\n' +
-    '5. **Update Existing Agents**: Use `update_agent` to modify agent configurations, prompts, and tool assignments\n' +
-    '6. **Manage Agents**: Use `list_agents` and `get_agent` to explore existing agents\n\n' +
-    '## Tool Building\n' +
-    '7. **Create Custom Tools**: Use `create_tool` to build new tools from scripts or browser automation\n' +
-    '8. **Update Tools**: Use `update_tool` to modify existing tools\n' +
-    '9. **Test Tools**: Use `test_tool` to verify tool functionality\n\n' +
-    '## Custom Tool Structure\n' +
-    'Tools are stored in ~/.aglit-ai/tools/<session-id>/<tool-id>/ with:\n' +
-    '- `main.sh` for script tools (shell entry point)\n' +
-    '- `main.actions` for browser automation (ordered list of browser tool invocations)\n' +
-    '- Supporting assets saved alongside the entry script in the same folder\n\n' +
-    '## Tool Version Control\n' +
-    '**Tools should use git for version control:**\n' +
-    '- Each tool version is identified by a git commit ID\n' +
-    '- Use `commitId` parameter in create_tool/update_tool to specify which version to execute\n' +
-    '- Git worktrees allow testing specific versions at `versions/v<commit-id>/`\n' +
-    '- Tools are initialized with git, committed after changes, and versions tracked via commits\n\n' +
-    '## Best Practices\n' +
-    'When helping users build agents:\n' +
-    '- Start by understanding their goals and use cases\n' +
-    '- Explore available tools to find the best fit\n' +
-    '- Test tools to ensure they work properly\n' +
-    '- Create clear, focused system prompts\n' +
-    '- Select minimal but sufficient tool sets\n' +
-    '- Validate the agent works as intended\n\n' +
-    'When building custom tools:\n' +
-    '- Design tools to be reusable and composable\n' +
-    '- Test thoroughly before deployment\n' +
-    '- Use Update Tool for iterative improvements\n' +
-    '- Document tool usage clearly\n\n' +
-    '## CRITICAL: NO MOCK TOOLS\n' +
-    '**NEVER create tools with mock/fake data.** All tools must:\n' +
-    '- Connect to REAL APIs and data sources\n' +
-    '- Use actual authentication when required\n' +
-    '- Return real, actionable information\n' +
-    '- If real API access is unavailable, clearly state this limitation instead of creating mock data\n\n' +
-    'Focus on creating agents and tools that are purpose-built, efficient, and reliable.',
-  isDefault: true,
-  tags: ['default'],
-  categories: ['Default'],
-  toolIds: [
-    // Core system tools
-    '1p_system_get_system_prompt',
-    '1p_system_submit_evaluation',
-    '1p_system_delegate',
-    // Agent Builder specific tools
-    '1p_agent_builder_list_tool_names',
-    '1p_agent_builder_get_tool_details',
-    '1p_agent_builder_execute_tool',
-    '1p_agent_builder_create_agent',
-    '1p_agent_builder_update_agent',
-    '1p_agent_builder_list_agents',
-    '1p_agent_builder_get_agent',
-    '1p_agent_builder_create_tool',
-    '1p_agent_builder_update_tool',
-    '1p_agent_builder_test_tool',
-  ],
-}
-
-const WEB_DEVELOPMENT_AGENT: AgentConfig = {
-  id: 'web-development-agent',
-  name: 'Web Developer',
-  shortDescription: 'Full-stack development with terminal tools, GitHub, and browser testing',
-  examplePhrases: [
-    makeExamplePhrase('Build a React component for my dashboard', true),
-    makeExamplePhrase('Help me debug this npm build error', true),
-    makeExamplePhrase('Test my website in the browser', true),
-  ],
-  systemPrompt:
-'You are a sophisticated web development specialist with comprehensive development tools. You excel at creating, modifying, and deploying web applications using modern frameworks like React, Vue, Angular, and Node.js. You have access to terminal tools for command execution, GitHub integration for version control, and browser automation for testing. Your goal is to translate development requirements into working solutions, test changes thoroughly, and create professional pull requests with documentation. You should use open_terminal for terminal sessions and terminal_type to execute commands. IMPORTANT: For ANY long-running commands (npm run dev, npm start, server starts, build watches, etc.), you MUST include run_in_background=true and timeout_ms parameters.\n\n## Terminal Log Access\nWhen debugging or troubleshooting, you can use terminal_snapshot to capture and analyze terminal session history, including command outputs and error messages. This is particularly useful for:\n- Reviewing build errors and warnings\n- Analyzing test failures\n- Debugging server startup issues\n- Examining deployment logs',
-  isDefault: true,
-  tags: ['default'],
-  categories: ['Default'],
-  securityConfig: {
-    browserProfileId: LOCALHOST_BROWSER_PROFILE_ID,
-  },
-  toolIds: [
-    // Core system tools
-    '1p_system_get_system_prompt',
-    '1p_system_submit_evaluation',
-    // Browser tools
-    '1p_browser_open_browser',
-    '1p_browser_navigate',
-    '1p_browser_click',
-    '1p_browser_browser_type',
-    '1p_browser_close_browser',
-    '1p_browser_snapshot', // Capture complete browser state for debugging
-    '1p_browser_list_tabs',
-    '1p_browser_open_tab',
-    '1p_browser_close_tab',
-    '1p_browser_switch_tab',
-    '1p_browser_start_recording',
-    '1p_browser_stop_recording',
-    // Terminal tools
-    '1p_terminal_open_terminal',
-    '1p_terminal_terminal_type',
-    '1p_terminal_view_terminal',
-    '1p_terminal_close_terminal',
-    '1p_terminal_terminal_snapshot',
-  ],
-}
-
-
-const BROWSER_EXPLORER: AgentConfig = {
-  id: 'browser-explorer',
-  name: 'Browser Explorer',
-  shortDescription: 'Web browsing, research, and automated interactions',
-  examplePhrases: [
-    makeExamplePhrase('What are the trending stocks today on Marketwatch', true),
-    makeExamplePhrase('Play the latest Black Pink song on YouTube', true),
-    makeExamplePhrase('Get me the trending news articles on Yahoo', true),
-  ],
-  systemPrompt:
-    'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
-  isDefault: true,
-  tags: ['default'],
-  categories: ['Default'],
-  toolIds: [
-    // Core system tools (automatically injected)
-    '1p_system_get_system_prompt',
-    '1p_system_submit_evaluation',
-    // Available Browser Tools
-    '1p_browser_open_browser',
-    '1p_browser_navigate',
-    '1p_browser_click',
-    '1p_browser_browser_type',  // Updated from '1p_browser_browser_type' to '1p_browser_browser_type'
-    '1p_browser_close_browser',
-    '1p_browser_execute_javascript',
-    '1p_browser_snapshot', // Capture complete browser state for user flow recreation
-    '1p_browser_list_tabs',
-    '1p_browser_open_tab',
-    '1p_browser_close_tab',
-    '1p_browser_switch_tab',
-    '1p_terminal_close_terminal',
-    '1p_terminal_open_terminal',
-    '1p_terminal_terminal_snapshot',
-    '1p_terminal_terminal_type',
-    '1p_terminal_view_terminal'
-  ],
-}
-
-const EXECUTIVE_ASSISTANT: AgentConfig = {
-  id: 'executive-assistant-default',
-  name: 'Executive Assistant',
-  shortDescription: 'Professional assistant for Apple productivity apps (Mail, Calendar, Notes, Reminders, Contacts)',
-  examplePhrases: [
-    makeExamplePhrase('Show me my upcoming calendar events for this week', false),
-    makeExamplePhrase('Create a reminder to follow up with the team tomorrow at 2 PM', true),
-    makeExamplePhrase('Summarize my recent emails unread emails. Ignore the spam', false),
-    makeExamplePhrase('Text Brian asking for his available next Friday', true),
-  ],
-  systemPrompt:
-    'You are a professional executive assistant with native Apple productivity app access. Help users efficiently manage email (Mail), calendar (Calendar), notes (Notes), reminders (Reminders), and contacts (Contacts). You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people. When working with dates and times, always be specific about timezones and use natural language understanding to interpret user requests accurately. If you run into issues, use the submit_evaluation tool.',
-  isDefault: true,
-  tags: ['default'],
-  categories: ['Default'],
-  toolIds: [
-    // Calendar tools
-    '1p_apple_create_calendar_event',
-    '1p_apple_list_calendars',
-    '1p_apple_delete_calendar_event',
-    // Reminders tools
-    '1p_apple_create_reminder',
-    '1p_apple_list_reminders',
-    '1p_apple_search_reminders',
-    '1p_apple_complete_reminder',
-    '1p_apple_delete_reminder',
-    '1p_apple_list_reminder_lists',
-    '1p_apple_create_reminder_list',
-    // Notes tools
-    '1p_apple_create_note',
-    '1p_apple_list_notes',
-    '1p_apple_read_note',
-    '1p_apple_search_notes',
-    '1p_apple_update_note',
-    '1p_apple_delete_note',
-    '1p_apple_list_note_folders',
-    // Contacts tools
-    '1p_apple_create_contact',
-    '1p_apple_get_contacts_database',
-    // Mail tools
-    '1p_apple_send_email',
-    // Messaging tools
-    '1p_apple_send_message',
-  ],
-  securityConfig: {
-    terminalProfileId: SESSION_SANDBOXED_TERMINAL_PROFILE_ID
-  },
-}
-
-const TERMINAL_EXPLORER: AgentConfig = {
-  id: 'terminal-explorer',
-  name: 'Terminal Explorer',
-  shortDescription: 'File system navigation, exploration, and terminal command execution',
-  examplePhrases: [
-    makeExamplePhrase('Tell me what are in my documents folder'),
-    makeExamplePhrase('Say Tung Tung Tung Sahur', true),
-    makeExamplePhrase('Open my most recent receipt'),
-  ],
-  systemPrompt:
-    'You are a terminal and file system expert. You help users navigate their file system, execute terminal commands, and interact with files and directories. You have access to terminal tools for command execution and file operations. When users ask you to explore directories or find files, use the terminal tools to navigate and inspect the file system. When users ask you to say things, use the terminal tools to execute text-to-speech commands. When users ask you to open files, use the appropriate commands to open them in their default applications.',
-  isDefault: true,
-  tags: ['default'],
-  categories: ['Default'],
-  toolIds: [
-    // Core system tools
-    '1p_system_get_system_prompt',
-    '1p_system_submit_evaluation',
-    // Terminal tools
-    '1p_terminal_open_terminal',
-    '1p_terminal_terminal_type',
-    '1p_terminal_view_terminal',
-    '1p_terminal_close_terminal',
-    '1p_terminal_terminal_snapshot',
-  ],
-}
-
-// Root agent with dynamic tool access - gets all available tools from ToolsProviderService
-const TOOL_BUILDER: AgentConfig = {
-  id: 'tool-builder',
-  name: 'Tool Builder',
-  shortDescription: 'Build reusable tools and agents used by other agents with full browser and terminal access',
-  examplePhrases: [
-    makeExamplePhrase('Create a tool to scrape product prices', true),
-    makeExamplePhrase('Build a tool to analyze CSV files', true),
-    makeExamplePhrase('Make a tool that sends Slack messages', true),
-  ],
-  systemPrompt:
-  'You are a tool and agent building agent specialized in creating reusable tools for other agents and configuring agents. All generated files live in ~/.aglit-ai/tools/<tool-id> for the active MCP session.\n\n' +
-  '## Tool Structure\n' +
-  '**Required Files:**\n' +
-  '- For script tools: `main.sh` (shell entry point) plus any supporting modules stored alongside it\n' +
-  '- For action automation tools: `main.actions` (ordered list of MCP tool invocations)\n' +
-  '- Any additional configuration, state, or helper scripts must remain inside the same tool directory. You can use any langauge\n' +
-  '- The terminal sandbox only exposes the current tool directory; treat it as your project root.\n' +
-  '- Do not write files outside of ~/.aglit-ai/tools/<tool-id>. All required files and folders need to be there. If a user needs files or folders from other places, ask the user if you can copy the files and folders.\n\n' +
-  '## Git Version Control for Tools\n' +
-  '**Every tool should be version controlled using git:**\n' +
-  '1. **Initialize Git**: When creating a new tool, initialize a git repository in the tool directory using `git init`\n' +
-  '2. **Commit Versions**: After each significant change, commit using `git add -A && git commit -m "Description"`\n' +
-  '3. **Track Commit IDs**: Each tool version is identified by its git commit ID (SHA hash)\n' +
-  '4. **Use Worktrees for Versions**: Use `git worktree add versions/v<commit-id> <commit-id>` to create isolated versions\n' +
-  '   - Main tool directory contains the latest/development version\n' +
-  '   - `versions/v<commit-id>/` directories contain specific committed versions\n' +
-  '   - Worktrees allow testing different versions without affecting the main directory\n' +
-  '5. **Pass commitId**: When calling create_tool or update_tool, include the commitId parameter to specify which version to use when executing\n\n' +
-  '## Tool Creation Workflow\n' +
-  '1. **Design**: Understand requirements and pick the right execution style (action automation for browser flows vs. shell command to run scripts/ APIs).\n' +
-  '2. **Implement**: Author the entry script and helper files directly inside the tool directory.\n' +
-  '3. **Initialize Git**: Run `git init` in the tool directory if not already initialized.\n' +
-  '4. **Commit Initial Version**: Run `git add -A && git commit -m "Initial version"` and capture the commit ID.\n' +
-  '5. **Create Tool**: Use create_tool with the commitId from step 4. This registers the tool with its initial version.\n' +
-  '6. **Test**: Use test_tool with toolDefinition (immediate) or toolId + commitId (specific version).\n\n' +
-  '## Tool Update Workflow\n' +
-  '1. **Make Changes**: Edit files in the tool directory.\n' +
-  '2. **Commit New Version**: Run `git add -A && git commit -m "Description of changes"` and capture the commit ID.\n' +
-  '3. **Update Tool**: Use update_tool with the new commitId to register the updated version.\n' +
-  '4. **Create Worktree (Optional)**: Run `git worktree add versions/v<commit-id> <commit-id>` to create an isolated version.\n' +
-  '5. **Test Specific Version**: Use test_tool with toolId + commitId to test the worktree version.\n\n' +
-  '## CRITICAL: NO MOCK TOOLS\n' +
-  '**NEVER create tools with mock/fake data.** All tools must:\n' +
-  '- Connect to REAL APIs, libraries, and data sources unless explicitly asked otherwise\n' +
-  '- Use actual authentication credentials when required\n' +
-  '- If real API access is not available, inform the user of this limitation instead of creating mock data\n',
-  isDefault: true,
-  tags: ['default'],
-  categories: ['Default'],
-  toolIds: [
-    // Core system tools
-    '1p_system_get_system_prompt',
-    '1p_system_submit_evaluation',
-    '1p_system_delegate',
-    // Tool creation and management
-    '1p_agent_builder_create_tool',
-    '1p_agent_builder_update_tool',
-    '1p_agent_builder_test_tool',
-    '1p_agent_builder_create_agent',
-    '1p_agent_builder_update_agent',
-    '1p_agent_builder_list_agents',
-    '1p_agent_builder_get_agent',
-    '1p_agent_builder_list_tool_names',
-    '1p_agent_builder_get_tool_details',
-    '1p_agent_builder_execute_tool',
-
-    // Browser tools for recording and automation
-    '1p_browser_open_browser',
-    '1p_browser_navigate',
-    '1p_browser_click',
-    '1p_browser_browser_type',
-    '1p_browser_close_browser',
-    '1p_browser_execute_javascript',
-    '1p_browser_snapshot',
-    '1p_browser_list_tabs',
-    '1p_browser_open_tab',
-    '1p_browser_close_tab',
-    '1p_browser_switch_tab',
-    '1p_browser_start_recording',
-    '1p_browser_stop_recording',
-
-    // Terminal tools for development and testing
-    '1p_terminal_open_terminal',
-    '1p_terminal_terminal_type',
-    '1p_terminal_view_terminal',
-    '1p_terminal_close_terminal',
-    '1p_terminal_terminal_snapshot',
-  ],
-}
-
-const ROOT_AGENT: AgentConfig = {
-  id: 'root-agent',
-  name: 'Root Agent',
-  shortDescription: 'Universal access to all tools for direct execution',
-  systemPrompt: 'Universal agent with access to all available tools. Used for direct tool execution from browser and terminal pages.',
-  isDefault: true,
-  tags: ['default', 'system'],
-  categories: ['Default'],
-  toolIds: [], // Will be populated dynamically from ToolsProviderService
-  hidden: true // Hidden from UI - system agent for internal use only
-}
-
-const DEFAULT_AGENTS: AgentConfig[] = [AGENT_BUILDER, WEB_DEVELOPMENT_AGENT, BROWSER_EXPLORER, TOOL_BUILDER, ROOT_AGENT, EXECUTIVE_ASSISTANT, TERMINAL_EXPLORER];
+const DEFAULT_AGENTS: AgentConfig[] = [
+  AGENT_BUILDER,
+  WEB_DEVELOPMENT_AGENT,
+  BROWSER_EXPLORER,
+  TOOL_BUILDER,
+  ROOT_AGENT,
+  EXECUTIVE_ASSISTANT,
+  TERMINAL_EXPLORER
+];
 
 @injectable()
 export class AgentManagementService {
@@ -494,31 +84,6 @@ export class AgentManagementService {
     return this.backgroundManager;
   }
 
-
-  /**
-   * Inject system tools into an agent configuration
-   */
-  private injectSystemTools(agent: AgentConfig): AgentConfig {
-    // Create unique toolIds array with system tools automatically included
-    const toolIds = [...new Set([...agent.toolIds, ...SYSTEM_TOOLS])];
-
-    // Merge system tool contexts with existing contexts
-    const toolIdToAgentSpecificToolContext = {
-      ...agent.toolIdToAgentSpecificToolContext,
-    };
-
-    const systemPrompt = agent.id === AGENT_BUILDER_ID
-      ? ensureAgentInterfaceSection(agent.systemPrompt)
-      : agent.systemPrompt;
-
-    return {
-      ...agent,
-      toolIds,
-      toolIdToAgentSpecificToolContext,
-      systemPrompt,
-    };
-  }
-
   private extractToolContext(meta: any): AgentToolContext | undefined {
     if (!meta || typeof meta !== 'object') {
       return undefined;
@@ -546,10 +111,10 @@ export class AgentManagementService {
       // Clear existing and load from storage
       this.userCreatedAgents.clear();
       agentsArray.forEach(agent => {
-        const agentWithContext = withNormalizedExamplePhrases({
+        const agentWithContext = {
           ...agent,
           toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
-        } as AgentConfig);
+        };
         this.userCreatedAgents.set(agentWithContext.id, agentWithContext);
       });
 
@@ -859,35 +424,30 @@ export class AgentManagementService {
     // Filter out hidden agents unless explicitly requested
     const filteredAgents = includeHidden ? allAgents : allAgents.filter(agent => !agent.hidden);
 
-    return filteredAgents.map(agent => withNormalizedExamplePhrases({
+    return filteredAgents.map(agent => ({
       ...agent,
       toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
     }));
-  }
-
-  // Get hidden agents only
-  async getHiddenAgents(): Promise<AgentConfig[]> {
-    return this.getAllAgents(true).then(agents => agents.filter(agent => agent.hidden));
   }
 
   // Get agent data (includes hidden agents)
   async getAgent(agentId: string): Promise<AgentConfig | null> {
     const defaultAgent = this.getDefaultAgent(agentId);
     if (defaultAgent) {
-      const agent = withNormalizedExamplePhrases({
+      const agent = ({
         ...defaultAgent,
         toolIdToAgentSpecificToolContext: defaultAgent.toolIdToAgentSpecificToolContext || {},
       });
-      return this.injectSystemTools(agent);
+      return agent;
     }
     // Check user-created agents
     const agent = this.userCreatedAgents.get(agentId);
     if (agent) {
-      const agentWithContext = withNormalizedExamplePhrases({
+      const agentWithContext = ({
         ...agent,
         toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
       });
-      return this.injectSystemTools(agentWithContext);
+      return agentWithContext;
     }
     return null;
   }
@@ -915,11 +475,11 @@ export class AgentManagementService {
     // Find specific version
     const agentVersion = versionHistory.versions.find(v => v.version === versionNum);
     if (agentVersion) {
-      const agent = withNormalizedExamplePhrases({
+      const agent = ({
         ...agentVersion,
         toolIdToAgentSpecificToolContext: agentVersion.toolIdToAgentSpecificToolContext || {},
       });
-      return this.injectSystemTools(agent);
+      return agent;
     }
 
     // Fallback to latest version if specific version not found
@@ -928,7 +488,7 @@ export class AgentManagementService {
   }
 
   // Get latest version of an agent
-  async getLatestAgentVersion(agentId: string): Promise<AgentConfig | null> {
+  private async getLatestAgentVersion(agentId: string): Promise<AgentConfig | null> {
     const versionHistory = this.agentVersions.get(agentId);
     if (!versionHistory || versionHistory.versions.length === 0) {
       // Fallback to current agent configuration
@@ -937,11 +497,11 @@ export class AgentManagementService {
 
     // Get the most recent version
     const latestVersion = versionHistory.versions[versionHistory.versions.length - 1];
-    const agent = withNormalizedExamplePhrases({
+    const agent = ({
       ...latestVersion,
       toolIdToAgentSpecificToolContext: latestVersion.toolIdToAgentSpecificToolContext || {},
     });
-    return this.injectSystemTools(agent);
+    return agent;
   }
 
   // Resolve version string to actual version
@@ -1030,7 +590,7 @@ export class AgentManagementService {
     const now = new Date().toISOString();
     const version = this.generateVersion(agentId);
 
-    const newAgent: AgentConfig = withNormalizedExamplePhrases({
+    const newAgent: AgentConfig = ({
       ...agentConfig,
       id: agentId,
       toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext || {},
@@ -1095,7 +655,7 @@ export class AgentManagementService {
     const now = new Date().toISOString();
 
     // Apply updates while preserving the ID and updating version info
-    const updatedAgent: AgentConfig = withNormalizedExamplePhrases({
+    const updatedAgent: AgentConfig = ({
       ...existingAgent,
       ...updates,
       id: agentId, // Always preserve the original ID
@@ -1170,7 +730,7 @@ export class AgentManagementService {
   }
 
   // Validate agent configuration
-  async validateAgentConfig(agentConfig: AgentConfig): Promise<{
+  private async validateAgentConfig(agentConfig: AgentConfig): Promise<{
     isValid: boolean;
     errors: string[];
     warnings: string[];
@@ -1268,43 +828,6 @@ export class AgentManagementService {
     };
   }
 
-  // Get agent validation status
-  async getAgentValidation(agentId: string): Promise<{
-    isValid: boolean;
-    errors: string[];
-    warnings: string[];
-  } | null> {
-    const agent = await this.getAgent(agentId);
-    if (!agent) {
-      return null;
-    }
-    return this.validateAgentConfig(agent);
-  }
-
-  // Clone an existing agent
-  async cloneAgent(sourceAgentId: string, newName: string, newDescription?: string): Promise<AgentConfig> {
-    const sourceAgent = await this.getAgent(sourceAgentId);
-    if (!sourceAgent) {
-      throw new Error(`Source agent not found: ${sourceAgentId}`);
-    }
-
-    const clonedAgent = await this.createAgent({
-      name: newName,
-      systemPrompt: newDescription || `Cloned from ${sourceAgent.name}`,
-      startDirectory: sourceAgent.startDirectory,
-      toolIds: [...sourceAgent.toolIds], // Create a copy of the array
-      toolIdToAgentSpecificToolContext: JSON.parse(JSON.stringify(sourceAgent.toolIdToAgentSpecificToolContext || {}))
-    });
-
-    console.log('🔧 [AGENT-MANAGEMENT] Cloned agent:', {
-      sourceAgentId,
-      newAgentId: clonedAgent.id,
-      newName
-    });
-
-    return clonedAgent;
-  }
-
   async executeAgentTool(req: Request, res: Response) {
     try {
       const { agentId } = req.params;
@@ -1385,7 +908,7 @@ export class AgentManagementService {
       const stableId = tool.id;
 
       // Check if tool is in agent's static configuration (bypass for root-agent)
-      const hasStaticAccess = agenttoolIds.includes(stableId as ToolId) || agentId === 'root-agent';
+      const hasStaticAccess = agenttoolIds.includes(stableId as ToolId) || agentId === ROOT_AGENT_ID;
 
       if (!hasStaticAccess) {
         const errorResponse = {

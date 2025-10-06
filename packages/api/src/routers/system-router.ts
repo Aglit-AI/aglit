@@ -6,7 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 import { RateLimitError, RegistrationError, RemoteAccessService, TunnelError } from '../services/remote/remote-access-service';
-import { BrowserProvider } from '../services/tool/tools/providers/browser/browser-provider';
+import { BrowserProvider } from '../services/tool/first-party-providers/browser/browser-provider';
 import { UserInformationService } from '../services/user/user-information-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { resolveToolDirectory, touchToolIndexEntry } from '../utils/tool-filesystem';

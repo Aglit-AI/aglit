@@ -35,14 +35,12 @@ src/
 import {
   createChatRouter,
   createAgentRouter,
-  ChatService,
   OAuthManager,
   ToolsProviderService
 } from '@aglit-ai/api';
 
 // Use in your application
 const chatRouter = createChatRouter(dependencies);
-const chatService = new ChatService();
 ```
 
 ## Dependencies

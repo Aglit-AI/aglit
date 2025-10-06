@@ -9,7 +9,6 @@ export { createBrowserProfileRouter } from './routers/browser-profile-router';
 export { createGeminiRouter } from './routers/gemini-router';
 export { createMCPHttpRouter } from './routers/mcp-http-router';
 // MCP SDK OAuth integration completed - files removed
-export { createProxyRouter } from './routers/proxy-router';
 export { createRemoteAccessRouter } from './routers/remote-access-router';
 export { createSessionHistoryRouter } from './routers/sessions-router';
 export { createSetupRouter } from './routers/setup-router';
@@ -34,10 +33,6 @@ export { AutoUpdaterService } from './services/core/auto-updater-service';
 export { BrowserService } from './services/core/browser-service';
 export { SessionManager } from './services/core/session-manager';
 export { TerminalService } from './services/core/terminal-service';
-export { AgentChatService } from './services/legacy/agent-chat-service';
-export { ChatService } from './services/legacy/chat-service';
-export { ModelManagementService } from './services/legacy/model-management-service';
-export { ProxyService } from './services/legacy/proxy-service';
 export { BrowserProfileService } from './services/profile/browser-profile-service';
 export { TerminalProfileService } from './services/profile/terminal-profile-service';
 export { OAuthCredentialService } from './services/remote/oauth-credential-service';
@@ -46,6 +41,8 @@ export { SubscriptionProxyService as SubscriptionService } from './services/subs
 export { TaskService } from './services/task/task-service';
 export { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
 export { ToolsProviderService } from './services/tool/tools-provider-service';
+export { OAuthManager } from './services/tool/auth/oauth-manager';
+export { BrowserProvider } from './services/tool/first-party-providers/browser/browser-provider';
 export { UserInformationService } from './services/user/user-information-service';
 export { VMProfileService } from './services/vm-profile-service';
 export { VMService } from './services/vm-service';
@@ -59,19 +56,12 @@ export {
 } from './services/remote/rsa-key-manager-service';
 
 // Export storage services
-export { CloudflareKVStorage } from './services/core/cloudflare-kv-storage';
 export { FileStorageManager, FileStorageManager as StorageManager } from './services/core/file-storage-manager';
 export { StorageFactory } from './services/core/storage-factory';
 // Storage interfaces now exported from @aglit-ai/types package
 
 
 // Export tools and utilities
-export { BrowserBuilderProvider } from './services/tool/tools/providers/browser-builder/browser-builder-provider';
-export { BrowserProvider } from './services/tool/tools/providers/browser/browser-provider';
-
-export { OAuthManager } from './services/tool/tools/auth/oauth-manager';
-export { TerminalBuilderProvider } from './services/tool/tools/providers/terminal-builder/terminal-builder-provider';
-export { TerminalProvider } from './services/tool/tools/providers/terminal/terminal-provider';
 export { BaseRouter } from './utils/base-router';
 export { RouteRegistry } from './utils/route-registry';
 

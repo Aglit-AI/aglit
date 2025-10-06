@@ -1,14 +1,12 @@
 import { execSync, ExecSyncOptionsWithStringEncoding } from 'child_process';
-import * as fs from 'fs';
-import * as path from 'path';
-import * as os from 'os';
 import { randomUUID } from 'crypto';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
-import type { AgentConfig, AgentToolContext } from '@aglit-ai/types';
+import type { AgentConfig, AgentToolContext, ToolId } from '@aglit-ai/types';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-
-import { getAgentSystemPrompt } from '../utils/agent-system-prompts';
 
 export interface InstallationInfo {
   appInstallationPath: string;
@@ -773,7 +771,7 @@ export abstract class BaseCommandHandler {
         ...existing,
         name: agentName,
         shortDescription,
-        toolIds: combinedToolIds,
+        toolIds: combinedToolIds as ToolId[],
         toolIdToAgentSpecificToolContext: toolContexts,
         categories: ['Backup'],
         tags: Array.from(new Set([...(existing.tags || []), 'backup', provider, variant === 'desktop' ? 'desktop' : 'cli'])),
@@ -955,7 +953,7 @@ export abstract class BaseCommandHandler {
    */
   protected async initializeSessionFolder(agentId: string, sessionId: string): Promise<void> {
     // If resuming a session, validate that the folder exists first (without creating it)
-    const systemPrompt = getAgentSystemPrompt(agentId);
+    const systemPrompt = (await this.getAgentConfig(agentId)).systemPrompt || '';
 
     if (this.sessionId) {
       const sessionPath = this.getSessionPath(agentId, sessionId, false);

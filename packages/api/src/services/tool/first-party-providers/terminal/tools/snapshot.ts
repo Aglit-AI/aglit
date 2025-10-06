@@ -1,0 +1,203 @@
+import { CallToolResult } from '@aglit-ai/types';
+import { TerminalService } from '../../../../core/terminal-service';
+
+/**
+ * Snapshot tool - captures complete terminal session state for flow recreation
+ */
+export class TerminalSnapshotTool {
+  get name(): string {
+    return '1p_terminal_terminal_snapshot';
+  }
+
+  get id(): string {
+    return '1p_terminal_terminal_snapshot';
+  }
+
+  get description(): string {
+    return 'Capture a complete snapshot of the terminal session state including command history, terminal buffer content, environment variables, and working directory. Use this to create a comprehensive checkpoint for recreating terminal sessions, debugging, or sharing complete terminal context. This captures everything not automatically saved by other tools.';
+  }
+
+  get shortDescription(): string {
+    return 'Capture complete terminal session snapshot';
+  }
+
+  get categories(): string[] {
+    return ['Terminal', 'Debugging', 'Session Management'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        description: {
+          type: 'string',
+          description: 'Optional description of what this snapshot captures (e.g., "Before build", "After deployment")'
+        }
+      },
+      required: []
+    };
+  }
+
+  validateArgs(args: any): void {
+    // No arguments to validate
+  }
+
+  async execute(terminalService: TerminalService, args: any, context?: any): Promise<CallToolResult> {
+    let sessionId: string | undefined;
+
+    try {
+      this.validateArgs(args);
+
+      sessionId = context?.sessionId;
+      if (!sessionId) {
+        return {
+          content: [{
+            type: 'text',
+            text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.'
+          }],
+          isError: true
+        };
+      }
+
+      const { description } = args;
+
+      console.log(`📸 [TerminalSnapshot] Creating comprehensive snapshot for session ${sessionId}`);
+      if (description) {
+        console.log(`📝 [TerminalSnapshot] Description: ${description}`);
+      }
+
+      const session = terminalService.getSession(sessionId);
+      if (!session) {
+        return {
+          content: [{
+            type: 'text',
+            text: `**Session Not Found**
+
+Session ID \`${sessionId}\` does not exist or has been closed.
+
+Use \`open_terminal\` to create a new session first.`
+          }],
+          isError: true,
+          _meta: {
+            error: 'Session not found',
+            sessionId
+          }
+        };
+      }
+
+      const snapshotTimestamp = new Date();
+      const snapshotId = snapshotTimestamp.toISOString().replace(/[:.]/g, '-');
+
+      const commandHistory = [...session.commandHistory];
+
+      let terminalBuffer = '';
+      if (session.headless) {
+        terminalBuffer = commandHistory
+          .map((entry) => {
+            let line = '';
+            if (entry.command) {
+              line += entry.command;
+              if (entry.output) {
+                line += `\n${entry.output}`;
+              }
+            }
+            return line;
+          })
+          .filter(line => line.length > 0)
+          .join('\n');
+      } else {
+        terminalBuffer = `Visible terminal session (tmux: aglit-terminal-${sessionId})\nUse 'view_terminal' with sessionId to see live terminal output.\nThis snapshot captures command history and metadata only.`;
+      }
+
+      const sessionMetadata = {
+        sessionId: session.sessionId,
+        agentId: session.agentId,
+        createdAt: session.createdAt.toISOString(),
+        lastActivity: session.lastActivity.toISOString(),
+        isActive: session.isActive,
+        workingDirectory: session.workingDirectory,
+        shell: session.shell,
+        executionMode: session.executionMode,
+        headless: session.headless,
+        environmentVariables: session.environmentVariables,
+        commandCount: commandHistory.length
+      };
+
+      const snapshotRecord = {
+        id: snapshotId,
+        createdAt: snapshotTimestamp.toISOString(),
+        description: description || 'Manual terminal snapshot',
+        session: sessionMetadata,
+        commandHistory,
+        terminalBuffer,
+        stats: {
+          commandCount: commandHistory.length,
+          terminalBufferLength: terminalBuffer.length,
+          environmentVariableCount: Object.keys(session.environmentVariables).length
+        }
+      };
+
+      await terminalService.saveTerminalSnapshot(session, snapshotId, snapshotRecord);
+
+      const storageNamespace = `agents/${session.agentId || 'default'}/sessions/${sessionId}/terminal/snapshots`;
+
+      return {
+        content: [{
+          type: 'text',
+          text: `✅ **Terminal Snapshot Saved**
+
+**Session**: ${sessionId}
+**Agent**: ${session.agentId || 'default'}
+**Snapshot ID**: ${snapshotId}
+**Storage Namespace**: \`${storageNamespace}\` (key \`${snapshotId}\`)
+
+**Command History**: ${commandHistory.length} entries captured
+**Terminal Buffer Size**: ${terminalBuffer.length} characters
+
+Retrieve with:
+- \`storageManager.get('${storageNamespace}', '${snapshotId}')\`
+- \`storageManager.list('${storageNamespace}')\`
+
+Use this snapshot as a comprehensive reference point for recreating terminal session state.`
+        }],
+        isError: false,
+        _meta: {
+          sessionId,
+          snapshotId,
+          storageNamespace,
+          commandCount: commandHistory.length,
+          terminalBufferLength: terminalBuffer.length
+        }
+      };
+
+    } catch (error: any) {
+      console.error(`❌ [TerminalSnapshot] Error:`, error);
+
+      return {
+        content: [{
+          type: 'text',
+          text: `**Snapshot Error**
+
+**Error:** ${error.message}
+
+**Common issues:**
+- Session does not exist or is closed
+- File system permissions
+- Disk space issues
+
+Use \`open_terminal\` to create a session or check session status with \`view_terminal\`.`
+        }],
+        isError: true,
+        _meta: {
+          error: error.message,
+          toolName: 'terminal_snapshot',
+          sessionId
+        }
+      };
+    }
+  }
+}
