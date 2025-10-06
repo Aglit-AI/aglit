@@ -4,11 +4,11 @@ import { BaseBrowserBuilderTool } from '../base-browser-builder-tool';
 
 export class GetBrowserProfileTool extends BaseBrowserBuilderTool {
   get id(): string {
-    return 'get_browser_profile';
+    return '1p_browser_builder_get_browser_profile';
   }
 
   get name(): string {
-    return 'Get Browser Profile';
+    return '1p_get_browser_profile';
   }
 
   get description(): string {

@@ -4,7 +4,7 @@ import { BaseTerminalBuilderTool } from '../base-terminal-builder-tool';
 
 export class GetTerminalProfileTool extends BaseTerminalBuilderTool {
   get id(): string {
-    return 'get_terminal_profile';
+    return '1p_terminal_builder_get_terminal_profile';
   }
 
   get name(): string {

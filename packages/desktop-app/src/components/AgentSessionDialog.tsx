@@ -875,6 +875,7 @@ export function AgentSessionDialog({
     shouldPrefillInitialMessage
   ]);
 
+
   useEffect(() => {
     if (!isOpen) {
       return;
@@ -1034,6 +1035,39 @@ export function AgentSessionDialog({
       setLoading(true);
       setStreamingOutput('');
       setThinkingLog([]);
+  useEffect(() => {
+    if (!isOpen || !autoLaunch || autoLaunchTriggeredRef.current) {
+      return;
+    }
+
+    const starter = (initialMessageRef.current || initialMessage || '').trim();
+    if (!starter) {
+      return;
+    }
+
+    const activeSessionId = currentSession?.id || sessionId;
+    if (!activeSessionId && !currentSession) {
+      return;
+    }
+
+    autoLaunchTriggeredRef.current = true;
+    void (async () => {
+      try {
+        await executeMessage(starter);
+      } finally {
+        onAutoLaunchComplete?.();
+      }
+    })();
+  }, [
+    autoLaunch,
+    currentSession,
+    executeMessage,
+    initialMessage,
+    isOpen,
+    onAutoLaunchComplete,
+    sessionId
+  ]);
+
       setDelegateSessionState(null);
       setAbortController(null);
 

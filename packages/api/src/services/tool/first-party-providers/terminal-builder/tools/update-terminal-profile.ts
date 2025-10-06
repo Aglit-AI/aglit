@@ -16,7 +16,7 @@ interface UpdateArgs {
 
 export class UpdateTerminalProfileTool extends BaseTerminalBuilderTool {
   get id(): string {
-    return 'update_terminal_profile';
+    return '1p_terminal_builder_update_terminal_profile';
   }
 
   get name(): string {

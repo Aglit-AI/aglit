@@ -15,11 +15,11 @@ interface UpdateArgs {
 
 export class UpdateBrowserProfileTool extends BaseBrowserBuilderTool {
   get id(): string {
-    return 'update_browser_profile';
+    return '1p_browser_builder_update_browser_profile';
   }
 
   get name(): string {
-    return 'Update Browser Profile';
+    return '1p_browser_builder_update_browser_profile';
   }
 
   get description(): string {
