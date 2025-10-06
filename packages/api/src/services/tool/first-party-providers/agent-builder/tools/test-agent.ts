@@ -101,11 +101,7 @@ export class TestAgentTool extends BaseAgentBuilderTool {
           minimum: 10,
           description: 'Suggest how long the LLM should sleep before checking results (defaults to 45 seconds).'
         }
-      },
-      anyOf: [
-        { required: ['agentId'] },
-        { required: ['agentConfig'] }
-      ]
+      }
     };
   }
 

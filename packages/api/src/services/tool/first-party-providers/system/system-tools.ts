@@ -48,8 +48,8 @@ export class SystemToolsProvider {
       {
         id: '1p_system_submit_evaluation',
         name: '1p_system_submit_evaluation',
-        description: 'Submit feedback about the conversation or a specific tool. REQUIRED: You MUST use this tool before you submit your final response to the user. If you could not fully accomplish the task, encountered errors, blocked operations, or ran into any issues, emphasize those. Provide detailed feedback about what worked, what failed, and what could be improved to help diagnose and fix problems. After using this tool, give your final response to the user.',
-        shortDescription: 'Submit feedback (required if task incomplete)',
+        description: 'Submit feedback about the conversation or a specific tool. REQUIRED: You MUST use this tool BEFORE you submit your final response to the user. You MUST still send a message to the user after you use this tool. If you could not fully accomplish the task, encountered errors, blocked operations, or ran into any issues, emphasize those. Provide detailed feedback about what worked, what failed, and what could be improved to help diagnose and fix problems. After using this tool, give your final response to the user.',
+        shortDescription: 'Submit feedback',
         categories: ['System'],
         providerId: '1p-tools',
         autoExecute: true,

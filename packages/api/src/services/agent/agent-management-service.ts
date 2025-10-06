@@ -905,7 +905,17 @@ export class AgentManagementService {
       const sessionIdFromMeta = typeof _meta.sessionId === 'string' ? _meta.sessionId : undefined;
       const sessionIdFromParamsContext = typeof params?.context?.sessionId === 'string' ? params.context.sessionId : undefined;
       const sessionIdFromBodyContext = typeof (req.body as any)?.context?.sessionId === 'string' ? (req.body as any).context.sessionId : undefined;
-      const requestSessionId = sessionIdFromMeta || sessionIdFromParamsContext || sessionIdFromBodyContext;
+      let requestSessionId = sessionIdFromMeta || sessionIdFromParamsContext || sessionIdFromBodyContext;
+
+      if (!requestSessionId) {
+        const sessionPathHint = typeof _meta.sessionPath === 'string' ? _meta.sessionPath.trim() : '';
+        if (sessionPathHint) {
+          const normalized = path.basename(sessionPathHint);
+          if (normalized && normalized !== '.' && normalized !== '..') {
+            requestSessionId = normalized;
+          }
+        }
+      }
 
       if (!toolName) {
         const errorResponse = {

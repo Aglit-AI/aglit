@@ -94,8 +94,7 @@ export class DeleteReminderTool extends BaseAppleTool {
       const context: AppleScriptContext = {
         script,
         returnType: 'string',
-        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
-        appName: 'Reminders'
+        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
       };
 
       const result = await this.executeAppleScript(context);

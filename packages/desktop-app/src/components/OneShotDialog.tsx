@@ -89,11 +89,47 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
 
       console.log('🚀 [OneShotDialog] Starting one-shot execution');
 
-      // Create initial streaming session with UUID
-      const streamingSessionId = crypto.randomUUID();
+      // Initialize a real session via the backend so the ID stays consistent
+      let initializedSessionId: string;
+      let initializedProvider: 'claude' | 'codex' = provider;
+      let initializedModel: string | null = null;
+
+      try {
+        const init = await api.call<{
+          success: boolean;
+          sessionId?: string;
+          provider?: string;
+          model?: string | null;
+        }>({
+          method: 'POST',
+          path: `/agents/${agentId}/sessions/init`,
+          body: {
+            provider
+          }
+        });
+
+        if (!(init?.success && typeof init.sessionId === 'string' && init.sessionId.trim())) {
+          throw new Error('Session initialization failed');
+        }
+
+        initializedSessionId = init.sessionId.trim();
+        if (init.provider === 'claude' || init.provider === 'codex') {
+          initializedProvider = init.provider;
+        }
+        if (typeof init.model === 'string' && init.model.trim()) {
+          initializedModel = init.model.trim();
+        }
+      } catch (initError) {
+        console.error('❌ [OneShotDialog] Failed to initialize session:', initError);
+        setLoading(false);
+        setAbortController(null);
+        alert(`Failed to start session: ${initError instanceof Error ? initError.message : 'Unknown error'}`);
+        return;
+      }
+
       const agent = agents.find(a => a.id === agentId);
       const streamingSession: SessionConversation = {
-        id: streamingSessionId,
+        id: initializedSessionId,
         agentId,
         agentName: agent?.name || agentId,
         sessionPath: '',
@@ -107,12 +143,13 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
         }],
         toolExecutions: [],
         metadata: {
-          provider
+          provider: initializedProvider,
+          ...(initializedModel ? { model: initializedModel } : {})
         }
       };
 
       // Show session viewer immediately with streaming session
-      setSessionId(streamingSessionId);
+      setSessionId(initializedSessionId);
       setCurrentSession(streamingSession);
       setShowSessionViewer(true);
 
@@ -125,7 +162,8 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
         },
         body: JSON.stringify({
           provider,
-          query: prefixedQuery
+          query: prefixedQuery,
+          sessionId: initializedSessionId
         }),
         signal: controller.signal
       });
