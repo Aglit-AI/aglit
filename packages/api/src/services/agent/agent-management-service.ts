@@ -20,18 +20,8 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { ProviderTool } from '../tool/tool-provider-types';
 import { emitEventToSession, killProcessBySessionId } from '../../routers/execute-one-shot-registry';
-import { registerPendingApproval, consumePendingApproval, getPendingApproval } from './pending-approval-registry';
+import { PendingApprovalEntry, registerPendingApproval, consumePendingApproval, toSessionPausedAction } from './pending-approval-registry';
 
-type PendingApprovalMetadata = {
-  approvalRequired: true;
-  toolName: string;
-  agentId: string;
-  sessionId?: string;
-  requestedAt: string;
-  toolExecutionId: string;
-  arguments: any;
-  resolvedToolId?: string | null;
-};
 import { AGENT_BUILDER } from './defaults/agent-builder-agent';
 import { BROWSER_EXPLORER } from './defaults/browser-explorer-agent';
 import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
@@ -1011,28 +1001,32 @@ export class AgentManagementService {
 
         if (requiresApproval && !approvalBypassed) {
           const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
-          const approvalMetadata: PendingApprovalMetadata = {
-            approvalRequired: true,
-            toolName,
-            agentId,
-            sessionId: requestSessionId,
-            requestedAt: new Date().toISOString(),
+          const pendingEntry: PendingApprovalEntry = {
             toolExecutionId: crypto.randomUUID(),
+            agentId,
+            toolName,
+            resolvedToolId,
             arguments: args,
-            resolvedToolId
+            sessionId: requestSessionId,
+            sessionPath,
+            requestedAt: new Date().toISOString(),
+            status: 'pending'
           };
 
           if (sessionPath) {
-            await this.logPendingApproval(agentId, toolName, args, approvalMetadata, sessionPath);
+            await this.logPendingApproval(agentId, toolName, args, pendingEntry, sessionPath);
           }
+
+          registerPendingApproval(pendingEntry);
+          const pausedAction = toSessionPausedAction(pendingEntry);
 
           if (requestSessionId) {
             const emitted = emitEventToSession(requestSessionId, {
-              type: 'tool_approval_required',
-              data: approvalMetadata
+              type: 'paused_action_created',
+              data: pausedAction
             });
             if (!emitted) {
-              console.warn('⚠️ [AgentManagementService] Failed to emit approval event to session:', requestSessionId);
+              console.warn('⚠️ [AgentManagementService] Failed to emit paused action event to session:', requestSessionId);
             }
 
             const killed = killProcessBySessionId(requestSessionId);
@@ -1044,13 +1038,15 @@ export class AgentManagementService {
             }
           }
 
-          console.log('⏸️ [AgentManagementService] Tool execution paused for approval (stream):', {
+          console.log('⏸️ [AgentManagementService] Tool execution paused pending approval (stream):', {
             toolName,
             agentId,
-            sessionId: requestSessionId
+            sessionId: requestSessionId,
+            toolExecutionId: pendingEntry.toolExecutionId
           });
 
-          // Do not send JSON-RPC response – terminate stream quietly
+          // Notify SSE client that execution is paused awaiting approval
+          res.write(`data: ${JSON.stringify({ type: 'paused_action_created', data: pausedAction })}\n\n`);
           res.end();
           return;
         }
@@ -1115,28 +1111,32 @@ export class AgentManagementService {
       } else {
         if (requiresApproval && !approvalBypassed) {
           const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
-          const approvalMetadata: PendingApprovalMetadata = {
-            approvalRequired: true,
-            toolName,
-            agentId,
-            sessionId: requestSessionId,
-            requestedAt: new Date().toISOString(),
+          const pendingEntry: PendingApprovalEntry = {
             toolExecutionId: crypto.randomUUID(),
+            agentId,
+            toolName,
+            resolvedToolId,
             arguments: args,
-            resolvedToolId
+            sessionId: requestSessionId,
+            sessionPath,
+            requestedAt: new Date().toISOString(),
+            status: 'pending'
           };
 
           if (sessionPath) {
-            await this.logPendingApproval(agentId, toolName, args, approvalMetadata, sessionPath);
+            await this.logPendingApproval(agentId, toolName, args, pendingEntry, sessionPath);
           }
+
+          registerPendingApproval(pendingEntry);
+          const pausedAction = toSessionPausedAction(pendingEntry);
 
           if (requestSessionId) {
             const emitted = emitEventToSession(requestSessionId, {
-              type: 'tool_approval_required',
-              data: approvalMetadata
+              type: 'paused_action_created',
+              data: pausedAction
             });
             if (!emitted) {
-              console.warn('⚠️ [AgentManagementService] Failed to emit approval event to session:', requestSessionId);
+              console.warn('⚠️ [AgentManagementService] Failed to emit paused action event to session:', requestSessionId);
             }
 
             const killed = killProcessBySessionId(requestSessionId);
@@ -1148,10 +1148,11 @@ export class AgentManagementService {
             }
           }
 
-          console.log('⏸️ [AgentManagementService] Tool execution paused for approval:', {
+          console.log('⏸️ [AgentManagementService] Tool execution paused pending approval:', {
             toolName,
             agentId,
-            sessionId: requestSessionId
+            sessionId: requestSessionId,
+            toolExecutionId: pendingEntry.toolExecutionId
           });
 
           const pendingResponse: JSONRPCResponse = {
@@ -1159,7 +1160,17 @@ export class AgentManagementService {
             id: req.body.id || null,
             result: {
               status: 'pending_approval',
-              approval: approvalMetadata
+              approval: {
+                approvalRequired: true,
+                toolName,
+                agentId,
+                sessionId: requestSessionId,
+                requestedAt: pendingEntry.requestedAt,
+                toolExecutionId: pendingEntry.toolExecutionId,
+                arguments: args,
+                resolvedToolId
+              },
+              pausedAction
             }
           };
 
@@ -1386,7 +1397,7 @@ export class AgentManagementService {
     agentId: string,
     toolName: string,
     args: any,
-    approvalMetadata: PendingApprovalMetadata,
+    pendingEntry: PendingApprovalEntry,
     sessionPath: string
   ): Promise<void> {
     try {
@@ -1400,16 +1411,16 @@ export class AgentManagementService {
       const toolLogEntry = {
         role: 'tool',
         tool_name: toolName,
-        tool_use_id: approvalMetadata.toolExecutionId,
+        tool_use_id: pendingEntry.toolExecutionId,
         content: 'PENDING_APPROVAL',
         arguments: args,
         is_error: false,
-        timestamp: approvalMetadata.requestedAt,
+        timestamp: pendingEntry.requestedAt,
         metadata: {
           provider: 'mcp',
           agentId,
           mode: 'one-shot',
-          approvalStatus: 'pending'
+          approvalStatus: pendingEntry.status
         }
       };
 
@@ -1420,8 +1431,8 @@ export class AgentManagementService {
         fs.mkdirSync(toolUseDir, { recursive: true });
       }
 
-      const timestamp = approvalMetadata.requestedAt.replace(/:/g, '-').replace(/\./g, '-');
-      const toolFileName = `${timestamp}_${approvalMetadata.toolExecutionId}.json`;
+      const timestamp = pendingEntry.requestedAt.replace(/:/g, '-').replace(/\./g, '-');
+      const toolFileName = `${timestamp}_${pendingEntry.toolExecutionId}.json`;
       const toolFilePath = path.join(toolUseDir, toolFileName);
 
       const toolFileData = {
@@ -1435,29 +1446,21 @@ export class AgentManagementService {
         },
         isError: false,
         approvalRequired: true,
-        metadata: approvalMetadata
+        metadata: pendingEntry
       };
 
       fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
       console.log(`📝 [AgentManagementService] Logged pending approval to tool-use: ${toolFileName}`);
-
-      registerPendingApproval({
-        toolExecutionId: approvalMetadata.toolExecutionId,
-        agentId,
-        toolName,
-        resolvedToolId: approvalMetadata.resolvedToolId || toolName,
-        arguments: args,
-        sessionId: approvalMetadata.sessionId,
-        sessionPath,
-        requestedAt: approvalMetadata.requestedAt
-      });
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to log pending approval:', error);
     }
   }
 
   async approvePendingTool(agentId: string, toolExecutionId: string): Promise<CallToolResult> {
-    const entry = consumePendingApproval(toolExecutionId);
+    const entry = consumePendingApproval(toolExecutionId, {
+      status: 'approved',
+      resolvedAt: new Date().toISOString()
+    });
     if (!entry || entry.agentId !== agentId) {
       throw new Error(`Pending approval not found for toolExecutionId ${toolExecutionId}`);
     }
@@ -1475,13 +1478,30 @@ export class AgentManagementService {
       await this.logToolExecution(agentId, resolvedToolId, toolArgs, result, sessionPath);
     }
 
+    const pausedAction = toSessionPausedAction(entry);
+
+    console.log('▶️ [AgentManagementService] Paused action approved:', {
+      toolExecutionId,
+      agentId,
+      sessionId,
+      toolName: resolvedToolId
+    });
+
     if (sessionId) {
       emitEventToSession(sessionId, {
-        type: 'tool_approval_resolved',
+        type: 'paused_action_resolved',
         data: {
-          toolExecutionId,
-          status: 'approved',
+          action: pausedAction,
           result
+        }
+      });
+
+      emitEventToSession(sessionId, {
+        type: 'session_resume',
+        data: {
+          action: pausedAction,
+          toolResult: result,
+          resumedAt: new Date().toISOString()
         }
       });
     }
@@ -1490,7 +1510,11 @@ export class AgentManagementService {
   }
 
   async rejectPendingTool(agentId: string, toolExecutionId: string, reason?: string): Promise<void> {
-    const entry = consumePendingApproval(toolExecutionId);
+    const entry = consumePendingApproval(toolExecutionId, {
+      status: 'rejected',
+      resolvedAt: new Date().toISOString(),
+      message: reason
+    });
     if (!entry || entry.agentId !== agentId) {
       throw new Error(`Pending approval not found for toolExecutionId ${toolExecutionId}`);
     }
@@ -1506,12 +1530,30 @@ export class AgentManagementService {
       }, sessionPath);
     }
 
+    const pausedAction = toSessionPausedAction(entry);
+
+    console.log('🛑 [AgentManagementService] Paused action rejected:', {
+      toolExecutionId,
+      agentId,
+      sessionId,
+      toolName: resolvedToolId,
+      reason: reason || 'User rejected the request.'
+    });
+
     if (sessionId) {
       emitEventToSession(sessionId, {
-        type: 'tool_approval_resolved',
+        type: 'paused_action_resolved',
         data: {
-          toolExecutionId,
-          status: 'rejected',
+          action: pausedAction,
+          reason: reason || 'User rejected the request.'
+        }
+      });
+
+      emitEventToSession(sessionId, {
+        type: 'session_resume',
+        data: {
+          action: pausedAction,
+          resumedAt: new Date().toISOString(),
           reason: reason || 'User rejected the request.'
         }
       });

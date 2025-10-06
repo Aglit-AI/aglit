@@ -251,6 +251,7 @@ export function createSessionHistoryRouter(
       const summaries = result.conversations.map(conv => {
         const fullConv = conv as any;
         const hasPendingApproval = Boolean((fullConv?.metadata && fullConv.metadata.hasPendingApproval) || false);
+        const pausedAction = fullConv?.pausedAction ?? null;
         return {
           id: conv.id,
           agentId: conv.agentId,
@@ -261,6 +262,7 @@ export function createSessionHistoryRouter(
           toolExecutionCount: 0, // Not included in summary mode
           hasErrors: false, // Not included in summary mode
           hasPendingApproval,
+          pausedAction,
           preview: undefined // Not included in summary mode
         };
       });

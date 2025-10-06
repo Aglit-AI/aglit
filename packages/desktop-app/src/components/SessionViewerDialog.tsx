@@ -1,4 +1,4 @@
-import { AgentConfig, SessionConversation } from '@aglit-ai/types';
+import { AgentConfig, SessionConversation, SessionPausedAction } from '@aglit-ai/types';
 import { AlertTriangle, Bot, ChevronDown, ChevronUp, MessageCircle, Send, Wrench, X } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -57,13 +57,7 @@ interface SessionViewerDialogProps {
   builderSyncing?: boolean;
   onTestTool?: (tool: MCPTool) => void;
   onTestAgent?: (agent: AgentConfig, initialMessage?: string) => void;
-  pendingToolApproval?: {
-    toolExecutionId: string;
-    toolName: string;
-    arguments: Record<string, any>;
-    timestamp: Date;
-    resolvedToolId?: string | null;
-  } | null;
+  pendingToolApproval?: SessionPausedAction | null;
   onApproveTool?: (toolExecutionId: string) => Promise<void>;
   onRejectTool?: (toolExecutionId: string) => Promise<void>;
 }
@@ -119,17 +113,9 @@ export function SessionViewerDialog({
   // Extract system prompt from messages to display at top
   const systemPrompt = useMemo(() => {
     if (!session?.messages) {
-      console.log('🔍 [SessionViewerDialog] No messages in session');
       return null;
     }
-    console.log(`🔍 [SessionViewerDialog] Session has ${session.messages.length} messages`);
     const systemMessage = session.messages.find(msg => msg.role === 'system');
-    if (systemMessage) {
-      console.log(`✅ [SessionViewerDialog] Found system message: ${systemMessage.content.substring(0, 100)}...`);
-    } else {
-      console.log('❌ [SessionViewerDialog] No system message found in messages');
-      console.log('   Message roles:', session.messages.map(m => m.role).join(', '));
-    }
     return systemMessage?.content || null;
   }, [session?.messages]);
 
@@ -150,28 +136,20 @@ export function SessionViewerDialog({
     }
 
     if (session.toolExecutions) {
-      console.log(`🔍 [SessionViewerDialog] Received ${session.toolExecutions.length} tool executions:`, session.toolExecutions);
-
       // Filter out MCP-captured tool executions (duplicates from Claude Desktop)
       // Only filter for Claude - Codex needs these for display
       const isClaudeProvider = session.metadata?.provider === 'claude';
       const filteredExecutions = session.toolExecutions.filter(execution => {
         const isMCPCapture = execution.metadata?.capturedFromMCPServer === true;
         if (isClaudeProvider && isMCPCapture) {
-          console.log(`🔧 [SessionViewerDialog] Hiding MCP-captured duplicate for Claude: ${execution.toolName}`);
           return false;
         }
         return true;
       });
 
       filteredExecutions.forEach(execution => {
-        console.log(`🔧 [SessionViewerDialog] Tool: ${execution.toolName}, args:`, execution.arguments, 'result:', execution.result);
         items.push({ type: 'tool', timestamp: new Date(execution.timestamp), data: execution });
       });
-
-      console.log(`🔧 [SessionViewerDialog] Showing ${filteredExecutions.length}/${session.toolExecutions.length} tools (filtered ${session.toolExecutions.length - filteredExecutions.length} MCP duplicates for ${session.metadata?.provider || 'unknown'})`);
-    } else {
-      console.log(`⚠️  [SessionViewerDialog] No toolExecutions in session`);
     }
 
     items.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
@@ -197,7 +175,11 @@ export function SessionViewerDialog({
     if (!pendingToolApproval) {
       return false;
     }
-    const toolName = (pendingToolApproval.resolvedToolId || pendingToolApproval.toolName || '').toLowerCase();
+    const toolName = (
+      pendingToolApproval.tool.resolvedId ||
+      pendingToolApproval.tool.name ||
+      ''
+    ).toLowerCase();
     return BUILDER_ACTION_KEYWORDS.some(keyword => toolName.includes(keyword));
   }, [pendingToolApproval]);
 
@@ -550,13 +532,18 @@ export function SessionViewerDialog({
     );
 
     const isPendingApproval = Boolean(
-      pendingToolApproval?.toolExecutionId === execution.id ||
+      pendingToolApproval?.id === execution.id ||
       (execution.requiresApproval && execution.approvalStatus === 'pending')
     );
     const showApprovalControls = Boolean(
-      pendingToolApproval?.toolExecutionId === execution.id &&
+      pendingToolApproval?.id === execution.id &&
       onApproveTool &&
       onRejectTool
+    );
+
+    const isResolving = Boolean(
+      pendingToolApproval?.id === execution.id &&
+      pendingToolApproval?.status === 'approved'
     );
 
     return (
@@ -565,7 +552,6 @@ export function SessionViewerDialog({
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
             <span className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-900/60 px-2 py-0.5 font-semibold text-[11px] uppercase tracking-wide">
               <Wrench size={12} className="text-slate-200" />
-              <span>Tool</span>
             </span>
             <span className="font-semibold text-slate-200">
               {execution.toolName || 'Unnamed tool'}
@@ -584,9 +570,21 @@ export function SessionViewerDialog({
               <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-red-200">
                 Error
               </span>
-            ) : (
+            ) : isPendingApproval ? (
+              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-200">
+                Pending
+              </span>
+            ) : execution.approvalStatus === 'pending' ? (
+              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-blue-500/40 bg-blue-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-blue-200">
+                Pending
+              </span>
+            ) : execution.approvalStatus === 'approved' || execution.result ? (
               <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-200">
                 Done
+              </span>
+            ) : (
+              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-slate-500/40 bg-slate-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-200">
+                Pending
               </span>
             )}
           </div>
@@ -619,18 +617,19 @@ export function SessionViewerDialog({
             )}
           </div>
 
-          <div className="mt-3 rounded-lg border border-slate-700/40 bg-slate-900/40">
+          {!(isPendingApproval || !execution.result) && (
+            <div className="mt-3 rounded-lg border border-slate-700/40 bg-slate-900/40">
             <div className="flex items-center justify-between gap-2 border-b border-slate-700/40 px-3 py-2">
               <span className="text-[11px] uppercase tracking-wide text-slate-400">
                 Result
               </span>
-              <button
-                type="button"
-                className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
-                onClick={() => toggleToolExpanded(index)}
-              >
-                {isToolExpanded ? 'Collapse' : 'Expand'}
-              </button>
+                <button
+                  type="button"
+                  className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
+                  onClick={() => toggleToolExpanded(index)}
+                >
+                  {isToolExpanded ? 'Collapse' : 'Expand'}
+                </button>
             </div>
             <div className="px-4 py-3 text-sm text-slate-200">
               {isToolExpanded ? (
@@ -659,9 +658,10 @@ export function SessionViewerDialog({
                 <span className="text-slate-400 italic">No text result returned.</span>
               )}
             </div>
-          </div>
+            </div>
+          )}
 
-          {isToolExpanded && (
+          {isToolExpanded && execution.result && !isPendingApproval && (
             <div className="mt-3 flex justify-end">
               <button
                 type="button"
@@ -673,7 +673,7 @@ export function SessionViewerDialog({
             </div>
           )}
 
-          {showApprovalControls && (
+          {showApprovalControls && !isResolving && (
             <div className="mt-3 flex gap-2">
               <button
                 onClick={() => onApproveTool?.(execution.id)}
@@ -687,6 +687,17 @@ export function SessionViewerDialog({
               >
                 Reject
               </button>
+            </div>
+          )}
+
+          {isResolving && (
+            <div className="mt-3 flex items-center gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-xs text-blue-100">
+              <span className="flex gap-1">
+                <span className="w-2 h-2 bg-blue-300 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
+                <span className="w-2 h-2 bg-blue-300 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
+                <span className="w-2 h-2 bg-blue-300 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
+              </span>
+              <span className="leading-tight">Running approved tool…</span>
             </div>
           )}
 
@@ -855,11 +866,11 @@ export function SessionViewerDialog({
                 })}
               </div>
 
-              {isStreaming && (
-                <div className="flex justify-start mt-4">
-                  <div className="w-2/3 p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-                    <div className="flex items-center gap-2">
-                      <Bot size={14} className="text-emerald-400" />
+          {isStreaming && !pendingToolApproval && (
+            <div className="flex justify-start mt-4">
+              <div className="w-2/3 p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
+                <div className="flex items-center gap-2">
+                  <Bot size={14} className="text-emerald-400" />
                       <span className="text-xs font-semibold uppercase text-emerald-300">
                         {session.agentName}
                       </span>

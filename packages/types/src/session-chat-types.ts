@@ -7,6 +7,25 @@
  */
 
 /**
+ * Represents a pending or recently resolved action that paused the session flow
+ */
+export interface SessionPausedAction {
+  id: string;                          // Unique identifier for the paused action (tool execution id)
+  type: 'tool';                        // Kind of action that is paused (currently only tool execution)
+  status: 'pending' | 'approved' | 'rejected'; // Current status for the paused action lifecycle
+  createdAt: Date;                     // When the action was paused awaiting user input
+  updatedAt?: Date;                    // When the action was resolved (approved/rejected)
+  agentId: string;                     // Agent owning the paused action
+  sessionId?: string;                  // Session that contains the paused action (may be absent for detached flows)
+  tool: {
+    name: string;                      // Requested tool name (as emitted by the provider)
+    resolvedId?: string | null;        // Canonical tool identifier once resolved
+    arguments: Record<string, any>;    // Tool arguments payload captured when paused
+  };
+  message?: string;                    // Optional human readable description surfaced to the UI
+}
+
+/**
  * Represents a complete conversation session reconstructed from filesystem data
  */
 export interface SessionConversation {
@@ -19,6 +38,7 @@ export interface SessionConversation {
   title: string;                       // Generated from first message or tool use
   messages: SessionMessage[];          // Chronological conversation messages
   toolExecutions: ToolExecutionRecord[]; // Tool execution history
+  pausedAction?: SessionPausedAction | null; // Currently paused action awaiting approval (if any)
   metadata: {                          // Session metadata
     project?: string;                  // Working directory/project path
     totalToolCalls?: number;           // Total number of tool executions
@@ -72,6 +92,7 @@ export interface ConversationSummary {
   toolExecutionCount: number;
   hasErrors: boolean;
   hasPendingApproval?: boolean;
+  pausedAction?: SessionPausedAction | null;
   preview?: string;                    // First user message preview
 }
 

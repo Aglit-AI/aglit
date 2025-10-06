@@ -51,7 +51,6 @@ export function useAuth(): UseAuthResult {
     } catch (error) {
       // User not authenticated, stay as null
       setUser(null);
-      console.log('🔐 No existing user session found');
     }
   }, [resolveElectronInvoke]);
 

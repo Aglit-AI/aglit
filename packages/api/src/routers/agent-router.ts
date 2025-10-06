@@ -2760,6 +2760,44 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
     }
   };
 
+  const initializeSessionHandler = async (req: Request, res: Response) => {
+    try {
+      const { agentId } = req.params;
+      const { provider, model } = (req.body ?? {}) as { provider?: string; model?: string };
+
+      const sessionId = crypto.randomUUID();
+      const normalizedProvider = provider === 'codex' ? 'codex' : 'claude';
+      const normalizedModel = typeof model === 'string' && model.trim() ? model.trim() : null;
+
+      const sessionPath = storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId]);
+      await fs.mkdir(sessionPath, { recursive: true });
+
+      const sessionConfigPath = path.join(sessionPath, 'session-config.json');
+      const now = new Date().toISOString();
+      const sessionConfig = {
+        provider: normalizedProvider,
+        model: normalizedModel,
+        createdAt: now,
+        updatedAt: now
+      };
+
+      await fs.writeFile(sessionConfigPath, JSON.stringify(sessionConfig, null, 2), 'utf-8');
+
+      res.json({
+        success: true,
+        sessionId,
+        provider: normalizedProvider,
+        model: normalizedModel
+      });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to initialize session:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to initialize session'
+      });
+    }
+  };
+
   // No dynamic agent management needed
 
   // Register all routes
@@ -2819,6 +2857,11 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       method: 'POST',
       handler: executeOneShotHandler,
       streaming: true  // Enable SSE streaming for real-time output
+    },
+    {
+      path: '/:agentId/sessions/init',
+      method: 'POST',
+      handler: initializeSessionHandler
     },
     {
       path: '/:agentId/configure-claude',

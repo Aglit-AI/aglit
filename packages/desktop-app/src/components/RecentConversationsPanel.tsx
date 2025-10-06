@@ -1,9 +1,10 @@
-import { ConversationSummary } from '@aglit-ai/types';
+import { ConversationSummary, SessionPausedAction } from '@aglit-ai/types';
 import { AlertTriangle, MessageCircle } from 'lucide-react';
 import React from 'react';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import {
   ActiveSessionEntry,
+  ActivePausedAction,
   useSessionStreamingStore
 } from '../stores/sessionStreamingStore';
 
@@ -38,12 +39,18 @@ export function RecentConversationsPanel({
 
   // Refresh conversations when sessions complete
   React.useEffect(() => {
-    const currentActiveCount = Object.keys(activeSessions).length;
+    const currentActiveIds = Object.keys(activeSessions);
+    const currentActiveCount = currentActiveIds.length;
     const prevActiveCount = prevActiveCountRef.current;
 
     // If we went from having active sessions to none, a session just completed
     if (prevActiveCount > 0 && currentActiveCount === 0) {
       console.log('🔄 [RecentConversations] Session completed, refreshing list');
+      loadRecentConversations(20);
+    }
+
+    // If a session disappeared (approval completed elsewhere), ensure it’s removed
+    if (prevActiveCount > currentActiveCount) {
       loadRecentConversations(20);
     }
 
@@ -70,6 +77,43 @@ export function RecentConversationsPanel({
   };
 
   const displaySummaries = React.useMemo(() => {
+    const convertPausedAction = (
+      input: ActivePausedAction | SessionPausedAction | null | undefined
+    ): SessionPausedAction | null => {
+      if (!input) {
+        return input ?? null;
+      }
+
+      if (input.createdAt instanceof Date) {
+        return input as SessionPausedAction;
+      }
+
+      const createdAt = typeof input.createdAt === 'string'
+        ? new Date(input.createdAt)
+        : new Date(input.createdAt ?? Date.now());
+      const updatedAt = input.updatedAt
+        ? typeof input.updatedAt === 'string'
+          ? new Date(input.updatedAt)
+          : new Date(input.updatedAt)
+        : undefined;
+
+      return {
+        id: input.id,
+        type: input.type,
+        status: input.status,
+        createdAt,
+        updatedAt,
+        agentId: input.agentId || 'unknown-agent',
+        sessionId: input.sessionId,
+        tool: {
+          name: input.tool.name,
+          resolvedId: input.tool.resolvedId,
+          arguments: input.tool.arguments
+        },
+        message: input.message
+      };
+    };
+
     const entries = new Map<string, {
       summary: ConversationSummary;
       isActive: boolean;
@@ -97,6 +141,11 @@ export function RecentConversationsPanel({
     Object.entries(activeSessions).forEach(([sessionId, activeEntry]) => {
       const existing = entries.get(sessionId);
       const lastActivity = activeEntry.lastActivity ?? activeEntry.startedAt;
+      const pausedAction = convertPausedAction(activeEntry.pausedAction) ?? existing?.summary.pausedAction ?? null;
+      const pendingFlag = pausedAction
+        ? true
+        : activeEntry.hasPendingApproval ?? existing?.summary.hasPendingApproval ?? false;
+
       const syntheticSummary: ConversationSummary = existing?.summary ?? {
         id: sessionId,
         agentId: activeEntry.agentId || 'unknown-agent',
@@ -106,11 +155,11 @@ export function RecentConversationsPanel({
         messageCount: 0,
         toolExecutionCount: 0,
         hasErrors: false,
-        hasPendingApproval: activeEntry.hasPendingApproval,
+        hasPendingApproval: pendingFlag,
+        pausedAction,
         preview: undefined
       };
 
-      const pendingFlag = activeEntry.hasPendingApproval ?? existing?.summary.hasPendingApproval ?? false;
       const mergedSummary = existing
         ? {
             ...existing.summary,
@@ -119,9 +168,10 @@ export function RecentConversationsPanel({
             lastActivity: activeEntry.lastActivity
               ? coerceDate(activeEntry.lastActivity)
               : existing.summary.lastActivity,
-            hasPendingApproval: pendingFlag
+            hasPendingApproval: pendingFlag,
+            pausedAction
           }
-        : { ...syntheticSummary, hasPendingApproval: pendingFlag };
+        : { ...syntheticSummary, hasPendingApproval: pendingFlag, pausedAction };
 
       entries.set(sessionId, {
         summary: mergedSummary,

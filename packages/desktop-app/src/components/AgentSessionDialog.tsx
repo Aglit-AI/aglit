@@ -1,5 +1,5 @@
 import analyticsService from '@/analytics';
-import { AgentConfig, SessionConversation } from '@aglit-ai/types';
+import { AgentConfig, SessionConversation, SessionPausedAction, ToolName } from '@aglit-ai/types';
 import { Play } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -368,21 +368,17 @@ export function AgentSessionDialog({
   >(null);
   const [abortController, setAbortController] = useState<AbortController | null>(null);
   const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
-  const [pendingToolApproval, setPendingToolApproval] = useState<{
-    toolExecutionId: string;
-    toolName: string;
-    arguments: Record<string, any>;
-    timestamp: Date;
-    resolvedToolId?: string | null;
-  } | null>(null);
+  const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
   const streamCleanupRef = useRef<(() => void) | null>(null);
   const cancelRequestedRef = useRef(false);
   const codexStreamBufferRef = useRef('');
   const approvalPauseRef = useRef(false);
+  const awaitingApprovalRef = useRef(false);
   const autoLaunchTriggeredRef = useRef(false);
   const activeStreamStorageKeyRef = useRef<string | null>(null);
   const activeStreamingSessionIdRef = useRef<string | null>(null);
   const initialMessageRef = useRef(initialMessage || '');
+  const lastProcessedInitialSessionRef = useRef<string | null>(null);
   const targetRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const builderRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [targetInfo, setTargetInfo] = useState<{
@@ -399,7 +395,6 @@ export function AgentSessionDialog({
   const agent = agents.find(a => a.id === agentId);
   const markSessionActive = useSessionStreamingStore(state => state.markActive);
   const markSessionComplete = useSessionStreamingStore(state => state.markComplete);
-  const replaceActiveSessionId = useSessionStreamingStore(state => state.replaceSessionId);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const agentName = agent?.name || agentId;
 
@@ -1038,31 +1033,54 @@ export function AgentSessionDialog({
       .find(execution => execution?.approvalStatus === 'pending' || execution?.result === 'PENDING_APPROVAL');
 
     if (pendingExecution) {
-      setPendingToolApproval(prev => {
-        if (prev && prev.toolExecutionId === pendingExecution.id) {
-          return prev;
-        }
-        return {
-          toolExecutionId: pendingExecution.id,
-          toolName: pendingExecution.toolName,
-          arguments: pendingExecution.arguments || {},
-          timestamp: new Date(pendingExecution.timestamp || Date.now()),
-          resolvedToolId: pendingExecution.toolName
-        };
-      });
+      const metadata = pendingExecution.metadata as Record<string, any> | undefined;
+      const resolvedId = metadata && typeof metadata.resolvedToolId === 'string'
+        ? metadata.resolvedToolId
+        : pendingExecution.toolName;
+      const message = metadata && typeof metadata.message === 'string'
+        ? metadata.message
+        : undefined;
+      const pendingAction: SessionPausedAction = {
+        id: pendingExecution.id,
+        type: 'tool',
+        status: 'pending',
+        createdAt: pendingExecution.timestamp instanceof Date
+          ? pendingExecution.timestamp
+          : new Date(pendingExecution.timestamp ?? Date.now()),
+        agentId: session.agentId,
+        sessionId: session.id,
+        tool: {
+          name: pendingExecution.toolName,
+          resolvedId,
+          arguments: pendingExecution.arguments || {}
+        },
+        message
+      };
+
+      awaitingApprovalRef.current = true;
+      setPendingToolApproval(prev => (prev && prev.id === pendingExecution.id ? prev : pendingAction));
       approvalPauseRef.current = true;
       const sessionKey = session.id;
       if (sessionKey) {
-        markSessionActive(sessionKey, { hasPendingApproval: true });
+        markSessionActive(sessionKey, { hasPendingApproval: true, pausedAction: pendingAction });
+      }
+    } else if (session.pausedAction && session.pausedAction.status === 'pending') {
+      awaitingApprovalRef.current = true;
+      setPendingToolApproval(prev => (prev && prev.id === session.pausedAction?.id ? prev : session.pausedAction || null));
+      approvalPauseRef.current = true;
+      if (session.pausedAction?.sessionId) {
+        markSessionActive(session.pausedAction.sessionId, { hasPendingApproval: true, pausedAction: session.pausedAction });
       }
     } else {
       approvalPauseRef.current = false;
+      awaitingApprovalRef.current = false;
       setPendingToolApproval(null);
       if (session.id) {
-        markSessionActive(session.id, { hasPendingApproval: false });
+        markSessionActive(session.id, { hasPendingApproval: false, pausedAction: null });
+        markSessionComplete(session.id);
       }
     }
-  }, [currentSession]);
+  }, [currentSession, markSessionActive]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -1077,8 +1095,6 @@ export function AgentSessionDialog({
     if (autoLaunchInFlight) {
       return;
     }
-
-    autoLaunchTriggeredRef.current = false;
 
     if (streamCleanupRef.current) {
       streamCleanupRef.current();
@@ -1153,7 +1169,9 @@ export function AgentSessionDialog({
       }
 
       // If this session is still actively streaming, restore the streaming UI state
-      const activeEntry = activeSessions[initialSession.id];
+      // Use getState() to read current value without subscribing to changes
+      const currentActiveSessions = useSessionStreamingStore.getState().activeSessions;
+      const activeEntry = currentActiveSessions[initialSession.id];
       const isSessionActive = Boolean(activeEntry);
       if (isSessionActive) {
         console.log('📋 [AgentSessionDialog] Reopened active session:', initialSession.id);
@@ -1187,7 +1205,6 @@ export function AgentSessionDialog({
       setCurrentSession(newSession);
     }
   }, [
-    activeSessions,
     agentId,
     agentName,
     autoLaunch,
@@ -1327,6 +1344,10 @@ export function AgentSessionDialog({
   ]);
 
   const executeMessage = useCallback(async (overrideMessage?: string) => {
+    if (awaitingApprovalRef.current || pendingToolApproval) {
+      console.warn('⚠️ [AgentSessionDialog] Attempted to send while a tool approval is pending.');
+      return;
+    }
     approvalPauseRef.current = false;
     const sourceMessage = typeof overrideMessage === 'string' ? overrideMessage : message;
     const trimmedMessage = sourceMessage.trim();
@@ -1364,14 +1385,45 @@ export function AgentSessionDialog({
       : undefined;
     const modelForRequest = metadataModel;
     const existingSessionId = sessionId || currentSession?.id;
-    const effectiveSessionId = existingSessionId || crypto.randomUUID();
 
-    if (activeStreamingSessionIdRef.current && activeStreamingSessionIdRef.current !== effectiveSessionId) {
+    setLoading(true);
+
+    let sessionToUse = existingSessionId;
+
+    if (!sessionToUse) {
+      try {
+        const init = await api.call<{ success: boolean; sessionId?: string }>(
+          {
+            method: 'POST',
+            path: `/agents/${agentId}/sessions/init`,
+            body: {
+              provider: providerForRequest,
+              ...(modelForRequest ? { model: modelForRequest } : {})
+            }
+          }
+        );
+
+        if (init?.success && typeof init.sessionId === 'string' && init.sessionId.trim()) {
+          sessionToUse = init.sessionId.trim();
+        } else {
+          throw new Error('Session initialization failed');
+        }
+      } catch (initError) {
+        console.error('❌ [AgentSessionDialog] Failed to initialize session:', initError);
+        setLoading(false);
+        setAbortController(null);
+        setActiveStreamId(null);
+        alert(`Failed to start session: ${initError instanceof Error ? initError.message : 'Unknown error'}`);
+        return;
+      }
+    }
+
+    if (activeStreamingSessionIdRef.current && activeStreamingSessionIdRef.current !== sessionToUse) {
       markSessionComplete(activeStreamingSessionIdRef.current);
     }
 
-    activeStreamingSessionIdRef.current = effectiveSessionId;
-    let trackedSessionId = effectiveSessionId;
+    activeStreamingSessionIdRef.current = sessionToUse;
+    let trackedSessionId = sessionToUse;
 
     try {
       if (streamCleanupRef.current) {
@@ -1381,7 +1433,6 @@ export function AgentSessionDialog({
 
       cancelRequestedRef.current = false;
 
-      setLoading(true);
       setStreamingOutput('');
       setThinkingLog([]);
       setDelegateSessionState(null);
@@ -1392,13 +1443,13 @@ export function AgentSessionDialog({
         provider: providerForRequest,
         source: existingSessionId ? 'agent_session_dialog_follow_up' : 'agent_session_dialog',
         timestamp: Date.now(),
-        session_id: effectiveSessionId
+        session_id: sessionToUse
       });
 
       console.log('🚀 [AgentSessionDialog] Sending message', {
         agentId,
         provider: providerForRequest,
-        sessionId: effectiveSessionId
+        sessionId: sessionToUse
       });
 
       const sourceSession = currentSession ?? persistedSessionRef.current;
@@ -1406,7 +1457,7 @@ export function AgentSessionDialog({
       const baseSession: SessionConversation = sourceSession
         ? {
             ...sourceSession,
-            id: sourceSession.id || effectiveSessionId,
+            id: sourceSession.id || sessionToUse,
             lastActivity: new Date(),
             metadata: {
               ...sourceSession.metadata,
@@ -1421,10 +1472,11 @@ export function AgentSessionDialog({
                 timestamp: new Date()
               }
             ],
-            toolExecutions: sourceSession.toolExecutions ? [...sourceSession.toolExecutions] : []
+            toolExecutions: sourceSession.toolExecutions ? [...sourceSession.toolExecutions] : [],
+            pausedAction: sourceSession.pausedAction ?? null
           }
         : {
-            id: effectiveSessionId,
+            id: sessionToUse,
             agentId,
             agentName,
             sessionPath: '',
@@ -1439,6 +1491,7 @@ export function AgentSessionDialog({
               }
             ],
             toolExecutions: [],
+            pausedAction: null,
             metadata: {
               provider: providerForRequest,
               ...(modelForRequest ? { model: modelForRequest } : {})
@@ -1446,8 +1499,7 @@ export function AgentSessionDialog({
         };
 
       persistedSessionRef.current = baseSession;
-
-      markSessionActive(effectiveSessionId, {
+      markSessionActive(sessionToUse, {
         agentId,
         agentName,
         title: baseSession.title,
@@ -1455,7 +1507,20 @@ export function AgentSessionDialog({
         lastActivity: Date.now()
       });
 
-      setSessionId(effectiveSessionId);
+      setSessionId(sessionToUse);
+
+      if (existingSessionId) {
+        markSessionActive(existingSessionId, {
+          agentId,
+          agentName,
+          title: baseSession.title,
+          provider: providerForRequest,
+          lastActivity: Date.now()
+        });
+        setSessionId(existingSessionId);
+      } else {
+        setSessionId(null);
+      }
       setCurrentSession(baseSession);
       if (enhancementTarget) {
         scheduleTargetRefresh();
@@ -1470,14 +1535,22 @@ export function AgentSessionDialog({
           return;
         }
 
+        if (event.type === 'tool_approval_required') {
+          event.type = 'paused_action_created';
+        } else if (event.type === 'tool_approval_resolved') {
+          event.type = 'paused_action_resolved';
+        }
+
         if (approvalPauseRef.current) {
           const allowedDuringPause = new Set([
-            'tool_approval_required',
+            'paused_action_created',
+            'paused_action_resolved',
+            'tool_approval_required', // backward compatibility with older events
+            'tool_approval_resolved',
             'tool_start',
             'tool_complete',
             'tool_error',
             'error',
-            'tool_approval_resolved',
             'complete'
           ]);
           if (!allowedDuringPause.has(event.type)) {
@@ -1625,29 +1698,53 @@ export function AgentSessionDialog({
           return;
         }
 
-        if (event.type === 'tool_approval_required') {
-          console.log('⏸️ [AgentSessionDialog] Tool approval required event received:', event.data);
+        if (event.type === 'paused_action_created') {
+          console.log('⏸️ [AgentSessionDialog] Paused action created:', event.data);
 
-          const approvalData = event.data || {};
-          const toolExecutionId = approvalData.toolExecutionId || approvalData.id || crypto.randomUUID();
-          const toolName = approvalData.toolName || approvalData.tool || 'unknown_tool';
+          const actionPayload = event.data || {};
+          const incomingSessionId = typeof actionPayload.sessionId === 'string' && actionPayload.sessionId.trim()
+            ? actionPayload.sessionId.trim()
+            : undefined;
+
+          if (incomingSessionId && incomingSessionId !== sessionToUse) {
+            console.warn('⚠️ [AgentSessionDialog] Paused action reported unexpected sessionId', {
+              expected: sessionToUse,
+              incoming: incomingSessionId
+            });
+          }
+
+          const normalizedIncomingId = incomingSessionId === sessionToUse ? incomingSessionId : undefined;
+
+          const sessionKey = normalizedIncomingId
+            || currentSession?.id
+            || sessionId;
+          const pausedAction: SessionPausedAction = {
+            id: actionPayload.id || actionPayload.toolExecutionId || crypto.randomUUID(),
+            type: 'tool',
+            status: actionPayload.status || 'pending',
+            createdAt: actionPayload.createdAt ? new Date(actionPayload.createdAt) : new Date(),
+            updatedAt: actionPayload.updatedAt ? new Date(actionPayload.updatedAt) : undefined,
+            agentId: actionPayload.agentId || agentId,
+            sessionId: sessionKey || undefined,
+            tool: {
+              name: actionPayload.tool?.name || actionPayload.toolName || 'unknown_tool',
+              resolvedId: actionPayload.tool?.resolvedId ?? actionPayload.resolvedToolId ?? null,
+              arguments: actionPayload.tool?.arguments ?? actionPayload.arguments ?? {}
+            },
+            message: typeof actionPayload.message === 'string' ? actionPayload.message : undefined
+          };
 
           approvalPauseRef.current = true;
+          awaitingApprovalRef.current = true;
+          setPendingToolApproval(pausedAction);
 
-          setPendingToolApproval({
-            toolExecutionId,
-            toolName,
-            arguments: approvalData.arguments || {},
-            timestamp: new Date(approvalData.timestamp || Date.now()),
-            resolvedToolId: approvalData.resolvedToolId || toolName
-          });
+          const normalizedSessionKey = sessionKey || sessionToUse;
 
-          // Stop streaming immediately so the LLM can't continue.
-          handleCancel({ silent: true, keepActive: true });
-
-          const sessionKey = currentSession?.id || sessionId || trackedSessionId;
-          if (sessionKey) {
-            markSessionActive(sessionKey, { hasPendingApproval: true });
+          if (normalizedSessionKey) {
+            trackedSessionId = normalizedSessionKey;
+            activeStreamingSessionIdRef.current = normalizedSessionKey;
+            setSessionId(prev => (prev === normalizedSessionKey ? prev : normalizedSessionKey));
+            markSessionActive(normalizedSessionKey, { hasPendingApproval: true, pausedAction });
           }
 
           setCurrentSession(prev => {
@@ -1655,28 +1752,41 @@ export function AgentSessionDialog({
             if (!snapshot) return prev;
 
             const toolExecutions = snapshot.toolExecutions ? [...snapshot.toolExecutions] : [];
-            const exists = toolExecutions.some(tool => tool.id === toolExecutionId);
+            const index = toolExecutions.findIndex(tool => tool.id === pausedAction.id);
 
-            if (!exists) {
-              toolExecutions.push({
-                id: toolExecutionId,
-                toolName,
-                arguments: approvalData.arguments || {},
-                result: null,
-                isError: false,
-                timestamp: new Date(approvalData.timestamp || Date.now()),
-                filePath: '',
-                duration: undefined,
-                metadata: approvalData.metadata || {},
-                requiresApproval: true,
-                approvalStatus: 'pending'
-              });
+            const pendingEntry = {
+              id: pausedAction.id,
+              toolName: pausedAction.tool.name,
+              arguments: pausedAction.tool.arguments,
+              result: null,
+              isError: false,
+              timestamp: pausedAction.createdAt,
+              filePath: '',
+              duration: undefined,
+              metadata: {
+                ...(toolExecutions[index]?.metadata || {}),
+                resolvedToolId: pausedAction.tool.resolvedId,
+                message: pausedAction.message
+              },
+              requiresApproval: true,
+              approvalStatus: 'pending'
+            } as any;
+
+            if (index === -1) {
+              toolExecutions.push(pendingEntry);
+            } else {
+              toolExecutions[index] = {
+                ...toolExecutions[index],
+                ...pendingEntry
+              };
             }
 
             const nextSession = {
               ...snapshot,
+              id: pausedAction.sessionId || snapshot.id,
               toolExecutions,
-              lastActivity: new Date()
+              lastActivity: new Date(),
+              pausedAction
             };
             persistedSessionRef.current = nextSession;
             return nextSession;
@@ -1685,30 +1795,205 @@ export function AgentSessionDialog({
           return;
         }
 
-        if (event.type === 'tool_approval_resolved') {
+        if (event.type === 'paused_action_resolved') {
           const data = event.data || {};
-          const toolExecutionId = data.toolExecutionId;
-          const status = data.status;
-          approvalPauseRef.current = false;
+          const resolvedActionPayload = data.action || {
+            toolExecutionId: data.toolExecutionId,
+            status: data.status,
+            toolName: data.toolName,
+            arguments: data.arguments,
+            resolvedToolId: data.resolvedToolId,
+            agentId: data.agentId,
+            sessionId: data.sessionId
+          };
+          const resolvedAction: SessionPausedAction | null = resolvedActionPayload
+            ? {
+                id: resolvedActionPayload.id || resolvedActionPayload.toolExecutionId || data.toolExecutionId,
+                type: 'tool',
+                status: resolvedActionPayload.status || data.status || 'approved',
+                createdAt: resolvedActionPayload.createdAt
+                  ? new Date(resolvedActionPayload.createdAt)
+                  : data.createdAt
+                    ? new Date(data.createdAt)
+                    : new Date(),
+                updatedAt: resolvedActionPayload.updatedAt
+                  ? new Date(resolvedActionPayload.updatedAt)
+                  : data.updatedAt
+                    ? new Date(data.updatedAt)
+                    : new Date(),
+                agentId: resolvedActionPayload.agentId || data.agentId || agentId,
+                sessionId:
+                  resolvedActionPayload.sessionId ||
+                  data.sessionId ||
+                  currentSession?.id ||
+                  sessionId ||
+                  trackedSessionId,
+                tool: {
+                  name:
+                    resolvedActionPayload.tool?.name ||
+                    resolvedActionPayload.toolName ||
+                    data.toolName ||
+                    'unknown_tool',
+                  resolvedId:
+                    resolvedActionPayload.tool?.resolvedId ??
+                    resolvedActionPayload.resolvedToolId ??
+                    data.resolvedToolId ??
+                    null,
+                  arguments:
+                    resolvedActionPayload.tool?.arguments ??
+                    resolvedActionPayload.arguments ??
+                    data.arguments ??
+                    {}
+                },
+                message:
+                  typeof resolvedActionPayload.message === 'string'
+                    ? resolvedActionPayload.message
+                    : typeof data.message === 'string'
+                      ? data.message
+                      : undefined
+              }
+            : null;
 
-          const sessionKey = currentSession?.id || sessionId || trackedSessionId;
-          if (sessionKey) {
-            markSessionActive(sessionKey, { hasPendingApproval: false });
+          approvalPauseRef.current = false;
+          awaitingApprovalRef.current = false;
+          setPendingToolApproval(null);
+
+          const incomingResolvedId = resolvedAction?.sessionId && resolvedAction.sessionId.trim()
+            ? resolvedAction.sessionId.trim()
+            : undefined;
+
+          if (incomingResolvedId && incomingResolvedId !== sessionToUse) {
+            console.warn('⚠️ [AgentSessionDialog] Paused action resolved with unexpected sessionId', {
+              expected: sessionToUse,
+              incoming: incomingResolvedId
+            });
           }
 
-          if (toolExecutionId) {
+          const normalizedIncomingResolvedId = incomingResolvedId === sessionToUse ? incomingResolvedId : undefined;
+
+          const sessionKey = normalizedIncomingResolvedId
+            || currentSession?.id
+            || sessionId
+            || sessionToUse;
+
+          const normalizedResolvedSessionKey = sessionKey;
+
+          if (normalizedResolvedSessionKey) {
+            markSessionActive(normalizedResolvedSessionKey, { hasPendingApproval: false, pausedAction: null });
+            markSessionComplete(normalizedResolvedSessionKey);
+            trackedSessionId = normalizedResolvedSessionKey;
+            activeStreamingSessionIdRef.current = normalizedResolvedSessionKey;
+            setSessionId(prev => (prev === normalizedResolvedSessionKey ? prev : normalizedResolvedSessionKey));
+          }
+
+          if (resolvedAction) {
             setCurrentSession(prev => {
               const snapshot = prev ?? persistedSessionRef.current;
               if (!snapshot) return prev;
               const toolExecutions = snapshot.toolExecutions ? [...snapshot.toolExecutions] : [];
-              const index = toolExecutions.findIndex(tool => tool.id === toolExecutionId);
+              const index = toolExecutions.findIndex(tool => tool.id === resolvedAction.id);
 
               if (index !== -1) {
                 toolExecutions[index] = {
                   ...toolExecutions[index],
-                  result: status === 'approved' ? data.result : toolExecutions[index].result,
+                  approvalStatus: resolvedAction.status,
+                  isError: resolvedAction.status === 'rejected',
+                  result: resolvedAction.status === 'approved' && data.result !== undefined
+                    ? data.result
+                    : toolExecutions[index].result,
+                  metadata: {
+                    ...(toolExecutions[index].metadata || {}),
+                    resolvedToolId: resolvedAction.tool.resolvedId,
+                    message: resolvedAction.message
+                  }
+                };
+              }
+
+              const nextSession = {
+                ...snapshot,
+                id: resolvedAction.sessionId || snapshot.id,
+                toolExecutions,
+                lastActivity: new Date(),
+                pausedAction: resolvedAction.status === 'pending' ? resolvedAction : null
+              };
+              persistedSessionRef.current = nextSession;
+              return nextSession;
+            });
+
+            const sessionToReload = resolvedAction.sessionId || currentSession?.id || sessionId;
+            if (sessionToReload) {
+              void (async () => {
+                try {
+                  await new Promise(resolve => setTimeout(resolve, 250));
+                  const result = await api.call<{
+                    success: boolean;
+                    conversation: SessionConversation;
+                  }>({
+                    method: 'GET',
+                    path: `/sessions/${sessionToReload}?agentId=${agentId}`
+                  });
+
+                  if (result.success && result.conversation) {
+                    const hasMessages = (result.conversation.messages?.length ?? 0) > 0;
+                    const hasTools = (result.conversation.toolExecutions?.length ?? 0) > 0;
+
+                    if (hasMessages || hasTools) {
+                      setCurrentSession(result.conversation);
+                    }
+                  }
+                } catch (reloadError) {
+                  console.warn('⚠️ [AgentSessionDialog] Failed to reload session after approval:', reloadError);
+                }
+              })();
+            }
+          }
+
+          if (resolvedAction && resolvedAction.status === 'rejected' && data.reason) {
+            console.log('🚫 [AgentSessionDialog] Tool action rejected:', data.reason);
+          }
+
+          return;
+        }
+
+        if (event.type === 'session_resume') {
+          const resumeData = event.data || {};
+          const resumeSessionId = (resumeData.sessionId && resumeData.sessionId.trim() === sessionToUse)
+            ? resumeData.sessionId.trim()
+            : currentSession?.id
+              || sessionId
+              || sessionToUse;
+
+          awaitingApprovalRef.current = false;
+          approvalPauseRef.current = false;
+          setPendingToolApproval(null);
+
+          if (resumeSessionId) {
+            markSessionActive(resumeSessionId, { hasPendingApproval: false, pausedAction: null });
+            markSessionComplete(resumeSessionId);
+          }
+
+          if (resumeData.action && resumeData.action.id) {
+            const toolExecutionId = resumeData.action.id;
+            const status = resumeData.action.status || 'approved';
+            setCurrentSession(prev => {
+              const snapshot = prev ?? persistedSessionRef.current;
+              if (!snapshot) {
+                return prev;
+              }
+              const toolExecutions = snapshot.toolExecutions ? [...snapshot.toolExecutions] : [];
+              const index = toolExecutions.findIndex(tool => tool.id === toolExecutionId);
+              if (index !== -1) {
+                toolExecutions[index] = {
+                  ...toolExecutions[index],
                   approvalStatus: status,
-                  isError: status === 'rejected'
+                  isError: status === 'rejected',
+                  result: status === 'approved' && resumeData.toolResult !== undefined
+                    ? resumeData.toolResult
+                    : toolExecutions[index].result,
+                  metadata: {
+                    ...(toolExecutions[index].metadata || {}),
+                    resumedAt: resumeData.resumedAt || new Date().toISOString()
+                  }
                 };
               }
 
@@ -1722,7 +2007,33 @@ export function AgentSessionDialog({
             });
           }
 
-          setPendingToolApproval(null);
+          void (async () => {
+            if (!resumeSessionId) {
+              return;
+            }
+
+            try {
+              await new Promise(resolve => setTimeout(resolve, 200));
+              const result = await api.call<{
+                success: boolean;
+                conversation: SessionConversation;
+              }>({
+                method: 'GET',
+                path: `/sessions/${resumeSessionId}?agentId=${agentId}`
+              });
+
+              if (result.success && result.conversation) {
+                setCurrentSession(result.conversation);
+                const convoProvider = result.conversation.metadata?.provider;
+                if (convoProvider === 'claude' || convoProvider === 'codex') {
+                  setSelectedProvider(convoProvider);
+                }
+              }
+            } catch (resumeError) {
+              console.warn('⚠️ [AgentSessionDialog] Failed to refresh session after resume:', resumeError);
+            }
+          })();
+
           return;
         }
 
@@ -1730,7 +2041,10 @@ export function AgentSessionDialog({
           console.log('🔧 [AgentSessionDialog] Tool execution started:', event.data);
 
           // Check if tool requires approval
-          const toolId = event.data?.toolName;
+          let toolId: ToolName | null = null;
+          if (typeof event.data?.toolName === 'string') {
+            toolId = event.data.toolName as ToolName;
+          }
           let requiresApproval = false;
 
           let resolvedToolId: string | null = null;
@@ -1750,21 +2064,7 @@ export function AgentSessionDialog({
           }
 
           if (requiresApproval) {
-            console.log('⚠️ [AgentSessionDialog] Tool requires approval:', toolId);
-
-            // Set pending approval first
-            setPendingToolApproval({
-              toolExecutionId: event.data.id,
-              toolName: event.data.toolName,
-              arguments: event.data.arguments,
-              timestamp: new Date(event.data.timestamp),
-              resolvedToolId: resolvedToolId || event.data.toolName
-            });
-
-            approvalPauseRef.current = true;
-
-            // Cancel the session using existing infrastructure immediately
-            handleCancel({ silent: true, keepActive: true });
+            console.log('⚠️ [AgentSessionDialog] Tool requires approval:', toolId ?? event.data?.toolName);
           }
 
           if (event.data?.toolName === 'delegate' || event.data?.toolName === 'delegate_task') {
@@ -1807,7 +2107,12 @@ export function AgentSessionDialog({
                 timestamp: new Date(event.data.timestamp),
                 filePath: '',
                 duration: undefined,
-                metadata: event.data.metadata,
+                metadata: requiresApproval
+                  ? {
+                      ...(event.data.metadata || {}),
+                      resolvedToolId: resolvedToolId || event.data.toolName
+                    }
+                  : event.data.metadata,
                 requiresApproval,
                 approvalStatus: requiresApproval ? 'pending' : undefined
               });
@@ -1935,10 +2240,17 @@ export function AgentSessionDialog({
           }
           console.log('✅ [AgentSessionDialog] Received complete event', event);
           streamedSessionId = event.sessionId;
-          if (event.sessionId && event.sessionId !== trackedSessionId) {
-            replaceActiveSessionId(trackedSessionId, event.sessionId);
-            trackedSessionId = event.sessionId;
+          if (event.sessionId && event.sessionId !== sessionToUse) {
+            console.warn('⚠️ [AgentSessionDialog] Complete event reported unexpected sessionId', {
+              expected: sessionToUse,
+              incoming: event.sessionId
+            });
+          }
+
+          if (event.sessionId) {
             activeStreamingSessionIdRef.current = event.sessionId;
+            trackedSessionId = event.sessionId;
+            setSessionId(prev => (prev === event.sessionId ? prev : event.sessionId));
           }
           console.log('✅ [AgentSessionDialog] Session completed', event);
 
@@ -1977,7 +2289,7 @@ export function AgentSessionDialog({
       if (hasIpcExecuteOneShot) {
         const streamId = `agents:execute-one-shot:${crypto.randomUUID()}`;
         setActiveStreamId(streamId);
-        markSessionActive(effectiveSessionId, { streamId });
+        markSessionActive(sessionToUse, { streamId });
 
         const unsubscribe = electronAPI!.agentSessions.onExecuteOneShotStream(
           streamId,
@@ -2002,7 +2314,7 @@ export function AgentSessionDialog({
             agentId,
             provider: providerForRequest,
             query: messageContent,
-            sessionId: effectiveSessionId,
+            sessionId: sessionToUse,
             streamId
           });
         } finally {
@@ -2029,7 +2341,7 @@ export function AgentSessionDialog({
           body: JSON.stringify({
             provider: providerForRequest,
             query: messageContent,
-            sessionId: effectiveSessionId,
+            sessionId: sessionToUse,
             ...(modelForRequest ? { model: modelForRequest } : {})
           }),
           signal: controller.signal
@@ -2083,7 +2395,7 @@ export function AgentSessionDialog({
         return;
       }
 
-      const finalSessionId = streamedSessionId || trackedSessionId || effectiveSessionId;
+      const finalSessionId = streamedSessionId || trackedSessionId || sessionToUse;
       setSessionId(finalSessionId);
 
       if (!approvalPauseRef.current) {
@@ -2098,10 +2410,17 @@ export function AgentSessionDialog({
           });
 
           if (result.success && result.conversation) {
-            setCurrentSession(result.conversation);
-            const convoProvider = result.conversation.metadata?.provider;
-            if (convoProvider === 'claude' || convoProvider === 'codex') {
-              setSelectedProvider(convoProvider);
+            const hasMessages = (result.conversation.messages?.length ?? 0) > 0;
+            const hasTools = (result.conversation.toolExecutions?.length ?? 0) > 0;
+
+            if (hasMessages || hasTools) {
+              setCurrentSession(result.conversation);
+              const convoProvider = result.conversation.metadata?.provider;
+              if (convoProvider === 'claude' || convoProvider === 'codex') {
+                setSelectedProvider(convoProvider);
+              }
+            } else {
+              console.warn('⚠️ [AgentSessionDialog] Session reload returned no content yet, keeping streaming data');
             }
           } else {
             console.warn('⚠️ [AgentSessionDialog] Session reload failed, keeping streaming data');
@@ -2124,22 +2443,31 @@ export function AgentSessionDialog({
       console.error('❌ [AgentSessionDialog] Failed to execute message:', error);
       alert(`Error: ${error instanceof Error ? error.message : 'Unknown error occurred'}`);
     } finally {
+      const awaitingApproval = awaitingApprovalRef.current;
+
       setLoading(false);
       setAbortController(null);
       setActiveStreamId(null);
-      setStreamingOutput('');
-      setMessage('');
+      if (!awaitingApproval) {
+        setStreamingOutput('');
+        setMessage('');
+      }
       codexStreamBufferRef.current = '';
       if (streamCleanupRef.current) {
         streamCleanupRef.current();
         streamCleanupRef.current = null;
       }
       cancelRequestedRef.current = false;
-      if (activeStreamStorageKeyRef.current) {
+      if (!activeStreamStorageKeyRef.current) {
+        // Always update the storage key for the final session so a reload can recover the transcript
+        activeStreamStorageKeyRef.current = `agent-session-stream-${finalSessionId}`;
+      }
+
+      if (!awaitingApproval && activeStreamStorageKeyRef.current) {
         sessionStorage.removeItem(activeStreamStorageKeyRef.current);
         activeStreamStorageKeyRef.current = null;
       }
-      if (!approvalPauseRef.current) {
+      if (!awaitingApproval) {
         if (trackedSessionId) {
           markSessionComplete(trackedSessionId);
         }
@@ -2147,6 +2475,8 @@ export function AgentSessionDialog({
           markSessionComplete(activeStreamingSessionIdRef.current);
         }
         activeStreamingSessionIdRef.current = null;
+      } else {
+        console.log('⏸️ [AgentSessionDialog] Leaving session active while awaiting approval');
       }
       setDelegateSessionState(null);
       if (enhancementTarget) {
@@ -2164,17 +2494,17 @@ export function AgentSessionDialog({
     message,
     markSessionActive,
     markSessionComplete,
-    replaceActiveSessionId,
     refreshBuilderCatalog,
     scheduleTargetRefresh,
     selectedProvider,
     sessionId,
     shouldPrefillInitialMessage,
-    handleCancel
+    handleCancel,
+    pendingToolApproval
   ]);
 
   useEffect(() => {
-    if (!isOpen || !autoLaunch || autoLaunchTriggeredRef.current) {
+    if (!isOpen || !autoLaunch || autoLaunchTriggeredRef.current || pendingToolApproval) {
       return;
     }
 
@@ -2203,8 +2533,16 @@ export function AgentSessionDialog({
     initialMessage,
     isOpen,
     onAutoLaunchComplete,
-    sessionId
+    sessionId,
+    pendingToolApproval
   ]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      autoLaunchTriggeredRef.current = false;
+      awaitingApprovalRef.current = false;
+    }
+  }, [isOpen]);
 
   const handleClose = useCallback(() => {
     if (loading) {
@@ -2347,7 +2685,7 @@ export function AgentSessionDialog({
         isOpen={isOpen}
         onClose={resetAndClose}
         session={displayedSession}
-        isStreaming={loading}
+        isStreaming={loading && !pendingToolApproval}
         streamingOutput={streamingOutput}
         thinkingLog={thinkingLog}
         onAbort={loading ? handleCancel : undefined}
@@ -2369,7 +2707,12 @@ export function AgentSessionDialog({
           if (!pendingToolApproval) return;
 
           try {
-            console.log('✅ [AgentSessionDialog] Approving tool:', pendingToolApproval.toolName);
+            setPendingToolApproval(prev => prev && prev.id === toolExecutionId
+              ? { ...prev, status: 'approved', updatedAt: new Date() }
+              : prev
+            );
+
+            console.log('✅ [AgentSessionDialog] Approving tool:', pendingToolApproval.tool.name);
 
             const response = await api.call<{ success: boolean; result: any }>({
               method: 'POST',
@@ -2390,7 +2733,11 @@ export function AgentSessionDialog({
                   ...toolExecutions[index],
                   result: response.result,
                   isError: false,
-                  approvalStatus: 'approved'
+                  approvalStatus: 'approved',
+                  metadata: {
+                    ...(toolExecutions[index].metadata || {}),
+                    resolvedToolId: pendingToolApproval.tool.resolvedId ?? pendingToolApproval.tool.name
+                  }
                 };
               }
 
@@ -2408,7 +2755,8 @@ export function AgentSessionDialog({
             approvalPauseRef.current = false;
             const sessionKey = currentSession?.id || sessionId || activeStreamingSessionIdRef.current;
             if (sessionKey) {
-              markSessionActive(sessionKey, { hasPendingApproval: false });
+              markSessionActive(sessionKey, { hasPendingApproval: false, pausedAction: null });
+              markSessionComplete(sessionKey);
             }
 
             // Resume the session - we can't easily resume the LLM session,
@@ -2416,13 +2764,17 @@ export function AgentSessionDialog({
             info('Tool approved and executed. Session paused - you can continue with a follow-up message.');
           } catch (error) {
             console.error('❌ [AgentSessionDialog] Failed to execute approved tool:', error);
+            setPendingToolApproval(prev => prev && prev.id === toolExecutionId
+              ? { ...prev, status: 'pending', updatedAt: new Date() }
+              : prev
+            );
             alert(`Failed to execute tool: ${error instanceof Error ? error.message : 'Unknown error'}`);
           }
         }}
         onRejectTool={async (toolExecutionId: string) => {
           if (!pendingToolApproval) return;
 
-          console.log('🚫 [AgentSessionDialog] Rejecting tool:', pendingToolApproval.toolName);
+          console.log('🚫 [AgentSessionDialog] Rejecting tool:', pendingToolApproval.tool.name);
 
           setCurrentSession(prev => {
             const snapshot = prev ?? persistedSessionRef.current;
@@ -2436,7 +2788,11 @@ export function AgentSessionDialog({
                 ...toolExecutions[index],
                 result: { error: 'Tool execution rejected by user' },
                 isError: true,
-                approvalStatus: 'rejected'
+                approvalStatus: 'rejected',
+                metadata: {
+                  ...(toolExecutions[index].metadata || {}),
+                  resolvedToolId: pendingToolApproval.tool.resolvedId ?? pendingToolApproval.tool.name
+                }
               };
             }
 
@@ -2453,7 +2809,8 @@ export function AgentSessionDialog({
           approvalPauseRef.current = false;
           const sessionKey = currentSession?.id || sessionId || activeStreamingSessionIdRef.current;
           if (sessionKey) {
-            markSessionActive(sessionKey, { hasPendingApproval: false });
+            markSessionActive(sessionKey, { hasPendingApproval: false, pausedAction: null });
+            markSessionComplete(sessionKey);
           }
 
           try {
