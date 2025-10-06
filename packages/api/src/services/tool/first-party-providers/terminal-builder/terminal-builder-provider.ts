@@ -6,6 +6,7 @@ import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTerminalBuilderTool } from './base-terminal-builder-tool';
 import { GetTerminalProfileTool } from './tools/get-terminal-profile';
 import { UpdateTerminalProfileTool } from './tools/update-terminal-profile';
+import { CreateTerminalProfileTool } from './tools/create-terminal-profile';
 
 const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
   const normalized: ExtendedJSONSchema = {
@@ -33,6 +34,7 @@ export class TerminalBuilderProvider {
     this.registerTools([
       GetTerminalProfileTool,
       UpdateTerminalProfileTool,
+      CreateTerminalProfileTool,
     ]);
   }
 

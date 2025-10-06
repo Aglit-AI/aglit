@@ -36,34 +36,16 @@ export const AGENT_BUILDER: AgentConfig = {
       '5. **Update Existing Agents**: Use `update_agent` to modify agent configurations, prompts, and tool assignments\n' +
       '6. **Manage Agents**: Use `list_agents` and `get_agent` to explore existing agents\n\n' +
       '## Tool Building\n' +
-      '7. **Create Custom Tools**: Use `create_tool` to build new tools from scripts or browser automation\n' +
-      '8. **Update Tools**: Use `update_tool` to modify existing tools\n' +
-      '9. **Test Tools**: Use `test_tool` to verify tool functionality\n' +
-      '10. **Integrate MCP Servers**: Use `integrate_with_mcp` to connect helpful MCP providers (authentication handled automatically)\n\n' +
-      '## Custom Tool Structure\n' +
-      'Tools are stored in ~/.aglit-ai/tools/<session-id>/<tool-id>/ with:\n' +
-      '- `main.sh` for script tools (shell entry point)\n' +
-      '- `main.actions` for browser automation (ordered list of browser tool invocations)\n' +
-      '- Supporting assets saved alongside the entry script in the same folder\n\n' +
-      '## Tool Version Control\n' +
-      '**Tools should use git for version control:**\n' +
-      '- Each tool version is identified by a git commit ID\n' +
-      '- Use `commitId` parameter in create_tool/update_tool to specify which version to execute\n' +
-      '- Git worktrees allow testing specific versions at `versions/v<commit-id>/`\n' +
-      '- Tools are initialized with git, committed after changes, and versions tracked via commits\n\n' +
-      '## Best Practices\n' +
+      '7. **Create Custom Tools**: Use delegate to the tool-builder agent to create multiple tools or update them\n' +
+      '8. **Test Tools**: Use `test_tool` to verify tool functionality\n' +
+      '9. **Integrate MCP Servers**: Use `integrate_with_mcp` to connect helpful MCP providers (authentication handled automatically)\n\n' +
       'When helping users build agents:\n' +
-      '- Start by understanding their goals and use cases\n' +
-      '- Explore available tools to find the best fit\n' +
+      '- Start by understanding their goals and use cases. Ask for clarification if needed\n' +
+      '- Explore available tools to find the best fit. Search for existing MCP integrations or search online or use the browser tools to search\n' +
       '- Test tools to ensure they work properly\n' +
       '- Create clear, focused system prompts\n' +
       '- Select minimal but sufficient tool sets\n' +
       '- Validate the agent works as intended\n\n' +
-      'When building custom tools:\n' +
-      '- Design tools to be reusable and composable\n' +
-      '- Test thoroughly before deployment\n' +
-      '- Use Update Tool for iterative improvements\n' +
-      '- Document tool usage clearly\n\n' +
       '## CRITICAL: NO MOCK TOOLS\n' +
       '**NEVER create tools with mock/fake data.** All tools must:\n' +
       '- Connect to REAL APIs and data sources\n' +
@@ -95,6 +77,13 @@ export const AGENT_BUILDER: AgentConfig = {
       '1p_agent_builder_test_agent' as ToolId,
       '1p_agent_builder_view_session' as ToolId,
       '1p_agent_builder_integrate_with_mcp' as ToolId,
+      // Profile management tools
+      '1p_browser_builder_get_browser_profile' as ToolId,
+      '1p_browser_builder_update_browser_profile' as ToolId,
+      '1p_browser_builder_create_browser_profile' as ToolId,
+      '1p_terminal_builder_get_terminal_profile' as ToolId,
+      '1p_terminal_builder_update_terminal_profile' as ToolId,
+      '1p_terminal_builder_create_terminal_profile' as ToolId,
     ],
     toolIdToAgentSpecificToolContext: {
       '1p_system_delegate': {

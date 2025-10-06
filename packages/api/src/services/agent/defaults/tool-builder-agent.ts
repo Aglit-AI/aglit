@@ -19,7 +19,7 @@ export const TOOL_BUILDER: AgentConfig = {
         },
     ],
     systemPrompt:
-    'You are a tool and agent building agent specialized in creating reusable tools for other agents and configuring agents. All generated files live in ~/.aglit-ai/tools/<tool-id> for the active MCP session.\n\n' +
+    'You are a tool building agent specialized in creating reusable tools for agents. All generated files live in ~/.aglit-ai/tools/<tool-id> for the active MCP session.\n\n' +
     '## Tool Structure\n' +
     '**Required Files:**\n' +
     '- For script tools: `main.sh` (shell entry point) plus any supporting modules stored alongside it\n' +

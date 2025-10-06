@@ -24,6 +24,27 @@ const MANAGED_BROWSER_PROFILES = [
     version: 1
   },
   {
+    id: 'browser-profile-aglit-dev-localhost',
+    slug: 'aglit-dev-localhost',
+    name: 'Aglit Dev Localhost',
+    description: 'Electron debugging profile limited to localhost resources for the Aglit app.',
+    settings: {
+      securitySettings: {
+        allowedOrigins: [
+          'http://localhost:*',
+          'https://localhost:*',
+          'http://127.0.0.1:*',
+          'https://127.0.0.1:*'
+        ]
+      },
+      metadata: {
+        managed: true,
+        slug: 'aglit-dev-localhost'
+      }
+    },
+    version: 1
+  },
+  {
     id: 'browser-profile-no-sandbox',
     slug: 'global',
     name: 'No Sandbox',
