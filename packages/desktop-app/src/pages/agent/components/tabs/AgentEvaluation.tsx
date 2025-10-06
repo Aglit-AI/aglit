@@ -17,6 +17,7 @@ import { AgentSessionDialog } from '../../../../components/AgentSessionDialog';
 import { FlexibleTabs } from '../../../../components/layouts/FlexibleTabs';
 import { SessionViewerDialog } from '../../../../components/SessionViewerDialog';
 import { Agent } from '../../../../stores/agentStore';
+import { useSessionNavigationStore } from '../../../../stores/sessionNavigationStore';
 
 interface AgentEvaluationProps {
   agent: Agent;
@@ -96,10 +97,25 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
   const [retryProvider, setRetryProvider] = useState<'claude' | 'codex'>('codex');
   const [retryInitialSession, setRetryInitialSession] = useState<SessionConversation | null>(null);
   const [retryDialogKey, setRetryDialogKey] = useState(0);
+  const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
+  const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
 
   const getSessionCacheKey = useCallback((sessionId: string, agentId: string) => {
     return `${agentId}::${sessionId}`;
   }, []);
+
+  useEffect(() => {
+    if (!pendingNavigation) {
+      return;
+    }
+
+    setRetryAgentId(pendingNavigation.agentId);
+    setRetryProvider(pendingNavigation.provider);
+    setRetryInitialSession(pendingNavigation.session);
+    setRetryDialogKey(prev => prev + 1);
+    setRetryDialogOpen(true);
+    consumeNavigation();
+  }, [pendingNavigation, consumeNavigation]);
 
   const fetchSessionData = useCallback(async (sessionId: string, agentId: string) => {
     try {

@@ -10,6 +10,7 @@ import { EnhancementSummaryCard } from './EnhancementSummaryCard';
 import { BuilderHighlight, LiveTestPanel } from './LiveTestPanel';
 import MarkdownRenderer from './MarkdownRenderer';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import { DelegationRecord } from '../stores/delegationStore';
 
 const BUILDER_ACTION_KEYWORDS = ['create_tool', 'update_tool', 'create_agent', 'update_agent'];
 
@@ -46,6 +47,10 @@ interface SessionViewerDialogProps {
     delegatedChatId?: string;
     startedAt: Date;
   } | null;
+  delegationConnections?: {
+    parent: DelegationRecord | null;
+    children: DelegationRecord[];
+  };
   builderType?: 'agent' | 'tool' | null;
   builderHighlights?: BuilderHighlight[];
   builderSyncing?: boolean;
@@ -54,6 +59,8 @@ interface SessionViewerDialogProps {
   pendingToolApproval?: SessionPausedAction | null;
   onApproveTool?: (toolExecutionId: string) => Promise<void>;
   onRejectTool?: (toolExecutionId: string) => Promise<void>;
+  currentSessionId?: string;
+  onNavigateToSession?: (sessionId: string, agentId?: string) => void;
 }
 
 export function SessionViewerDialog({
@@ -82,7 +89,10 @@ export function SessionViewerDialog({
   onTestAgent,
   pendingToolApproval = null,
   onApproveTool,
-  onRejectTool
+  onRejectTool,
+  delegationConnections = { parent: null, children: [] },
+  currentSessionId,
+  onNavigateToSession,
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
@@ -167,9 +177,16 @@ export function SessionViewerDialog({
     return BUILDER_ACTION_KEYWORDS.some(keyword => toolName.includes(keyword));
   }, [pendingToolApproval]);
 
+  const hasDelegationConnections = Boolean(
+    delegationConnections &&
+    (delegationConnections.parent || (delegationConnections.children && delegationConnections.children.length > 0))
+  );
+
+  const hasBuilderHighlights = builderHighlights && builderHighlights.length > 0;
+
   const shouldShowLiveTestPanel = Boolean(
-    builderType &&
-    (pendingBuilderProposal || lastAssistantMessageIsBuilderProposal)
+    (builderType && (pendingBuilderProposal || lastAssistantMessageIsBuilderProposal || hasBuilderHighlights)) ||
+    hasDelegationConnections
   );
 
   // Track whether the user is near the bottom so we can resume auto-scroll when new content arrives
@@ -198,14 +215,14 @@ export function SessionViewerDialog({
   // Auto-scroll to bottom when messages or tools update (only if user is already at bottom)
   useEffect(() => {
     if (!isOpen || !session || !scrollContainerRef.current) {
-      return;
+      return undefined;
     }
 
     if (!wasAtBottomRef.current) {
-      return;
+      return undefined;
     }
 
-    requestAnimationFrame(() => {
+    const rafId = requestAnimationFrame(() => {
       const container = scrollContainerRef.current;
       if (!container || !wasAtBottomRef.current) {
         return;
@@ -216,6 +233,8 @@ export function SessionViewerDialog({
         container.scrollTop = targetScrollTop;
       }
     });
+
+    return () => cancelAnimationFrame(rafId);
   }, [session?.messages, session?.toolExecutions, streamingOutput, isOpen]);
 
   useEffect(() => {
@@ -256,7 +275,7 @@ export function SessionViewerDialog({
 
   useEffect(() => {
     if (!isOpen) {
-      return;
+      return undefined;
     }
 
     const wasAtBottom = wasAtBottomRef.current;
@@ -289,17 +308,27 @@ export function SessionViewerDialog({
   // Ensure we always follow the latest output while the dialog is open
   useEffect(() => {
     if (!isOpen || !scrollContainerRef.current) {
-      return;
+      return undefined;
     }
 
-    requestAnimationFrame(() => {
+    const shouldForceScroll = isStreaming || wasAtBottomRef.current;
+    if (!shouldForceScroll) {
+      return undefined;
+    }
+
+    const rafId = requestAnimationFrame(() => {
       const container = scrollContainerRef.current;
       if (!container) {
         return;
       }
+      if (!isStreaming && !wasAtBottomRef.current) {
+        return;
+      }
       container.scrollTop = container.scrollHeight - container.clientHeight;
     });
-  }, [isOpen, session?.messages?.length, session?.toolExecutions?.length, streamingOutput]);
+
+    return () => cancelAnimationFrame(rafId);
+  }, [isOpen, isStreaming, session?.messages?.length, session?.toolExecutions?.length, streamingOutput]);
 
   useEffect(() => {
     if (!session?.messages) {
@@ -817,9 +846,9 @@ export function SessionViewerDialog({
 
   const content = (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-2 sm:p-4">
-      <div className={`relative w-full ${builderType ? 'max-w-6xl' : 'max-w-4xl'} max-h-[95vh] sm:max-h-[90vh] ${builderType ? 'flex flex-col lg:flex-row gap-2 sm:gap-4' : ''}`}>
+      <div className={`relative w-full ${builderType ? 'max-w-6xl' : 'max-w-4xl'} max-h-[95vh] sm:max-h-[90vh] ${builderType ? 'flex flex-col lg:flex-row lg:items-stretch gap-2 sm:gap-4' : ''}`}>
         {/* Main Dialog */}
-        <div className={`bg-slate-900 rounded-2xl shadow-2xl border border-slate-700 flex flex-col overflow-hidden ${builderType ? 'flex-1 min-h-0' : 'w-full max-h-[95vh] sm:max-h-[90vh]'}`}>
+        <div className={`bg-slate-900 rounded-2xl shadow-2xl border border-slate-700 flex flex-col overflow-hidden ${builderType ? 'order-1 lg:order-2 flex-1 min-h-0' : 'w-full max-h-[95vh] sm:max-h-[90vh]'}`}>
         {/* Header */}
         <div className="p-4 sm:p-6 border-b border-slate-700 flex-shrink-0">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
@@ -1070,14 +1099,17 @@ export function SessionViewerDialog({
       </div>
 
         {/* Live Test Panel */}
-        {shouldShowLiveTestPanel && onTestTool && onTestAgent && (
-          <div className="w-full lg:w-[320px] xl:w-[360px] flex-shrink-0 max-h-[40vh] lg:max-h-none overflow-hidden">
+        {shouldShowLiveTestPanel && (
+          <div className="order-2 lg:order-1 w-full lg:w-[320px] xl:w-[360px] flex-shrink-0 max-h-[40vh] lg:max-h-none overflow-hidden">
             <LiveTestPanel
               highlights={builderHighlights}
               isLoading={builderSyncing}
               onTestTool={onTestTool}
               onTestAgent={onTestAgent}
               fallbackExamplePhrases={examplePhrases}
+              delegationConnections={delegationConnections}
+              currentSessionId={currentSessionId}
+              onNavigateToSession={onNavigateToSession}
               onClose={onClose}
             />
           </div>

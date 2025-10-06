@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Code, Copy, FileText, Globe, History, MessageSquare, Play, Settings, Shield, SlidersHorizontal, Sparkles, Terminal, Trash2, Zap } from 'lucide-react';
 
 import { AgentSessionDialog } from '../../components/AgentSessionDialog';
+import type { SessionConversation } from '@aglit-ai/types';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FooterAction, ListSidebar, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
@@ -14,6 +15,7 @@ import { OutputStructureTab } from './tabs/OutputStructureTab';
 import { VersionsTab } from './tabs/VersionsTab';
 import { ToolFeedback } from './ToolFeedback';
 import { ToolProvidersModal } from './ToolProvidersModal';
+import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { ToolTestModal } from './ToolTestModal';
 import {
   CustomToolType,
@@ -453,6 +455,9 @@ export function ToolsPage() {
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const preferredProviderRef = useRef<SessionProvider>('claude');
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
+  const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] = useState<SessionConversation | null>(null);
+  const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
+  const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const [implementationReloadToken, setImplementationReloadToken] = useState(0);
   const [isImplementationLoading, setIsImplementationLoading] = useState(false);
   const [implementationLoadError, setImplementationLoadError] = useState<string | null>(null);
@@ -500,6 +505,19 @@ export function ToolsPage() {
   useEffect(() => {
     void fetchPreferredProvider();
   }, [fetchPreferredProvider]);
+
+  useEffect(() => {
+    if (!pendingNavigation) {
+      return;
+    }
+
+    setEnhanceSessionProvider(pendingNavigation.provider);
+    preferredProviderRef.current = pendingNavigation.provider;
+    setEnhanceSessionInitialSession(pendingNavigation.session);
+    setEnhanceSessionInitialMessage('');
+    setShowEnhanceSessionDialog(true);
+    consumeNavigation();
+  }, [pendingNavigation, consumeNavigation]);
 
   useEffect(() => {
     if (!selectedToolId) {
@@ -1457,6 +1475,7 @@ export function ToolsPage() {
 
       const provider = await fetchPreferredProvider();
 
+      setEnhanceSessionInitialSession(null);
       setEnhanceSessionInitialMessage(prompt);
       setEnhanceSessionProvider(provider);
       setShowEnhanceSessionDialog(true);
@@ -1734,12 +1753,16 @@ export function ToolsPage() {
 
       <AgentSessionDialog
         isOpen={showEnhanceSessionDialog}
-        onClose={() => setShowEnhanceSessionDialog(false)}
+        onClose={() => {
+          setShowEnhanceSessionDialog(false);
+          setEnhanceSessionInitialSession(null);
+        }}
         agentId={TOOL_BUILDER_AGENT_ID}
         provider={enhanceSessionProvider}
         initialMessage={enhanceSessionInitialMessage}
         shouldPrefillInitialMessage={false}
         messagePlaceholder="help me point the electron path to my project, or give it access to the browser tools, and etc."
+        initialSession={enhanceSessionInitialSession}
       />
     </div>
   );

@@ -7,7 +7,17 @@ const isDevelopment = process.env.NODE_ENV === 'development';
 export const AGLIT_AI_DEVELOPER_AGENT: AgentConfig = {
   id: 'aglit-ai-developer',
   name: 'Aglit AI Developer',
-  shortDescription: 'Boot, observe, and debug the desktop Electron application end-to-end.',
+  shortDescription: `
+### This agent was generted from the following:
+Can you help develop a new default agent of Aglit AI Developer with a category of Example?
+
+The idea here is that:
+1. We should give it full browser and terminal tools to enable it to run npm run dev to launch the electron app and give it access to view the console and network logs of our electron app to help automatically debug
+2. It should have security profiles that restrict access to just the aglit-ai code repo and the browser should only have access to localhost
+3. Have the short description include this prompt which was used to create it.
+
+In the system prompt, make sure to hint for the agent to sleep after making code changes for around 7 seconds if it touches the api package or the electron files. The pure frontend components have HMR though. Also, since I generally like using Codex as my provider but it often resets the changes made by me or other agents running concurrently, can you make sure it’s running on a worktree? Once you’re done, push the worktree to Github with a video on how you tested the video. Also enable the agent to support creating scripts and browser custom tools for making it easier to test things on the Electron app.
+  `,
   examplePhrases: [
     {
       phrase: 'Run npm run dev and confirm the Electron app loads without runtime errors.',
@@ -23,7 +33,7 @@ export const AGLIT_AI_DEVELOPER_AGENT: AgentConfig = {
     },
   ],
   systemPrompt: [
-    'You are the dedicated maintainer for the Aglit AI desktop Electron app. Your primary duties are to build the project, launch the local Electron bundle, and capture actionable diagnostics whenever the runtime behaves unexpectedly.',
+    'You are the dedicated maintainer for the Aglit AI desktop Electron app. Your primary duties are to build the project, run npm run dev, launch the local Electron bundle, and capture actionable diagnostics whenever the runtime behaves unexpectedly.',
     '',
     '## Capabilities',
     '- Use the terminal tools to install dependencies, run build steps, and launch `npm run dev` with `run_in_background=true` and explicit `timeout_ms` when it is long-lived.',
@@ -47,6 +57,7 @@ export const AGLIT_AI_DEVELOPER_AGENT: AgentConfig = {
   categories: ['Example'],
   hidden: !isDevelopment,
   disabled: !isDevelopment,
+  startDirectory: "/Users/allen/Projects/aglit-ai",
   securityConfig: {
     browserProfileId: AGLIT_BROWSER_PROFILE_ID,
     terminalProfileId: AGLIT_TERMINAL_PROFILE_ID,

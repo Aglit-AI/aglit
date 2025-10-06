@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { Clock, Copy, Globe, MessageSquare, Plus, Search, Settings, Shield, Sparkles, Trash2, Wrench } from 'lucide-react';
 
-import { AgentExamplePhrase, AgentSecurityConfig, AgentToolContext, ToolName } from '@aglit-ai/types';
+import { AgentExamplePhrase, AgentSecurityConfig, AgentToolContext, ToolName, SessionConversation } from '@aglit-ai/types';
 import { AgentSessionDialog } from '../../components/AgentSessionDialog';
 import { GradientButton } from '../../components/GradientButton';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FilterPills, FooterAction, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
@@ -19,6 +19,7 @@ import { AGENT_INTERFACE_REFERENCE } from '../../prompts/agentInterfaceReference
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import type { Agent } from '../../stores/agentStore';
 import { useAgentStore } from '../../stores/agentStore';
+import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { MCPTool } from '../../types/toolTypes';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
@@ -668,6 +669,9 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
   const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
   const preferredProviderRef = useRef<SessionProvider>('claude');
+  const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] = useState<SessionConversation | null>(null);
+  const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
+  const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
 
 
   const fetchPreferredProvider = useCallback(async (): Promise<SessionProvider> => {
@@ -690,6 +694,23 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       return enhanceSessionProvider;
     }
   }, [enhanceSessionProvider]);
+
+  useEffect(() => {
+    if (!pendingNavigation) {
+      return;
+    }
+
+    setEnhanceSessionProvider(pendingNavigation.provider);
+    preferredProviderRef.current = pendingNavigation.provider;
+    setEnhanceSessionInitialSession(pendingNavigation.session);
+    setEnhanceSessionInitialMessage('');
+    setEnhanceSessionAutoLaunch(false);
+    setShowEnhanceSessionDialog(true);
+    if (pendingNavigation.agentId) {
+      setCurrentAgent(pendingNavigation.agentId);
+    }
+    consumeNavigation();
+  }, [pendingNavigation, consumeNavigation, setCurrentAgent]);
 
   // Details tab state
   const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -1173,6 +1194,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
 
       setEnhanceSessionProvider(preferredProvider);
+      setEnhanceSessionInitialSession(null);
       setEnhanceSessionInitialMessage(starterMessage);
       setEnhanceSessionAutoLaunch(shouldAutoLaunch);
       setShowEnhanceSessionDialog(true);
@@ -1187,6 +1209,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
 
       setEnhanceSessionInitialMessage(starterMessage);
       setEnhanceSessionAutoLaunch(shouldAutoLaunch);
+      setEnhanceSessionInitialSession(null);
       setShowEnhanceSessionDialog(true);
     }
   }, [agents, fetchPreferredProvider]);
@@ -1217,6 +1240,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
 
       const provider = await fetchPreferredProvider();
 
+      setEnhanceSessionInitialSession(null);
       setEnhanceSessionInitialMessage(basePrompt);
       setEnhanceSessionProvider(provider);
       setShowEnhanceSessionDialog(true);
@@ -1300,6 +1324,8 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         onClick: () => { void handleLaunchAgent(current.id); },
         onPhraseClick: (phrase) => { void handleLaunchAgent(current.id, phrase); },
         examplePhrases: launchPhrases,
+        disabled: current.disabled === true,
+        tooltip: current.disabled ? 'This agent is disabled in this environment' : undefined,
       },
       {
         id: 'enhance',
@@ -1308,7 +1334,8 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         icon: <Sparkles size={16} />,
         onClick: () => { void handleEnhanceAgent(); },
         onPhraseClick: (phrase) => { void handleEnhanceAgent(phrase.phrase); },
-        disabled: current.isDefault,
+        disabled: current.isDefault || current.disabled,
+        tooltip: current.disabled ? 'This agent is disabled in this environment' : undefined,
         examplePhrases: enhancePhrases,
       }
     ];
@@ -1683,6 +1710,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         onClose={() => {
           setEnhanceSessionAutoLaunch(false);
           setShowEnhanceSessionDialog(false);
+          setEnhanceSessionInitialSession(null);
         }}
         agentId={currentAgentId || AGENT_BUILDER_AGENT_ID}
         provider={enhanceSessionProvider}
@@ -1690,6 +1718,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         autoLaunch={enhanceSessionAutoLaunch}
         onAutoLaunchComplete={() => setEnhanceSessionAutoLaunch(false)}
         shouldPrefillInitialMessage={false}
+        initialSession={enhanceSessionInitialSession}
         messagePlaceholder="Example: Craft an agent that triages customer feedback and files crisp bug reports."
         enhancementTarget={enhanceSessionInitialMessage.includes('AGENT_INTERFACE_REFERENCE') && current ? {
           id: current.id,

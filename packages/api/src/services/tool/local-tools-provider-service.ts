@@ -19,6 +19,7 @@ import {
   buildToolId,
   normalizeProviderId,
   normalizeToolName,
+  parseToolId,
 } from './tool-provider-types';
 import { ToolsProviderService } from './tools-provider-service';
 
@@ -132,9 +133,29 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       throw new Error(`Unknown local provider ${providerId}`);
     }
 
-    const toolId = toolName.includes(':')
-      ? toolName
-      : buildToolId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID, normalizeToolName(toolName));
+    let toolId: string;
+
+    try {
+      const parsed = parseToolId(toolName);
+      if (parsed.prefix !== 'local') {
+        throw new Error();
+      }
+      toolId = toolName;
+    } catch {
+      if (toolName.includes(':')) {
+        const [rawProvider, rawName] = toolName.split(':', 2);
+        const normalizedToolProvider = normalizeProviderId(rawProvider);
+        if (normalizedToolProvider !== LOCAL_TOOLS_PROVIDER_ID) {
+          throw new Error(`Unknown local provider ${rawProvider}`);
+        }
+        if (!rawName?.trim()) {
+          throw new Error('Custom tool name is required after the provider prefix.');
+        }
+        toolId = buildToolId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID, normalizeToolName(rawName));
+      } else {
+        toolId = buildToolId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID, normalizeToolName(toolName));
+      }
+    }
 
     const customTool = await this.getCustomTool(toolId);
     if (!customTool) {
@@ -871,9 +892,17 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       ? categoriesFromPayload
       : (fallbackCategory ? [fallbackCategory] : existingCategories);
 
-    const normalizedCategories = (categories.length > 0 ? categories : ['custom']).map((category: string) =>
-      category.toLowerCase() === 'custom' ? 'custom' : category
-    );
+    const baseCategories = categories.length > 0 ? categories : ['custom'];
+    const normalizedCategories = baseCategories
+      .map((category: unknown) => (typeof category === 'string' ? category.trim() : ''))
+      .filter((category: string): category is string => category.length > 0)
+      .map((category: string) => category.toLowerCase() === 'custom' ? 'custom' : category);
+
+    if (!normalizedCategories.includes('custom')) {
+      normalizedCategories.push('custom');
+    }
+
+    const uniqueCategories = Array.from(new Set<string>(normalizedCategories));
 
     const rawInputSchema = (incomingTool.inputSchema && typeof incomingTool.inputSchema === 'object')
       ? (incomingTool.inputSchema as ExtendedJSONSchema)
@@ -888,7 +917,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       name,
       normalizedName,
       description: (incomingTool.description || '').trim(),
-      categories: normalizedCategories,
+      categories: uniqueCategories,
       inputSchema: ensureObjectSchema(rawInputSchema),
       outputSchema: ensureObjectSchema(rawOutputSchema),
       type,
@@ -901,12 +930,19 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
   private toApiModel(record: StoredCustomToolRecord): CustomToolApiModel {
     const normalizedCategories = (Array.isArray(record.tool.categories) ? record.tool.categories : [])
-      .map(value => (typeof value === 'string' ? value.trim() : ''))
-      .filter((value): value is string => value.length > 0);
+      .map((value: unknown) => (typeof value === 'string' ? value.trim() : ''))
+      .filter((value: string): value is string => value.length > 0)
+      .map((value: string) => value.toLowerCase() === 'custom' ? 'custom' : value);
+
+    if (!normalizedCategories.includes('custom')) {
+      normalizedCategories.push('custom');
+    }
+
+    const uniqueCategories = Array.from(new Set<string>(normalizedCategories));
 
     const tool: StoredToolDefinition = {
       ...record.tool,
-      categories: normalizedCategories.length > 0 ? normalizedCategories : ['custom'],
+      categories: uniqueCategories.length > 0 ? uniqueCategories : ['custom'],
     };
 
     const indexEntry = getToolIndexEntry(record.id || record.tool.id || '');

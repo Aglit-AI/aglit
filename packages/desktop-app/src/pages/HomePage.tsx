@@ -4,7 +4,9 @@ import analyticsService from '@/analytics';
 import { AgentSessionDialog } from '@/components/AgentSessionDialog';
 import api from '@/hooks/api';
 import { useAgentStore } from '@/stores/agentStore';
-import type { Agent, AgentExamplePhrase } from '@aglit-ai/types';
+import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
+import type { Agent } from '@/stores/agentStore';
+import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
 import { Sparkles } from 'lucide-react';
 
 interface HomePageProps {
@@ -113,7 +115,7 @@ const AgentCard = memo(function AgentCard({
 }) {
   const initials = agent.name
     .split(' ')
-    .map(part => part.charAt(0))
+    .map((part: string) => part.charAt(0))
     .join('')
     .slice(0, 2)
     .toUpperCase();
@@ -212,6 +214,7 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
       // Use first sample phrase as default - user can manually click Send to start
       const defaultPhrase = TOOL_BUILDER_SAMPLE_PHRASES[0]?.phrase || 'Build a tool for me';
       setSessionInitialMessage(defaultPhrase);
+      setSessionInitialSession(null);
       setSessionDialogKey(prev => prev + 1);
       setShowSessionDialog(true);
     } catch (error) {
@@ -225,6 +228,9 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
   const [sessionInitialMessage, setSessionInitialMessage] = useState('');
   const [sessionAutoLaunch, setSessionAutoLaunch] = useState(false);
   const [sessionDialogKey, setSessionDialogKey] = useState(0);
+  const [sessionInitialSession, setSessionInitialSession] = useState<SessionConversation | null>(null);
+  const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
+  const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
 
   // Toast notifications
   useEffect(() => {
@@ -329,6 +335,22 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
     void fetchPreferredProvider();
   }, [fetchPreferredProvider, setSessionProvider]);
 
+  useEffect(() => {
+    if (!pendingNavigation) {
+      return;
+    }
+
+    setSessionAgentId(pendingNavigation.agentId);
+    setSessionProvider(pendingNavigation.provider);
+    preferredProviderRef.current = pendingNavigation.provider;
+    setSessionInitialSession(pendingNavigation.session);
+    setSessionInitialMessage('');
+    setSessionAutoLaunch(false);
+    setSessionDialogKey(prev => prev + 1);
+    setShowSessionDialog(true);
+    consumeNavigation();
+  }, [pendingNavigation, consumeNavigation]);
+
   const handleLaunchAgent = useCallback(async (agentId: string, examplePhrase?: AgentExamplePhrase | string) => {
     try {
       const phraseObject = normalizeExamplePhrase(examplePhrase);
@@ -346,6 +368,7 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
       });
 
       setSessionAgentId(agentId);
+      setSessionInitialSession(null);
       setSessionInitialMessage(starterMessage);
       setSessionAutoLaunch(shouldAutoLaunch);
       setSessionDialogKey(prev => prev + 1); // Force remount with new key
@@ -356,6 +379,7 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
       const starterMessage = phraseObject?.phrase || '';
       const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
       setSessionAgentId(agentId);
+      setSessionInitialSession(null);
       setSessionInitialMessage(starterMessage);
       setSessionAutoLaunch(shouldAutoLaunch);
       setSessionDialogKey(prev => prev + 1);
@@ -549,12 +573,14 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
           setShowSessionDialog(false);
           setSessionInitialMessage('');
           setSessionAutoLaunch(false);
+          setSessionInitialSession(null);
         }}
         agentId={sessionAgentId}
         provider={sessionProvider}
         initialMessage={sessionInitialMessage}
         autoLaunch={sessionAutoLaunch}
         onAutoLaunchComplete={() => setSessionAutoLaunch(false)}
+        initialSession={sessionInitialSession}
       />
     </div>
   );

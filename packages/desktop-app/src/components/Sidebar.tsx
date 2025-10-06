@@ -25,6 +25,7 @@ import { useAgentStatusStore } from '../stores/agentStatusStore';
 import { useAgentStore } from '../stores/agentStore';
 import { View } from '../stores/pageStore';
 import { useThemeStore } from '../stores/themeStore';
+import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { ensureCliProviderLogin } from '../utils/cliAuth';
 import { AgentSessionDialog } from './AgentSessionDialog';
 import { Dialog } from './Dialog';
@@ -78,12 +79,39 @@ export function Sidebar({
     agentId: null,
     provider: 'claude'
   });
+  const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
+  const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
+  const openSessionDialog = React.useCallback(
+    (conversation: SessionConversation | null, provider: 'claude' | 'codex', overrideAgentId?: string | null) => {
+      const resolvedAgentId = overrideAgentId || conversation?.agentId || null;
+      if (!conversation && !resolvedAgentId) {
+        return;
+      }
+
+      setSessionDialogState({
+        isOpen: true,
+        session: conversation,
+        agentId: resolvedAgentId,
+        provider,
+      });
+    },
+    [setSessionDialogState]
+  );
   const profilePicture =
     user && typeof (user as any).profilePicture === 'string'
       ? ((user as any).profilePicture as string)
       : undefined;
 
   const isActiveView = (view: View) => currentView === view && currentView !== 'chat';
+
+  React.useEffect(() => {
+    if (!pendingNavigation) {
+      return;
+    }
+
+    openSessionDialog(pendingNavigation.session, pendingNavigation.provider, pendingNavigation.agentId);
+    consumeNavigation();
+  }, [pendingNavigation, consumeNavigation, openSessionDialog]);
 
 
   const handleCheckForUpdates = async () => {
@@ -362,19 +390,6 @@ export function Sidebar({
 
                   const fallbackProvider = activeEntry?.provider === 'codex' ? 'codex' : 'claude';
 
-                  const openDialog = (
-                    conversation: SessionConversation | null,
-                    provider: 'claude' | 'codex',
-                    overrideAgentId?: string
-                  ) => {
-                    setSessionDialogState({
-                      isOpen: true,
-                      session: conversation,
-                      agentId: overrideAgentId || agentId,
-                      provider
-                    });
-                  };
-
                   const buildSyntheticConversation = (): SessionConversation => ({
                     id: sessionId,
                     agentId,
@@ -391,7 +406,7 @@ export function Sidebar({
                   });
 
                   if (isActive && isSynthetic) {
-                    openDialog(buildSyntheticConversation(), fallbackProvider);
+                    openSessionDialog(buildSyntheticConversation(), fallbackProvider, agentId);
                     return;
                   }
 
@@ -407,7 +422,7 @@ export function Sidebar({
                     if (result.success && result.conversation) {
                       const providerLabel = result.conversation.metadata?.provider?.toLowerCase();
                       const normalizedProvider = providerLabel === 'codex' ? 'codex' : 'claude';
-                      openDialog(
+                      openSessionDialog(
                         result.conversation,
                         normalizedProvider,
                         result.conversation.agentId || agentId
@@ -416,11 +431,11 @@ export function Sidebar({
                     }
 
                     console.warn('⚠️ Failed to load conversation from history, falling back to synthetic session.');
-                    openDialog(buildSyntheticConversation(), fallbackProvider);
+                    openSessionDialog(buildSyntheticConversation(), fallbackProvider, agentId);
                   } catch (error) {
                     console.error('Failed to load conversation:', error);
                     if (isActive) {
-                      openDialog(buildSyntheticConversation(), fallbackProvider);
+                      openSessionDialog(buildSyntheticConversation(), fallbackProvider, agentId);
                     }
                   }
                 }}
