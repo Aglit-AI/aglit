@@ -1,5 +1,5 @@
 import { ConversationSummary } from '@aglit-ai/types';
-import { MessageCircle } from 'lucide-react';
+import { AlertTriangle, MessageCircle } from 'lucide-react';
 import React from 'react';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import {
@@ -94,37 +94,40 @@ export function RecentConversationsPanel({
     const coerceDate = (input: Date | string | number) =>
       input instanceof Date ? input : new Date(input);
 
-    Object.entries(activeSessions).forEach(([sessionId, entry]) => {
+    Object.entries(activeSessions).forEach(([sessionId, activeEntry]) => {
       const existing = entries.get(sessionId);
-      const lastActivity = entry.lastActivity ?? entry.startedAt;
+      const lastActivity = activeEntry.lastActivity ?? activeEntry.startedAt;
       const syntheticSummary: ConversationSummary = existing?.summary ?? {
         id: sessionId,
-        agentId: entry.agentId || 'unknown-agent',
-        agentName: entry.agentName || entry.agentId || 'Active session',
-        title: entry.title || 'Active session',
+        agentId: activeEntry.agentId || 'unknown-agent',
+        agentName: activeEntry.agentName || activeEntry.agentId || 'Active session',
+        title: activeEntry.title || 'Active session',
         lastActivity: new Date(lastActivity),
         messageCount: 0,
         toolExecutionCount: 0,
         hasErrors: false,
+        hasPendingApproval: activeEntry.hasPendingApproval,
         preview: undefined
       };
 
+      const pendingFlag = activeEntry.hasPendingApproval ?? existing?.summary.hasPendingApproval ?? false;
       const mergedSummary = existing
         ? {
             ...existing.summary,
-            title: entry.title || existing.summary.title,
-            agentName: entry.agentName || existing.summary.agentName,
-            lastActivity: entry.lastActivity
-              ? coerceDate(entry.lastActivity)
-              : existing.summary.lastActivity
+            title: activeEntry.title || existing.summary.title,
+            agentName: activeEntry.agentName || existing.summary.agentName,
+            lastActivity: activeEntry.lastActivity
+              ? coerceDate(activeEntry.lastActivity)
+              : existing.summary.lastActivity,
+            hasPendingApproval: pendingFlag
           }
-        : syntheticSummary;
+        : { ...syntheticSummary, hasPendingApproval: pendingFlag };
 
       entries.set(sessionId, {
         summary: mergedSummary,
         isActive: true,
         isSynthetic: !existing,
-        activeEntry: entry
+        activeEntry
       });
     });
 
@@ -174,7 +177,9 @@ export function RecentConversationsPanel({
                 >
                   <div className="flex flex-col gap-1">
                     <div className="flex items-start gap-2">
-                      {isActive ? (
+                      {summary.hasPendingApproval ? (
+                        <AlertTriangle size={14} className="mt-0.5 flex-shrink-0 text-amber-300" />
+                      ) : isActive ? (
                         <div className="mt-0.5 flex-shrink-0 flex items-center gap-[2px]">
                           <span className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce" style={{ animationDelay: '0ms', animationDuration: '1s' }} />
                           <span className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce" style={{ animationDelay: '200ms', animationDuration: '1s' }} />

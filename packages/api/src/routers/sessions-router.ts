@@ -249,7 +249,8 @@ export function createSessionHistoryRouter(
 
       // Transform to summaries (lighter weight)
       const summaries = result.conversations.map(conv => {
-        const fullConv = conv as any; // Type assertion since we know includeMessages/includeToolExecutions is false
+        const fullConv = conv as any;
+        const hasPendingApproval = Boolean((fullConv?.metadata && fullConv.metadata.hasPendingApproval) || false);
         return {
           id: conv.id,
           agentId: conv.agentId,
@@ -259,6 +260,7 @@ export function createSessionHistoryRouter(
           messageCount: 0, // Not included in summary mode
           toolExecutionCount: 0, // Not included in summary mode
           hasErrors: false, // Not included in summary mode
+          hasPendingApproval,
           preview: undefined // Not included in summary mode
         };
       });

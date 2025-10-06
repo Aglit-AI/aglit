@@ -4,7 +4,8 @@
  */
 
 // Export main routers
-export { createAgentRouter, killExecuteOneShotProcess } from './routers/agent-router';
+export { createAgentRouter } from './routers/agent-router';
+export { killExecuteOneShotProcess } from './routers/execute-one-shot-registry';
 export { createBrowserProfileRouter } from './routers/browser-profile-router';
 export { createGeminiRouter } from './routers/gemini-router';
 export { createMCPHttpRouter } from './routers/mcp-http-router';

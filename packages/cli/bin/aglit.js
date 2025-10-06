@@ -5,6 +5,7 @@
 
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 
 function resolveWorkspaceRoot(startDir) {
   let currentDir = startDir;
@@ -25,8 +26,29 @@ function resolveWorkspaceRoot(startDir) {
 
 // Prefer the monorepo root when the CLI is executed from the workspace
 const scriptWorkspaceRoot = resolveWorkspaceRoot(path.resolve(__dirname, '..', '..'));
-if (scriptWorkspaceRoot && !process.env.AGLIT_AI_PATH) {
-  process.env.AGLIT_AI_PATH = scriptWorkspaceRoot;
+const installBasePath = path.join(os.homedir(), '.aglit-ai');
+const configPath = path.join(installBasePath, 'config.json');
+
+let configuredWorkspacePath = null;
+if (fs.existsSync(configPath)) {
+  try {
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    if (config && typeof config.workspacePath === 'string' && config.workspacePath.trim().length > 0) {
+      configuredWorkspacePath = config.workspacePath.trim();
+    }
+  } catch (error) {
+    console.warn('⚠️ [Aglit CLI] Failed to read config.json:', error.message);
+  }
+}
+
+if (!process.env.AGLIT_AI_PATH) {
+  if (scriptWorkspaceRoot) {
+    process.env.AGLIT_AI_PATH = scriptWorkspaceRoot;
+  } else if (configuredWorkspacePath) {
+    process.env.AGLIT_AI_PATH = configuredWorkspacePath;
+  } else {
+    process.env.AGLIT_AI_PATH = installBasePath;
+  }
 }
 
 // Default to development mode when running from source (keeps path detection consistent)

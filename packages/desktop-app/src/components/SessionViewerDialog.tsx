@@ -1,5 +1,5 @@
 import { AgentConfig, SessionConversation } from '@aglit-ai/types';
-import { Bot, ChevronDown, ChevronUp, MessageCircle, Send, Wrench, X } from 'lucide-react';
+import { AlertTriangle, Bot, ChevronDown, ChevronUp, MessageCircle, Send, Wrench, X } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
@@ -540,14 +540,7 @@ export function SessionViewerDialog({
     const hasDetailedArgs = fullArgsJson && fullArgsJson !== '{}' && fullArgsJson !== 'null';
     const isArgsExpanded = expandedArgs.has(index);
     const shouldShowArgsExpand = hasDetailedArgs && fullArgsJson.length > 240;
-    const displayedArgs = hasDetailedArgs
-      ? shouldShowArgsExpand && !isArgsExpanded
-        ? `${fullArgsJson.slice(0, 240)}…`
-        : fullArgsJson
-      : 'No arguments provided.';
-    const argsClassName = `mt-2 font-mono text-[11px] text-slate-200/80 whitespace-pre-wrap ${
-      shouldShowArgsExpand && !isArgsExpanded ? 'max-h-24 overflow-hidden' : 'max-h-60 overflow-auto'
-    }`;
+    const argsPreview = hasDetailedArgs ? `${fullArgsJson.slice(0, 240)}${fullArgsJson.length > 240 ? '…' : ''}` : '';
     const rawResultData = (execution as any).fullToolData || execution.result;
     const shouldShowResultExpand = Boolean(
       rawResultData && (
@@ -601,7 +594,7 @@ export function SessionViewerDialog({
           <div className="mt-3 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
             <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-wide text-slate-400">
               <span>Arguments</span>
-              {shouldShowArgsExpand && (
+              {hasDetailedArgs ? (
                 <button
                   type="button"
                   className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
@@ -609,10 +602,18 @@ export function SessionViewerDialog({
                 >
                   {isArgsExpanded ? 'Collapse' : 'Expand'}
                 </button>
-              )}
+              ) : null}
             </div>
             {hasDetailedArgs ? (
-              <pre className={argsClassName}>{displayedArgs}</pre>
+              isArgsExpanded ? (
+                <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap bg-slate-950/40 p-3 text-[11px] font-mono text-slate-200/80">
+                  {fullArgsJson}
+                </pre>
+              ) : (
+                <pre className="mt-2 whitespace-pre-wrap bg-slate-950/30 p-3 text-[11px] font-mono text-slate-200/80">
+                  {argsPreview || 'No arguments provided.'}
+                </pre>
+              )
             ) : (
               <span className="mt-2 block text-[11px] text-slate-500">No structured arguments captured.</span>
             )}
@@ -621,22 +622,36 @@ export function SessionViewerDialog({
           <div className="mt-3 rounded-lg border border-slate-700/40 bg-slate-900/40">
             <div className="flex items-center justify-between gap-2 border-b border-slate-700/40 px-3 py-2">
               <span className="text-[11px] uppercase tracking-wide text-slate-400">
-                Result Preview
+                Result
               </span>
-              {shouldShowResultExpand && (
-                <button
-                  type="button"
-                  className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
-                  onClick={() => toggleToolExpanded(index)}
-                >
-                  {isToolExpanded ? 'Collapse' : 'Expand'}
-                </button>
-              )}
+              <button
+                type="button"
+                className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
+                onClick={() => toggleToolExpanded(index)}
+              >
+                {isToolExpanded ? 'Collapse' : 'Expand'}
+              </button>
             </div>
             <div className="px-4 py-3 text-sm text-slate-200">
-              {resultPreview ? (
+              {isToolExpanded ? (
+                isRawJson ? (
+                  <pre className="max-h-60 overflow-auto whitespace-pre bg-slate-950/40 p-3 text-xs text-slate-200/80">
+                    {JSON.stringify(rawResultData, null, 2)}
+                  </pre>
+                ) : resultPreview ? (
+                  <MarkdownRenderer
+                    content={resultPreview}
+                    className="prose prose-invert prose-sm max-w-none"
+                    enableBreaks
+                  />
+                ) : (
+                  <span className="text-xs text-slate-500 italic">
+                    No formatted content available. Switch to raw JSON to inspect the full payload.
+                  </span>
+                )
+              ) : resultPreview ? (
                 <MarkdownRenderer
-                  content={resultPreview}
+                  content={resultPreview.length > 360 ? `${resultPreview.slice(0, 360)}…` : resultPreview}
                   className="prose prose-invert prose-sm max-w-none"
                   enableBreaks
                 />
@@ -646,35 +661,15 @@ export function SessionViewerDialog({
             </div>
           </div>
 
-          {isToolExpanded && shouldShowResultExpand && (
-            <div className="mt-3 space-y-3 rounded-lg border border-slate-700/50 bg-slate-950/40 p-3">
-              <div className="flex items-center justify-between">
-                <div className="text-xs font-semibold text-slate-400">Result Details</div>
-                {rawResultData && (
-                  <button
-                    type="button"
-                    onClick={() => toggleRawJson(index)}
-                    className="text-xs text-purple-400 hover:text-purple-300 transition-colors"
-                  >
-                    {isRawJson ? 'Show Formatted' : 'Show Raw JSON'}
-                  </button>
-                )}
-              </div>
-              {isRawJson ? (
-                <pre className="max-h-60 overflow-auto rounded bg-slate-950/60 p-3 text-xs text-slate-300">
-                  {JSON.stringify(rawResultData, null, 2)}
-                </pre>
-              ) : resultPreview ? (
-                <MarkdownRenderer
-                  content={resultPreview}
-                  className="prose prose-invert prose-sm max-w-none"
-                  enableBreaks
-                />
-              ) : (
-                <span className="text-xs text-slate-500 italic">
-                  No formatted content available. Switch to raw JSON to inspect the full payload.
-                </span>
-              )}
+          {isToolExpanded && (
+            <div className="mt-3 flex justify-end">
+              <button
+                type="button"
+                onClick={() => toggleRawJson(index)}
+                className="text-[11px] uppercase tracking-wide text-purple-300 hover:text-purple-200"
+              >
+                {isRawJson ? 'Show Formatted' : 'Show Raw JSON'}
+              </button>
             </div>
           )}
 
@@ -696,8 +691,9 @@ export function SessionViewerDialog({
           )}
 
           {!showApprovalControls && isPendingApproval && (
-            <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-              Awaiting approval to continue.
+            <div className="mt-3 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+              <AlertTriangle className="h-4 w-4 flex-shrink-0 text-amber-300" />
+              <span className="leading-tight">Approval required to continue.</span>
             </div>
           )}
         </div>

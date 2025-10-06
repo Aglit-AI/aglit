@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+
+/**
+ * Install the built Aglit CLI into the user's ~/.aglit-ai directory
+ * so it can be referenced from any working directory.
+ */
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+function findWorkspaceRoot(startDir) {
+  let currentDir = startDir;
+  while (currentDir && currentDir !== path.dirname(currentDir)) {
+    try {
+      const hasPackages = fs.existsSync(path.join(currentDir, 'packages'));
+      const packageJsonPath = path.join(currentDir, 'package.json');
+      const hasPackageJson = fs.existsSync(packageJsonPath);
+      if (hasPackages && hasPackageJson) {
+        const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+        const workspaces = pkg.workspaces;
+        if (Array.isArray(workspaces) || (workspaces && typeof workspaces === 'object')) {
+          return currentDir;
+        }
+      }
+    } catch (error) {
+      // ignore and keep walking up
+    }
+    currentDir = path.dirname(currentDir);
+  }
+  return null;
+}
+
+function copyRecursive(src, dest) {
+  fs.cpSync(src, dest, { recursive: true, force: true });
+}
+
+try {
+  const cliRoot = path.resolve(__dirname, '..');
+  const workspaceRoot = findWorkspaceRoot(cliRoot) || path.resolve(cliRoot, '..', '..');
+
+  const homeDir = os.homedir();
+  const installRoot = path.join(homeDir, '.aglit-ai');
+  const cliTarget = path.join(installRoot, 'cli');
+  const binTarget = path.join(installRoot, 'bin');
+
+  fs.mkdirSync(cliTarget, { recursive: true });
+  fs.mkdirSync(binTarget, { recursive: true });
+
+  // Copy dist output and bin entry point
+  copyRecursive(path.join(cliRoot, 'dist'), path.join(cliTarget, 'dist'));
+  copyRecursive(path.join(cliRoot, 'bin'), path.join(cliTarget, 'bin'));
+  fs.copyFileSync(path.join(cliRoot, 'package.json'), path.join(cliTarget, 'package.json'));
+
+  // Write shim so `~/.aglit-ai/bin/aglit` is executable
+  const shimPath = path.join(binTarget, 'aglit');
+  const shimContent = `#!/usr/bin/env node\nrequire('../cli/bin/aglit.js');\n`;
+  fs.writeFileSync(shimPath, shimContent, { mode: 0o755 });
+
+  // Write config pointing to the current workspace root
+  const configPath = path.join(installRoot, 'config.json');
+  const pkg = JSON.parse(fs.readFileSync(path.join(cliRoot, 'package.json'), 'utf8'));
+  const config = {
+    version: pkg.version,
+    workspacePath: workspaceRoot,
+    updatedAt: new Date().toISOString(),
+  };
+  fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+
+  console.log(`✅ Installed aglit CLI to ${cliTarget}`);
+  console.log(`➡️  Add ${binTarget} to your PATH or symlink to use 'aglit' globally.`);
+} catch (error) {
+  console.error('❌ Failed to install aglit CLI to ~/.aglit-ai:', error);
+  process.exit(1);
+}

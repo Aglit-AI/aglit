@@ -12,6 +12,10 @@ import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import {
+  registerExecuteOneShotProcess,
+  unregisterExecuteOneShotProcess
+} from './execute-one-shot-registry';
 
 interface CodexToolExecutionState {
   id: string;
@@ -32,54 +36,6 @@ export interface AgentRouterDependencies {
   remoteAccessService?: RemoteAccessService; // Optional - will resolve from container if not provided
   apiKeyService?: ApiKeyService; // Optional - will resolve from container if not provided
 }
-
-// Store active CLI processes for cancellation
-const activeCliProcesses = new Map<string, {
-  process: any;
-  agentId: string;
-  startTime: number;
-}>();
-
-/**
- * Kill an active execute-one-shot CLI process
- */
-export function killExecuteOneShotProcess(streamId: string): boolean {
-  const entry = activeCliProcesses.get(streamId);
-  if (!entry) {
-    console.log(`⚠️ [AgentRouter] No active process found for streamId: ${streamId}`);
-    return false;
-  }
-
-  const { process: childProcess, agentId } = entry;
-
-  try {
-    console.log(`🛑 [AgentRouter] Killing CLI process for agent ${agentId}, streamId: ${streamId}`);
-
-    // Kill the process
-    if (childProcess && typeof childProcess.kill === 'function') {
-      childProcess.kill('SIGTERM');
-
-      // Force kill after 2 seconds if not terminated
-      setTimeout(() => {
-        if (activeCliProcesses.has(streamId)) {
-          console.log(`⚠️ [AgentRouter] Force killing process for streamId: ${streamId}`);
-          try {
-            childProcess.kill('SIGKILL');
-          } catch (killError) {
-            console.warn('Failed to force kill process:', killError);
-          }
-        }
-      }, 2000);
-
-      return true;
-    }
-  } catch (error) {
-    console.error(`❌ [AgentRouter] Failed to kill process for streamId ${streamId}:`, error);
-  }
-
-  return false;
-}
-
 export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRouterConfig) {
   const baseRouter = new BaseRouter(config);
 
@@ -278,6 +234,29 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     // Add 'latest' version to request for processing
     req.body._meta = { ...req.body._meta, agentVersion: 'latest' };
     return agentManagementService.executeAgentTool(req, res);
+  };
+
+  const approvePendingToolHandler = async (req: Request, res: Response) => {
+    const { agentId, toolExecutionId } = req.params;
+    try {
+      const result = await agentManagementService.approvePendingTool(agentId, toolExecutionId);
+      res.json({ success: true, result });
+    } catch (error: any) {
+      console.error('Approve pending tool error:', error);
+      res.status(404).json({ success: false, error: error instanceof Error ? error.message : 'Pending approval not found' });
+    }
+  };
+
+  const rejectPendingToolHandler = async (req: Request, res: Response) => {
+    const { agentId, toolExecutionId } = req.params;
+    const { reason } = req.body || {};
+    try {
+      await agentManagementService.rejectPendingTool(agentId, toolExecutionId, typeof reason === 'string' ? reason : undefined);
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error('Reject pending tool error:', error);
+      res.status(404).json({ success: false, error: error instanceof Error ? error.message : 'Pending approval not found' });
+    }
   };
 
   // // Send message to agent
@@ -1847,16 +1826,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           });
         }
 
-        // Store process reference for cancellation (if streamId provided)
-        if (streamId && childProcess) {
-          activeCliProcesses.set(streamId, {
-            process: childProcess,
-            agentId,
-            startTime: Date.now()
-          });
-          console.log(`📦 [AgentRouter] Stored CLI process for streamId: ${streamId}`);
-        }
-
         const terminateChild = (signal: NodeJS.Signals = 'SIGTERM') => {
           if (childExitCode !== null || childExitSignal !== null) {
             return;
@@ -1869,6 +1838,19 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             console.warn('⚠️ [AgentRouter] Failed to terminate CLI process:', killError);
           }
         };
+
+        // Store process reference for cancellation (if streamId provided)
+        if (streamId && childProcess) {
+          registerExecuteOneShotProcess(streamId, {
+            process: childProcess,
+            agentId,
+            startTime: Date.now(),
+            sessionId: actualSessionId,
+            writeEvent: safeWrite,
+            terminate: terminateChild
+          });
+          console.log(`📦 [AgentRouter] Stored CLI process for streamId: ${streamId}`);
+        }
 
         const handleClientDisconnect = () => {
           if (clientDisconnected) {
@@ -2637,9 +2619,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
         // Handle completion
         childProcess.on('close', (code: number) => {
-          // Clean up process reference from activeCliProcesses Map
-          if (streamId && activeCliProcesses.has(streamId)) {
-            activeCliProcesses.delete(streamId);
+          if (streamId) {
+            unregisterExecuteOneShotProcess(streamId);
             console.log(`🧹 [AgentRouter] Cleaned up CLI process for streamId: ${streamId}`);
           }
 
@@ -2812,6 +2793,16 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       path: '/:agentId/tools/execute',
       method: 'POST',
       handler: executeToolHandler
+    },
+    {
+      path: '/:agentId/tools/approval/:toolExecutionId/approve',
+      method: 'POST',
+      handler: approvePendingToolHandler
+    },
+    {
+      path: '/:agentId/tools/approval/:toolExecutionId/reject',
+      method: 'POST',
+      handler: rejectPendingToolHandler
     },
     {
       path: '/:agentId/v:version/tools/execute',
