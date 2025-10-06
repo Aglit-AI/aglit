@@ -1,7 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { BaseMessageTool } from './base-message-tool';
+import { APPLESCRIPT_TEMPLATES, ERROR_MESSAGES, EXECUTION_TIMEOUTS } from '../../constants';
 import { AppleScriptContext } from '../../types';
-import { APPLESCRIPT_TEMPLATES, EXECUTION_TIMEOUTS, ERROR_MESSAGES } from '../../constants';
+import { BaseMessageTool } from './base-message-tool';
 
 /**
  * Tool for sending messages via macOS Messages app
@@ -33,7 +33,7 @@ export class SendMessageTool extends BaseMessageTool {
       properties: {
         recipient: {
           type: 'string',
-          description: 'Phone number, email address, or contact name to send the message to'
+          description: 'Phone number or email address to send the message to.'
         },
         message: {
           type: 'string',

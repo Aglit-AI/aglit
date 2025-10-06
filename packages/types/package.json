@@ -20,6 +20,9 @@
   "author": "Aglit AI",
   "license": "UNLICENSED",
   "devDependencies": {
+    "pino": "^10.0.0",
+    "pino-pretty": "^13.1.1",
+    "pino-roll": "^4.0.0",
     "typescript": "^5.3.3"
   },
   "files": [

@@ -25,8 +25,8 @@ export const BROWSER_EXPLORER: AgentConfig = {
     categories: ['Default'],
     toolIds: [
       // Core system tools (automatically injected)
-      '1p_system_get_system_prompt',
-      '1p_system_submit_evaluation',
+      // '1p_system_get_system_prompt',
+      // '1p_system_submit_evaluation',
       // Available Browser Tools
       '1p_browser_open_browser',
       '1p_browser_navigate',

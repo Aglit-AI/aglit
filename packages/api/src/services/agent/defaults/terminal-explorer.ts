@@ -25,8 +25,8 @@ export const TERMINAL_EXPLORER: AgentConfig = {
   categories: ['Default'],
   toolIds: [
     // Core system tools
-    '1p_system_get_system_prompt',
-    '1p_system_submit_evaluation',
+    // '1p_system_get_system_prompt',
+    // '1p_system_submit_evaluation',
     // Terminal tools
     '1p_terminal_open_terminal',
     '1p_terminal_terminal_type',

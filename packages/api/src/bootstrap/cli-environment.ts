@@ -1,0 +1,149 @@
+import 'reflect-metadata';
+
+import { container } from 'tsyringe';
+
+import { FileStorageManager } from '../services/core/file-storage-manager';
+import { SessionManager } from '../services/core/session-manager';
+import { SessionsService } from '../services/sessions-service';
+import { ApiKeyService } from '../services/auth/api-key-service';
+import { ApiKeyOAuthProvider } from '../services/auth/api-key-oauth-provider';
+import { AgentManagementService } from '../services/agent/agent-management-service';
+import { EvaluationStorageService } from '../services/agent/evaluation-storage-service';
+import { OAuthManager } from '../services/tool/auth/oauth-manager';
+import { OAuthCredentialService } from '../services/remote/oauth-credential-service';
+import { DynamicClientRegistry } from '../services/remote/dynamic-client-registry';
+import { RSAKeyManagerService } from '../services/remote/rsa-key-manager-service';
+import { TerminalProfileService } from '../services/profile/terminal-profile-service';
+import { TerminalService } from '../services/core/terminal-service';
+import { ToolsProviderService } from '../services/tool/tools-provider-service';
+import { SubscriptionProxyService } from '../services/subscription/subscription-proxy-service';
+import { UserInformationService } from '../services/user/user-information-service';
+import { VMService } from '../services/vm-service';
+import { VMProfileService } from '../services/vm-profile-service';
+
+class RemoteAccessServiceStub {
+  async getRemoteAccessMapping(): Promise<null> {
+    return null;
+  }
+
+  setMainExpressApp(): void {
+    // no-op for CLI usage
+  }
+
+  async updateAgentStatus(): Promise<void> {
+    // no-op
+  }
+
+  async enableRemoteAccess(): Promise<void> {
+    // no-op
+  }
+
+  async disableRemoteAccess(): Promise<void> {
+    // no-op
+  }
+}
+
+export interface CliBootstrapServices {
+  storageManager: FileStorageManager;
+  sessionManager: SessionManager;
+  agentManagementService: AgentManagementService;
+  terminalProfileService: TerminalProfileService;
+  terminalService: TerminalService;
+  toolsProviderService: ToolsProviderService;
+}
+
+let initializationPromise: Promise<CliBootstrapServices> | null = null;
+
+function registerSingleton<T>(token: string, instance: T): void {
+  if (!container.isRegistered(token)) {
+    container.registerInstance(token, instance);
+  } else {
+    container.registerInstance(token, instance);
+  }
+}
+
+async function ensureRemoteAccessStub(): Promise<void> {
+  if (!container.isRegistered('RemoteAccessService')) {
+    registerSingleton('RemoteAccessService', new RemoteAccessServiceStub() as any);
+  }
+}
+
+export async function initializeCliEnvironment(): Promise<CliBootstrapServices> {
+  if (initializationPromise) {
+    return initializationPromise;
+  }
+
+  initializationPromise = (async () => {
+    const storageManager = new FileStorageManager();
+    registerSingleton('StorageManager', storageManager);
+    registerSingleton('StorageInterface', storageManager);
+
+    const sessionManager = container.resolve(SessionManager);
+    registerSingleton('SessionManager', sessionManager);
+
+    const sessionsService = container.resolve(SessionsService);
+    registerSingleton('SessionService', sessionsService);
+
+    const apiKeyService = container.resolve(ApiKeyService);
+    registerSingleton('ApiKeyService', apiKeyService);
+
+    const oauthManager = container.resolve(OAuthManager);
+    registerSingleton('OAuthManager', oauthManager);
+
+    const terminalProfileService = container.resolve(TerminalProfileService);
+    registerSingleton('TerminalProfileService', terminalProfileService);
+
+    const vmService = container.resolve(VMService);
+    registerSingleton('VMService', vmService);
+
+    const vmProfileService = container.resolve(VMProfileService);
+    registerSingleton('VMProfileService', vmProfileService);
+
+    const terminalService = container.resolve(TerminalService);
+    registerSingleton('TerminalService', terminalService);
+
+    await ensureRemoteAccessStub();
+
+    const rsaKeyManager = new RSAKeyManagerService(storageManager as any);
+    registerSingleton('RSAKeyManagerService', rsaKeyManager);
+
+    const oauthCredentialService = container.resolve(OAuthCredentialService);
+    registerSingleton('OAuthCredentialService', oauthCredentialService);
+
+    const agentManagementService = new AgentManagementService(null as any, storageManager);
+    await agentManagementService.initializeAsync();
+    registerSingleton('AgentManagementService', agentManagementService);
+
+    const evaluationStorageService = new EvaluationStorageService(storageManager);
+    registerSingleton('EvaluationStorageService', evaluationStorageService);
+
+    const dynamicClientRegistry = container.resolve(DynamicClientRegistry);
+    registerSingleton('DynamicClientRegistry', dynamicClientRegistry);
+
+    const apiKeyOAuthProvider = new ApiKeyOAuthProvider(apiKeyService, dynamicClientRegistry, storageManager);
+    await apiKeyOAuthProvider.initialize();
+    registerSingleton('ApiKeyOAuthProvider', apiKeyOAuthProvider);
+
+    const userInformationService = container.resolve(UserInformationService);
+    registerSingleton('UserInformationService', userInformationService);
+
+    const subscriptionService = container.resolve(SubscriptionProxyService);
+    registerSingleton('SubscriptionProxyService', subscriptionService);
+
+    const toolsProviderService = container.resolve(ToolsProviderService);
+    registerSingleton('ToolsProviderService', toolsProviderService);
+    agentManagementService.setToolsProviderService(toolsProviderService);
+    await toolsProviderService.refreshToolCache();
+
+    return {
+      storageManager,
+      sessionManager,
+      agentManagementService,
+      terminalProfileService,
+      terminalService,
+      toolsProviderService,
+    } satisfies CliBootstrapServices;
+  })();
+
+  return initializationPromise;
+}

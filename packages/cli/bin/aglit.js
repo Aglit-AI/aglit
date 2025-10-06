@@ -51,6 +51,34 @@ if (!process.env.AGLIT_AI_PATH) {
   }
 }
 
+// Ensure Node can resolve workspace-scoped packages when running from the installed CLI
+const Module = require('module');
+const extraModulePaths = new Set();
+const workspaceRoot = process.env.AGLIT_AI_PATH;
+
+if (workspaceRoot) {
+  extraModulePaths.add(path.join(workspaceRoot, 'node_modules'));
+  const workspaceParent = path.dirname(workspaceRoot);
+  extraModulePaths.add(path.join(workspaceRoot, 'packages'));
+  extraModulePaths.add(path.join(workspaceParent, 'node_modules'));
+  extraModulePaths.add(path.join(installBasePath, 'node_modules'));
+}
+
+const existingNodePath = process.env.NODE_PATH ? process.env.NODE_PATH.split(path.delimiter) : [];
+for (const candidate of extraModulePaths) {
+  if (!candidate || !fs.existsSync(candidate)) {
+    continue;
+  }
+  if (!existingNodePath.includes(candidate)) {
+    existingNodePath.push(candidate);
+  }
+}
+
+if (existingNodePath.length > 0) {
+  process.env.NODE_PATH = existingNodePath.join(path.delimiter);
+  Module._initPaths();
+}
+
 // Default to development mode when running from source (keeps path detection consistent)
 if (scriptWorkspaceRoot && !process.env.NODE_ENV) {
   process.env.NODE_ENV = 'development';

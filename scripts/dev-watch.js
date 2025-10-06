@@ -11,10 +11,11 @@
 
 const { spawn } = require('child_process');
 const path = require('path');
-const { createLogger } = require('./setup-logger');
 
 const ROOT_DIR = path.join(__dirname, '..');
-const logger = createLogger('dev-watch');
+
+// Ensure workspace-aware npm commands still work even if global npmrc disables them
+process.env.npm_config_workspaces = 'true';
 
 // Color codes for console output
 const colors = {
@@ -31,11 +32,6 @@ const colors = {
 
 function log(message, color = colors.reset, level = 'info') {
   console.log(`${color}${message}${colors.reset}`);
-  // Only log important messages to file
-  const plainMessage = message.replace(/\x1b\[[0-9;]*m/g, ''); // Strip colors for logger
-  if (level === 'warn' || level === 'error') {
-    logger[level](plainMessage);
-  }
 }
 
 function runCommand(command, args, cwd = ROOT_DIR, label = '') {
@@ -141,7 +137,6 @@ function runCommandBackground(command, args, cwd = ROOT_DIR, label = '') {
       const trimmed = line.trimEnd();
       if (trimmed.length > 0) {
         console.error(`${colors.red}[${label}]${colors.reset} ${trimmed}`);
-        logger.warn(`[${label}] ${trimmed}`); // Log errors to file
       }
     });
   });
@@ -188,9 +183,9 @@ async function main() {
     watchers.push(runCommandBackground('npm', ['run', 'build:watch', '--workspace=@aglit-ai/api'], ROOT_DIR, 'API-WATCH'));
     await new Promise(resolve => setTimeout(resolve, 2000));
 
-    watchers.push(runCommandBackground('npm', ['run', 'dev', '--workspace=@aglit-ai/desktop-app'], ROOT_DIR, 'DESKTOP-DEV'));
-    watchers.push(runCommandBackground('npm', ['run', 'dev', '--workspace=@aglit-ai/web-app'], ROOT_DIR, 'WEB-DEV'));
-    watchers.push(runCommandBackground('npm', ['run', 'dev', '--workspace=@aglit-ai/cli'], ROOT_DIR, 'CLI-DEV'));
+    watchers.push(runCommandBackground('npm', ['run', 'dev:full', '--workspace=@aglit-ai/desktop-app'], ROOT_DIR, 'DESKTOP-DEV'));
+    watchers.push(runCommandBackground('npm', ['run', 'dev:vite', '--workspace=@aglit-ai/web-app'], ROOT_DIR, 'WEB-DEV'));
+    watchers.push(runCommandBackground('npm', ['run', 'dev:watch', '--workspace=@aglit-ai/cli'], ROOT_DIR, 'CLI-DEV'));
 
     log('✅ Development environment ready!', colors.bright);
     log('💡 Press Ctrl+C to stop all watchers', colors.dim);
@@ -206,7 +201,7 @@ async function main() {
         try {
           watcher.kill('SIGTERM');
         } catch (error) {
-          logger.warn(`Error stopping watcher ${index + 1}: ${error.message}`);
+          console.error(`Error stopping watcher ${index + 1}: ${error.message}`);
         }
       });
 

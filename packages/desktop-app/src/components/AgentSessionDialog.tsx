@@ -3094,6 +3094,23 @@ export function AgentSessionDialog({
 
   if (!isOpen) return null;
 
+  const displayedSession = currentSession ?? persistedSessionRef.current;
+  const displayedSessionId = displayedSession?.id || null;
+
+  const delegationConnections = displayedSessionId
+    ? (() => {
+        const childRecordIds = delegationLinksByParent[displayedSessionId] || [];
+        const children = childRecordIds
+          .map(recordId => delegationRecords[recordId])
+          .filter((record): record is DelegationRecord => Boolean(record));
+
+        const parentRecordId = delegationLinksByChild[displayedSessionId];
+        const parent = parentRecordId ? delegationRecords[parentRecordId] || null : null;
+
+        return { parent, children };
+      })()
+    : { parent: null, children: [] as DelegationRecord[] };
+
   const enhancementSummaryData = targetInfo
     ? {
         title: enhancementSummaryTitle,
@@ -3105,24 +3122,6 @@ export function AgentSessionDialog({
         recentUpdateAt: recentTargetUpdate?.timestamp ?? null
       }
     : null;
-
-  const displayedSession = currentSession ?? persistedSessionRef.current;
-  const displayedSessionId = displayedSession?.id || null;
-  const delegationConnections = useMemo(() => {
-    if (!displayedSessionId) {
-      return { parent: null, children: [] as DelegationRecord[] };
-    }
-
-    const childRecordIds = delegationLinksByParent[displayedSessionId] || [];
-    const children = childRecordIds
-      .map(recordId => delegationRecords[recordId])
-      .filter((record): record is DelegationRecord => Boolean(record));
-
-    const parentRecordId = delegationLinksByChild[displayedSessionId];
-    const parent = parentRecordId ? delegationRecords[parentRecordId] || null : null;
-
-    return { parent, children };
-  }, [delegationLinksByChild, delegationLinksByParent, delegationRecords, displayedSessionId]);
 
   // Always render SessionViewerDialog when dialog is open
   if (displayedSession) {
