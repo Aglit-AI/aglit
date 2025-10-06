@@ -4,6 +4,7 @@ import ReactDOM from 'react-dom';
 
 import { AgentConfig } from '@aglit-ai/types';
 import { AgentSessionDialog } from '../../../../components/AgentSessionDialog';
+import type { SessionConversation } from '@aglit-ai/types';
 import { GradientButton } from '../../../../components/GradientButton';
 import { FlexibleTabs } from '../../../../components/layouts/FlexibleTabs';
 import { TabContent } from '../../../../components/layouts/TabContent';
@@ -11,6 +12,7 @@ import api from '../../../../hooks/api';
 import { useDomainSetup, type RemoteAccessResult } from '../../../../hooks/useDomainSetup';
 import { useUserContext } from '../../../../hooks/useUser';
 import { useAgentStatusStore } from '../../../../stores/agentStatusStore';
+import { useSessionNavigationStore } from '../../../../stores/sessionNavigationStore';
 import { useAgentStore } from '../../../../stores/agentStore';
 import { useThemeStore } from '../../../../stores/themeStore';
 import { copyToClipboard, truncateUrl } from '../../../../utils/urlUtils';
@@ -50,6 +52,9 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
   const [showSessionDialog, setShowSessionDialog] = useState(false);
   const [sessionProvider, setSessionProvider] = useState<'claude' | 'codex'>('claude');
   const [sessionInitialMessage, setSessionInitialMessage] = useState('');
+  const [sessionInitialSession, setSessionInitialSession] = useState<SessionConversation | null>(null);
+  const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
+  const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
 
   // Remote access state (for ChatGPT/Codex remote integration)
   const [currentStep, setCurrentStep] = useState<ModalStep>('confirm');
@@ -75,6 +80,18 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
     remoteAccessDomain: null,
     tunnelUrl: null
   };
+
+  useEffect(() => {
+    if (!pendingNavigation) {
+      return;
+    }
+
+    setSessionProvider(pendingNavigation.provider);
+    setSessionInitialMessage('');
+    setSessionInitialSession(pendingNavigation.session);
+    setShowSessionDialog(true);
+    consumeNavigation();
+  }, [pendingNavigation, consumeNavigation]);
 
   const { setAgentRemoteAccess, refreshAgents } = useAgentStore();
   const {
@@ -133,6 +150,7 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
     setClaudeCodeConfigStatus('configuring');
     setSessionProvider('claude');
     setSessionInitialMessage('');
+    setSessionInitialSession(null);
     setShowSessionDialog(true);
     setClaudeCodeConfigStatus('success');
   }, []);
@@ -161,6 +179,7 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
     setCodexConfigStatus('configuring');
     setSessionProvider('codex');
     setSessionInitialMessage('');
+    setSessionInitialSession(null);
     setShowSessionDialog(true);
     setCodexConfigStatus('success');
   }, []);
@@ -940,10 +959,12 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
         onClose={() => {
           setShowSessionDialog(false);
           setSessionInitialMessage('');
+          setSessionInitialSession(null);
         }}
         agentId={agent.id}
         provider={sessionProvider}
         initialMessage={sessionInitialMessage}
+        initialSession={sessionInitialSession}
       />
     </div>,
     document.body

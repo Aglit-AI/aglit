@@ -7,6 +7,8 @@ import api from '../hooks/api';
 import { useToast } from '../hooks/useToast';
 import { ToolTestModal } from '../pages/tools/ToolTestModal';
 import { useAgentStore } from '../stores/agentStore';
+import { useDelegationStore, DelegationRecord } from '../stores/delegationStore';
+import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { MCPTool } from '../types/toolTypes';
 import { ensureAskPrefix } from '../utils/messagePrefix';
@@ -397,9 +399,16 @@ export function AgentSessionDialog({
   const { info } = useToast();
   const agents = useAgentStore(state => state.agents);
   const agent = agents.find(a => a.id === agentId);
+  const registerDelegation = useDelegationStore(state => state.registerDelegation);
+  const attachDelegationChild = useDelegationStore(state => state.attachChild);
+  const completeDelegation = useDelegationStore(state => state.markCompleted);
+  const delegationRecords = useDelegationStore(state => state.records);
+  const delegationLinksByParent = useDelegationStore(state => state.linksByParent);
+  const delegationLinksByChild = useDelegationStore(state => state.linksByChild);
   const markSessionActive = useSessionStreamingStore(state => state.markActive);
   const markSessionComplete = useSessionStreamingStore(state => state.markComplete);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
+  const requestSessionNavigation = useSessionNavigationStore(state => state.requestNavigation);
   const agentName = agent?.name || agentId;
 
   const refreshSessionFromServer = useCallback(async (sessionKey: string, options?: { streamId?: string | null }) => {
@@ -437,6 +446,45 @@ export function AgentSessionDialog({
       console.warn('⚠️ [AgentSessionDialog] Failed to refresh session from server:', error);
     }
   }, [agentId, activeStreamId, markSessionActive, setSessionId]);
+
+  const handleNavigateToSession = useCallback(async (targetSessionId: string | null | undefined, fallbackAgentId?: string | null) => {
+    if (!targetSessionId) {
+      info('Delegated session is not available yet. Try again once the agent starts.');
+      return;
+    }
+
+    const agentForLookup = fallbackAgentId || agentId;
+    if (!agentForLookup) {
+      info('Unable to determine which agent owns the delegated session.');
+      return;
+    }
+
+    try {
+      const result = await api.call<{ success: boolean; conversation: SessionConversation }>(
+        {
+          method: 'GET',
+          path: `/sessions/${targetSessionId}?agentId=${agentForLookup}`
+        }
+      );
+
+      if (result.success && result.conversation) {
+        const providerLabel = result.conversation.metadata?.provider === 'codex' ? 'codex' : 'claude';
+        requestSessionNavigation({
+          agentId: result.conversation.agentId || agentForLookup,
+          provider: providerLabel,
+          session: result.conversation,
+          source: 'delegation',
+          createdAt: Date.now(),
+        });
+        info('Opening delegated session…');
+      } else {
+        info('Delegated session is not ready yet. Please try again shortly.');
+      }
+    } catch (error) {
+      console.error('❌ [AgentSessionDialog] Failed to open delegated session:', error);
+      info('Unable to open delegated session automatically. Check Recent Conversations for details.');
+    }
+  }, [agentId, info, requestSessionNavigation]);
 
   const builderType = useMemo<BuilderType | null>(() => {
     if (!agentId) return null;
@@ -534,6 +582,7 @@ export function AgentSessionDialog({
         requiredScopes: raw.requiredScopes,
         inputSchema: raw.inputSchema,
         outputSchema: raw.outputSchema,
+        examplePhrases: Array.isArray(raw.examplePhrases) ? raw.examplePhrases : undefined,
       };
 
       if (raw.metadata) {
@@ -2241,6 +2290,24 @@ export function AgentSessionDialog({
               event.data?.arguments?.targetAgentId ||
               'Delegated Agent';
             const targetAgentId = event.data?.arguments?.targetAgentId;
+            const parentSessionKey =
+              trackedSessionId ||
+              streamedSessionId ||
+              sessionToUse ||
+              currentSession?.id ||
+              persistedSessionRef.current?.id ||
+              sessionId ||
+              null;
+
+            if (parentSessionKey) {
+              registerDelegation({
+                parentSessionId: parentSessionKey,
+                parentAgentId: agentId,
+                parentAgentName: agentName,
+                targetAgentId,
+                targetAgentName,
+              });
+            }
             setDelegateSessionState({
               status: 'running',
               targetAgentName,
@@ -2294,6 +2361,37 @@ export function AgentSessionDialog({
               event.data?.result?.data?.delegatedChatId ||
               event.data?.result?.delegatedChatId ||
               event.data?.fullToolData?.response?.data?.delegatedChatId;
+            const childAgentId =
+              event.data?.result?.data?.delegatedAgentId ||
+              event.data?.result?.delegatedAgentId ||
+              event.data?.arguments?.targetAgentId ||
+              null;
+            const childAgentName =
+              event.data?.result?.data?.delegatedAgentName ||
+              event.data?.result?.delegatedAgentName ||
+              event.data?.arguments?.targetAgentName ||
+              undefined;
+            const parentSessionKey =
+              trackedSessionId ||
+              streamedSessionId ||
+              sessionToUse ||
+              currentSession?.id ||
+              persistedSessionRef.current?.id ||
+              sessionId ||
+              null;
+
+            if (parentSessionKey) {
+              attachDelegationChild({
+                parentSessionId: parentSessionKey,
+                childSessionId: delegatedChatId ?? null,
+                childAgentId,
+                childAgentName,
+              });
+              completeDelegation({
+                parentSessionId: parentSessionKey,
+                childSessionId: delegatedChatId ?? null,
+              });
+            }
 
             setDelegateSessionState(prev =>
               prev
@@ -3009,6 +3107,22 @@ export function AgentSessionDialog({
     : null;
 
   const displayedSession = currentSession ?? persistedSessionRef.current;
+  const displayedSessionId = displayedSession?.id || null;
+  const delegationConnections = useMemo(() => {
+    if (!displayedSessionId) {
+      return { parent: null, children: [] as DelegationRecord[] };
+    }
+
+    const childRecordIds = delegationLinksByParent[displayedSessionId] || [];
+    const children = childRecordIds
+      .map(recordId => delegationRecords[recordId])
+      .filter((record): record is DelegationRecord => Boolean(record));
+
+    const parentRecordId = delegationLinksByChild[displayedSessionId];
+    const parent = parentRecordId ? delegationRecords[parentRecordId] || null : null;
+
+    return { parent, children };
+  }, [delegationLinksByChild, delegationLinksByParent, delegationRecords, displayedSessionId]);
 
   // Always render SessionViewerDialog when dialog is open
   if (displayedSession) {
@@ -3028,12 +3142,15 @@ export function AgentSessionDialog({
         examplePhrases={agent?.examplePhrases?.map(p => p.phrase) || []}
         enhancementSummary={enhancementSummaryData}
         delegationState={delegateSessionState}
+        delegationConnections={delegationConnections}
         builderType={builderType}
         builderHighlights={builderHighlights}
         builderSyncing={builderSyncing}
         onTestTool={handleOpenToolTest}
         onTestAgent={handleOpenAgentTest}
         pendingToolApproval={pendingToolApproval}
+        onNavigateToSession={handleNavigateToSession}
+        currentSessionId={displayedSessionId || undefined}
         onApproveTool={async (toolExecutionId: string) => {
           if (!pendingToolApproval) return;
 

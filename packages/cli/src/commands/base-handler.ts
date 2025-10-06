@@ -7,6 +7,7 @@ import * as path from 'path';
 import type { AgentConfig, AgentToolContext, ToolId } from '@aglit-ai/types';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { fetchAgentConfig as loadAgentConfig, fetchTerminalProfile as loadTerminalProfile } from '../utils/local-services';
 
 export interface InstallationInfo {
   appInstallationPath: string;
@@ -175,10 +176,23 @@ export abstract class BaseCommandHandler {
 
   /**
    * Get agent configuration via IPC/HTTP
-   */
+  */
   protected async getAgentConfig(agentId: string): Promise<any> {
     try {
-      // Try Electron IPC first (production)
+      const localAgent = await loadAgentConfig(agentId);
+      if (localAgent) {
+        if (this.verbose) {
+          console.log(`📦 [BaseCommandHandler] Loaded agent ${agentId} from local storage`);
+        }
+        return localAgent;
+      }
+    } catch (error) {
+      if (this.verbose) {
+        console.warn(`⚠️  [BaseCommandHandler] Local agent lookup failed: ${error}`);
+      }
+    }
+
+    try {
       if (typeof window !== 'undefined' && (window as any).electronAPI) {
         const result = await (window as any).electronAPI.invoke('api', {
           method: 'GET',
@@ -187,7 +201,6 @@ export abstract class BaseCommandHandler {
         return result.agent || result;
       }
 
-      // Fallback to HTTP (development/CLI context)
       const apiUrl = process.env.AGLIT_API_URL || 'http://localhost:49117';
       const response = await fetch(`${apiUrl}/agents/${agentId}`);
 
@@ -207,10 +220,23 @@ export abstract class BaseCommandHandler {
 
   /**
    * Get terminal profile configuration via IPC/HTTP
-   */
+  */
   protected async getTerminalProfile(profileId: string): Promise<any> {
     try {
-      // Try Electron IPC first (production)
+      const localProfile = await loadTerminalProfile(profileId);
+      if (localProfile) {
+        if (this.verbose) {
+          console.log(`📦 [BaseCommandHandler] Loaded terminal profile ${profileId} from local storage`);
+        }
+        return localProfile;
+      }
+    } catch (error) {
+      if (this.verbose) {
+        console.warn(`⚠️  [BaseCommandHandler] Local terminal profile lookup failed: ${error}`);
+      }
+    }
+
+    try {
       if (typeof window !== 'undefined' && (window as any).electronAPI) {
         const result = await (window as any).electronAPI.invoke('api', {
           method: 'GET',
@@ -219,7 +245,6 @@ export abstract class BaseCommandHandler {
         return result.profile || result;
       }
 
-      // Fallback to HTTP (development/CLI context)
       const apiUrl = process.env.AGLIT_API_URL || 'http://localhost:49117';
       const response = await fetch(`${apiUrl}/terminals/profiles/${profileId}`);
 

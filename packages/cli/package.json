@@ -22,6 +22,8 @@
     "test:all": "jest tests/cli --verbose"
   },
   "dependencies": {
+    "@aglit-ai/api": "workspace:*",
+    "@aglit-ai/types": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.17.4",
     "commander": "^12.1.0",
     "node-pty": "^1.0.0"

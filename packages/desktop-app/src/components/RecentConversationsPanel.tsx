@@ -1,5 +1,12 @@
 import { ConversationSummary, SessionPausedAction } from '@aglit-ai/types';
-import { AlertTriangle, MessageCircle, Square } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bot,
+  FlaskConical,
+  GitBranch,
+  MessageCircle,
+  Sparkles
+} from 'lucide-react';
 import React from 'react';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import {
@@ -8,27 +15,50 @@ import {
   useSessionStreamingStore
 } from '../stores/sessionStreamingStore';
 
+export type CustomConversationTag =
+  | 'agent-test'
+  | 'tool-test'
+  | 'delegation-child'
+  | 'delegation-parent';
+
+export interface RecentConversationContext {
+  isActive: boolean;
+  isSynthetic: boolean;
+  activeEntry?: ActiveSessionEntry;
+  source?: 'history' | 'active' | 'custom';
+  customTag?: CustomConversationTag;
+  metadata?: Record<string, any>;
+  disabled?: boolean;
+}
+
+interface CustomConversationEntry {
+  summary: ConversationSummary;
+  context?: Partial<RecentConversationContext>;
+}
+
 interface RecentConversationsPanelProps {
-  onConversationClick?: (
-    summary: ConversationSummary,
-    context: {
-      isActive: boolean;
-      isSynthetic: boolean;
-      activeEntry?: ActiveSessionEntry;
-    }
-  ) => void;
+  onConversationClick?: (summary: ConversationSummary, context: RecentConversationContext) => void;
+  title?: string;
+  emptyStateMessage?: string;
+  customEntries?: CustomConversationEntry[];
+  includeRecentHistory?: boolean;
+  includeActiveSessions?: boolean;
+  hideHeader?: boolean;
 }
 
 export function RecentConversationsPanel({
-  onConversationClick
+  onConversationClick,
+  title = 'Recents',
+  emptyStateMessage = 'No recent sessions',
+  customEntries = [],
+  includeRecentHistory = true,
+  includeActiveSessions = true,
+  hideHeader = false,
 }: RecentConversationsPanelProps) {
-  const {
-    summaries,
-    loading,
-    loadRecentConversations
-  } = useSessionHistoryStore();
+  const summaries = useSessionHistoryStore(state => state.summaries);
+  const loading = useSessionHistoryStore(state => state.loading);
+  const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
-  const markSessionComplete = useSessionStreamingStore(state => state.markComplete);
 
   React.useEffect(() => {
     console.log('📡 [RecentConversations] activeSessions changed', activeSessions);
@@ -36,32 +66,37 @@ export function RecentConversationsPanel({
 
   // Load conversations on mount
   React.useEffect(() => {
+    if (!includeRecentHistory) {
+      return;
+    }
     loadRecentConversations(20);
-  }, [loadRecentConversations]);
+  }, [includeRecentHistory, loadRecentConversations]);
 
   // Track previous active session count to detect when sessions complete
   const prevActiveCountRef = React.useRef<number>(0);
 
   // Refresh conversations when sessions complete
   React.useEffect(() => {
+    if (!includeRecentHistory) {
+      prevActiveCountRef.current = Object.keys(activeSessions).length;
+      return;
+    }
+
     const currentActiveIds = Object.keys(activeSessions);
     const currentActiveCount = currentActiveIds.length;
     const prevActiveCount = prevActiveCountRef.current;
 
-    // If we went from having active sessions to none, a session just completed
     if (prevActiveCount > 0 && currentActiveCount === 0) {
       console.log('🔄 [RecentConversations] Session completed, refreshing list');
       loadRecentConversations(20);
     }
 
-    // If a session disappeared (approval completed elsewhere), ensure it’s removed
     if (prevActiveCount > currentActiveCount) {
       loadRecentConversations(20);
     }
 
-    // Update the ref for next comparison
     prevActiveCountRef.current = currentActiveCount;
-  }, [activeSessions, loadRecentConversations]);
+  }, [activeSessions, includeRecentHistory, loadRecentConversations]);
 
   const formatRelativeTime = (value: Date | string | number) => {
     const date = value instanceof Date ? value : new Date(value);
@@ -124,9 +159,15 @@ export function RecentConversationsPanel({
       isActive: boolean;
       isSynthetic: boolean;
       activeEntry?: ActiveSessionEntry;
+      source?: 'history' | 'active' | 'custom';
+      customTag?: CustomConversationTag;
+      metadata?: Record<string, any>;
+      disabled?: boolean;
     }>();
 
-    for (const summary of summaries) {
+    const sourceSummaries = includeRecentHistory ? summaries : [];
+
+    for (const summary of sourceSummaries) {
       const normalizedSummary: ConversationSummary = {
         ...summary,
         lastActivity: summary.lastActivity instanceof Date
@@ -136,58 +177,90 @@ export function RecentConversationsPanel({
       entries.set(summary.id, {
         summary: normalizedSummary,
         isActive: false,
-        isSynthetic: false
+        isSynthetic: false,
+        source: 'history'
       });
     }
 
     const coerceDate = (input: Date | string | number) =>
       input instanceof Date ? input : new Date(input);
 
-    Object.entries(activeSessions).forEach(([sessionId, activeEntry]) => {
-      const existing = entries.get(sessionId);
-      const lastActivity = activeEntry.lastActivity ?? activeEntry.startedAt;
-      const pausedAction = convertPausedAction(activeEntry.pausedAction) ?? existing?.summary.pausedAction ?? null;
-      const pendingFlag = Boolean(
-        (pausedAction && pausedAction.status === 'pending') ||
-        activeEntry.hasPendingApproval === true
-      );
+    if (includeActiveSessions) {
+      Object.entries(activeSessions).forEach(([sessionId, activeEntry]) => {
+        const existing = entries.get(sessionId);
+        const lastActivity = activeEntry.lastActivity ?? activeEntry.startedAt;
+        const pausedAction = convertPausedAction(activeEntry.pausedAction) ?? existing?.summary.pausedAction ?? null;
+        const pendingFlag = Boolean(
+          (pausedAction && pausedAction.status === 'pending') ||
+          activeEntry.hasPendingApproval === true
+        );
 
-      const syntheticSummary: ConversationSummary = existing?.summary ?? {
-        id: sessionId,
-        agentId: activeEntry.agentId || 'unknown-agent',
-        agentName: activeEntry.agentName || activeEntry.agentId || 'Active session',
-        title: activeEntry.title || 'Active session',
-        lastActivity: new Date(lastActivity),
-        messageCount: 0,
-        toolExecutionCount: 0,
-        hasErrors: false,
-        hasPendingApproval: pendingFlag,
-        pausedAction,
-        preview: undefined
-      };
+        const syntheticSummary: ConversationSummary = existing?.summary ?? {
+          id: sessionId,
+          agentId: activeEntry.agentId || 'unknown-agent',
+          agentName: activeEntry.agentName || activeEntry.agentId || 'Active session',
+          title: activeEntry.title || 'Active session',
+          lastActivity: new Date(lastActivity),
+          messageCount: 0,
+          toolExecutionCount: 0,
+          hasErrors: false,
+          hasPendingApproval: pendingFlag,
+          pausedAction,
+          preview: undefined
+        };
 
-      const mergedSummary = existing
-        ? {
-            ...existing.summary,
-            title: activeEntry.title || existing.summary.title,
-            agentName: activeEntry.agentName || existing.summary.agentName,
-            lastActivity: activeEntry.lastActivity
-              ? coerceDate(activeEntry.lastActivity)
-              : existing.summary.lastActivity,
+        const mergedSummary = existing
+          ? {
+              ...existing.summary,
+              title: activeEntry.title || existing.summary.title,
+              agentName: activeEntry.agentName || existing.summary.agentName,
+              lastActivity: activeEntry.lastActivity
+                ? coerceDate(activeEntry.lastActivity)
+                : existing.summary.lastActivity,
+              hasPendingApproval: pendingFlag,
+              pausedAction
+            }
+          : { ...syntheticSummary, hasPendingApproval: pendingFlag, pausedAction };
+
+        entries.set(sessionId, {
+          summary: {
+            ...mergedSummary,
             hasPendingApproval: pendingFlag,
             pausedAction
-          }
-        : { ...syntheticSummary, hasPendingApproval: pendingFlag, pausedAction };
+          },
+          isActive: true,
+          isSynthetic: !existing,
+          activeEntry,
+          source: existing?.source ?? 'active',
+          customTag: existing?.customTag,
+          metadata: existing?.metadata,
+          disabled: existing?.disabled
+        });
+      });
+    }
 
-      entries.set(sessionId, {
-        summary: {
-          ...mergedSummary,
-          hasPendingApproval: pendingFlag,
-          pausedAction
-        },
-        isActive: true,
-        isSynthetic: !existing,
-        activeEntry
+    customEntries.forEach(entry => {
+      if (!entry || !entry.summary) {
+        return;
+      }
+
+      const summary: ConversationSummary = {
+        ...entry.summary,
+        lastActivity: entry.summary.lastActivity instanceof Date
+          ? entry.summary.lastActivity
+          : new Date(entry.summary.lastActivity)
+      };
+
+      const context = entry.context ?? {};
+      entries.set(summary.id, {
+        summary,
+        isActive: Boolean(context.isActive),
+        isSynthetic: context.isSynthetic ?? true,
+        activeEntry: context.activeEntry,
+        source: context.source ?? 'custom',
+        customTag: context.customTag,
+        metadata: context.metadata,
+        disabled: context.disabled
       });
     });
 
@@ -198,11 +271,11 @@ export function RecentConversationsPanel({
     });
 
     return sorted;
-  }, [activeSessions, summaries]);
+  }, [activeSessions, customEntries, includeActiveSessions, includeRecentHistory, summaries]);
 
   const handleConversationClick = (
     item: ConversationSummary,
-    context: { isActive: boolean; isSynthetic: boolean; activeEntry?: ActiveSessionEntry }
+    context: RecentConversationContext
   ) => {
     if (onConversationClick) {
       onConversationClick(item, context);
@@ -211,12 +284,13 @@ export function RecentConversationsPanel({
 
   return (
     <div className="flex flex-col flex-1 overflow-hidden relative rounded-b-[18px]">
-      {/* Header */}
-      <div className="px-3 py-2 pb-1 flex-shrink-0">
-        <div className="text-xs font-semibold text-slate-400">
-          Recents
+      {!hideHeader && (
+        <div className="px-3 py-2 pb-1 flex-shrink-0">
+          <div className="text-xs font-semibold text-slate-400">
+            {title}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Conversations List */}
       <div className="flex-1 overflow-y-auto px-2 pb-8 scrollbar-hide">
@@ -224,21 +298,36 @@ export function RecentConversationsPanel({
           <div className="py-2 text-center text-xs text-slate-400">Loading...</div>
         ) : displaySummaries.length === 0 ? (
           <div className="py-2 text-center text-xs text-slate-400">
-            No recent sessions
+            {emptyStateMessage}
           </div>
         ) : (
           <div className="space-y-1">
-            {displaySummaries.map(({ summary, isActive, isSynthetic, activeEntry }) => {
+            {displaySummaries.map(({ summary, isActive, isSynthetic, activeEntry, source, customTag, metadata, disabled }) => {
               return (
                 <button
                   key={summary.id}
-                  onClick={() => handleConversationClick(summary, { isActive, isSynthetic, activeEntry })}
-                  className="group relative w-full rounded-lg p-2 text-left transition-all hover:bg-slate-900/40"
+                  onClick={() => handleConversationClick(summary, {
+                    isActive,
+                    isSynthetic,
+                    activeEntry,
+                    source,
+                    customTag,
+                    metadata,
+                    disabled
+                  })}
+                  className={`group relative w-full rounded-lg p-2 text-left transition-all hover:bg-slate-900/40 ${disabled ? 'opacity-60 cursor-not-allowed hover:bg-transparent' : ''}`}
+                  disabled={disabled}
                 >
                   <div className="flex flex-col gap-1">
                     <div className="flex items-start gap-2">
                       {summary.hasPendingApproval ? (
                         <AlertTriangle size={14} className="mt-[2px] flex-shrink-0 text-amber-300" />
+                      ) : customTag === 'agent-test' ? (
+                        <Bot size={14} className="mt-[2px] flex-shrink-0 text-emerald-300" />
+                      ) : customTag === 'tool-test' ? (
+                        <FlaskConical size={14} className="mt-[2px] flex-shrink-0 text-sky-300" />
+                      ) : customTag === 'delegation-child' || customTag === 'delegation-parent' ? (
+                        <GitBranch size={14} className="mt-[2px] flex-shrink-0 text-blue-300" />
                       ) : isActive ? (
                         <div className="flex-shrink-0 flex items-center gap-[2px] mt-[2px]">
                           <span className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce" style={{ animationDelay: '0ms', animationDuration: '900ms' }} />
@@ -251,13 +340,30 @@ export function RecentConversationsPanel({
                       <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
                         {summary.title || (isActive ? 'Active session' : 'Session')}
                       </div>
-                      {/* No inline stop control; users can cancel from the session dialog */}
+                      {metadata?.badge ? (
+                        <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-blue-300 bg-blue-500/10 border border-blue-400/30 rounded-full px-2 py-[2px]">
+                          {metadata.badge}
+                        </span>
+                      ) : customTag === 'agent-test' || customTag === 'tool-test' ? (
+                        <Sparkles size={12} className="text-blue-300 flex-shrink-0" />
+                      ) : null}
                     </div>
                     <div className="flex items-center gap-2 text-[10px] text-slate-400">
                       <span className="flex-shrink-0">{summary.agentName}</span>
                       <span className="flex-shrink-0">•</span>
                       <span className="flex-shrink-0">{formatRelativeTime(summary.lastActivity)}</span>
+                      {metadata?.statusLabel && (
+                        <>
+                          <span className="flex-shrink-0">•</span>
+                          <span className="flex-shrink-0">{metadata.statusLabel}</span>
+                        </>
+                      )}
                     </div>
+                    {summary.preview && (
+                      <div className="text-[10px] text-slate-400/80 line-clamp-2">
+                        {summary.preview}
+                      </div>
+                    )}
                     {summary.hasErrors && (
                       <div className="text-[10px] text-red-400">Has errors</div>
                     )}

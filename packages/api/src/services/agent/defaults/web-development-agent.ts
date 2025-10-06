@@ -8,15 +8,15 @@ export const WEB_DEVELOPMENT_AGENT: AgentConfig = {
     shortDescription: 'Full-stack development with terminal tools, GitHub, and browser testing',
     examplePhrases: [
         {
-            phrase: 'Build a React component for my dashboard',
+            phrase: 'Create a potato themed website and open a browser with it',
             safeForAutoLaunch: true
         },
         {
-            phrase: 'Help me debug this npm build error',
+            phrase: 'Can you give me a CURL request for getting experiences on Airbnb?',
             safeForAutoLaunch: true
         },
         {
-            phrase: 'Test my website in the browser',
+            phrase: 'Are there any console logs for https://aglit.ai/?',
             safeForAutoLaunch: true
         },
     ],
