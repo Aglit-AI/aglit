@@ -1,6 +1,7 @@
 import { AgentConfig, AgentExamplePhrase, CallToolResult } from '@aglit-ai/types';
 import { randomUUID } from 'crypto';
 import { TextDecoder } from 'util';
+import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 type ProviderOption = 'codex' | 'claude';
@@ -126,7 +127,7 @@ export class TestAgentTool extends BaseAgentBuilderTool {
     };
   }
 
-  async execute(rawArgs: Record<string, any>): Promise<CallToolResult> {
+  async execute(rawArgs: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       const args = rawArgs as TestAgentArgs;
 
@@ -160,7 +161,12 @@ export class TestAgentTool extends BaseAgentBuilderTool {
 
       try {
         for (const prompt of promptsToRun) {
-          const run = await this.runOneShot(agentId, provider, prompt, requestedSessionId);
+          this.emitStreamUpdate(context, 'agent_test:start_prompt', {
+            agentId,
+            prompt
+          });
+
+          const run = await this.runOneShot(agentId, provider, prompt, requestedSessionId, context);
           results.push(...run.events);
           sessionId = run.sessionId || sessionId;
           exitCode = run.exitCode;
@@ -170,6 +176,13 @@ export class TestAgentTool extends BaseAgentBuilderTool {
           if (!sessionId) {
             throw new Error('The test run completed but no session ID was returned.');
           }
+
+          this.emitStreamUpdate(context, 'agent_test:prompt_complete', {
+            agentId,
+            prompt,
+            exitCode: run.exitCode,
+            duration: run.duration
+          });
         }
       } finally {
         if (cleanupEphemeral) {
@@ -202,11 +215,16 @@ export class TestAgentTool extends BaseAgentBuilderTool {
         events: results
       };
 
+      this.emitStreamUpdate(context, 'agent_test:completed', resultPayload);
+
       return this.createSuccessResult(
         resultPayload,
         messageLines.join('\n')
       );
     } catch (error) {
+      this.emitStreamUpdate(context, 'agent_test:error', {
+        message: error instanceof Error ? error.message : String(error)
+      });
       return this.createErrorResult(`Failed to test agent: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
@@ -348,7 +366,8 @@ export class TestAgentTool extends BaseAgentBuilderTool {
     agentId: string,
     provider: ProviderOption,
     prompt: string,
-    requestedSessionId?: string
+    requestedSessionId: string | undefined,
+    context?: ToolExecutionContext
   ): Promise<{
     sessionId: string | null;
     exitCode?: number;
@@ -416,6 +435,12 @@ export class TestAgentTool extends BaseAgentBuilderTool {
             exitCode = typeof event.exitCode === 'number' ? event.exitCode : exitCode;
             duration = typeof event.duration === 'number' ? event.duration : duration;
           }
+
+          this.emitStreamUpdate(context, 'agent_test:event', {
+            agentId,
+            prompt,
+            event
+          });
         } catch (error) {
           console.warn('⚠️ [TestAgentTool] Failed to parse SSE event:', error);
         }
@@ -435,5 +460,15 @@ export class TestAgentTool extends BaseAgentBuilderTool {
       events,
       outputPreview
     };
+  }
+
+  private emitStreamUpdate(context: ToolExecutionContext | undefined, type: string, data: any) {
+    if (context?.streamUpdate) {
+      try {
+        context.streamUpdate(type, data);
+      } catch (error) {
+        console.warn('[TestAgentTool] Failed to emit stream update:', error);
+      }
+    }
   }
 }
