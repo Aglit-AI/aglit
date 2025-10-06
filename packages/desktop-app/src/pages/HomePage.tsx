@@ -288,6 +288,19 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
     [agents]
   );
 
+  // Get the actual agent-builder agent's example phrases
+  const agentBuilderAgent = useMemo(
+    () => agents.find(agent => agent.id === AGENT_BUILDER_ID),
+    [agents]
+  );
+
+  const agentBuilderPhrases = useMemo(
+    () => agentBuilderAgent?.examplePhrases && agentBuilderAgent.examplePhrases.length > 0
+      ? agentBuilderAgent.examplePhrases
+      : AGENT_BUILDER_SAMPLE_PHRASES,
+    [agentBuilderAgent]
+  );
+
   const fetchPreferredProvider = useCallback(async (): Promise<'claude' | 'codex'> => {
     try {
       const settingsResponse = await api.call<{
@@ -467,13 +480,13 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
               </div>
 
               <div
-                className="mx-auto mt-5 w-full max-w-md opacity-0 animate-fade-in-up"
+                className="mx-auto mt-5 w-full opacity-0 animate-fade-in-up"
                 style={{ animationDelay: '1.1s' }}
               >
                 <ExamplePhraseCarousel
-                  phrases={TOOL_BUILDER_SAMPLE_PHRASES}
-                  agentId={TOOL_BUILDER_ID}
-                  agentName="Tool Builder"
+                  phrases={agentBuilderPhrases}
+                  agentId={AGENT_BUILDER_ID}
+                  agentName="Agent Builder"
                   onPhraseClick={handlePhraseClick}
                   variant="hero"
                 />

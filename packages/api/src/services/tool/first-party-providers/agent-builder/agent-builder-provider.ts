@@ -23,8 +23,11 @@ import { ListAgentsTool } from './tools/list-agents';
 import { ListToolNamesTool } from './tools/list-tool-names';
 import { SubmitEvaluationTool } from './tools/submit-evaluation';
 import { TestToolTool } from './tools/test-tool';
+import { TestAgentTool } from './tools/test-agent';
+import { ViewSessionTool } from './tools/view-session';
 import { UpdateAgentTool } from './tools/update-agent';
 import { UpdateToolTool } from './tools/update-tool';
+import { SessionsService } from '../../../sessions-service';
 
 const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
   const normalized: ExtendedJSONSchema = {
@@ -50,17 +53,20 @@ export class AgentBuilderProvider {
   private agentManagementService?: any;
   private userToolsService?: LocalToolsProviderService;
   private evaluationService?: any;
+  private sessionsService?: SessionsService;
 
   constructor(
     @inject(delay(() => ToolsProviderService)) toolsProviderService?: ToolsProviderService,
     @inject('AgentManagementService') agentManagementService?: any,
     @inject(delay(() => LocalToolsProviderService)) userToolsService?: LocalToolsProviderService,
-    @inject('EvaluationStorageService') evaluationService?: any
+    @inject('EvaluationStorageService') evaluationService?: any,
+    @inject(delay(() => SessionsService)) sessionsService?: SessionsService
   ) {
     this.toolsProviderService = toolsProviderService;
     this.agentManagementService = agentManagementService;
     this.userToolsService = userToolsService;
     this.evaluationService = evaluationService;
+    this.sessionsService = sessionsService;
 
     // Register all agent builder tools dynamically
     this.registerTools([
@@ -74,6 +80,8 @@ export class AgentBuilderProvider {
       CreateToolTool,
       UpdateToolTool,
       TestToolTool,
+      TestAgentTool,
+      ViewSessionTool,
       IntegrateWithMcpTool,
       SubmitEvaluationTool,
       GetEvaluationTool,
@@ -103,7 +111,13 @@ export class AgentBuilderProvider {
         }
 
         // Set dependencies for the tool
-        tool.setDependencies?.(this.toolsProviderService, this.agentManagementService, this.userToolsService, this.evaluationService);
+        tool.setDependencies?.(
+          this.toolsProviderService,
+          this.agentManagementService,
+          this.userToolsService,
+          this.evaluationService,
+          this.sessionsService
+        );
 
         // Register by both ID and name for compatibility
         this.tools.set(tool.id, tool);
@@ -182,16 +196,24 @@ export class AgentBuilderProvider {
     toolsProviderService?: ToolsProviderService,
     agentManagementService?: any,
     userToolsService?: LocalToolsProviderService,
-    evaluationService?: any
+    evaluationService?: any,
+    sessionsService?: SessionsService
   ): void {
     this.toolsProviderService = toolsProviderService;
     this.agentManagementService = agentManagementService;
     this.userToolsService = userToolsService;
     this.evaluationService = evaluationService;
+    this.sessionsService = sessionsService;
 
     for (const tool of this.tools.values()) {
       if (typeof tool.setDependencies === 'function') {
-        tool.setDependencies(this.toolsProviderService, this.agentManagementService, this.userToolsService, this.evaluationService);
+        tool.setDependencies(
+          this.toolsProviderService,
+          this.agentManagementService,
+          this.userToolsService,
+          this.evaluationService,
+          this.sessionsService
+        );
       }
     }
 

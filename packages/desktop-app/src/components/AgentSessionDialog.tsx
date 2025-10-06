@@ -360,6 +360,7 @@ export function AgentSessionDialog({
   const activeStreamingSessionIdRef = useRef<string | null>(null);
   const initialMessageRef = useRef(initialMessage || '');
   const targetRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const builderRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [targetInfo, setTargetInfo] = useState<{
     id: string;
     name: string;
@@ -631,26 +632,69 @@ export function AgentSessionDialog({
         } satisfies BuilderCatalogEntry<AgentConfig>));
     }
 
-    const response = await api.call<{ tools?: any[]; availableTools?: any[] }>({
+    const response = await api.call<{ tools?: any[]; availableTools?: any[]; unavailableTools?: any[]; customTools?: any[] }>({
       method: 'GET',
       path: '/user/tools'
     });
 
-    const rawTools = response.tools || response.availableTools || [];
     const entries: BuilderCatalogEntry<MCPTool & { updatedAt?: string | null; version?: number | null }>[] = [];
-    for (const rawTool of rawTools) {
-      const normalized = normalizeTool(rawTool);
-      if (!normalized) {
-        continue;
+    const seen = new Set<string>();
+
+    const addToolEntry = (raw: any) => {
+      if (!raw) {
+        return;
       }
+
+      const normalized = normalizeTool(raw);
+      if (!normalized) {
+        return;
+      }
+
+      const id = normalized.id || normalized.name;
+      if (!id || seen.has(id)) {
+        return;
+      }
+      seen.add(id);
+
       entries.push({
-        id: normalized.id,
-        name: normalized.name || normalized.id,
+        id,
+        name: normalized.name || id,
         signature: safeStringify(normalized),
         updatedAt: normalized.updatedAt ?? normalized.version ?? null,
         item: normalized
       });
+    };
+
+    if (Array.isArray(response.tools)) {
+      response.tools.forEach(addToolEntry);
     }
+
+    if (Array.isArray(response.availableTools)) {
+      response.availableTools.forEach(addToolEntry);
+    }
+
+    if (Array.isArray(response.unavailableTools)) {
+      response.unavailableTools.forEach(addToolEntry);
+    }
+
+    if (Array.isArray(response.customTools)) {
+      for (const custom of response.customTools) {
+        if (!custom) continue;
+
+        if (custom.tool && typeof custom.tool === 'object') {
+          const toolData = {
+            ...(custom.tool as any),
+            id: typeof custom.id === 'string' ? custom.id : (custom.tool as any).id,
+            name: (custom.tool as any).name || custom.id,
+          };
+          addToolEntry(toolData);
+          continue;
+        }
+
+        addToolEntry(custom);
+      }
+    }
+
     return entries;
   }, [builderType, normalizeTool, safeStringify]);
 
@@ -793,6 +837,19 @@ export function AgentSessionDialog({
     },
     [builderType, captureBuilderHighlights, fetchBuilderEntries]
   );
+
+  const scheduleBuilderCatalogRefresh = useCallback(() => {
+    void refreshBuilderCatalog(true);
+
+    if (builderRefreshTimeoutRef.current) {
+      clearTimeout(builderRefreshTimeoutRef.current);
+    }
+
+    builderRefreshTimeoutRef.current = setTimeout(() => {
+      void refreshBuilderCatalog(true);
+      builderRefreshTimeoutRef.current = null;
+    }, 1200);
+  }, [refreshBuilderCatalog]);
 
   const handleExecuteToolFromModal = useCallback(
     async (
@@ -995,9 +1052,13 @@ export function AgentSessionDialog({
       }
 
       // If this session is still actively streaming, restore the streaming UI state
-      const isSessionActive = Boolean(activeSessions[initialSession.id]);
+      const activeEntry = activeSessions[initialSession.id];
+      const isSessionActive = Boolean(activeEntry);
       if (isSessionActive) {
         console.log('📋 [AgentSessionDialog] Reopened active session:', initialSession.id);
+        if (activeEntry?.streamId) {
+          setActiveStreamId(activeEntry.streamId);
+        }
         setLoading(true);
       } else {
         setLoading(false);
@@ -1025,6 +1086,7 @@ export function AgentSessionDialog({
       setCurrentSession(newSession);
     }
   }, [
+    activeSessions,
     agentId,
     agentName,
     autoLaunch,
@@ -1106,6 +1168,10 @@ export function AgentSessionDialog({
       clearTimeout(targetRefreshTimeoutRef.current);
       targetRefreshTimeoutRef.current = null;
     }
+    if (builderRefreshTimeoutRef.current) {
+      clearTimeout(builderRefreshTimeoutRef.current);
+      builderRefreshTimeoutRef.current = null;
+    }
     onClose();
   }, [activeStreamId, markSessionComplete, onClose]);
 
@@ -1118,9 +1184,17 @@ export function AgentSessionDialog({
       abortController.abort();
     }
 
-    if (activeStreamId && window.electronAPI?.agentSessions) {
-      window.electronAPI.agentSessions.cancelExecuteOneShot(activeStreamId);
-      window.electronAPI.agentSessions.removeExecuteOneShotListeners(activeStreamId);
+    const activeSessionKey = currentSession?.id || sessionId;
+    const storedStreamId = activeSessionKey ? activeSessions[activeSessionKey]?.streamId : null;
+    const streamIdToCancel = activeStreamId || storedStreamId || null;
+
+    if (streamIdToCancel && window.electronAPI?.agentSessions) {
+      try {
+        window.electronAPI.agentSessions.cancelExecuteOneShot(streamIdToCancel);
+        window.electronAPI.agentSessions.removeExecuteOneShotListeners(streamIdToCancel);
+      } catch (error) {
+        console.warn('⚠️ [AgentSessionDialog] Failed to cancel execute-one-shot stream:', error);
+      }
     }
 
     if (streamCleanupRef.current) {
@@ -1138,7 +1212,15 @@ export function AgentSessionDialog({
       markSessionComplete(activeStreamingSessionIdRef.current);
       activeStreamingSessionIdRef.current = null;
     }
-  }, [abortController, activeStreamId, info, markSessionComplete]);
+  }, [
+    abortController,
+    activeSessions,
+    activeStreamId,
+    currentSession?.id,
+    info,
+    markSessionComplete,
+    sessionId
+  ]);
 
   const executeMessage = useCallback(async (overrideMessage?: string) => {
     const sourceMessage = typeof overrideMessage === 'string' ? overrideMessage : message;
@@ -1596,7 +1678,7 @@ export function AgentSessionDialog({
 
               // Refresh catalog to get the updated tool
               // The captureBuilderHighlights will automatically mark it as sessionCreated
-              void refreshBuilderCatalog(true);
+              scheduleBuilderCatalogRefresh();
             }
           } else if (builderType === 'agent' && (isCreateAgent || isUpdateAgent)) {
             const createdAgentName = event.data?.arguments?.name || event.data?.arguments?.agentName;
@@ -1608,7 +1690,7 @@ export function AgentSessionDialog({
               sessionCreatedItemsRef.current.add(createdAgentName);
 
               // Refresh catalog to get the updated agent
-              void refreshBuilderCatalog(true);
+              scheduleBuilderCatalogRefresh();
             }
           }
 
@@ -1663,6 +1745,7 @@ export function AgentSessionDialog({
       if (hasIpcExecuteOneShot) {
         const streamId = `agents:execute-one-shot:${crypto.randomUUID()}`;
         setActiveStreamId(streamId);
+        markSessionActive(effectiveSessionId, { streamId });
 
         const unsubscribe = electronAPI!.agentSessions.onExecuteOneShotStream(
           streamId,
@@ -1903,6 +1986,10 @@ export function AgentSessionDialog({
           setBuilderHighlights([]);
         }
         setBuilderSyncing(false);
+        if (builderRefreshTimeoutRef.current) {
+          clearTimeout(builderRefreshTimeoutRef.current);
+          builderRefreshTimeoutRef.current = null;
+        }
       }
       return;
     }
@@ -1916,6 +2003,10 @@ export function AgentSessionDialog({
         setBuilderHighlights([]);
       }
       setBuilderSyncing(false);
+      if (builderRefreshTimeoutRef.current) {
+        clearTimeout(builderRefreshTimeoutRef.current);
+        builderRefreshTimeoutRef.current = null;
+      }
       return;
     }
 
@@ -1961,6 +2052,10 @@ export function AgentSessionDialog({
       if (targetRefreshTimeoutRef.current) {
         clearTimeout(targetRefreshTimeoutRef.current);
         targetRefreshTimeoutRef.current = null;
+      }
+      if (builderRefreshTimeoutRef.current) {
+        clearTimeout(builderRefreshTimeoutRef.current);
+        builderRefreshTimeoutRef.current = null;
       }
     };
   }, []);

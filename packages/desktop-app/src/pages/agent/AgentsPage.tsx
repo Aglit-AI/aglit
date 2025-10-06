@@ -383,6 +383,9 @@ export function AgentsPage() {
   const deleteAgentMutation = useDeleteAgent();
   const updateAgentMutation = useUpdateAgent();
 
+  // Evaluation data state
+  const [hasEvaluations, setHasEvaluations] = useState(false);
+
   // Get additional methods from the store
 const setAgentDescription = useAgentStore(state => state.setAgentDescription);
 const setAgentShortDescription = useAgentStore(state => state.setAgentShortDescription);
@@ -567,6 +570,31 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     if (currentAgentId) {
       useAgentStatusStore.getState().refreshAgent(currentAgentId);
     }
+  }, [currentAgentId]);
+
+  // Fetch evaluations to check if they exist
+  useEffect(() => {
+    if (!currentAgentId) {
+      setHasEvaluations(false);
+      return;
+    }
+
+    const fetchEvaluations = async () => {
+      try {
+        const response = await fetch(`http://localhost:49117/agents/${currentAgentId}/evaluations?includeAddressed=true`);
+        if (response.ok) {
+          const data = await response.json();
+          setHasEvaluations(data.evaluations && data.evaluations.length > 0);
+        } else {
+          setHasEvaluations(false);
+        }
+      } catch (error) {
+        console.error('[AgentsPage] Failed to fetch evaluations:', error);
+        setHasEvaluations(false);
+      }
+    };
+
+    fetchEvaluations();
   }, [currentAgentId]);
 
   useEffect(() => {
@@ -1252,6 +1280,16 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         ? DEFAULT_EXAMPLE_PHRASES
         : [];
 
+    // Build enhance example phrases - add evaluation feedback phrase first if evaluations exist
+    const enhancePhrases: AgentExamplePhrase[] = [];
+    if (hasEvaluations) {
+      enhancePhrases.push({ phrase: 'Improve the agent based on the evaluation feedback' });
+    }
+    enhancePhrases.push(
+      { phrase: 'Improve the agent\'s response quality' },
+      { phrase: 'Make it handle edge cases better' }
+    );
+
     return [
       {
         id: 'launch',
@@ -1271,14 +1309,10 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         onClick: () => { void handleEnhanceAgent(); },
         onPhraseClick: (phrase) => { void handleEnhanceAgent(phrase.phrase); },
         disabled: current.isDefault,
-        examplePhrases: [
-          { phrase: 'Address the evaluations to improve the agent' },
-          { phrase: 'Improve the agent\'s response quality' },
-          { phrase: 'Make it handle edge cases better' },
-        ],
+        examplePhrases: enhancePhrases,
       }
     ];
-  }, [current, handleLaunchAgent, handleEnhanceAgent, resolvedExamplePhrases]);
+  }, [current, handleLaunchAgent, handleEnhanceAgent, resolvedExamplePhrases, hasEvaluations]);
 
   // Footer actions configuration
   const isAnySaving = saveLoading || detailsSaveStatus === 'saving';
@@ -1370,12 +1404,6 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         onRevert: handleSecurityRevert,
         saveStatus: securitySaveStatus,
       },
-    },
-    {
-      id: 'api-keys',
-      label: 'API Keys',
-      icon: <Users size={16} />,
-      component: ApiKeysTabContent,
     },
     {
       id: 'versions',

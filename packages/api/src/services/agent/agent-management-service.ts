@@ -40,6 +40,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
 export class AgentManagementService {
 
   private userCreatedAgents: Map<string, AgentConfig> = new Map();
+  private ephemeralAgents: Map<string, { agent: AgentConfig; expiresAt?: number }> = new Map();
   private agentVersions: Map<string, AgentVersionHistory> = new Map();
   private backgroundManager: BackgroundExecutionManager;
 
@@ -432,6 +433,15 @@ export class AgentManagementService {
 
   // Get agent data (includes hidden agents)
   async getAgent(agentId: string): Promise<AgentConfig | null> {
+    const ephemeral = this.getEphemeralAgent(agentId);
+    if (ephemeral) {
+      const agentWithContext = ({
+        ...ephemeral,
+        toolIdToAgentSpecificToolContext: ephemeral.toolIdToAgentSpecificToolContext || {},
+      });
+      return agentWithContext;
+    }
+
     const defaultAgent = this.getDefaultAgent(agentId);
     if (defaultAgent) {
       const agent = ({
@@ -450,6 +460,46 @@ export class AgentManagementService {
       return agentWithContext;
     }
     return null;
+  }
+
+  registerEphemeralAgent(agentConfig: AgentConfig, options?: { ttlMs?: number }): AgentConfig {
+    const normalized: AgentConfig = ({
+      ...agentConfig,
+      toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext || {},
+    });
+
+    const ttl = options?.ttlMs && options.ttlMs > 0 ? options.ttlMs : undefined;
+    const expiresAt = ttl ? Date.now() + ttl : undefined;
+
+    this.ephemeralAgents.set(normalized.id, { agent: normalized, expiresAt });
+    console.log('📦 [AgentManagement] Registered ephemeral agent', {
+      agentId: normalized.id,
+      ttlMs: ttl || null,
+    });
+    return normalized;
+  }
+
+  unregisterEphemeralAgent(agentId: string): boolean {
+    const removed = this.ephemeralAgents.delete(agentId);
+    if (removed) {
+      console.log('🧹 [AgentManagement] Removed ephemeral agent', { agentId });
+    }
+    return removed;
+  }
+
+  private getEphemeralAgent(agentId: string): AgentConfig | undefined {
+    const entry = this.ephemeralAgents.get(agentId);
+    if (!entry) {
+      return undefined;
+    }
+
+    if (entry.expiresAt && entry.expiresAt <= Date.now()) {
+      this.ephemeralAgents.delete(agentId);
+      console.log('⌛ [AgentManagement] Ephemeral agent expired', { agentId });
+      return undefined;
+    }
+
+    return entry.agent;
   }
 
   // Get agent by specific version
