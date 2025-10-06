@@ -402,6 +402,42 @@ export function AgentSessionDialog({
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const agentName = agent?.name || agentId;
 
+  const refreshSessionFromServer = useCallback(async (sessionKey: string, options?: { streamId?: string | null }) => {
+    if (!sessionKey) {
+      return;
+    }
+
+    try {
+      const result = await api.call<{
+        success: boolean;
+        conversation: SessionConversation;
+      }>({
+        method: 'GET',
+        path: `/sessions/${sessionKey}?agentId=${agentId}`
+      });
+
+      if (result.success && result.conversation) {
+        const normalizedConversation = dedupeSessionToolExecutions(result.conversation);
+        setCurrentSession(normalizedConversation);
+        persistedSessionRef.current = normalizedConversation;
+        if (normalizedConversation.id) {
+          setSessionId(prev => (prev === normalizedConversation.id ? prev : normalizedConversation.id));
+        }
+
+        markSessionActive(sessionKey, {
+          hasPendingApproval: normalizedConversation.pausedAction?.status === 'pending',
+          pausedAction: normalizedConversation.pausedAction ?? null,
+          streamId: typeof options?.streamId === 'undefined'
+            ? (activeStreamingSessionIdRef.current === sessionKey ? activeStreamId : null)
+            : options.streamId,
+          lastActivity: Date.now()
+        });
+      }
+    } catch (error) {
+      console.warn('⚠️ [AgentSessionDialog] Failed to refresh session from server:', error);
+    }
+  }, [agentId, activeStreamId, markSessionActive, setSessionId]);
+
   const builderType = useMemo<BuilderType | null>(() => {
     if (!agentId) return null;
     if (agentId === 'agent-builder') return 'agent';
@@ -2746,77 +2782,17 @@ export function AgentSessionDialog({
           return;
         }
 
-        const conversation = dedupeSessionToolExecutions(sessionResponse.conversation);
-        const execution = conversation.toolExecutions?.find((tool: ToolExecutionRecord) => tool.id === toolExecutionId);
+        const execution = sessionResponse.conversation.toolExecutions?.find((tool: ToolExecutionRecord) => tool.id === toolExecutionId);
 
         if (!execution || execution.approvalStatus === 'pending') {
           continue;
         }
 
-        const mergedExecutions = (conversation.toolExecutions ?? []).map(executionRecord => {
-          if (executionRecord.id !== toolExecutionId) {
-            return executionRecord;
-          }
-          const existing = persistedSessionRef.current?.toolExecutions?.find(tool => tool.id === executionRecord.id);
-          const normalizedResult = (() => {
-            if (typeof execution.result === 'string' && execution.result.trim().toUpperCase() === 'PENDING_APPROVAL') {
-              return existing?.result ?? executionRecord.result;
-            }
-            if ((execution.result == null || (typeof execution.result === 'object' && Object.keys(execution.result as Record<string, unknown>).length === 0)) && existing?.result) {
-              return existing.result;
-            }
-            return execution.result ?? executionRecord.result;
-          })();
-          const normalizedStatus = (() => {
-            if (executionRecord.approvalStatus && executionRecord.approvalStatus !== 'pending') {
-              return executionRecord.approvalStatus;
-            }
-            if (existing?.approvalStatus === 'approved') {
-              return 'approved';
-            }
-            return executionRecord.approvalStatus;
-          })();
-
-          return {
-            ...executionRecord,
-            approvalStatus: normalizedStatus,
-            requiresApproval: normalizedStatus === 'pending',
-            result: normalizedResult,
-            metadata: {
-              ...(executionRecord.metadata || {}),
-              isExecuting: normalizedStatus === 'approved' ? false : Boolean(executionRecord.metadata?.isExecuting)
-            }
-          } as ToolExecutionRecord;
-        });
-
-        const normalizedExecutions = dedupeToolExecutions(mergedExecutions, conversation.metadata?.provider);
-
-        const nextSession: SessionConversation = {
-          ...conversation,
-          toolExecutions: normalizedExecutions,
-          pausedAction: null
-        };
-
-        persistedSessionRef.current = nextSession;
-        setCurrentSession(nextSession);
-
-        approvalPauseRef.current = false;
-        awaitingApprovalRef.current = false;
-        setPendingToolApproval(null);
         resolvedToolIdsRef.current.add(toolExecutionId);
         approvedToolIdsRef.current.delete(toolExecutionId);
-
-        markSessionActive(sessionKey, {
-          hasPendingApproval: false,
-          pausedAction: null,
-          streamId: null,
-          lastActivity: Date.now()
-        });
-
-        if (nextSession.id) {
-          setSessionId(prev => (prev === nextSession.id ? prev : nextSession.id));
-          markSessionActive(nextSession.id, { hasPendingApproval: false, pausedAction: null });
-        }
+        activeStreamingSessionIdRef.current = null;
+        await refreshSessionFromServer(sessionKey, { streamId: null });
+        markSessionComplete(sessionKey);
 
         const resultPayload = execution.result;
         const hasError = Boolean(
@@ -2856,9 +2832,8 @@ export function AgentSessionDialog({
     api,
     executeMessage,
     info,
-    markSessionActive,
-    setCurrentSession,
-    setSessionId
+    markSessionComplete,
+    refreshSessionFromServer
   ]);
 
   useEffect(() => {
