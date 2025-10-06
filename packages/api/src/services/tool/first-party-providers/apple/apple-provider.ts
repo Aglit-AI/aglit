@@ -29,8 +29,8 @@ import {
 // Modular Reminders Tools
 import {
   CompleteReminderTool,
-  CreateReminderTool,
   CreateReminderListTool,
+  CreateReminderTool,
   DeleteReminderTool,
   ListReminderListsTool,
   ListRemindersTool,
@@ -39,17 +39,16 @@ import {
 
 // Modular Calendar Tools
 import { CreateCalendarEventTool } from './tools/calendar/create-event';
-import { ListCalendarsTool } from './tools/calendar/list-calendars';
 import { DeleteCalendarEventTool } from './tools/calendar/delete-event';
 import { ExportCalendarsTool } from './tools/calendar/export-calendars';
+import { ListCalendarsTool } from './tools/calendar/list-calendars';
 
 // Modular Mail Tools
-import { SendEmailTool } from './tools/mail/send-email';
-import { ReadInboxTool } from './tools/mail/read-inbox';
-import { SearchMessagesTool } from './tools/mail/search-messages';
-import { GetMessageCountTool } from './tools/mail/get-message-count';
 import { ListMailboxesTool } from './tools/mail/list-mailboxes';
+import { ReadInboxTool } from './tools/mail/read-inbox';
 import { ReadMessageTool } from './tools/mail/read-message';
+import { SearchMessagesTool } from './tools/mail/search-messages';
+import { SendEmailTool } from './tools/mail/send-email';
 
 import { REQUIRED_PERMISSIONS } from './constants';
 
@@ -99,7 +98,6 @@ export class AppleProvider {
       SendEmailTool,
       ReadInboxTool,
       SearchMessagesTool,
-      GetMessageCountTool,
       ListMailboxesTool,
       ReadMessageTool
     ]);
@@ -189,7 +187,7 @@ export class AppleProvider {
     return Array.from(this.tools.values()).map(tool => ({
       id: tool.id,
       name: tool.name,
-      displayName: tool.name,
+      displayName: tool.displayName,
       description: tool.description,
       shortDescription: tool.description.length > 100 ? `${tool.description.substring(0, 97)}...` : tool.description,
       categories: tool.categories || ['Apple'],

@@ -39,10 +39,10 @@ export { OAuthCredentialService } from './services/remote/oauth-credential-servi
 export { SessionsService } from './services/sessions-service';
 export { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';
 export { TaskService } from './services/task/task-service';
-export { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
-export { ToolsProviderService } from './services/tool/tools-provider-service';
 export { OAuthManager } from './services/tool/auth/oauth-manager';
 export { BrowserProvider } from './services/tool/first-party-providers/browser/browser-provider';
+export { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
+export { ToolsProviderService } from './services/tool/tools-provider-service';
 export { UserInformationService } from './services/user/user-information-service';
 export { VMProfileService } from './services/vm-profile-service';
 export { VMService } from './services/vm-service';
@@ -71,9 +71,6 @@ export {
   createAgentSubdomainUrl, createSubdomainResolver, generateSubdomainForAgent, getResolvedAgentId,
   hasVerifiedAgent
 } from './middleware/subdomain-resolver';
-
-// Export LLM services
-export { OllamaInstaller } from './llm/ollama-installer';
 
 // Re-export all types from the shared types package
 export * from '@aglit-ai/types';

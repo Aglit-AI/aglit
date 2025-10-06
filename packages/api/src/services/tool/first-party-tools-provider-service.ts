@@ -242,14 +242,14 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     if (parts.length >= 3 && parts[0] === '1p') {
       const providerPart = parts[1];
       const toolPart = parts.slice(2).join('_');
-      return `${this.titleCase(providerPart)}: ${this.titleCase(toolPart)}`;
+      return `${this.titleCase(toolPart)}`;
     }
 
     if (parts.length >= 2 && parts[0] === '1p') {
       return `${this.titleCase(parts[1])}`;
     }
 
-    return `${this.titleCase(providerName)}: ${this.titleCase(toolId)}`;
+    return `${this.titleCase(toolId)}`;
   }
 
   private titleCase(value: string): string {

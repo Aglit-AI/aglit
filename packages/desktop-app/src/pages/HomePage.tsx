@@ -408,20 +408,20 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
                 className="mx-auto flex w-full max-w-5xl flex-nowrap items-baseline justify-center whitespace-nowrap text-center font-black leading-[1.05] tracking-tight sm:tracking-tighter px-4"
                 style={{ fontSize: 'clamp(0.6rem, 4vw, 4.5rem)', overflow: 'visible' }}
               >
-                <span className="inline-flex pr-[0.1em] text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]" style={{ animationDelay: '0.1s' }}>
+                <span className="inline-flex pr-[0.08em] text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]" style={{ animationDelay: '0.1s' }}>
                   Build agents in
                 </span>
                 <span className="relative inline-block mx-[0.04em] opacity-0 animate-fade-in-up" style={{ animationDelay: '0.3s' }}>
                   {/* Main text with animated gradient and natural glow */}
                   <span
-                    className="relative text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-sky-400 animate-gradient bg-[length:200%_auto] hover:scale-105 transition-transform duration-300"
+                    className="relative px-[0.12em] text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-sky-400 animate-gradient bg-[length:200%_auto] hover:scale-105 transition-transform duration-300"
                     style={{
                       filter: 'drop-shadow(0 0 40px rgba(56, 189, 248, 0.5)) drop-shadow(0 0 20px rgba(56, 189, 248, 0.4))',
                     }}
                   >minutes</span>
                 </span>
-                <span className="inline-flex pl-[0.1em] text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]" style={{ animationDelay: '0.5s' }}>
-                  not months
+                <span className="inline-flex pl-[0.08em] text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]" style={{ animationDelay: '0.5s' }}>
+                  <span className="px-[0.1em]">not months</span>
                 </span>
               </h1>
 

@@ -31,6 +31,7 @@ type StoredToolDefinition = {
   inputSchema: ExtendedJSONSchema;
   outputSchema: ExtendedJSONSchema;
   type: 'script' | 'actions';
+  autoExecute?: boolean;
   [key: string]: unknown;
 };
 
@@ -168,6 +169,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       inputSchema: ensureObjectSchema(record.tool.inputSchema),
       outputSchema: record.tool.outputSchema ? ensureObjectSchema(record.tool.outputSchema) : undefined,
       requiresAuth: false,
+      autoExecute: typeof record.tool.autoExecute === 'boolean' ? record.tool.autoExecute : false,
     };
   }
 

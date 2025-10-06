@@ -61,7 +61,7 @@ export class TerminalBuilderProvider {
     return uniqueTools.map(tool => ({
       id: tool.id,
       name: tool.name,
-      displayName: tool.name,
+      displayName: tool.displayName,
       description: tool.description,
       shortDescription: (tool as any).shortDescription || tool.description,
       categories: (tool as any).categories || ['Profiles'],

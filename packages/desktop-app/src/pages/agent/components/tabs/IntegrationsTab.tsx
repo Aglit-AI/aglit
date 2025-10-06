@@ -1,6 +1,6 @@
 import { AgentConfig } from '@aglit-ai/types';
 import { Sparkles } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { GradientButton } from '../../../../components/GradientButton';
 import api from '../../../../hooks/api';
 import { useDomainSetup, type RemoteAccessResult } from '../../../../hooks/useDomainSetup';
@@ -299,9 +299,9 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
   const allProviders: Provider[] = ['claude-code', 'claude-desktop', 'claude-web', 'chatgpt', 'codex'];
 
   return (
-    <div className="pt-8">
+    <div className="pt-3">
       {/* Provider Pills - Horizontal Scroll */}
-      <div className="overflow-x-auto pb-4 mb-6">
+      <div className="overflow-x-auto mb-6">
         <div className="flex gap-2 min-w-max">
           {allProviders.map((provider) => (
             <button

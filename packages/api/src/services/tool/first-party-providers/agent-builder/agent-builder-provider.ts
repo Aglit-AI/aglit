@@ -122,7 +122,7 @@ export class AgentBuilderProvider {
     return uniqueTools.map(tool => ({
       id: tool.id,
       name: tool.name,
-      displayName: tool.name,
+      displayName: tool.displayName,
       description: tool.description,
       shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
       categories: ['System'],
