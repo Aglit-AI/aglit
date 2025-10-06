@@ -295,28 +295,31 @@ export class SessionsService {
       for (let index = toolExecutions.length - 1; index >= 0; index -= 1) {
         const execution = toolExecutions[index];
         if (execution.approvalStatus === 'pending') {
-          const metadata = execution.metadata as Record<string, any> | undefined;
-          const resolvedId = metadata && typeof metadata.resolvedToolId === 'string'
-            ? metadata.resolvedToolId
-            : undefined;
-          const message = metadata && typeof metadata.message === 'string'
-            ? metadata.message
-            : undefined;
-          pausedAction = {
-            id: execution.id,
-            type: 'tool',
-            status: 'pending',
-            createdAt: execution.timestamp,
-            agentId,
-            sessionId,
-            tool: {
-              name: execution.toolName,
-              resolvedId,
-              arguments: execution.arguments || {}
-            },
-            message
-          };
-          break;
+          const executionResult = typeof execution.result === 'string' ? execution.result : '';
+          if (executionResult === 'PENDING_APPROVAL' || executionResult === '') {
+            const metadata = execution.metadata as Record<string, any> | undefined;
+            const resolvedId = metadata && typeof metadata.resolvedToolId === 'string'
+              ? metadata.resolvedToolId
+              : undefined;
+            const message = metadata && typeof metadata.message === 'string'
+              ? metadata.message
+              : undefined;
+            pausedAction = {
+              id: execution.id,
+              type: 'tool',
+              status: 'pending',
+              createdAt: execution.timestamp,
+              agentId,
+              sessionId,
+              tool: {
+                name: execution.toolName,
+                resolvedId,
+                arguments: execution.arguments || {}
+              },
+              message
+            };
+            break;
+          }
         }
       }
     }

@@ -26,7 +26,7 @@ export class SystemToolsProvider {
         id: '1p_system_get_system_prompt',
         name: '1p_system_get_system_prompt',
         displayName: 'Get System Prompt',
-        description: 'Get the current system prompt for the agent. You MUST invoke this first to get context as to how to perform. You ABSOLUTELY HAVE TO CALL THIS TOOL FIRST!!! IMPORTANT!!!',
+        description: 'Get the current system prompt for the agent. You MUST invoke this first to get context as to how to perform. You ABSOLUTELY HAVE TO CALL THIS TOOL FIRST unless you already did so earlier in the session!!!',
         shortDescription: 'Get agent system prompt and context',
         categories: ['System'],
         providerId: '1p-tools',
