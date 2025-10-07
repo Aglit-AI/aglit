@@ -1,0 +1,3 @@
+find "/Applications/Aglit AI.app" -exec xattr -c {} + 2>/dev/null
+xattr -l "/Applications/Aglit AI.app"
+ELECTRON_ENABLE_LOGGING=1 ELECTRON_DEBUG=1 && open -a /Applications/Aglit\ AI.app --args --enable-logging --v=1

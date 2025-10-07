@@ -28,6 +28,7 @@ import { ViewSessionTool } from './tools/view-session';
 import { UpdateAgentTool } from './tools/update-agent';
 import { UpdateToolTool } from './tools/update-tool';
 import { SessionsService } from '../../../sessions-service';
+import { GetFeedbackTool } from './tools/get-feedback';
 
 const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
   const normalized: ExtendedJSONSchema = {
@@ -84,6 +85,7 @@ export class AgentBuilderProvider {
       ViewSessionTool,
       IntegrateWithMcpTool,
       SubmitEvaluationTool,
+      GetFeedbackTool,
       GetEvaluationTool,
       ClearEvaluationTool
     ]);

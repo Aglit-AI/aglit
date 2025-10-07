@@ -40,7 +40,8 @@
     "pino-roll": "^4.0.0",
     "prettier": "^3.6.2",
     "ts-jest": "^29.1.1",
-    "typescript": "^5.3.3"
+    "typescript": "^5.3.3",
+    "wrangler": "^4.42.1"
   },
   "files": [
     "dist",

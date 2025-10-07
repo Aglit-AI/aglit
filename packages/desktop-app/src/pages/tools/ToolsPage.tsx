@@ -100,7 +100,7 @@ const createExtendedTool = (
     id: tool.id,
     providerId,
     displayName,
-    name: deriveToolName(providerId, displayName),
+    name: displayName,
     description,
     createdAt,
     tags: overrides.tags ?? (overrides as any).tags ?? (tool as any).tags ?? [],
@@ -148,6 +148,20 @@ const parseJsonMaybe = (value?: string) => {
     );
     return trimmed;
   }
+};
+
+const buildDefaultToolName = () => {
+  const now = new Date();
+  const date = now.toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+  const time = now.toLocaleTimeString(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return `New Tool ${date} ${time}`;
 };
 
 interface ToolEnhancementPromptArgs {
@@ -421,11 +435,10 @@ const buildSavePayload = (
   const type: CustomToolType = form.type;
   const provider = providerId ?? 'custom';
   const displayName = normalizeDisplayName(displayNameOverride ?? form.name);
-  const derivedName = deriveToolName(provider, displayName);
 
   const baseTool: any = {
     id: existingId || undefined,
-    name: derivedName,
+    name: displayName,
     displayName,
     description: form.description.trim(),
     categories: [form.category.trim() || 'custom'],
@@ -844,7 +857,11 @@ export function ToolsPage() {
         }
       } catch (error: any) {
         const status = error?.status ?? error?.response?.status;
-        if (status !== 403) {
+        const message = typeof error?.message === 'string' ? error.message : '';
+        const isExpectedMissingFeedback =
+          status === 403 || status === 404 || message.includes('HTTP 404');
+
+        if (!isExpectedMissingFeedback) {
           console.error('Failed to fetch latest feedback:', error);
         }
         setLatestFeedback(null);
@@ -1015,6 +1032,8 @@ export function ToolsPage() {
   const handleCreateTool = async () => {
     // Create a new tool immediately with default values - no more drafts!
     const { form } = createDraftTool();
+    const defaultName = buildDefaultToolName();
+    form.name = defaultName;
 
     const payload = buildSavePayload(
       form,

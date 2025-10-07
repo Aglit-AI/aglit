@@ -53,7 +53,7 @@
     "pino-roll": "^4.0.0",
     "prettier": "^3.6.2",
     "typescript": "^5.0.0",
-    "wrangler": "^3.114.14"
+    "wrangler": "^4.42.1"
   },
   "exports": {
     ".": {
