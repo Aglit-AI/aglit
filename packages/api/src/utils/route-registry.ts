@@ -15,7 +15,7 @@ export interface RouteDefinition {
  * Global route registry that manages all routes from all BaseRouter instances.
  * Provides a single source of truth for both REST and IPC routing.
  */
-type RouteKey = { type: Key['type']; name: string };
+type RouteKey = { name: string; type?: Key extends { type: infer T } ? T : string };
 type RouteKeys = RouteKey[];
 
 type PathToRegexpResult = RegExp | { regexp: RegExp; keys?: RouteKeys };
