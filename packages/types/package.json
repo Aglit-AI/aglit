@@ -5,11 +5,15 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "prebuild": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-tool-interface.js && node ../../scripts/sync-task-interface.js",
+    "generate:interfaces": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-tool-interface.js && node ../../scripts/sync-task-interface.js",
+    "prebuild": "npm run generate:interfaces",
     "build": "tsc",
+    "prebuild:watch": "npm run generate:interfaces",
     "build:watch": "tsc --watch",
+    "prewatch": "npm run generate:interfaces",
     "watch": "tsc --watch",
     "clean": "rm -rf dist",
+    "pretype-check": "npm run generate:interfaces",
     "type-check": "tsc --noEmit"
   },
   "keywords": [

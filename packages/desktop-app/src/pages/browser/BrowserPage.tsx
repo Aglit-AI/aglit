@@ -145,9 +145,6 @@ export function BrowserPage() {
   const [loading, setLoading] = useState(true);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [newProfileName, setNewProfileName] = useState('');
-  const [newProfileDescription, setNewProfileDescription] = useState('');
   const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [isClosingAllBrowsers, setIsClosingAllBrowsers] = useState(false);
@@ -156,7 +153,6 @@ export function BrowserPage() {
   const [editProfileName, setEditProfileName] = useState('');
   const [editProfileDescription, setEditProfileDescription] = useState('');
   const [editProfileCategory, setEditProfileCategory] = useState('');
-  const [newProfileCategory, setNewProfileCategory] = useState('');
   const [profileInfoDirty, setProfileInfoDirty] = useState(false);
   const [securityDirty, setSecurityDirty] = useState(false);
   const [profileInfoSaving, setProfileInfoSaving] = useState(false);
@@ -251,6 +247,51 @@ export function BrowserPage() {
         .sort((a, b) => a.label.localeCompare(b.label)),
     [filteredProfiles]
   );
+
+  const handleQuickCreateBrowserProfile = useCallback(async () => {
+    const baseName = 'New Browser Profile';
+    const existingNames = new Set(profiles.map(profile => profile.name));
+    let candidateName = baseName;
+    let suffix = 2;
+    while (existingNames.has(candidateName)) {
+      candidateName = `${baseName} ${suffix}`;
+      suffix += 1;
+    }
+
+    try {
+      const response = await api.call<{ profile?: BrowserProfile }>({
+        method: 'POST',
+        path: '/browser-profiles',
+        body: {
+          name: candidateName,
+          description: '',
+          settings: {
+            securitySettings: {
+              allowedOrigins: [],
+            },
+          },
+        },
+      });
+
+      const createdProfile = response?.profile
+        ? normalizeProfile(response.profile as BrowserProfile)
+        : null;
+
+      if (createdProfile) {
+        setProfiles(prev => {
+          const next = [...prev, createdProfile].sort((a, b) => a.name.localeCompare(b.name));
+          return next;
+        });
+        setSelectedProfileId(createdProfile.id);
+        toast.success('Browser profile created.');
+      } else {
+        await loadProfiles();
+      }
+    } catch (error) {
+      console.error('Failed to create browser profile:', error);
+      toast.error('Failed to create browser profile. Please try again.');
+    }
+  }, [loadProfiles, profiles, toast]);
 
   const handleProfileDetailsUpdate = useCallback(
     async (
@@ -466,58 +507,6 @@ export function BrowserPage() {
       }
     } catch (error) {
       console.error('Failed to update browser profile:', error);
-      // TODO: Show error notification to user
-    }
-  };
-
-  const handleCreateProfile = async () => {
-    if (!newProfileName.trim()) return;
-
-    try {
-      const categories = Array.from(
-        new Set(
-          newProfileCategory
-            .split(',')
-            .map(token => token.trim())
-            .filter(Boolean)
-        )
-      );
-      const metadata = { categories };
-      const response = await api.call<{ profile: BrowserProfile }>({
-        method: 'POST',
-        path: '/browser-profiles',
-        body: {
-          name: newProfileName.trim(),
-          description: newProfileDescription.trim(),
-          categories,
-          settings: {
-            metadata,
-          },
-        },
-      });
-
-      if (response.profile) {
-        // Add new profile to local state and sort by name
-        setProfiles(prev => {
-          const newProfiles = [normalizeProfile(response.profile), ...prev];
-          newProfiles.sort((a, b) => a.name.localeCompare(b.name));
-          return newProfiles;
-        });
-
-        // Select the new profile
-        setSelectedProfileId(response.profile.id);
-
-        // Close modal and reset form
-        setShowCreateModal(false);
-        setNewProfileName('');
-        setNewProfileDescription('');
-        setNewProfileCategory('');
-
-        toast.success('Browser profile created successfully');
-        console.log('✅ Browser profile created successfully:', response.profile.name);
-      }
-    } catch (error) {
-      console.error('Failed to create browser profile:', error);
       // TODO: Show error notification to user
     }
   };
@@ -831,8 +820,8 @@ export function BrowserPage() {
           filters={filters}
           activeFilter="all"
           onFilterChange={() => {}}
-          onCreateAction={() => setShowCreateModal(true)}
-          createButtonText="Create"
+          onCreateAction={handleQuickCreateBrowserProfile}
+          createButtonText="New profile"
           renderItem={renderListItem}
           emptyStateTitle="No browser profiles yet"
           emptyStateDescription="Create your first browser profile"
@@ -870,78 +859,7 @@ export function BrowserPage() {
       </TwoPaneLayout>
 
       {/* Create Profile Modal */}
-      {showCreateModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-neutral-800 rounded-lg p-6 w-96 max-w-md mx-4">
-            <h3 className="text-lg font-semibold mb-4 text-neutral-900 dark:text-neutral-100">
-              Create Browser Profile
-            </h3>
-
-            <div className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium mb-1 text-neutral-900 dark:text-neutral-100">
-                  Profile Name
-                </label>
-                <input
-                  type="text"
-                  value={newProfileName}
-                  onChange={e => setNewProfileName(e.target.value)}
-                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100"
-                  placeholder="Enter profile name"
-                  autoFocus
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium mb-1 text-neutral-900 dark:text-neutral-100">
-                  Description (Optional)
-                </label>
-                <textarea
-                  value={newProfileDescription}
-                  onChange={e => setNewProfileDescription(e.target.value)}
-                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100"
-                  placeholder="Brief description of this profile"
-                  rows={3}
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium mb-1 text-neutral-900 dark:text-neutral-100">
-                  Categories (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={newProfileCategory}
-                  onChange={e => setNewProfileCategory(e.target.value)}
-                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100"
-                  placeholder="Managed, Production"
-                />
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-3 mt-6">
-              <button
-                onClick={() => {
-                  setShowCreateModal(false);
-                  setNewProfileName('');
-                  setNewProfileDescription('');
-                  setNewProfileCategory('');
-                }}
-                className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-lg transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleCreateProfile}
-                disabled={!newProfileName.trim()}
-                className="px-4 py-2 text-sm font-medium text-white bg-sky-600 hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
-              >
-                Create Profile
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      
 
       {/* Edit Profile Modal */}
       {showEditModal && editingProfile && (

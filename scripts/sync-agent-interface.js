@@ -2,17 +2,27 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
-
 const rootDir = path.resolve(__dirname, '..');
 const schemaPath = path.join(rootDir, 'packages/types/schema/agent-config.schema.json');
 const generatedTypePath = path.join(rootDir, 'packages/types/src/generated/agent-interface.ts');
 const toolIdsOutputPath = path.join(rootDir, 'packages/types/src/generated/tool-ids.ts');
-const providersPath = path.join(rootDir, 'packages/api/src/services/tool/tools/providers');
+const providersRoot = path.join(rootDir, 'packages/api/src/services/tool');
+const providerDirectories = [
+  path.join(providersRoot, 'first-party-providers'),
+  path.join(providersRoot, 'third-party-providers'),
+  path.join(providersRoot, 'tools'),
+].filter((dir) => fs.existsSync(dir));
 const referenceTargets = [
   path.join(rootDir, 'packages/desktop-app/src/generated/agent-interface-reference.ts'),
   path.join(rootDir, 'packages/api/src/generated/agent-interface-reference.ts')
 ];
+
+// Temporary manual tool IDs that should be migrated to actual provider implementations.
+// These are included here to unblock builds when new agents reference tools that are in flight.
+const manualToolIds = new Set([
+  '1p_system_delegate',
+  '1p_apple_export_calendars'
+]);
 
 const optional = (property, schema) => {
   const required = schema.required || [];
@@ -102,34 +112,65 @@ const generateInterfaces = (schema) => {
   return output.join('\n');
 };
 
-const extractToolIds = () => {
-  try {
-    // Pattern 1: Individual tool classes with get id()
-    const classToolIds = execSync(
-      `grep -rh "get id():" ${providersPath} --include="*.ts" -A 1 | grep "return" | sed "s/.*return '//" | sed "s/';//"`,
-      { encoding: 'utf-8' }
-    ).trim().split('\n').filter(Boolean);
-
-    // Pattern 2: Provider getTools() with id: 'name'
-    const providerToolIds = execSync(
-      `grep -rh "id: '" ${providersPath} --include="*.ts" | sed "s/.*id: '//" | sed "s/'.*//"`,
-      { encoding: 'utf-8' }
-    ).trim().split('\n').filter(Boolean);
-
-    // Pattern 3: GoogleToolBase with protected readonly toolId
-    const googleToolIds = execSync(
-      `grep -rh "protected readonly toolId = '" ${providersPath} --include="*.ts" | sed "s/.*protected readonly toolId = '//" | sed "s/';//"`,
-      { encoding: 'utf-8' }
-    ).trim().split('\n').filter(Boolean);
-
-    // Combine and deduplicate
-    const allIds = [...new Set([...classToolIds, ...providerToolIds, ...googleToolIds])].sort();
-
-    return allIds;
-  } catch (error) {
-    console.error('[agent-interface-sync] Failed to extract tool IDs:', error.message);
-    return [];
+const collectTsFiles = (dir) => {
+  const files = [];
+  if (!fs.existsSync(dir)) {
+    return files;
   }
+
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  entries.forEach((entry) => {
+    const resolvedPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...collectTsFiles(resolvedPath));
+    } else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
+      files.push(resolvedPath);
+    }
+  });
+
+  return files;
+};
+
+const extractToolIdsFromContent = (content) => {
+  const patterns = [
+    /get\s+id\(\)\s*(?::\s*string)?\s*{[^}]*?return\s+['"`]([^'"`]+)['"`]/g,
+    /\bid\b\s*:\s*['"`]([^'"`]+)['"`]/g,
+    /\btoolId\b\s*=\s*['"`]([^'"`]+)['"`]/g,
+  ];
+
+  const matches = [];
+  patterns.forEach((pattern) => {
+    let match;
+    while ((match = pattern.exec(content)) !== null) {
+      matches.push(match[1]);
+    }
+  });
+
+  return matches;
+};
+
+const extractToolIds = () => {
+  const searchDirs = providerDirectories.length > 0 ? providerDirectories : [providersRoot];
+  const toolIds = new Set();
+
+  searchDirs.forEach((dir) => {
+    collectTsFiles(dir).forEach((filePath) => {
+      try {
+        const content = fs.readFileSync(filePath, 'utf-8');
+        extractToolIdsFromContent(content).forEach((id) => {
+          if (id) {
+            toolIds.add(id);
+          }
+        });
+      } catch (error) {
+        console.error(`[agent-interface-sync] Failed to read ${filePath}:`, error.message);
+      }
+    });
+  });
+
+  manualToolIds.forEach(id => toolIds.add(id));
+
+  return Array.from(toolIds).sort();
 };
 
 const generateToolIdTypes = (toolIds) => {
@@ -193,6 +234,8 @@ const writeModule = () => {
   const toolIds = extractToolIds();
   if (toolIds.length > 0) {
     generateToolIdTypes(toolIds);
+  } else {
+    console.warn('[agent-interface-sync] No tool IDs found during generation.');
   }
 };
 
@@ -211,17 +254,18 @@ const run = () => {
     fs.watch(schemaPath, debouncedSync);
 
     // Watch provider directory for tool changes (regenerate tool IDs)
-    if (fs.existsSync(providersPath)) {
-      const watchProviders = (dir) => {
-        fs.watch(dir, { recursive: true }, (eventType, filename) => {
-          if (filename && filename.endsWith('.ts')) {
-            console.log(`[agent-interface-sync] Provider changed: ${filename}`);
-            debouncedSync();
-          }
-        });
-      };
-      watchProviders(providersPath);
-    }
+    const watchDirs = providerDirectories.length > 0 ? providerDirectories : [providersRoot];
+    watchDirs.forEach((dir) => {
+      if (!fs.existsSync(dir)) {
+        return;
+      }
+      fs.watch(dir, { recursive: true }, (eventType, filename) => {
+        if (filename && filename.endsWith('.ts')) {
+          console.log(`[agent-interface-sync] Provider changed: ${filename}`);
+          debouncedSync();
+        }
+      });
+    });
   }
 };
 
