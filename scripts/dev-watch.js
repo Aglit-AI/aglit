@@ -164,6 +164,7 @@ async function main() {
     await runCommand('npm', ['run', 'build', '--workspace=@aglit-ai/types'], ROOT_DIR, 'TYPES-BUILD');
     await runCommand('npm', ['run', 'build', '--workspace=@aglit-ai/crypto'], ROOT_DIR, 'CRYPTO-BUILD');
     await runCommand('npm', ['run', 'build', '--workspace=@aglit-ai/api'], ROOT_DIR, 'API-BUILD');
+    await runCommand('npm', ['run', 'build', '--workspace=@aglit-ai/cli'], ROOT_DIR, 'CLI-BUILD');
 
     // Start watchers with dependency order
     log('🎯 Starting development watchers...', colors.yellow);
@@ -189,6 +190,16 @@ async function main() {
 
     log('✅ Development environment ready!', colors.bright);
     log('💡 Press Ctrl+C to stop all watchers', colors.dim);
+
+    // Check if ~/.local/bin is in PATH
+    const pathEnv = process.env.PATH || '';
+    const localBinPath = path.join(require('os').homedir(), '.local', 'bin');
+    if (!pathEnv.split(path.delimiter).some(p => path.resolve(p) === localBinPath)) {
+      log('', colors.reset);
+      log('⚠️  ~/.local/bin is not in your PATH', colors.yellow);
+      log(`   Add this to your ~/.zshrc: export PATH="$HOME/.local/bin:$PATH"`, colors.dim);
+      log(`   Or run: export PATH="$HOME/.local/bin:$PATH" in your current shell`, colors.dim);
+    }
 
     // Handle graceful shutdown
     let isShuttingDown = false;

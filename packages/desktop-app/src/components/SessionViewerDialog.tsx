@@ -643,6 +643,21 @@ export function SessionViewerDialog({
     const shouldShowArgsExpand = hasDetailedArgs && fullArgsJson.length > 240;
     const argsPreview = hasDetailedArgs ? `${fullArgsJson.slice(0, 240)}${fullArgsJson.length > 240 ? '…' : ''}` : '';
     const rawResultData = (execution as any).fullToolData || execution.result;
+    const isRejected = execution.approvalStatus === 'rejected';
+    const rejectionMessage = (() => {
+      const result = execution.result as Record<string, unknown> | undefined;
+      if (result && typeof result === 'object') {
+        const errorValue = 'error' in result ? result.error : undefined;
+        if (typeof errorValue === 'string' && errorValue.trim().length > 0) {
+          return errorValue;
+        }
+      }
+      const metadataMessage = (execution as any).metadata?.errorMessage;
+      if (typeof metadataMessage === 'string' && metadataMessage.trim().length > 0) {
+        return metadataMessage;
+      }
+      return undefined;
+    })();
     const shouldShowResultExpand = Boolean(
       rawResultData && (
         (typeof rawResultData === 'string' && rawResultData.length > 360) ||
@@ -664,6 +679,9 @@ export function SessionViewerDialog({
     );
 
     const hasResult = (() => {
+      if (isRejected) {
+        return Boolean(resultPreview || rejectionMessage);
+      }
       if (resultPreview) {
         return true;
       }
@@ -701,7 +719,11 @@ export function SessionViewerDialog({
                 <span>{Math.round(execution.duration)}ms</span>
               </>
             )}
-            {execution.isError ? (
+            {isRejected ? (
+              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-rose-200">
+                Rejected
+              </span>
+            ) : execution.isError ? (
               <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-red-200">
                 Error
               </span>
@@ -781,28 +803,36 @@ export function SessionViewerDialog({
                 </button>
             </div>
             <div className="px-4 py-3 text-sm text-slate-200">
-              {isToolExpanded ? (
-                isRawJson ? (
-                  <pre className="max-h-60 overflow-x-auto overflow-y-auto whitespace-pre bg-slate-950/40 p-3 text-xs text-slate-200/80">
-                    {JSON.stringify(rawResultData, null, 2)}
-                  </pre>
-                ) : resultPreview ? (
-                  <MarkdownRenderer
-                    content={resultPreview}
-                    className="prose prose-invert prose-sm max-w-none"
-                    enableBreaks
-                  />
-                ) : (
-                  <span className="text-xs text-slate-500 italic">
-                    No formatted content available. Switch to raw JSON to inspect the full payload.
-                  </span>
-                )
+            {isToolExpanded ? (
+              isRawJson ? (
+                <pre className="max-h-60 overflow-x-auto overflow-y-auto whitespace-pre bg-slate-950/40 p-3 text-xs text-slate-200/80">
+                  {JSON.stringify(rawResultData, null, 2)}
+                </pre>
               ) : resultPreview ? (
                 <MarkdownRenderer
-                  content={resultPreview.length > 360 ? `${resultPreview.slice(0, 360)}…` : resultPreview}
+                  content={resultPreview}
                   className="prose prose-invert prose-sm max-w-none"
                   enableBreaks
                 />
+              ) : isRejected ? (
+                <span className="text-xs text-rose-300">
+                  {rejectionMessage ?? 'Tool execution was rejected by the user.'}
+                </span>
+              ) : (
+                <span className="text-xs text-slate-500 italic">
+                  No formatted content available. Switch to raw JSON to inspect the full payload.
+                </span>
+              )
+            ) : resultPreview ? (
+              <MarkdownRenderer
+                content={resultPreview.length > 360 ? `${resultPreview.slice(0, 360)}…` : resultPreview}
+                className="prose prose-invert prose-sm max-w-none"
+                enableBreaks
+              />
+            ) : isRejected ? (
+                <span className="text-rose-300 font-semibold">
+                  {rejectionMessage ? (rejectionMessage.length > 360 ? `${rejectionMessage.slice(0, 360)}…` : rejectionMessage) : 'Rejected'}
+                </span>
               ) : (
                 <span className="text-slate-400 italic">No text result returned.</span>
               )}

@@ -1,8 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BaseAppleTool } from '../../base-apple-tool';
-import * as os from 'os';
-import * as path from 'path';
-import * as fs from 'fs';
+import { getContactsDatabaseStats } from './contacts-sqlite';
 
 /**
  * Get the path to the macOS Contacts database for direct querying
@@ -48,54 +46,35 @@ export class GetContactsDatabaseTool extends BaseAppleTool {
     try {
       this.checkMacOSCompatibility();
 
-      const homeDir = os.homedir();
-      const addressBookDir = path.join(homeDir, 'Library', 'Application Support', 'AddressBook');
+      const stats = getContactsDatabaseStats();
 
-      // Find the contacts database file
-      let dbPath: string | null = null;
-      const possibleFiles = [
-        'AddressBook-v22.abcddb',
-        'AddressBook.abcddb',
-        'AddressBook-v23.abcddb'
-      ];
-
-      for (const file of possibleFiles) {
-        const fullPath = path.join(addressBookDir, file);
-        if (fs.existsSync(fullPath)) {
-          dbPath = fullPath;
-          break;
-        }
-      }
-
-      if (!dbPath) {
+      if (!stats) {
         return this.formatErrorResult('Contacts database not found. The Contacts app may not be configured.');
       }
 
-      // Get database stats
-      const stats = fs.statSync(dbPath);
-      const sizeInMB = (stats.size / (1024 * 1024)).toFixed(2);
+      const sizeInMB = (stats.sizeInBytes / (1024 * 1024)).toFixed(2);
 
       return this.formatSuccessResult(`📇 **Contacts Database Located**
 
-**Database Path:** \`${dbPath}\`
+**Database Path:** \`${stats.path}\`
 **Size:** ${sizeInMB} MB
-**Last Modified:** ${stats.mtime.toLocaleString()}
+**Last Modified:** ${stats.modifiedAt.toLocaleString()}
 
 **How to Query Contacts:**
 
 1. **Using SQLite via Bash:**
    \`\`\`bash
-   sqlite3 "${dbPath}" "SELECT * FROM ZABCDRECORD LIMIT 5;"
+   sqlite3 "${stats.path}" "SELECT * FROM ZABCDRECORD LIMIT 5;"
    \`\`\`
 
 2. **List all tables:**
    \`\`\`bash
-   sqlite3 "${dbPath}" ".tables"
+   sqlite3 "${stats.path}" ".tables"
    \`\`\`
 
 3. **Get table schema:**
    \`\`\`bash
-   sqlite3 "${dbPath}" ".schema ZABCDRECORD"
+   sqlite3 "${stats.path}" ".schema ZABCDRECORD"
    \`\`\`
 
 4. **Common queries:**

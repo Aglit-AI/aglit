@@ -92,7 +92,12 @@ export class ReadInboxTool extends BaseMailTool {
       const messageList = results
         .map((msg, idx) => {
           const globPattern = `${mailDir}/**/${msg.id}.emlx`;
-          return `${msg.status} ${offset + idx + 1}. From: ${msg.sender}\n   Subject: ${msg.subject}\n   Date: ${msg.received}\n   To read full content: Glob("${globPattern}") then Read the result`;
+          return (
+            `${msg.status} ${offset + idx + 1}. From: ${msg.sender}\n` +
+            `   Subject: ${msg.subject}\n` +
+            `   Date: ${msg.received}\n` +
+            `   Read full content fast: 1) run Glob("${globPattern}") to get the .emlx path, 2) run ReadFile on that path.`
+          );
         })
         .join('\n\n');
 

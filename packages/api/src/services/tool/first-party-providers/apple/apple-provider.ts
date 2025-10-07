@@ -10,6 +10,7 @@ import { PhotosTool } from './tools/photos';
 import { SendMessageTool } from './tools/messages';
 
 // Modular Contacts Tools
+import { ContactsTool } from './tools/contacts/contacts';
 import { CreateContactTool } from './tools/contacts/create-contact';
 import { GetContactsDatabaseTool } from './tools/contacts/get-contacts-database';
 
@@ -71,6 +72,7 @@ export class AppleProvider {
       // OpenLocationTool,
       // SearchNearbyTool,
       // Modular Contacts Tools
+      ContactsTool,
       CreateContactTool,
       GetContactsDatabaseTool,
       // Modular Notes Tools
