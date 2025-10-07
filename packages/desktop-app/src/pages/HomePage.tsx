@@ -6,6 +6,7 @@ import { useAgentStore } from '@/stores/agentStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getAssetPath } from '@/utils/assets';
 
 import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
 import { Sparkles } from 'lucide-react';
@@ -467,7 +468,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             {/* Epic Badge */}
             <div className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-blue-500/20 via-slate-800/20 to-blue-500/20 border border-blue-400/40 px-4 py-2 backdrop-blur-2xl shadow-[0_0_40px_rgba(56,189,248,0.3)] hover:shadow-[0_0_80px_rgba(56,189,248,0.6)] transition-all duration-500 group opacity-0 animate-fade-in-up animate-float hover:scale-110">
               <img
-                src="/logo.png"
+                src={getAssetPath('logo.png')}
                 alt="Aglit AI"
                 className="h-4 w-4 brightness-0 invert group-hover:scale-125 group-hover:rotate-[360deg] transition-all duration-700"
               />

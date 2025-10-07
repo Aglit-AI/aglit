@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { getAssetPath } from '@/utils/assets';
 
 import { AgentConfig } from '@aglit-ai/types';
 
@@ -134,7 +135,7 @@ export function AnthropicProviderTab({
   }, [agent?.id, unpublishRemoteAccess, onClose]);
 
   const getProviderIcon = (provider: AnthropicProvider) => {
-    return <img src="/claude.png" alt={provider} className="w-5 h-5 rounded" />;
+    return <img src={getAssetPath('claude.png')} alt={provider} className="w-5 h-5 rounded" />;
   };
 
   const getProviderStatus = (provider: AnthropicProvider) => {

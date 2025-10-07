@@ -1,3 +1,5 @@
+import { spawn, type ChildProcess, type SpawnOptions } from 'child_process';
+import { randomUUID } from 'crypto';
 import { PathManager } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -6,6 +8,21 @@ import { BaseCommandHandler } from './base-handler';
 
 export class CodexCliHandler extends BaseCommandHandler {
   protected provider = 'codex';
+  private containerRequirementCache: Map<string, boolean> = new Map();
+
+  private async shouldUseContainer(agentId?: string | null): Promise<boolean> {
+    if (!agentId) {
+      return false;
+    }
+
+    if (this.containerRequirementCache.has(agentId)) {
+      return this.containerRequirementCache.get(agentId)!;
+    }
+
+    const requiresContainer = await this.requiresContainer(agentId);
+    this.containerRequirementCache.set(agentId, requiresContainer);
+    return requiresContainer;
+  }
 
   private getCodexCliPath(): string {
     // Use bundled Codex CLI with node executable
@@ -280,6 +297,7 @@ done`;
 
     const env = this.getCommandEnvironment({
       AGLIT_SESSION_PATH: sessionPath,
+      AGLIT_SESSION_PATH_OVERRIDE: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       AGLIT_SESSION_ID: sessionId,
       AGLIT_MCP_USE_LOCAL_SERVICES: '1',
@@ -295,7 +313,8 @@ done`;
     }
     const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
     const sandboxReadDirs = this.getSandboxReadOnlyDirectories([path.dirname(codexCliPath)]);
-    const { child: codexProcess } = await this.spawnSandboxedProcess(
+    const { child: codexProcess, cleanup: cleanupSandbox } = await this.launchCodexProcess(
+      agentId,
       nodeExecutable,
       [codexCliPath, ...codexArgs],
       {
@@ -304,7 +323,9 @@ done`;
         env
       },
       sandboxWriteDirs,
-      sandboxReadDirs
+      sandboxReadDirs,
+      sessionPath,
+      sessionId
     );
 
     if (shouldPrefill && codexProcess.stdin && prefillMessage) {
@@ -344,6 +365,10 @@ done`;
     // Wait for the process to complete
     await new Promise<void>((resolve) => {
       codexProcess.on('close', (code: number, signal: string) => {
+        cleanupSandbox().catch((error) => {
+          console.warn('⚠️  Failed to cleanup Codex sandbox:', error);
+        });
+
         if (this.verbose) {
           console.log(`\n📊 [Codex Process Closed] code: ${code}, signal: ${signal}`);
         }
@@ -360,7 +385,9 @@ done`;
 
       codexProcess.on('error', (err: Error) => {
         console.error('\n❌ Codex CLI process error:', err.message);
-        process.exit(1);
+        cleanupSandbox().finally(() => {
+          process.exit(1);
+        });
       });
     });
   }
@@ -451,7 +478,7 @@ done`;
 
     if (typeof this.oneShot === 'string') {
       // Execute one-shot command directly
-      console.log('\n⚡ One-shot mode: Executing command with Codex CLI...');
+      console.error('\n⚡ One-shot mode: Executing command with Codex CLI...');
       await this.executeOneShot(this.getCodexCliPath(), this.oneShot, sessionPath, sessionId, 'default', prefillMessage);
     } else if (this.autoStart && !this.oneShot) {
       // Start Codex CLI interactively
@@ -479,8 +506,10 @@ done`;
     const workingDirectory = process.cwd();
     const env = this.getCommandEnvironment({
       AGLIT_SESSION_PATH: sessionPath,
+      AGLIT_SESSION_PATH_OVERRIDE: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       AGLIT_SESSION_ID: sessionId,
+      AGLIT_MCP_USE_LOCAL_SERVICES: '1',
     });
 
     const conversationPrefill = prefillMessage ?? this.buildConversationHistoryPrefill(sessionPath);
@@ -501,7 +530,9 @@ done`;
       path.join(os.homedir(), '.codex')
     ]));
     const sandboxReadDirs = this.getSandboxReadOnlyDirectories([path.dirname(codexCliPath)]);
-    const { child: codexProcess } = await this.spawnSandboxedProcess(
+    const containerAgentId = agentId && agentId !== 'default' ? agentId : null;
+    const { child: codexProcess, cleanup: cleanupSandbox } = await this.launchCodexProcess(
+      containerAgentId,
       nodeExecutable,
       [codexCliPath, ...args],
       {
@@ -510,12 +541,20 @@ done`;
         env
       },
       sandboxWriteDirs,
-      sandboxReadDirs
+      sandboxReadDirs,
+      sessionPath,
+      sessionId
     );
 
     await new Promise<void>((resolve) => {
-      codexProcess.on('close', () => resolve());
-      codexProcess.on('error', () => resolve());
+      const complete = () => {
+        cleanupSandbox().catch((error) => {
+          console.warn('⚠️  Failed to cleanup Codex sandbox:', error);
+        }).finally(() => resolve());
+      };
+
+      codexProcess.on('close', complete);
+      codexProcess.on('error', complete);
     });
   }
 
@@ -538,13 +577,16 @@ done`;
     const workingDirectory = process.cwd();
     const env = this.getCommandEnvironment({
       AGLIT_SESSION_PATH: sessionPath,
+      AGLIT_SESSION_PATH_OVERRIDE: sessionPath,
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       AGLIT_SESSION_ID: sessionId,
+      AGLIT_MCP_USE_LOCAL_SERVICES: '1',
     });
 
     const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
     const sandboxReadDirs = this.getSandboxReadOnlyDirectories([path.dirname(codexCliPath)]);
-    const { child: codexProcess } = await this.spawnSandboxedProcess(
+    const { child: codexProcess, cleanup: cleanupSandbox } = await this.launchCodexProcess(
+      null,
       nodeExecutable,
       [codexCliPath, ...this.providerArgs],
       {
@@ -553,7 +595,9 @@ done`;
         env
       },
       sandboxWriteDirs,
-      sandboxReadDirs
+      sandboxReadDirs,
+      sessionPath,
+      sessionId
     );
 
     if (prefillMessage && codexProcess.stdin) {
@@ -590,6 +634,10 @@ done`;
 
     await new Promise<void>((resolve) => {
       codexProcess.on('close', (code: number) => {
+        cleanupSandbox().catch((error) => {
+          console.warn('⚠️  Failed to cleanup Codex sandbox:', error);
+        });
+
         if (code === 0) {
           console.log('\n✅ Codex CLI session ended successfully');
         } else {
@@ -600,9 +648,223 @@ done`;
 
       codexProcess.on('error', (err: Error) => {
         console.error('\n❌ Codex CLI process error:', err.message);
-        process.exit(1);
+        cleanupSandbox().finally(() => {
+          process.exit(1);
+        });
       });
     });
+  }
+
+  private async launchCodexProcess(
+    agentId: string | null,
+    executable: string,
+    args: string[],
+    spawnOptions: SpawnOptions,
+    writeDirs: string[],
+    readOnlyDirs: string[],
+    sessionPath: string,
+    sessionId: string
+  ): Promise<{ child: ChildProcess; cleanup: () => Promise<void> }> {
+    const useContainer = await this.shouldUseContainer(agentId);
+
+    if (!useContainer) {
+      return this.spawnSandboxedProcess(
+        executable,
+        args,
+        spawnOptions,
+        writeDirs,
+        readOnlyDirs
+      );
+    }
+
+    return this.spawnCodexInContainer({
+      args,
+      spawnOptions,
+      sessionPath,
+      sessionId,
+      writeDirs,
+      readOnlyDirs,
+    });
+  }
+
+  private async spawnCodexInContainer(params: {
+    args: string[];
+    spawnOptions: SpawnOptions;
+    sessionPath: string;
+    sessionId: string;
+    writeDirs: string[];
+    readOnlyDirs: string[];
+  }): Promise<{ child: ChildProcess; cleanup: () => Promise<void> }> {
+    const {
+      args,
+      spawnOptions,
+      sessionPath,
+      sessionId,
+      writeDirs,
+      readOnlyDirs,
+    } = params;
+
+    if (args.length === 0) {
+      throw new Error('Codex CLI path not provided');
+    }
+
+    const workspacePath = spawnOptions.cwd ? path.resolve(spawnOptions.cwd) : process.cwd();
+    const normalizedSessionPath = path.resolve(sessionPath);
+    const codexCliPath = path.resolve(args[0]);
+    const codexArgs = args.slice(1);
+
+    const containerImage = process.env.AGLIT_CLI_CONTAINER_IMAGE || 'docker.io/library/node:20-bullseye';
+    const containerName = this.buildContainerName(sessionId);
+
+    const volumeArgs: string[] = [];
+    const volumeSet = new Set<string>();
+
+    const addVolume = (source: string | undefined | null, target: string, mode: 'ro' | 'rw' = 'rw') => {
+      if (!source) {
+        return;
+      }
+      const resolvedSource = path.resolve(source);
+      if (!fs.existsSync(resolvedSource)) {
+        return;
+      }
+      const key = `${resolvedSource}->${target}`;
+      if (volumeSet.has(key)) {
+        return;
+      }
+      const suffix = mode === 'ro' ? ':ro' : ':rw';
+      volumeArgs.push('-v', `${resolvedSource}:${target}${suffix}`);
+      volumeSet.add(key);
+    };
+
+    addVolume(normalizedSessionPath, '/session', 'rw');
+    addVolume(normalizedSessionPath, normalizedSessionPath, 'rw');
+    addVolume(workspacePath, '/session/workspace', 'rw');
+    addVolume(workspacePath, workspacePath, 'rw');
+
+    const appPath = path.resolve(this.installationInfo.appInstallationPath);
+    addVolume(appPath, appPath, 'ro');
+
+    const nodeExecutablePath = PathManager.getNodeExecutablePath();
+    addVolume(path.dirname(nodeExecutablePath), path.dirname(nodeExecutablePath), 'ro');
+
+    const codexPackageDir = path.resolve(codexCliPath, '..', '..');
+    addVolume(codexPackageDir, codexPackageDir, 'ro');
+    addVolume(codexPackageDir, '/opt/codex', 'ro');
+
+    const mcpStandalonePath = this.installationInfo.mcpStandalonePath;
+    if (mcpStandalonePath) {
+      addVolume(path.dirname(path.resolve(mcpStandalonePath)), path.dirname(path.resolve(mcpStandalonePath)), 'ro');
+    }
+
+    const homeDir = os.homedir();
+    addVolume(path.join(homeDir, '.config', 'codex'), path.join(homeDir, '.config', 'codex'), 'rw');
+    addVolume(path.join(homeDir, '.claude.json'), path.join(homeDir, '.claude.json'), 'rw');
+    addVolume(path.join(homeDir, '.anthropic'), path.join(homeDir, '.anthropic'), 'rw');
+    addVolume(path.join(homeDir, '.aglit-ai'), path.join(homeDir, '.aglit-ai'), 'rw');
+
+    for (const writeDir of writeDirs) {
+      addVolume(writeDir, writeDir, 'rw');
+    }
+
+    for (const readOnlyDir of readOnlyDirs) {
+      addVolume(readOnlyDir, readOnlyDir, 'ro');
+    }
+
+    const containerEnv = new Map<string, string>();
+    containerEnv.set('AGLIT_SESSION_PATH', '/session');
+    containerEnv.set('AGLIT_SESSION_PATH_OVERRIDE', '/session');
+    containerEnv.set('AGLIT_SESSION_ID', sessionId);
+    containerEnv.set('AGLIT_AI_PATH', appPath);
+    containerEnv.set('AGLIT_MCP_USE_LOCAL_SERVICES', '1');
+    containerEnv.set('HOME', homeDir);
+    containerEnv.set('PWD', '/session/workspace');
+    containerEnv.set('NODE_NO_READLINE', '1');
+    containerEnv.set('PYTHONUNBUFFERED', '1');
+    containerEnv.set('AGLIT_CONTAINER_RUNTIME', 'podman');
+
+    const defaultPath = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+    containerEnv.set('PATH', `${defaultPath}:${this.toPosixPath(path.join(codexPackageDir, 'node_modules/.bin'))}`);
+
+    if (spawnOptions.env) {
+      for (const [key, value] of Object.entries(spawnOptions.env)) {
+        if (typeof value === 'string' && value !== undefined && value !== null && !containerEnv.has(key)) {
+          containerEnv.set(key, value);
+        }
+      }
+    }
+
+    containerEnv.set('AGLIT_SESSION_PATH', '/session');
+    containerEnv.set('AGLIT_SESSION_PATH_OVERRIDE', '/session');
+    containerEnv.set('AGLIT_SESSION_ID', sessionId);
+
+    const podmanArgs: string[] = ['run', '--rm', '--name', containerName, '-i'];
+
+    if (process.env.AGLIT_CLI_PODMAN_LOG_LEVEL) {
+      podmanArgs.push('--log-level', process.env.AGLIT_CLI_PODMAN_LOG_LEVEL);
+    }
+
+    podmanArgs.push(...volumeArgs);
+
+    for (const [key, value] of containerEnv.entries()) {
+      podmanArgs.push('-e', `${key}=${value}`);
+    }
+
+    const workingDirectoryInContainer = fs.existsSync(workspacePath) ? '/session/workspace' : '/session';
+    podmanArgs.push('-w', workingDirectoryInContainer);
+    podmanArgs.push(containerImage);
+
+    const codexExecutable = '/opt/codex/bin/' + path.basename(codexCliPath);
+    const escapedArgs = codexArgs.map((arg) => this.escapeShellArg(arg)).join(' ');
+    const nodeCommand = `node ${this.escapeShellArg(codexExecutable)}${escapedArgs ? ` ${escapedArgs}` : ''}`;
+    const shellCommands = [
+      'set -e',
+      'if [ -d /session/workspace ]; then cd /session/workspace; else cd /session; fi',
+      nodeCommand
+    ];
+    podmanArgs.push('/bin/sh', '-lc', shellCommands.join(' && '));
+
+    if (this.verbose) {
+      console.error(`🫙 Launching Codex CLI in Podman container (${containerImage})`);
+    }
+
+    const child = spawn('podman', podmanArgs, {
+      cwd: spawnOptions.cwd,
+      stdio: spawnOptions.stdio ?? 'inherit',
+      env: process.env,
+    });
+
+    const cleanup = async () => {
+      await this.forceRemoveContainer(containerName);
+    };
+
+    child.on('error', async (error) => {
+      console.error('❌ Failed to start Codex CLI container:', error);
+      await cleanup();
+    });
+
+    return { child, cleanup };
+  }
+
+  private async forceRemoveContainer(containerName: string): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const remover = spawn('podman', ['rm', '-f', containerName], { stdio: 'ignore' });
+      const complete = () => resolve();
+      remover.on('error', complete);
+      remover.on('close', complete);
+    });
+  }
+
+  private buildContainerName(sessionId: string): string {
+    const sanitizedSessionId = sessionId.replace(/[^a-zA-Z0-9_.-]/g, '-');
+    return `codex-${sanitizedSessionId}-${randomUUID().slice(0, 8)}`;
+  }
+
+  private escapeShellArg(value: string): string {
+    return `'${value.replace(/'/g, "'\\''")}'`;
+  }
+
+  private toPosixPath(target: string): string {
+    return target.replace(/\\/g, '/');
   }
 
   static async restoreBackup(backupFilename: string): Promise<{ success: boolean; message: string; error?: string }> {
