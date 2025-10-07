@@ -21,7 +21,7 @@
     "dev:backend": "echo 'Backend now runs in Electron - use npm run dev instead'",
     "dev:electron": "nodemon",
     "build:ui": "vite build",
-    "build:electron": "tsc -p tsconfig.electron.json && node scripts/sync-runtime-scripts.js",
+    "build:electron": "tsc -p tsconfig.electron.json --noEmit && node scripts/build-electron-main.js && node scripts/sync-runtime-scripts.js",
     "build:cli": "npm run build --workspace=@aglit-ai/cli",
     "bundle:node": "node scripts/bundle-node.js",
     "obfuscate": "NODE_ENV=production node scripts/obfuscate.js",
@@ -202,7 +202,7 @@
       "gatekeeperAssess": false
     },
     "dmg": {
-      "format": "UDZO",
+      "format": "ULFO",
       "title": "Aglit AI ${version}",
       "backgroundColor": "#ffffff",
       "window": {
