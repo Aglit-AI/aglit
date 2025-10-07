@@ -88,7 +88,7 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
    */
   protected async executeAppleScript(context: AppleScriptContext): Promise<AppleScriptResult> {
     const startTime = Date.now();
-    const timeout = context.timeout || EXECUTION_TIMEOUTS.GENERIC_SCRIPT;
+    const timeout = context.timeout ?? EXECUTION_TIMEOUTS.GENERIC_SCRIPT;
 
     try {
       // Basic security validation
@@ -102,12 +102,15 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
       // Execute the script using osascript
       const command = `osascript -e ${this.escapeForShell(context.script)}`;
 
-      const { stdout, stderr } = await Promise.race([
-        execAsync(command),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error(ERROR_MESSAGES.TIMEOUT)), timeout)
-        )
-      ]);
+      const executionPromise = execAsync(command);
+      const { stdout, stderr } = timeout > 0
+        ? await Promise.race([
+            executionPromise,
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error(ERROR_MESSAGES.TIMEOUT)), timeout)
+            )
+          ])
+        : await executionPromise;
 
       const executionTime = Date.now() - startTime;
 
@@ -152,27 +155,26 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
       .replace(/\s+/g, ' ')
       .toLowerCase();
 
-    // Check for dangerous operations
-    const dangerousPatterns = [
-      'do shell script',
-      'rm -rf',
-      'sudo',
-      'delete',
-      'quit application',
-      'restart',
-      'shutdown',
-      'mount',
-      'unmount',
-      'chmod',
-      'chown',
-      'curl',
-      'wget',
-      'eval'
+    // Check for dangerous operations (regex avoids false positives inside identifiers)
+    const dangerousPatterns: Array<{ pattern: RegExp; description: string }> = [
+      { pattern: /\bdo\s+shell\s+script\b/, description: 'do shell script' },
+      { pattern: /rm\s+-rf/, description: 'rm -rf' },
+      { pattern: /\bsudo\b/, description: 'sudo' },
+      { pattern: /\bquit\s+application\b/, description: 'quit application' },
+      { pattern: /\brestart\b/, description: 'restart' },
+      { pattern: /\bshutdown\b/, description: 'shutdown' },
+      { pattern: /\bmount\b/, description: 'mount' },
+      { pattern: /\bunmount\b/, description: 'unmount' },
+      { pattern: /\bchmod\b/, description: 'chmod' },
+      { pattern: /\bchown\b/, description: 'chown' },
+      { pattern: /\bcurl\b/, description: 'curl' },
+      { pattern: /\bwget\b/, description: 'wget' },
+      { pattern: /\beval\b/, description: 'eval' }
     ];
 
-    for (const pattern of dangerousPatterns) {
-      if (normalizedScript.includes(pattern)) {
-        throw new Error(`Security violation: Script contains restricted operation '${pattern}'`);
+    for (const { pattern, description } of dangerousPatterns) {
+      if (pattern.test(normalizedScript)) {
+        throw new Error(`Security violation: Script contains restricted operation '${description}'`);
       }
     }
 

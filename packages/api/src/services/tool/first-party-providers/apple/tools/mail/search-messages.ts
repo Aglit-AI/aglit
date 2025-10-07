@@ -1,7 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BaseMailTool } from './base-mail-tool';
-import * as os from 'os';
-import * as path from 'path';
 
 /**
  * Tool for searching messages in macOS Mail app
@@ -65,28 +63,65 @@ export class SearchMessagesTool extends BaseMailTool {
         return this.formatErrorResult('Search query is required');
       }
 
-      // Resolve email address to account ID if needed
-      const resolvedMailbox = await this.resolveMailboxPattern(mailbox);
+      const normalizedMailbox = mailbox.trim().toLowerCase();
+      const searchAllMailboxes = normalizedMailbox.length === 0 ||
+        normalizedMailbox === 'all' ||
+        normalizedMailbox === 'all_mailboxes' ||
+        normalizedMailbox === 'any' ||
+        normalizedMailbox === '*';
 
-      const searchQuery = `
-        SELECT
-          m.ROWID as id,
-          subj.subject,
-          addr.address as sender,
-          datetime(m.date_received, 'unixepoch', 'localtime') as received,
-          CASE WHEN m.read = 0 THEN '🆕' ELSE '📖' END as status
-        FROM messages m
-        LEFT JOIN subjects subj ON m.subject = subj.ROWID
-        LEFT JOIN addresses addr ON m.sender = addr.ROWID
-        WHERE m.mailbox = (SELECT ROWID FROM mailboxes WHERE url LIKE '%${this.escapeAppleScriptString(resolvedMailbox)}%' LIMIT 1)
-          AND m.deleted = 0
-          AND (
-            subj.subject LIKE '%' || ? || '%'
-            OR addr.address LIKE '%' || ? || '%'
-          )
-        ORDER BY m.date_received DESC
-        LIMIT ? OFFSET ?
-      `;
+      let mailboxInfo = null as Awaited<ReturnType<typeof this.resolveMailbox>>;
+      if (!searchAllMailboxes) {
+        mailboxInfo = await this.resolveMailbox(mailbox);
+        if (!mailboxInfo) {
+          return this.formatErrorResult(`Mailbox '${mailbox}' could not be found. Try 1p_apple_list_mailboxes for available options.`);
+        }
+      }
+
+      const searchQuery = searchAllMailboxes
+        ? `
+          SELECT
+            m.ROWID as id,
+            subj.subject,
+            addr.address as sender,
+            datetime(m.date_received, 'unixepoch', 'localtime') as received,
+            CASE WHEN m.read = 0 THEN '🆕' ELSE '📖' END as status,
+            m.mailbox as mailbox_rowid
+          FROM messages m
+          LEFT JOIN subjects subj ON m.subject = subj.ROWID
+          LEFT JOIN addresses addr ON m.sender = addr.ROWID
+          WHERE m.deleted = 0
+            AND (
+              subj.subject LIKE '%' || ? || '%'
+              OR addr.address LIKE '%' || ? || '%'
+            )
+          ORDER BY m.date_received DESC
+          LIMIT ? OFFSET ?
+        `
+        : `
+          SELECT
+            m.ROWID as id,
+            subj.subject,
+            addr.address as sender,
+            datetime(m.date_received, 'unixepoch', 'localtime') as received,
+            CASE WHEN m.read = 0 THEN '🆕' ELSE '📖' END as status,
+            m.mailbox as mailbox_rowid
+          FROM messages m
+          LEFT JOIN subjects subj ON m.subject = subj.ROWID
+          LEFT JOIN addresses addr ON m.sender = addr.ROWID
+          WHERE m.mailbox = ?
+            AND m.deleted = 0
+            AND (
+              subj.subject LIKE '%' || ? || '%'
+              OR addr.address LIKE '%' || ? || '%'
+            )
+          ORDER BY m.date_received DESC
+          LIMIT ? OFFSET ?
+        `;
+
+      const params = searchAllMailboxes
+        ? [query, query, limit, offset]
+        : [mailboxInfo!.rowId, query, query, limit, offset];
 
       const results = await this.executeDirectQuery<{
         id: number;
@@ -94,7 +129,8 @@ export class SearchMessagesTool extends BaseMailTool {
         sender: string;
         received: string;
         status: string;
-      }>(searchQuery, [query, query, limit, offset]);
+        mailbox_rowid: number;
+      }>(searchQuery, params);
 
       if (results.length === 0) {
         return this.formatSuccessResult(
@@ -105,16 +141,34 @@ export class SearchMessagesTool extends BaseMailTool {
       }
 
       // Add glob patterns so LLM can read full content if needed
-      const mailDir = path.join(os.homedir(), 'Library', 'Mail', 'V10');
+      const mailDir = this.getMailDirectory();
+      const mailboxMetadata = searchAllMailboxes ? await this.getMailboxMetadata() : null;
+      const mailboxMap = mailboxMetadata
+        ? new Map(mailboxMetadata.map(meta => [meta.rowId, meta]))
+        : null;
+
+      const mailboxLabel = (rowId: number) => {
+        if (mailboxInfo && !searchAllMailboxes) {
+          return mailboxInfo.friendlyPath;
+        }
+        const meta = mailboxMap?.get(rowId);
+        return meta?.friendlyPath ?? `Mailbox ${rowId}`;
+      };
+
       const messageList = results
         .map((msg) => {
           const globPattern = `${mailDir}/**/${msg.id}.emlx`;
-          return `${msg.status} From: ${msg.sender}\n   Subject: ${msg.subject}\n   Date: ${msg.received}\n   To search content: Glob("${globPattern}") then Read the result`;
+          const mailboxLine = searchAllMailboxes
+            ? `\n   Mailbox: ${mailboxLabel(msg.mailbox_rowid)}`
+            : '';
+          return `${msg.status} From: ${msg.sender}\n   Subject: ${msg.subject}\n   Date: ${msg.received}${mailboxLine}\n   To search content: Glob("${globPattern}") then Read the result`;
         })
         .join('\n\n');
 
+      const scopeLabel = searchAllMailboxes ? 'All Mailboxes' : mailboxInfo!.friendlyPath;
+
       return this.formatSuccessResult(
-        `🔍 **Search Results**\n\n` +
+        `🔍 **Search Results — ${scopeLabel}**\n\n` +
         `Found ${results.length} matches for '${query}' in subject/sender (showing from position ${offset + 1}).\n` +
         `To search message body content, use Glob with the pattern provided, then Read and search the file.\n\n${messageList}`
       );

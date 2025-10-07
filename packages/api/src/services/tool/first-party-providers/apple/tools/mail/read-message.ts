@@ -1,12 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BaseMailTool } from './base-mail-tool';
-import * as os from 'os';
-import * as path from 'path';
-import * as fs from 'fs';
-import { exec } from 'child_process';
-import { promisify } from 'util';
-
-const execAsync = promisify(exec);
 
 /**
  * Tool for reading a specific message by index
@@ -58,8 +51,10 @@ export class ReadMessageTool extends BaseMailTool {
         return this.formatErrorResult('Message index is required and must be greater than 0');
       }
 
-      // Resolve email address to account ID if needed
-      const resolvedMailbox = await this.resolveMailboxPattern(mailbox);
+      const mailboxInfo = await this.resolveMailbox(mailbox);
+      if (!mailboxInfo) {
+        return this.formatErrorResult(`Mailbox '${mailbox}' could not be found. Try 1p_apple_list_mailboxes to see available options.`);
+      }
 
       // Step 1: Query SQLite to get message metadata and ROWID
       const query = `
@@ -72,7 +67,7 @@ export class ReadMessageTool extends BaseMailTool {
         FROM messages m
         LEFT JOIN subjects subj ON m.subject = subj.ROWID
         LEFT JOIN addresses addr ON m.sender = addr.ROWID
-        WHERE m.mailbox = (SELECT ROWID FROM mailboxes WHERE url LIKE '%${this.escapeAppleScriptString(resolvedMailbox)}%' LIMIT 1)
+        WHERE m.mailbox = ?
           AND m.deleted = 0
         ORDER BY m.date_received DESC
         LIMIT 1 OFFSET ?
@@ -84,58 +79,27 @@ export class ReadMessageTool extends BaseMailTool {
         sender: string;
         received: string;
         status: string;
-      }>(query, [message_index - 1]);
+      }>(query, [mailboxInfo.rowId, message_index - 1]);
 
       if (results.length === 0) {
-        return this.formatErrorResult(`Message index ${message_index} not found in ${mailbox}`);
+        return this.formatErrorResult(`Message index ${message_index} not found in ${mailboxInfo.friendlyPath}`);
       }
 
       const message = results[0];
 
-      // Step 2: Find the .emlx file using the message ROWID
-      const mailDir = path.join(os.homedir(), 'Library', 'Mail', 'V10');
-      const emlxFileName = `${message.message_id}.emlx`;
-
-      let emlxPath: string | null = null;
-      try {
-        // Use find with a 5-second timeout to avoid hanging
-        const { stdout } = await Promise.race([
-          execAsync(`find "${mailDir}" -name "${emlxFileName}" -type f 2>/dev/null | head -1`),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('File search timed out after 5 seconds')), 5000)
-          )
-        ]);
-        emlxPath = stdout.trim();
-      } catch (error: any) {
-        console.error('❌ [ReadMessageTool] Failed to find emlx file:', error.message);
+      const bodyInfo = await this.loadMessageBody(message.message_id);
+      if (!bodyInfo) {
         return this.formatErrorResult(
-          `Could not locate email file for message #${message_index}. ` +
-          `This may be because the email is stored in iCloud and not downloaded locally, ` +
-          `or the Mail directory has too many files to search efficiently. ` +
-          `Try using 'read_inbox' to see message subjects and senders instead.`
+          `Email file not found locally for message #${message_index}. Open this email in Mail to download it, then try again.`
         );
       }
 
-      if (!emlxPath || emlxPath.length === 0 || !fs.existsSync(emlxPath)) {
-        return this.formatErrorResult(
-          `Email file not found for message #${message_index} (ID: ${message.message_id}). ` +
-          `This message may be stored in iCloud and not available locally.`
-        );
-      }
-
-      // Step 3: Parse the .emlx file
-      const fileContent = fs.readFileSync(emlxPath, 'utf-8');
-      const lines = fileContent.split('\n');
-
-      // First line is byte count, skip it
-      const emailContent = lines.slice(1).join('\n');
-
-      // Parse email headers and body
-      const headerEndIndex = emailContent.indexOf('\n\n');
-      const body = headerEndIndex >= 0 ? emailContent.substring(headerEndIndex + 2).trim() : emailContent;
-
-      // Limit body to first 2000 characters for display
-      const displayBody = body.length > 2000 ? body.substring(0, 2000) + '\n\n[... Content truncated ...]' : body;
+      const normalizedBody = this.normalizeMessageBody(bodyInfo.body);
+      const MAX_DISPLAY_CHARS = 4000;
+      const truncated = normalizedBody.length > MAX_DISPLAY_CHARS;
+      const displayBody = truncated
+        ? `${normalizedBody.substring(0, MAX_DISPLAY_CHARS).trimEnd()}\n\n[Content truncated. Open in Mail for the full message.]`
+        : normalizedBody;
 
       return this.formatSuccessResult(
         `📧 **Message #${message_index}**\n\n` +

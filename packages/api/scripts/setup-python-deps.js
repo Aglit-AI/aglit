@@ -1,0 +1,182 @@
+#!/usr/bin/env node
+/**
+ * Setup script to pre-install Python dependencies for Apple tools and TTS
+ * Run this during build or installation to bundle Python environments
+ */
+
+const { spawnSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const VENV_BASE = path.join(os.homedir(), '.aglit-ai', 'python-venvs');
+
+const ENVIRONMENTS = [
+  {
+    name: 'eventkit',
+    packages: ['pyobjc-framework-EventKit', 'pyobjc-framework-Contacts'],
+    testImport: 'from EventKit import EKEventStore',
+    description: 'Apple Calendar/Contacts integration'
+  },
+  {
+    name: 'piper-tts',
+    packages: ['piper-tts'],
+    testImport: 'import piper',
+    description: 'Text-to-speech with Piper',
+    postInstall: async (venvPython) => {
+      // Download the default voice model (en_US-lessac-medium)
+      console.log('📥 Downloading en_US-lessac-medium voice model (default)...');
+      const modelDir = path.join(VENV_BASE, 'piper-tts', 'models');
+      fs.mkdirSync(modelDir, { recursive: true });
+
+      const modelUrl = 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx';
+      const configUrl = 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json';
+
+      // Use curl to download
+      const modelPath = path.join(modelDir, 'en_US-lessac-medium.onnx');
+      const configPath = path.join(modelDir, 'en_US-lessac-medium.onnx.json');
+
+      if (!fs.existsSync(modelPath)) {
+        const result = spawnSync('curl', ['-L', '-o', modelPath, modelUrl], { stdio: 'inherit' });
+        if (result.status !== 0) {
+          console.warn('⚠️  Failed to download voice model');
+        }
+      }
+
+      if (!fs.existsSync(configPath)) {
+        const result = spawnSync('curl', ['-L', '-o', configPath, configUrl], { stdio: 'inherit' });
+        if (result.status !== 0) {
+          console.warn('⚠️  Failed to download voice config');
+        }
+      }
+    }
+  }
+];
+
+function findSystemPython() {
+  const candidates = ['python3', 'python'];
+
+  for (const cmd of candidates) {
+    const result = spawnSync(cmd, ['--version'], { encoding: 'utf8' });
+    if (result.status === 0) {
+      return cmd;
+    }
+  }
+
+  return null;
+}
+
+async function setupEnvironment(env) {
+  const { name, packages, testImport, description, postInstall } = env;
+
+  console.log(`\n🔧 Setting up ${name} environment (${description})...`);
+
+  const venvDir = path.join(VENV_BASE, name);
+  const venvPython = path.join(venvDir, 'bin', 'python3');
+
+  // Check if already set up
+  if (fs.existsSync(venvPython)) {
+    const checkResult = spawnSync(venvPython, ['-c', testImport], { encoding: 'utf8' });
+    if (checkResult.status === 0) {
+      console.log(`✅ ${name} environment already exists and is valid`);
+      return true;
+    }
+    console.log(`⚠️  ${name} environment exists but is invalid, recreating...`);
+    fs.rmSync(venvDir, { recursive: true, force: true });
+  }
+
+  // Find system Python
+  const systemPython = findSystemPython();
+  if (!systemPython) {
+    console.error(`❌ Python 3 not found. Please install Python 3.8+`);
+    return false;
+  }
+
+  console.log(`Using ${systemPython} to create virtual environment`);
+
+  // Create venv directory
+  fs.mkdirSync(venvDir, { recursive: true });
+
+  // Create virtual environment
+  console.log('📦 Creating virtual environment...');
+  const venvResult = spawnSync(systemPython, ['-m', 'venv', venvDir], {
+    encoding: 'utf8',
+    stdio: 'inherit'
+  });
+
+  if (venvResult.status !== 0) {
+    console.error(`❌ Failed to create virtual environment for ${name}`);
+    return false;
+  }
+
+  // Upgrade pip
+  console.log('⬆️  Upgrading pip...');
+  spawnSync(venvPython, ['-m', 'pip', 'install', '--upgrade', 'pip'], {
+    stdio: 'inherit'
+  });
+
+  // Install packages
+  console.log(`📥 Installing packages: ${packages.join(', ')}...`);
+  const installResult = spawnSync(
+    venvPython,
+    ['-m', 'pip', 'install', ...packages],
+    {
+      encoding: 'utf8',
+      stdio: 'inherit'
+    }
+  );
+
+  if (installResult.status !== 0) {
+    console.error(`❌ Failed to install packages for ${name}`);
+    return false;
+  }
+
+  // Verify installation
+  console.log('✓ Verifying installation...');
+  const verifyResult = spawnSync(venvPython, ['-c', testImport], {
+    encoding: 'utf8'
+  });
+
+  if (verifyResult.status !== 0) {
+    console.error(`❌ Failed to verify ${name} installation`);
+    console.error(verifyResult.stderr);
+    return false;
+  }
+
+  // Run post-install if defined
+  if (postInstall) {
+    await postInstall(venvPython);
+  }
+
+  console.log(`✅ ${name} environment ready`);
+  return true;
+}
+
+async function main() {
+  console.log('🐍 Setting up Python environments for Aglit AI...\n');
+
+  let successCount = 0;
+  let failCount = 0;
+
+  for (const env of ENVIRONMENTS) {
+    const success = await setupEnvironment(env);
+    if (success) {
+      successCount++;
+    } else {
+      failCount++;
+    }
+  }
+
+  console.log('\n' + '='.repeat(60));
+  console.log(`✅ ${successCount} environment(s) set up successfully`);
+  if (failCount > 0) {
+    console.log(`❌ ${failCount} environment(s) failed`);
+    process.exit(1);
+  }
+  console.log('='.repeat(60));
+}
+
+main().catch(error => {
+  console.error('❌ Setup failed:', error);
+  process.exit(1);
+});

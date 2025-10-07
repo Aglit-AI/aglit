@@ -1,7 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BaseMailTool } from './base-mail-tool';
-import * as os from 'os';
-import * as path from 'path';
 
 /**
  * Tool for reading inbox messages via macOS Mail app
@@ -56,8 +54,10 @@ export class ReadInboxTool extends BaseMailTool {
 
       const { mailbox = 'INBOX', limit = 10, offset = 0 } = args;
 
-      // Resolve email address to account ID if needed
-      const resolvedMailbox = await this.resolveMailboxPattern(mailbox);
+      const mailboxInfo = await this.resolveMailbox(mailbox);
+      if (!mailboxInfo) {
+        return this.formatErrorResult(`Mailbox '${mailbox}' could not be found. Try 1p_apple_list_mailboxes for available options.`);
+      }
 
       const query = `
         SELECT
@@ -69,7 +69,7 @@ export class ReadInboxTool extends BaseMailTool {
         FROM messages m
         LEFT JOIN subjects subj ON m.subject = subj.ROWID
         LEFT JOIN addresses addr ON m.sender = addr.ROWID
-        WHERE m.mailbox = (SELECT ROWID FROM mailboxes WHERE url LIKE '%${this.escapeAppleScriptString(resolvedMailbox)}%' LIMIT 1)
+        WHERE m.mailbox = ?
           AND m.deleted = 0
         ORDER BY m.date_received DESC
         LIMIT ? OFFSET ?
@@ -81,30 +81,52 @@ export class ReadInboxTool extends BaseMailTool {
         sender: string;
         received: string;
         status: string;
-      }>(query, [limit, offset]);
+      }>(query, [mailboxInfo.rowId, limit, offset]);
 
       if (results.length === 0) {
-        return this.formatSuccessResult(`📥 **${mailbox} Contents**\n\nNo messages found at offset ${offset}`);
+        return this.formatSuccessResult(`📥 **${mailboxInfo.friendlyPath} Contents**\n\nNo messages found at offset ${offset}`);
       }
 
-      // Add glob patterns so LLM can read full content if needed
-      const mailDir = path.join(os.homedir(), 'Library', 'Mail', 'V10');
-      const messageList = results
+      const previewCount = Math.min(results.length, 5);
+      const enrichedResults = await Promise.all(results.map(async (msg, idx) => {
+        if (idx >= previewCount) {
+          return { ...msg, preview: null as string | null, previewTruncated: false, hasLocalCopy: false };
+        }
+
+        const bodyInfo = await this.loadMessageBody(msg.id);
+        if (!bodyInfo) {
+          return { ...msg, preview: null as string | null, previewTruncated: false, hasLocalCopy: false };
+        }
+
+        const { preview, truncated } = this.buildBodyPreview(bodyInfo.body, 220);
+        return { ...msg, preview, previewTruncated: truncated, hasLocalCopy: true };
+      }));
+
+      const messageList = enrichedResults
         .map((msg, idx) => {
-          const globPattern = `${mailDir}/**/${msg.id}.emlx`;
-          return (
-            `${msg.status} ${offset + idx + 1}. From: ${msg.sender}\n` +
-            `   Subject: ${msg.subject}\n` +
-            `   Date: ${msg.received}\n` +
-            `   Read full content fast: 1) run Glob("${globPattern}") to get the .emlx path, 2) run ReadFile on that path.`
-          );
+          const lines: string[] = [];
+          lines.push(`${msg.status} ${offset + idx + 1}. From: ${msg.sender}`);
+          lines.push(`   Subject: ${msg.subject}`);
+          lines.push(`   Date: ${msg.received}`);
+
+          if (msg.preview) {
+            lines.push(`   Preview: ${msg.preview}${msg.previewTruncated ? ' (truncated)' : ''}`);
+          } else if (msg.hasLocalCopy === false && idx < previewCount) {
+            lines.push('   Preview: Content not downloaded locally yet. Open the message in Mail first.');
+          }
+
+          lines.push(`   Full content: use 1p_apple_read_message with message_index=${offset + idx + 1}.`);
+          return lines.join('\n');
         })
         .join('\n\n');
 
+      const previewMessage = results.length > 0
+        ? `Included ${Math.min(previewCount, results.length)} message preview${previewCount === 1 ? '' : 's'} for quick scanning.`
+        : '';
+
       return this.formatSuccessResult(
-        `📥 **${mailbox} Contents**\n\n` +
-        `Showing ${results.length} messages from position ${offset + 1}.\n` +
-        `To search message content, use Glob tool with the pattern provided, then Read the file.\n\n${messageList}`
+        `📥 **${mailboxInfo.friendlyPath} Contents**\n\n` +
+        `Showing ${results.length} messages starting at position ${offset + 1}. ${previewMessage}\n\n${messageList}`
       );
     } catch (error: any) {
       console.error(`❌ [ReadInboxTool] Error:`, error);

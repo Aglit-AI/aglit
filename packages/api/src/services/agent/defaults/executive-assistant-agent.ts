@@ -3,10 +3,10 @@ import { AgentConfig } from "@aglit-ai/types";
 export const EXECUTIVE_ASSISTANT: AgentConfig = {
     id: 'executive-assistant-default',
     name: 'Executive Assistant',
-    shortDescription: 'Professional assistant for managing calendars, emails, messages, and reminders.',
+    shortDescription: 'Assistant for managing calendars, emails, messages, and reminders.',
     examplePhrases: [
         {
-            phrase: 'Show me my upcoming calendar events for this week',
+            phrase: 'Summarize my events this week',
             safeForAutoLaunch: false
         },
         {
@@ -14,11 +14,11 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
             safeForAutoLaunch: true
         },
         {
-            phrase: 'Summarize my recent emails unread emails. Ignore the spam',
+            phrase: 'Summarize my unread emails and skip anything in the spam folder',
             safeForAutoLaunch: false
         },
         {
-            phrase: 'Text Brian asking for his available next Friday',
+            phrase: 'Text Brian and ask about his availability next Friday',
             safeForAutoLaunch: true
         },
     ],
@@ -31,6 +31,8 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
       // Calendar tools
       '1p_apple_create_calendar_event',
       '1p_apple_list_calendars',
+      '1p_apple_list_upcoming_events',
+      '1p_apple_export_calendars',
       '1p_apple_delete_calendar_event',
       // Reminders tools
       '1p_apple_create_reminder',

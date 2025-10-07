@@ -1,6 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BaseAppleTool } from '../../base-apple-tool';
-import { AppleScriptContext } from '../../types';
+import { runEventKitCreate } from './eventkit-bridge';
 
 /**
  * Create a new event in Apple Calendar
@@ -92,9 +92,9 @@ export class CreateCalendarEventTool extends BaseAppleTool {
         start_date,
         end_date,
         all_day = false,
-        location,
-        description,
-        calendar_name = '',
+        location = '',
+        description = '',
+        calendar_name,
         alarm_minutes
       } = args;
 
@@ -102,66 +102,78 @@ export class CreateCalendarEventTool extends BaseAppleTool {
         return this.formatErrorResult('Title and start_date are required');
       }
 
-      // Parse dates
-      const startDate = this.parseAndFormatDate(start_date);
-      let endDate = '';
+      // Parse dates to ISO format
+      const startIso = this.parseToIsoString(start_date);
+      let endIso: string;
 
       if (end_date) {
-        endDate = this.parseAndFormatDate(end_date);
+        endIso = this.parseToIsoString(end_date);
       } else {
         // Default to 1 hour after start
-        endDate = `set endDate to startDate + (1 * hours)`;
+        const startDate = new Date(startIso);
+        startDate.setHours(startDate.getHours() + 1);
+        endIso = startDate.toISOString();
       }
 
-      // Build calendar selection script
-      const calendarScript = calendar_name
-        ? `set targetCal to calendar "${this.escapeAppleScriptString(calendar_name)}"`
-        : `set targetCal to calendar 1`;
+      // Create event via EventKit
+      const result = await runEventKitCreate({
+        title,
+        startIso,
+        endIso,
+        calendar: calendar_name || undefined,
+        allDay: all_day,
+        location,
+        notes: description,
+        alarmMinutes: alarm_minutes
+      });
 
-      // Build the AppleScript
-      const script = `
-        tell application "Calendar"
-          try
-            ${calendarScript}
-          on error
-            -- Use first available calendar if specified calendar not found
-            set targetCal to calendar 1
-          end try
-
-          -- Parse start date
-          ${startDate}
-
-          -- Parse end date
-          ${endDate}
-
-          -- Create the event
-          set newEvent to make new event at targetCal with properties {¬
-            summary:"${this.escapeAppleScriptString(title)}", ¬
-            start date:startDate, ¬
-            end date:endDate${all_day ? ', allday event:true' : ''}${location ? `, location:"${this.escapeAppleScriptString(location)}"` : ''}${description ? `, description:"${this.escapeAppleScriptString(description)}"` : ''}}
-
-          ${alarm_minutes !== undefined ? `
-          -- Add alarm
-          make new display alarm at newEvent with properties {trigger interval:-${alarm_minutes}}
-          ` : ''}
-
-          return "Event created: " & summary of newEvent & " in calendar " & name of targetCal
-        end tell
-      `;
-
-      const context: AppleScriptContext = {
-        script,
-        returnType: 'string',
-        timeout: 0, // No timeout
-      };
-
-      const result = await this.executeAppleScript(context);
-
-      if (!result.success) {
-        return this.formatErrorResult(result.error || 'Failed to create calendar event');
+      if (result.error) {
+        return this.formatErrorResult(
+          `Failed to create calendar event: ${result.error}`
+        );
       }
 
-      return this.formatSuccessResult(`📅 **Calendar Event Created**\n\n${result.output}`);
+      if (!result.data) {
+        return this.formatErrorResult('No data returned from EventKit');
+      }
+
+      const { event, calendar_used } = result.data;
+
+      // Format the response
+      const startDate = new Date(event.start);
+      const endDate = new Date(event.end);
+      const dateFormatter = new Intl.DateTimeFormat(undefined, {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        hour: event.allDay ? undefined : 'numeric',
+        minute: event.allDay ? undefined : '2-digit',
+        timeZoneName: event.allDay ? undefined : 'short'
+      });
+
+      let details = `**${event.title}**\n`;
+      details += `📅 ${dateFormatter.format(startDate)}`;
+      if (!event.allDay) {
+        details += ` → ${dateFormatter.format(endDate)}`;
+      }
+      details += `\n📍 Calendar: ${calendar_used}`;
+
+      if (event.location) {
+        details += `\n🗺️  Location: ${event.location}`;
+      }
+
+      if (event.notes) {
+        const notesPreview = event.notes.length > 100
+          ? event.notes.slice(0, 100) + '...'
+          : event.notes;
+        details += `\n📝 Notes: ${notesPreview}`;
+      }
+
+      if (alarm_minutes) {
+        details += `\n⏰ Reminder: ${alarm_minutes} minutes before`;
+      }
+
+      return this.formatSuccessResult(`📅 **Calendar Event Created**\n\n${details}`);
     } catch (error: any) {
       console.error(`❌ [CreateCalendarEventTool] Error:`, error);
       return this.formatErrorResult(error.message || 'Failed to create calendar event');
@@ -169,28 +181,22 @@ export class CreateCalendarEventTool extends BaseAppleTool {
   }
 
   /**
-   * Parse date string and generate AppleScript code to create the date
+   * Parse date string to ISO format
    */
-  private parseAndFormatDate(dateString: string): string {
-    const date = new Date(dateString);
+  private parseToIsoString(dateString: string): string {
+    // Try to parse as ISO first
+    let date = new Date(dateString);
 
     if (isNaN(date.getTime())) {
-      // If parsing fails, return script for tomorrow at 9am
-      return `set startDate to (current date) + (1 * days)
-set time of startDate to 9 * hours`;
+      // Try adding a T separator if format is "YYYY-MM-DD HH:MM"
+      const withT = dateString.replace(' ', 'T');
+      date = new Date(withT);
     }
 
-    // Extract date components
-    const year = date.getFullYear();
-    const month = date.getMonth() + 1;
-    const day = date.getDate();
-    const hours = date.getHours();
-    const minutes = date.getMinutes();
+    if (isNaN(date.getTime())) {
+      throw new Error(`Invalid date format: ${dateString}. Use "YYYY-MM-DD HH:MM" or ISO format.`);
+    }
 
-    return `set startDate to current date
-set year of startDate to ${year}
-set month of startDate to ${month}
-set day of startDate to ${day}
-set time of startDate to (${hours} * hours) + (${minutes} * minutes)`;
+    return date.toISOString();
   }
 }

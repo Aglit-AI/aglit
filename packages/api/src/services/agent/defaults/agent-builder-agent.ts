@@ -6,23 +6,23 @@ export const AGENT_BUILDER: AgentConfig = {
     shortDescription: 'Design, test, and validate AI agents with specialized tools',
     examplePhrases: [
         {
-            phrase: 'I am going to go to LinkedIn to view jobs. Record my actions to make a tool out of it.',
+            phrase: 'Watch how I source roles on LinkedIn and turn the workflow into a reusable automation tool.',
             safeForAutoLaunch: true
         },
         {
-            phrase: 'Create a news anchor agent that finds the top news from Yahoo and narrates them in a British accent.',
+            phrase: 'Create a news briefing agent that pulls the top Yahoo News headlines and writes a British-accent-style narration script.',
             safeForAutoLaunch: true
         },
         {
-            phrase: 'Create a crypto accountant agent that can calculate balances and find transactions for an ethereum wallet.',
+            phrase: 'Create a crypto accountant agent that checks an Ethereum wallet balance and highlights recent large transactions.',
             safeForAutoLaunch: true
         },
         {
-            phrase: 'Clone the web dev agent and have it support submitting a PR in Github with a video of its features.',
+            phrase: 'Clone the web dev agent and add support for opening a GitHub pull request with a concise release summary.',
             safeForAutoLaunch: true
         },
         {
-            phrase: 'Integrate with Notion and tell me my recent documents.',
+            phrase: 'Integrate with Notion and summarize the most recently updated documents.',
             safeForAutoLaunch: true
         },
     ],

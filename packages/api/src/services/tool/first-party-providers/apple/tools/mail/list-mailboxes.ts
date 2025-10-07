@@ -113,38 +113,45 @@ export class ListMailboxesTool extends BaseMailTool {
         }
       }
 
-      // Format output by account
-      const accountList: string[] = [];
-      let accountNum = 1;
+      const accountSummaries: string[] = [];
+      let accountIndex = 1;
+
       accountGroups.forEach((mailboxes, accountId) => {
         const email = accountEmails.get(accountId);
+        const header = email
+          ? `${accountIndex}. ${email}`
+          : `${accountIndex}. Account ${accountIndex}`;
 
-        // Make email VERY prominent
-        if (email) {
-          accountList.push(`\n═══════════════════════════════════════════════════`);
-          accountList.push(`**Account ${accountNum}**`);
-          accountList.push(`📧 EMAIL: ${email}`);
-          accountList.push(`🆔 ACCOUNT ID: ${accountId}`);
-          accountList.push(`═══════════════════════════════════════════════════`);
-        } else {
-          accountList.push(`\n**Account ${accountNum}** (ID: ${accountId})`);
+        accountSummaries.push(header);
+
+        if (!email) {
+          accountSummaries.push(`   (No primary email detected. Account ID: ${accountId})`);
         }
 
         mailboxes.forEach(mb => {
           const urlParts = mb.url.split('/');
-          const name = decodeURIComponent(urlParts[urlParts.length - 1] || mb.url);
-          const stats = `${mb.message_count} msgs, ${mb.unread_count} unread`;
-          accountList.push(`  • ${name} (${stats})`);
-          accountList.push(`    Mailbox URL: ${mb.url}`);
+          const mailboxLabel = decodeURIComponent(urlParts[urlParts.length - 1] || mb.url);
+          const stats: string[] = [];
+          stats.push(`${mb.message_count} messages`);
+          if (mb.unread_count > 0) {
+            stats.push(`${mb.unread_count} unread`);
+          }
+
+          const mailboxParam = mailboxLabel || accountId;
+          accountSummaries.push(`   - ${mailboxLabel}`);
+          accountSummaries.push(`     ${stats.join(', ')}`);
+          accountSummaries.push(`     Use mailbox parameter: "${mailboxParam}"`);
         });
-        accountNum++;
+
+        accountSummaries.push(`   Advanced account ID: ${accountId}`);
+        accountSummaries.push('');
+        accountIndex++;
       });
 
       return this.formatSuccessResult(
         `📫 **Available Mailboxes**\n\n` +
-        `Found ${results.length} mailboxes across ${accountGroups.size} accounts.\n` +
-        `To access a specific mailbox, use the email address, account ID, or mailbox name in the mailbox parameter.\n` +
-        `${accountList.join('\n')}`
+        `Found ${results.length} mailboxes across ${accountGroups.size} account${accountGroups.size === 1 ? '' : 's'}.\n` +
+        `Pick the mailbox parameter shown below to read or search messages.\n\n${accountSummaries.join('\n')}`
       );
     } catch (error: any) {
       console.error(`❌ [ListMailboxesTool] Error:`, error);
