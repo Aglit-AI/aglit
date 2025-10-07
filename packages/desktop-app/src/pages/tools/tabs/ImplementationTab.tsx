@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { FolderOpen, Plus, RefreshCw, Trash2 } from 'lucide-react';
 
+import { DetailSectionCard } from '../../../components/DetailSectionCard';
 import api from '../../../hooks/api';
 import type { CustomToolType, ToolFormState, ToolListItem } from '../types';
 

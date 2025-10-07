@@ -1,4 +1,4 @@
-import { typography } from '../../../../components/layouts';
+import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Agent } from '../../../../stores/agentStore';
 import { AgentVersions } from '../shared/AgentVersions';
 
@@ -8,10 +8,13 @@ interface VersionsTabProps {
 
 export function VersionsTab({ item }: VersionsTabProps) {
   return (
-    <div className={`${typography.container} bg-neutral-100 dark:bg-neutral-800 min-h-full`}>
-      <div className={typography.section}>
+    <div className="space-y-6 py-8">
+      <DetailSectionCard
+        title="Version History"
+        description="Review previous drafts of this agent and compare changes between versions."
+      >
         <AgentVersions agent={item} />
-      </div>
+      </DetailSectionCard>
     </div>
   );
 }

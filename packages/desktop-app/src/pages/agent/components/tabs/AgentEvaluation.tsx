@@ -13,6 +13,7 @@ import {
 } from 'recharts';
 
 import { AgentSessionDialog } from '../../../../components/AgentSessionDialog';
+import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
 import { SessionViewerDialog } from '../../../../components/SessionViewerDialog';
 import { FlexibleTabs } from '../../../../components/layouts/FlexibleTabs';
@@ -782,6 +783,255 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
 
     return result;
   }, [trendData, uniqueVersions]);
+
+  const dialogs = (
+    <>
+      <Dialog
+        isOpen={detailsOpen}
+        onClose={() => {
+          setDetailsOpen(false);
+          setDetailsEntry(null);
+          setDetailsSession(null);
+          setDetailsTab('request');
+          setDetailsError(null);
+        }}
+        size="xl"
+        className="bg-gradient-to-br from-slate-900 via-slate-900 to-blue-950/80 text-blue-50"
+        title={detailsEntry ? detailsEntry.summary : 'Evaluation Details'}
+        description={detailsEntry ? `Evaluation completed ${detailsEntry.completedAt ? new Date(detailsEntry.completedAt).toLocaleString() : 'recently'}` : undefined}
+      >
+        {detailsEntry ? (
+          <div className="space-y-6">
+            <div className="grid gap-6 lg:grid-cols-[2fr,1fr]">
+              <div className="space-y-4">
+                <div className="rounded-lg border border-blue-400/20 bg-slate-950/60 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                        Evaluation Summary
+                      </div>
+                      <div className="mt-1 text-base font-semibold text-white">
+                        {detailsEntry.chatTitle || detailsEntry.summary}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 text-xs text-blue-100/70">
+                      <span className="rounded-full bg-blue-500/20 px-3 py-1 font-medium text-blue-100/90">
+                        Score:{' '}
+                        {typeof detailsEntry.score === 'number'
+                          ? `${Math.round(detailsEntry.score * 100)}%`
+                          : 'Pending'}
+                      </span>
+                      <span className="rounded-full border border-blue-500/30 px-3 py-1 font-medium text-blue-100/80">
+                        {detailsEntry.toolsUsed.length} tools
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-blue-400/20 bg-slate-950/60 p-4 space-y-3">
+                  <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                    Feedback Summary
+                  </div>
+                  <p className="text-sm leading-relaxed text-blue-100/90">
+                    {detailsEntry.feedback || 'No feedback provided for this evaluation.'}
+                  </p>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <div>
+                    <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                      Overall Score
+                    </div>
+                    <div className="mt-1 text-2xl font-semibold text-white">
+                      {typeof detailsEntry.score === 'number'
+                        ? `${Math.round(detailsEntry.score * 100)}%`
+                        : 'N/A'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs uppercase tracking-wide text-blue-200/80">Completed</div>
+                    <div className="mt-1 text-sm text-blue-100/90">
+                      {detailsEntry.completedAt
+                        ? new Date(detailsEntry.completedAt).toLocaleString()
+                        : 'Unknown'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                      Agent Version
+                    </div>
+                    <div className="mt-1 text-sm text-blue-100/90">
+                      {detailsEntry.agentVersion || versionHistory?.currentVersion || 'v1.0'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-blue-400/30 bg-white/5">
+                  <FlexibleTabs
+                    tabs={detailTabs}
+                    activeTab={detailsTab}
+                    onTabChange={tabId => setDetailsTab(tabId as typeof detailsTab)}
+                    variant="pills"
+                    tone="glass"
+                    className="border-b border-white/10"
+                  />
+                  <div className="p-6">
+                    {detailsTab === 'request' && (
+                      <div className="space-y-3">
+                        <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                          User's Last Request
+                        </div>
+                        {detailsLoading && (
+                          <p className="text-sm text-blue-100/80">Loading session data…</p>
+                        )}
+                        {!detailsLoading && detailsError && (
+                          <p className="text-sm text-red-200/80">{detailsError}</p>
+                        )}
+                        {!detailsLoading && lastUserRequest && (
+                          <div className="rounded-md border border-blue-400/20 bg-slate-950/60 p-4 text-sm text-blue-100/90 whitespace-pre-wrap">
+                            {lastUserRequest.content}
+                          </div>
+                        )}
+                        {!detailsLoading && !lastUserRequest && (
+                          <p className="text-sm text-blue-100/70">
+                            {detailsEntry.sessionId
+                              ? 'No user messages were found in this session.'
+                              : 'Session data is not available for this evaluation.'}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {detailsTab === 'scores' && (
+                      <div className="space-y-4">
+                        <div>
+                          <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                            Score Breakdown
+                          </div>
+                          <p className="mt-2 text-sm text-blue-100/80">{detailsEntry.summary}</p>
+                          {typeof detailsEntry.score !== 'number' && (
+                            <p className="mt-2 text-xs text-blue-100/60">
+                              No quantitative score was recorded for this evaluation.
+                            </p>
+                          )}
+                        </div>
+                        {detailsEntry.subscores && Object.keys(detailsEntry.subscores).length > 0 ? (
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            {Object.entries(detailsEntry.subscores).map(([key, value]) => (
+                              <div
+                                key={key}
+                                className="rounded-md border border-blue-400/20 bg-slate-950/60 p-3 text-sm text-blue-100/90"
+                              >
+                                <div className="text-xs uppercase tracking-wide text-blue-200/70">
+                                  {key}
+                                </div>
+                                <div className="mt-1 text-lg font-semibold text-white">
+                                  {typeof value === 'number'
+                                    ? `${value > 1 ? Math.round(value) : Math.round(value * 100)}%`
+                                    : String(value)}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-sm text-blue-100/70">No subscore data available.</p>
+                        )}
+                      </div>
+                    )}
+
+                    {detailsTab === 'tools' && (
+                      <div className="space-y-3">
+                        <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                          Failed Tool Executions
+                        </div>
+                        {detailsEntry.sessionId ? (
+                          (() => {
+                            const errors = detailsEntry ? sessionErrors[detailsEntry.id] : undefined;
+                            if (detailsError) {
+                              return <p className="text-sm text-red-200/80">{detailsError}</p>;
+                            }
+                            if (!errors || errors.errorCount === 0) {
+                              return (
+                                <p className="text-sm text-blue-100/70">
+                                  No failed tools were recorded for this session.
+                                </p>
+                              );
+                            }
+                            return (
+                              <div className="space-y-3">
+                                {errors.errors.map((errorRecord, index) => (
+                                  <div
+                                    key={`${errorRecord.toolName}-${index}`}
+                                    className="rounded-md border border-red-400/30 bg-red-500/10 p-4 text-sm text-red-100/90"
+                                  >
+                                    <div className="font-semibold text-red-100">{errorRecord.toolName}</div>
+                                    <div className="mt-2">
+                                      <div className="text-xs uppercase tracking-wide text-red-200/70">
+                                        Input
+                                      </div>
+                                      <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap rounded border border-red-400/20 bg-red-500/10 p-2 text-xs text-red-100/90">
+                                        {JSON.stringify(errorRecord.arguments, null, 2)}
+                                      </pre>
+                                    </div>
+                                    <div className="mt-3">
+                                      <div className="text-xs uppercase tracking-wide text-red-200/70">
+                                        Output
+                                      </div>
+                                      <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap rounded border border-red-400/20 bg-red-500/10 p-2 text-xs text-red-100/90">
+                                        {typeof errorRecord.result === 'string'
+                                          ? errorRecord.result
+                                          : JSON.stringify(errorRecord.result, null, 2)}
+                                      </pre>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            );
+                          })()
+                        ) : (
+                          <p className="text-sm text-blue-100/70">
+                            Session data is not available for this evaluation.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm text-blue-100/80">Select an evaluation to view its details.</p>
+        )}
+      </Dialog>
+
+      <SessionViewerDialog
+        isOpen={viewerOpen}
+        onClose={() => {
+          setViewerOpen(false);
+          setSelectedSession(null);
+        }}
+        session={selectedSession}
+      />
+      {retryAgentId && (
+        <AgentSessionDialog
+          key={retryDialogKey}
+          isOpen={retryDialogOpen}
+          onClose={() => {
+            setRetryDialogOpen(false);
+            setRetryAgentId(null);
+            setRetryInitialSession(null);
+          }}
+          agentId={retryAgentId}
+          provider={retryProvider}
+          initialMessage={TRY_AGAIN_MESSAGE}
+          autoLaunch
+          initialSession={retryInitialSession}
+          shouldPrefillInitialMessage={false}
+        />
+      )}
+    </>
+  );
 
   if (evaluationEntries.length === 0) {
     return (
