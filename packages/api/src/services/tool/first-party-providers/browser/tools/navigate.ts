@@ -1,16 +1,20 @@
 import { CallToolResult } from '@aglit-ai/types';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
 
 /**
  * Navigate tool - navigates to a URL and captures page data
  */
 @injectable()
-export class NavigateTool {
+export class NavigateTool extends BaseBrowserTool {
   constructor(
-    @inject('BrowserService') private browserService: BrowserService
-  ) {}
+    @inject('BrowserService') browserService: BrowserService
+  ) {
+    super(browserService);
+  }
 
   get id(): string {
     return '1p_browser_navigate';
@@ -75,23 +79,27 @@ export class NavigateTool {
     }
   }
 
-  async execute(args: any, context?: any): Promise<CallToolResult> {
+  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+    const agentId = args.agentId || context?.agentId;
+    if (!agentId) {
+      const result: CallToolResult = {
+        content: [{
+          type: 'text',
+          text: 'Agent ID is required for browser session management'
+        }],
+        isError: true
+      };
+      return { result, skipAutomaticCapture: true };
+    }
+
+    const requestedSessionId = args.sessionId || context?.sessionId;
+    let sessionId = this.browserService.resolveSessionIdForAgent(agentId, requestedSessionId);
+    if (!sessionId) {
+      sessionId = this.browserService.generateSessionId();
+    }
+
     try {
-      // Get agent ID from context for proper session management
-      const agentId = args.agentId || context?.agentId;
-      if (!agentId) {
-        throw new Error('Agent ID is required for browser session management');
-      }
-
-      const requestedSessionId = args.sessionId || context?.sessionId;
-      let sessionId = this.browserService.resolveSessionIdForAgent(agentId, requestedSessionId);
-      if (!sessionId) {
-        sessionId = this.browserService.generateSessionId();
-      }
-
-      // Get or create session (always use getOrCreateSession to handle agent ID updates)
       const session = await this.browserService.getOrCreateSession(sessionId, {
-        // headless: false,  // Commented out - always run in headed mode
         browserProfileId: args.browserProfileId,
         displayNumber: args.displayNumber
       }, agentId);
@@ -100,9 +108,8 @@ export class NavigateTool {
 
       const timeoutMs = 15000;
 
-      // Navigate to the URL using fastest wait condition
       await session.page.goto(args.url, {
-        waitUntil: 'commit', // Fastest - just wait for navigation to commit, not for DOM/resources
+        waitUntil: 'commit',
         timeout: timeoutMs
       });
 
@@ -111,12 +118,7 @@ export class NavigateTool {
 
       console.log(`✅ [Navigate] Navigation completed: ${title}`);
 
-      // Background capture is automatically triggered by browser provider after tool execution
-
-      // Generate minimal metadata without waiting for full capture
       const { metadata, preview: metadataPreview } = await this.browserService.getMetadataWithPreview(session.sessionId);
-
-      // Create clean, concise summary for LLM (full data in _meta)
       const stats = metadata.sessionStats;
       const consoleErrorCount = metadata.pageOverview?.activity?.consoleLogs?.filter((log: any) => log.type === 'error').length || 0;
 
@@ -135,7 +137,7 @@ Session: ${metadata.sessionId}`;
 
       const contentText = metadataPreview ? `${baseText}\n\n${metadataPreview}` : baseText;
 
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: contentText
@@ -151,16 +153,13 @@ Session: ${metadata.sessionId}`;
           title,
           timestamp: metadata.timestamp,
           humanReadableContent: metadata.humanReadableContent,
-          // Full page text for analysis tools
           pageText: metadata.pageOverview?.pageText,
-          // Summary stats
           stats: {
             consoleLogs: stats.consoleLogs,
             consoleErrors: consoleErrorCount,
             networkRequests: 'captured_via_tracing',
             viewport: metadata.pageOverview?.page?.viewport
           },
-          // Essential paths only
           paths: {
             sessionPath: metadata.paths.session.sessionPath,
             screenshotPath: metadata.screenshotPath,
@@ -171,33 +170,27 @@ Session: ${metadata.sessionId}`;
         }
       };
 
+      return {
+        result,
+        sessionId,
+        captureUrl: currentUrl
+      };
+
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
 
-      // Check if browser was closed - if so, reopen and retry
       if (errorMessage.includes('Target page, context or browser has been closed')) {
         console.log(`🔄 [Navigate] Browser was closed, reopening session and retrying...`);
 
         try {
-          // Get agent ID and session ID from context
-          const agentId = args.agentId || context?.agentId;
-          const requestedSessionId = args.sessionId || context?.sessionId;
-          let sessionId = this.browserService.resolveSessionIdForAgent(agentId, requestedSessionId);
-          if (!sessionId) {
-            sessionId = this.browserService.generateSessionId();
-          }
-
-          // Close the old session if it exists
           await this.browserService.closeSession(sessionId).catch(() => {
             // Ignore errors if session already closed
           });
 
-          // Create a new session (will restore last URL automatically)
           const newSession = await this.browserService.getOrCreateSession(sessionId, {
             browserProfileId: args.browserProfileId
           }, agentId);
 
-          // Navigate to the requested URL
           await newSession.page.goto(args.url, {
             waitUntil: 'commit',
             timeout: 15000
@@ -207,16 +200,6 @@ Session: ${metadata.sessionId}`;
           const currentUrl = newSession.page.url();
 
           console.log(`✅ [Navigate] Navigation completed after reopening: ${title}`);
-
-          // Trigger background capture
-          (async () => {
-            try {
-              await this.browserService.saveFullPageCapture(sessionId, args.url);
-              await this.browserService.takeTraceSnapshot(sessionId);
-            } catch (captureError) {
-              console.warn(`⚠️ [Navigate] Background capture failed:`, captureError);
-            }
-          })();
 
           const { metadata, preview: metadataPreview } = await this.browserService.getMetadataWithPreview(newSession.sessionId);
           const stats = metadata.sessionStats;
@@ -237,7 +220,7 @@ Session: ${metadata.sessionId}`;
 
           const contentText = metadataPreview ? `${baseText}\n\n${metadataPreview}` : baseText;
 
-          return {
+          const result: CallToolResult = {
             content: [{
               type: 'text',
               text: contentText
@@ -269,26 +252,42 @@ Session: ${metadata.sessionId}`;
               }
             }
           };
+
+          return {
+            result,
+            sessionId,
+            captureUrl: currentUrl
+          };
+
         } catch (retryError) {
           console.error(`❌ [Navigate] Error after reopening session: ${retryError}`);
-          return {
+          const result: CallToolResult = {
             content: [{
               type: 'text',
               text: `Error during navigation (retry failed): ${retryError instanceof Error ? retryError.message : retryError}`
             }],
             isError: true
           };
+          return {
+            result,
+            sessionId,
+            skipAutomaticCapture: true
+          };
         }
       }
 
-      // For other errors, return error as before
       console.error(`❌ [Navigate] Error: ${error}`);
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: `Error during navigation: ${errorMessage}`
         }],
         isError: true
+      };
+      return {
+        result,
+        sessionId,
+        skipAutomaticCapture: true
       };
     }
   }

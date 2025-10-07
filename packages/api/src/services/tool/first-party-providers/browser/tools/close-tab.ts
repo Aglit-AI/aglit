@@ -1,15 +1,19 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
 
 /**
  * Close Tab tool - closes a specific tab in a browser session
  */
 @injectable()
-export class CloseTabTool {
+export class CloseTabTool extends BaseBrowserTool {
   constructor(
-    @inject('BrowserService') private browserService: BrowserService
-  ) {}
+    @inject('BrowserService') browserService: BrowserService
+  ) {
+    super(browserService);
+  }
 
   get id(): string {
     return '1p_browser_close_tab';
@@ -62,17 +66,20 @@ export class CloseTabTool {
     }
   }
 
-  async execute(args: any, context?: any): Promise<CallToolResult> {
+  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+    let sessionId: string | undefined;
+
     try {
       const agentId = args.agentId || context?.agentId;
       if (!agentId) {
-        return {
+        const result: CallToolResult = {
           content: [{
             type: 'text',
             text: 'Agent ID is required to close browser tabs. This should be provided automatically by the MCP server.'
           }],
           isError: true
         };
+        return { result, skipAutomaticCapture: true };
       }
 
       const requestedSessionId = args.sessionId || context?.sessionId;
@@ -81,23 +88,24 @@ export class CloseTabTool {
         const missingIdText = requestedSessionId
           ? `Browser session not found: ${requestedSessionId}.`
           : 'No active browser session found for this agent.';
-        return {
+        const result: CallToolResult = {
           content: [{
             type: 'text',
             text: `❌ ${missingIdText} Use 'open_browser' or 'navigate' before closing tabs.`
           }],
           isError: true
         };
+        return { result, skipAutomaticCapture: true };
       }
 
-      const sessionId = session.sessionId;
+      sessionId = session.sessionId;
 
       const result = await this.browserService.closePage(sessionId, args.tabIndex);
 
       // Get updated tab list
       const tabs = await this.browserService.getAllPages(sessionId);
 
-      return {
+      const summary: CallToolResult = {
         content: [{
           type: 'text',
           text: `🗑️ **Tab Closed**
@@ -119,8 +127,24 @@ ${tabs.map(tab => `${tab.index}: ${tab.isActive ? '👉 ' : '   '}${tab.title} -
           tabs
         }
       };
+      return {
+        result: summary,
+        sessionId,
+        captureUrl: session.page.url()
+      };
     } catch (error) {
-      throw new Error(`Failed to close tab ${args.tabIndex}: ${error instanceof Error ? error.message : error}`);
+      const result: CallToolResult = {
+        content: [{
+          type: 'text',
+          text: `Failed to close tab ${args.tabIndex}: ${error instanceof Error ? error.message : error}`
+        }],
+        isError: true
+      };
+      return {
+        result,
+        sessionId,
+        skipAutomaticCapture: true
+      };
     }
   }
 }

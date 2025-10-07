@@ -1,15 +1,19 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserSecurityOptions, BrowserService } from '../../../../core/browser-service';
 
 /**
  * Open browser tool - creates a new browser session
  */
 @injectable()
-export class OpenBrowserTool {
+export class OpenBrowserTool extends BaseBrowserTool {
   constructor(
-    @inject('BrowserService') private browserService: BrowserService
-  ) {}
+    @inject('BrowserService') browserService: BrowserService
+  ) {
+    super(browserService);
+  }
 
   get id(): string {
     return '1p_browser_open_browser';
@@ -20,7 +24,7 @@ export class OpenBrowserTool {
   }
 
   get description(): string {
-    return 'Open a new browser session. Creates a visible browser window ready for navigation and interaction.';
+    return 'Open a new browser session. Creates a visible browser window ready for navigation and interaction. If you are trying to demo something to the user or get the user to complete a workflow, have startInFocus be set to true.';
   }
 
   get shortDescription(): string {
@@ -68,10 +72,10 @@ export class OpenBrowserTool {
     // Basic validation - no specific requirements for opening browser
   }
 
-  async execute(args: any, context?: any): Promise<CallToolResult> {
-    try {
-      const sessionId = args.sessionId || context?.sessionId || this.browserService.generateSessionId();
+  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+    const sessionId = args.sessionId || context?.sessionId || this.browserService.generateSessionId();
 
+    try {
       const options: BrowserSecurityOptions = {
         // headless: args.headless ?? false,  // Commented out - always run in headed mode
         timeoutMs: 10000,
@@ -141,7 +145,7 @@ export class OpenBrowserTool {
         contentText = `${baseText}\n\n${metadataPreview}`;
       }
 
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: contentText
@@ -157,14 +161,25 @@ export class OpenBrowserTool {
         }
       };
 
+      return {
+        result,
+        sessionId,
+        captureUrl: args.url || session.page.url()
+      };
+
     } catch (error) {
       console.error(`❌ [OpenBrowser] Error: ${error}`);
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: `Error opening browser: ${error instanceof Error ? error.message : error}`
         }],
         isError: true
+      };
+      return {
+        result,
+        sessionId,
+        skipAutomaticCapture: true
       };
     }
   }

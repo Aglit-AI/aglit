@@ -1,15 +1,19 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
 
 /**
  * Stop Recording tool - stops video recording of browser session
  */
 @injectable()
-export class StopRecordingTool {
+export class StopRecordingTool extends BaseBrowserTool {
   constructor(
-    @inject('BrowserService') private browserService: BrowserService
-  ) {}
+    @inject('BrowserService') browserService: BrowserService
+  ) {
+    super(browserService);
+  }
 
   get id(): string {
     return '1p_browser_stop_recording';
@@ -49,7 +53,9 @@ export class StopRecordingTool {
     // sessionId is optional, will use default if not provided
   }
 
-  async execute(args: any, context?: any): Promise<CallToolResult> {
+  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+    let sessionId: string | undefined;
+
     try {
       const agentId = args.agentId || context?.agentId;
       if (!agentId) {
@@ -57,7 +63,7 @@ export class StopRecordingTool {
       }
 
       const requestedSessionId = args.sessionId || context?.sessionId;
-      const sessionId = this.browserService.resolveSessionIdForAgent(agentId, requestedSessionId);
+      sessionId = this.browserService.resolveSessionIdForAgent(agentId, requestedSessionId);
       if (!sessionId) {
         throw new Error('No active browser session found to stop recording. Use start_recording first.');
       }
@@ -68,7 +74,7 @@ export class StopRecordingTool {
       const recordingInfo = await this.browserService.stopVideoRecording(sessionId);
 
       if (!recordingInfo || !recordingInfo.recordingPath) {
-        return {
+        const result: CallToolResult = {
           content: [{
             type: 'text',
             text: `⚠️ No active recording found for session: ${sessionId}
@@ -81,6 +87,11 @@ Please start recording first using the \`start_recording\` tool before attemptin
             wasRecording: false
           }
         };
+        return {
+          result,
+          sessionId,
+          skipAutomaticCapture: true
+        };
       }
 
       const duration = recordingInfo.startTime
@@ -90,7 +101,7 @@ Please start recording first using the \`start_recording\` tool before attemptin
         ? `${Math.round(duration / 1000)} seconds`
         : 'unknown duration';
 
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: `✅ Video recording stopped successfully!
@@ -116,15 +127,32 @@ The video file has been saved and contains all browser interactions from the rec
           isRecording: false
         }
       };
+      return {
+        result,
+        sessionId,
+        captureUrl: (() => {
+          try {
+            const session = this.browserService.getSession(sessionId!);
+            return session?.page.url();
+          } catch {
+            return undefined;
+          }
+        })()
+      };
 
     } catch (error) {
       console.error(`❌ [StopRecording] Error: ${error}`);
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: `Error stopping video recording: ${error instanceof Error ? error.message : error}`
         }],
         isError: true
+      };
+      return {
+        result,
+        sessionId,
+        skipAutomaticCapture: true
       };
     }
   }

@@ -1,16 +1,20 @@
 import { CallToolResult } from '@aglit-ai/types';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
 
 /**
  * Click tool - clicks on elements and provides page overview
  */
 @injectable()
-export class ClickTool {
+export class ClickTool extends BaseBrowserTool {
   constructor(
-    @inject('BrowserService') private browserService: BrowserService
-  ) {}
+    @inject('BrowserService') browserService: BrowserService
+  ) {
+    super(browserService);
+  }
 
   get id(): string {
     return '1p_browser_click';
@@ -72,17 +76,20 @@ export class ClickTool {
     }
   }
 
-  async execute(args: any, context?: any): Promise<CallToolResult> {
+  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+    let sessionId: string | undefined;
+
     try {
       const agentId = args.agentId || context?.agentId;
       if (!agentId) {
-        return {
+        const result: CallToolResult = {
           content: [{
             type: 'text',
             text: 'Agent ID is required to route browser clicks. This should be provided automatically by the MCP server.'
           }],
           isError: true
         };
+        return { result, skipAutomaticCapture: true };
       }
 
       const requestedSessionId = args.sessionId || context?.sessionId;
@@ -91,16 +98,17 @@ export class ClickTool {
         const missingIdText = requestedSessionId
           ? `Browser session not found: ${requestedSessionId}.`
           : 'No active browser session found for this agent.';
-        return {
+        const result: CallToolResult = {
           content: [{
             type: 'text',
             text: `❌ ${missingIdText} Use \`open_browser\` to start a session before clicking.`
           }],
           isError: true
         };
+        return { result, skipAutomaticCapture: true };
       }
 
-      const sessionId = session.sessionId;
+      sessionId = session.sessionId;
 
       console.log(`🖱️ [Click] Clicking at coordinates (${args.x}, ${args.y}) (session: ${sessionId})`);
 
@@ -144,7 +152,7 @@ Session: ${metadata.sessionId}`;
 
       const contentText = metadataPreview ? `${baseText}\n\n${metadataPreview}` : baseText;
 
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: contentText
@@ -182,14 +190,25 @@ Session: ${metadata.sessionId}`;
         }
       };
 
+      return {
+        result,
+        sessionId,
+        captureUrl: currentUrl
+      };
+
     } catch (error) {
       console.error(`❌ [Click] Error: ${error}`);
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: `Error clicking element: ${error instanceof Error ? error.message : error}`
         }],
         isError: true
+      };
+      return {
+        result,
+        sessionId,
+        skipAutomaticCapture: true
       };
     }
   }

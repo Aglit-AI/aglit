@@ -12,11 +12,11 @@ export const WEB_DEVELOPMENT_AGENT: AgentConfig = {
             safeForAutoLaunch: true
         },
         {
-            phrase: 'Can you give me a CURL request for getting experiences on Airbnb?',
+            phrase: 'Create a cat themed website and open a browser with it',
             safeForAutoLaunch: true
         },
         {
-            phrase: 'Are there any console logs for https://aglit.ai/?',
+            phrase: 'Create a labubu themed website and open a browser with it',
             safeForAutoLaunch: true
         },
     ],

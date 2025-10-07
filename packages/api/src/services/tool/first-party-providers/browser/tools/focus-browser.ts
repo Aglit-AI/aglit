@@ -1,15 +1,19 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
 
 /**
  * Focus browser tool - brings browser window to foreground
  */
 @injectable()
-export class FocusBrowserTool {
+export class FocusBrowserTool extends BaseBrowserTool {
   constructor(
-    @inject('BrowserService') private browserService: BrowserService
-  ) {}
+    @inject('BrowserService') browserService: BrowserService
+  ) {
+    super(browserService);
+  }
 
   get id(): string {
     return '1p_browser_focus_browser';
@@ -53,7 +57,9 @@ export class FocusBrowserTool {
     // No specific validation needed
   }
 
-  async execute(args: any, context?: any): Promise<CallToolResult> {
+  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+    let sessionId: string | undefined;
+
     try {
       const agentId = args.agentId || context?.agentId;
       if (!agentId) {
@@ -61,7 +67,7 @@ export class FocusBrowserTool {
       }
 
       const requestedSessionId = args.sessionId || context?.sessionId;
-      let sessionId = this.browserService.resolveSessionIdForAgent(agentId, requestedSessionId);
+      sessionId = this.browserService.resolveSessionIdForAgent(agentId, requestedSessionId);
 
       if (!sessionId) {
         throw new Error('No active browser session found to focus');
@@ -96,7 +102,7 @@ export class FocusBrowserTool {
         }
       }
 
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: `🎯 Browser window brought to foreground\n\nSession: ${sessionId}\n\nThe browser is now in focus and ready for interaction.`
@@ -109,14 +115,25 @@ export class FocusBrowserTool {
         }
       };
 
+      return {
+        result,
+        sessionId,
+        captureUrl: session.page.url()
+      };
+
     } catch (error) {
       console.error(`❌ [FocusBrowser] Error: ${error}`);
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: `Error focusing browser: ${error instanceof Error ? error.message : error}`
         }],
         isError: true
+      };
+      return {
+        result,
+        sessionId,
+        skipAutomaticCapture: true
       };
     }
   }

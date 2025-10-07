@@ -60,7 +60,7 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
       // Messaging tools
       '1p_apple_send_message',
 
-    //   '1p_system_get_system_prompt',
+      // '1p_system_get_system_prompt',
     //   '1p_system_submit_evaluation',
       '1p_system_delegate'
     ]

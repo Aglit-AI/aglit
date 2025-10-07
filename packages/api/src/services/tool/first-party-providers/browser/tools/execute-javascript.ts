@@ -1,10 +1,11 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BrowserService } from '../../../../core/browser-service';
-import { BaseTool } from '../../base-tool';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 
-export class ExecuteJavaScriptTool extends BaseTool {
-  constructor(private readonly browserService: BrowserService) {
-    super();
+export class ExecuteJavaScriptTool extends BaseBrowserTool {
+  constructor(browserService: BrowserService) {
+    super(browserService);
   }
 
   get id(): string {
@@ -47,23 +48,25 @@ export class ExecuteJavaScriptTool extends BaseTool {
     };
   }
 
-  async execute(args: any, context?: any): Promise<CallToolResult> {
+  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
     const params = {
       code: args.code,
       context: args.context,
       timeout: args.timeout
     };
+    let sessionId: string | undefined;
 
     try {
       const agentId = args.agentId || context?.agentId;
       if (!agentId) {
-        return {
+        const result: CallToolResult = {
           content: [{
             type: 'text',
             text: 'Agent ID is required to execute JavaScript in the browser session.'
           }],
           isError: true
         };
+        return { result, skipAutomaticCapture: true };
       }
 
       const requestedSessionId = args.sessionId || context?.sessionId;
@@ -72,16 +75,17 @@ export class ExecuteJavaScriptTool extends BaseTool {
         const missingIdText = requestedSessionId
           ? `Browser session not found: ${requestedSessionId}.`
           : 'No active browser session found for this agent.';
-        return {
+        const result: CallToolResult = {
           content: [{
             type: 'text',
             text: `${missingIdText} Use \`open_browser\` or \`navigate\` to create a session before executing JavaScript.`
           }],
           isError: true
         };
+        return { result, skipAutomaticCapture: true };
       }
 
-      const sessionId = session.sessionId;
+      sessionId = session.sessionId;
 
       const { code, context: userContext = {}, timeout = 10000 } = params;
       const serializedUserCode = JSON.stringify(code);
@@ -89,13 +93,14 @@ export class ExecuteJavaScriptTool extends BaseTool {
       const serializedWrapperBody = JSON.stringify(functionWrapperBody);
 
       if (!code || typeof code !== 'string') {
-        return {
+        const result: CallToolResult = {
           content: [{
             type: 'text',
             text: 'Code parameter is required and must be a string'
           }],
           isError: true
         };
+        return { result, skipAutomaticCapture: true };
       }
 
       // Validate timeout
@@ -342,7 +347,7 @@ export class ExecuteJavaScriptTool extends BaseTool {
         responseText = `${combinedText}\n\n${metadataPreview}`;
       }
 
-      return {
+      const toolResult: CallToolResult = {
         content: [
           {
             type: 'text',
@@ -367,14 +372,33 @@ export class ExecuteJavaScriptTool extends BaseTool {
         }
       };
 
+      const captureUrl = metadata?.url ?? fallbackUrl ?? (() => {
+        try {
+          return session.page.url();
+        } catch {
+          return undefined;
+        }
+      })();
+
+      return {
+        result: toolResult,
+        sessionId,
+        captureUrl
+      };
+
     } catch (error: any) {
       console.error('🔧 [EXECUTE-JAVASCRIPT] Tool error:', error);
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: `JavaScript execution tool error: ${error.message || error}`
         }],
         isError: true
+      };
+      return {
+        result,
+        sessionId,
+        skipAutomaticCapture: true
       };
     }
   }

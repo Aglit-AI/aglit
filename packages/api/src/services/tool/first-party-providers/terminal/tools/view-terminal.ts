@@ -4,6 +4,7 @@ import type { ExecException } from 'child_process';
 import type { CommandHistoryEntry, TerminalSession } from '../../../../core/terminal-service';
 import { TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
 
 export class ViewTerminalTool {
   get name(): string {
@@ -189,7 +190,7 @@ Use \`view_terminal\` with \`sessionId\` parameter for visible terminal sessions
     // If this is a headless session, show command history with output
     if (session.headless) {
       if (session.commandHistory.length === 0) {
-        return {
+        const baseResult: CallToolResult = {
           content: [{
             type: 'text',
             text: `**Headless Terminal Session**
@@ -218,6 +219,8 @@ Use \`terminal_type\` with this sessionId to run commands.`
             commandCount: 0
           }
         };
+
+        return augmentResultWithTerminalHistory(baseResult, sessionId, session.agentId);
       }
 
       // Show accumulated terminal buffer for headless sessions
@@ -243,7 +246,7 @@ Use \`terminal_type\` with this sessionId to run commands.`
 
       const isTruncated = fullTerminalBuffer.length > maxChars;
 
-      return {
+      const baseResult: CallToolResult = {
         content: [{
           type: 'text',
           text: `**Headless Terminal Session**
@@ -273,18 +276,20 @@ ${terminalBuffer || '(terminal is empty)'}
           truncated: isTruncated
         }
       };
+
+      return augmentResultWithTerminalHistory(baseResult, sessionId, session.agentId);
     }
 
     // For visible sessions, try to capture tmux output
     const tmuxSessionName = `aglit-terminal-${sessionId}`;
 
-    return new Promise((resolve) => {
+    return new Promise<CallToolResult>((resolve) => {
       // Use tmux capture-pane to get the current terminal content
       exec(
         `tmux capture-pane -t "${tmuxSessionName}" -p`,
         (error: ExecException | null, stdout: string, _stderr: string) => {
         if (error) {
-          resolve({
+          const baseResult: CallToolResult = {
             content: [{
               type: 'text',
               text: `**Terminal Output Not Available**
@@ -312,7 +317,9 @@ Use \`open_terminal\` with \`headless: false\`.`
               sessionId,
               action: 'capture_terminal'
             }
-          });
+          };
+
+          resolve(augmentResultWithTerminalHistory(baseResult, sessionId, session.agentId));
         } else {
           const fullContent = stdout.trim();
           const lineCount = fullContent.split('\n').length;
@@ -343,7 +350,7 @@ Use \`open_terminal\` with \`headless: false\`.`
             statusIndicator = '💻 **Empty Terminal**';
           }
 
-          resolve({
+          const baseResult: CallToolResult = {
             content: [{
               type: 'text',
               text: `**Terminal Output: ${sessionId}**
@@ -381,7 +388,9 @@ ${!content ? '🚀 **Tip:** Terminal is ready for commands. Use \`type\` to send
               truncated: isTruncated,
               contentPreview: content.substring(0, 200)
             }
-          });
+          };
+
+          resolve(augmentResultWithTerminalHistory(baseResult, sessionId, session.agentId));
         }
       });
     });

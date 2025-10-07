@@ -1,15 +1,19 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
 
 /**
  * Open Electron tool - launches a new Electron-backed browsing session
  */
 @injectable()
-export class OpenElectronTool {
+export class OpenElectronTool extends BaseBrowserTool {
   constructor(
-    @inject('BrowserService') private browserService: BrowserService
-  ) {}
+    @inject('BrowserService') browserService: BrowserService
+  ) {
+    super(browserService);
+  }
 
   get id(): string {
     return '1p_browser_open_electron';
@@ -58,9 +62,10 @@ export class OpenElectronTool {
     }
   }
 
-  async execute(args: any, context?: any): Promise<CallToolResult> {
+  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+    const sessionId = args.sessionId || context?.sessionId || this.browserService.generateSessionId();
+
     try {
-      const sessionId = args.sessionId || context?.sessionId || this.browserService.generateSessionId();
       const agentId = args.agentId || context?.agentId;
 
       if (!agentId) {
@@ -85,7 +90,7 @@ export class OpenElectronTool {
         agentId
       );
 
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: `🎯 Electron session opened successfully!\n\n**Session ID**: ${sessionId}${args.mainEntryPath ? `\n**Main Entry**: ${args.mainEntryPath}` : ''}`
@@ -99,14 +104,30 @@ export class OpenElectronTool {
           wasExistingSession: !!existingSession
         }
       };
+      return {
+        result,
+        sessionId,
+        captureUrl: (() => {
+          try {
+            return session.page.url();
+          } catch {
+            return undefined;
+          }
+        })()
+      };
     } catch (error) {
       console.error(`❌ [OpenElectron] Error: ${error}`);
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: `Error opening Electron session: ${error instanceof Error ? error.message : error}`
         }],
         isError: true
+      };
+      return {
+        result,
+        sessionId,
+        skipAutomaticCapture: true
       };
     }
   }

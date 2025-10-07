@@ -1,15 +1,19 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
 
 /**
  * Close browser tool - closes browser sessions
  */
 @injectable()
-export class CloseBrowserTool {
+export class CloseBrowserTool extends BaseBrowserTool {
   constructor(
-    @inject('BrowserService') private browserService: BrowserService
-  ) {}
+    @inject('BrowserService') browserService: BrowserService
+  ) {
+    super(browserService);
+  }
 
   get id(): string {
     return '1p_browser_close_browser';
@@ -62,60 +66,48 @@ export class CloseBrowserTool {
     // sessionId derived from MCP context
   }
 
-  async execute(args: any, context?: any): Promise<CallToolResult> {
+  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
     try {
       if (args.closeAll) {
         console.log(`🔄 [CloseBrowser] Closing all browser sessions`);
 
-        // Get list of active sessions before closing
         const activeSessions = this.browserService.listSessions();
+        const sessionIds = activeSessions.map(session => session.sessionId);
+        const captureUrls = activeSessions.map(session => {
+          try {
+            return session.page.url();
+          } catch {
+            return 'about:blank';
+          }
+        });
 
-        // Save final captures if requested
-        if (args.saveFinalCapture && activeSessions.length > 0) {
-          console.log(`📄 [CloseBrowser] Saving final captures for ${activeSessions.length} sessions`);
-
-          const captures = await Promise.allSettled(
-            activeSessions.map(async (session) => {
-              try {
-                const capturePath = await this.browserService.saveFullPageCapture(session.sessionId);
-                return { sessionId: session.sessionId, capturePath };
-              } catch (error) {
-                console.warn(`⚠️ [CloseBrowser] Failed to capture session ${session.sessionId}: ${error}`);
-                return { sessionId: session.sessionId, error: error instanceof Error ? error.message : String(error) };
-              }
-            })
-          );
-
-          const successfulCaptures = captures
-            .filter((result): result is PromiseFulfilledResult<any> => result.status === 'fulfilled')
-            .map(result => result.value);
-
-          console.log(`✅ [CloseBrowser] Saved ${successfulCaptures.length} final captures`);
-        }
-
-        // Close all sessions
-        await this.browserService.closeAllSessions();
-
-        return {
+        const result: CallToolResult = {
           content: [{
             type: 'text',
             text: `🎯 All browser sessions closed successfully!
 
 **Sessions Closed**: ${activeSessions.length}
-${args.saveFinalCapture ? `**Final Captures**: ${activeSessions.length} page captures saved` : ''}
 
-All browser windows have been closed and resources cleaned up.`
+All browser windows have been closed, final captures saved, and resources cleaned up.`
           }],
           isError: false,
           _meta: {
             closedSessions: activeSessions.length,
-            sessionIds: activeSessions.map(s => s.sessionId),
-            finalCapturesSaved: args.saveFinalCapture
+            sessionIds,
+            finalCapturesSaved: activeSessions.length > 0
+          }
+        };
+
+        return {
+          result,
+          sessionId: sessionIds,
+          captureUrl: captureUrls,
+          afterCapture: async () => {
+            await this.browserService.closeAllSessions();
           }
         };
 
       } else {
-        // Close specific session
         const agentId = args.agentId || context?.agentId;
         const requestedSessionId = args.sessionId || context?.sessionId;
 
@@ -133,37 +125,31 @@ All browser windows have been closed and resources cleaned up.`
           const missingIdText = requestedSessionId
             ? `Browser session not found: ${requestedSessionId}.`
             : 'No active browser session found for this agent.';
-          return {
+          const errorResult: CallToolResult = {
             content: [{
               type: 'text',
               text: `❌ ${missingIdText} It may have already been closed.`
             }],
             isError: true
           };
+          return {
+            result: errorResult,
+            skipAutomaticCapture: true
+          };
         }
 
         const sessionId = session.sessionId;
         console.log(`🔄 [CloseBrowser] Closing browser session: ${sessionId}`);
 
-        // Get session info before closing
         const sessionStats = this.browserService.getSessionStats(sessionId);
-
-        let capturePath: string | undefined;
-
-        // Save final capture if requested
-        if (args.saveFinalCapture) {
-          console.log(`📄 [CloseBrowser] Saving final capture for session: ${sessionId}`);
-          try {
-            capturePath = await this.browserService.saveFullPageCapture(sessionId);
-          } catch (error) {
-            console.warn(`⚠️ [CloseBrowser] Failed to save final capture: ${error}`);
-          }
+        let currentUrl = 'about:blank';
+        try {
+          currentUrl = session.page.url();
+        } catch {
+          // ignore url read errors
         }
 
-        // Close the session
-        await this.browserService.closeSession(sessionId);
-
-        return {
+        const result: CallToolResult = {
           content: [{
             type: 'text',
             text: `🎯 Browser session closed successfully!
@@ -172,7 +158,6 @@ All browser windows have been closed and resources cleaned up.`
 **Agent**: ${sessionStats?.agentId}
 **Total Network Requests**: ${sessionStats?.networkRequests || 0}
 **Total Console Logs**: ${sessionStats?.consoleLogs || 0}
-${args.saveFinalCapture && capturePath ? `**Final Capture**: \`${capturePath}\`` : ''}
 
 The browser window has been closed and resources cleaned up.`
           }],
@@ -180,20 +165,32 @@ The browser window has been closed and resources cleaned up.`
           _meta: {
             sessionId,
             sessionStats,
-            capturePath,
-            finalCapturesSaved: !!capturePath
+            finalCapturesSaved: true
+          }
+        };
+
+        return {
+          result,
+          sessionId,
+          captureUrl: currentUrl,
+          afterCapture: async () => {
+            await this.browserService.closeSession(sessionId);
           }
         };
       }
 
     } catch (error) {
       console.error(`❌ [CloseBrowser] Error: ${error}`);
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: `Error closing browser: ${error instanceof Error ? error.message : error}`
         }],
         isError: true
+      };
+      return {
+        result,
+        skipAutomaticCapture: true
       };
     }
   }

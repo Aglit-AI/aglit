@@ -1,5 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { TerminalService } from '../../../../core/terminal-service';
+import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
 
 export class CloseTerminalTool {
   get name(): string {
@@ -91,7 +92,7 @@ No action needed - the session is already unavailable.`
       // Close the session
       await terminalService.closeSession(sessionId);
 
-      return {
+      const baseResult: CallToolResult = {
         content: [{
           type: 'text',
           text: `✅ **Terminal Session Closed**
@@ -113,6 +114,8 @@ To start a new terminal session, use \`open_terminal\`.`
           timestamp: new Date().toISOString()
         }
       };
+
+      return augmentResultWithTerminalHistory(baseResult, sessionId, session.agentId);
     } catch (error: any) {
       console.error(`❌ [CloseTerminalTool] Error closing session:`, error);
 
