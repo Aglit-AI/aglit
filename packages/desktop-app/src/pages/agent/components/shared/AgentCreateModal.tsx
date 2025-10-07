@@ -1,6 +1,7 @@
-import { Sparkles, X } from 'lucide-react';
 import React, { useState } from 'react';
 import ReactDOM from 'react-dom';
+
+import { Sparkles, X } from 'lucide-react';
 
 import { GradientButton } from '../../../../components/GradientButton';
 
@@ -67,17 +68,14 @@ export function AgentCreateModal({
         {/* Modal Content */}
         <form onSubmit={handleSubmit} className="px-8 py-6 space-y-6">
           <div>
-            <label
-              htmlFor="agent-name"
-              className="block text-sm font-semibold text-blue-200 mb-2"
-            >
+            <label htmlFor="agent-name" className="block text-sm font-semibold text-blue-200 mb-2">
               Agent Name
             </label>
             <input
               id="agent-name"
               type="text"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={e => setName(e.target.value)}
               placeholder="Enter agent name..."
               className="w-full px-4 py-3 bg-slate-800/50 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20"
               autoFocus
@@ -94,7 +92,7 @@ export function AgentCreateModal({
             <textarea
               id="agent-description"
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={e => setDescription(e.target.value)}
               placeholder="Describe what this agent does..."
               rows={3}
               className="w-full px-4 py-3 bg-slate-800/50 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
@@ -111,11 +109,7 @@ export function AgentCreateModal({
             >
               Cancel
             </button>
-            <GradientButton
-              type="submit"
-              disabled={!canSave || isCreating}
-              variant="primary"
-            >
+            <GradientButton type="submit" disabled={!canSave || isCreating} variant="primary">
               {isCreating ? 'Creating...' : 'Create Agent'}
             </GradientButton>
           </div>

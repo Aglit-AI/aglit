@@ -1,8 +1,10 @@
-import { AgentConfig } from '@aglit-ai/types';
 import { useCallback } from 'react';
+
+import { AgentConfig } from '@aglit-ai/types';
+
 import { GradientButton } from '../../../../../components/GradientButton';
 import api from '../../../../../hooks/api';
-import { useDomainSetup, type RemoteAccessResult } from '../../../../../hooks/useDomainSetup';
+import { type RemoteAccessResult, useDomainSetup } from '../../../../../hooks/useDomainSetup';
 import { useUserContext } from '../../../../../hooks/useUser';
 import { useAgentStatusStore } from '../../../../../stores/agentStatusStore';
 import { useThemeStore } from '../../../../../stores/themeStore';
@@ -46,7 +48,7 @@ export function AnthropicProviderTab({
   const { remoteAccessEnabled, remoteAccessDomain, tunnelUrl } = agentStatus || {
     remoteAccessEnabled: false,
     remoteAccessDomain: null,
-    tunnelUrl: null
+    tunnelUrl: null,
   };
 
   const {
@@ -80,7 +82,7 @@ export function AnthropicProviderTab({
       const response = await api.call<{ success: boolean }>({
         method: 'POST',
         path: `/agents/${agent.id}/configure-claude`,
-        body: { autoRestart: true }
+        body: { autoRestart: true },
       });
 
       if (response?.success !== false) {
@@ -104,8 +106,8 @@ export function AnthropicProviderTab({
         body: {
           command: 'aglit',
           args: ['mcp', 'add', agent.id],
-          title: `Configure ${agent.name || agent.id} for Claude Code`
-        }
+          title: `Configure ${agent.name || agent.id} for Claude Code`,
+        },
       });
 
       if (!response.success) {
@@ -137,17 +139,23 @@ export function AnthropicProviderTab({
 
   const getProviderStatus = (provider: AnthropicProvider) => {
     switch (provider) {
-      case 'claude-web': return claudeWebConfigStatus;
-      case 'claude-desktop': return claudeDesktopConfigStatus;
-      case 'claude-code': return 'idle'; // Claude Code doesn't need status tracking
+      case 'claude-web':
+        return claudeWebConfigStatus;
+      case 'claude-desktop':
+        return claudeDesktopConfigStatus;
+      case 'claude-code':
+        return 'idle'; // Claude Code doesn't need status tracking
     }
   };
 
   const getProviderHandler = (provider: AnthropicProvider) => {
     switch (provider) {
-      case 'claude-web': return handleEnableForClaudeWeb;
-      case 'claude-desktop': return handleEnableForClaudeDesktop;
-      case 'claude-code': return handleEnableForClaudeCode;
+      case 'claude-web':
+        return handleEnableForClaudeWeb;
+      case 'claude-desktop':
+        return handleEnableForClaudeDesktop;
+      case 'claude-code':
+        return handleEnableForClaudeCode;
     }
   };
 
@@ -156,39 +164,45 @@ export function AnthropicProviderTab({
       <div className="space-y-4">
         {/* Anthropic Provider Pills */}
         <div className="flex flex-wrap gap-2">
-          {(['claude-web', 'claude-desktop', 'claude-code'] as AnthropicProvider[]).map((provider) => (
-            <button
-              key={provider}
-              onClick={() => onProviderChange(provider)}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
-                activeProvider === provider
-                  ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
-                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-600'
-              }`}
-            >
-              {getProviderIcon(provider)}
-              {provider === 'claude-web' ? 'Claude Web/Mobile' :
-               provider === 'claude-desktop' ? 'Claude Desktop' :
-               provider === 'claude-code' ? 'Claude Code' : provider}
-            </button>
-          ))}
+          {(['claude-web', 'claude-desktop', 'claude-code'] as AnthropicProvider[]).map(
+            provider => (
+              <button
+                key={provider}
+                onClick={() => onProviderChange(provider)}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
+                  activeProvider === provider
+                    ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-600'
+                }`}
+              >
+                {getProviderIcon(provider)}
+                {provider === 'claude-web'
+                  ? 'Claude Web/Mobile'
+                  : provider === 'claude-desktop'
+                    ? 'Claude Desktop'
+                    : provider === 'claude-code'
+                      ? 'Claude Code'
+                      : provider}
+              </button>
+            )
+          )}
         </div>
 
         {/* Anthropic Provider Content */}
         <div className="space-y-4">
           {activeProvider === 'claude-web' && (
             <div>
-              {(remoteAccessEnabled || tunnelUrl || remoteAccessDomain) ? (
+              {remoteAccessEnabled || tunnelUrl || remoteAccessDomain ? (
                 <div className="space-y-3">
                   <MCPEndpointSection
                     displayUrl={
                       subscription.tier !== 'free' && remoteAccessDomain
                         ? `https://${remoteAccessDomain}`
                         : tunnelUrl
-                        ? `https://${tunnelUrl}`
-                        : remoteAccessDomain
-                        ? `https://${remoteAccessDomain}`
-                        : ''
+                          ? `https://${tunnelUrl}`
+                          : remoteAccessDomain
+                            ? `https://${remoteAccessDomain}`
+                            : ''
                     }
                     agentId={agent.id}
                     subscription={subscription}
@@ -213,8 +227,11 @@ export function AnthropicProviderTab({
                       </li>
                       <li>Click "Add custom connector"</li>
                       <li>Enter the MCP endpoint above</li>
-                      <br/>
-                      <i>Note: We recommend disabling your other connectors to avoid confusing the LLM.</i>
+                      <br />
+                      <i>
+                        Note: We recommend disabling your other connectors to avoid confusing the
+                        LLM.
+                      </i>
                     </ol>
                   </div>
                   <div className="mt-4">
@@ -228,7 +245,8 @@ export function AnthropicProviderTab({
               ) : (
                 <div>
                   <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
-                    Publish your agent to get an MCP endpoint that can be used with Claude Web/Mobile.
+                    Publish your agent to get an MCP endpoint that can be used with Claude
+                    Web/Mobile.
                   </p>
                   <p className="text-xs text-neutral-500 dark:text-neutral-400">
                     Use the "Publish" button below to create an MCP endpoint.
@@ -245,8 +263,10 @@ export function AnthropicProviderTab({
                 <ol className="list-decimal list-inside space-y-1 ml-2">
                   <li>Press the Configure button in the bottom right</li>
                   <li>Claude Desktop will automatically restart with this agent configured</li>
-                  <br/>
-                  <i>Note: We recommend disabling your other connectors to avoid confusing the LLM.</i>
+                  <br />
+                  <i>
+                    Note: We recommend disabling your other connectors to avoid confusing the LLM.
+                  </i>
                 </ol>
               </div>
               <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
@@ -256,13 +276,17 @@ export function AnthropicProviderTab({
                 <div className="p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg">
                   <div className="flex items-center space-x-2">
                     <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                    <span className="text-sm font-medium text-green-800 dark:text-green-300">✅ Successfully configured for Claude Desktop</span>
+                    <span className="text-sm font-medium text-green-800 dark:text-green-300">
+                      ✅ Successfully configured for Claude Desktop
+                    </span>
                   </div>
                 </div>
               )}
               {getProviderStatus(activeProvider) === 'error' && (
                 <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
-                  <span className="text-sm text-red-800 dark:text-red-300">❌ Configuration failed. Use the Configure button below to try again.</span>
+                  <span className="text-sm text-red-800 dark:text-red-300">
+                    ❌ Configuration failed. Use the Configure button below to try again.
+                  </span>
                 </div>
               )}
               <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-3">
@@ -299,7 +323,7 @@ export function AnthropicProviderTab({
       {/* Footer - Only for Claude Web/Mobile */}
       {activeProvider === 'claude-web' && (
         <div className="flex-shrink-0">
-          {(remoteAccessEnabled || tunnelUrl || remoteAccessDomain) ? (
+          {remoteAccessEnabled || tunnelUrl || remoteAccessDomain ? (
             <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
               <div className="flex justify-between items-center min-h-[40px]">
                 <span className="text-sm text-neutral-600 dark:text-neutral-400">

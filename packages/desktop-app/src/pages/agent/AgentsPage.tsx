@@ -1,20 +1,53 @@
 /* eslint-disable max-lines */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Clock, Copy, Globe, MessageSquare, Plus, Search, Settings, Shield, Sparkles, Trash2, Wrench } from 'lucide-react';
+import {
+  AgentExamplePhrase,
+  AgentSecurityConfig,
+  AgentToolContext,
+  SessionConversation,
+  ToolName,
+} from '@aglit-ai/types';
+import {
+  Clock,
+  Copy,
+  Globe,
+  MessageSquare,
+  Plus,
+  Search,
+  Settings,
+  Shield,
+  Sparkles,
+  Trash2,
+  Wrench,
+} from 'lucide-react';
 
-import { AgentExamplePhrase, AgentSecurityConfig, AgentToolContext, ToolName, SessionConversation } from '@aglit-ai/types';
 import { AgentSessionDialog } from '../../components/AgentSessionDialog';
 import { GradientButton } from '../../components/GradientButton';
-import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FilterPills, FooterAction, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
+import {
+  ActionConfig,
+  BaseListItem,
+  DetailPanel,
+  FilterPill,
+  FilterPills,
+  FooterAction,
+  PageFooter,
+  TabConfig,
+  TwoPaneLayout,
+} from '../../components/layouts';
 import api from '../../hooks/api';
-import { useAgents, useCreateAgent, useDeleteAgent, useGetAgent, useUpdateAgent, useUpdateAgentTools } from '../../hooks/useAgents';
+import {
+  useAgents,
+  useCreateAgent,
+  useDeleteAgent,
+  useGetAgent,
+  useUpdateAgent,
+  useUpdateAgentTools,
+} from '../../hooks/useAgents';
 import { useInfiniteScroll } from '../../hooks/useInfiniteScroll';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
-import {
-  useAllTools
-} from '../../hooks/useUser';
+import { useAllTools } from '../../hooks/useUser';
 import { AGENT_INTERFACE_REFERENCE } from '../../prompts/agentInterfaceReference';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import type { Agent } from '../../stores/agentStore';
@@ -30,7 +63,14 @@ import { SecurityTab } from './components/tabs/SecurityTab';
 import { ToolsTab } from './components/tabs/ToolsTab';
 import { VersionsTab } from './components/tabs/VersionsTab';
 
-type AgentCategoryTab = 'all' | 'Default' | 'Development' | 'Research' | 'Productivity' | 'System' | 'Uncategorized';
+type AgentCategoryTab =
+  | 'all'
+  | 'Default'
+  | 'Development'
+  | 'Research'
+  | 'Productivity'
+  | 'System'
+  | 'Uncategorized';
 
 type SessionProvider = 'claude' | 'codex';
 
@@ -42,7 +82,9 @@ const DEFAULT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   { phrase: 'What should I focus on today?', safeForAutoLaunch: true },
 ];
 
-const toExamplePhrase = (input: string | AgentExamplePhrase | undefined | null): AgentExamplePhrase | null => {
+const toExamplePhrase = (
+  input: string | AgentExamplePhrase | undefined | null
+): AgentExamplePhrase | null => {
   if (!input) {
     return null;
   }
@@ -74,7 +116,9 @@ const normalizeExamplePhrases = (
     .filter((item): item is AgentExamplePhrase => Boolean(item?.phrase));
 };
 
-const sanitizeExamplePhrases = (phrases: Array<string | AgentExamplePhrase>): AgentExamplePhrase[] => {
+const sanitizeExamplePhrases = (
+  phrases: Array<string | AgentExamplePhrase>
+): AgentExamplePhrase[] => {
   const normalized = normalizeExamplePhrases(phrases);
   const seen = new Set<string>();
 
@@ -199,7 +243,10 @@ type AgentDetailsFormData = {
 
 type AgentDetailsFormField = keyof AgentDetailsFormData;
 type AgentDetailsFormValue = string | string[] | AgentExamplePhrase[];
-type AgentDetailsChangeHandler = (field: AgentDetailsFormField, value: AgentDetailsFormValue) => void;
+type AgentDetailsChangeHandler = (
+  field: AgentDetailsFormField,
+  value: AgentDetailsFormValue
+) => void;
 
 interface DetailsTabContentProps {
   item: Agent;
@@ -223,7 +270,9 @@ const DetailsTabContent = ({
   <DetailsTab
     item={item}
     formData={formData}
-    onFormChange={(field, value) => onFormChange(field as AgentDetailsFormField, value as AgentDetailsFormValue)}
+    onFormChange={(field, value) =>
+      onFormChange(field as AgentDetailsFormField, value as AgentDetailsFormValue)
+    }
     onSave={onSave}
     onRevert={onRevert}
     saveStatus={saveStatus}
@@ -303,13 +352,9 @@ const SecurityTabContent = ({
   />
 );
 
-const VersionsTabContent = ({ item }: { item: Agent }) => (
-  <VersionsTab item={item} />
-);
+const VersionsTabContent = ({ item }: { item: Agent }) => <VersionsTab item={item} />;
 
-const EvaluationTabContent = ({ item }: { item: Agent }) => (
-  <AgentEvaluation agent={item} />
-);
+const EvaluationTabContent = ({ item }: { item: Agent }) => <AgentEvaluation agent={item} />;
 
 interface IntegrationsTabContentProps {
   item: Agent;
@@ -366,7 +411,6 @@ export function AgentsPage() {
     setAgentToolContext,
   } = useAgentStore();
 
-
   // Agent category tab state
   const [activeCategory, setActiveCategory] = useState<AgentCategoryTab>('all');
 
@@ -388,13 +432,13 @@ export function AgentsPage() {
   const [hasEvaluations, setHasEvaluations] = useState(false);
 
   // Get additional methods from the store
-const setAgentDescription = useAgentStore(state => state.setAgentDescription);
-const setAgentShortDescription = useAgentStore(state => state.setAgentShortDescription);
-const setAgentPicture = useAgentStore(state => state.setAgentPicture);
-const setAgentCategories = useAgentStore(state => state.setAgentCategories);
-const setAgentExamplePhrases = useAgentStore(state => state.setAgentExamplePhrases);
-const setAgentStartDirectory = useAgentStore(state => state.setAgentStartDirectory);
-const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConfig);
+  const setAgentDescription = useAgentStore(state => state.setAgentDescription);
+  const setAgentShortDescription = useAgentStore(state => state.setAgentShortDescription);
+  const setAgentPicture = useAgentStore(state => state.setAgentPicture);
+  const setAgentCategories = useAgentStore(state => state.setAgentCategories);
+  const setAgentExamplePhrases = useAgentStore(state => state.setAgentExamplePhrases);
+  const setAgentStartDirectory = useAgentStore(state => state.setAgentStartDirectory);
+  const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConfig);
   const setAgentRemoteAccess = useAgentStore(state => state.setAgentRemoteAccess);
 
   // Count agents by category
@@ -429,8 +473,8 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       ...categories.map(category => ({
         id: category,
         label: category,
-        count: categoryCounts[category]
-      }))
+        count: categoryCounts[category],
+      })),
     ];
   }, [backendAgents, categoryCounts]);
 
@@ -443,7 +487,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         .map(category => ({
           id: category,
           name: category,
-          color: undefined
+          color: undefined,
         }));
 
       return {
@@ -451,7 +495,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         description: agent.shortDescription || agent.systemPrompt || 'No description available',
         createdAt: agent.createdAt || new Date().toISOString(),
         isActive: agent.remoteAccessEnabled ?? false,
-        tags: categoryTags
+        tags: categoryTags,
       };
     });
   }, [backendAgents]);
@@ -496,12 +540,13 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     const agentsToFilter = transformedAgents;
 
     // For "all" category, include all agents, otherwise filter by category
-    let filtered = activeCategory === 'all'
-      ? agentsToFilter
-      : agentsToFilter.filter(agent => {
-          const agentCategory = agent.categories?.[0] || 'Uncategorized';
-          return agentCategory === activeCategory;
-        });
+    let filtered =
+      activeCategory === 'all'
+        ? agentsToFilter
+        : agentsToFilter.filter(agent => {
+            const agentCategory = agent.categories?.[0] || 'Uncategorized';
+            return agentCategory === activeCategory;
+          });
 
     // Apply search filter
     if (searchQuery.trim()) {
@@ -553,10 +598,14 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
   const hasFullTabAccess = true;
 
   // Infinite scroll for agents list
-  const { visibleItems: visibleAgents, hasMoreItems, containerRef } = useInfiniteScroll(filteredAgents, {
+  const {
+    visibleItems: visibleAgents,
+    hasMoreItems,
+    containerRef,
+  } = useInfiniteScroll(filteredAgents, {
     itemsPerPage: 30,
     threshold: 150,
-    enabled: filteredAgents.length > 30 // Only enable for larger lists
+    enabled: filteredAgents.length > 30, // Only enable for larger lists
   });
 
   const [selected, setSelected] = useState<Record<string, boolean>>({});
@@ -582,7 +631,9 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
 
     const fetchEvaluations = async () => {
       try {
-        const response = await fetch(`http://localhost:49117/agents/${currentAgentId}/evaluations?includeAddressed=true`);
+        const response = await fetch(
+          `http://localhost:49117/agents/${currentAgentId}/evaluations?includeAddressed=true`
+        );
         if (response.ok) {
           const data = await response.json();
           setHasEvaluations(data.evaluations && data.evaluations.length > 0);
@@ -658,7 +709,9 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
   // Settings modal state
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [editingName, setEditingName] = useState('');
-  const [toolTestModalState, setToolTestModalState] = useState<{ isOpen: boolean; tool?: any }>({ isOpen: false });
+  const [toolTestModalState, setToolTestModalState] = useState<{ isOpen: boolean; tool?: any }>({
+    isOpen: false,
+  });
 
   // Clone Agent Modal state
   const [showCloneModal, setShowCloneModal] = useState(false);
@@ -669,10 +722,10 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
   const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
   const preferredProviderRef = useRef<SessionProvider>('claude');
-  const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] = useState<SessionConversation | null>(null);
+  const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
+    useState<SessionConversation | null>(null);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
-
 
   const fetchPreferredProvider = useCallback(async (): Promise<SessionProvider> => {
     try {
@@ -748,7 +801,12 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
 
     const isDefaultAgent = agentConfig?.isDefault ?? current?.isDefault ?? false;
     return isDefaultAgent ? DEFAULT_EXAMPLE_PHRASES : [];
-  }, [agentConfig?.examplePhrases, agentConfig?.isDefault, current?.examplePhrases, current?.isDefault]);
+  }, [
+    agentConfig?.examplePhrases,
+    agentConfig?.isDefault,
+    current?.examplePhrases,
+    current?.isDefault,
+  ]);
 
   // Check if details form has changes (after all useState declarations)
   const detailsComparisonSource = agentConfig ?? current;
@@ -756,8 +814,12 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
   const hasDetailsChanges = useMemo(() => {
     if (!detailsComparisonSource) return false;
 
-    const sanitizedCurrentExamplePhrases = sanitizeExamplePhrases(detailsFormData.examplePhrases || []);
-    const sanitizedSavedExamplePhrases = sanitizeExamplePhrases(detailsComparisonSource.examplePhrases || []);
+    const sanitizedCurrentExamplePhrases = sanitizeExamplePhrases(
+      detailsFormData.examplePhrases || []
+    );
+    const sanitizedSavedExamplePhrases = sanitizeExamplePhrases(
+      detailsComparisonSource.examplePhrases || []
+    );
     const sanitizedResolvedExamplePhrases = sanitizeExamplePhrases(resolvedExamplePhrases || []);
 
     const currentSnapshot = {
@@ -785,7 +847,8 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     const usesDefaultExamplePhraseFallback =
       sanitizedSavedExamplePhrases.length === 0 &&
       sanitizedResolvedExamplePhrases.length > 0 &&
-      JSON.stringify(sanitizedCurrentExamplePhrases) === JSON.stringify(sanitizedResolvedExamplePhrases);
+      JSON.stringify(sanitizedCurrentExamplePhrases) ===
+        JSON.stringify(sanitizedResolvedExamplePhrases);
 
     if (usesDefaultExamplePhraseFallback) {
       currentSnapshot.examplePhrases = [];
@@ -796,7 +859,8 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
   }, [detailsComparisonSource, detailsFormData, resolvedExamplePhrases]);
 
   // Combined unsaved changes state (after all useState declarations)
-  const hasAnyUnsavedChanges = hasUnsavedChanges || hasDetailsChanges || detailsSaveStatus === 'saving';
+  const hasAnyUnsavedChanges =
+    hasUnsavedChanges || hasDetailsChanges || detailsSaveStatus === 'saving';
 
   useUnsavedChangesGuard(
     'agents-page',
@@ -857,7 +921,6 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       return tool;
     });
   }, [allTools, agentConfig?.toolIdToAgentSpecificToolContext]);
-
 
   useEffect(() => {
     if (!agentConfig || agentLoading || !currentAgentId) return;
@@ -920,7 +983,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         [toolId]: { ...prev[toolId], ...context },
       }));
     },
-    [],
+    []
   );
 
   const handleSave = useCallback(async () => {
@@ -1062,7 +1125,10 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       // Sync local stores with the persisted agent
       renameAgent(current.id, updatedAgent.name || updates.name);
       setAgentDescription(current.id, updatedAgent.systemPrompt || updates.systemPrompt);
-      setAgentShortDescription(current.id, updatedAgent.shortDescription || updates.shortDescription);
+      setAgentShortDescription(
+        current.id,
+        updatedAgent.shortDescription || updates.shortDescription
+      );
       setAgentPicture(current.id, updatedAgent.picture || updates.picture);
       setAgentCategories(current.id, updatedAgent.categories || updates.categories || []);
       const persistedExamplePhrases = sanitizeExamplePhrases(
@@ -1139,10 +1205,13 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     setSecuritySaveStatus('idle');
   }, [agentConfig, current, setAgentSecurityConfig]);
 
-  const onSecurityConfigChange = useCallback((securityConfig: AgentSecurityConfig) => {
-    if (!current) return;
-    setAgentSecurityConfig(current.id, securityConfig);
-  }, [current, setAgentSecurityConfig]);
+  const onSecurityConfigChange = useCallback(
+    (securityConfig: AgentSecurityConfig) => {
+      if (!current) return;
+      setAgentSecurityConfig(current.id, securityConfig);
+    },
+    [current, setAgentSecurityConfig]
+  );
 
   const handleRenameAgent = async () => {
     if (!current || !editingName.trim()) return;
@@ -1152,7 +1221,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         method: 'PUT',
         path: '/agents/:agentId',
         params: { agentId: current.id },
-        body: { name: editingName.trim() }
+        body: { name: editingName.trim() },
       });
       // Update local store
       renameAgent(current.id, editingName.trim());
@@ -1178,131 +1247,146 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
     }
   };
 
-  const handleLaunchAgent = useCallback(async (agentId: string, examplePhrase?: AgentExamplePhrase | string) => {
-    try {
-      const agent = agents.find(a => a.id === agentId);
-      const agentName = agent?.name || agentId;
+  const handleLaunchAgent = useCallback(
+    async (agentId: string, examplePhrase?: AgentExamplePhrase | string) => {
+      try {
+        const agent = agents.find(a => a.id === agentId);
+        const agentName = agent?.name || agentId;
 
-      const preferredProvider = await fetchPreferredProvider();
+        const preferredProvider = await fetchPreferredProvider();
 
-      const phraseObject: AgentExamplePhrase | null =
-        typeof examplePhrase === 'string'
-          ? toExamplePhrase(examplePhrase)
-          : toExamplePhrase(examplePhrase);
+        const phraseObject: AgentExamplePhrase | null =
+          typeof examplePhrase === 'string'
+            ? toExamplePhrase(examplePhrase)
+            : toExamplePhrase(examplePhrase);
 
-      const starterMessage = phraseObject?.phrase || '';
-      const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
+        const starterMessage = phraseObject?.phrase || '';
+        const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
 
-      setEnhanceSessionProvider(preferredProvider);
-      setEnhanceSessionInitialSession(null);
-      setEnhanceSessionInitialMessage(starterMessage);
-      setEnhanceSessionAutoLaunch(shouldAutoLaunch);
-      setShowEnhanceSessionDialog(true);
-    } catch (error) {
-      console.error('❌ [AgentsPage] Failed to open session dialog:', error);
-      const phraseObject: AgentExamplePhrase | null =
-        typeof examplePhrase === 'string'
-          ? toExamplePhrase(examplePhrase)
-          : toExamplePhrase(examplePhrase);
-      const starterMessage = phraseObject?.phrase || '';
-      const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
+        setEnhanceSessionProvider(preferredProvider);
+        setEnhanceSessionInitialSession(null);
+        setEnhanceSessionInitialMessage(starterMessage);
+        setEnhanceSessionAutoLaunch(shouldAutoLaunch);
+        setShowEnhanceSessionDialog(true);
+      } catch (error) {
+        console.error('❌ [AgentsPage] Failed to open session dialog:', error);
+        const phraseObject: AgentExamplePhrase | null =
+          typeof examplePhrase === 'string'
+            ? toExamplePhrase(examplePhrase)
+            : toExamplePhrase(examplePhrase);
+        const starterMessage = phraseObject?.phrase || '';
+        const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
 
-      setEnhanceSessionInitialMessage(starterMessage);
-      setEnhanceSessionAutoLaunch(shouldAutoLaunch);
-      setEnhanceSessionInitialSession(null);
-      setShowEnhanceSessionDialog(true);
-    }
-  }, [agents, fetchPreferredProvider]);
+        setEnhanceSessionInitialMessage(starterMessage);
+        setEnhanceSessionAutoLaunch(shouldAutoLaunch);
+        setEnhanceSessionInitialSession(null);
+        setShowEnhanceSessionDialog(true);
+      }
+    },
+    [agents, fetchPreferredProvider]
+  );
 
-  const handleEnhanceAgent = useCallback(async (userPrompt?: string) => {
-    if (!current) {
-      toast.error('Select an agent to enhance first.');
-      return;
-    }
+  const handleEnhanceAgent = useCallback(
+    async (userPrompt?: string) => {
+      if (!current) {
+        toast.error('Select an agent to enhance first.');
+        return;
+      }
 
-    if (current.isDefault) {
-      toast.info('Default agents cannot be enhanced.');
-      return;
-    }
+      if (current.isDefault) {
+        toast.info('Default agents cannot be enhanced.');
+        return;
+      }
 
-    try {
-      setEnhanceSessionAutoLaunch(false);
-      // If user provided a custom prompt (from example phrase), prepend it to the enhancement prompt
-      const basePrompt = buildAgentEnhancementPrompt({
-        agent: current,
-        formData: detailsFormData,
-        selectedTools: selected,
-        tools: enhancedTools,
-        toolContexts: toolIdToAgentSpecificToolContext,
-        securityConfig: agentConfig?.securityConfig ?? current.securityConfig,
-        userQuery: userPrompt,
-      });
+      try {
+        setEnhanceSessionAutoLaunch(false);
+        // If user provided a custom prompt (from example phrase), prepend it to the enhancement prompt
+        const basePrompt = buildAgentEnhancementPrompt({
+          agent: current,
+          formData: detailsFormData,
+          selectedTools: selected,
+          tools: enhancedTools,
+          toolContexts: toolIdToAgentSpecificToolContext,
+          securityConfig: agentConfig?.securityConfig ?? current.securityConfig,
+          userQuery: userPrompt,
+        });
 
-      const provider = await fetchPreferredProvider();
+        const provider = await fetchPreferredProvider();
 
-      setEnhanceSessionInitialSession(null);
-      setEnhanceSessionInitialMessage(basePrompt);
-      setEnhanceSessionProvider(provider);
-      setShowEnhanceSessionDialog(true);
-    } catch (error) {
-      console.error('Failed to prepare agent enhancement session:', error);
-      toast.error('Unable to start enhancement session. Please try again.');
-    }
-  }, [
-    agentConfig,
-    current,
-    detailsFormData,
-    fetchPreferredProvider,
-    enhancedTools,
-    selected,
-    toast,
-    toolIdToAgentSpecificToolContext,
-  ]);
+        setEnhanceSessionInitialSession(null);
+        setEnhanceSessionInitialMessage(basePrompt);
+        setEnhanceSessionProvider(provider);
+        setShowEnhanceSessionDialog(true);
+      } catch (error) {
+        console.error('Failed to prepare agent enhancement session:', error);
+        toast.error('Unable to start enhancement session. Please try again.');
+      }
+    },
+    [
+      agentConfig,
+      current,
+      detailsFormData,
+      fetchPreferredProvider,
+      enhancedTools,
+      selected,
+      toast,
+      toolIdToAgentSpecificToolContext,
+    ]
+  );
 
   const handleTestTool = useCallback((tool: MCPTool) => {
     openToolTestModal(tool);
   }, []);
 
-  const handleExecuteTool = useCallback(async (tool: MCPTool, parameters: Record<string, any>, browserProfileId?: string, terminalProfileId?: string) => {
-    try {
-      const agentId = current?.id || 'default';
+  const handleExecuteTool = useCallback(
+    async (
+      tool: MCPTool,
+      parameters: Record<string, any>,
+      browserProfileId?: string,
+      terminalProfileId?: string
+    ) => {
+      try {
+        const agentId = current?.id || 'default';
 
-      const body: any = {
-        params: {
-          name: tool.id,
-          arguments: parameters
+        const body: any = {
+          params: {
+            name: tool.id,
+            arguments: parameters,
+          },
+        };
+
+        // Add profile information if provided
+        if (browserProfileId || terminalProfileId) {
+          body.profiles = {};
+          if (browserProfileId) body.profiles.browser = browserProfileId;
+          if (terminalProfileId) body.profiles.terminal = terminalProfileId;
         }
-      };
 
-      // Add profile information if provided
-      if (browserProfileId || terminalProfileId) {
-        body.profiles = {};
-        if (browserProfileId) body.profiles.browser = browserProfileId;
-        if (terminalProfileId) body.profiles.terminal = terminalProfileId;
+        const result = await api.call({
+          method: 'POST',
+          path: `/agents/${agentId}/tools/execute`,
+          body,
+        });
+
+        return result;
+      } catch (error) {
+        console.error('Tool execution failed:', error);
+        throw error;
       }
-
-      const result = await api.call({
-        method: 'POST',
-        path: `/agents/${agentId}/tools/execute`,
-        body
-      });
-
-      return result;
-    } catch (error) {
-      console.error('Tool execution failed:', error);
-      throw error;
-    }
-  }, [current?.id]);
+    },
+    [current?.id]
+  );
 
   // Actions for detail panel
   const actions: ActionConfig[] = useMemo(() => {
     if (!current) return [];
 
-    const launchPhrases = resolvedExamplePhrases.length > 0
-      ? resolvedExamplePhrases
-      : current.isDefault
-        ? DEFAULT_EXAMPLE_PHRASES
-        : [];
+    const launchPhrases =
+      resolvedExamplePhrases.length > 0
+        ? resolvedExamplePhrases
+        : current.isDefault
+          ? DEFAULT_EXAMPLE_PHRASES
+          : [];
 
     // Build enhance example phrases - add evaluation feedback phrase first if evaluations exist
     const enhancePhrases: AgentExamplePhrase[] = [];
@@ -1310,7 +1394,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
       enhancePhrases.push({ phrase: 'Improve the agent based on the evaluation feedback' });
     }
     enhancePhrases.push(
-      { phrase: 'Improve the agent\'s response quality' },
+      { phrase: "Improve the agent's response quality" },
       { phrase: 'Make it handle edge cases better' }
     );
 
@@ -1321,8 +1405,12 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         variant: 'primary',
         size: 'md',
         icon: <Sparkles size={16} />,
-        onClick: () => { void handleLaunchAgent(current.id); },
-        onPhraseClick: (phrase) => { void handleLaunchAgent(current.id, phrase); },
+        onClick: () => {
+          void handleLaunchAgent(current.id);
+        },
+        onPhraseClick: phrase => {
+          void handleLaunchAgent(current.id, phrase);
+        },
         examplePhrases: launchPhrases,
         disabled: current.disabled === true,
         tooltip: current.disabled ? 'This agent is disabled in this environment' : undefined,
@@ -1332,188 +1420,202 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         label: 'Enhance',
         variant: 'secondary',
         icon: <Sparkles size={16} />,
-        onClick: () => { void handleEnhanceAgent(); },
-        onPhraseClick: (phrase) => { void handleEnhanceAgent(phrase.phrase); },
+        onClick: () => {
+          void handleEnhanceAgent();
+        },
+        onPhraseClick: phrase => {
+          void handleEnhanceAgent(phrase.phrase);
+        },
         disabled: current.isDefault || current.disabled,
         tooltip: current.disabled ? 'This agent is disabled in this environment' : undefined,
         examplePhrases: enhancePhrases,
-      }
+      },
     ];
   }, [current, handleLaunchAgent, handleEnhanceAgent, resolvedExamplePhrases, hasEvaluations]);
 
   // Footer actions configuration
   const isAnySaving = saveLoading || detailsSaveStatus === 'saving';
 
-  const leftFooterActions: FooterAction[] = current ? [
-    {
-      id: 'revert',
-      label: 'Revert',
-      variant: 'secondary',
-      onClick: handleCombinedRevert,
-      disabled: !hasAnyUnsavedChanges || isAnySaving || current.isDefault,
-      tooltip: current.isDefault ? 'Default agents cannot be changed' : undefined
-    },
-    {
-      id: 'delete',
-      label: 'Delete',
-      variant: 'danger',
-      icon: <Trash2 size={16} />,
-      onClick: handleDelete,
-      disabled: isAnySaving || current.isDefault,
-      tooltip: current.isDefault ? 'Default agents cannot be deleted' : undefined
-    }
-  ] : [];
+  const leftFooterActions: FooterAction[] = current
+    ? [
+        {
+          id: 'revert',
+          label: 'Revert',
+          variant: 'secondary',
+          onClick: handleCombinedRevert,
+          disabled: !hasAnyUnsavedChanges || isAnySaving || current.isDefault,
+          tooltip: current.isDefault ? 'Default agents cannot be changed' : undefined,
+        },
+        {
+          id: 'delete',
+          label: 'Delete',
+          variant: 'danger',
+          icon: <Trash2 size={16} />,
+          onClick: handleDelete,
+          disabled: isAnySaving || current.isDefault,
+          tooltip: current.isDefault ? 'Default agents cannot be deleted' : undefined,
+        },
+      ]
+    : [];
 
-  const rightFooterActions: FooterAction[] = current ? [
-    {
-      id: 'save',
-      label: 'Save Changes',
-      variant: 'primary',
-      onClick: handleCombinedSave,
-      disabled: !hasAnyUnsavedChanges || current.isDefault,
-      loading: isAnySaving,
-      tooltip: current.isDefault ? 'Default agents cannot be changed' : undefined
-    }
-  ] : [];
+  const rightFooterActions: FooterAction[] = current
+    ? [
+        {
+          id: 'save',
+          label: 'Save Changes',
+          variant: 'primary',
+          onClick: handleCombinedSave,
+          disabled: !hasAnyUnsavedChanges || current.isDefault,
+          loading: isAnySaving,
+          tooltip: current.isDefault ? 'Default agents cannot be changed' : undefined,
+        },
+      ]
+    : [];
 
-  const tabs: TabConfig[] = useMemo(() => [
-    {
-      id: 'details',
-      label: 'Details',
-      icon: <Settings size={16} />,
-      component: DetailsTabContent,
-      additionalProps: {
-        formData: detailsFormData,
-        onFormChange: handleDetailsFormChange,
-        onSave: handleDetailsSave,
-        onRevert: handleDetailsRevert,
-        saveStatus: detailsSaveStatus,
-        onSystemPromptChange: handleDetailsSystemPromptChange,
+  const tabs: TabConfig[] = useMemo(
+    () => [
+      {
+        id: 'details',
+        label: 'Details',
+        icon: <Settings size={16} />,
+        component: DetailsTabContent,
+        additionalProps: {
+          formData: detailsFormData,
+          onFormChange: handleDetailsFormChange,
+          onSave: handleDetailsSave,
+          onRevert: handleDetailsRevert,
+          saveStatus: detailsSaveStatus,
+          onSystemPromptChange: handleDetailsSystemPromptChange,
+        },
       },
-    },
-    {
-      id: 'tools',
-      label: 'Tools',
-      icon: <Wrench size={16} />,
-      component: ToolsTabContent,
-      additionalProps: {
-        allTools: enhancedTools,
-        toolsLoading,
-        toolsError,
-        selectedTools: selected,
-        toolIdToAgentSpecificToolContext,
-        onToggleTool: handleToggle,
-        onToolContextChange: handleToolContextChange,
-        onTestTool: handleTestTool,
-        onSave: handleSave,
-        onRevert: handleRevert,
-        saveStatus,
-        availableDelegationAgents: delegationAgents,
+      {
+        id: 'tools',
+        label: 'Tools',
+        icon: <Wrench size={16} />,
+        component: ToolsTabContent,
+        additionalProps: {
+          allTools: enhancedTools,
+          toolsLoading,
+          toolsError,
+          selectedTools: selected,
+          toolIdToAgentSpecificToolContext,
+          onToggleTool: handleToggle,
+          onToolContextChange: handleToolContextChange,
+          onTestTool: handleTestTool,
+          onSave: handleSave,
+          onRevert: handleRevert,
+          saveStatus,
+          availableDelegationAgents: delegationAgents,
+        },
       },
-    },
-    {
-      id: 'integrations',
-      label: 'Integrations',
-      icon: <Globe size={16} />,
-      component: IntegrationsTabContent,
-      additionalProps: {
-        onLaunchAgent: handleLaunchAgent,
+      {
+        id: 'integrations',
+        label: 'Integrations',
+        icon: <Globe size={16} />,
+        component: IntegrationsTabContent,
+        additionalProps: {
+          onLaunchAgent: handleLaunchAgent,
+        },
       },
-    },
-    {
-      id: 'security',
-      label: 'Security',
-      icon: <Shield size={16} />,
-      component: SecurityTabContent,
-      additionalProps: {
-        onSecurityConfigChange,
-        onSave: handleSecuritySave,
-        onRevert: handleSecurityRevert,
-        saveStatus: securitySaveStatus,
+      {
+        id: 'security',
+        label: 'Security',
+        icon: <Shield size={16} />,
+        component: SecurityTabContent,
+        additionalProps: {
+          onSecurityConfigChange,
+          onSave: handleSecuritySave,
+          onRevert: handleSecurityRevert,
+          saveStatus: securitySaveStatus,
+        },
       },
-    },
-    {
-      id: 'versions',
-      label: 'Versions',
-      icon: <Clock size={16} />,
-      component: VersionsTabContent,
-    },
-    {
-      id: 'evaluations',
-      label: 'Evaluations',
-      icon: <MessageSquare size={16} />,
-      component: EvaluationTabContent,
-    },
-  ], [
-    detailsFormData,
-    handleDetailsFormChange,
-    handleDetailsSave,
-    handleDetailsRevert,
-    detailsSaveStatus,
-    handleDetailsSystemPromptChange,
-    enhancedTools,
-    toolsLoading,
-    toolsError,
-    selected,
-    toolIdToAgentSpecificToolContext,
-    handleToggle,
-    handleToolContextChange,
-    handleTestTool,
-    handleSave,
-    handleRevert,
-    saveStatus,
-    delegationAgents,
-    handleLaunchAgent,
-    onSecurityConfigChange,
-    handleSecuritySave,
-    handleSecurityRevert,
-    securitySaveStatus,
-  ]);
+      {
+        id: 'versions',
+        label: 'Versions',
+        icon: <Clock size={16} />,
+        component: VersionsTabContent,
+      },
+      {
+        id: 'evaluations',
+        label: 'Evaluations',
+        icon: <MessageSquare size={16} />,
+        component: EvaluationTabContent,
+      },
+    ],
+    [
+      detailsFormData,
+      handleDetailsFormChange,
+      handleDetailsSave,
+      handleDetailsRevert,
+      detailsSaveStatus,
+      handleDetailsSystemPromptChange,
+      enhancedTools,
+      toolsLoading,
+      toolsError,
+      selected,
+      toolIdToAgentSpecificToolContext,
+      handleToggle,
+      handleToolContextChange,
+      handleTestTool,
+      handleSave,
+      handleRevert,
+      saveStatus,
+      delegationAgents,
+      handleLaunchAgent,
+      onSecurityConfigChange,
+      handleSecuritySave,
+      handleSecurityRevert,
+      securitySaveStatus,
+    ]
+  );
 
   // Custom render function for agent list items
-  const renderAgentItem = React.useCallback((agent: AgentListItem, isSelected: boolean, onClick: () => void) => (
-    <div
-      key={agent.id}
-      className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
-        isSelected
-          ? 'sidebar-selected text-white shadow-lg'
-          : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
-      }`}
-      onClick={onClick}
-    >
-      <div className="flex items-start gap-3 relative">
-        {/* Online Status Indicator */}
-        <div className="absolute top-0 right-0">
-          <AgentStatusIndicator agentId={agent.id} size="sm" />
-        </div>
-
-        {/* Agent Icon */}
-        <div
-          className={`p-2 rounded-lg ${
-            isSelected
-              ? 'bg-white/15 text-white'
-              : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
-          }`}
-        >
-          {getAgentIcon(agent)}
-        </div>
-
-        {/* Agent Content */}
-        <div className="flex-1 min-w-0 pr-6">
-          <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
-            {agent.name}
+  const renderAgentItem = React.useCallback(
+    (agent: AgentListItem, isSelected: boolean, onClick: () => void) => (
+      <div
+        key={agent.id}
+        className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
+          isSelected
+            ? 'sidebar-selected text-white shadow-lg'
+            : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
+        }`}
+        onClick={onClick}
+      >
+        <div className="flex items-start gap-3 relative">
+          {/* Online Status Indicator */}
+          <div className="absolute top-0 right-0">
+            <AgentStatusIndicator agentId={agent.id} size="sm" />
           </div>
+
+          {/* Agent Icon */}
           <div
-            className={`text-xs leading-relaxed line-clamp-2 ${
-              isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
+            className={`p-2 rounded-lg ${
+              isSelected
+                ? 'bg-white/15 text-white'
+                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
             }`}
           >
-            {agent.description}
+            {getAgentIcon(agent)}
+          </div>
+
+          {/* Agent Content */}
+          <div className="flex-1 min-w-0 pr-6">
+            <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
+              {agent.name}
+            </div>
+            <div
+              className={`text-xs leading-relaxed line-clamp-2 ${
+                isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
+              }`}
+            >
+              {agent.description}
+            </div>
           </div>
         </div>
       </div>
-    </div>
-  ), []);
+    ),
+    []
+  );
 
   return (
     <div className="h-full">
@@ -1528,15 +1630,18 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
               </div>
               <GradientButton
                 onClick={() => {
-                  createAgentMutation.mutate({
-                    name: 'New Agent',
-                    systemPrompt: 'You are a helpful AI assistant.',
-                    toolIds: [],
-                  }, {
-                    onSuccess: (newAgent) => {
-                      setCurrentAgent(newAgent.id);
+                  createAgentMutation.mutate(
+                    {
+                      name: 'New Agent',
+                      systemPrompt: 'You are a helpful AI assistant.',
+                      toolIds: [],
+                    },
+                    {
+                      onSuccess: newAgent => {
+                        setCurrentAgent(newAgent.id);
+                      },
                     }
-                  });
+                  );
                 }}
                 variant="primary-light"
               >
@@ -1571,7 +1676,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
               <FilterPills
                 filters={categoryFilters}
                 activeFilter={activeCategory}
-                onFilterChange={(filterId) => setActiveCategory(filterId as AgentCategoryTab)}
+                onFilterChange={filterId => setActiveCategory(filterId as AgentCategoryTab)}
               />
             </div>
           )}
@@ -1590,7 +1695,9 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
                     {searchQuery.trim() ? 'No agents match your search' : 'No agents yet'}
                   </div>
                   <div className="text-xs text-neutral-400 dark:text-neutral-500 mb-4">
-                    {searchQuery.trim() ? 'Try adjusting your search or filters' : 'Create your first agent to get started'}
+                    {searchQuery.trim()
+                      ? 'Try adjusting your search or filters'
+                      : 'Create your first agent to get started'}
                   </div>
                 </div>
               </div>
@@ -1606,7 +1713,9 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
                     <div className="space-y-2">
                       {filteredGroupedAgents.groups[category].map(agent => (
                         <div key={agent.id}>
-                          {renderAgentItem(agent, currentAgentId === agent.id, () => setCurrentAgent(agent.id))}
+                          {renderAgentItem(agent, currentAgentId === agent.id, () =>
+                            setCurrentAgent(agent.id)
+                          )}
                         </div>
                       ))}
                     </div>
@@ -1627,14 +1736,18 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
             title={current?.name || 'Agent'}
             subtitle={current?.shortDescription || 'AI Agent Configuration'}
             subtitleClassName="text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed line-clamp-2"
-            quickActions={current ? [
-              {
-                id: 'clone',
-                icon: <Copy size={14} />,
-                onClick: () => setShowCloneModal(true),
-                title: 'Clone agent'
-              }
-            ] : []}
+            quickActions={
+              current
+                ? [
+                    {
+                      id: 'clone',
+                      icon: <Copy size={14} />,
+                      onClick: () => setShowCloneModal(true),
+                      title: 'Clone agent',
+                    },
+                  ]
+                : []
+            }
             emptyStateTitle="Select an agent"
             emptyStateDescription="Choose an agent from the list to view its details and configuration"
             headerPaddingClassName="px-6 sm:px-8 lg:px-12"
@@ -1689,7 +1802,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
                       shortDescription: current.shortDescription || '',
                       categories: current.categories || [],
                       securityConfig: current.securityConfig || {},
-                      examplePhrases: current.examplePhrases || []
+                      examplePhrases: current.examplePhrases || [],
                     });
                     setCurrentAgent(newAgent.id);
                     setShowCloneModal(false);
@@ -1721,13 +1834,22 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
         shouldPrefillInitialMessage={false}
         initialSession={enhanceSessionInitialSession}
         messagePlaceholder="Example: Craft an agent that triages customer feedback and files crisp bug reports."
-        enhancementTarget={enhanceSessionInitialMessage.includes('AGENT_INTERFACE_REFERENCE') && current ? {
-          id: current.id,
-          name: current.name || 'Untitled Agent',
-          description: current.shortDescription || current.description || agentConfig?.shortDescription || agentConfig?.description || null,
-          version: agentConfig?.version ?? null,
-          updatedAt: agentConfig?.updatedAt ?? null
-        } : null}
+        enhancementTarget={
+          enhanceSessionInitialMessage.includes('AGENT_INTERFACE_REFERENCE') && current
+            ? {
+                id: current.id,
+                name: current.name || 'Untitled Agent',
+                description:
+                  current.shortDescription ||
+                  current.description ||
+                  agentConfig?.shortDescription ||
+                  agentConfig?.description ||
+                  null,
+                version: agentConfig?.version ?? null,
+                updatedAt: agentConfig?.updatedAt ?? null,
+              }
+            : null
+        }
       />
 
       {/* Tool Test Modal */}

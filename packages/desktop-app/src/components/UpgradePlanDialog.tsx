@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 
 import { Building, Check, Crown, LogIn, Settings, Star, Users } from 'lucide-react';
+
 import api from '../hooks/api';
 import { useAuth } from '../hooks/useAuth';
 import { UserTier, useSubscriptionSync } from '../hooks/useUser';
@@ -38,13 +39,9 @@ const planOptions: PlanOption[] = [
     tier: 'free',
     price: '$0/month',
     description: 'Basic features for quick trials',
-    features: [
-      'For testing only',
-      'No commercialization allowed',
-      'Trial expires in 2 weeks'
-    ],
+    features: ['For testing only', 'No commercialization allowed', 'Trial expires in 2 weeks'],
     icon: <Star className="h-6 w-6" />,
-    gradient: 'from-gray-400 to-gray-500'
+    gradient: 'from-gray-400 to-gray-500',
   },
   {
     id: 'Pro',
@@ -52,13 +49,10 @@ const planOptions: PlanOption[] = [
     tier: 'pro',
     price: '$5/month',
     description: 'For individual creators and power users',
-    features: [
-      'Agents can be enabled for use anywhere',
-      'No commercialization allowed',
-    ],
+    features: ['Agents can be enabled for use anywhere', 'No commercialization allowed'],
     icon: <Crown className="h-6 w-6" />,
     gradient: 'from-blue-400 to-indigo-500',
-    isPopular: true
+    isPopular: true,
   },
   {
     id: 'Business',
@@ -71,21 +65,22 @@ const planOptions: PlanOption[] = [
       'No commercialization allowed',
     ],
     icon: <Users className="h-6 w-6" />,
-    gradient: 'from-purple-400 to-pink-500'
+    gradient: 'from-purple-400 to-pink-500',
   },
   {
     id: 'Enterprise',
     name: 'Enterprise Plan',
     tier: 'enterprise',
     price: '$50/month per seat',
-    description: 'Comprehensive solution for large organizations. Minimum of 20 seats and 1 year commitment',
+    description:
+      'Comprehensive solution for large organizations. Minimum of 20 seats and 1 year commitment',
     features: [
       'Full rights to resell, license, or embed agents into commercial offerings',
       'Self hosting and on premise management',
     ],
     icon: <Building className="h-6 w-6" />,
-    gradient: 'from-amber-400 to-orange-500'
-  }
+    gradient: 'from-amber-400 to-orange-500',
+  },
 ];
 
 export function UpgradePlanDialog({
@@ -94,7 +89,7 @@ export function UpgradePlanDialog({
   className = '',
   size = 'md',
   variant = 'primary',
-  children
+  children,
 }: UpgradePlanDialogProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [isProcessingCheckout, setIsProcessingCheckout] = useState(false);
@@ -191,7 +186,9 @@ export function UpgradePlanDialog({
     >
       <div className="mb-4">
         <p className="text-sm text-blue-100/70">
-          {isAuthenticated ? 'Choose the plan that best fits your needs' : 'Sign in to access premium plans and features'}
+          {isAuthenticated
+            ? 'Choose the plan that best fits your needs'
+            : 'Sign in to access premium plans and features'}
         </p>
       </div>
       {!isAuthenticated ? (
@@ -200,9 +197,7 @@ export function UpgradePlanDialog({
           <div className="inline-flex p-4 rounded-full bg-gradient-to-r from-blue-400 to-indigo-500 text-white mb-6">
             <LogIn className="h-8 w-8" />
           </div>
-          <h3 className="text-xl font-bold text-blue-100 mb-4">
-            Sign In Required
-          </h3>
+          <h3 className="text-xl font-bold text-blue-100 mb-4">Sign In Required</h3>
           <p className="text-blue-100/70 mb-8 max-w-md mx-auto">
             To upgrade your plan and access premium features, please sign in to your account first.
           </p>
@@ -220,7 +215,7 @@ export function UpgradePlanDialog({
       ) : (
         // Plan Grid (only show when authenticated)
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-          {availablePlans.map((plan) => {
+          {availablePlans.map(plan => {
             const canUpgrade = canUpgradeTo(plan);
             const canDowngrade = canDowngradeTo(plan);
             const isCurrent = isCurrentPlan(plan);
@@ -245,18 +240,14 @@ export function UpgradePlanDialog({
                 <div className="p-6 flex-1 flex flex-col">
                   {/* Plan Header */}
                   <div className="text-center mb-6">
-                    <div className={`inline-flex p-3 rounded-xl bg-gradient-to-r ${plan.gradient} text-white mb-4`}>
+                    <div
+                      className={`inline-flex p-3 rounded-xl bg-gradient-to-r ${plan.gradient} text-white mb-4`}
+                    >
                       {plan.icon}
                     </div>
-                    <h3 className="text-xl font-bold text-blue-100 mb-2">
-                      {plan.name}
-                    </h3>
-                    <div className="text-3xl font-bold text-blue-100 mb-2">
-                      {plan.price}
-                    </div>
-                    <p className="text-sm text-blue-100/70">
-                      {plan.description}
-                    </p>
+                    <h3 className="text-xl font-bold text-blue-100 mb-2">{plan.name}</h3>
+                    <div className="text-3xl font-bold text-blue-100 mb-2">{plan.price}</div>
+                    <p className="text-sm text-blue-100/70">{plan.description}</p>
                   </div>
 
                   {/* Features List */}
@@ -281,31 +272,35 @@ export function UpgradePlanDialog({
                     ) : (
                       <button
                         className="w-full mt-auto px-6 py-3 bg-slate-800/50 text-blue-100 border-2 border-blue-400/30 rounded-lg font-medium hover:bg-slate-800/70 transition-colors flex items-center justify-center gap-2"
-                          onClick={async () => {
-                            try {
-                              // Get current subscription status and receipts
-                              const [statusResponse, receiptsResponse] = await Promise.all([
-                                api.call({ method: 'GET', path: '/subscriptions/status' }),
-                                api.call({ method: 'GET', path: '/subscriptions/receipts' }).catch(() => ({ receipts: [] }))
-                              ]);
+                        onClick={async () => {
+                          try {
+                            // Get current subscription status and receipts
+                            const [statusResponse, receiptsResponse] = await Promise.all([
+                              api.call({ method: 'GET', path: '/subscriptions/status' }),
+                              api
+                                .call({ method: 'GET', path: '/subscriptions/receipts' })
+                                .catch(() => ({ receipts: [] })),
+                            ]);
 
-                              // Show subscription management information in an alert
-                              // This could be enhanced with a proper management modal in the future
-                              const subscription = statusResponse.subscription;
-                              const receipts = receiptsResponse.receipts || [];
+                            // Show subscription management information in an alert
+                            // This could be enhanced with a proper management modal in the future
+                            const subscription = statusResponse.subscription;
+                            const receipts = receiptsResponse.receipts || [];
 
-                              const message = `Current Subscription: ${subscription.plan}
+                            const message = `Current Subscription: ${subscription.plan}
 Status: ${subscription.isActive ? 'Active' : 'Inactive'}
 ${subscription.planExpirationDate ? `Expires: ${new Date(subscription.planExpirationDate).toLocaleDateString()}` : ''}
 ${receipts.length > 0 ? `\nRecent Receipts: ${receipts.length} available` : ''}
 
 To manage payment methods or cancel your subscription, please contact support@aglit.ai`;
 
-                              alert(message);
-                            } catch (error: any) {
-                              console.error('Failed to get subscription info:', error);
-                              alert('Unable to load subscription information. Please try again or contact support@aglit.ai');
-                            }
+                            alert(message);
+                          } catch (error: any) {
+                            console.error('Failed to get subscription info:', error);
+                            alert(
+                              'Unable to load subscription information. Please try again or contact support@aglit.ai'
+                            );
+                          }
                         }}
                       >
                         <Settings className="h-4 w-4" />
@@ -319,15 +314,23 @@ To manage payment methods or cancel your subscription, please contact support@ag
                       className="w-full mt-auto flex items-center justify-center gap-2"
                       onClick={async () => {
                         try {
-                          console.log(`🔄 [UpgradePlanDialog] Attempting to upgrade from ${currentPlan} to ${plan.id}`);
+                          console.log(
+                            `🔄 [UpgradePlanDialog] Attempting to upgrade from ${currentPlan} to ${plan.id}`
+                          );
                           setIsProcessingCheckout(true);
                           setCheckoutPlan(plan.name);
 
                           // Always use checkout flow for both new subscriptions and upgrades
-                          const response = await api.call<{ url?: string; errorCode?: string; error?: string; requiresReauth?: boolean; message?: string }>({
+                          const response = await api.call<{
+                            url?: string;
+                            errorCode?: string;
+                            error?: string;
+                            requiresReauth?: boolean;
+                            message?: string;
+                          }>({
                             method: 'POST',
                             path: '/subscriptions/checkout',
-                            body: { plan: plan.id }
+                            body: { plan: plan.id },
                           });
 
                           if (response.url) {
@@ -335,7 +338,9 @@ To manage payment methods or cancel your subscription, please contact support@ag
                             window.open(response.url, '_blank');
                             // Don't close dialog - keep it open while user completes checkout
                           } else if (response.errorCode === 'INVALID_UPGRADE') {
-                            alert(`You cannot upgrade to ${plan.name} because you already have this plan or a higher tier. Please refresh the page to see your current subscription status.`);
+                            alert(
+                              `You cannot upgrade to ${plan.name} because you already have this plan or a higher tier. Please refresh the page to see your current subscription status.`
+                            );
                             setIsProcessingCheckout(false);
                             setCheckoutPlan(null);
                           } else {
@@ -383,15 +388,23 @@ To manage payment methods or cancel your subscription, please contact support@ag
                       className="w-full mt-auto flex items-center justify-center gap-2"
                       onClick={async () => {
                         try {
-                          console.log(`🔽 [UpgradePlanDialog] Attempting to downgrade from ${currentPlan} to ${plan.id}`);
+                          console.log(
+                            `🔽 [UpgradePlanDialog] Attempting to downgrade from ${currentPlan} to ${plan.id}`
+                          );
                           setIsProcessingCheckout(true);
                           setCheckoutPlan(plan.name);
 
                           // Use checkout flow for downgrades too
-                          const response = await api.call<{ url?: string; errorCode?: string; error?: string; requiresReauth?: boolean; message?: string }>({
+                          const response = await api.call<{
+                            url?: string;
+                            errorCode?: string;
+                            error?: string;
+                            requiresReauth?: boolean;
+                            message?: string;
+                          }>({
                             method: 'POST',
                             path: '/subscriptions/checkout',
-                            body: { plan: plan.id }
+                            body: { plan: plan.id },
                           });
 
                           if (response.url) {
@@ -399,7 +412,9 @@ To manage payment methods or cancel your subscription, please contact support@ag
                             window.open(response.url, '_blank');
                             // Don't close dialog - keep it open while user completes checkout
                           } else if (response.errorCode === 'INVALID_UPGRADE') {
-                            alert(`You cannot downgrade to ${plan.name} at this time. Please contact support@aglit.ai for assistance with plan changes.`);
+                            alert(
+                              `You cannot downgrade to ${plan.name} at this time. Please contact support@aglit.ai for assistance with plan changes.`
+                            );
                             setIsProcessingCheckout(false);
                             setCheckoutPlan(null);
                           } else {
@@ -462,7 +477,8 @@ To manage payment methods or cancel your subscription, please contact support@ag
                 Processing {checkoutPlan} Upgrade
               </h3>
               <p className="text-sm text-blue-100/70">
-                Please complete the checkout in the new window. This dialog will remain open until you finish or close it.
+                Please complete the checkout in the new window. This dialog will remain open until
+                you finish or close it.
               </p>
             </div>
           </div>
@@ -472,9 +488,7 @@ To manage payment methods or cancel your subscription, please contact support@ag
       {/* Footer */}
       <div className="mt-6 pt-4 border-t border-blue-400/20">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="text-xs text-blue-100/60">
-            Questions? Contact support@aglit.ai
-          </div>
+          <div className="text-xs text-blue-100/60">Questions? Contact support@aglit.ai</div>
           <button
             onClick={closeDialog}
             className="text-sm text-blue-100/70 hover:text-blue-100 transition-colors"
@@ -493,7 +507,7 @@ export function UpgradeButton({
   className = '',
   size = 'md',
   variant = 'primary',
-  children
+  children,
 }: Omit<UpgradePlanDialogProps, 'currentPlan'>) {
   const [isOpen, setIsOpen] = useState(false);
 

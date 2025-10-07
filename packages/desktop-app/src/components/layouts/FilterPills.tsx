@@ -1,4 +1,5 @@
 import React from 'react';
+
 import { FilterPill } from './types';
 
 interface FilterPillsProps {
@@ -15,7 +16,7 @@ export function FilterPills({
   filters,
   activeFilter,
   onFilterChange,
-  className = ''
+  className = '',
 }: FilterPillsProps) {
   return (
     <div className={`overflow-x-auto scrollbar-hide ${className}`}>

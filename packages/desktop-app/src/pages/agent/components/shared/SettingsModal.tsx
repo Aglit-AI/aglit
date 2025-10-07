@@ -21,17 +21,10 @@ export function SettingsModal({
   canSave,
 }: SettingsModalProps) {
   return (
-    <Dialog
-      isOpen={isOpen}
-      onClose={onClose}
-      title="Agent Settings"
-      maxWidth="sm"
-    >
+    <Dialog isOpen={isOpen} onClose={onClose} title="Agent Settings" maxWidth="sm">
       {/* Content */}
       <div className="mb-6">
-        <label className="block text-sm font-medium text-blue-100/80 mb-2">
-          Agent Name
-        </label>
+        <label className="block text-sm font-medium text-blue-100/80 mb-2">Agent Name</label>
         <input
           type="text"
           value={editingName}

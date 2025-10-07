@@ -8,7 +8,7 @@ import { MCPTool } from '../types/toolTypes';
 import {
   CustomConversationTag,
   RecentConversationContext,
-  RecentConversationsPanel
+  RecentConversationsPanel,
 } from './RecentConversationsPanel';
 
 export interface AgentHighlight {
@@ -113,11 +113,12 @@ const normalizeToolExamplePhrases = (highlight: ToolHighlight | undefined): stri
     if (!entry) {
       return;
     }
-    const normalized = typeof entry === 'string'
-      ? entry.trim()
-      : typeof entry === 'object' && typeof (entry as { phrase?: string }).phrase === 'string'
-        ? (entry as { phrase: string }).phrase.trim()
-        : '';
+    const normalized =
+      typeof entry === 'string'
+        ? entry.trim()
+        : typeof entry === 'object' && typeof (entry as { phrase?: string }).phrase === 'string'
+          ? (entry as { phrase: string }).phrase.trim()
+          : '';
 
     if (!normalized) {
       return;
@@ -133,21 +134,19 @@ const normalizeToolExamplePhrases = (highlight: ToolHighlight | undefined): stri
   return collected.slice(0, MAX_PHRASE_ENTRIES);
 };
 
-const toConversationSummary = (
-  id: string,
-  params: SummaryOverrides
-): ConversationSummary => {
+const toConversationSummary = (id: string, params: SummaryOverrides): ConversationSummary => {
   const now = new Date();
   return {
     id,
     agentId: params.agentId ?? 'unknown-agent',
     agentName: params.agentName ?? 'Agent',
     title: params.title ?? 'Live Test',
-    lastActivity: params.lastActivity instanceof Date
-      ? params.lastActivity
-      : params.lastActivity
-        ? new Date(params.lastActivity)
-        : now,
+    lastActivity:
+      params.lastActivity instanceof Date
+        ? params.lastActivity
+        : params.lastActivity
+          ? new Date(params.lastActivity)
+          : now,
     messageCount: params.messageCount ?? 0,
     toolExecutionCount: params.toolExecutionCount ?? 0,
     hasErrors: params.hasErrors ?? false,
@@ -196,9 +195,10 @@ export function LiveTestPanel({
     const agentName = agentHighlight.agent.name || 'Agent';
     const updatedAt = agentHighlight.agent.updatedAt || agentHighlight.timestamp;
     const baseId = `agent-test:${agentHighlight.agent.id || 'unknown'}`;
-    const basePreview = agentHighlight.changeType === 'created'
-      ? `Validate the newly proposed configuration for ${agentName}.`
-      : `Confirm the updated behaviour for ${agentName}.`;
+    const basePreview =
+      agentHighlight.changeType === 'created'
+        ? `Validate the newly proposed configuration for ${agentName}.`
+        : `Confirm the updated behaviour for ${agentName}.`;
 
     const entries: CustomEntry[] = [];
 
@@ -253,9 +253,10 @@ export function LiveTestPanel({
     const toolName = toolHighlight.tool.name || toolHighlight.tool.id || 'Tool';
     const updatedAt = toolHighlight.tool.updatedAt || toolHighlight.timestamp;
     const baseId = `tool-test:${toolHighlight.tool.id || 'unknown'}`;
-    const basePreview = toolHighlight.changeType === 'created'
-      ? `Run the new ${toolName} before approving.`
-      : `Re-test ${toolName} with the latest updates.`;
+    const basePreview =
+      toolHighlight.changeType === 'created'
+        ? `Run the new ${toolName} before approving.`
+        : `Re-test ${toolName} with the latest updates.`;
 
     const entries: CustomEntry[] = [];
 
@@ -332,11 +333,8 @@ export function LiveTestPanel({
     childRecords.forEach(record => {
       const sessionId = record.childSessionId || null;
       const agentName = record.childAgentName || record.targetAgentName || 'Delegated agent';
-      const statusLabel = record.status === 'completed'
-        ? 'Completed'
-        : sessionId
-          ? 'In progress'
-          : 'Starting…';
+      const statusLabel =
+        record.status === 'completed' ? 'Completed' : sessionId ? 'In progress' : 'Starting…';
 
       entries.push({
         summary: toConversationSummary(`delegation-child:${record.id}`, {
@@ -376,9 +374,8 @@ export function LiveTestPanel({
         const metadata = context.metadata as Record<string, unknown>;
 
         if (context.customTag === 'agent-test' && agentHighlight && onTestAgent) {
-          const initialMessage = typeof metadata.initialMessage === 'string'
-            ? metadata.initialMessage.trim()
-            : '';
+          const initialMessage =
+            typeof metadata.initialMessage === 'string' ? metadata.initialMessage.trim() : '';
           onTestAgent(agentHighlight.agent, initialMessage || undefined);
           return;
         }
@@ -392,7 +389,8 @@ export function LiveTestPanel({
           (context.customTag === 'delegation-child' || context.customTag === 'delegation-parent') &&
           onNavigateToSession
         ) {
-          const targetSessionId = typeof metadata.sessionId === 'string' ? metadata.sessionId : undefined;
+          const targetSessionId =
+            typeof metadata.sessionId === 'string' ? metadata.sessionId : undefined;
           const agentId = typeof metadata.agentId === 'string' ? metadata.agentId : undefined;
           if (targetSessionId) {
             onNavigateToSession(targetSessionId, agentId);
@@ -455,7 +453,8 @@ export function LiveTestPanel({
 
       {showEmptyState && (
         <div className="px-4 pb-4 text-[11px] text-blue-200/60">
-          Once you propose an update or delegate to another agent, quick-launch chats will appear here.
+          Once you propose an update or delegate to another agent, quick-launch chats will appear
+          here.
         </div>
       )}
     </div>

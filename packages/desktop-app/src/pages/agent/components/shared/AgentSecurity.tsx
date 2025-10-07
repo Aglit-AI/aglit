@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 
+import { AgentSecurityConfig, TerminalProfile } from '@aglit-ai/types';
 import { Globe, Terminal } from 'lucide-react';
 
-import { AgentSecurityConfig, TerminalProfile } from '@aglit-ai/types';
 import { GradientButton } from '../../../../components/GradientButton';
 import api from '../../../../hooks/api';
 import { Agent } from '../../../../stores/agentStore';
@@ -48,9 +48,7 @@ export function AgentSecurity({
     return (
       <div className="flex-1 min-h-0 flex flex-col">
         <div className="flex items-center justify-center py-16">
-          <div className="text-sm text-neutral-600 dark:text-neutral-400">
-            No agent selected
-          </div>
+          <div className="text-sm text-neutral-600 dark:text-neutral-400">No agent selected</div>
         </div>
       </div>
     );
@@ -73,7 +71,7 @@ export function AgentSecurity({
     const updatedConfig = {
       ...(agent.securityConfig || {}),
       browserProfileId: agent.securityConfig?.browserProfileId || 'browser-profile-no-sandbox',
-      terminalProfileId: agent.securityConfig?.terminalProfileId || 'terminal-profile-no-sandbox'
+      terminalProfileId: agent.securityConfig?.terminalProfileId || 'terminal-profile-no-sandbox',
     };
 
     onSecurityConfigChange(updatedConfig);
@@ -87,7 +85,10 @@ export function AgentSecurity({
 
       // Load browser profiles
       try {
-        const browserResponse = await api.call<{ profiles: any[] }>({ method: 'GET', path: '/browser-profiles/' });
+        const browserResponse = await api.call<{ profiles: any[] }>({
+          method: 'GET',
+          path: '/browser-profiles/',
+        });
         setBrowserProfiles(browserResponse.profiles || []);
       } catch (browserError) {
         console.warn('Browser profiles not available:', browserError);
@@ -96,7 +97,10 @@ export function AgentSecurity({
 
       // Load terminal profiles
       try {
-        const terminalResponse = await api.call<{ profiles: any[] }>({ method: 'GET', path: '/terminals/profiles' });
+        const terminalResponse = await api.call<{ profiles: any[] }>({
+          method: 'GET',
+          path: '/terminals/profiles',
+        });
         setTerminalProfiles(terminalResponse.profiles || []);
       } catch (terminalError: any) {
         // Silently handle 404 - terminal profiles feature not implemented yet
@@ -149,14 +153,8 @@ export function AgentSecurity({
         <div className="flex items-center justify-center py-16">
           <div className="text-center max-w-md">
             <div className="text-sm text-red-600 font-medium mb-2">Error loading profiles</div>
-            <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-4">
-              {error}
-            </div>
-            <GradientButton
-              onClick={loadProfiles}
-              variant="primary-light"
-              size="sm"
-            >
+            <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-4">{error}</div>
+            <GradientButton onClick={loadProfiles} variant="primary-light" size="sm">
               Retry
             </GradientButton>
           </div>
@@ -179,14 +177,20 @@ export function AgentSecurity({
           Select which browser profile to use for web automation tasks
         </p>
         <select
-          value={agent.securityConfig?.browserProfileId ?? browserProfiles.find((profile) => profile.id === DEFAULT_BROWSER_PROFILE_ID)?.id ?? browserProfiles[0]?.id ?? ''}
-          onChange={(e) => handleBrowserProfileChange(e.target.value)}
+          value={
+            agent.securityConfig?.browserProfileId ??
+            browserProfiles.find(profile => profile.id === DEFAULT_BROWSER_PROFILE_ID)?.id ??
+            browserProfiles[0]?.id ??
+            ''
+          }
+          onChange={e => handleBrowserProfileChange(e.target.value)}
           className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
           disabled={disabled || browserProfiles.length === 0}
         >
-          {browserProfiles.map((profile) => (
+          {browserProfiles.map(profile => (
             <option key={profile.id} value={profile.id}>
-              {profile.name}{profile.description ? ` • ${profile.description}` : ''}
+              {profile.name}
+              {profile.description ? ` • ${profile.description}` : ''}
             </option>
           ))}
         </select>
@@ -210,12 +214,13 @@ export function AgentSecurity({
         </p>
         <select
           value={(agent.securityConfig || {}).terminalProfileId || ''}
-          onChange={(e) => handleTerminalProfileChange(e.target.value)}
+          onChange={e => handleTerminalProfileChange(e.target.value)}
           className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
         >
-          {terminalProfiles.map((profile) => (
+          {terminalProfiles.map(profile => (
             <option key={profile.id} value={profile.id}>
-              {profile.name}{profile.description ? ` • ${profile.description}` : ''}
+              {profile.name}
+              {profile.description ? ` • ${profile.description}` : ''}
             </option>
           ))}
         </select>

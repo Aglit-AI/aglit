@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+
 import { useSubscriptionClear } from './useUser';
 
 export interface User {
@@ -29,7 +30,9 @@ export function useAuth(): UseAuthResult {
   const clearSubscriptionData = useSubscriptionClear();
 
   const resolveElectronInvoke = useCallback(() => {
-    const electronAPI = window.electronAPI as { invoke?: (channel: string, request: any) => Promise<any> } | undefined;
+    const electronAPI = window.electronAPI as
+      | { invoke?: (channel: string, request: any) => Promise<any> }
+      | undefined;
     if (!electronAPI?.invoke) {
       throw new Error('Electron IPC invoke not available in this environment');
     }
@@ -74,7 +77,7 @@ export function useAuth(): UseAuthResult {
       await invoke('api', {
         method: 'POST',
         path: '/system/open-external',
-        body: { url: response.authUrl }
+        body: { url: response.authUrl },
       });
 
       // Poll for authentication completion
@@ -146,6 +149,6 @@ export function useAuth(): UseAuthResult {
     isAuthenticated: user !== null,
     signIn,
     signOut,
-    checkAuth
+    checkAuth,
   };
 }

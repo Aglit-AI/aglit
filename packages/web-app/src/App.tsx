@@ -1,7 +1,8 @@
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { Route, BrowserRouter as Router, Routes } from 'react-router-dom';
+
 import { HomePage } from './pages/HomePage';
-import SubscriptionSuccessPage from './pages/SubscriptionSuccessPage';
 import SubscriptionCancelledPage from './pages/SubscriptionCancelledPage';
+import SubscriptionSuccessPage from './pages/SubscriptionSuccessPage';
 
 // Main application component
 function App() {

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+
 import { Download, Monitor, Smartphone } from 'lucide-react';
 
 interface Platform {
@@ -28,15 +29,15 @@ export function DownloadSection() {
       icon: <Monitor className="w-6 h-6" />,
       downloadUrl: '#', // Replace with actual download URL
       version: 'v0.3.2',
-      fileSize: '125 MB'
+      fileSize: '125 MB',
     },
     {
       name: 'Windows',
       icon: <Smartphone className="w-6 h-6" />,
       downloadUrl: '#', // Replace with actual download URL
       version: 'v0.3.2',
-      fileSize: '89 MB'
-    }
+      fileSize: '89 MB',
+    },
   ];
 
   const handleDownload = (platform: Platform) => {
@@ -52,7 +53,7 @@ export function DownloadSection() {
       </h2>
 
       <div className="grid gap-6 md:grid-cols-2 max-w-4xl">
-        {platforms.map((platform) => {
+        {platforms.map(platform => {
           const isRecommended =
             (currentPlatform === 'mac' && platform.name === 'macOS') ||
             (currentPlatform === 'windows' && platform.name === 'Windows');
@@ -63,17 +64,12 @@ export function DownloadSection() {
               key={platform.name}
               className={`
                 relative overflow-hidden rounded-3xl p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-xl
-                ${isRecommended
-                  ? 'glass-card ring-2 ring-sky-400/50'
-                  : 'glass-card'
-                }
+                ${isRecommended ? 'glass-card ring-2 ring-sky-400/50' : 'glass-card'}
               `}
             >
               {isRecommended && (
                 <div className="absolute top-4 right-4">
-                  <span className="accent-chip px-2 py-1 text-xs font-medium">
-                    Recommended
-                  </span>
+                  <span className="accent-chip px-2 py-1 text-xs font-medium">Recommended</span>
                 </div>
               )}
 
@@ -101,11 +97,12 @@ export function DownloadSection() {
                     aria-disabled={isComingSoon}
                     className={`
                       mt-4 inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all duration-300
-                      ${isComingSoon
-                        ? 'border border-neutral-200 bg-white text-neutral-500 opacity-70 cursor-not-allowed dark:border-neutral-700 dark:bg-neutral-900/40 dark:text-neutral-400'
-                        : isRecommended
-                        ? 'accent-button'
-                        : 'border border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:text-neutral-900 dark:border-neutral-700 dark:bg-neutral-900/40 dark:text-neutral-200 dark:hover:border-neutral-600'
+                      ${
+                        isComingSoon
+                          ? 'border border-neutral-200 bg-white text-neutral-500 opacity-70 cursor-not-allowed dark:border-neutral-700 dark:bg-neutral-900/40 dark:text-neutral-400'
+                          : isRecommended
+                            ? 'accent-button'
+                            : 'border border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:text-neutral-900 dark:border-neutral-700 dark:bg-neutral-900/40 dark:text-neutral-200 dark:hover:border-neutral-600'
                       }
                     `}
                   >

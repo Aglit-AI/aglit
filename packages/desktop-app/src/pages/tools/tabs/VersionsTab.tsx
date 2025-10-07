@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
+
 import { AlertCircle, Clock, Download, RotateCcw, Trash2 } from 'lucide-react';
+
 import api from '../../../hooks/api';
 
 interface Version {
@@ -45,7 +47,7 @@ export function VersionsTab({ tool }: VersionsTabProps) {
 
       const response = await api.call({
         method: 'GET',
-        path: `/user/tools/${tool.id}/versions`
+        path: `/user/tools/${tool.id}/versions`,
       });
 
       setVersions(response.versions || []);
@@ -69,7 +71,7 @@ export function VersionsTab({ tool }: VersionsTabProps) {
       await api.call({
         method: 'POST',
         path: `/user/tools/${tool.id}/rollback`,
-        body: { version }
+        body: { version },
       });
 
       // Reload versions to show updated state
@@ -94,7 +96,7 @@ export function VersionsTab({ tool }: VersionsTabProps) {
       await api.call({
         method: 'DELETE',
         path: `/user/tools/${tool.id}`,
-        body: { version }
+        body: { version },
       });
 
       // Reload versions to show updated state
@@ -120,7 +122,8 @@ export function VersionsTab({ tool }: VersionsTabProps) {
             No Version History
           </h3>
           <p className="text-sm text-neutral-500 dark:text-neutral-400">
-            Version history is only available for custom tools. Built-in tools don't have version tracking.
+            Version history is only available for custom tools. Built-in tools don't have version
+            tracking.
           </p>
         </div>
       </div>
@@ -146,9 +149,7 @@ export function VersionsTab({ tool }: VersionsTabProps) {
           <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-2">
             Failed to Load Versions
           </h3>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400 mb-4">
-            {error}
-          </p>
+          <p className="text-sm text-neutral-500 dark:text-neutral-400 mb-4">{error}</p>
           <button
             onClick={loadVersions}
             className="px-4 py-2 bg-sky-500 text-white rounded-lg hover:bg-sky-600 transition-colors"
@@ -184,12 +185,13 @@ export function VersionsTab({ tool }: VersionsTabProps) {
             Version History
           </h3>
           <p className="text-sm text-neutral-600 dark:text-neutral-400">
-            Track changes and manage versions of your custom tool. You can rollback to any previous version.
+            Track changes and manage versions of your custom tool. You can rollback to any previous
+            version.
           </p>
         </div>
 
         <div className="space-y-4">
-          {versions.map((version) => (
+          {versions.map(version => (
             <div
               key={version.version}
               className={`border rounded-lg p-4 ${
@@ -213,7 +215,8 @@ export function VersionsTab({ tool }: VersionsTabProps) {
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm text-neutral-600 dark:text-neutral-400 mb-3">
                     <div>
-                      <span className="font-medium">Tool Name:</span> {version.tool.displayName || version.tool.name}
+                      <span className="font-medium">Tool Name:</span>{' '}
+                      {version.tool.displayName || version.tool.name}
                     </div>
                     <div>
                       <span className="font-medium">Type:</span> {version.tool.type}
@@ -222,7 +225,8 @@ export function VersionsTab({ tool }: VersionsTabProps) {
                       <span className="font-medium">Created:</span> {formatDate(version.createdAt)}
                     </div>
                     <div>
-                      <span className="font-medium">Last Updated:</span> {formatDate(version.updatedAt)}
+                      <span className="font-medium">Last Updated:</span>{' '}
+                      {formatDate(version.updatedAt)}
                     </div>
                   </div>
 

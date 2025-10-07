@@ -2,8 +2,8 @@ import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { Code, Eye, Globe, Play, Sparkles, Terminal, X } from 'lucide-react';
-import { MarkdownRenderer, hasMarkdownMimeType } from '../../components/MarkdownRenderer';
 
+import { MarkdownRenderer, hasMarkdownMimeType } from '../../components/MarkdownRenderer';
 import { TabContent } from '../../components/layouts/TabContent';
 import api from '../../hooks/api';
 import { MCPTool } from '../../types/toolTypes';
@@ -83,15 +83,14 @@ export function ToolTestModal({
       if (loadBrowserProfiles) {
         const browserData = await api.call({
           method: 'GET',
-          path: '/browser-profiles'
+          path: '/browser-profiles',
         });
         const profiles: BrowserProfile[] = browserData.profiles || [];
         setBrowserProfiles(profiles);
 
         const activeBrowser = profiles.find((p: BrowserProfile) => p.isActive);
-        const defaultBrowser = activeBrowser
-          || profiles.find((p) => p.id === DEFAULT_BROWSER_PROFILE_ID)
-          || profiles[0];
+        const defaultBrowser =
+          activeBrowser || profiles.find(p => p.id === DEFAULT_BROWSER_PROFILE_ID) || profiles[0];
         setSelectedBrowserProfile(defaultBrowser?.id ?? '');
       } else {
         setBrowserProfiles([]);
@@ -101,7 +100,7 @@ export function ToolTestModal({
       if (loadTerminalProfiles) {
         const terminalData = await api.call({
           method: 'GET',
-          path: '/terminals/profiles'
+          path: '/terminals/profiles',
         });
         const terminalList: TerminalProfile[] = terminalData.profiles || [];
         setTerminalProfiles(terminalList);
@@ -188,7 +187,8 @@ export function ToolTestModal({
     if (tool && isOpen) {
       const exampleParams = getExampleParameters(tool);
       const { sanitizedParams, extractedSessionId } = extractSessionIdFromParameters(exampleParams);
-      const defaultSessionId = extractedSessionId || (isBrowserTool || isTerminalTool ? 'default' : '');
+      const defaultSessionId =
+        extractedSessionId || (isBrowserTool || isTerminalTool ? 'default' : '');
 
       setParameters(sanitizedParams);
       setSessionId(defaultSessionId);
@@ -224,12 +224,16 @@ export function ToolTestModal({
     setError(null);
 
     try {
-      const preparedParameters = prepareParametersWithSession(parameters, sessionParamKeys, sessionId);
+      const preparedParameters = prepareParametersWithSession(
+        parameters,
+        sessionParamKeys,
+        sessionId
+      );
       const result = await onExecuteTool(
         tool,
         preparedParameters,
-        isBrowserTool ? (selectedBrowserProfile || undefined) : undefined,
-        isTerminalTool ? (selectedTerminalProfile || undefined) : undefined,
+        isBrowserTool ? selectedBrowserProfile || undefined : undefined,
+        isTerminalTool ? selectedTerminalProfile || undefined : undefined,
         sessionId || undefined
       );
       setResult(result);
@@ -266,7 +270,10 @@ export function ToolTestModal({
   };
 
   // Flatten nested schema properties into dot notation
-  const flattenSchema = (schema: any, prefix = ''): Array<{ key: string; schema: any; required: boolean }> => {
+  const flattenSchema = (
+    schema: any,
+    prefix = ''
+  ): Array<{ key: string; schema: any; required: boolean }> => {
     if (!schema?.properties) return [];
 
     const flattened: Array<{ key: string; schema: any; required: boolean }> = [];
@@ -307,17 +314,26 @@ export function ToolTestModal({
     return current ?? '';
   };
 
-  const shouldShowSecuritySection = !hideBrowserAndTerminalProfiles && (isBrowserTool || isTerminalTool);
+  const shouldShowSecuritySection =
+    !hideBrowserAndTerminalProfiles && (isBrowserTool || isTerminalTool);
 
   return ReactDOM.createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up" onClick={onClose}>
-      <div className="relative max-w-5xl w-full h-[90vh] bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
+      onClick={onClose}
+    >
+      <div
+        className="relative max-w-5xl w-full h-[90vh] bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden flex flex-col"
+        onClick={e => e.stopPropagation()}
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
           <div className="flex-1 pr-8">
             <div className="flex items-center gap-3 mb-2">
               <Sparkles className="h-6 w-6 text-cyan-300" />
-              <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">{tool.displayName || tool.name}</h2>
+              <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
+                {tool.displayName || tool.name}
+              </h2>
             </div>
             <p className="text-sm text-blue-100/70 line-clamp-2">{tool.description}</p>
           </div>
@@ -342,57 +358,57 @@ export function ToolTestModal({
                     <h3 className="font-semibold mb-3">Parameters</h3>
                     <div className="space-y-3">
                       {visibleParams.length > 0 ? (
-                        visibleParams.map(
-                          (param) => {
-                            const currentValue = getNestedValue(parameters, param.key);
-                            return (
-                              <div key={param.key} className="space-y-1">
-                                {param.schema.type === 'boolean' ? (
-                                  <label className="flex items-center text-sm font-medium text-gray-700 dark:text-gray-300">
-                                    <input
-                                      type="checkbox"
-                                      checked={currentValue ?? false}
-                                      onChange={e => updateParameter(param.key, e.target.checked)}
-                                      className="h-4 w-4 text-blue-600 border-gray-300 dark:border-gray-600 rounded focus:ring-blue-500 focus:ring-2 mr-2"
-                                    />
-                                    {param.key}
-                                    {param.required && (
-                                      <span className="text-red-500 ml-1">*</span>
-                                    )}
-                                  </label>
-                                ) : (
-                                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                                    {param.key}
-                                    {param.required && (
-                                      <span className="text-red-500 ml-1">*</span>
-                                    )}
-                                  </label>
-                                )}
-                                <div className="relative">
-                                  {param.schema.type !== 'boolean' && (
-                                    <input
-                                      type={param.schema.type === 'number' ? 'number' : 'text'}
-                                      value={currentValue ?? ''}
-                                      onChange={e =>
-                                        updateParameter(
-                                          param.key,
-                                          param.schema.type === 'number' ? Number(e.target.value) : e.target.value
-                                        )
-                                      }
-                                      placeholder={param.schema.description || `Enter ${param.key}`}
-                                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
-                                    />
-                                  )}
-                                </div>
-                                {param.schema.description && (
-                                  <p className="text-xs text-gray-500 dark:text-gray-400">{param.schema.description}</p>
+                        visibleParams.map(param => {
+                          const currentValue = getNestedValue(parameters, param.key);
+                          return (
+                            <div key={param.key} className="space-y-1">
+                              {param.schema.type === 'boolean' ? (
+                                <label className="flex items-center text-sm font-medium text-gray-700 dark:text-gray-300">
+                                  <input
+                                    type="checkbox"
+                                    checked={currentValue ?? false}
+                                    onChange={e => updateParameter(param.key, e.target.checked)}
+                                    className="h-4 w-4 text-blue-600 border-gray-300 dark:border-gray-600 rounded focus:ring-blue-500 focus:ring-2 mr-2"
+                                  />
+                                  {param.key}
+                                  {param.required && <span className="text-red-500 ml-1">*</span>}
+                                </label>
+                              ) : (
+                                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                                  {param.key}
+                                  {param.required && <span className="text-red-500 ml-1">*</span>}
+                                </label>
+                              )}
+                              <div className="relative">
+                                {param.schema.type !== 'boolean' && (
+                                  <input
+                                    type={param.schema.type === 'number' ? 'number' : 'text'}
+                                    value={currentValue ?? ''}
+                                    onChange={e =>
+                                      updateParameter(
+                                        param.key,
+                                        param.schema.type === 'number'
+                                          ? Number(e.target.value)
+                                          : e.target.value
+                                      )
+                                    }
+                                    placeholder={param.schema.description || `Enter ${param.key}`}
+                                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                                  />
                                 )}
                               </div>
-                            );
-                          }
-                        )
+                              {param.schema.description && (
+                                <p className="text-xs text-gray-500 dark:text-gray-400">
+                                  {param.schema.description}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })
                       ) : (
-                        <p className="text-sm text-gray-600 dark:text-gray-400">No parameters required</p>
+                        <p className="text-sm text-gray-600 dark:text-gray-400">
+                          No parameters required
+                        </p>
                       )}
                     </div>
                   </div>
@@ -404,65 +420,71 @@ export function ToolTestModal({
                       <div className="space-y-4">
                         {/* Browser profiles only for browser-capable tools */}
                         {isBrowserTool && (
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                                <Globe size={16} className="inline mr-1" />
-                                Browser Profile
-                              </label>
-                              <select
-                                value={selectedBrowserProfile}
-                                onChange={(e) => setSelectedBrowserProfile(e.target.value)}
-                                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
-                                disabled={loadingProfiles || browserProfiles.length === 0}
-                              >
-                                {browserProfiles.map((profile) => (
-                                  <option key={profile.id} value={profile.id}>
-                                    {profile.name} {profile.isActive ? '(Active)' : ''}
-                                  </option>
-                                ))}
-                              </select>
-                              {selectedBrowserProfile && (
-                                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                                  {browserProfiles.find(p => p.id === selectedBrowserProfile)?.description}
-                                </p>
-                              )}
-                            </div>
-                          )}
+                          <div>
+                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                              <Globe size={16} className="inline mr-1" />
+                              Browser Profile
+                            </label>
+                            <select
+                              value={selectedBrowserProfile}
+                              onChange={e => setSelectedBrowserProfile(e.target.value)}
+                              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                              disabled={loadingProfiles || browserProfiles.length === 0}
+                            >
+                              {browserProfiles.map(profile => (
+                                <option key={profile.id} value={profile.id}>
+                                  {profile.name} {profile.isActive ? '(Active)' : ''}
+                                </option>
+                              ))}
+                            </select>
+                            {selectedBrowserProfile && (
+                              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                                {
+                                  browserProfiles.find(p => p.id === selectedBrowserProfile)
+                                    ?.description
+                                }
+                              </p>
+                            )}
+                          </div>
+                        )}
 
-                          {isTerminalTool && (
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                                <Terminal size={16} className="inline mr-1" />
-                                Terminal Profile
-                              </label>
-                              <select
-                                value={selectedTerminalProfile}
-                                onChange={(e) => setSelectedTerminalProfile(e.target.value)}
-                                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
-                                disabled={loadingProfiles}
-                              >
-                                <option value="">No terminal profile</option>
-                                {terminalProfiles.map((profile) => (
-                                  <option key={profile.id} value={profile.id}>
-                                    {profile.name} {profile.isActive ? '(Active)' : ''}
-                                  </option>
-                                ))}
-                              </select>
-                              {selectedTerminalProfile && (
-                                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                                  {terminalProfiles.find(p => p.id === selectedTerminalProfile)?.description}
-                                </p>
-                              )}
-                            </div>
-                          )}
+                        {isTerminalTool && (
+                          <div>
+                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                              <Terminal size={16} className="inline mr-1" />
+                              Terminal Profile
+                            </label>
+                            <select
+                              value={selectedTerminalProfile}
+                              onChange={e => setSelectedTerminalProfile(e.target.value)}
+                              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                              disabled={loadingProfiles}
+                            >
+                              <option value="">No terminal profile</option>
+                              {terminalProfiles.map(profile => (
+                                <option key={profile.id} value={profile.id}>
+                                  {profile.name} {profile.isActive ? '(Active)' : ''}
+                                </option>
+                              ))}
+                            </select>
+                            {selectedTerminalProfile && (
+                              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                                {
+                                  terminalProfiles.find(p => p.id === selectedTerminalProfile)
+                                    ?.description
+                                }
+                              </p>
+                            )}
+                          </div>
+                        )}
 
-                          {loadingProfiles && (
-                            <div className="text-sm text-gray-600 dark:text-gray-400 flex items-center">
-                              <div className="animate-spin h-4 w-4 border-2 border-gray-300 dark:border-gray-600 border-t-gray-600 dark:border-t-gray-300 rounded-full mr-2"></div>
-                              Loading profiles...
-                            </div>
-                          )}
-                        </div>
+                        {loadingProfiles && (
+                          <div className="text-sm text-gray-600 dark:text-gray-400 flex items-center">
+                            <div className="animate-spin h-4 w-4 border-2 border-gray-300 dark:border-gray-600 border-t-gray-600 dark:border-t-gray-300 rounded-full mr-2"></div>
+                            Loading profiles...
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
 
@@ -477,7 +499,7 @@ export function ToolTestModal({
                         <input
                           type="text"
                           value={sessionId}
-                          onChange={(e) => setSessionId(e.target.value)}
+                          onChange={e => setSessionId(e.target.value)}
                           placeholder="Defaults to MCP session context"
                           className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
                         />
@@ -542,8 +564,12 @@ export function ToolTestModal({
                           ></path>
                         </svg>
                       </div>
-                      <p className="text-blue-700 dark:text-blue-300 font-medium mb-2">Executing Tool...</p>
-                      <p className="text-sm text-blue-600 dark:text-blue-400">Please wait while the tool processes your request</p>
+                      <p className="text-blue-700 dark:text-blue-300 font-medium mb-2">
+                        Executing Tool...
+                      </p>
+                      <p className="text-sm text-blue-600 dark:text-blue-400">
+                        Please wait while the tool processes your request
+                      </p>
                     </div>
                   )}
 
@@ -553,19 +579,20 @@ export function ToolTestModal({
                         <Code size={16} />
                         Error
                       </div>
-                      <pre className="text-sm text-red-700 dark:text-red-300 whitespace-pre-wrap">{error}</pre>
+                      <pre className="text-sm text-red-700 dark:text-red-300 whitespace-pre-wrap">
+                        {error}
+                      </pre>
                     </div>
                   )}
 
                   {result && !isExecuting && (
                     <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-gray-50 dark:bg-gray-800">
                       {(() => {
-
-
                         const processedResult = result;
-                        const resultText = typeof processedResult === 'string'
-                          ? processedResult
-                          : JSON.stringify(processedResult, null, 2);
+                        const resultText =
+                          typeof processedResult === 'string'
+                            ? processedResult
+                            : JSON.stringify(processedResult, null, 2);
 
                         const isMarkdownResult = hasMarkdownMimeType(processedResult);
 
@@ -576,9 +603,10 @@ export function ToolTestModal({
                         } else if (processedResult?.content?.[0]?.text) {
                           markdownContent = processedResult.content[0].text;
                         } else if (processedResult?.content?.[0]) {
-                          markdownContent = typeof processedResult.content[0] === 'string'
-                            ? processedResult.content[0]
-                            : JSON.stringify(processedResult.content[0], null, 2);
+                          markdownContent =
+                            typeof processedResult.content[0] === 'string'
+                              ? processedResult.content[0]
+                              : JSON.stringify(processedResult.content[0], null, 2);
                         }
 
                         if (renderAsMarkdown || isMarkdownResult) {
@@ -595,7 +623,9 @@ export function ToolTestModal({
 
                               {!renderAsMarkdown && isMarkdownResult && (
                                 <details className="text-xs text-gray-500 dark:text-gray-400">
-                                  <summary className="cursor-pointer select-none">View raw content</summary>
+                                  <summary className="cursor-pointer select-none">
+                                    View raw content
+                                  </summary>
                                   <pre className="mt-2 text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap overflow-auto max-h-64 border border-gray-200 dark:border-gray-700 rounded-md p-3 bg-white dark:bg-gray-900">
                                     {resultText}
                                   </pre>
@@ -617,7 +647,9 @@ export function ToolTestModal({
                   {!result && !error && !isExecuting && (
                     <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-8 bg-gray-50 dark:bg-gray-800 text-center">
                       <Code size={24} className="mx-auto text-gray-400 dark:text-gray-500 mb-2" />
-                      <p className="text-gray-600 dark:text-gray-400">Execute the tool to see results here</p>
+                      <p className="text-gray-600 dark:text-gray-400">
+                        Execute the tool to see results here
+                      </p>
                     </div>
                   )}
                 </div>
@@ -642,7 +674,10 @@ export function ToolTestModal({
                 </>
               ) : (
                 <>
-                  <Play size={16} className="group-hover:rotate-[360deg] transition-all duration-500" />
+                  <Play
+                    size={16}
+                    className="group-hover:rotate-[360deg] transition-all duration-500"
+                  />
                   Execute Tool
                 </>
               )}
@@ -746,7 +781,11 @@ function prepareParametersWithSession(
 
         for (let i = parents.length - 1; i >= 0; i--) {
           const { parent, key } = parents[i];
-          if (parent[key] && typeof parent[key] === 'object' && Object.keys(parent[key]).length === 0) {
+          if (
+            parent[key] &&
+            typeof parent[key] === 'object' &&
+            Object.keys(parent[key]).length === 0
+          ) {
             delete parent[key];
           } else {
             break;

@@ -6,10 +6,7 @@ interface UseInfiniteScrollOptions {
   enabled?: boolean;
 }
 
-export function useInfiniteScroll<T>(
-  items: T[],
-  options: UseInfiniteScrollOptions = {}
-) {
+export function useInfiniteScroll<T>(items: T[], options: UseInfiniteScrollOptions = {}) {
   const { itemsPerPage = 50, threshold = 200, enabled = true } = options;
   const [visibleCount, setVisibleCount] = useState(itemsPerPage);
   const containerRef = useRef<HTMLDivElement>(null);

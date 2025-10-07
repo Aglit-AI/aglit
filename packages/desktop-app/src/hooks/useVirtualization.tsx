@@ -13,10 +13,7 @@ interface VirtualItem {
   size: number;
 }
 
-export function useVirtualization<T>(
-  items: T[],
-  options: UseVirtualizationOptions
-) {
+export function useVirtualization<T>(items: T[], options: UseVirtualizationOptions) {
   const { itemHeight, overscan = 5, enabled = true, itemGap = 0 } = options;
   const [scrollTop, setScrollTop] = useState(0);
   const [containerHeight, setContainerHeight] = useState(0);
@@ -32,7 +29,7 @@ export function useVirtualization<T>(
         start: 0,
         end: items.length,
         startIndex: 0,
-        endIndex: items.length - 1
+        endIndex: items.length - 1,
       };
     }
 
@@ -46,7 +43,7 @@ export function useVirtualization<T>(
       start: startIndex * itemStride,
       end: endIndex * itemStride + itemHeight,
       startIndex,
-      endIndex
+      endIndex,
     };
   }, [scrollTop, containerHeight, itemStride, itemHeight, items.length, overscan, enabled]);
 
@@ -56,7 +53,7 @@ export function useVirtualization<T>(
       return items.map((_, index) => ({
         index,
         start: index * itemHeight,
-        size: itemHeight
+        size: itemHeight,
       }));
     }
 
@@ -66,7 +63,7 @@ export function useVirtualization<T>(
         result.push({
           index: i,
           start: i * itemStride,
-          size: itemHeight
+          size: itemHeight,
         });
       }
     }
@@ -80,9 +77,8 @@ export function useVirtualization<T>(
   }, [virtualItems, items, enabled]);
 
   // Total height for scrollbar
-  const totalHeight = items.length === 0
-    ? 0
-    : items.length * itemHeight + (items.length - 1) * itemGap;
+  const totalHeight =
+    items.length === 0 ? 0 : items.length * itemHeight + (items.length - 1) * itemGap;
 
   // Handle scroll events with throttling for better performance
   const handleScroll = useCallback((e: Event) => {
@@ -153,7 +149,7 @@ export function useVirtualization<T>(
             )
           )
         : 0,
-    isVirtualized: enabled
+    isVirtualized: enabled,
   };
 }
 
@@ -164,13 +160,17 @@ export interface VirtualizedContainerProps {
   children: React.ReactNode;
 }
 
-export function VirtualizedContainer({ beforeHeight, afterHeight, children }: VirtualizedContainerProps) {
+export function VirtualizedContainer({
+  beforeHeight,
+  afterHeight,
+  children,
+}: VirtualizedContainerProps) {
   return (
     <div
       style={{
         paddingTop: beforeHeight,
         paddingBottom: afterHeight,
-        boxSizing: 'border-box'
+        boxSizing: 'border-box',
       }}
     >
       {children}
@@ -205,7 +205,7 @@ export function useHorizontalVirtualization<T>(
         start: 0,
         end: items.length,
         startIndex: 0,
-        endIndex: items.length - 1
+        endIndex: items.length - 1,
       };
     }
 
@@ -219,7 +219,7 @@ export function useHorizontalVirtualization<T>(
       start: startIndex * itemStride,
       end: endIndex * itemStride + itemWidth,
       startIndex,
-      endIndex
+      endIndex,
     };
   }, [scrollLeft, containerWidth, itemStride, itemWidth, items.length, overscan, enabled]);
 
@@ -229,7 +229,7 @@ export function useHorizontalVirtualization<T>(
       return items.map((_, index) => ({
         index,
         start: index * itemWidth,
-        size: itemWidth
+        size: itemWidth,
       }));
     }
 
@@ -239,7 +239,7 @@ export function useHorizontalVirtualization<T>(
         result.push({
           index: i,
           start: i * itemStride,
-          size: itemWidth
+          size: itemWidth,
         });
       }
     }
@@ -247,9 +247,8 @@ export function useHorizontalVirtualization<T>(
   }, [visibleRange, itemStride, itemWidth, items.length, enabled]);
 
   // Total width for scrollbar
-  const totalWidth = items.length === 0
-    ? 0
-    : items.length * itemWidth + (items.length - 1) * itemGap;
+  const totalWidth =
+    items.length === 0 ? 0 : items.length * itemWidth + (items.length - 1) * itemGap;
 
   // Handle scroll events with throttling for better performance
   const handleScroll = useCallback((e: Event) => {
@@ -319,7 +318,7 @@ export function useHorizontalVirtualization<T>(
             )
           )
         : 0,
-    isVirtualized: enabled
+    isVirtualized: enabled,
   };
 }
 
@@ -330,7 +329,11 @@ export interface HorizontalVirtualizedContainerProps {
   children: React.ReactNode;
 }
 
-export function HorizontalVirtualizedContainer({ beforeWidth, afterWidth, children }: HorizontalVirtualizedContainerProps) {
+export function HorizontalVirtualizedContainer({
+  beforeWidth,
+  afterWidth,
+  children,
+}: HorizontalVirtualizedContainerProps) {
   return (
     <div
       style={{
@@ -338,7 +341,7 @@ export function HorizontalVirtualizedContainer({ beforeWidth, afterWidth, childr
         paddingRight: afterWidth,
         boxSizing: 'border-box',
         display: 'flex',
-        height: '100%'
+        height: '100%',
       }}
     >
       {children}

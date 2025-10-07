@@ -1,5 +1,7 @@
 import React from 'react';
+
 import { Server } from 'lucide-react';
+
 import { typography } from '../../../../components/layouts';
 
 interface VMProfile {
@@ -60,9 +62,7 @@ export function VMInfoTab({ item }: VMInfoTabProps) {
           <div className={typography.fieldGrid}>
             <div>
               <span className={typography.fieldLabel}>Name:</span>
-              <div className={typography.fieldValueEmphasized}>
-                {item.name}
-              </div>
+              <div className={typography.fieldValueEmphasized}>{item.name}</div>
             </div>
             <div>
               <span className={typography.fieldLabel}>Type:</span>
@@ -99,9 +99,7 @@ export function VMInfoTab({ item }: VMInfoTabProps) {
             {item.description && (
               <div className={typography.fieldFull}>
                 <span className={typography.fieldLabel}>Description:</span>
-                <div className={typography.fieldValue}>
-                  {item.description}
-                </div>
+                <div className={typography.fieldValue}>{item.description}</div>
               </div>
             )}
           </div>
@@ -116,11 +114,15 @@ export function VMInfoTab({ item }: VMInfoTabProps) {
                 <span
                   key={tag.id}
                   className={
-                    tag.color === 'blue' ? typography.tag.blue :
-                    tag.color === 'green' ? typography.tag.green :
-                    tag.color === 'yellow' ? typography.tag.yellow :
-                    tag.color === 'purple' ? typography.tag.purple :
-                    typography.tag.gray
+                    tag.color === 'blue'
+                      ? typography.tag.blue
+                      : tag.color === 'green'
+                        ? typography.tag.green
+                        : tag.color === 'yellow'
+                          ? typography.tag.yellow
+                          : tag.color === 'purple'
+                            ? typography.tag.purple
+                            : typography.tag.gray
                   }
                 >
                   {tag.name}
@@ -133,28 +135,20 @@ export function VMInfoTab({ item }: VMInfoTabProps) {
         {/* Basic Resource Info */}
         {item.resources && (
           <div>
-            <h3 className={typography.subsectionHeader}>
-              Resource Summary
-            </h3>
+            <h3 className={typography.subsectionHeader}>Resource Summary</h3>
             <div className="grid grid-cols-3 gap-4">
               <div className={typography.card}>
                 <div className={typography.small}>CPU Cores</div>
-                <div className={typography.mediumValue}>
-                  {item.resources.cpu}
-                </div>
+                <div className={typography.mediumValue}>{item.resources.cpu}</div>
               </div>
               <div className={typography.card}>
                 <div className={typography.small}>Memory</div>
-                <div className={typography.mediumValue}>
-                  {formatMemory(item.resources.memory)}
-                </div>
+                <div className={typography.mediumValue}>{formatMemory(item.resources.memory)}</div>
               </div>
               {item.resources.vram && (
                 <div className={typography.card}>
                   <div className={typography.small}>Video RAM</div>
-                  <div className={typography.mediumValue}>
-                    {formatMemory(item.resources.vram)}
-                  </div>
+                  <div className={typography.mediumValue}>{formatMemory(item.resources.vram)}</div>
                 </div>
               )}
             </div>

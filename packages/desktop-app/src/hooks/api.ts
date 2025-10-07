@@ -118,7 +118,7 @@ class UnifiedAPIService {
       '/terminals/profiles',
       '/terminals',
       '/mcp/experimental',
-      '/system/read-tool-file'
+      '/system/read-tool-file',
     ];
     return optionalFeaturePaths.some(optionalPath => path.includes(optionalPath));
   }
@@ -141,7 +141,6 @@ class UnifiedAPIService {
     };
   }
 
-
   // Special streaming method that needs custom SSE handling
   async streamChat(chatId: string, requestBody: any, agentId: string): Promise<any> {
     // Try IPC first if available
@@ -153,7 +152,7 @@ class UnifiedAPIService {
             method: 'POST',
             path: `/agents/${agentId}/send`,
             body: requestBody,
-            params: { agentId }
+            params: { agentId },
           });
           console.log(`✅ [API] streamChat via IPC:`, result);
           return result;
@@ -232,7 +231,6 @@ class UnifiedAPIService {
     }
   }
 
-
   async openExternal(url: string): Promise<void> {
     if (this.isElectron()) {
       const electronAPI = window.electronAPI as any;
@@ -250,11 +248,15 @@ class UnifiedAPIService {
   }
 
   // Convenience methods for backward compatibility with tests
-  async createChat(title?: string, initialMessage?: string, agentId?: string): Promise<{ chat: any }> {
+  async createChat(
+    title?: string,
+    initialMessage?: string,
+    agentId?: string
+  ): Promise<{ chat: any }> {
     return await this.call<{ chat: any }>({
       method: 'POST',
       path: '/chats',
-      body: { title, initialMessage, agentId }
+      body: { title, initialMessage, agentId },
     });
   }
 
@@ -262,7 +264,7 @@ class UnifiedAPIService {
     return await this.call<{ success: boolean }>({
       method: 'POST',
       path: `/chats/${chatId}/messages`,
-      body: { message }
+      body: { message },
     });
   }
 
@@ -270,7 +272,7 @@ class UnifiedAPIService {
     return await this.call<any>({
       method: 'POST',
       path: '/tools/execute',
-      body: { toolId, args }
+      body: { toolId, args },
     });
   }
 
@@ -282,7 +284,7 @@ class UnifiedAPIService {
     return await this.call<{ success: boolean }>({
       method: 'POST',
       path: '/system/notification',
-      body: { title, body, silent }
+      body: { title, body, silent },
     });
   }
 
@@ -300,15 +302,16 @@ class UnifiedAPIService {
       | { params: { name: string; arguments: any }; userId?: string }
       | { toolName: string; arguments: any; userId?: string }
   ): Promise<any> {
-    const body = 'params' in payload
-      ? payload
-      : {
-          params: {
-            name: payload.toolName,
-            arguments: payload.arguments,
-          },
-          ...(payload.userId ? { userId: payload.userId } : {}),
-        };
+    const body =
+      'params' in payload
+        ? payload
+        : {
+            params: {
+              name: payload.toolName,
+              arguments: payload.arguments,
+            },
+            ...(payload.userId ? { userId: payload.userId } : {}),
+          };
 
     return await this.call({
       method: 'POST',

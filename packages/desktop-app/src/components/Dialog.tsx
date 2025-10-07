@@ -1,5 +1,6 @@
 import React from 'react';
 import ReactDOM from 'react-dom';
+
 import { Sparkles, X } from 'lucide-react';
 
 interface DialogProps {
@@ -17,7 +18,7 @@ export function Dialog({
   title,
   children,
   maxWidth = 'md',
-  showCloseButton = true
+  showCloseButton = true,
 }: DialogProps) {
   // Handle escape key
   React.useEffect(() => {
@@ -49,7 +50,7 @@ export function Dialog({
     '4xl': 'max-w-4xl',
     '5xl': 'max-w-5xl',
     '6xl': 'max-w-6xl',
-    '7xl': 'max-w-7xl'
+    '7xl': 'max-w-7xl',
   }[maxWidth];
 
   if (!isOpen) return null;
@@ -57,14 +58,17 @@ export function Dialog({
   const dialogContent = (
     <div
       className="fixed inset-0 z-[9999] flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
-      onClick={(e) => {
+      onClick={e => {
         // Close on backdrop click
         if (e.target === e.currentTarget) {
           onClose();
         }
       }}
     >
-      <div className={`relative w-full max-h-[95vh] sm:max-h-[90vh] flex flex-col bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden ${maxWidthClass}`} onClick={(e) => e.stopPropagation()}>
+      <div
+        className={`relative w-full max-h-[95vh] sm:max-h-[90vh] flex flex-col bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden ${maxWidthClass}`}
+        onClick={e => e.stopPropagation()}
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-4 sm:px-8 py-4 sm:py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
           <div className="flex items-center gap-3">
@@ -86,9 +90,7 @@ export function Dialog({
         </div>
 
         {/* Content */}
-        <div className="px-4 sm:px-8 py-4 sm:py-6 overflow-y-auto flex-1 min-h-0">
-          {children}
-        </div>
+        <div className="px-4 sm:px-8 py-4 sm:py-6 overflow-y-auto flex-1 min-h-0">{children}</div>
       </div>
     </div>
   );
@@ -117,22 +119,21 @@ export function ConfirmDialog({
   message,
   confirmText = 'Confirm',
   cancelText = 'Cancel',
-  variant = 'primary'
+  variant = 'primary',
 }: ConfirmDialogProps) {
   const handleConfirm = () => {
     onConfirm();
     onClose();
   };
 
-  const confirmButtonClass = variant === 'danger'
-    ? 'group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-red-600 via-red-500 to-rose-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(220,38,38,0.4)] hover:shadow-[0_0_60px_rgba(220,38,38,0.8)] hover:scale-105 transition-all duration-300 border border-red-400/40'
-    : 'group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40';
+  const confirmButtonClass =
+    variant === 'danger'
+      ? 'group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-red-600 via-red-500 to-rose-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(220,38,38,0.4)] hover:shadow-[0_0_60px_rgba(220,38,38,0.8)] hover:scale-105 transition-all duration-300 border border-red-400/40'
+      : 'group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40';
 
   return (
     <Dialog isOpen={isOpen} onClose={onClose} title={title} showCloseButton={true}>
-      <p className="text-sm text-blue-100/80 mb-6 leading-relaxed">
-        {message}
-      </p>
+      <p className="text-sm text-blue-100/80 mb-6 leading-relaxed">{message}</p>
       <div className="flex gap-3 justify-end pt-4 border-t border-blue-400/20">
         <button
           type="button"
@@ -141,12 +142,10 @@ export function ConfirmDialog({
         >
           {cancelText}
         </button>
-        <button
-          type="button"
-          onClick={handleConfirm}
-          className={confirmButtonClass}
-        >
-          {variant === 'danger' && <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />}
+        <button type="button" onClick={handleConfirm} className={confirmButtonClass}>
+          {variant === 'danger' && (
+            <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
+          )}
           <span>{confirmText}</span>
         </button>
       </div>

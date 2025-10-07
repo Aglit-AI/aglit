@@ -71,9 +71,10 @@ const SubscriptionSuccessPage: React.FC = () => {
     <div
       className="min-h-screen flex items-center justify-center m-0 p-0 cursor-pointer"
       style={{
-        fontFamily: "'Sora', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', sans-serif",
+        fontFamily:
+          "'Sora', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', sans-serif",
         background: 'linear-gradient(180deg, #0b172a 0%, #101f38 55%, #0a1629 100%)',
-        color: '#fafafa'
+        color: '#fafafa',
       }}
       onClick={handleClick}
     >
@@ -84,7 +85,7 @@ const SubscriptionSuccessPage: React.FC = () => {
           backdropFilter: 'blur(24px)',
           boxShadow: '0 12px 48px -24px rgba(15, 23, 42, 0.85)',
           border: '1px solid rgba(56, 189, 248, 0.25)',
-          animation: 'fadeInUp 0.6s ease-out'
+          animation: 'fadeInUp 0.6s ease-out',
         }}
       >
         {/* Success Icon */}
@@ -93,7 +94,7 @@ const SubscriptionSuccessPage: React.FC = () => {
           style={{
             background: 'linear-gradient(135deg, #2563eb 0%, #38bdf8 100%)',
             boxShadow: '0 8px 32px rgba(37, 99, 235, 0.4)',
-            animation: 'scaleIn 0.5s ease-out'
+            animation: 'scaleIn 0.5s ease-out',
           }}
         >
           <svg
@@ -103,12 +104,14 @@ const SubscriptionSuccessPage: React.FC = () => {
             stroke="currentColor"
             strokeWidth="3"
             style={{
-              animation: 'drawIcon 0.8s ease-in-out 0.3s both'
+              animation: 'drawIcon 0.8s ease-in-out 0.3s both',
             }}
           >
-            <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"
-                  strokeLinecap="round"
-                  strokeLinejoin="round" />
+            <path
+              d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
           </svg>
         </div>
 
@@ -117,7 +120,7 @@ const SubscriptionSuccessPage: React.FC = () => {
           className="text-3xl font-bold mb-4"
           style={{
             animation: 'fadeInUp 0.6s ease-out 0.5s both',
-            opacity: 0
+            opacity: 0,
           }}
         >
           Subscription Activated!
@@ -128,7 +131,7 @@ const SubscriptionSuccessPage: React.FC = () => {
           className="text-lg mb-6"
           style={{
             opacity: 0.9,
-            animation: 'fadeInUp 0.6s ease-out 0.7s both'
+            animation: 'fadeInUp 0.6s ease-out 0.7s both',
           }}
         >
           Your {plan} plan has been successfully activated. Welcome to premium!
@@ -139,7 +142,7 @@ const SubscriptionSuccessPage: React.FC = () => {
           className="text-sm mb-8"
           style={{
             opacity: 0.8,
-            animation: 'fadeInUp 0.6s ease-out 0.9s both'
+            animation: 'fadeInUp 0.6s ease-out 0.9s both',
           }}
         >
           You can close this window and return to the app.

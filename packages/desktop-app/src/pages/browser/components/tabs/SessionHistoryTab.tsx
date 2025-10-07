@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
+
 import { Clock, Globe, X } from 'lucide-react';
+
 import { typography } from '../../../../components/layouts';
 import api from '../../../../hooks/api';
 
@@ -95,13 +97,15 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
       try {
         const response = await api.call<{ sessions: any[] }>({
           method: 'GET',
-          path: `/browser-profiles/${item.id}/sessions`
+          path: `/browser-profiles/${item.id}/sessions`,
         });
 
         if (response.sessions) {
           const sessionEntries: SessionHistoryEntry[] = response.sessions.map((session: any) => {
-            const status: 'active' | 'completed' = session.status || (session.isActive ? 'active' : 'completed');
-            const startTime: string = session.createdAt || session.startTime || new Date().toISOString();
+            const status: 'active' | 'completed' =
+              session.status || (session.isActive ? 'active' : 'completed');
+            const startTime: string =
+              session.createdAt || session.startTime || new Date().toISOString();
             const endTime: string | undefined = session.endedAt || session.endTime;
             const currentUrl: string = session.currentUrl || session.url || 'https://google.com';
 
@@ -112,9 +116,13 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
               endTime,
               url: currentUrl,
               profileId: item.id,
-              folder: session.workingDirectory || session.folder || session.sessionPath || 'Browser Sessions',
+              folder:
+                session.workingDirectory ||
+                session.folder ||
+                session.sessionPath ||
+                'Browser Sessions',
               runtime: session.runtime,
-              duration: formatDuration(startTime, endTime, status === 'active')
+              duration: formatDuration(startTime, endTime, status === 'active'),
             };
           });
 
@@ -137,7 +145,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
           url: 'https://google.com', // Default URL from launch
           profileId: item.id,
           folder: 'Browser Sessions',
-          duration: formatDuration(item.lastUsed || new Date().toISOString(), undefined, true)
+          duration: formatDuration(item.lastUsed || new Date().toISOString(), undefined, true),
         });
       }
 
@@ -150,7 +158,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
           url: 'Previously visited site',
           profileId: item.id,
           folder: 'Browser Sessions',
-          duration: formatDuration(item.lastUsed, item.lastUsed, false)
+          duration: formatDuration(item.lastUsed, item.lastUsed, false),
         });
       }
 
@@ -176,10 +184,10 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
           params: {
             name: '1p_close_browser',
             arguments: {
-              closeAll: true
-            }
-          }
-        }
+              closeAll: true,
+            },
+          },
+        },
       });
 
       console.log('✅ All browser sessions closed successfully');
@@ -198,14 +206,17 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
   const totalPages = Math.ceil(sessions.length / sessionsPerPage);
 
   // Group sessions by folder for organization
-  const sessionsByFolder = currentSessions.reduce((acc, session) => {
-    const folder = session.folder || 'Browser Sessions';
-    if (!acc[folder]) {
-      acc[folder] = [];
-    }
-    acc[folder].push(session);
-    return acc;
-  }, {} as Record<string, SessionHistoryEntry[]>);
+  const sessionsByFolder = currentSessions.reduce(
+    (acc, session) => {
+      const folder = session.folder || 'Browser Sessions';
+      if (!acc[folder]) {
+        acc[folder] = [];
+      }
+      acc[folder].push(session);
+      return acc;
+    },
+    {} as Record<string, SessionHistoryEntry[]>
+  );
 
   return (
     <div className={typography.container}>
@@ -229,14 +240,14 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
           {loading ? (
             <div className="flex items-center justify-center py-8">
               <div className="w-5 h-5 border-2 border-purple-500 border-t-transparent rounded-full animate-spin"></div>
-              <span className="ml-2 text-neutral-600 dark:text-neutral-400">Loading sessions...</span>
+              <span className="ml-2 text-neutral-600 dark:text-neutral-400">
+                Loading sessions...
+              </span>
             </div>
           ) : sessions.length === 0 ? (
             <div className={typography.emptyState.container}>
               <Clock className={typography.emptyState.icon} />
-              <h4 className={typography.emptyState.title}>
-                No Sessions Yet
-              </h4>
+              <h4 className={typography.emptyState.title}>No Sessions Yet</h4>
               <p className={typography.emptyState.description}>
                 This browser profile has not been used yet. Launch it to start your first session.
               </p>
@@ -250,30 +261,35 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                       📁 {folder}
                     </h4>
                     {folderSessions.map(session => (
-                      <div
-                        key={session.id}
-                        className={typography.cardBordered}
-                      >
+                      <div key={session.id} className={typography.cardBordered}>
                         <div className="flex items-center gap-4">
-                          <div className={`p-2 rounded-lg ${
-                            session.status === 'active'
-                              ? 'bg-green-100 dark:bg-green-900/20'
-                              : 'bg-neutral-100 dark:bg-neutral-800'
-                          }`}>
-                            <Globe className={`w-5 h-5 ${
+                          <div
+                            className={`p-2 rounded-lg ${
                               session.status === 'active'
-                                ? 'text-green-600 dark:text-green-400'
-                                : 'text-neutral-600 dark:text-neutral-400'
-                            }`} />
+                                ? 'bg-green-100 dark:bg-green-900/20'
+                                : 'bg-neutral-100 dark:bg-neutral-800'
+                            }`}
+                          >
+                            <Globe
+                              className={`w-5 h-5 ${
+                                session.status === 'active'
+                                  ? 'text-green-600 dark:text-green-400'
+                                  : 'text-neutral-600 dark:text-neutral-400'
+                              }`}
+                            />
                           </div>
 
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2">
                               <span className={typography.fieldValueEmphasized}>
-                                {session.status === 'active' ? 'Active Session' : 'Previous Session'}
+                                {session.status === 'active'
+                                  ? 'Active Session'
+                                  : 'Previous Session'}
                               </span>
                               {session.status === 'active' && (
-                                <span className={`px-2 py-1 rounded-full text-xs font-medium ${typography.tag.green}`}>
+                                <span
+                                  className={`px-2 py-1 rounded-full text-xs font-medium ${typography.tag.green}`}
+                                >
                                   Live
                                 </span>
                               )}
@@ -327,15 +343,11 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
         </div>
 
         <div>
-          <h3 className={typography.subsectionHeader}>
-            Usage Statistics
-          </h3>
+          <h3 className={typography.subsectionHeader}>Usage Statistics</h3>
           <div className="grid grid-cols-2 gap-4">
             <div className={typography.card}>
               <div className={typography.small}>Total Sessions</div>
-              <div className={typography.largeValue}>
-                {sessions.length}
-              </div>
+              <div className={typography.largeValue}>{sessions.length}</div>
             </div>
             <div className={typography.card}>
               <div className={typography.small}>Active Sessions</div>

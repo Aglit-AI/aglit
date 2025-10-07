@@ -40,7 +40,12 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
         setVersionsLoading(true);
         const data = await api.call<{
           agentId?: string;
-          versions: Array<{ version: number; createdAt: string; createdBy: string; changelog?: string }>;
+          versions: Array<{
+            version: number;
+            createdAt: string;
+            createdBy: string;
+            changelog?: string;
+          }>;
           currentVersion?: number;
         }>({ method: 'GET', path: `/agents/${agent.id}/versions` });
         if (aborted) return;
@@ -52,7 +57,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
           setVersionHistory({
             agentId: data.agentId || agent.id,
             versions: data.versions,
-            currentVersion: data.currentVersion || 1
+            currentVersion: data.currentVersion || 1,
           });
         }
 

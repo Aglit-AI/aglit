@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+
 import { FolderOpen, Plus, RefreshCw, Trash2 } from 'lucide-react';
 
 import api from '../../../hooks/api';
@@ -46,20 +47,20 @@ const BROWSER_TOOL_OPTIONS = [
   { value: 'type', label: 'Type Text' },
   { value: 'wait_for_selector', label: 'Wait For Selector' },
   { value: 'extract_text', label: 'Extract Text' },
-  { value: 'screenshot', label: 'Capture Screenshot' }
+  { value: 'screenshot', label: 'Capture Screenshot' },
 ];
 
 const STRUCTURED_TOOL_FIELDS: Record<string, BrowserToolField[]> = {
   open_browser: [
     { name: 'url', label: 'Start URL', placeholder: 'https://example.com' },
-    { name: 'browserProfileId', label: 'Browser Profile ID', placeholder: 'Optional profile identifier' },
+    {
+      name: 'browserProfileId',
+      label: 'Browser Profile ID',
+      placeholder: 'Optional profile identifier',
+    },
   ],
-  navigate: [
-    { name: 'url', label: 'URL', placeholder: 'https://example.com', required: true },
-  ],
-  click: [
-    { name: 'selector', label: 'Selector', placeholder: '#submit-button', required: true },
-  ],
+  navigate: [{ name: 'url', label: 'URL', placeholder: 'https://example.com', required: true }],
+  click: [{ name: 'selector', label: 'Selector', placeholder: '#submit-button', required: true }],
   type: [
     { name: 'selector', label: 'Selector', placeholder: '#search-input', required: true },
     { name: 'text', label: 'Text', type: 'textarea', placeholder: 'Value to type', required: true },
@@ -68,9 +69,7 @@ const STRUCTURED_TOOL_FIELDS: Record<string, BrowserToolField[]> = {
     { name: 'selector', label: 'Selector', placeholder: '#results', required: true },
     { name: 'timeoutMs', label: 'Timeout (ms)', type: 'number', placeholder: '15000' },
   ],
-  extract_text: [
-    { name: 'selector', label: 'Selector', placeholder: '.headline', required: true },
-  ],
+  extract_text: [{ name: 'selector', label: 'Selector', placeholder: '.headline', required: true }],
   screenshot: [
     { name: 'selector', label: 'Selector (optional)', placeholder: '#hero' },
     { name: 'path', label: 'File Name (optional)', placeholder: 'screenshot.png' },
@@ -159,7 +158,9 @@ function serializeBrowserWorkflow(state: BrowserActionsState): string {
           }
           inputs = parsed;
         } catch (error) {
-          throw new Error(`Action ${index + 1}: invalid JSON inputs – ${error instanceof Error ? error.message : error}`);
+          throw new Error(
+            `Action ${index + 1}: invalid JSON inputs – ${error instanceof Error ? error.message : error}`
+          );
         }
       }
     } else {
@@ -227,7 +228,9 @@ export function ImplementationTab({
       <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
         <div className="max-w-2xl mx-auto py-8 px-8">
           <div className="text-center py-12">
-            <div className="text-neutral-500 dark:text-neutral-400 mb-2">Implementation not available</div>
+            <div className="text-neutral-500 dark:text-neutral-400 mb-2">
+              Implementation not available
+            </div>
             <div className="text-sm text-neutral-400 dark:text-neutral-500">
               This is a built-in tool and its implementation is not accessible.
             </div>
@@ -239,9 +242,12 @@ export function ImplementationTab({
 
   const currentType: CustomToolType = formState.type ?? 'code';
   const isShellTool = currentType === 'code';
-  const implementationPath = formState.codeFilePath?.trim() || (isShellTool ? 'main.sh' : 'main.actions');
+  const implementationPath =
+    formState.codeFilePath?.trim() || (isShellTool ? 'main.sh' : 'main.actions');
 
-  const [browserState, setBrowserState] = useState<BrowserActionsState>(() => parseBrowserWorkflow(formState.browserWorkflow));
+  const [browserState, setBrowserState] = useState<BrowserActionsState>(() =>
+    parseBrowserWorkflow(formState.browserWorkflow)
+  );
   const [browserError, setBrowserError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -291,7 +297,7 @@ export function ImplementationTab({
   const handleBrowserBaseChange = (field: string, value: string) => {
     updateBrowserState(prev => ({
       base: { ...prev.base, [field]: value },
-      actions: prev.actions
+      actions: prev.actions,
     }));
   };
 
@@ -314,15 +320,15 @@ export function ImplementationTab({
           description: '',
           mode: defs.length > 0 ? 'structured' : 'json',
           rawJson: JSON.stringify({}, null, 2),
-        }
-      ]
+        },
+      ],
     }));
   };
 
   const handleRemoveAction = (id: string) => {
     updateBrowserState(prev => ({
       base: prev.base,
-      actions: prev.actions.filter(action => action.id !== id)
+      actions: prev.actions.filter(action => action.id !== id),
     }));
   };
 
@@ -343,34 +349,42 @@ export function ImplementationTab({
           mode: defs.length > 0 ? 'structured' : 'json',
           rawJson: JSON.stringify({}, null, 2),
         };
-      })
+      }),
     }));
   };
 
   const handleActionDescriptionChange = (id: string, value: string) => {
     updateBrowserState(prev => ({
       base: prev.base,
-      actions: prev.actions.map(action => action.id === id ? { ...action, description: value } : action)
+      actions: prev.actions.map(action =>
+        action.id === id ? { ...action, description: value } : action
+      ),
     }));
   };
 
   const handleStructuredInputChange = (id: string, fieldName: string, value: string) => {
     updateBrowserState(prev => ({
       base: prev.base,
-      actions: prev.actions.map(action => action.id === id ? {
-        ...action,
-        inputs: {
-          ...action.inputs,
-          [fieldName]: value,
-        }
-      } : action)
+      actions: prev.actions.map(action =>
+        action.id === id
+          ? {
+              ...action,
+              inputs: {
+                ...action.inputs,
+                [fieldName]: value,
+              },
+            }
+          : action
+      ),
     }));
   };
 
   const handleActionJsonChange = (id: string, value: string) => {
     updateBrowserState(prev => ({
       base: prev.base,
-      actions: prev.actions.map(action => action.id === id ? { ...action, rawJson: value } : action)
+      actions: prev.actions.map(action =>
+        action.id === id ? { ...action, rawJson: value } : action
+      ),
     }));
   };
 
@@ -400,7 +414,7 @@ export function ImplementationTab({
           return {
             ...action,
             mode: 'json',
-            rawJson: JSON.stringify(currentObject, null, 2)
+            rawJson: JSON.stringify(currentObject, null, 2),
           };
         }
 
@@ -427,7 +441,7 @@ export function ImplementationTab({
           setBrowserError(error instanceof Error ? error.message : String(error));
           return action;
         }
-      })
+      }),
     }));
   };
 
@@ -436,7 +450,7 @@ export function ImplementationTab({
       await api.call({
         method: 'POST',
         path: '/system/open-tool-directory',
-        body: { toolId: tool.id }
+        body: { toolId: tool.id },
       });
     } catch (error) {
       console.error('Failed to open tool directory:', error);
@@ -447,11 +461,15 @@ export function ImplementationTab({
   const renderBrowserActions = () => (
     <div className="space-y-6">
       <p className="text-xs text-neutral-500 dark:text-neutral-400">
-        All inputs support referencing previous outputs via expressions like <code>history[0].output.value</code>.
+        All inputs support referencing previous outputs via expressions like{' '}
+        <code>history[0].output.value</code>.
       </p>
 
       <div className="grid gap-3">
-        <label className="text-sm font-semibold text-neutral-900 dark:text-neutral-100" htmlFor="browser-description">
+        <label
+          className="text-sm font-semibold text-neutral-900 dark:text-neutral-100"
+          htmlFor="browser-description"
+        >
           Workflow Description
         </label>
         <input
@@ -459,7 +477,7 @@ export function ImplementationTab({
           type="text"
           className="px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
           value={browserState.base.description ?? ''}
-          onChange={(e) => handleBrowserBaseChange('description', e.target.value)}
+          onChange={e => handleBrowserBaseChange('description', e.target.value)}
           placeholder="Explain what this browser flow accomplishes"
         />
       </div>
@@ -476,14 +494,19 @@ export function ImplementationTab({
           const showStructured = action.mode === 'structured' && defs.length > 0;
 
           return (
-            <div key={action.id} className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-4 space-y-4">
+            <div
+              key={action.id}
+              className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-4 space-y-4"
+            >
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-3">
-                  <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Action {index + 1}</span>
+                  <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                    Action {index + 1}
+                  </span>
                   <select
                     className="px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
                     value={action.tool}
-                    onChange={(e) => handleActionToolChange(action.id, e.target.value)}
+                    onChange={e => handleActionToolChange(action.id, e.target.value)}
                   >
                     <option value="">Select a browser tool…</option>
                     {BROWSER_TOOL_OPTIONS.map(option => (
@@ -517,7 +540,10 @@ export function ImplementationTab({
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-2">
-                  <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300" htmlFor={`action-description-${action.id}`}>
+                  <label
+                    className="text-xs font-semibold text-neutral-700 dark:text-neutral-300"
+                    htmlFor={`action-description-${action.id}`}
+                  >
                     Description (optional)
                   </label>
                   <input
@@ -525,7 +551,7 @@ export function ImplementationTab({
                     type="text"
                     className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
                     value={action.description}
-                    onChange={(e) => handleActionDescriptionChange(action.id, e.target.value)}
+                    onChange={e => handleActionDescriptionChange(action.id, e.target.value)}
                     placeholder="Explain what this action does"
                   />
                 </div>
@@ -536,14 +562,17 @@ export function ImplementationTab({
                   {defs.map(field => (
                     <div key={`${action.id}-${field.name}`} className="space-y-1">
                       <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                        {field.label}{field.required ? ' *' : ''}
+                        {field.label}
+                        {field.required ? ' *' : ''}
                       </label>
                       {field.type === 'textarea' ? (
                         <textarea
                           className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 font-mono"
                           rows={4}
                           value={action.inputs[field.name] ?? ''}
-                          onChange={(e) => handleStructuredInputChange(action.id, field.name, e.target.value)}
+                          onChange={e =>
+                            handleStructuredInputChange(action.id, field.name, e.target.value)
+                          }
                           placeholder={field.placeholder}
                           spellCheck={false}
                         />
@@ -552,12 +581,16 @@ export function ImplementationTab({
                           type={field.type === 'number' ? 'number' : 'text'}
                           className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
                           value={action.inputs[field.name] ?? ''}
-                          onChange={(e) => handleStructuredInputChange(action.id, field.name, e.target.value)}
+                          onChange={e =>
+                            handleStructuredInputChange(action.id, field.name, e.target.value)
+                          }
                           placeholder={field.placeholder}
                         />
                       )}
                       {field.helper && (
-                        <p className="text-xs text-neutral-500 dark:text-neutral-400">{field.helper}</p>
+                        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                          {field.helper}
+                        </p>
                       )}
                     </div>
                   ))}
@@ -571,7 +604,7 @@ export function ImplementationTab({
                     className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 font-mono"
                     rows={6}
                     value={action.rawJson}
-                    onChange={(e) => handleActionJsonChange(action.id, e.target.value)}
+                    onChange={e => handleActionJsonChange(action.id, e.target.value)}
                     placeholder={`{
   "selector": "#email",
   "value": history[0].output.url
@@ -602,7 +635,9 @@ export function ImplementationTab({
         <div className="flex flex-col gap-6">
           <div className="flex flex-col gap-4">
             <div>
-              <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">Implementation Type</h3>
+              <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+                Implementation Type
+              </h3>
               <div className="inline-flex rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 overflow-hidden">
                 <button
                   type="button"
@@ -634,13 +669,16 @@ export function ImplementationTab({
                 Implementation File Path <span className="text-red-500">*</span>
               </h4>
               <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-2">
-                Files are stored inside <code className="px-1 py-0.5 bg-neutral-200/60 dark:bg-neutral-700 rounded">{toolDirectoryDisplay}</code>
+                Files are stored inside{' '}
+                <code className="px-1 py-0.5 bg-neutral-200/60 dark:bg-neutral-700 rounded">
+                  {toolDirectoryDisplay}
+                </code>
               </p>
               <div className="flex flex-col sm:flex-row gap-3">
                 <input
                   type="text"
                   value={implementationPath}
-                  onChange={(e) => onFormChange('codeFilePath', e.target.value)}
+                  onChange={e => onFormChange('codeFilePath', e.target.value)}
                   className="flex-1 px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
                   placeholder={isShellTool ? 'main.sh' : 'main.actions'}
                   required
@@ -675,7 +713,7 @@ export function ImplementationTab({
             <textarea
               className="w-full min-h-[420px] px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 font-mono"
               value={formState.implementationContent ?? ''}
-              onChange={(e) => handleImplementationChange(e.target.value)}
+              onChange={e => handleImplementationChange(e.target.value)}
               placeholder={`${SHELL_TEMPLATE}# Add your implementation inside ${implementationPath || 'main.sh'}`}
               spellCheck={false}
             />

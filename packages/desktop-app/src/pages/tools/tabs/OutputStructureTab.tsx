@@ -12,8 +12,10 @@ export function OutputStructureTab({ tool, formState, onFormChange }: OutputStru
 
   return (
     <SchemaEditor
-      value={isCustomTool ? formState.outputSchemaText : JSON.stringify(tool.outputSchema || {}, null, 2)}
-      onChange={isCustomTool ? (value) => onFormChange('outputSchemaText', value) : () => {}}
+      value={
+        isCustomTool ? formState.outputSchemaText : JSON.stringify(tool.outputSchema || {}, null, 2)
+      }
+      onChange={isCustomTool ? value => onFormChange('outputSchemaText', value) : () => {}}
       title="Output Schema"
       description="Define the structure of data that this tool returns. This helps agents understand what to expect from tool execution results."
       placeholder={`{

@@ -34,7 +34,7 @@ const SubscriptionCancelledPage: React.FC = () => {
       style={{
         fontFamily: "'Sora', 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif",
         background: 'linear-gradient(180deg, #0b172a 0%, #101f38 55%, #0a1629 100%)',
-        color: '#fafafa'
+        color: '#fafafa',
       }}
       onClick={handleClick}
     >
@@ -44,7 +44,7 @@ const SubscriptionCancelledPage: React.FC = () => {
           background: 'rgba(37, 99, 235, 0.12)',
           backdropFilter: 'blur(24px)',
           boxShadow: '0 12px 48px -24px rgba(15, 23, 42, 0.85)',
-          border: '1px solid rgba(56, 189, 248, 0.25)'
+          border: '1px solid rgba(56, 189, 248, 0.25)',
         }}
       >
         <h1 className="text-3xl font-bold mb-4">Subscription Cancelled</h1>

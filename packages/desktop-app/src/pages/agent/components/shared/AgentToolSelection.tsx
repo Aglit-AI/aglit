@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 
+import { AgentToolContext } from '@aglit-ai/types';
 import { Filter, Search } from 'lucide-react';
 
-import { AgentToolContext } from '@aglit-ai/types';
 import { MCPTool } from '../../../../types/toolTypes';
 import { CategoryFilter } from './CategoryFilter';
 import { ToolCard } from './ToolCard';
@@ -55,15 +55,16 @@ export function AgentToolSelection({
   // Priority order for filter badges (these appear first)
   const PRIORITY_CATEGORIES = ['selected', 'all'];
 
-
   // Get display name for tool
   const getToolDisplayName = (tool: MCPTool): string => {
-    return tool.displayName || ''
+    return tool.displayName || '';
   };
 
   // Get unique categories and generate dynamic badges
   const { categories, categoryBadges } = useMemo(() => {
-    const toolCategories = Array.from(new Set(tools.flatMap(t => t.categories || []).filter((cat): cat is string => Boolean(cat))));
+    const toolCategories = Array.from(
+      new Set(tools.flatMap(t => t.categories || []).filter((cat): cat is string => Boolean(cat)))
+    );
 
     // Create category groups
     const allCategories = new Set(toolCategories);
@@ -78,7 +79,9 @@ export function AgentToolSelection({
 
     // Count tools for each category
     visibleCategories.forEach(category => {
-      categoryCounts[category] = visibleTools.filter(tool => tool.categories?.includes(category)).length;
+      categoryCounts[category] = visibleTools.filter(tool =>
+        tool.categories?.includes(category)
+      ).length;
     });
 
     // Special counts
@@ -243,7 +246,8 @@ export function AgentToolSelection({
             <div className="flex items-center justify-between mb-2 text-xs text-neutral-600 dark:text-neutral-400">
               <span>
                 Showing {Math.min(filteredTools.length, (currentPage - 1) * itemsPerPage + 1)}-
-                {Math.min(filteredTools.length, currentPage * itemsPerPage)} of {filteredTools.length} tools
+                {Math.min(filteredTools.length, currentPage * itemsPerPage)} of{' '}
+                {filteredTools.length} tools
               </span>
               {totalPages > 1 && (
                 <span>
@@ -288,7 +292,9 @@ export function AgentToolSelection({
         onClose={handleCloseConfigureDialog}
         tool={selectedConfigureTool}
         toolContext={
-          selectedConfigureTool ? toolIdToAgentSpecificToolContext[selectedConfigureTool.id] || {} : {}
+          selectedConfigureTool
+            ? toolIdToAgentSpecificToolContext[selectedConfigureTool.id] || {}
+            : {}
         }
         onToolContextChange={context => {
           if (selectedConfigureTool) {

@@ -1,5 +1,5 @@
-import { create } from 'zustand';
 import type { SessionConversation } from '@aglit-ai/types';
+import { create } from 'zustand';
 
 export interface SessionNavigationRequest {
   agentId: string;
@@ -28,5 +28,5 @@ export const useSessionNavigationStore = create<SessionNavigationState>((set, ge
     }
     return current;
   },
-  clear: () => set({ pendingRequest: null })
+  clear: () => set({ pendingRequest: null }),
 }));

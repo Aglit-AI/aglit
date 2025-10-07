@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 
 import { ChevronLeft, ChevronRight, MessageSquare } from 'lucide-react';
 
-
 interface ToolFeedbackProps {
   toolId: string;
   toolName: string;
@@ -18,7 +17,6 @@ interface FeedbackEntry {
 }
 
 export function ToolFeedback({ toolId, toolName }: ToolFeedbackProps) {
-
   // Feedback pagination state
   const [feedbackPage, setFeedbackPage] = useState(1);
   const [feedbackPageSize] = useState(10);
@@ -66,9 +64,7 @@ export function ToolFeedback({ toolId, toolName }: ToolFeedbackProps) {
       return dateB - dateA;
     });
 
-    console.log(
-      `ToolFeedback: Found ${entries.length} feedback entries for tool ${toolId}`
-    );
+    console.log(`ToolFeedback: Found ${entries.length} feedback entries for tool ${toolId}`);
 
     return entries;
   }, [toolId]);
@@ -121,7 +117,7 @@ export function ToolFeedback({ toolId, toolName }: ToolFeedbackProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-              {paginatedFeedback.map((entry) => (
+              {paginatedFeedback.map(entry => (
                 <tr key={entry.id} className="bg-white dark:bg-neutral-900/30">
                   <td className="px-4 py-3 align-top">
                     <div className="text-xs text-neutral-700 dark:text-neutral-300">

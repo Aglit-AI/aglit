@@ -76,7 +76,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
     args: '',
     env: '',
     projectPath: '',
-    cliProvider: 'codex' as 'codex' | 'claude'
+    cliProvider: 'codex' as 'codex' | 'claude',
   });
   const [newProvider, setNewProvider] = useState(() => createEmptyProviderState());
   const openAddForm = () => {
@@ -103,7 +103,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       setLoading(true);
       const response = await call({
         method: 'GET',
-        path: '/tool-providers'
+        path: '/tool-providers',
       });
 
       if (response.success) {
@@ -120,7 +120,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
     try {
       const response = await call({
         method: 'GET',
-        path: '/tool-providers/status/summary'
+        path: '/tool-providers/status/summary',
       });
 
       if (response.success) {
@@ -212,7 +212,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       const payload: any = {
         name: baseName,
         description: newProvider.description.trim() || undefined,
-        connectionType
+        connectionType,
       };
 
       if (connectionType === 'stdio') {
@@ -225,7 +225,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
           command: trimmedCommand,
           ...(cliArgs.length ? { args: cliArgs } : {}),
           ...(cliEnv ? { env: cliEnv } : {}),
-          ...(projectPath ? { projectPath } : {})
+          ...(projectPath ? { projectPath } : {}),
         };
       } else {
         payload.url = trimmedUrl;
@@ -234,7 +234,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       const response = await call({
         method: 'POST',
         path: '/tool-providers',
-        body: payload
+        body: payload,
       });
 
       if (response.success) {
@@ -262,7 +262,11 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
     (isStdioConnection && !newProvider.command.trim());
 
   const handleRemoveProvider = async (providerId: string) => {
-    if (!confirm('Are you sure you want to remove this MCP server? This will disconnect all tools from this provider.')) {
+    if (
+      !confirm(
+        'Are you sure you want to remove this MCP server? This will disconnect all tools from this provider.'
+      )
+    ) {
       return;
     }
 
@@ -271,7 +275,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       await call({
         method: 'DELETE',
         path: '/tool-providers/:providerId',
-        params: { providerId }
+        params: { providerId },
       });
 
       await loadProviders();
@@ -288,7 +292,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       const response = await call({
         method: 'POST',
         path: '/tool-providers/:providerId/oauth',
-        params: { providerId }
+        params: { providerId },
       });
 
       if (response.success && response.authUrl) {
@@ -306,7 +310,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       await call({
         method: 'GET',
         path: '/tool-providers/:providerId/status',
-        params: { providerId }
+        params: { providerId },
       });
 
       await loadProviders();
@@ -324,7 +328,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       await call({
         method: 'POST',
         path: '/tool-providers/:providerId/reconnect',
-        params: { providerId }
+        params: { providerId },
       });
 
       await loadProviders();
@@ -374,9 +378,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
           {status && (
             <div className="flex items-center gap-4 mt-3 text-xs">
-              <span className="text-neutral-600 dark:text-neutral-400">
-                Total: {status.total}
-              </span>
+              <span className="text-neutral-600 dark:text-neutral-400">Total: {status.total}</span>
               <span className="text-green-600 dark:text-green-400">
                 Connected: {status.connected}
               </span>
@@ -384,9 +386,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                 Disconnected: {status.disconnected}
               </span>
               {status.errors > 0 && (
-                <span className="text-red-600 dark:text-red-400">
-                  Errors: {status.errors}
-                </span>
+                <span className="text-red-600 dark:text-red-400">Errors: {status.errors}</span>
               )}
             </div>
           )}
@@ -438,30 +438,38 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                         Connection Type
                       </label>
                       <div className="flex gap-3">
-                        <label className={`flex items-center gap-2 px-3 py-2 rounded-lg border ${isHttpConnection ? 'border-sky-500 bg-sky-500/10 text-sky-600 dark:text-sky-300' : 'border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-300'}`}>
+                        <label
+                          className={`flex items-center gap-2 px-3 py-2 rounded-lg border ${isHttpConnection ? 'border-sky-500 bg-sky-500/10 text-sky-600 dark:text-sky-300' : 'border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-300'}`}
+                        >
                           <input
                             type="radio"
                             name="connection-type"
                             value="http"
                             checked={isHttpConnection}
-                            onChange={() => setNewProvider(prev => ({ ...prev, connectionType: 'http' }))}
+                            onChange={() =>
+                              setNewProvider(prev => ({ ...prev, connectionType: 'http' }))
+                            }
                           />
                           <span className="text-sm">HTTP(S) Endpoint</span>
                         </label>
-                        <label className={`flex items-center gap-2 px-3 py-2 rounded-lg border ${isStdioConnection ? 'border-sky-500 bg-sky-500/10 text-sky-600 dark:text-sky-300' : 'border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-300'}`}>
+                        <label
+                          className={`flex items-center gap-2 px-3 py-2 rounded-lg border ${isStdioConnection ? 'border-sky-500 bg-sky-500/10 text-sky-600 dark:text-sky-300' : 'border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-300'}`}
+                        >
                           <input
                             type="radio"
                             name="connection-type"
                             value="stdio"
                             checked={isStdioConnection}
-                            onChange={() => setNewProvider(prev => ({ ...prev, connectionType: 'stdio' }))}
+                            onChange={() =>
+                              setNewProvider(prev => ({ ...prev, connectionType: 'stdio' }))
+                            }
                           />
                           <span className="text-sm">CLI (STDIO)</span>
                         </label>
                       </div>
                     </div>
 
-          <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-2 gap-4">
                       <div>
                         <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-1">
                           Name
@@ -469,7 +477,9 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                         <input
                           type="text"
                           value={newProvider.name}
-                          onChange={e => setNewProvider(prev => ({ ...prev, name: e.target.value }))}
+                          onChange={e =>
+                            setNewProvider(prev => ({ ...prev, name: e.target.value }))
+                          }
                           className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
                           placeholder="Provider name"
                         />
@@ -483,7 +493,9 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                           <input
                             type="url"
                             value={newProvider.url}
-                            onChange={e => setNewProvider(prev => ({ ...prev, url: e.target.value }))}
+                            onChange={e =>
+                              setNewProvider(prev => ({ ...prev, url: e.target.value }))
+                            }
                             className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
                             placeholder="https://example.com/mcp"
                           />
@@ -498,7 +510,9 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                       <input
                         type="text"
                         value={newProvider.description}
-                        onChange={e => setNewProvider(prev => ({ ...prev, description: e.target.value }))}
+                        onChange={e =>
+                          setNewProvider(prev => ({ ...prev, description: e.target.value }))
+                        }
                         className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
                         placeholder="Optional description"
                       />
@@ -513,7 +527,9 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                           <input
                             type="text"
                             value={newProvider.command}
-                            onChange={e => setNewProvider(prev => ({ ...prev, command: e.target.value }))}
+                            onChange={e =>
+                              setNewProvider(prev => ({ ...prev, command: e.target.value }))
+                            }
                             className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
                             placeholder="e.g. node ~/.mcp/my-server.js"
                           />
@@ -527,7 +543,9 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                             <input
                               type="text"
                               value={newProvider.args}
-                              onChange={e => setNewProvider(prev => ({ ...prev, args: e.target.value }))}
+                              onChange={e =>
+                                setNewProvider(prev => ({ ...prev, args: e.target.value }))
+                              }
                               className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
                               placeholder="Optional. JSON array or space-separated list"
                             />
@@ -539,7 +557,9 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                             <input
                               type="text"
                               value={newProvider.projectPath}
-                              onChange={e => setNewProvider(prev => ({ ...prev, projectPath: e.target.value }))}
+                              onChange={e =>
+                                setNewProvider(prev => ({ ...prev, projectPath: e.target.value }))
+                              }
                               className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
                               placeholder="Optional. Folder to set before launching"
                             />
@@ -552,7 +572,9 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                           </label>
                           <textarea
                             value={newProvider.env}
-                            onChange={e => setNewProvider(prev => ({ ...prev, env: e.target.value }))}
+                            onChange={e =>
+                              setNewProvider(prev => ({ ...prev, env: e.target.value }))
+                            }
                             className="w-full h-24 px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
                             placeholder="KEY=value (one per line) or JSON object"
                           />
@@ -565,7 +587,12 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                             </label>
                             <select
                               value={newProvider.cliProvider}
-                              onChange={e => setNewProvider(prev => ({ ...prev, cliProvider: e.target.value as 'codex' | 'claude' }))}
+                              onChange={e =>
+                                setNewProvider(prev => ({
+                                  ...prev,
+                                  cliProvider: e.target.value as 'codex' | 'claude',
+                                }))
+                              }
                               className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
                             >
                               <option value="codex">Codex CLI</option>
@@ -575,7 +602,8 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                         </div>
 
                         <p className="text-xs text-neutral-500 dark:text-neutral-500">
-                          The command will be launched via STDIO when tools run. Provide any arguments and environment variables required to start your MCP server.
+                          The command will be launched via STDIO when tools run. Provide any
+                          arguments and environment variables required to start your MCP server.
                         </p>
                       </div>
                     )}
@@ -653,15 +681,19 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                         const endIndex = startIndex + providersPerPage;
                         const currentProviders = providers.slice(startIndex, endIndex);
 
-                        return currentProviders.map((provider) => {
-                          const connectionLabel = provider.connectionType === 'stdio' ? 'CLI (STDIO)' : 'HTTP(S)';
-                          const locationLabel = provider.connectionType === 'stdio'
-                            ? provider.cliConfig?.command || 'STDIO command not provided'
-                            : provider.url || 'URL not provided';
-                          const argsLabel = provider.cliConfig?.args && provider.cliConfig.args.length
-                            ? provider.cliConfig.args.join(' ')
-                            : undefined;
-                          const envEntries = provider.cliConfig?.env && Object.entries(provider.cliConfig.env);
+                        return currentProviders.map(provider => {
+                          const connectionLabel =
+                            provider.connectionType === 'stdio' ? 'CLI (STDIO)' : 'HTTP(S)';
+                          const locationLabel =
+                            provider.connectionType === 'stdio'
+                              ? provider.cliConfig?.command || 'STDIO command not provided'
+                              : provider.url || 'URL not provided';
+                          const argsLabel =
+                            provider.cliConfig?.args && provider.cliConfig.args.length
+                              ? provider.cliConfig.args.join(' ')
+                              : undefined;
+                          const envEntries =
+                            provider.cliConfig?.env && Object.entries(provider.cliConfig.env);
 
                           return (
                             <div
@@ -699,18 +731,25 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                                     </p>
                                   )}
 
-                                  {provider.connectionType === 'stdio' && provider.cliConfig?.projectPath && (
-                                    <p className="text-xs text-neutral-500 dark:text-neutral-500 mb-1">
-                                      Working Directory: {provider.cliConfig.projectPath}
-                                    </p>
-                                  )}
+                                  {provider.connectionType === 'stdio' &&
+                                    provider.cliConfig?.projectPath && (
+                                      <p className="text-xs text-neutral-500 dark:text-neutral-500 mb-1">
+                                        Working Directory: {provider.cliConfig.projectPath}
+                                      </p>
+                                    )}
 
-                                  {provider.connectionType === 'stdio' && envEntries && envEntries.length > 0 && (
-                                    <div className="text-xs text-neutral-500 dark:text-neutral-500 mb-1">
-                                      <p>Environment:</p>
-                                      <pre className="mt-1 whitespace-pre-wrap break-words bg-neutral-900/5 dark:bg-neutral-700/40 rounded-md px-2 py-1">{envEntries.map(([key, value]) => `${key}=${value}`).join('\n')}</pre>
-                                    </div>
-                                  )}
+                                  {provider.connectionType === 'stdio' &&
+                                    envEntries &&
+                                    envEntries.length > 0 && (
+                                      <div className="text-xs text-neutral-500 dark:text-neutral-500 mb-1">
+                                        <p>Environment:</p>
+                                        <pre className="mt-1 whitespace-pre-wrap break-words bg-neutral-900/5 dark:bg-neutral-700/40 rounded-md px-2 py-1">
+                                          {envEntries
+                                            .map(([key, value]) => `${key}=${value}`)
+                                            .join('\n')}
+                                        </pre>
+                                      </div>
+                                    )}
 
                                   {provider.description && (
                                     <p className="text-sm text-neutral-500 dark:text-neutral-500 mb-2">
@@ -721,7 +760,9 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                                   {provider.tools && provider.tools.length > 0 && (
                                     <div className="text-sm text-neutral-600 dark:text-neutral-400">
                                       <strong className="font-medium">Tools:</strong>{' '}
-                                      {provider.tools.map(tool => tool.displayName || tool.name).join(', ')}
+                                      {provider.tools
+                                        .map(tool => tool.displayName || tool.name)
+                                        .join(', ')}
                                     </div>
                                   )}
 
@@ -739,7 +780,8 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
                                   {provider.lastConnected && (
                                     <p className="text-xs text-neutral-500 dark:text-neutral-500">
-                                      Last connected: {new Date(provider.lastConnected).toLocaleString()}
+                                      Last connected:{' '}
+                                      {new Date(provider.lastConnected).toLocaleString()}
                                     </p>
                                   )}
                                 </div>
@@ -800,7 +842,11 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                         </span>
 
                         <button
-                          onClick={() => setCurrentPage(prev => Math.min(prev + 1, Math.ceil(providers.length / providersPerPage)))}
+                          onClick={() =>
+                            setCurrentPage(prev =>
+                              Math.min(prev + 1, Math.ceil(providers.length / providersPerPage))
+                            )
+                          }
                           disabled={currentPage === Math.ceil(providers.length / providersPerPage)}
                           className="px-3 py-1 text-sm font-medium text-neutral-600 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
@@ -823,11 +869,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
             </p>
             <div className="flex items-center gap-3">
               {!showAddForm && (
-                <GradientButton
-                  onClick={openAddForm}
-                  variant="primary-light"
-                  className="px-4 py-2"
-                >
+                <GradientButton onClick={openAddForm} variant="primary-light" className="px-4 py-2">
                   + Add MCP Server
                 </GradientButton>
               )}

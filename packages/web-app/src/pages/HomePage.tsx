@@ -1,9 +1,6 @@
-import {
-  ArrowRight,
-  Sparkles,
-  X,
-} from 'lucide-react';
 import { useCallback, useState } from 'react';
+
+import { ArrowRight, Sparkles, X } from 'lucide-react';
 
 export function HomePage() {
   const [showPrivacy, setShowPrivacy] = useState(false);
@@ -12,7 +9,9 @@ export function HomePage() {
   const handleDownload = useCallback(async () => {
     try {
       // Fetch latest release from GitHub API
-      const response = await fetch('https://api.github.com/repos/Aglit-AI/desktop-app-release/releases/latest');
+      const response = await fetch(
+        'https://api.github.com/repos/Aglit-AI/desktop-app-release/releases/latest'
+      );
       const release = await response.json();
 
       // Find the DMG asset
@@ -38,16 +37,31 @@ export function HomePage() {
       <div className="absolute inset-0 overflow-hidden">
         {/* Large animated orbs */}
         <div className="absolute top-0 left-1/4 w-[800px] h-[800px] bg-blue-500/30 rounded-full blur-[150px] animate-pulse"></div>
-        <div className="absolute bottom-0 right-1/4 w-[700px] h-[700px] bg-slate-700/30 rounded-full blur-[150px] animate-pulse" style={{ animationDelay: '1s' }}></div>
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[900px] h-[900px] bg-sky-500/20 rounded-full blur-[180px] animate-pulse" style={{ animationDelay: '2s' }}></div>
+        <div
+          className="absolute bottom-0 right-1/4 w-[700px] h-[700px] bg-slate-700/30 rounded-full blur-[150px] animate-pulse"
+          style={{ animationDelay: '1s' }}
+        ></div>
+        <div
+          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[900px] h-[900px] bg-sky-500/20 rounded-full blur-[180px] animate-pulse"
+          style={{ animationDelay: '2s' }}
+        ></div>
 
         {/* Additional accent orbs */}
-        <div className="absolute top-1/4 right-1/3 w-[400px] h-[400px] bg-cyan-500/20 rounded-full blur-[120px] animate-pulse" style={{ animationDelay: '1.5s' }}></div>
-        <div className="absolute bottom-1/4 left-1/3 w-[500px] h-[500px] bg-blue-600/20 rounded-full blur-[140px] animate-pulse" style={{ animationDelay: '2.5s' }}></div>
+        <div
+          className="absolute top-1/4 right-1/3 w-[400px] h-[400px] bg-cyan-500/20 rounded-full blur-[120px] animate-pulse"
+          style={{ animationDelay: '1.5s' }}
+        ></div>
+        <div
+          className="absolute bottom-1/4 left-1/3 w-[500px] h-[500px] bg-blue-600/20 rounded-full blur-[140px] animate-pulse"
+          style={{ animationDelay: '2.5s' }}
+        ></div>
       </div>
 
       {/* Animated grid overlay */}
-      <div className="absolute inset-0 bg-[linear-gradient(rgba(56,189,248,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.03)_1px,transparent_1px)] bg-[size:100px_100px] [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)] animate-pulse" style={{ animationDuration: '4s' }}></div>
+      <div
+        className="absolute inset-0 bg-[linear-gradient(rgba(56,189,248,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.03)_1px,transparent_1px)] bg-[size:100px_100px] [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)] animate-pulse"
+        style={{ animationDuration: '4s' }}
+      ></div>
 
       {/* Floating particles with varied sizes */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
@@ -58,13 +72,18 @@ export function HomePage() {
             style={{
               width: `${2 + Math.random() * 4}px`,
               height: `${2 + Math.random() * 4}px`,
-              background: i % 3 === 0 ? 'rgba(56, 189, 248, 0.4)' : i % 3 === 1 ? 'rgba(37, 99, 235, 0.4)' : 'rgba(147, 197, 253, 0.3)',
+              background:
+                i % 3 === 0
+                  ? 'rgba(56, 189, 248, 0.4)'
+                  : i % 3 === 1
+                    ? 'rgba(37, 99, 235, 0.4)'
+                    : 'rgba(147, 197, 253, 0.3)',
               left: `${Math.random() * 100}%`,
               top: `${Math.random() * 100}%`,
               animationDelay: `${Math.random() * 5}s`,
               boxShadow: '0 0 10px currentColor',
               willChange: 'transform',
-              backfaceVisibility: 'hidden'
+              backfaceVisibility: 'hidden',
             }}
           />
         ))}
@@ -81,18 +100,25 @@ export function HomePage() {
               animation: `float ${10 + i * 2}s ease-in-out infinite`,
               animationDelay: `${i * 0.5}s`,
               transform: 'rotate(15deg)',
-              filter: 'blur(2px)'
+              filter: 'blur(2px)',
             }}
           />
         ))}
       </div>
 
-      <main id="home" className="home-page__main relative z-10 flex-1 flex items-center justify-center px-6 py-8">
+      <main
+        id="home"
+        className="home-page__main relative z-10 flex-1 flex items-center justify-center px-6 py-8"
+      >
         <div className="w-full max-w-7xl">
           <div className="home-page__hero text-center space-y-3 sm:space-y-4 md:space-y-5 animate-fade-in-up">
             {/* Epic Badge */}
             <div className="inline-flex items-center gap-3 rounded-full bg-gradient-to-r from-blue-500/20 via-slate-800/20 to-blue-500/20 border border-blue-400/40 px-6 py-3 backdrop-blur-2xl shadow-[0_0_40px_rgba(56,189,248,0.3)] hover:shadow-[0_0_80px_rgba(56,189,248,0.6)] transition-all duration-500 group animate-float hover:scale-110">
-              <img src="/logo.png" alt="Aglit AI" className="h-5 w-5 brightness-0 invert group-hover:scale-125 group-hover:rotate-[360deg] transition-all duration-700" />
+              <img
+                src="/logo.png"
+                alt="Aglit AI"
+                className="h-5 w-5 brightness-0 invert group-hover:scale-125 group-hover:rotate-[360deg] transition-all duration-700"
+              />
               <span className="text-sm font-bold uppercase tracking-[0.4em] bg-gradient-to-r from-blue-200 via-cyan-200 to-slate-300 bg-clip-text text-transparent animate-gradient bg-[length:200%_auto]">
                 Aglit AI
               </span>
@@ -101,33 +127,64 @@ export function HomePage() {
             {/* Massive Headline with 3D effect */}
             <div className="space-y-2 sm:space-y-3 md:space-y-4 perspective-1000">
               <h1 className="home-page__headline text-4xl sm:text-5xl md:text-6xl lg:text-7xl xl:text-8xl 2xl:text-9xl font-black leading-[1.1] tracking-tighter space-y-0">
-                <span className="block text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)] pb-2 overflow-visible" style={{ animationDelay: '0.1s' }}>
+                <span
+                  className="block text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)] pb-2 overflow-visible"
+                  style={{ animationDelay: '0.1s' }}
+                >
                   Build agents in
                 </span>
-                <span className="block relative animate-fade-in-up my-2" style={{ animationDelay: '0.3s' }}>
+                <span
+                  className="block relative animate-fade-in-up my-2"
+                  style={{ animationDelay: '0.3s' }}
+                >
                   {/* Triple layer glow effect */}
                   <span className="absolute inset-0 blur-[100px] bg-gradient-to-r from-blue-600 via-cyan-400 to-sky-400 opacity-90 scale-110 animate-pulse"></span>
                   <span className="absolute inset-0 blur-[60px] bg-gradient-to-r from-blue-500 via-cyan-300 to-sky-500 opacity-80"></span>
-                  <span className="absolute inset-0 blur-[30px] bg-gradient-to-r from-blue-400 to-sky-400 opacity-70 animate-pulse" style={{ animationDelay: '0.5s' }}></span>
+                  <span
+                    className="absolute inset-0 blur-[30px] bg-gradient-to-r from-blue-400 to-sky-400 opacity-70 animate-pulse"
+                    style={{ animationDelay: '0.5s' }}
+                  ></span>
                   {/* Main text with animated gradient */}
-                  <span className="relative text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-sky-400 animate-gradient bg-[length:200%_auto] drop-shadow-[0_0_60px_rgba(56,189,248,1)] hover:scale-105 transition-transform duration-300 inline-block pb-4 overflow-visible">minutes</span>
+                  <span className="relative text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-sky-400 animate-gradient bg-[length:200%_auto] drop-shadow-[0_0_60px_rgba(56,189,248,1)] hover:scale-105 transition-transform duration-300 inline-block pb-4 overflow-visible">
+                    minutes
+                  </span>
                 </span>
-                <span className="block text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-white animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)] pb-2 overflow-visible" style={{ animationDelay: '0.5s' }}>
+                <span
+                  className="block text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-white animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)] pb-2 overflow-visible"
+                  style={{ animationDelay: '0.5s' }}
+                >
                   not months
                 </span>
               </h1>
 
-              <p className="home-page__tagline text-sm sm:text-base md:text-lg text-blue-100/90 max-w-3xl mx-auto leading-relaxed font-light pt-1 animate-fade-in-up" style={{ animationDelay: '0.7s' }}>
-                <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1 overflow-visible">One click. Production-ready AI agents.</span>
+              <p
+                className="home-page__tagline text-sm sm:text-base md:text-lg text-blue-100/90 max-w-3xl mx-auto leading-relaxed font-light pt-1 animate-fade-in-up"
+                style={{ animationDelay: '0.7s' }}
+              >
+                <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1 overflow-visible">
+                  One click. Production-ready AI agents.
+                </span>
               </p>
 
               {/* Epic CTA with explosion effect */}
-              <div className="pt-2 sm:pt-3 animate-fade-in-up relative" style={{ animationDelay: '0.9s' }}>
+              <div
+                className="pt-2 sm:pt-3 animate-fade-in-up relative"
+                style={{ animationDelay: '0.9s' }}
+              >
                 {/* Explosion rings */}
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <div className="absolute w-[300px] h-[300px] rounded-full border-2 border-blue-400/20 animate-ping" style={{ animationDuration: '3s' }}></div>
-                  <div className="absolute w-[250px] h-[250px] rounded-full border-2 border-cyan-400/20 animate-ping" style={{ animationDuration: '2.5s', animationDelay: '0.3s' }}></div>
-                  <div className="absolute w-[200px] h-[200px] rounded-full border-2 border-sky-400/20 animate-ping" style={{ animationDuration: '2s', animationDelay: '0.6s' }}></div>
+                  <div
+                    className="absolute w-[300px] h-[300px] rounded-full border-2 border-blue-400/20 animate-ping"
+                    style={{ animationDuration: '3s' }}
+                  ></div>
+                  <div
+                    className="absolute w-[250px] h-[250px] rounded-full border-2 border-cyan-400/20 animate-ping"
+                    style={{ animationDuration: '2.5s', animationDelay: '0.3s' }}
+                  ></div>
+                  <div
+                    className="absolute w-[200px] h-[200px] rounded-full border-2 border-sky-400/20 animate-ping"
+                    style={{ animationDuration: '2s', animationDelay: '0.6s' }}
+                  ></div>
                 </div>
 
                 <button
@@ -151,7 +208,7 @@ export function HomePage() {
                           left: '50%',
                           animation: `orbit 2s linear infinite`,
                           animationDelay: `${i * 0.25}s`,
-                          transform: `rotate(${i * 45}deg) translateX(60px)`
+                          transform: `rotate(${i * 45}deg) translateX(60px)`,
                         }}
                       />
                     ))}
@@ -170,8 +227,8 @@ export function HomePage() {
                     className="text-cyan-300 hover:text-cyan-200 underline transition-colors duration-300"
                   >
                     Terms
-                  </button>
-                  {' '}and{' '}
+                  </button>{' '}
+                  and{' '}
                   <button
                     type="button"
                     onClick={() => setShowPrivacy(true)}
@@ -182,7 +239,6 @@ export function HomePage() {
                 </p>
               </div>
             </div>
-
           </div>
         </div>
       </main>
@@ -216,11 +272,19 @@ export function HomePage() {
 
       {/* Privacy Policy Modal */}
       {showPrivacy && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up" onClick={() => setShowPrivacy(false)}>
-          <div className="relative w-full max-w-4xl max-h-[90vh] bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
+          onClick={() => setShowPrivacy(false)}
+        >
+          <div
+            className="relative w-full max-w-4xl max-h-[90vh] bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden"
+            onClick={e => e.stopPropagation()}
+          >
             {/* Header */}
             <div className="sticky top-0 z-10 flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
-              <h2 className="text-3xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">Privacy Policy</h2>
+              <h2 className="text-3xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
+                Privacy Policy
+              </h2>
               <button
                 type="button"
                 onClick={() => setShowPrivacy(false)}
@@ -232,11 +296,17 @@ export function HomePage() {
 
             {/* Content */}
             <div className="overflow-y-auto max-h-[calc(90vh-100px)] px-8 py-6 text-blue-100/80 space-y-6">
-              <p className="text-sm text-blue-200/60">Last Updated: {new Date().toLocaleDateString()}</p>
+              <p className="text-sm text-blue-200/60">
+                Last Updated: {new Date().toLocaleDateString()}
+              </p>
 
               <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">1. Information We Collect</h3>
-                <p className="mb-3">We collect information to provide and improve our AI agent services:</p>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">
+                  1. Information We Collect
+                </h3>
+                <p className="mb-3">
+                  We collect information to provide and improve our AI agent services:
+                </p>
                 <ul className="list-disc list-inside space-y-2 ml-4">
                   <li>Usage data and interactions with AI agents</li>
                   <li>System information and performance metrics</li>
@@ -247,14 +317,31 @@ export function HomePage() {
               </section>
 
               <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">2. How We Use Your Data</h3>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">
+                  2. How We Use Your Data
+                </h3>
                 <p className="mb-3">We use the information we collect to:</p>
                 <ul className="list-disc list-inside space-y-2 ml-4">
-                  <li><strong>Improve and develop our services</strong> - analyze usage patterns and optimize performance</li>
-                  <li><strong>Train and improve AI models</strong> - use your data to develop better agent capabilities</li>
-                  <li><strong>Provide personalized experiences</strong> - customize features based on your usage</li>
-                  <li><strong>Ensure security</strong> - detect and prevent abuse or malicious activities</li>
-                  <li><strong>Communicate with you</strong> - send updates, notifications, and support messages</li>
+                  <li>
+                    <strong>Improve and develop our services</strong> - analyze usage patterns and
+                    optimize performance
+                  </li>
+                  <li>
+                    <strong>Train and improve AI models</strong> - use your data to develop better
+                    agent capabilities
+                  </li>
+                  <li>
+                    <strong>Provide personalized experiences</strong> - customize features based on
+                    your usage
+                  </li>
+                  <li>
+                    <strong>Ensure security</strong> - detect and prevent abuse or malicious
+                    activities
+                  </li>
+                  <li>
+                    <strong>Communicate with you</strong> - send updates, notifications, and support
+                    messages
+                  </li>
                 </ul>
               </section>
 
@@ -283,12 +370,23 @@ export function HomePage() {
 
               <section>
                 <h3 className="text-xl font-semibold text-blue-200 mb-3">5. Data Security</h3>
-                <p>We implement industry-standard security measures including encryption, access controls, and regular security audits to protect your data.</p>
+                <p>
+                  We implement industry-standard security measures including encryption, access
+                  controls, and regular security audits to protect your data.
+                </p>
               </section>
 
               <section>
                 <h3 className="text-xl font-semibold text-blue-200 mb-3">6. Contact Us</h3>
-                <p>For privacy questions or requests, contact us at: <a href="mailto:privacy@aglit.ai" className="text-cyan-300 hover:text-cyan-200 underline">privacy@aglit.ai</a></p>
+                <p>
+                  For privacy questions or requests, contact us at:{' '}
+                  <a
+                    href="mailto:privacy@aglit.ai"
+                    className="text-cyan-300 hover:text-cyan-200 underline"
+                  >
+                    privacy@aglit.ai
+                  </a>
+                </p>
               </section>
             </div>
           </div>
@@ -297,11 +395,19 @@ export function HomePage() {
 
       {/* Terms of Service Modal */}
       {showTerms && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up" onClick={() => setShowTerms(false)}>
-          <div className="relative w-full max-w-4xl max-h-[90vh] bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
+          onClick={() => setShowTerms(false)}
+        >
+          <div
+            className="relative w-full max-w-4xl max-h-[90vh] bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden"
+            onClick={e => e.stopPropagation()}
+          >
             {/* Header */}
             <div className="sticky top-0 z-10 flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
-              <h2 className="text-3xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">Terms of Service</h2>
+              <h2 className="text-3xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
+                Terms of Service
+              </h2>
               <button
                 type="button"
                 onClick={() => setShowTerms(false)}
@@ -313,28 +419,56 @@ export function HomePage() {
 
             {/* Content */}
             <div className="overflow-y-auto max-h-[calc(90vh-100px)] px-8 py-6 text-blue-100/80 space-y-6">
-              <p className="text-sm text-blue-200/60">Last Updated: {new Date().toLocaleDateString()}</p>
+              <p className="text-sm text-blue-200/60">
+                Last Updated: {new Date().toLocaleDateString()}
+              </p>
 
               <section>
                 <h3 className="text-xl font-semibold text-blue-200 mb-3">1. Acceptance of Terms</h3>
-                <p>By downloading and using Aglit AI, you agree to these Terms of Service. If you do not agree, do not use our software.</p>
+                <p>
+                  By downloading and using Aglit AI, you agree to these Terms of Service. If you do
+                  not agree, do not use our software.
+                </p>
               </section>
 
               <section className="bg-red-500/10 border border-red-400/30 rounded-lg p-6">
                 <h3 className="text-xl font-semibold text-red-300 mb-3">⚠️ CRITICAL WARNINGS</h3>
-                <p className="mb-3 font-semibold">AI agents have access to your computer, data, and systems. By using this software, you acknowledge:</p>
+                <p className="mb-3 font-semibold">
+                  AI agents have access to your computer, data, and systems. By using this software,
+                  you acknowledge:
+                </p>
                 <ul className="list-disc list-inside space-y-2 ml-4">
-                  <li><strong>Inherent Risks:</strong> AI agents may cause data loss, system errors, security breaches, or unintended actions</li>
-                  <li><strong>Computer Access:</strong> Agents can read files, execute commands, access credentials, and modify your system</li>
-                  <li><strong>Unpredictable Behavior:</strong> AI models may produce unexpected or incorrect results</li>
-                  <li><strong>Your Responsibility:</strong> You assume ALL risks associated with giving agents system access</li>
-                  <li><strong>No Guarantees:</strong> We cannot guarantee agents will perform as expected or without errors</li>
+                  <li>
+                    <strong>Inherent Risks:</strong> AI agents may cause data loss, system errors,
+                    security breaches, or unintended actions
+                  </li>
+                  <li>
+                    <strong>Computer Access:</strong> Agents can read files, execute commands,
+                    access credentials, and modify your system
+                  </li>
+                  <li>
+                    <strong>Unpredictable Behavior:</strong> AI models may produce unexpected or
+                    incorrect results
+                  </li>
+                  <li>
+                    <strong>Your Responsibility:</strong> You assume ALL risks associated with
+                    giving agents system access
+                  </li>
+                  <li>
+                    <strong>No Guarantees:</strong> We cannot guarantee agents will perform as
+                    expected or without errors
+                  </li>
                 </ul>
               </section>
 
               <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">2. Disclaimer of Warranties</h3>
-                <p className="mb-3">THE SOFTWARE IS PROVIDED "AS IS" WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO:</p>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">
+                  2. Disclaimer of Warranties
+                </h3>
+                <p className="mb-3">
+                  THE SOFTWARE IS PROVIDED "AS IS" WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR
+                  IMPLIED, INCLUDING BUT NOT LIMITED TO:
+                </p>
                 <ul className="list-disc list-inside space-y-2 ml-4">
                   <li>Warranties of merchantability or fitness for a particular purpose</li>
                   <li>Warranties that the software will be error-free or uninterrupted</li>
@@ -343,18 +477,32 @@ export function HomePage() {
               </section>
 
               <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">3. Limitation of Liability</h3>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">
+                  3. Limitation of Liability
+                </h3>
                 <p className="mb-3">TO THE MAXIMUM EXTENT PERMITTED BY LAW:</p>
                 <ul className="list-disc list-inside space-y-2 ml-4">
-                  <li>We are NOT liable for any damages, losses, or harm caused by agent actions</li>
-                  <li>We are NOT responsible for data loss, system damage, security breaches, or financial losses</li>
-                  <li>Our maximum liability is limited to the amount you paid for the service in the past 12 months</li>
-                  <li>We are NOT liable for indirect, incidental, special, or consequential damages</li>
+                  <li>
+                    We are NOT liable for any damages, losses, or harm caused by agent actions
+                  </li>
+                  <li>
+                    We are NOT responsible for data loss, system damage, security breaches, or
+                    financial losses
+                  </li>
+                  <li>
+                    Our maximum liability is limited to the amount you paid for the service in the
+                    past 12 months
+                  </li>
+                  <li>
+                    We are NOT liable for indirect, incidental, special, or consequential damages
+                  </li>
                 </ul>
               </section>
 
               <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">4. User Responsibilities</h3>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">
+                  4. User Responsibilities
+                </h3>
                 <p className="mb-3">You agree to:</p>
                 <ul className="list-disc list-inside space-y-2 ml-4">
                   <li>Maintain regular backups of your important data</li>
@@ -367,27 +515,47 @@ export function HomePage() {
 
               <section>
                 <h3 className="text-xl font-semibold text-blue-200 mb-3">5. Indemnification</h3>
-                <p>You agree to indemnify and hold harmless Aglit AI Inc. from any claims, damages, or losses arising from your use of the software or agent actions.</p>
+                <p>
+                  You agree to indemnify and hold harmless Aglit AI Inc. from any claims, damages,
+                  or losses arising from your use of the software or agent actions.
+                </p>
               </section>
 
               <section>
                 <h3 className="text-xl font-semibold text-blue-200 mb-3">6. Termination</h3>
-                <p>We may terminate or suspend your access at any time for violations of these terms or for any other reason at our discretion.</p>
+                <p>
+                  We may terminate or suspend your access at any time for violations of these terms
+                  or for any other reason at our discretion.
+                </p>
               </section>
 
               <section>
                 <h3 className="text-xl font-semibold text-blue-200 mb-3">7. Changes to Terms</h3>
-                <p>We may modify these terms at any time. Continued use after changes constitutes acceptance of the modified terms.</p>
+                <p>
+                  We may modify these terms at any time. Continued use after changes constitutes
+                  acceptance of the modified terms.
+                </p>
               </section>
 
               <section>
                 <h3 className="text-xl font-semibold text-blue-200 mb-3">8. Governing Law</h3>
-                <p>These terms are governed by the laws of the State of California, USA, without regard to conflict of law provisions.</p>
+                <p>
+                  These terms are governed by the laws of the State of California, USA, without
+                  regard to conflict of law provisions.
+                </p>
               </section>
 
               <section>
                 <h3 className="text-xl font-semibold text-blue-200 mb-3">9. Contact</h3>
-                <p>For questions about these terms, contact: <a href="mailto:legal@aglit.ai" className="text-cyan-300 hover:text-cyan-200 underline">legal@aglit.ai</a></p>
+                <p>
+                  For questions about these terms, contact:{' '}
+                  <a
+                    href="mailto:legal@aglit.ai"
+                    className="text-cyan-300 hover:text-cyan-200 underline"
+                  >
+                    legal@aglit.ai
+                  </a>
+                </p>
               </section>
             </div>
           </div>

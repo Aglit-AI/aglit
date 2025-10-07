@@ -36,14 +36,14 @@ class AnalyticsService {
       hostname: 'aglit.ai',
       pathname: '/home',
       search: '',
-      hash: ''
+      hash: '',
     };
 
     // Override window.location for analytics purposes (non-destructive)
     Object.defineProperty(window, 'aglit_location', {
       value: customLocation,
       writable: true,
-      configurable: true
+      configurable: true,
     });
   }
 
@@ -59,7 +59,7 @@ class AnalyticsService {
       title: title || `Aglit AI - ${this.getPageTitle(route)}`,
       referrer: document.referrer || this.baseUrl,
       timestamp: Date.now(),
-      userAgent: navigator.userAgent
+      userAgent: navigator.userAgent,
     };
 
     // Update our custom location
@@ -73,7 +73,7 @@ class AnalyticsService {
       type: 'pageview',
       url: fullUrl,
       title: event.title,
-      ...additionalData
+      ...additionalData,
     });
   }
 
@@ -93,15 +93,16 @@ class AnalyticsService {
       // Trigger a history change event that Cloudflare might detect
       if (window.history && typeof window.history.pushState === 'function') {
         // Create a synthetic popstate event for Cloudflare's automatic detection
-        window.dispatchEvent(new PopStateEvent('popstate', {
-          state: {
-            url: `${this.baseUrl}${event.page}`,
-            title: document.title,
-            synthetic: true
-          }
-        }));
+        window.dispatchEvent(
+          new PopStateEvent('popstate', {
+            state: {
+              url: `${this.baseUrl}${event.page}`,
+              title: document.title,
+              synthetic: true,
+            },
+          })
+        );
       }
-
     } catch (error) {
       console.warn('Analytics tracking failed:', error);
     }
@@ -118,20 +119,18 @@ class AnalyticsService {
       name: eventName,
       timestamp: Date.now(),
       url: (window as any).aglit_location?.href || `${this.baseUrl}/home`,
-      ...data
+      ...data,
     };
-
 
     // Let Cloudflare's script handle events automatically
     // Just dispatch a custom event for any listeners
     try {
       const customEvent = new CustomEvent('cf-analytics-event', {
         detail: event,
-        bubbles: true
+        bubbles: true,
       });
       window.dispatchEvent(customEvent);
       document.dispatchEvent(customEvent);
-
     } catch (error) {
       console.warn('Event tracking failed:', error);
     }
@@ -146,7 +145,7 @@ class AnalyticsService {
       '/browser': 'Browser',
       '/terminal': 'Terminal',
       '/virtual-machine': 'Virtual Machine',
-      '/settings': 'Settings'
+      '/settings': 'Settings',
     };
 
     // Extract base route for dynamic routes

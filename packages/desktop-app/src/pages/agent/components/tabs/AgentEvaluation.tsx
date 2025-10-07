@@ -1,21 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { SessionConversation } from '@aglit-ai/types';
 import { BarChart3, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
-    CartesianGrid,
-    Line,
-    LineChart,
-    ResponsiveContainer,
-    Tooltip,
-    XAxis,
-    YAxis,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
 } from 'recharts';
 
-import { SessionConversation } from '@aglit-ai/types';
-import { Dialog } from '../../../../components/Dialog';
 import { AgentSessionDialog } from '../../../../components/AgentSessionDialog';
-import { FlexibleTabs } from '../../../../components/layouts/FlexibleTabs';
+import { Dialog } from '../../../../components/Dialog';
 import { SessionViewerDialog } from '../../../../components/SessionViewerDialog';
+import { FlexibleTabs } from '../../../../components/layouts/FlexibleTabs';
 import { Agent } from '../../../../stores/agentStore';
 import { useSessionNavigationStore } from '../../../../stores/sessionNavigationStore';
 
@@ -46,7 +46,6 @@ type EvaluationEntry = {
 const TRY_AGAIN_MESSAGE = 'Try again';
 
 export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps) {
-
   // Evaluation pagination state
   const [evaluationPage, setEvaluationPage] = useState(1);
   const [evaluationPageSize] = useState(3);
@@ -70,15 +69,20 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
   } | null>(null);
 
   // Session errors state - maps evaluation ID to session error data
-  const [sessionErrors, setSessionErrors] = useState<Record<string, {
-    errorCount: number;
-    errors: Array<{
-      toolName: string;
-      timestamp: Date;
-      arguments: Record<string, any>;
-      result: any;
-    }>;
-  }>>({});
+  const [sessionErrors, setSessionErrors] = useState<
+    Record<
+      string,
+      {
+        errorCount: number;
+        errors: Array<{
+          toolName: string;
+          timestamp: Date;
+          arguments: Record<string, any>;
+          result: any;
+        }>;
+      }
+    >
+  >({});
 
   // Session viewer state
   const [viewerOpen, setViewerOpen] = useState(false);
@@ -119,7 +123,9 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
 
   const fetchSessionData = useCallback(async (sessionId: string, agentId: string) => {
     try {
-      const response = await fetch(`http://localhost:49117/sessions/${sessionId}?agentId=${agentId}`);
+      const response = await fetch(
+        `http://localhost:49117/sessions/${sessionId}?agentId=${agentId}`
+      );
       if (!response.ok) {
         console.warn('[AgentEvaluation] Session fetch failed with status', response.status);
         return null;
@@ -136,26 +142,30 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
     () => [
       { id: 'request', name: 'Last Request' },
       { id: 'scores', name: 'Scores' },
-      { id: 'tools', name: 'Failed Tools' }
+      { id: 'tools', name: 'Failed Tools' },
     ],
     []
   );
 
-  const resolveRetryProvider = useCallback((session?: SessionConversation | null): 'claude' | 'codex' => {
-    const rawProvider = typeof session?.metadata?.provider === 'string'
-      ? session.metadata.provider.toLowerCase()
-      : '';
+  const resolveRetryProvider = useCallback(
+    (session?: SessionConversation | null): 'claude' | 'codex' => {
+      const rawProvider =
+        typeof session?.metadata?.provider === 'string'
+          ? session.metadata.provider.toLowerCase()
+          : '';
 
-    if (rawProvider.includes('claude') || rawProvider.includes('anthropic')) {
-      return 'claude';
-    }
+      if (rawProvider.includes('claude') || rawProvider.includes('anthropic')) {
+        return 'claude';
+      }
 
-    if (rawProvider.includes('codex') || rawProvider.includes('openai')) {
+      if (rawProvider.includes('codex') || rawProvider.includes('openai')) {
+        return 'codex';
+      }
+
       return 'codex';
-    }
-
-    return 'codex';
-  }, []);
+    },
+    []
+  );
 
   // Fetch evaluations from API
   useEffect(() => {
@@ -164,7 +174,9 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
     const fetchEvaluations = async () => {
       try {
         console.log('[AgentEvaluation] Fetching evaluations for agent:', agent.id);
-        const response = await fetch(`http://localhost:49117/agents/${agent.id}/evaluations?includeAddressed=true`);
+        const response = await fetch(
+          `http://localhost:49117/agents/${agent.id}/evaluations?includeAddressed=true`
+        );
         console.log('[AgentEvaluation] Response status:', response.status);
         if (response.ok) {
           const data = await response.json();
@@ -184,7 +196,10 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
                   errorsMap[evaluation.id] = errorData;
                 }
               } catch (error) {
-                console.warn(`[AgentEvaluation] Failed to fetch errors for session ${evaluation.metadata.sessionId}:`, error);
+                console.warn(
+                  `[AgentEvaluation] Failed to fetch errors for session ${evaluation.metadata.sessionId}:`,
+                  error
+                );
               }
             }
           }
@@ -199,7 +214,12 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
   }, [agent?.id]);
 
   const evaluationEntries = useMemo(() => {
-    console.log('[AgentEvaluation] Building evaluation entries. Agent ID:', agent?.id, 'Evaluation data:', evaluationData);
+    console.log(
+      '[AgentEvaluation] Building evaluation entries. Agent ID:',
+      agent?.id,
+      'Evaluation data:',
+      evaluationData
+    );
 
     if (!agent?.id || !evaluationData?.evaluations) {
       console.log('[AgentEvaluation] No data available - returning empty array');
@@ -313,7 +333,8 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
           .filter((value): value is number => value !== null);
 
         if (numericValues.length > 0) {
-          const average = numericValues.reduce((sum, value) => sum + value, 0) / numericValues.length;
+          const average =
+            numericValues.reduce((sum, value) => sum + value, 0) / numericValues.length;
           if (Number.isFinite(average)) {
             return Math.max(0, Math.min(1, average));
           }
@@ -347,30 +368,30 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
         }
 
         const evaluationLower = evaluationText.toLowerCase();
-        const failureKeywordPresent = (evaluationLower.includes('failed') || evaluationLower.includes('failure'))
-          && !evaluationLower.includes('no failure')
-          && !evaluationLower.includes('no failures')
-          && !evaluationLower.includes('without failure');
-        const errorKeywordPresent = evaluationLower.includes('error')
-          && !evaluationLower.includes('no error')
-          && !evaluationLower.includes('no errors')
-          && !evaluationLower.includes('without error');
-        const indicatesError = (
+        const failureKeywordPresent =
+          (evaluationLower.includes('failed') || evaluationLower.includes('failure')) &&
+          !evaluationLower.includes('no failure') &&
+          !evaluationLower.includes('no failures') &&
+          !evaluationLower.includes('without failure');
+        const errorKeywordPresent =
+          evaluationLower.includes('error') &&
+          !evaluationLower.includes('no error') &&
+          !evaluationLower.includes('no errors') &&
+          !evaluationLower.includes('without error');
+        const indicatesError =
           failureKeywordPresent ||
           errorKeywordPresent ||
           evaluationLower.includes('did not complete') ||
-          evaluationLower.includes('unable to')
-        );
+          evaluationLower.includes('unable to');
 
         if (indicatesError) {
           return 0;
         }
 
-        const indicatesSuccess = (
+        const indicatesSuccess =
           evaluationLower.includes('successfully completed') ||
           evaluationLower.includes('completed successfully') ||
-          evaluationLower.includes('succeeded')
-        );
+          evaluationLower.includes('succeeded');
 
         if (indicatesSuccess) {
           return 1;
@@ -383,11 +404,12 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
     const entries: EvaluationEntry[] = [];
 
     // Transform evaluation data into evaluation entries
-    evaluationData.evaluations.forEach((item) => {
+    evaluationData.evaluations.forEach(item => {
       const metadata = item.metadata as Record<string, any> | undefined;
-      const evaluationText = typeof metadata?.summary === 'string' && metadata.summary.trim().length > 0
-        ? metadata.summary
-        : item.evaluation;
+      const evaluationText =
+        typeof metadata?.summary === 'string' && metadata.summary.trim().length > 0
+          ? metadata.summary
+          : item.evaluation;
       const normalizedScore = deriveScore(metadata, item.id, evaluationText);
 
       entries.push({
@@ -402,7 +424,7 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
         agentVersion: metadata?.version,
         subscores: metadata?.subscores,
         sessionId: metadata?.sessionId,
-        agentId: metadata?.agentId
+        agentId: metadata?.agentId,
       });
     });
 
@@ -607,7 +629,9 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
 
   // Calculate weighted average trend data for line chart (aggregated by day)
   const trendData = useMemo(() => {
-    const scoredEntries = scoreTrend.filter(entry => typeof entry.score === 'number' && Number.isFinite(entry.score));
+    const scoredEntries = scoreTrend.filter(
+      entry => typeof entry.score === 'number' && Number.isFinite(entry.score)
+    );
     if (scoredEntries.length === 0) return [];
 
     // Sort by completion time to create chronological trend
@@ -961,7 +985,11 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
                           Details
                         </button>
                         <button
-                          onClick={() => entry.sessionId && entry.agentId && handleViewSession(entry.sessionId, entry.agentId)}
+                          onClick={() =>
+                            entry.sessionId &&
+                            entry.agentId &&
+                            handleViewSession(entry.sessionId, entry.agentId)
+                          }
                           disabled={!canOpenSession}
                           className="px-3 py-1.5 text-xs font-medium rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
@@ -1023,7 +1051,9 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
         {detailsEntry ? (
           <div className="space-y-6 text-blue-100">
             <div className="space-y-2">
-              <div className="text-xs uppercase tracking-wide text-blue-200/80">Feedback Summary</div>
+              <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                Feedback Summary
+              </div>
               <p className="text-sm leading-relaxed text-blue-100/90">
                 {detailsEntry.feedback || 'No feedback provided for this evaluation.'}
               </p>
@@ -1031,7 +1061,9 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
 
             <div className="grid gap-4 sm:grid-cols-3">
               <div>
-                <div className="text-xs uppercase tracking-wide text-blue-200/80">Overall Score</div>
+                <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                  Overall Score
+                </div>
                 <div className="mt-1 text-2xl font-semibold text-white">
                   {typeof detailsEntry.score === 'number'
                     ? `${Math.round(detailsEntry.score * 100)}%`
@@ -1041,11 +1073,15 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
               <div>
                 <div className="text-xs uppercase tracking-wide text-blue-200/80">Completed</div>
                 <div className="mt-1 text-sm text-blue-100/90">
-                  {detailsEntry.completedAt ? new Date(detailsEntry.completedAt).toLocaleString() : 'Unknown'}
+                  {detailsEntry.completedAt
+                    ? new Date(detailsEntry.completedAt).toLocaleString()
+                    : 'Unknown'}
                 </div>
               </div>
               <div>
-                <div className="text-xs uppercase tracking-wide text-blue-200/80">Agent Version</div>
+                <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                  Agent Version
+                </div>
                 <div className="mt-1 text-sm text-blue-100/90">
                   {detailsEntry.agentVersion || versionHistory?.currentVersion || 'v1.0'}
                 </div>
@@ -1064,8 +1100,12 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
               <div className="p-6">
                 {detailsTab === 'request' && (
                   <div className="space-y-3">
-                    <div className="text-xs uppercase tracking-wide text-blue-200/80">User's Last Request</div>
-                    {detailsLoading && <p className="text-sm text-blue-100/80">Loading session data…</p>}
+                    <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                      User's Last Request
+                    </div>
+                    {detailsLoading && (
+                      <p className="text-sm text-blue-100/80">Loading session data…</p>
+                    )}
                     {!detailsLoading && detailsError && (
                       <p className="text-sm text-red-200/80">{detailsError}</p>
                     )}
@@ -1076,7 +1116,9 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
                     )}
                     {!detailsLoading && !lastUserRequest && (
                       <p className="text-sm text-blue-100/70">
-                        {detailsEntry.sessionId ? 'No user messages were found in this session.' : 'Session data is not available for this evaluation.'}
+                        {detailsEntry.sessionId
+                          ? 'No user messages were found in this session.'
+                          : 'Session data is not available for this evaluation.'}
                       </p>
                     )}
                   </div>
@@ -1085,10 +1127,10 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
                 {detailsTab === 'scores' && (
                   <div className="space-y-4">
                     <div>
-                      <div className="text-xs uppercase tracking-wide text-blue-200/80">Score Breakdown</div>
-                      <p className="mt-2 text-sm text-blue-100/80">
-                        {detailsEntry.summary}
-                      </p>
+                      <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                        Score Breakdown
+                      </div>
+                      <p className="mt-2 text-sm text-blue-100/80">{detailsEntry.summary}</p>
                       {typeof detailsEntry.score !== 'number' && (
                         <p className="mt-2 text-xs text-blue-100/60">
                           No quantitative score was recorded for this evaluation.
@@ -1098,8 +1140,13 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
                     {detailsEntry.subscores && Object.keys(detailsEntry.subscores).length > 0 ? (
                       <div className="grid gap-3 sm:grid-cols-2">
                         {Object.entries(detailsEntry.subscores).map(([key, value]) => (
-                          <div key={key} className="rounded-md border border-blue-400/20 bg-slate-950/60 p-3 text-sm text-blue-100/90">
-                            <div className="text-xs uppercase tracking-wide text-blue-200/70">{key}</div>
+                          <div
+                            key={key}
+                            className="rounded-md border border-blue-400/20 bg-slate-950/60 p-3 text-sm text-blue-100/90"
+                          >
+                            <div className="text-xs uppercase tracking-wide text-blue-200/70">
+                              {key}
+                            </div>
                             <div className="mt-1 text-lg font-semibold text-white">
                               {typeof value === 'number'
                                 ? `${value > 1 ? Math.round(value) : Math.round(value * 100)}%`
@@ -1116,7 +1163,9 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
 
                 {detailsTab === 'tools' && (
                   <div className="space-y-3">
-                    <div className="text-xs uppercase tracking-wide text-blue-200/80">Failed Tool Executions</div>
+                    <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                      Failed Tool Executions
+                    </div>
                     {detailsEntry.sessionId ? (
                       (() => {
                         const errors = detailsEntry ? sessionErrors[detailsEntry.id] : undefined;
@@ -1124,7 +1173,11 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
                           return <p className="text-sm text-red-200/80">{detailsError}</p>;
                         }
                         if (!errors || errors.errorCount === 0) {
-                          return <p className="text-sm text-blue-100/70">No failed tools were recorded for this session.</p>;
+                          return (
+                            <p className="text-sm text-blue-100/70">
+                              No failed tools were recorded for this session.
+                            </p>
+                          );
                         }
                         return (
                           <div className="space-y-3">
@@ -1133,15 +1186,21 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
                                 key={`${errorRecord.toolName}-${index}`}
                                 className="rounded-md border border-red-400/30 bg-red-500/10 p-4 text-sm text-red-100/90"
                               >
-                                <div className="font-semibold text-red-100">{errorRecord.toolName}</div>
+                                <div className="font-semibold text-red-100">
+                                  {errorRecord.toolName}
+                                </div>
                                 <div className="mt-2">
-                                  <div className="text-xs uppercase tracking-wide text-red-200/70">Input</div>
+                                  <div className="text-xs uppercase tracking-wide text-red-200/70">
+                                    Input
+                                  </div>
                                   <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap rounded border border-red-400/20 bg-red-500/10 p-2 text-xs text-red-100/90">
                                     {JSON.stringify(errorRecord.arguments, null, 2)}
                                   </pre>
                                 </div>
                                 <div className="mt-3">
-                                  <div className="text-xs uppercase tracking-wide text-red-200/70">Output</div>
+                                  <div className="text-xs uppercase tracking-wide text-red-200/70">
+                                    Output
+                                  </div>
                                   <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap rounded border border-red-400/20 bg-red-500/10 p-2 text-xs text-red-100/90">
                                     {typeof errorRecord.result === 'string'
                                       ? errorRecord.result
@@ -1154,7 +1213,9 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
                         );
                       })()
                     ) : (
-                      <p className="text-sm text-blue-100/70">Session data is not available for this evaluation.</p>
+                      <p className="text-sm text-blue-100/70">
+                        Session data is not available for this evaluation.
+                      </p>
                     )}
                   </div>
                 )}

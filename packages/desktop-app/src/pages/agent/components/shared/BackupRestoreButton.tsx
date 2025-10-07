@@ -1,5 +1,7 @@
-import { History, Upload } from 'lucide-react';
 import { useCallback, useState } from 'react';
+
+import { History, Upload } from 'lucide-react';
+
 import api from '../../../../hooks/api';
 
 interface BackupRestoreButtonProps {
@@ -15,24 +17,27 @@ export function BackupRestoreButton({ provider }: BackupRestoreButtonProps) {
     input.type = 'file';
     input.accept = '.json';
 
-    input.onchange = async (e) => {
+    input.onchange = async e => {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (!file) return;
 
-      const providerLabel = provider === 'claude-desktop'
-        ? 'Claude Desktop'
-        : provider === 'claude-cli'
-          ? 'Claude CLI'
-          : 'OpenAI Code';
+      const providerLabel =
+        provider === 'claude-desktop'
+          ? 'Claude Desktop'
+          : provider === 'claude-cli'
+            ? 'Claude CLI'
+            : 'OpenAI Code';
 
       // Confirm restoration
-      if (!window.confirm(
-        `Restore configuration from "${file.name}"?\n\n` +
-        `This will:\n` +
-        `• Backup your current ${providerLabel} config\n` +
-        `• Replace it with the selected backup\n\n` +
-        `Are you sure you want to continue?`
-      )) {
+      if (
+        !window.confirm(
+          `Restore configuration from "${file.name}"?\n\n` +
+            `This will:\n` +
+            `• Backup your current ${providerLabel} config\n` +
+            `• Replace it with the selected backup\n\n` +
+            `Are you sure you want to continue?`
+        )
+      ) {
         return;
       }
 
@@ -48,7 +53,7 @@ export function BackupRestoreButton({ provider }: BackupRestoreButtonProps) {
           method: 'POST',
           path: '/system/backups/:provider/restore-from-content',
           params: { provider },
-          body: { backupConfig, filename: file.name }
+          body: { backupConfig, filename: file.name },
         });
 
         if (response.success) {

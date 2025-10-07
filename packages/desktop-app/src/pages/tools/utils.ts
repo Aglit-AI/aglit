@@ -78,9 +78,10 @@ export const createDraftTool = (type: CustomToolType = 'code'): DraftToolBundle 
     metadata,
     isCustom: true,
     isDraft: true,
-    body: type === 'code'
-      ? { kind: 'code', filePath: '', language: 'bash' }
-      : { kind: 'browser', workflow: '', documentation: '' },
+    body:
+      type === 'code'
+        ? { kind: 'code', filePath: '', language: 'bash' }
+        : { kind: 'browser', workflow: '', documentation: '' },
   };
 
   const meta: ToolMetaInfo = {
@@ -162,7 +163,8 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     displayName,
     description: tool.description,
     shortDescription: tool.description || 'Custom tool',
-    categories: Array.isArray(tool.categories) && tool.categories.length > 0 ? tool.categories : ['custom'],
+    categories:
+      Array.isArray(tool.categories) && tool.categories.length > 0 ? tool.categories : ['custom'],
     providerId,
     inputSchema: tool.inputSchema,
     outputSchema: tool.outputSchema,
@@ -184,7 +186,8 @@ export const mapBuiltinTool = (tool: any): ToolListItem => ({
   name: `${tool.providerId || 'system'}:${tool.displayName || tool.name}`,
   description: tool.description,
   shortDescription: tool.shortDescription || tool.description || 'Tool description',
-  categories: Array.isArray(tool.categories) && tool.categories.length > 0 ? tool.categories : ['system'],
+  categories:
+    Array.isArray(tool.categories) && tool.categories.length > 0 ? tool.categories : ['system'],
   providerId: tool.providerId,
   requiresAuth: tool.requiresAuth,
   inputSchema: tool.inputSchema,
@@ -197,7 +200,9 @@ export const mapBuiltinTool = (tool: any): ToolListItem => ({
   },
 });
 
-export const toolToFormState = (tool: ToolListItem): { form: ToolFormState; meta: ToolMetaInfo } => {
+export const toolToFormState = (
+  tool: ToolListItem
+): { form: ToolFormState; meta: ToolMetaInfo } => {
   const body: any = tool.body || {};
   const form: ToolFormState = {
     id: tool.isDraft ? null : tool.id,
@@ -207,7 +212,10 @@ export const toolToFormState = (tool: ToolListItem): { form: ToolFormState; meta
     type: normalizeToolType(tool.type),
     language: body.language || (tool.type === 'code' ? 'bash' : ''),
     setup: (body.documentation as string) || '',
-    codeFilePath: (body.filePath as string) || tool.codeFilePath || (tool.type === 'browser' ? 'main.actions' : 'main.sh'),
+    codeFilePath:
+      (body.filePath as string) ||
+      tool.codeFilePath ||
+      (tool.type === 'browser' ? 'main.actions' : 'main.sh'),
     implementationContent: tool.type === 'code' ? '#!/bin/bash\n\n' : '',
     browserStartUrl: body.startUrl || '',
     browserWorkflow: body.workflow || '',

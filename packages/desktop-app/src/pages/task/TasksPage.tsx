@@ -1,3 +1,14 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+
+import {
+  AskLLMActionNode,
+  Task,
+  TaskRun,
+  TaskRunDetail,
+  TaskStatus,
+  TimeBasedTaskFrequency,
+  TimeBasedTrigger,
+} from '@aglit-ai/types';
 import {
   AlertCircle,
   CalendarClock,
@@ -9,35 +20,31 @@ import {
   Save,
   Sparkles,
   Trash2,
-  Workflow
+  Workflow,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-
-import {
-  AskLLMActionNode,
-  Task,
-  TaskRun,
-  TaskRunDetail,
-  TaskStatus,
-  TimeBasedTaskFrequency,
-  TimeBasedTrigger
-} from '@aglit-ai/types';
 
 import { ConfirmDialog, Dialog } from '../../components/Dialog';
 import { EnhancementSummaryCard } from '../../components/EnhancementSummaryCard';
 import {
-  DetailPanel,
-  ListSidebar,
-  PageFooter,
-  TwoPaneLayout,
   type ActionConfig,
   type BaseListItem,
+  DetailPanel,
   type FilterPill,
   type FooterAction,
-  type TabConfig
+  ListSidebar,
+  PageFooter,
+  type TabConfig,
+  TwoPaneLayout,
 } from '../../components/layouts';
 import { useAgents } from '../../hooks/useAgents';
-import { useCreateTask, useDeleteTask, useRecordTaskRun, useTaskRuns, useTasks, useUpdateTask } from '../../hooks/useTasks';
+import {
+  useCreateTask,
+  useDeleteTask,
+  useRecordTaskRun,
+  useTaskRuns,
+  useTasks,
+  useUpdateTask,
+} from '../../hooks/useTasks';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 
@@ -105,7 +112,7 @@ const WEEKDAY_OPTIONS: Array<{ value: number; label: string }> = [
   { value: 3, label: 'Wed' },
   { value: 4, label: 'Thu' },
   { value: 5, label: 'Fri' },
-  { value: 6, label: 'Sat' }
+  { value: 6, label: 'Sat' },
 ];
 
 function formatStatus(status: TaskStatus): string {
@@ -126,7 +133,7 @@ function getDefaultTrigger(): TriggerFormState {
     frequency: 'once',
     startDate: today,
     timeOfDay: DEFAULT_TIME,
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
   };
 }
 
@@ -143,7 +150,9 @@ const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onCh
   return (
     <div className="space-y-6 py-8">
       <section className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-900/5 dark:bg-neutral-900 dark:ring-neutral-700">
-        <h3 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">Task Details</h3>
+        <h3 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">
+          Task Details
+        </h3>
         <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
           Provide a descriptive name and summary so people understand what this task automates.
         </p>
@@ -189,7 +198,7 @@ const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onCh
                         .map(token => token.trim())
                         .filter(Boolean)
                     )
-                  )
+                  ),
                 })
               }
               placeholder="Automation, Reporting"
@@ -212,7 +221,6 @@ const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onCh
             </select>
           </div>
         </div>
-
       </section>
     </div>
   );
@@ -222,10 +230,11 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
   item: _item,
   form,
   onChange,
-  onToggleDay
+  onToggleDay,
 }) => {
   const timezoneOptions = useMemo(() => {
-    const supportedValuesOf = (Intl as unknown as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf;
+    const supportedValuesOf = (Intl as unknown as { supportedValuesOf?: (key: string) => string[] })
+      .supportedValuesOf;
     if (typeof supportedValuesOf === 'function') {
       return supportedValuesOf.call(Intl, 'timeZone') as string[];
     }
@@ -238,7 +247,9 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
   return (
     <div className="space-y-6 py-8">
       <section className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-900/5 dark:bg-neutral-900 dark:ring-neutral-700">
-        <h3 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">When should this task run?</h3>
+        <h3 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">
+          When should this task run?
+        </h3>
         <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
           Configure a recurring schedule. Time-based triggers will automatically wake this task up.
         </p>
@@ -350,22 +361,18 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
             </p>
           </div>
         )}
-
       </section>
     </div>
   );
 };
 
-const TaskActionTab: React.FC<TaskActionTabProps> = ({
-  item: _item,
-  form,
-  onChange,
-  agents
-}) => {
+const TaskActionTab: React.FC<TaskActionTabProps> = ({ item: _item, form, onChange, agents }) => {
   return (
     <div className="space-y-6 py-8">
       <section className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-900/5 dark:bg-neutral-900 dark:ring-neutral-700">
-        <h3 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">Ask an agent</h3>
+        <h3 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">
+          Ask an agent
+        </h3>
         <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
           Configure the agent and prompt this task should send when it runs.
         </p>
@@ -435,7 +442,9 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({
             </label>
             <select
               value={form.handoffStrategy}
-              onChange={e => onChange({ handoffStrategy: e.target.value as ActionFormState['handoffStrategy'] })}
+              onChange={e =>
+                onChange({ handoffStrategy: e.target.value as ActionFormState['handoffStrategy'] })
+              }
               className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
             >
               <option value="append-to-chat">Append to existing chat</option>
@@ -443,7 +452,6 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({
             </select>
           </div>
         </div>
-
       </section>
     </div>
   );
@@ -456,14 +464,21 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
   onRefresh,
   onRequestRun,
   selectedRunId,
-  onSelectRun
+  onSelectRun,
 }) => {
-  const selectedRun = useMemo(() => runs.find(run => run.id === selectedRunId) ?? null, [runs, selectedRunId]);
+  const selectedRun = useMemo(
+    () => runs.find(run => run.id === selectedRunId) ?? null,
+    [runs, selectedRunId]
+  );
   const selectedRunDetail = selectedRun as TaskRunDetail | null;
 
   const renderActionSnapshot = (run: TaskRun | null) => {
     if (!run?.actionSnapshot) {
-      return <p className="text-sm text-neutral-500 dark:text-neutral-400">No action details captured.</p>;
+      return (
+        <p className="text-sm text-neutral-500 dark:text-neutral-400">
+          No action details captured.
+        </p>
+      );
     }
 
     const snapshot = run.actionSnapshot as Record<string, unknown>;
@@ -516,8 +531,12 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
     <div className="space-y-6 py-8">
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">Run history</h3>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">Monitor when this task executed and the outcome.</p>
+          <h3 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">
+            Run history
+          </h3>
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">
+            Monitor when this task executed and the outcome.
+          </p>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -604,19 +623,25 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
         {selectedRun ? (
           <div className="space-y-6">
             <div>
-              <h3 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">Run details</h3>
+              <h3 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">
+                Run details
+              </h3>
               <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
                 {selectedRun.summary || 'No summary provided.'}
               </p>
               <div className="mt-4 grid gap-4 text-xs text-neutral-500 dark:text-neutral-400 sm:grid-cols-2">
                 <div>
-                  <span className="block font-semibold text-neutral-600 dark:text-neutral-300">Status</span>
+                  <span className="block font-semibold text-neutral-600 dark:text-neutral-300">
+                    Status
+                  </span>
                   <span className="mt-1 inline-flex items-center rounded-full bg-neutral-200 px-2 py-1 text-[11px] font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
                     {selectedRun.status.charAt(0).toUpperCase() + selectedRun.status.slice(1)}
                   </span>
                 </div>
                 <div>
-                  <span className="block font-semibold text-neutral-600 dark:text-neutral-300">Duration</span>
+                  <span className="block font-semibold text-neutral-600 dark:text-neutral-300">
+                    Duration
+                  </span>
                   <span className="mt-1 block text-neutral-700 dark:text-neutral-200">
                     {selectedRun.finishedAt
                       ? `${Math.max(0, (new Date(selectedRun.finishedAt).getTime() - new Date(selectedRun.startedAt).getTime()) / 1000).toFixed(1)}s`
@@ -624,14 +649,18 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
                   </span>
                 </div>
                 <div>
-                  <span className="block font-semibold text-neutral-600 dark:text-neutral-300">Started</span>
+                  <span className="block font-semibold text-neutral-600 dark:text-neutral-300">
+                    Started
+                  </span>
                   <span className="mt-1 block text-neutral-700 dark:text-neutral-200">
                     {new Date(selectedRun.startedAt).toLocaleString()}
                   </span>
                 </div>
                 {selectedRun.finishedAt && (
                   <div>
-                    <span className="block font-semibold text-neutral-600 dark:text-neutral-300">Finished</span>
+                    <span className="block font-semibold text-neutral-600 dark:text-neutral-300">
+                      Finished
+                    </span>
                     <span className="mt-1 block text-neutral-700 dark:text-neutral-200">
                       {new Date(selectedRun.finishedAt).toLocaleString()}
                     </span>
@@ -653,7 +682,9 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
 
             {selectedRunDetail?.logs && selectedRunDetail.logs.length > 0 && (
               <div>
-                <h4 className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Logs</h4>
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                  Logs
+                </h4>
                 <div className="mt-2 space-y-2">
                   {selectedRunDetail.logs.map((log, index) => (
                     <div
@@ -699,13 +730,17 @@ function normalizeDays(days?: number[]): number[] | undefined {
 function normalizeActionForm(node: AskLLMActionNode | null): ActionFormState {
   const inputVars = node?.config.inputVariables || [];
   return {
-    nodeId: node?.id || (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `node-${Date.now()}`),
+    nodeId:
+      node?.id ||
+      (typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `node-${Date.now()}`),
     label: node?.label || 'Ask the agent',
     description: node?.description || 'Send context to the agent',
     agentId: node?.config.agentId || '',
     promptTemplate: node?.config.promptTemplate || '',
     handoffStrategy: node?.config.handoffStrategy || 'append-to-chat',
-    inputVariablesText: inputVars.join(', ')
+    inputVariablesText: inputVars.join(', '),
   };
 }
 
@@ -733,7 +768,7 @@ export function TasksPage() {
     name: '',
     description: '',
     categories: [],
-    status: 'draft'
+    status: 'draft',
   });
   const [triggerForm, setTriggerForm] = useState<TriggerFormState>(getDefaultTrigger);
   const [actionForm, setActionForm] = useState<ActionFormState>(() => normalizeActionForm(null));
@@ -753,7 +788,10 @@ export function TasksPage() {
     }
   }, [tasks, selectedTaskId]);
 
-  const currentTask = useMemo(() => tasks.find(task => task.id === selectedTaskId) || null, [tasks, selectedTaskId]);
+  const currentTask = useMemo(
+    () => tasks.find(task => task.id === selectedTaskId) || null,
+    [tasks, selectedTaskId]
+  );
 
   useEffect(() => {
     if (!currentTask) {
@@ -771,7 +809,7 @@ export function TasksPage() {
       name: currentTask.name,
       description: currentTask.description || '',
       categories: normalizedCategories,
-      status: currentTask.status
+      status: currentTask.status,
     });
 
     const trigger = currentTask.trigger as TriggerFormState;
@@ -784,7 +822,11 @@ export function TasksPage() {
     setActionForm(normalizeActionForm(actionNode));
   }, [currentTask]);
 
-  const { data: runsData, isLoading: runsLoading, refetch: refetchRuns } = useTaskRuns(currentTask?.id ?? null);
+  const {
+    data: runsData,
+    isLoading: runsLoading,
+    refetch: refetchRuns,
+  } = useTaskRuns(currentTask?.id ?? null);
   const runs: TaskRun[] = runsData?.runs || [];
 
   const isRecordingRun = recordRunMutation.isPending;
@@ -828,8 +870,8 @@ export function TasksPage() {
         categories,
         tags: categories.map(category => ({
           id: `category-${category.toLowerCase().replace(/\s+/g, '-')}`,
-          name: category
-        }))
+          name: category,
+        })),
       };
     });
   }, [tasks]);
@@ -859,15 +901,21 @@ export function TasksPage() {
     return base;
   }, [tasks]);
 
-  const filters: FilterPill[] = useMemo(() => [
-    { id: 'all', label: 'All', count: filterCounts.all },
-    { id: 'active', label: 'Active', count: filterCounts.active },
-    { id: 'paused', label: 'Paused', count: filterCounts.paused },
-    { id: 'draft', label: 'Draft', count: filterCounts.draft }
-  ], [filterCounts]);
+  const filters: FilterPill[] = useMemo(
+    () => [
+      { id: 'all', label: 'All', count: filterCounts.all },
+      { id: 'active', label: 'Active', count: filterCounts.active },
+      { id: 'paused', label: 'Paused', count: filterCounts.paused },
+      { id: 'draft', label: 'Draft', count: filterCounts.draft },
+    ],
+    [filterCounts]
+  );
 
   const agentOptions = useMemo(() => {
-    return (agentsData || []).map(agent => ({ id: agent.id, name: agent.name || 'Untitled agent' }));
+    return (agentsData || []).map(agent => ({
+      id: agent.id,
+      name: agent.name || 'Untitled agent',
+    }));
   }, [agentsData]);
 
   const updateDetailsForm = useCallback((updates: Partial<DetailsFormState>) => {
@@ -896,7 +944,7 @@ export function TasksPage() {
       }
       return {
         ...prev,
-        daysOfWeek: Array.from(days).sort((a, b) => a - b)
+        daysOfWeek: Array.from(days).sort((a, b) => a - b),
       };
     });
   }, []);
@@ -926,10 +974,13 @@ export function TasksPage() {
 
   const hasTriggerChanges = useMemo(() => {
     if (!currentTask) return false;
-    return JSON.stringify(triggerForm) !== JSON.stringify({
-      ...(currentTask.trigger as TriggerFormState),
-      daysOfWeek: normalizeDays((currentTask.trigger as TriggerFormState).daysOfWeek)
-    });
+    return (
+      JSON.stringify(triggerForm) !==
+      JSON.stringify({
+        ...(currentTask.trigger as TriggerFormState),
+        daysOfWeek: normalizeDays((currentTask.trigger as TriggerFormState).daysOfWeek),
+      })
+    );
   }, [currentTask, triggerForm]);
 
   const hasActionChanges = useMemo(() => {
@@ -1015,8 +1066,8 @@ export function TasksPage() {
             name: detailsForm.name,
             description: detailsForm.description,
             status: detailsForm.status,
-            categories
-          }
+            categories,
+          },
         });
       }
 
@@ -1031,7 +1082,7 @@ export function TasksPage() {
 
         await updateTaskMutation.mutateAsync({
           taskId: currentTask.id,
-          updates: { trigger: payload }
+          updates: { trigger: payload },
         });
       }
 
@@ -1047,8 +1098,8 @@ export function TasksPage() {
             agentId: actionForm.agentId,
             promptTemplate: actionForm.promptTemplate,
             inputVariables: parseInputVariables(actionForm.inputVariablesText),
-            handoffStrategy: actionForm.handoffStrategy
-          }
+            handoffStrategy: actionForm.handoffStrategy,
+          },
         };
 
         const existingNodes = currentTask.sequence.nodes || [];
@@ -1063,9 +1114,9 @@ export function TasksPage() {
           updates: {
             sequence: {
               nodes,
-              edges
-            }
-          }
+              edges,
+            },
+          },
         });
       }
 
@@ -1078,7 +1129,17 @@ export function TasksPage() {
     } finally {
       setIsSavingAll(false);
     }
-  }, [currentTask, hasDetailsChanges, hasTriggerChanges, hasActionChanges, detailsForm, triggerForm, actionForm, updateTaskMutation, toast]);
+  }, [
+    currentTask,
+    hasDetailsChanges,
+    hasTriggerChanges,
+    hasActionChanges,
+    detailsForm,
+    triggerForm,
+    actionForm,
+    updateTaskMutation,
+    toast,
+  ]);
 
   const handleReset = useCallback(() => {
     if (!currentTask) return;
@@ -1090,13 +1151,13 @@ export function TasksPage() {
       name: currentTask.name,
       description: currentTask.description || '',
       categories: normalizedCategories,
-      status: currentTask.status
+      status: currentTask.status,
     });
 
     const trigger = currentTask.trigger as TriggerFormState;
     setTriggerForm({
       ...trigger,
-      daysOfWeek: normalizeDays(trigger.daysOfWeek)
+      daysOfWeek: normalizeDays(trigger.daysOfWeek),
     });
 
     const actionNode = extractActionNode(currentTask);
@@ -1130,14 +1191,14 @@ export function TasksPage() {
           triggerSnapshot: {
             type: currentTask.trigger.type,
             frequency: (currentTask.trigger as TimeBasedTrigger).frequency,
-            nextRunAt: currentTask.nextRunAt ?? null
+            nextRunAt: currentTask.nextRunAt ?? null,
           },
           actionSnapshot: {
             type: 'ask-llm',
             agentId: actionForm.agentId,
             promptTemplate: actionForm.promptTemplate,
             handoffStrategy: actionForm.handoffStrategy,
-            inputVariables
+            inputVariables,
           },
           logs: [
             {
@@ -1146,11 +1207,11 @@ export function TasksPage() {
               message: 'Manual task execution triggered from Tasks UI',
               metadata: {
                 agentId: actionForm.agentId,
-                inputVariablesCount: inputVariables.length
-              }
-            }
-          ]
-        }
+                inputVariablesCount: inputVariables.length,
+              },
+            },
+          ],
+        },
       });
 
       toast.success('Run recorded');
@@ -1162,70 +1223,72 @@ export function TasksPage() {
     }
   }, [currentTask, actionForm, recordRunMutation, toast, refetchRuns]);
 
-
-  const tabs: TabConfig[] = useMemo(() => [
-    {
-      id: 'details',
-      label: 'Details',
-      icon: <ListChecks size={14} />,
-      component: TaskDetailsTab as React.ComponentType<{ item: any; [key: string]: any }>,
-      additionalProps: {
-        form: detailsForm,
-        onChange: updateDetailsForm
-      }
-    },
-    {
-      id: 'trigger',
-      label: 'Trigger',
-      icon: <CalendarClock size={14} />,
-      component: TaskTriggerTab as React.ComponentType<{ item: any; [key: string]: any }>,
-      additionalProps: {
-        form: triggerForm,
-        onChange: updateTriggerForm,
-        onToggleDay: toggleDayOfWeek
-      }
-    },
-    {
-      id: 'actions',
-      label: 'Action',
-      icon: <Workflow size={14} />,
-      component: TaskActionTab as React.ComponentType<{ item: any; [key: string]: any }>,
-      additionalProps: {
-        form: actionForm,
-        onChange: updateActionForm,
-        agents: agentOptions
-      }
-    },
-    {
-      id: 'runs',
-      label: 'Runs',
-      icon: <Clock size={14} />,
-      component: TaskRunsTab as React.ComponentType<{ item: any; [key: string]: any }>,
-      additionalProps: {
-        runs,
-        isLoading: runsLoading,
-        onRefresh: () => refetchRuns(),
-        onRequestRun: () => setIsTestDialogOpen(true),
-        selectedRunId,
-        onSelectRun: setSelectedRunId
-      }
-    }
-  ], [
-    detailsForm,
-    updateDetailsForm,
-    triggerForm,
-    updateTriggerForm,
-    toggleDayOfWeek,
-    actionForm,
-    updateActionForm,
-    agentOptions,
-    runs,
-    runsLoading,
-    refetchRuns,
-    selectedRunId,
-    setSelectedRunId,
-    setIsTestDialogOpen
-  ]);
+  const tabs: TabConfig[] = useMemo(
+    () => [
+      {
+        id: 'details',
+        label: 'Details',
+        icon: <ListChecks size={14} />,
+        component: TaskDetailsTab as React.ComponentType<{ item: any; [key: string]: any }>,
+        additionalProps: {
+          form: detailsForm,
+          onChange: updateDetailsForm,
+        },
+      },
+      {
+        id: 'trigger',
+        label: 'Trigger',
+        icon: <CalendarClock size={14} />,
+        component: TaskTriggerTab as React.ComponentType<{ item: any; [key: string]: any }>,
+        additionalProps: {
+          form: triggerForm,
+          onChange: updateTriggerForm,
+          onToggleDay: toggleDayOfWeek,
+        },
+      },
+      {
+        id: 'actions',
+        label: 'Action',
+        icon: <Workflow size={14} />,
+        component: TaskActionTab as React.ComponentType<{ item: any; [key: string]: any }>,
+        additionalProps: {
+          form: actionForm,
+          onChange: updateActionForm,
+          agents: agentOptions,
+        },
+      },
+      {
+        id: 'runs',
+        label: 'Runs',
+        icon: <Clock size={14} />,
+        component: TaskRunsTab as React.ComponentType<{ item: any; [key: string]: any }>,
+        additionalProps: {
+          runs,
+          isLoading: runsLoading,
+          onRefresh: () => refetchRuns(),
+          onRequestRun: () => setIsTestDialogOpen(true),
+          selectedRunId,
+          onSelectRun: setSelectedRunId,
+        },
+      },
+    ],
+    [
+      detailsForm,
+      updateDetailsForm,
+      triggerForm,
+      updateTriggerForm,
+      toggleDayOfWeek,
+      actionForm,
+      updateActionForm,
+      agentOptions,
+      runs,
+      runsLoading,
+      refetchRuns,
+      selectedRunId,
+      setSelectedRunId,
+      setIsTestDialogOpen,
+    ]
+  );
 
   const detailActions: ActionConfig[] = currentTask
     ? [
@@ -1234,7 +1297,7 @@ export function TasksPage() {
           label: 'Enhance',
           variant: 'secondary',
           icon: <Sparkles size={14} />,
-          onClick: () => setIsEnhanceDialogOpen(true)
+          onClick: () => setIsEnhanceDialogOpen(true),
         },
         {
           id: 'test-task',
@@ -1242,8 +1305,8 @@ export function TasksPage() {
           variant: 'primary',
           icon: <PlayCircle size={14} />,
           onClick: () => setIsTestDialogOpen(true),
-          disabled: !actionForm.agentId || !actionForm.promptTemplate.trim()
-        }
+          disabled: !actionForm.agentId || !actionForm.promptTemplate.trim(),
+        },
       ]
     : [];
 
@@ -1254,8 +1317,8 @@ export function TasksPage() {
           label: 'Delete task',
           icon: <Trash2 size={14} />,
           variant: 'danger',
-          onClick: handleDeleteTask
-        }
+          onClick: handleDeleteTask,
+        },
       ]
     : [];
 
@@ -1267,7 +1330,7 @@ export function TasksPage() {
           icon: <RotateCcw size={14} />,
           variant: 'secondary',
           onClick: handleReset,
-          disabled: !hasFormChanges || isSavingAll
+          disabled: !hasFormChanges || isSavingAll,
         },
         {
           id: 'save-task',
@@ -1276,8 +1339,8 @@ export function TasksPage() {
           variant: 'primary',
           onClick: handleSaveAll,
           disabled: !hasFormChanges,
-          loading: isSavingAll
-        }
+          loading: isSavingAll,
+        },
       ]
     : [];
 
@@ -1312,7 +1375,9 @@ export function TasksPage() {
             tabs={tabs}
             actions={detailActions}
             title={currentTask?.name || 'Select a task'}
-            subtitle={currentTask ? formatStatus(currentTask.status) : 'Choose a task from the list'}
+            subtitle={
+              currentTask ? formatStatus(currentTask.status) : 'Choose a task from the list'
+            }
             emptyStateTitle="Select a task to configure"
             emptyStateDescription="Choose a task or create a new one to begin"
             headerPaddingClassName="px-8"
@@ -1352,7 +1417,8 @@ export function TasksPage() {
           className="mb-6"
         />
         <p className="text-sm text-blue-100/80 leading-relaxed">
-          Task enhancement suggestions will analyze the schedule and prompt design, then recommend improvements for automation quality. Feature coming soon.
+          Task enhancement suggestions will analyze the schedule and prompt design, then recommend
+          improvements for automation quality. Feature coming soon.
         </p>
       </Dialog>
     </div>

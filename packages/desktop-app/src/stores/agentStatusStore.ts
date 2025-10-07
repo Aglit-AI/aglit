@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+
 import api from '../hooks/api';
 
 export interface AgentStatus {
@@ -46,15 +47,15 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
     try {
       const status = await api.call<AgentStatus>({
         method: 'GET',
-        path: `/agents/${agentId}/status`
+        path: `/agents/${agentId}/status`,
       });
 
       set(state => ({
         statuses: {
           ...state.statuses,
-          [agentId]: status
+          [agentId]: status,
         },
-        lastUpdate: Date.now()
+        lastUpdate: Date.now(),
       }));
     } catch (error) {
       console.warn(`❌ [AgentStatusStore] Failed to refresh agent status for ${agentId}:`, error);
@@ -70,7 +71,7 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
       const statusPromises = agentIds.map(async agentId => {
         const status = await api.call<AgentStatus>({
           method: 'GET',
-          path: `/agents/${agentId}/status`
+          path: `/agents/${agentId}/status`,
         });
         return { agentId, status };
       });
@@ -84,12 +85,12 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
       set(state => ({
         statuses: {
           ...state.statuses,
-          ...statusMap
+          ...statusMap,
         },
-        lastUpdate: Date.now()
+        lastUpdate: Date.now(),
       }));
     } catch (error) {
       console.warn('❌ [AgentStatusStore] Failed to refresh agent statuses:', error);
     }
-  }
+  },
 }));

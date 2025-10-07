@@ -1,8 +1,19 @@
-import { HelpCircle, History, Info, RotateCcw, Shield, Terminal, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { TerminalSecuritySettings } from '@aglit-ai/types';
-import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, PageFooter, TabConfig, TwoPaneLayout, type FooterAction } from '../../components/layouts';
+import { HelpCircle, History, Info, RotateCcw, Shield, Terminal, Trash2 } from 'lucide-react';
+
+import {
+  ActionConfig,
+  BaseListItem,
+  DetailPanel,
+  FilterPill,
+  type FooterAction,
+  ListSidebar,
+  PageFooter,
+  TabConfig,
+  TwoPaneLayout,
+} from '../../components/layouts';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
@@ -23,7 +34,10 @@ interface TerminalProfile extends BaseListItem {
 
 interface TerminalProfileInfoTabProps {
   item: TerminalProfile;
-  onUpdateProfile?: (profileId: string, details: { name: string; description: string }) => Promise<void>;
+  onUpdateProfile?: (
+    profileId: string,
+    details: { name: string; description: string }
+  ) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
   resetSignal?: number;
   onSavingChange?: (saving: boolean) => void;
@@ -41,7 +55,15 @@ interface TerminalSecurityTabProps {
   disabled?: boolean;
 }
 
-const TerminalProfileInfoTabContent = ({ item, onUpdateProfile, onDirtyChange, onSavingChange, resetSignal, saveSignal, disabled }: TerminalProfileInfoTabProps) => (
+const TerminalProfileInfoTabContent = ({
+  item,
+  onUpdateProfile,
+  onDirtyChange,
+  onSavingChange,
+  resetSignal,
+  saveSignal,
+  disabled,
+}: TerminalProfileInfoTabProps) => (
   <ProfileInfoTab
     item={item}
     onUpdateProfile={onUpdateProfile}
@@ -53,7 +75,15 @@ const TerminalProfileInfoTabContent = ({ item, onUpdateProfile, onDirtyChange, o
   />
 );
 
-const TerminalSecuritySettingsTabContent = ({ item, onUpdateSecurity, onDirtyChange, onSavingChange, resetSignal, saveSignal, disabled }: TerminalSecurityTabProps) => (
+const TerminalSecuritySettingsTabContent = ({
+  item,
+  onUpdateSecurity,
+  onDirtyChange,
+  onSavingChange,
+  resetSignal,
+  saveSignal,
+  disabled,
+}: TerminalSecurityTabProps) => (
   <SecuritySettingsTab
     item={item}
     onUpdateSecurity={onUpdateSecurity}
@@ -90,13 +120,13 @@ const DEFAULT_ALLOWED_COMMANDS = [
   'df',
   'claude',
   'codex',
-  'aglit'
+  'aglit',
 ];
 
 const DEFAULT_SECURITY_CONFIG: TerminalSecuritySettings = {
   allowedReadDirectories: ['${workspace}', '${session}', '/tmp'],
   allowedWriteDirectories: ['${workspace}', '${session}', '/tmp'],
-  allowedCommands: [...DEFAULT_ALLOWED_COMMANDS]
+  allowedCommands: [...DEFAULT_ALLOWED_COMMANDS],
 };
 
 const profileRequiresDocker = (profile: TerminalProfile | null | undefined): boolean => {
@@ -105,8 +135,12 @@ const profileRequiresDocker = (profile: TerminalProfile | null | undefined): boo
   if (!security) return false;
 
   const commands = Array.isArray(security.allowedCommands) ? security.allowedCommands : [];
-  const readDirs = Array.isArray(security.allowedReadDirectories) ? security.allowedReadDirectories : [];
-  const writeDirs = Array.isArray(security.allowedWriteDirectories) ? security.allowedWriteDirectories : [];
+  const readDirs = Array.isArray(security.allowedReadDirectories)
+    ? security.allowedReadDirectories
+    : [];
+  const writeDirs = Array.isArray(security.allowedWriteDirectories)
+    ? security.allowedWriteDirectories
+    : [];
 
   const hasCommandRestrictions = commands.length > 0 && !commands.includes('*');
   const hasReadRestrictions = readDirs.length > 0 && !readDirs.includes('*');
@@ -128,7 +162,7 @@ export function TerminalPage() {
   const [securityConfig, setSecurityConfig] = useState<TerminalSecuritySettings>(() => ({
     allowedReadDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || [])],
     allowedWriteDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || [])],
-    allowedCommands: [...(DEFAULT_SECURITY_CONFIG.allowedCommands || [])]
+    allowedCommands: [...(DEFAULT_SECURITY_CONFIG.allowedCommands || [])],
   }));
   const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
   const [executionMode, setExecutionMode] = useState<'container' | 'unrestricted'>('unrestricted');
@@ -163,8 +197,6 @@ export function TerminalPage() {
     }
   }, [setLoading, setProfiles, setSelectedProfileId]);
 
-
-
   // Load profiles on component mount and create default containerized profile
   useEffect(() => {
     loadProfiles();
@@ -177,11 +209,15 @@ export function TerminalPage() {
 
     try {
       const sanitizedReadDirectories = Array.from(
-        new Set((securityConfig.allowedReadDirectories || []).map(dir => dir.trim()).filter(Boolean))
+        new Set(
+          (securityConfig.allowedReadDirectories || []).map(dir => dir.trim()).filter(Boolean)
+        )
       );
 
       const sanitizedWriteDirectories = Array.from(
-        new Set((securityConfig.allowedWriteDirectories || []).map(dir => dir.trim()).filter(Boolean))
+        new Set(
+          (securityConfig.allowedWriteDirectories || []).map(dir => dir.trim()).filter(Boolean)
+        )
       );
 
       if (sanitizedReadDirectories.length === 0) {
@@ -192,7 +228,9 @@ export function TerminalPage() {
         sanitizedWriteDirectories.push(...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || []));
       }
 
-      const mergedReadDirectories = Array.from(new Set([...sanitizedReadDirectories, ...sanitizedWriteDirectories]));
+      const mergedReadDirectories = Array.from(
+        new Set([...sanitizedReadDirectories, ...sanitizedWriteDirectories])
+      );
 
       const sanitizedCommands = securityConfig.allowedCommands
         ? Array.from(new Set(securityConfig.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
@@ -220,15 +258,15 @@ export function TerminalPage() {
             ...(workingDirectory ? { workingDirectory } : {}),
             allowedReadDirectories: mergedReadDirectories,
             allowedWriteDirectories: sanitizedWriteDirectories,
-            allowedCommands: effectiveCommands
-          }
-        }
+            allowedCommands: effectiveCommands,
+          },
+        },
       };
 
       await api.call({
         method: 'POST',
         path: '/terminals/profiles',
-        body: profileData
+        body: profileData,
       });
 
       await loadProfiles();
@@ -239,7 +277,7 @@ export function TerminalPage() {
       setSecurityConfig({
         allowedReadDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || [])],
         allowedWriteDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || [])],
-        allowedCommands: [...(DEFAULT_SECURITY_CONFIG.allowedCommands || [])]
+        allowedCommands: [...(DEFAULT_SECURITY_CONFIG.allowedCommands || [])],
       });
       setShowCreateModal(false);
     } catch (error) {
@@ -265,8 +303,8 @@ export function TerminalPage() {
         params: { profileId },
         body: {
           executionMode: executionMode,
-          agentId: 'terminal-profile'
-        }
+          agentId: 'terminal-profile',
+        },
       });
 
       if (response.success) {
@@ -274,7 +312,11 @@ export function TerminalPage() {
         console.log('Session ID:', response.session?.sessionId);
         // Refresh profiles to get updated lastUsed time
         await loadProfiles();
-        toast.success(requiresDockerForLaunch ? 'Terminal launched inside Docker container.' : 'Terminal launched successfully.');
+        toast.success(
+          requiresDockerForLaunch
+            ? 'Terminal launched inside Docker container.'
+            : 'Terminal launched successfully.'
+        );
         setDockerError(null);
       } else {
         console.error('❌ Failed to launch terminal profile:', response.error || 'Unknown error');
@@ -286,8 +328,12 @@ export function TerminalPage() {
       const message = error instanceof Error ? error.message : String(error);
       const normalized = message.toLowerCase();
       if (normalized.includes('docker') || normalized.includes('container')) {
-        toast.error('Docker is required for this terminal profile. Please start Docker Desktop and try again.');
-        setDockerError('Docker daemon is not available. Please start Docker Desktop and try again.');
+        toast.error(
+          'Docker is required for this terminal profile. Please start Docker Desktop and try again.'
+        );
+        setDockerError(
+          'Docker daemon is not available. Please start Docker Desktop and try again.'
+        );
       } else {
         toast.error('Failed to launch terminal profile. Please try again.');
         setDockerError('Failed to launch terminal profile. Please try again.');
@@ -317,122 +363,133 @@ export function TerminalPage() {
     }
   };
 
-  const handleSecurityUpdate = useCallback(async (profileId: string, config: TerminalSecuritySettings) => {
-    const sanitizedReadDirectories = Array.from(
-      new Set((config.allowedReadDirectories || []).map(dir => dir.trim()).filter(Boolean))
-    );
+  const handleSecurityUpdate = useCallback(
+    async (profileId: string, config: TerminalSecuritySettings) => {
+      const sanitizedReadDirectories = Array.from(
+        new Set((config.allowedReadDirectories || []).map(dir => dir.trim()).filter(Boolean))
+      );
 
-    const sanitizedWriteDirectories = Array.from(
-      new Set((config.allowedWriteDirectories || []).map(dir => dir.trim()).filter(Boolean))
-    );
+      const sanitizedWriteDirectories = Array.from(
+        new Set((config.allowedWriteDirectories || []).map(dir => dir.trim()).filter(Boolean))
+      );
 
-    if (sanitizedReadDirectories.length === 0) {
-      sanitizedReadDirectories.push(...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || []));
-    }
-
-    if (sanitizedWriteDirectories.length === 0) {
-      sanitizedWriteDirectories.push(...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || []));
-    }
-
-    const mergedReadDirectories = Array.from(new Set([...sanitizedReadDirectories, ...sanitizedWriteDirectories]));
-
-    const sanitizedCommands = config.allowedCommands
-      ? Array.from(new Set(config.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
-      : [];
-
-    const effectiveCommands = (() => {
-      if (!sanitizedCommands.length) {
-        return [...DEFAULT_ALLOWED_COMMANDS];
+      if (sanitizedReadDirectories.length === 0) {
+        sanitizedReadDirectories.push(...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || []));
       }
 
-      if (sanitizedCommands.includes('*')) {
-        return ['*'];
+      if (sanitizedWriteDirectories.length === 0) {
+        sanitizedWriteDirectories.push(...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || []));
       }
 
-      return sanitizedCommands;
-    })();
+      const mergedReadDirectories = Array.from(
+        new Set([...sanitizedReadDirectories, ...sanitizedWriteDirectories])
+      );
 
-    const workingDirectory = config.workingDirectory?.trim() || undefined;
+      const sanitizedCommands = config.allowedCommands
+        ? Array.from(new Set(config.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
+        : [];
 
-    const securityPayload: TerminalSecuritySettings = {
-      ...(workingDirectory ? { workingDirectory } : {}),
-      allowedReadDirectories: mergedReadDirectories,
-      allowedWriteDirectories: sanitizedWriteDirectories,
-      allowedCommands: effectiveCommands
-    };
-
-    try {
-      const response = await api.call({
-        method: 'PUT',
-        path: `/terminals/profiles/${profileId}`,
-        body: {
-          settings: {
-            securitySettings: securityPayload
-          }
-        }
-      });
-
-      const updatedProfile = response.profile;
-
-      setProfiles(prev => prev.map(profile => {
-        if (profile.id !== profileId) {
-          return profile;
+      const effectiveCommands = (() => {
+        if (!sanitizedCommands.length) {
+          return [...DEFAULT_ALLOWED_COMMANDS];
         }
 
-        if (updatedProfile) {
-          return updatedProfile;
+        if (sanitizedCommands.includes('*')) {
+          return ['*'];
         }
 
-        return {
-          ...profile,
-          settings: {
-            ...profile.settings,
-            securitySettings: securityPayload
-          }
-        };
-      }));
-    } catch (error) {
-      console.error('Failed to update terminal security settings:', error);
-      throw error;
-    }
-  }, []);
+        return sanitizedCommands;
+      })();
 
-  const handleProfileDetailsUpdate = useCallback(async (profileId: string, details: { name: string; description: string }) => {
-    try {
-      const payload = {
-        name: details.name.trim(),
-        description: details.description
+      const workingDirectory = config.workingDirectory?.trim() || undefined;
+
+      const securityPayload: TerminalSecuritySettings = {
+        ...(workingDirectory ? { workingDirectory } : {}),
+        allowedReadDirectories: mergedReadDirectories,
+        allowedWriteDirectories: sanitizedWriteDirectories,
+        allowedCommands: effectiveCommands,
       };
 
-      const response = await api.call({
-        method: 'PUT',
-        path: `/terminals/profiles/${profileId}`,
-        body: payload
-      });
+      try {
+        const response = await api.call({
+          method: 'PUT',
+          path: `/terminals/profiles/${profileId}`,
+          body: {
+            settings: {
+              securitySettings: securityPayload,
+            },
+          },
+        });
 
-      const updatedProfile = response.profile;
+        const updatedProfile = response.profile;
 
-      setProfiles(prev => prev.map(profile => {
-        if (profile.id !== profileId) {
-          return profile;
-        }
+        setProfiles(prev =>
+          prev.map(profile => {
+            if (profile.id !== profileId) {
+              return profile;
+            }
 
-        if (updatedProfile) {
-          return updatedProfile;
-        }
+            if (updatedProfile) {
+              return updatedProfile;
+            }
 
-        return {
-          ...profile,
-          name: payload.name,
-          description: payload.description
+            return {
+              ...profile,
+              settings: {
+                ...profile.settings,
+                securitySettings: securityPayload,
+              },
+            };
+          })
+        );
+      } catch (error) {
+        console.error('Failed to update terminal security settings:', error);
+        throw error;
+      }
+    },
+    []
+  );
+
+  const handleProfileDetailsUpdate = useCallback(
+    async (profileId: string, details: { name: string; description: string }) => {
+      try {
+        const payload = {
+          name: details.name.trim(),
+          description: details.description,
         };
-      }));
-    } catch (error) {
-      console.error('Failed to update terminal profile details:', error);
-      throw error;
-    }
-  }, [setProfiles]);
 
+        const response = await api.call({
+          method: 'PUT',
+          path: `/terminals/profiles/${profileId}`,
+          body: payload,
+        });
+
+        const updatedProfile = response.profile;
+
+        setProfiles(prev =>
+          prev.map(profile => {
+            if (profile.id !== profileId) {
+              return profile;
+            }
+
+            if (updatedProfile) {
+              return updatedProfile;
+            }
+
+            return {
+              ...profile,
+              name: payload.name,
+              description: payload.description,
+            };
+          })
+        );
+      } catch (error) {
+        console.error('Failed to update terminal profile details:', error);
+        throw error;
+      }
+    },
+    [setProfiles]
+  );
 
   // Get selected profile
   const selectedProfile = profiles.find(profile => profile.id === selectedProfileId) || null;
@@ -461,9 +518,12 @@ export function TerminalPage() {
       const searchableText = [
         profile.name,
         profile.description,
-        profile.settings?.securitySettings?.workingDirectory || profile.settings?.sandbox?.workingDirectory,
-        ...(profile.tags?.map(tag => tag.name) || [])
-      ].join(' ').toLowerCase();
+        profile.settings?.securitySettings?.workingDirectory ||
+          profile.settings?.sandbox?.workingDirectory,
+        ...(profile.tags?.map(tag => tag.name) || []),
+      ]
+        .join(' ')
+        .toLowerCase();
 
       if (!searchableText.includes(query)) return false;
     }
@@ -501,53 +561,56 @@ export function TerminalPage() {
     setSecuritySaving(saving);
   }, []);
 
-  const tabs: TabConfig[] = useMemo(() => [
-    {
-      id: 'info',
-      label: 'Profile Info',
-      icon: <Info size={16} />,
-      component: TerminalProfileInfoTabContent,
-      additionalProps: {
-        onUpdateProfile: handleProfileDetailsUpdate,
-        onDirtyChange: handleProfileInfoDirtyChange,
-        onSavingChange: handleProfileInfoSavingChange,
-        resetSignal,
-        saveSignal: profileSaveSignal,
-        disabled: isSelectedProfileManaged
-      }
-    },
-    {
-      id: 'security',
-      label: 'Security',
-      icon: <Shield size={16} />,
-      component: TerminalSecuritySettingsTabContent,
-      additionalProps: {
-        onUpdateSecurity: handleSecurityUpdate,
-        onDirtyChange: handleSecurityDirtyChange,
-        onSavingChange: handleSecuritySavingChange,
-        resetSignal,
-        saveSignal: securitySaveSignal,
-        disabled: isSelectedProfileManaged
-      }
-    },
-    {
-      id: 'sessions',
-      label: 'Sessions',
-      icon: <History size={16} />,
-      component: TerminalSessionHistoryTabContent,
-    },
-  ], [
-    handleProfileDetailsUpdate,
-    handleProfileInfoDirtyChange,
-    handleProfileInfoSavingChange,
-    handleSecurityDirtyChange,
-    handleSecuritySavingChange,
-    handleSecurityUpdate,
-    resetSignal,
-    profileSaveSignal,
-    securitySaveSignal,
-    isSelectedProfileManaged
-  ]);
+  const tabs: TabConfig[] = useMemo(
+    () => [
+      {
+        id: 'info',
+        label: 'Profile Info',
+        icon: <Info size={16} />,
+        component: TerminalProfileInfoTabContent,
+        additionalProps: {
+          onUpdateProfile: handleProfileDetailsUpdate,
+          onDirtyChange: handleProfileInfoDirtyChange,
+          onSavingChange: handleProfileInfoSavingChange,
+          resetSignal,
+          saveSignal: profileSaveSignal,
+          disabled: isSelectedProfileManaged,
+        },
+      },
+      {
+        id: 'security',
+        label: 'Security',
+        icon: <Shield size={16} />,
+        component: TerminalSecuritySettingsTabContent,
+        additionalProps: {
+          onUpdateSecurity: handleSecurityUpdate,
+          onDirtyChange: handleSecurityDirtyChange,
+          onSavingChange: handleSecuritySavingChange,
+          resetSignal,
+          saveSignal: securitySaveSignal,
+          disabled: isSelectedProfileManaged,
+        },
+      },
+      {
+        id: 'sessions',
+        label: 'Sessions',
+        icon: <History size={16} />,
+        component: TerminalSessionHistoryTabContent,
+      },
+    ],
+    [
+      handleProfileDetailsUpdate,
+      handleProfileInfoDirtyChange,
+      handleProfileInfoSavingChange,
+      handleSecurityDirtyChange,
+      handleSecuritySavingChange,
+      handleSecurityUpdate,
+      resetSignal,
+      profileSaveSignal,
+      securitySaveSignal,
+      isSelectedProfileManaged,
+    ]
+  );
 
   // Actions for detail panel
   const actions: ActionConfig[] = selectedProfile
@@ -562,8 +625,8 @@ export function TerminalPage() {
           variant: 'primary',
           icon: <Terminal size={16} />,
           loading: launchingProfiles.has(selectedProfile.id),
-          onClick: () => handleLaunchProfile(selectedProfile.id)
-        }
+          onClick: () => handleLaunchProfile(selectedProfile.id),
+        },
       ]
     : [];
 
@@ -597,38 +660,51 @@ export function TerminalPage() {
           variant: 'secondary',
           icon: <RotateCcw size={16} />,
           onClick: handleFooterReset,
-          disabled: !hasUnsavedChanges || profileInfoSaving || securitySaving || isSelectedProfileManaged
+          disabled:
+            !hasUnsavedChanges || profileInfoSaving || securitySaving || isSelectedProfileManaged,
         },
         {
           id: 'delete',
           label: 'Delete Profile',
           variant: 'danger',
           icon: <Trash2 size={16} />,
-          onClick: () => { void handleDeleteProfile(selectedProfile.id); },
+          onClick: () => {
+            void handleDeleteProfile(selectedProfile.id);
+          },
           disabled: isSelectedProfileManaged || profileInfoSaving || securitySaving,
-          tooltip: isSelectedProfileManaged ? 'Managed profiles cannot be deleted' : undefined
-        }
+          tooltip: isSelectedProfileManaged ? 'Managed profiles cannot be deleted' : undefined,
+        },
       ]
     : [];
 
-  const rightFooterActions: FooterAction[] = selectedProfile ? [
-    {
-      id: 'save',
-      label: 'Save Changes',
-      variant: 'primary',
-      onClick: handleFooterSave,
-      disabled: !hasUnsavedChanges || isSelectedProfileManaged,
-      loading: profileInfoSaving || securitySaving
-    }
-  ] : [];
+  const rightFooterActions: FooterAction[] = selectedProfile
+    ? [
+        {
+          id: 'save',
+          label: 'Save Changes',
+          variant: 'primary',
+          onClick: handleFooterSave,
+          disabled: !hasUnsavedChanges || isSelectedProfileManaged,
+          loading: profileInfoSaving || securitySaving,
+        },
+      ]
+    : [];
 
   // Security mode toggle component
   const securityToggle = (
     <div className="flex items-center gap-3 mb-4 p-3 bg-neutral-50 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
-      <Shield size={16} className={requiresDocker || executionMode === 'container' ? 'text-green-600' : 'text-orange-600'} />
+      <Shield
+        size={16}
+        className={
+          requiresDocker || executionMode === 'container' ? 'text-green-600' : 'text-orange-600'
+        }
+      />
       <div className="flex-1">
         <div className="font-medium text-sm text-neutral-900 dark:text-neutral-100">
-          Security: {requiresDocker || executionMode === 'container' ? 'Container Isolation' : 'Unrestricted Access'}
+          Security:{' '}
+          {requiresDocker || executionMode === 'container'
+            ? 'Container Isolation'
+            : 'Unrestricted Access'}
         </div>
         <div className="text-xs text-neutral-600 dark:text-neutral-400">
           {requiresDocker || executionMode === 'container'
@@ -642,7 +718,9 @@ export function TerminalPage() {
         )}
       </div>
       <button
-        onClick={() => setExecutionMode(prev => prev === 'container' ? 'unrestricted' : 'container')}
+        onClick={() =>
+          setExecutionMode(prev => (prev === 'container' ? 'unrestricted' : 'container'))
+        }
         disabled={requiresDocker}
         className={`px-3 py-1 text-xs rounded-full transition-colors ${
           requiresDocker || executionMode === 'container'
@@ -650,7 +728,9 @@ export function TerminalPage() {
             : 'bg-orange-100 text-orange-800 hover:bg-orange-200 dark:bg-orange-900 dark:text-orange-200'
         } ${requiresDocker ? 'cursor-not-allowed opacity-60' : ''}`}
       >
-        {requiresDocker ? 'Docker Required' : `Switch to ${executionMode === 'container' ? 'Unrestricted' : 'Container'}`}
+        {requiresDocker
+          ? 'Docker Required'
+          : `Switch to ${executionMode === 'container' ? 'Unrestricted' : 'Container'}`}
       </button>
     </div>
   );
@@ -677,10 +757,16 @@ export function TerminalPage() {
           <Terminal className="w-5 h-5" />
         </div>
         <div className="flex-1 min-w-0">
-          <div className={`flex items-center gap-2 font-medium truncate ${isSelected ? 'text-white' : ''}`}>
+          <div
+            className={`flex items-center gap-2 font-medium truncate ${isSelected ? 'text-white' : ''}`}
+          >
             <span className="truncate">{item.name}</span>
             {profileRequiresDocker(item) && (
-              <span className={`${isSelected ? 'bg-white/20 text-white' : 'bg-blue-100 text-blue-700'} text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full`}>Requires Docker</span>
+              <span
+                className={`${isSelected ? 'bg-white/20 text-white' : 'bg-blue-100 text-blue-700'} text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full`}
+              >
+                Requires Docker
+              </span>
             )}
           </div>
           <div
@@ -690,9 +776,11 @@ export function TerminalPage() {
           >
             {item.description || 'No description available'}
           </div>
-          {(item.settings?.securitySettings?.workingDirectory || item.settings?.sandbox?.workingDirectory) && (
+          {(item.settings?.securitySettings?.workingDirectory ||
+            item.settings?.sandbox?.workingDirectory) && (
             <div className={`text-xs mt-1 ${isSelected ? 'text-blue-300' : 'text-blue-600'}`}>
-              {item.settings?.securitySettings?.workingDirectory || item.settings?.sandbox?.workingDirectory}
+              {item.settings?.securitySettings?.workingDirectory ||
+                item.settings?.sandbox?.workingDirectory}
             </div>
           )}
           {item.isActive && (
@@ -720,7 +808,7 @@ export function TerminalPage() {
           searchPlaceholder="Search profiles..."
           filters={filters}
           activeFilter={filter}
-          onFilterChange={(filterId) => setFilter(filterId as typeof filter)}
+          onFilterChange={filterId => setFilter(filterId as typeof filter)}
           onCreateAction={() => setShowCreateModal(true)}
           createButtonText="Create"
           renderItem={renderListItem}
@@ -737,16 +825,18 @@ export function TerminalPage() {
             subtitle={selectedProfile?.description || 'Terminal execution profile'}
             emptyStateTitle="Select a terminal profile to view details"
             emptyStateDescription="Create a new profile or choose one from the list"
-            headerContent={selectedProfile ? (
-              <div className="space-y-3">
-                {dockerError && (
-                  <div className="text-xs px-3 py-2 rounded-lg bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-100 border border-red-200 dark:border-red-800">
-                    {dockerError}
-                  </div>
-                )}
-                {securityToggle}
-              </div>
-            ) : undefined}
+            headerContent={
+              selectedProfile ? (
+                <div className="space-y-3">
+                  {dockerError && (
+                    <div className="text-xs px-3 py-2 rounded-lg bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-100 border border-red-200 dark:border-red-800">
+                      {dockerError}
+                    </div>
+                  )}
+                  {securityToggle}
+                </div>
+              ) : undefined
+            }
           />
 
           {(leftFooterActions.length > 0 || rightFooterActions.length > 0) && (
@@ -819,7 +909,8 @@ export function TerminalPage() {
                     </span>
                   </div>
                   <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                    Customize the sandbox for this profile. Leave commands empty to keep the default safe command allowlist.
+                    Customize the sandbox for this profile. Leave commands empty to keep the default
+                    safe command allowlist.
                   </p>
                 </div>
 
@@ -836,7 +927,7 @@ export function TerminalPage() {
                           allowedCommands: e.target.value
                             .split('\n')
                             .map(cmd => cmd.trim())
-                            .filter(Boolean)
+                            .filter(Boolean),
                         }))
                       }
                       placeholder="ls\nnpm\ngit"
@@ -844,7 +935,8 @@ export function TerminalPage() {
                       className="w-full px-2 py-1 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
                     />
                     <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">
-                      Leave blank to keep the default safe commands and list additional binaries to expand the allowlist.
+                      Leave blank to keep the default safe commands and list additional binaries to
+                      expand the allowlist.
                     </p>
                   </div>
 
@@ -861,7 +953,7 @@ export function TerminalPage() {
                             allowedReadDirectories: e.target.value
                               .split('\n')
                               .map(dir => dir.trim())
-                              .filter(Boolean)
+                              .filter(Boolean),
                           }))
                         }
                         placeholder={'${workspace}\n${session}\n~\n/tmp'}
@@ -910,7 +1002,7 @@ export function TerminalPage() {
                             allowedWriteDirectories: e.target.value
                               .split('\n')
                               .map(dir => dir.trim())
-                              .filter(Boolean)
+                              .filter(Boolean),
                           }))
                         }
                         placeholder={'${session}\n${session_tools}\n/tmp'}

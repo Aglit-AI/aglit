@@ -1,4 +1,5 @@
 import React from 'react';
+
 import { Settings } from 'lucide-react';
 
 import type { ToolFormState, ToolListItem } from '../types';
@@ -35,7 +36,7 @@ export function SetupTab({ tool, formState, onFormChange }: SetupTabProps) {
               className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
               rows={10}
               value={isCustomTool ? formState.setup : tool.integrationInstructions || ''}
-              onChange={isCustomTool ? (e) => onFormChange('setup', e.target.value) : undefined}
+              onChange={isCustomTool ? e => onFormChange('setup', e.target.value) : undefined}
               disabled={!isCustomTool}
               placeholder="e.g., npm install required-package, environment variables needed, system requirements..."
               required
@@ -46,7 +47,8 @@ export function SetupTab({ tool, formState, onFormChange }: SetupTabProps) {
         {tool.isDefault && (
           <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-4">
             <p className="text-sm text-amber-800 dark:text-amber-200">
-              This is a built-in tool. Setup configuration is managed by the system and cannot be modified.
+              This is a built-in tool. Setup configuration is managed by the system and cannot be
+              modified.
             </p>
           </div>
         )}

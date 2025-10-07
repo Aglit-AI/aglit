@@ -1,6 +1,6 @@
 import { SessionPausedAction } from '@aglit-ai/types';
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
+import { createJSONStorage, persist } from 'zustand/middleware';
 import type { StateStorage } from 'zustand/middleware';
 
 interface ActivePausedAction {
@@ -49,7 +49,7 @@ interface SessionStreamingState {
 const fallbackStorage: StateStorage = {
   getItem: () => null,
   setItem: () => undefined,
-  removeItem: () => undefined
+  removeItem: () => undefined,
 };
 
 export const useSessionStreamingStore = create<SessionStreamingState>()(
@@ -60,7 +60,9 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => {
         if (!sessionId) return;
         set(state => {
-          const normalizePausedAction = (value: PausedActionInput): ActivePausedAction | null | undefined => {
+          const normalizePausedAction = (
+            value: PausedActionInput
+          ): ActivePausedAction | null | undefined => {
             if (typeof value === 'undefined') {
               return undefined;
             }
@@ -68,45 +70,58 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
               return null;
             }
 
-            const createdAtRaw = value.createdAt instanceof Date
-              ? value.createdAt.toISOString()
-              : typeof value.createdAt === 'number'
-                ? new Date(value.createdAt).toISOString()
-                : value.createdAt;
-            const updatedAtRaw = value.updatedAt instanceof Date
-              ? value.updatedAt.toISOString()
-              : typeof value.updatedAt === 'number'
-                ? new Date(value.updatedAt).toISOString()
-                : value.updatedAt;
+            const createdAtRaw =
+              value.createdAt instanceof Date
+                ? value.createdAt.toISOString()
+                : typeof value.createdAt === 'number'
+                  ? new Date(value.createdAt).toISOString()
+                  : value.createdAt;
+            const updatedAtRaw =
+              value.updatedAt instanceof Date
+                ? value.updatedAt.toISOString()
+                : typeof value.updatedAt === 'number'
+                  ? new Date(value.updatedAt).toISOString()
+                  : value.updatedAt;
 
-            const tool = (value as SessionPausedAction).tool
-              || (value as ActivePausedAction).tool
-              || {
+            const tool = (value as SessionPausedAction).tool ||
+              (value as ActivePausedAction).tool || {
                 name: (value as any).toolName,
                 resolvedId: (value as any).resolvedToolId,
-                arguments: (value as any).arguments ?? {}
+                arguments: (value as any).arguments ?? {},
               };
 
             return {
               id: value.id,
               type: 'tool',
               status: value.status,
-              createdAt: typeof createdAtRaw === 'string' ? createdAtRaw : new Date(createdAtRaw ?? Date.now()).toISOString(),
-              updatedAt: updatedAtRaw ? (typeof updatedAtRaw === 'string' ? updatedAtRaw : new Date(updatedAtRaw).toISOString()) : undefined,
-              agentId: (value as SessionPausedAction).agentId || (value as ActivePausedAction).agentId || 'unknown-agent',
-              sessionId: (value as SessionPausedAction).sessionId || (value as ActivePausedAction).sessionId,
+              createdAt:
+                typeof createdAtRaw === 'string'
+                  ? createdAtRaw
+                  : new Date(createdAtRaw ?? Date.now()).toISOString(),
+              updatedAt: updatedAtRaw
+                ? typeof updatedAtRaw === 'string'
+                  ? updatedAtRaw
+                  : new Date(updatedAtRaw).toISOString()
+                : undefined,
+              agentId:
+                (value as SessionPausedAction).agentId ||
+                (value as ActivePausedAction).agentId ||
+                'unknown-agent',
+              sessionId:
+                (value as SessionPausedAction).sessionId || (value as ActivePausedAction).sessionId,
               tool: {
                 name: tool?.name || 'tool',
                 resolvedId: tool?.resolvedId ?? null,
-                arguments: tool?.arguments ?? {}
+                arguments: tool?.arguments ?? {},
               },
-              message: value.message
+              message: value.message,
             };
           };
 
           const existingEntry = state.activeSessions[sessionId];
           const startedAt = existingEntry?.startedAt ?? Date.now();
-          const { pausedAction: pausedActionInput, ...metadataWithoutPaused } = (metadata ?? {}) as ActiveSessionMetadata;
+          const { pausedAction: pausedActionInput, ...metadataWithoutPaused } = (metadata ??
+            {}) as ActiveSessionMetadata;
           const normalizedPausedAction = normalizePausedAction(pausedActionInput);
 
           let hasPendingApproval: boolean;
@@ -125,24 +140,28 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             ...(metadataWithoutPaused as Omit<ActiveSessionMetadata, 'pausedAction'>),
             startedAt,
             lastActivity: metadataWithoutPaused.lastActivity ?? Date.now(),
-            streamId: metadataWithoutPaused.streamId !== undefined ? metadataWithoutPaused.streamId : existingEntry?.streamId ?? null,
-            hasPendingApproval
+            streamId:
+              metadataWithoutPaused.streamId !== undefined
+                ? metadataWithoutPaused.streamId
+                : (existingEntry?.streamId ?? null),
+            hasPendingApproval,
           };
 
           if (!nextEntry.streamId) {
             delete nextEntry.streamId; // avoid storing nulls in persisted state
           }
 
-          const pausedActionValue = normalizedPausedAction !== undefined
-            ? normalizedPausedAction
-            : existingEntry?.pausedAction;
+          const pausedActionValue =
+            normalizedPausedAction !== undefined
+              ? normalizedPausedAction
+              : existingEntry?.pausedAction;
 
           console.log('📡 [SessionStreamingStore] markActive', {
             sessionId,
             hasPendingApproval,
             streamId: nextEntry.streamId,
             pausedAction: pausedActionValue,
-            metadata: metadataWithoutPaused
+            metadata: metadataWithoutPaused,
           });
 
           if (pausedActionValue !== undefined) {
@@ -154,8 +173,8 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           return {
             activeSessions: {
               ...state.activeSessions,
-              [sessionId]: nextEntry
-            }
+              [sessionId]: nextEntry,
+            },
           };
         });
       },
@@ -191,7 +210,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
 
       isActive: (sessionId: string) => Boolean(get().activeSessions[sessionId]),
 
-      clearAll: () => set({ activeSessions: {} })
+      clearAll: () => set({ activeSessions: {} }),
     }),
     {
       name: 'agent-session-streaming',
@@ -202,11 +221,14 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         try {
           return window.sessionStorage;
         } catch (error) {
-          console.warn('⚠️ [SessionStreamingStore] sessionStorage unavailable, falling back to in-memory store:', error);
+          console.warn(
+            '⚠️ [SessionStreamingStore] sessionStorage unavailable, falling back to in-memory store:',
+            error
+          );
           return fallbackStorage;
         }
       }),
-      partialize: state => ({ activeSessions: state.activeSessions })
+      partialize: state => ({ activeSessions: state.activeSessions }),
     }
   )
 );

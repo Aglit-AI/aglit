@@ -18,5 +18,5 @@ export type {
   ListSidebarProps,
   DetailPanelProps,
   TwoPaneLayoutProps,
-  DefaultListItemProps
+  DefaultListItemProps,
 } from './types';
