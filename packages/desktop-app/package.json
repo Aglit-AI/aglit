@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.53",
+  "version": "0.4.54",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -40,7 +40,7 @@
     "release:manual:version": "gh workflow run manual-release.yml --field draft=true --field",
     "release:help": "node ../../scripts/release.js help",
     "release:status": "gh run list --workflow=manual-release.yml --limit=5",
-    "deploy": "node ../../scripts/release.js deploy patch",
+    "deploy": "npm run build && node ../../scripts/release.js deploy patch",
     "deploy:minor": "node ../../scripts/release.js deploy minor",
     "deploy:major": "node ../../scripts/release.js deploy major",
     "deploy:workflow": "node ../../scripts/release.js workflow",
