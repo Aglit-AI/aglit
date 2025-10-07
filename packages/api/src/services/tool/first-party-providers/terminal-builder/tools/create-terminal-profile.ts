@@ -75,7 +75,9 @@ export class CreateTerminalProfileTool extends BaseTerminalBuilderTool {
             },
             environmentVariables: {
               type: 'object',
-              additionalProperties: { type: 'string' }
+              // Codex CLI's schema parser only supports boolean additionalProperties.
+              // Allow arbitrary keys and validate values during execution.
+              additionalProperties: true
             },
             timeoutSeconds: { type: 'number' },
             maxProcesses: { type: 'number' },

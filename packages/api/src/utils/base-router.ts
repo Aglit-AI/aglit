@@ -1,4 +1,4 @@
-import { ipcMain, webContents } from 'electron';
+import { ipcMain } from 'electron';
 import { Request, Response, Router } from 'express';
 import { csrfMiddleware } from '../middleware/csrf-middleware';
 import { RouteDefinition, RouteRegistry } from './route-registry';

@@ -97,7 +97,8 @@ export class TestToolTool extends BaseAgentBuilderTool {
             files: {
               type: 'object',
               description: 'Map of relative file paths to their proposed contents',
-              additionalProperties: { type: 'string' }
+              // Codex CLI expects additionalProperties to be boolean.
+              additionalProperties: true
             }
           },
           required: []

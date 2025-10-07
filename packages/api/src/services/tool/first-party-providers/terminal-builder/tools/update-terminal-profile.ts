@@ -80,7 +80,8 @@ export class UpdateTerminalProfileTool extends BaseTerminalBuilderTool {
             },
             environmentVariables: {
               type: 'object',
-              additionalProperties: { type: 'string' }
+              // Codex CLI expects additionalProperties to be boolean; allow any keys here.
+              additionalProperties: true
             },
             timeoutSeconds: { type: 'number' },
             maxProcesses: { type: 'number' },

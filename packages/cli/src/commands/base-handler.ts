@@ -658,33 +658,27 @@ export abstract class BaseCommandHandler {
       } as BackupProviderRecord;
     });
 
-    const normalizedIds = new Set(normalizedProviders.map(entry => entry.id));
-    const targetSources = new Set<string>([
-      source,
-      ...servers
-        .map(server => server.origin ? `${server.origin}-backup` : null)
-        .filter((value): value is string => Boolean(value))
-    ]);
+    try {
+      const backupDir = path.join(this.getUserDataPath(), 'backups', 'mcp-providers');
+      fs.mkdirSync(backupDir, { recursive: true });
 
-    const filteredProviders = providersArray.filter(entry => {
-      if (normalizedIds.has(entry.id)) {
-        return false;
-      }
-      const entrySource = entry.source;
-      if (entrySource && targetSources.has(entrySource)) {
-        return false;
-      }
-      return true;
-    });
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const backupPath = path.join(backupDir, `${provider}-backup-${timestamp}.json`);
+      const payload = {
+        provider,
+        source,
+        createdAt: new Date().toISOString(),
+        servers,
+        normalizedProviders
+      };
 
-    const updatedProviders = [...filteredProviders, ...normalizedProviders];
-    const newDatabase = {
-      ...database,
-      providers: updatedProviders
-    };
-    this.writeStorageDatabase('mcp-providers', newDatabase);
-    if (this.verbose) {
-      console.log(`💾 [${this.constructor.name}] Registered ${normalizedProviders.length} ${provider} CLI backup MCP providers.`);
+      fs.writeFileSync(backupPath, JSON.stringify(payload, null, 2), 'utf-8');
+
+      if (this.verbose) {
+        console.log(`💾 [${this.constructor.name}] Saved ${normalizedProviders.length} ${provider} MCP servers to backup ${backupPath}`);
+      }
+    } catch (error) {
+      console.warn(`⚠️  [${this.constructor.name}] Failed to write MCP backup for ${provider}:`, error);
     }
   }
 
