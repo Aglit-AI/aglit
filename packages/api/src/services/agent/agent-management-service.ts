@@ -25,11 +25,13 @@ import { consumePendingApproval, PendingApprovalEntry, registerPendingApproval, 
 import { AGENT_BUILDER } from './defaults/agent-builder-agent';
 import { AGLIT_AI_DEVELOPER_AGENT } from './defaults/aglit-ai-developer-agent';
 import { BROWSER_EXPLORER } from './defaults/browser-explorer-agent';
+import { BROWSER_PROFILE_BUILDER_AGENT } from './defaults/browser-profile-builder-agent';
 import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
 import { FILE_EXPLORER } from './defaults/file-explorer-agent';
 import { ROOT_AGENT, ROOT_AGENT_ID } from './defaults/root-agent';
 import { TOOL_BUILDER } from './defaults/tool-builder-agent';
 import { WEB_DEVELOPMENT_AGENT } from './defaults/web-development-agent';
+import { TERMINAL_PROFILE_BUILDER_AGENT } from './defaults/terminal-profile-builder-agent';
 
 
 const DEFAULT_AGENTS: AgentConfig[] = [
@@ -37,7 +39,9 @@ const DEFAULT_AGENTS: AgentConfig[] = [
   WEB_DEVELOPMENT_AGENT,
   AGLIT_AI_DEVELOPER_AGENT,
   BROWSER_EXPLORER,
+  BROWSER_PROFILE_BUILDER_AGENT,
   TOOL_BUILDER,
+  TERMINAL_PROFILE_BUILDER_AGENT,
   ROOT_AGENT,
   EXECUTIVE_ASSISTANT,
   FILE_EXPLORER

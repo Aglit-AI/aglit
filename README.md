@@ -85,7 +85,7 @@ If HMR isn't working:
 - PKCE prevents authorization code interception
 - Scopes are limited to necessary permissions only
 - No credentials stored on external servers
-- Secure terminal profiles now default to container execution whenever read/write scopes are restricted. Inside the container we restrict `PATH` to the whitelisted command allowlist, so interactive terminals and agent-executed commands can only invoke the approved binaries. This replaces the previous macOS `sandbox-exec` approach, which proved unreliable on recent macOS builds. If Docker (or another configured container backend) is unavailable, launching a restricted profile will return a 503 so you can address the environment before continuing.
+- Secure terminal profiles now default to container execution whenever read/write scopes are restricted. Inside the container we restrict `PATH` to the whitelisted command allowlist, so interactive terminals and agent-executed commands can only invoke the approved binaries. This replaces the previous macOS `sandbox-exec` approach, which proved unreliable on recent macOS builds. If Podman (or another configured container backend) is unavailable, launching a restricted profile will return a 503 so you can address the environment before continuing.
 
 ## 📱 Features
 

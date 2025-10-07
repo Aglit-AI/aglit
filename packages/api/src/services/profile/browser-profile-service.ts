@@ -2,59 +2,10 @@ import { randomUUID } from 'crypto';
 import { inject, injectable } from 'tsyringe';
 
 import { FileStorageManager } from '../core/file-storage-manager';
-
-const MANAGED_BROWSER_PROFILES = [
-  {
-    id: 'browser-profile-localhost',
-    slug: 'localhost',
-    name: 'Localhost Sandbox',
-    description: 'Restricted to localhost endpoints only',
-    settings: {
-      securitySettings: {
-        allowedOrigins: [
-          'http://localhost:*',
-          'https://localhost:*',
-          'http://127.0.0.1:*',
-          'https://127.0.0.1:*',
-          'http://*.local:*',
-          'https://*.local:*'
-        ]
-      }
-    },
-    version: 1
-  },
-  {
-    id: 'browser-profile-aglit-dev-localhost',
-    slug: 'aglit-dev-localhost',
-    name: 'Aglit Dev Localhost',
-    description: 'Electron debugging profile limited to localhost resources for the Aglit app.',
-    settings: {
-      securitySettings: {
-        allowedOrigins: [
-          'http://localhost:*',
-          'https://localhost:*',
-          'http://127.0.0.1:*',
-          'https://127.0.0.1:*'
-        ]
-      },
-      metadata: {
-        managed: true,
-        slug: 'aglit-dev-localhost'
-      }
-    },
-    version: 1
-  },
-  {
-    id: 'browser-profile-no-sandbox',
-    slug: 'global',
-    name: 'No Sandbox',
-    description: 'Full internet access with no restrictions',
-    settings: {
-      securitySettings: {}
-    },
-    version: 1
-  }
-] as const;
+import {
+  MANAGED_BROWSER_PROFILE_DEFINITIONS,
+  ManagedBrowserProfileDefinition,
+} from './defaults';
 
 export interface BrowserSecuritySettings {
   allowedOrigins?: string[]; // e.g., ["https://company.com", "https://*.trusted.com"] - empty = allow all
@@ -523,7 +474,7 @@ export class BrowserProfileService {
 
   private async createDefaultProfilesIfNeeded(): Promise<void> {
     try {
-      for (const definition of MANAGED_BROWSER_PROFILES) {
+      for (const definition of MANAGED_BROWSER_PROFILE_DEFINITIONS) {
         await this.ensureManagedProfile(definition);
       }
 
@@ -533,7 +484,7 @@ export class BrowserProfileService {
     }
   }
 
-  private async ensureManagedProfile(definition: typeof MANAGED_BROWSER_PROFILES[number]): Promise<void> {
+  private async ensureManagedProfile(definition: ManagedBrowserProfileDefinition): Promise<void> {
     const normalizedName = definition.name.toLowerCase();
     const existingById = this.profiles.get(definition.id) || null;
     const existingByNameEntry = Array.from(this.profiles.entries()).find(([, profile]) =>
@@ -543,9 +494,12 @@ export class BrowserProfileService {
     const now = new Date();
     const baseProfile = existingById || existingByNameEntry?.[1] || null;
 
+    const definitionSettings = definition.settings || {};
+    const definitionSecurity = (definitionSettings.securitySettings || {}) as BrowserSecuritySettings;
+    const definitionMetadata = definitionSettings.metadata || {};
+
     if (existingById) {
       const existingSecurity = existingById.settings?.securitySettings || {};
-      const definitionSecurity = (definition.settings?.securitySettings || {}) as BrowserSecuritySettings;
       const metadata = existingById.settings?.metadata || {};
       const needsUpdate =
         existingById.name !== definition.name ||
@@ -571,13 +525,14 @@ export class BrowserProfileService {
         ? (baseProfile.version ?? 1) + 1
         : definition.version ?? 1,
       settings: {
-        ...(definition.settings || {}),
         ...(baseProfile?.settings || {}),
+        ...definitionSettings,
         securitySettings: {
-          ...(definition.settings?.securitySettings || {}),
+          ...definitionSecurity,
         },
         metadata: {
           ...(baseProfile?.settings?.metadata || {}),
+          ...definitionMetadata,
           managed: true,
           slug: definition.slug,
         },

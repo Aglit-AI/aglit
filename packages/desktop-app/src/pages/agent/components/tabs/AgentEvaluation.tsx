@@ -792,7 +792,7 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
             No Evaluations Yet
           </h3>
           <p className="text-sm text-neutral-600 dark:text-neutral-400 max-w-md mx-auto">
-            When this agent completes conversations with a confidence score, you&apos;ll see the
+            When this agent has the Submit Evaluation tool, each task will be completed with a confidence score, you&apos;ll see the
             results charted here along with qualitative feedback.
           </p>
         </div>

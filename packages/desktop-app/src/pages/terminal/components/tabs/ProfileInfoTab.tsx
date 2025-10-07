@@ -1,23 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { AlertCircle, CheckCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle, Shield } from 'lucide-react';
 
-import { typography } from '../../../../components/layouts';
+import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 
 interface TerminalProfile {
   id: string;
   name: string;
   description?: string;
-  createdAt: string;
-  lastUsed?: string;
-  isActive?: boolean;
+  categories?: string[];
+  settings?: {
+    metadata?: Record<string, unknown>;
+  };
 }
 
 interface ProfileInfoTabProps {
   item: TerminalProfile;
   onUpdateProfile?: (
     profileId: string,
-    details: { name: string; description: string }
+    details: { name: string; description: string; categories: string[] }
   ) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
   onSavingChange?: (saving: boolean) => void;
@@ -25,6 +26,16 @@ interface ProfileInfoTabProps {
   saveSignal?: number;
   disabled?: boolean;
 }
+
+const toDistinctCategories = (value: string): string[] =>
+  Array.from(
+    new Set(
+      value
+        .split(',')
+        .map(token => token.trim())
+        .filter(Boolean)
+    )
+  );
 
 export function ProfileInfoTab({
   item,
@@ -37,212 +48,214 @@ export function ProfileInfoTab({
 }: ProfileInfoTabProps) {
   const [profileName, setProfileName] = useState(item.name);
   const [profileDescription, setProfileDescription] = useState(item.description ?? '');
-  const [detailsSaving, setDetailsSaving] = useState(false);
-  const [detailsSuccess, setDetailsSuccess] = useState<string | null>(null);
-  const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [categoriesInput, setCategoriesInput] = useState((item.categories || []).join(', '));
+  const [saving, setSaving] = useState(false);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const previousProfileIdRef = useRef<string | null>(null);
+  const lastResetSignalRef = useRef<number | undefined>(resetSignal);
   const lastSaveSignalRef = useRef<number | undefined>(saveSignal);
 
   useEffect(() => {
     const previousId = previousProfileIdRef.current;
-    const isDifferentProfile = previousId !== null && previousId !== item.id;
+    const switchedProfiles = previousId !== null && previousId !== item.id;
 
     setProfileName(item.name);
     setProfileDescription(item.description ?? '');
+    setCategoriesInput((item.categories || []).join(', '));
 
-    if (isDifferentProfile) {
-      setDetailsSuccess(null);
+    if (switchedProfiles) {
+      setSuccessMessage(null);
     }
-    setDetailsError(null);
+    setErrorMessage(null);
 
     previousProfileIdRef.current = item.id;
-  }, [item.id, item.name, item.description]);
+  }, [item.categories, item.description, item.id, item.name]);
 
-  const currentSnapshot = useMemo(() => {
-    return JSON.stringify({
-      name: profileName.trim(),
-      description: profileDescription.trim(),
-    });
-  }, [profileName, profileDescription]);
+  const parsedCategories = useMemo(() => toDistinctCategories(categoriesInput), [categoriesInput]);
 
-  const initialSnapshot = useMemo(() => {
-    return JSON.stringify({
-      name: item.name.trim(),
-      description: (item.description ?? '').trim(),
-    });
-  }, [item.name, item.description]);
+  const currentSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        name: profileName.trim(),
+        description: profileDescription.trim(),
+        categories: parsedCategories.join(','),
+      }),
+    [profileDescription, profileName, parsedCategories]
+  );
 
-  const hasDetailsChanges = currentSnapshot !== initialSnapshot;
+  const initialSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        name: item.name.trim(),
+        description: (item.description ?? '').trim(),
+        categories: (item.categories || []).join(','),
+      }),
+    [item.categories, item.description, item.name]
+  );
 
-  const handleDetailsReset = useCallback(() => {
+  const hasChanges = currentSnapshot !== initialSnapshot;
+
+  const handleReset = useCallback(() => {
     setProfileName(item.name);
     setProfileDescription(item.description ?? '');
-    setDetailsSuccess(null);
-    setDetailsError(null);
-  }, [item.description, item.name]);
+    setCategoriesInput((item.categories || []).join(', '));
+    setSuccessMessage(null);
+    setErrorMessage(null);
+  }, [item.categories, item.description, item.name]);
 
-  const handleDetailsSave = useCallback(async () => {
-    if (disabled) {
+  useEffect(() => {
+    if (resetSignal === undefined) return;
+    if (lastResetSignalRef.current === undefined) {
+      lastResetSignalRef.current = resetSignal;
       return;
     }
-
-    if (!onUpdateProfile) {
-      return;
+    if (resetSignal !== lastResetSignalRef.current) {
+      handleReset();
+      lastResetSignalRef.current = resetSignal;
     }
+  }, [handleReset, resetSignal]);
+
+  useEffect(() => {
+    onDirtyChange?.(hasChanges);
+  }, [hasChanges, onDirtyChange]);
+
+  const handleSave = useCallback(async () => {
+    if (disabled || !onUpdateProfile) return;
 
     const trimmedName = profileName.trim();
     const trimmedDescription = profileDescription.trim();
 
     if (!trimmedName) {
-      setDetailsError('Profile name is required.');
-      setDetailsSuccess(null);
+      setErrorMessage('Profile name is required.');
+      setSuccessMessage(null);
       return;
     }
 
-    if (!hasDetailsChanges) {
-      setDetailsSuccess('No changes to save.');
-      setDetailsError(null);
+    if (!hasChanges) {
+      setSuccessMessage('No changes to save.');
+      setErrorMessage(null);
       return;
     }
 
-    setDetailsSaving(true);
+    setSaving(true);
     onSavingChange?.(true);
-    setDetailsSuccess(null);
-    setDetailsError(null);
+    setSuccessMessage(null);
+    setErrorMessage(null);
 
     try {
       await onUpdateProfile(item.id, {
         name: trimmedName,
         description: trimmedDescription,
+        categories: parsedCategories,
       });
       setProfileName(trimmedName);
       setProfileDescription(trimmedDescription);
-      setDetailsSuccess('Profile details updated.');
+      setCategoriesInput(parsedCategories.join(', '));
+      setSuccessMessage('Profile details updated.');
     } catch (error) {
-      console.error('Failed to update profile details:', error);
-      setDetailsError('Failed to update profile details. Please try again.');
+      console.error('Failed to update terminal profile details:', error);
+      setErrorMessage('Failed to update profile details. Please try again.');
     } finally {
-      setDetailsSaving(false);
+      setSaving(false);
       onSavingChange?.(false);
     }
-  }, [
-    disabled,
-    hasDetailsChanges,
-    item.description,
-    item.id,
-    onSavingChange,
-    onUpdateProfile,
-    profileDescription,
-    profileName,
-  ]);
-
-  const lastResetSignalRef = useRef<number | undefined>(resetSignal);
+  }, [disabled, hasChanges, item.id, onSavingChange, onUpdateProfile, parsedCategories, profileDescription, profileName]);
 
   useEffect(() => {
-    if (resetSignal === undefined) {
-      return;
-    }
-
-    if (lastResetSignalRef.current === undefined) {
-      lastResetSignalRef.current = resetSignal;
-      return;
-    }
-
-    if (resetSignal !== lastResetSignalRef.current) {
-      handleDetailsReset();
-      lastResetSignalRef.current = resetSignal;
-    }
-  }, [resetSignal, handleDetailsReset]);
-
-  useEffect(() => {
-    if (saveSignal === undefined || disabled) {
-      return;
-    }
-
+    if (saveSignal === undefined || disabled) return;
     if (lastSaveSignalRef.current === undefined) {
       lastSaveSignalRef.current = saveSignal;
       return;
     }
-
     if (saveSignal !== lastSaveSignalRef.current) {
       lastSaveSignalRef.current = saveSignal;
-      handleDetailsSave().catch(error => {
-        console.error('Failed to save terminal profile details from footer:', error);
-      });
+      void handleSave();
     }
-  }, [saveSignal, disabled, handleDetailsSave]);
-
-  useEffect(() => {
-    onDirtyChange?.(hasDetailsChanges);
-  }, [hasDetailsChanges, onDirtyChange]);
-
-  useEffect(() => {
-    return () => {
-      onSavingChange?.(false);
-    };
-  }, [onSavingChange]);
+  }, [disabled, handleSave, saveSignal]);
 
   return (
-    <div className={typography.container}>
-      <div className={typography.section}>
-        <div className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
-              Profile Name
-            </label>
-            <input
-              type="text"
-              value={profileName}
-              onChange={event => {
-                setProfileName(event.target.value);
-                setDetailsSuccess(null);
-                setDetailsError(null);
-              }}
-              placeholder="e.g., Secure Terminal"
-              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-neutral-50 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:cursor-not-allowed disabled:bg-neutral-200 dark:disabled:bg-neutral-800"
-              disabled={disabled}
-              readOnly={disabled}
-            />
+    <div className="space-y-6 py-8">
+      <DetailSectionCard
+        title="Details"
+        description="Document what this terminal profile provides so teammates pick the right sandbox."
+      >
+        {disabled && (
+          <div className="flex items-center gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800/60 dark:text-neutral-300">
+            <Shield size={14} />
+            <span>Managed profiles are locked. Clone this profile to customize it.</span>
           </div>
+        )}
 
-          <div>
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
-              Description
-            </label>
-            <textarea
-              value={profileDescription}
-              onChange={event => {
-                setProfileDescription(event.target.value);
-                setDetailsSuccess(null);
-                setDetailsError(null);
-              }}
-              placeholder="Describe how this profile should be used"
-              rows={3}
-              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-neutral-50 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:cursor-not-allowed disabled:bg-neutral-200 dark:disabled:bg-neutral-800"
-              disabled={disabled}
-              readOnly={disabled}
-            />
-            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
-              This description helps teammates understand when to choose this profile.
-            </p>
-          </div>
+        <div>
+          <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            Name
+          </label>
+          <input
+            value={profileName}
+            onChange={event => {
+              setProfileName(event.target.value);
+              setSuccessMessage(null);
+              setErrorMessage(null);
+            }}
+            placeholder="Production Sandbox"
+            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed"
+            disabled={disabled}
+          />
+        </div>
 
-          {!disabled && detailsError && (
-            <div className={`${typography.infoBox.amber} flex items-center gap-2`}>
-              <AlertCircle className="w-4 h-4" />
-              <span className={typography.small}>{detailsError}</span>
-            </div>
+        <div>
+          <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            Description
+          </label>
+          <textarea
+            value={profileDescription}
+            onChange={event => {
+              setProfileDescription(event.target.value);
+              setSuccessMessage(null);
+              setErrorMessage(null);
+            }}
+            placeholder="Explain when to use this terminal profile, default directories, and security expectations."
+            rows={4}
+            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed"
+            disabled={disabled}
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            Categories
+          </label>
+          <input
+            value={categoriesInput}
+            onChange={event => {
+              setCategoriesInput(event.target.value);
+              setSuccessMessage(null);
+              setErrorMessage(null);
+            }}
+            placeholder="Managed, Development"
+            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed"
+            disabled={disabled}
+          />
+          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+            Separate multiple categories with commas.
+          </p>
+        </div>
+
+        <div className="text-xs text-neutral-500 dark:text-neutral-400">
+          {successMessage && (
+            <span className="inline-flex items-center gap-1 text-green-600 dark:text-green-400">
+              <CheckCircle size={14} /> {successMessage}
+            </span>
           )}
-
-          {!disabled && detailsSuccess && (
-            <div className={`${typography.infoBox.green} flex items-center gap-2`}>
-              <CheckCircle className="w-4 h-4" />
-              <span className={typography.small}>{detailsSuccess}</span>
-            </div>
+          {errorMessage && (
+            <span className="inline-flex items-center gap-1 text-red-500">
+              <AlertCircle size={14} /> {errorMessage}
+            </span>
           )}
         </div>
-      </div>
+      </DetailSectionCard>
     </div>
   );
 }

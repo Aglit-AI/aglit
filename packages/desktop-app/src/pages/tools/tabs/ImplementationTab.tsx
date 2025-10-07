@@ -225,18 +225,15 @@ export function ImplementationTab({
 
   if (!isCustomTool || !formState || !onFormChange) {
     return (
-      <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
-        <div className="max-w-2xl mx-auto py-8 px-8">
-          <div className="text-center py-12">
-            <div className="text-neutral-500 dark:text-neutral-400 mb-2">
-              Implementation not available
-            </div>
-            <div className="text-sm text-neutral-400 dark:text-neutral-500">
-              This is a built-in tool and its implementation is not accessible.
-            </div>
-          </div>
-        </div>
-      </div>
+      <DetailSectionCard
+        title="Implementation"
+        description="Built-in tools do not expose their implementation details."
+        className="mt-8"
+      >
+        <p className="text-sm text-neutral-500 dark:text-neutral-400">
+          This is a built-in tool and its implementation is not accessible.
+        </p>
+      </DetailSectionCard>
     );
   }
 
@@ -630,98 +627,116 @@ export function ImplementationTab({
   );
 
   return (
-    <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
-      <div className="max-w-3xl mx-auto py-8 px-8 space-y-8">
-        <div className="flex flex-col gap-6">
-          <div className="flex flex-col gap-4">
-            <div>
-              <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-                Implementation Type
-              </h3>
-              <div className="inline-flex rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => handleTypeToggle('code')}
-                  className={`px-4 py-2 text-sm font-medium transition-colors ${
-                    currentType === 'code'
-                      ? 'bg-sky-500 text-white'
-                      : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700'
-                  }`}
-                >
-                  Shell Script
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleTypeToggle('browser')}
-                  className={`px-4 py-2 text-sm font-medium transition-colors ${
-                    currentType === 'browser'
-                      ? 'bg-sky-500 text-white'
-                      : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700'
-                  }`}
-                >
-                  Browser Actions
-                </button>
-              </div>
+    <div className="space-y-6 py-8">
+      <DetailSectionCard
+        title="Implementation Details"
+        description={
+          isShellTool
+            ? 'Provide a shell script that implements this tool. Scripts run inside the agent workspace sandbox.'
+            : 'Define a browser automation workflow using structured actions.'
+        }
+      >
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex rounded-lg overflow-hidden border border-neutral-300 dark:border-neutral-700">
+              <button
+                type="button"
+                onClick={() => handleTypeToggle('code')}
+                className={`px-4 py-2 text-sm font-medium transition-colors ${
+                  currentType === 'code'
+                    ? 'bg-sky-500 text-white'
+                    : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700'
+                }`}
+              >
+                Shell Script
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTypeToggle('browser')}
+                className={`px-4 py-2 text-sm font-medium transition-colors ${
+                  currentType === 'browser'
+                    ? 'bg-sky-500 text-white'
+                    : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700'
+                }`}
+              >
+                Browser Actions
+              </button>
             </div>
 
-            <div>
-              <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-                Implementation File Path <span className="text-red-500">*</span>
-              </h4>
-              <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-2">
-                Files are stored inside{' '}
-                <code className="px-1 py-0.5 bg-neutral-200/60 dark:bg-neutral-700 rounded">
-                  {toolDirectoryDisplay}
-                </code>
-              </p>
-              <div className="flex flex-col sm:flex-row gap-3">
-                <input
-                  type="text"
-                  value={implementationPath}
-                  onChange={e => onFormChange('codeFilePath', e.target.value)}
-                  className="flex-1 px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
-                  placeholder={isShellTool ? 'main.sh' : 'main.actions'}
-                  required
-                />
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={onReload}
-                    disabled={isLoading}
-                    className="inline-flex items-center justify-center gap-2 px-3 py-2 text-sm bg-neutral-200 hover:bg-neutral-300 dark:bg-neutral-700 dark:hover:bg-neutral-600 text-neutral-900 dark:text-neutral-100 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />
-                    Reload
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleOpenDirectory}
-                    className="inline-flex items-center justify-center gap-2 px-3 py-2 text-sm bg-sky-500 hover:bg-sky-600 text-white rounded-lg transition-colors"
-                  >
-                    <FolderOpen size={16} />
-                    Open Folder
-                  </button>
-                </div>
-              </div>
-              {loadError && (
-                <p className="text-sm text-red-600 dark:text-red-400 mt-2">{loadError}</p>
-              )}
-            </div>
+            {isLoading && (
+              <span className="inline-flex items-center gap-2 px-2 py-1 text-xs text-neutral-600 dark:text-neutral-400 bg-neutral-200 dark:bg-neutral-700 rounded-full">
+                <RefreshCw size={12} className="animate-spin" /> Loading…
+              </span>
+            )}
           </div>
 
-          {isShellTool ? (
-            <textarea
-              className="w-full min-h-[420px] px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 font-mono"
-              value={formState.implementationContent ?? ''}
-              onChange={e => handleImplementationChange(e.target.value)}
-              placeholder={`${SHELL_TEMPLATE}# Add your implementation inside ${implementationPath || 'main.sh'}`}
-              spellCheck={false}
-            />
-          ) : (
-            renderBrowserActions()
-          )}
+          <div className="space-y-2">
+            <label className="text-xs font-semibold uppercase tracking-wide text-neutral-600 dark:text-neutral-400">
+              Implementation File Path <span className="text-red-500">*</span>
+            </label>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">
+              Files are stored inside{' '}
+              <code className="px-1 py-0.5 bg-neutral-200/60 dark:bg-neutral-700 rounded">
+                {toolDirectoryDisplay}
+              </code>
+            </p>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <input
+                type="text"
+                value={implementationPath}
+                onChange={e => onFormChange('codeFilePath', e.target.value)}
+                className="flex-1 px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
+                placeholder={isShellTool ? 'main.sh' : 'main.actions'}
+                required
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={onReload}
+                  disabled={isLoading}
+                  className="inline-flex items-center justify-center gap-2 px-3 py-2 text-sm bg-neutral-200 hover:bg-neutral-300 dark:bg-neutral-700 dark:hover:bg-neutral-600 text-neutral-900 dark:text-neutral-100 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />
+                  Reload
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenDirectory}
+                  className="inline-flex items-center justify-center gap-2 px-3 py-2 text-sm bg-sky-500 hover:bg-sky-600 text-white rounded-lg transition-colors"
+                >
+                  <FolderOpen size={16} />
+                  Open Folder
+                </button>
+              </div>
+            </div>
+            {loadError && (
+              <p className="text-sm text-red-600 dark:text-red-400">{loadError}</p>
+            )}
+          </div>
         </div>
-      </div>
+      </DetailSectionCard>
+
+      {isShellTool ? (
+        <DetailSectionCard
+          title="Shell Implementation"
+          description="Author the shell script that powers this tool."
+        >
+          <textarea
+            className="w-full min-h-[420px] px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 font-mono"
+            value={formState.implementationContent ?? ''}
+            onChange={e => handleImplementationChange(e.target.value)}
+            placeholder={`${SHELL_TEMPLATE}# Add your implementation inside ${implementationPath || 'main.sh'}`}
+            spellCheck={false}
+          />
+        </DetailSectionCard>
+      ) : (
+        <DetailSectionCard
+          title="Browser Workflow"
+          description="Configure the step-by-step automation for this tool."
+        >
+          {renderBrowserActions()}
+        </DetailSectionCard>
+      )}
     </div>
   );
 }

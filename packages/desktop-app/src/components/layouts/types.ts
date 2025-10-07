@@ -116,7 +116,6 @@ export interface DetailPanelProps<T> {
   subtitleClassName?: string;
   quickActions?: QuickAction[];
   renderHeader?: (item: T) => React.ReactNode;
-  headerContent?: React.ReactNode;
   headerPaddingClassName?: string;
   tabPaddingClassName?: string;
   contentPaddingClassName?: string;

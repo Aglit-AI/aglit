@@ -11,6 +11,9 @@ interface SchemaEditorProps {
   title?: string;
   description?: string;
   readOnly?: boolean;
+  showHeader?: boolean;
+  viewMode?: 'visual' | 'json';
+  onViewModeChange?: (mode: 'visual' | 'json') => void;
 }
 
 interface JSONSchema {
@@ -27,13 +30,25 @@ export function SchemaEditor({
   title = 'Schema',
   description,
   readOnly = false,
+  showHeader = true,
+  viewMode: controlledViewMode,
+  onViewModeChange,
 }: SchemaEditorProps) {
   const [fields, setFields] = useState<Record<string, SchemaField>>({});
   const [requiredFields, setRequiredFields] = useState<string[]>([]);
-  const [viewMode, setViewMode] = useState<'visual' | 'json'>('visual');
+  const [internalViewMode, setInternalViewMode] = useState<'visual' | 'json'>('visual');
   const [jsonInput, setJsonInput] = useState(value);
   const [validationError, setValidationError] = useState<string>('');
   const isInternalUpdate = useRef(false);
+
+  const effectiveViewMode = controlledViewMode ?? internalViewMode;
+
+  const handleViewModeChange = (mode: 'visual' | 'json') => {
+    if (controlledViewMode === undefined) {
+      setInternalViewMode(mode);
+    }
+    onViewModeChange?.(mode);
+  };
 
   // Convert JSON schema to internal field format
   const jsonSchemaToFields = useCallback((schema: any): Record<string, SchemaField> => {
@@ -265,42 +280,57 @@ export function SchemaEditor({
     <div className="flex-1 p-8 overflow-y-auto">
       <div className="max-w-4xl space-y-6">
         {/* Header */}
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-              {title}
-            </h3>
+        {showHeader && (
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+                {title}
+              </h3>
+              {description && (
+                <p className="text-sm text-neutral-600 dark:text-neutral-400">{description}</p>
+              )}
+            </div>
+
+            {/* View Mode Toggle */}
+            <div className="flex rounded-lg bg-neutral-100 dark:bg-neutral-700 p-1">
+              <button
+                onClick={() => handleViewModeChange('visual')}
+                className={`flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors ${
+                  effectiveViewMode === 'visual'
+                    ? 'bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 shadow-sm'
+                    : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100'
+                }`}
+              >
+                <Eye size={16} />
+                Visual
+              </button>
+              <button
+                onClick={() => handleViewModeChange('json')}
+                className={`flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors ${
+                  effectiveViewMode === 'json'
+                    ? 'bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 shadow-sm'
+                    : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100'
+                }`}
+              >
+                <Code size={16} />
+                JSON
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!showHeader && (title || description) && (
+          <div className="flex flex-col gap-1">
+            {title ? (
+              <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                {title}
+              </h3>
+            ) : null}
             {description && (
               <p className="text-sm text-neutral-600 dark:text-neutral-400">{description}</p>
             )}
           </div>
-
-          {/* View Mode Toggle */}
-          <div className="flex rounded-lg bg-neutral-100 dark:bg-neutral-700 p-1">
-            <button
-              onClick={() => setViewMode('visual')}
-              className={`flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors ${
-                viewMode === 'visual'
-                  ? 'bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 shadow-sm'
-                  : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100'
-              }`}
-            >
-              <Eye size={16} />
-              Visual
-            </button>
-            <button
-              onClick={() => setViewMode('json')}
-              className={`flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors ${
-                viewMode === 'json'
-                  ? 'bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 shadow-sm'
-                  : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100'
-              }`}
-            >
-              <Code size={16} />
-              JSON
-            </button>
-          </div>
-        </div>
+        )}
 
         {/* Validation Error */}
         {validationError && (
@@ -310,7 +340,7 @@ export function SchemaEditor({
           </div>
         )}
 
-        {viewMode === 'visual' ? (
+        {effectiveViewMode === 'visual' ? (
           <div className="space-y-4">
             {/* Field List */}
             {Object.keys(fields).length > 0 ? (

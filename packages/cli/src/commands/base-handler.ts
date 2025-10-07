@@ -139,7 +139,7 @@ export abstract class BaseCommandHandler {
 
         if (terminalProfile?.settings?.securitySettings?.executionMode === 'container') {
           if (this.verbose) {
-            console.log(`🐳 [BaseCommandHandler] Agent uses terminal profile "${terminalProfile.name}" with container mode`);
+        console.log(`🫙 [BaseCommandHandler] Agent uses terminal profile "${terminalProfile.name}" with container mode`);
           }
           return true;
         }
@@ -1487,8 +1487,8 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
 
     const containerVars: Record<string, string> = {};
 
-    // Docker-related environment variables
-    const dockerVars = [
+    // Container runtime environment variables
+    const runtimeVars = [
       'DOCKER_HOST',
       'DOCKER_CERT_PATH',
       'DOCKER_TLS_VERIFY',
@@ -1521,7 +1521,7 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
       'COLORTERM'
     ];
 
-    const allVars = [...dockerVars, ...containerVars_, ...k8sVars, ...shellVars];
+    const allVars = [...runtimeVars, ...containerVars_, ...k8sVars, ...shellVars];
 
     for (const varName of allVars) {
       const value = process.env[varName];
@@ -1531,7 +1531,7 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
     }
 
     if (this.verbose && Object.keys(containerVars).length > 0) {
-      console.log(`🐳 [Container Environment] Detected container context, preserving ${Object.keys(containerVars).length} environment variables`);
+      console.log(`🫙 [Container Environment] Detected container context, preserving ${Object.keys(containerVars).length} environment variables`);
       if (this.debug) {
         console.log(`   Preserved vars: ${Object.keys(containerVars).join(', ')}`);
       }

@@ -2,20 +2,20 @@ import { randomUUID } from 'crypto';
 import { inject, injectable } from 'tsyringe';
 
 import { FileStorageManager } from '../core/file-storage-manager';
+import {
+  DEFAULT_TERMINAL_ALLOWED_COMMANDS,
+  DEFAULT_TERMINAL_ALLOWED_READ_DIRECTORIES,
+  DEFAULT_TERMINAL_ALLOWED_WRITE_DIRECTORIES,
+  MANAGED_TERMINAL_PROFILE_DEFINITIONS,
+  ManagedTerminalProfileDefinition,
+  TerminalSecuritySettingsDefinition,
+} from './defaults';
 
 export type LLMProvider = 'claude' | 'codex' | 'default';
 
-export interface TerminalSecuritySettings {
-  shell?: string; // Shell to use (bash, zsh, etc.)
+export interface TerminalSecuritySettings extends TerminalSecuritySettingsDefinition {
   workingDirectory?: string; // Starting directory
-  allowedCommands?: string[]; // Allowlist of commands (use ["*"] for all commands)
-  allowedReadDirectories?: string[]; // Allowlist of directories for read operations
-  allowedWriteDirectories?: string[]; // Allowlist of directories for write operations
   environmentVariables?: { [key: string]: string }; // Custom environment variables
-  timeoutSeconds?: number; // Command timeout
-  maxProcesses?: number; // Maximum concurrent processes
-  primaryProvider?: LLMProvider; // Primary LLM provider for file analysis
-  executionMode?: 'container' | 'unrestricted';
 }
 
 export interface TerminalProfile {
@@ -50,95 +50,11 @@ export interface UpdateTerminalProfileRequest {
   settings?: { [key: string]: any };
 }
 
-const DEFAULT_ALLOWED_READ_DIRECTORIES = ['${workspace}', '${session}', '/tmp'];
-const DEFAULT_ALLOWED_WRITE_DIRECTORIES = ['${workspace}', '${session}', '/tmp'];
-const DEFAULT_ALLOWED_COMMANDS = [
-  'ls',
-  'cat',
-  'grep',
-  'find',
-  'mkdir',
-  'cp',
-  'mv',
-  'echo',
-  'pwd',
-  'head',
-  'tail',
-  'wc',
-  'sort',
-  'uniq',
-  'touch',
-  'file',
-  'du',
-  'df',
-  'claude',
-  'codex',
-  'aglit'
-];
+const DEFAULT_ALLOWED_READ_DIRECTORIES = [...DEFAULT_TERMINAL_ALLOWED_READ_DIRECTORIES];
+const DEFAULT_ALLOWED_WRITE_DIRECTORIES = [...DEFAULT_TERMINAL_ALLOWED_WRITE_DIRECTORIES];
+const DEFAULT_ALLOWED_COMMANDS = [...DEFAULT_TERMINAL_ALLOWED_COMMANDS];
 
-const MANAGED_TERMINAL_PROFILES = [
-  {
-    id: 'terminal-profile-session-sandboxed',
-    slug: 'session-sandbox',
-    name: 'Session Sandbox',
-    description: 'Restricts execution to the current session directory.',
-    securitySettings: {
-      shell: 'bash',
-      executionMode: 'container' as const,
-      allowedCommands: [...DEFAULT_ALLOWED_COMMANDS],
-      allowedReadDirectories: ['${session}', '/tmp'],
-      allowedWriteDirectories: ['${session}', '/tmp'],
-      timeoutSeconds: 600,
-      maxProcesses: 5,
-      primaryProvider: 'default' as const
-    },
-    version: 1
-  },
-  {
-    id: 'terminal-profile-aglit-dev',
-    slug: 'aglit-dev',
-    name: 'Aglit Repository Sandbox',
-    description: 'Unrestricted tooling within the Aglit AI repository for debugging the desktop app.',
-    securitySettings: {
-      shell: 'bash',
-      executionMode: 'unrestricted',
-      allowedCommands: [
-        ...DEFAULT_ALLOWED_COMMANDS,
-        'npm',
-        'npx',
-        'node',
-        'yarn',
-        'pnpm',
-        'git',
-        'kill',
-        'lsof',
-        'ps',
-        'open'
-      ],
-      allowedReadDirectories: ['${workspace}'],
-      allowedWriteDirectories: ['${workspace}'],
-      timeoutSeconds: 900,
-      maxProcesses: 10,
-      primaryProvider: 'default'
-    },
-    version: 1
-  },
-  {
-    id: 'terminal-profile-no-sandbox',
-    slug: 'no-sandbox',
-    name: 'No Sandbox',
-    description: 'Provides unrestricted access to the local environment. Use with caution.',
-    securitySettings: {
-      shell: 'bash',
-      executionMode: 'unrestricted' as const,
-      allowedCommands: ['*'],
-      allowedReadDirectories: ['*'],
-      allowedWriteDirectories: ['*'],
-      primaryProvider: 'default' as const
-    },
-    version: 1
-  }
-] as const;
+const MANAGED_TERMINAL_PROFILES = MANAGED_TERMINAL_PROFILE_DEFINITIONS;
 
 const DEPRECATED_TERMINAL_PROFILE_NAMES = ['Default Global'];
 
@@ -220,10 +136,17 @@ export class TerminalProfileService {
 
             const normalizeList = (values?: string[], fallback?: string[]): string[] => {
               const list = Array.isArray(values) ? values.filter(Boolean) : [];
-              if (list.length) {
-                return Array.from(new Set(list));
-              }
-              return fallback ? [...fallback] : [];
+              const normalized = list.length
+                ? Array.from(new Set(list))
+                : fallback
+                  ? [...fallback]
+                  : [];
+
+              const ensureSessionEntries = new Set(normalized);
+              ensureSessionEntries.add('${session}');
+              ensureSessionEntries.add('${session_tools}');
+
+              return Array.from(ensureSessionEntries);
             };
 
             const legacyDirectories = normalizeList((security as any).allowedDirectories);
@@ -376,10 +299,17 @@ export class TerminalProfileService {
 
       const normalizeList = (values?: string[], fallback?: string[]): string[] => {
         const list = Array.isArray(values) ? values.filter(Boolean) : [];
-        if (list.length) {
-          return Array.from(new Set(list));
-        }
-        return fallback ? [...fallback] : [];
+        const normalized = list.length
+          ? Array.from(new Set(list))
+          : fallback
+            ? [...fallback]
+            : [];
+
+        const ensureSessionEntries = new Set(normalized);
+        ensureSessionEntries.add('${session}');
+        ensureSessionEntries.add('${session_tools}');
+
+        return Array.from(ensureSessionEntries);
       };
 
       const legacyDirectories = normalizeList((profile.settings.securitySettings as any).allowedDirectories);
@@ -481,10 +411,17 @@ export class TerminalProfileService {
       }
       const normalizeList = (values?: string[], fallback?: string[]): string[] => {
         const list = Array.isArray(values) ? values.filter(Boolean) : [];
-        if (list.length) {
-          return Array.from(new Set(list));
-        }
-        return fallback ? [...fallback] : [];
+        const normalized = list.length
+          ? Array.from(new Set(list))
+          : fallback
+            ? [...fallback]
+            : [];
+
+        const ensureSessionEntries = new Set(normalized);
+        ensureSessionEntries.add('${session}');
+        ensureSessionEntries.add('${session_tools}');
+
+        return Array.from(ensureSessionEntries);
       };
 
       const legacyDirectories = normalizeList((profile.settings.securitySettings as any).allowedDirectories);
@@ -601,7 +538,7 @@ export class TerminalProfileService {
     }
   }
 
-  private async ensureManagedProfile(definition: typeof MANAGED_TERMINAL_PROFILES[number]): Promise<void> {
+  private async ensureManagedProfile(definition: ManagedTerminalProfileDefinition): Promise<void> {
     const existingById = this.profiles.get(definition.id) || null;
     const existingByNameEntry = Array.from(this.profiles.entries()).find(([, profile]) =>
       profile.name?.toLowerCase() === definition.name.toLowerCase()
@@ -610,11 +547,12 @@ export class TerminalProfileService {
     const baseProfile = existingById || existingByNameEntry?.[1] || null;
     const now = new Date();
 
+    const definitionSecurity = definition.securitySettings || {};
     const securitySettings: TerminalSecuritySettings = {
-      ...definition.securitySettings,
-      allowedCommands: [...(definition.securitySettings.allowedCommands || [])],
-      allowedReadDirectories: [...(definition.securitySettings.allowedReadDirectories || [])],
-      allowedWriteDirectories: [...(definition.securitySettings.allowedWriteDirectories || [])]
+      ...definitionSecurity,
+      allowedCommands: [...(definitionSecurity.allowedCommands || [])],
+      allowedReadDirectories: [...(definitionSecurity.allowedReadDirectories || [])],
+      allowedWriteDirectories: [...(definitionSecurity.allowedWriteDirectories || [])]
     };
 
     if (existingById) {

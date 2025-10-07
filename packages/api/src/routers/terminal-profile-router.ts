@@ -439,10 +439,10 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
           console.log(`✅ [TerminalProfileRouter] Container backend available for profile: ${profile.name}`);
         } catch (containerError) {
           const errorMessage = containerError instanceof Error ? containerError.message : String(containerError);
-          console.error(`🐋 [TerminalProfileRouter] CONTAINER BACKEND UNAVAILABLE: ${errorMessage}`);
+          console.error(`🫙 [TerminalProfileRouter] CONTAINER BACKEND UNAVAILABLE: ${errorMessage}`);
           res.status(503).json({
             error: 'Container backend unavailable',
-            message: 'Container isolation requested but no container backend (Apple Container CLI or Docker) is available. Please install Docker Desktop or Apple Container Framework.',
+            message: 'Container isolation requested but no container backend (Apple Container CLI or Podman) is available. Please install Podman or Apple Container Framework.',
             details: errorMessage,
             requiresContainerSetup: true
           });
@@ -540,12 +540,12 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
           errorMessage.includes('No container backend available') ||
           errorMessage.includes('Container execution failed') ||
           errorMessage.includes('Command failed: which container') ||
-          errorMessage.includes('Docker daemon')
+          errorMessage.includes('Podman')
         )) {
-          console.error(`🐋 [TerminalProfileRouter] CONTAINER FAILURE: ${errorMessage}`);
+          console.error(`🫙 [TerminalProfileRouter] CONTAINER FAILURE: ${errorMessage}`);
           res.status(503).json({
             error: 'Container backend unavailable',
-            message: 'Container isolation requested but no container backend (Apple Container CLI or Docker) is available. Please install Docker Desktop or Apple Container Framework.',
+            message: 'Container isolation requested but no container backend (Apple Container CLI or Podman) is available. Please install Podman or Apple Container Framework.',
             details: errorMessage,
             requiresContainerSetup: true
           });

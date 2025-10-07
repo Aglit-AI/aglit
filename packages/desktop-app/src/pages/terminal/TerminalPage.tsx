@@ -1,19 +1,19 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { TerminalSecuritySettings } from '@aglit-ai/types';
-import { HelpCircle, History, Info, RotateCcw, Shield, Terminal, Trash2 } from 'lucide-react';
+import { SessionConversation, TerminalSecuritySettings } from '@aglit-ai/types';
+import { HelpCircle, History, Info, RotateCcw, Shield, Sparkles, Terminal, Trash2 } from 'lucide-react';
 
 import {
   ActionConfig,
   BaseListItem,
-  DetailPanel,
+  DetailView,
   FilterPill,
   type FooterAction,
   ListSidebar,
-  PageFooter,
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
+import { AgentSessionDialog } from '../../components/AgentSessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
@@ -22,12 +22,14 @@ import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
 
 // Terminal Profile interface extending BaseListItem
 interface TerminalProfile extends BaseListItem {
+  categories?: string[];
   settings?: {
     securitySettings?: TerminalSecuritySettings;
     sandbox?: TerminalSecuritySettings; // legacy fallback
     metadata?: {
       managed?: boolean;
       slug?: string;
+      categories?: string[];
     };
   };
 }
@@ -36,7 +38,7 @@ interface TerminalProfileInfoTabProps {
   item: TerminalProfile;
   onUpdateProfile?: (
     profileId: string,
-    details: { name: string; description: string }
+    details: { name: string; description: string; categories: string[] }
   ) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
   resetSignal?: number;
@@ -129,7 +131,11 @@ const DEFAULT_SECURITY_CONFIG: TerminalSecuritySettings = {
   allowedCommands: [...DEFAULT_ALLOWED_COMMANDS],
 };
 
-const profileRequiresDocker = (profile: TerminalProfile | null | undefined): boolean => {
+type SessionProvider = 'claude' | 'codex';
+
+const TERMINAL_PROFILE_BUILDER_AGENT_ID = 'terminal-profile-builder';
+
+const profileRequiresPodman = (profile: TerminalProfile | null | undefined): boolean => {
   if (!profile) return false;
   const security = profile.settings?.securitySettings || profile.settings?.sandbox;
   if (!security) return false;
@@ -149,16 +155,46 @@ const profileRequiresDocker = (profile: TerminalProfile | null | undefined): boo
   return hasCommandRestrictions || hasReadRestrictions || hasWriteRestrictions;
 };
 
+const deriveTerminalCategories = (profile: TerminalProfile): string[] => {
+  const explicitCategories = Array.isArray(profile.categories)
+    ? profile.categories.filter(Boolean)
+    : [];
+  if (explicitCategories.length) {
+    return explicitCategories;
+  }
+
+  const metadataCategories = Array.isArray(profile.settings?.metadata?.categories)
+    ? profile.settings!.metadata!.categories.filter(Boolean)
+    : [];
+  if (metadataCategories.length) {
+    return metadataCategories;
+  }
+
+  const tagCategories = Array.isArray(profile.tags)
+    ? profile.tags.map(tag => tag.name).filter(Boolean)
+    : [];
+
+  return tagCategories;
+};
+
+const normalizeTerminalProfile = (profile: TerminalProfile): TerminalProfile => ({
+  ...profile,
+  categories: deriveTerminalCategories(profile),
+});
+
+const primaryTerminalCategory = (profile: TerminalProfile): string =>
+  profile.categories?.[0] || 'Uncategorized';
+
 export function TerminalPage() {
   const [profiles, setProfiles] = useState<TerminalProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [filter, setFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newProfileName, setNewProfileName] = useState('');
   const [newProfileDescription, setNewProfileDescription] = useState('');
   const [newProfileWorkingDir, setNewProfileWorkingDir] = useState('');
+  const [newProfileCategory, setNewProfileCategory] = useState('');
   const [securityConfig, setSecurityConfig] = useState<TerminalSecuritySettings>(() => ({
     allowedReadDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || [])],
     allowedWriteDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || [])],
@@ -173,14 +209,20 @@ export function TerminalPage() {
   const [profileSaveSignal, setProfileSaveSignal] = useState(0);
   const [securitySaveSignal, setSecuritySaveSignal] = useState(0);
   const [resetSignal, setResetSignal] = useState(0);
-  const [dockerError, setDockerError] = useState<string | null>(null);
+  const [podmanError, setPodmanError] = useState<string | null>(null);
+  const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
+  const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
+  const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
+  const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
+    useState<SessionConversation | null>(null);
+  const preferredProviderRef = useRef<SessionProvider>('claude');
   const toast = useToast();
 
   const loadProfiles = useCallback(async () => {
     try {
       setLoading(true);
       const response = await api.call({ method: 'GET', path: '/terminals/profiles' });
-      const profileList = response.profiles || [];
+      const profileList = (response.profiles || []).map(normalizeTerminalProfile);
       setProfiles(profileList);
 
       // Set initial selection
@@ -250,10 +292,21 @@ export function TerminalPage() {
         return sanitizedCommands;
       })();
 
+      const categories = Array.from(
+        new Set(
+          newProfileCategory
+            .split(',')
+            .map(token => token.trim())
+            .filter(Boolean)
+        )
+      );
+
       const profileData = {
         name: newProfileName.trim(),
         description: newProfileDescription.trim() || undefined,
+        categories,
         settings: {
+          metadata: { categories },
           securitySettings: {
             ...(workingDirectory ? { workingDirectory } : {}),
             allowedReadDirectories: mergedReadDirectories,
@@ -274,6 +327,7 @@ export function TerminalPage() {
       setNewProfileName('');
       setNewProfileDescription('');
       setNewProfileWorkingDir('');
+      setNewProfileCategory('');
       setSecurityConfig({
         allowedReadDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || [])],
         allowedWriteDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || [])],
@@ -290,8 +344,8 @@ export function TerminalPage() {
     try {
       console.log('Launching terminal profile:', profileId);
       const profileForLaunch = profiles.find(profile => profile.id === profileId) || null;
-      const requiresDockerForLaunch = profileRequiresDocker(profileForLaunch);
-      setDockerError(null);
+      const requiresPodmanForLaunch = profileRequiresPodman(profileForLaunch);
+      setPodmanError(null);
 
       // Set loading state for this profile
       setLaunchingProfiles(prev => new Set(prev).add(profileId));
@@ -313,30 +367,30 @@ export function TerminalPage() {
         // Refresh profiles to get updated lastUsed time
         await loadProfiles();
         toast.success(
-          requiresDockerForLaunch
-            ? 'Terminal launched inside Docker container.'
+          requiresPodmanForLaunch
+            ? 'Terminal launched inside Podman container.'
             : 'Terminal launched successfully.'
         );
-        setDockerError(null);
+        setPodmanError(null);
       } else {
         console.error('❌ Failed to launch terminal profile:', response.error || 'Unknown error');
         toast.error(response.message || 'Failed to launch terminal profile.');
-        setDockerError(response.message || 'Docker is required for this terminal profile.');
+        setPodmanError(response.message || 'Podman is required for this terminal profile.');
       }
     } catch (error) {
       console.error('Failed to launch terminal profile:', error);
       const message = error instanceof Error ? error.message : String(error);
       const normalized = message.toLowerCase();
-      if (normalized.includes('docker') || normalized.includes('container')) {
+      if (normalized.includes('podman') || normalized.includes('container')) {
         toast.error(
-          'Docker is required for this terminal profile. Please start Docker Desktop and try again.'
+          'Podman is required for this terminal profile. Please ensure Podman is running (for example, `podman machine start`) and try again.'
         );
-        setDockerError(
-          'Docker daemon is not available. Please start Docker Desktop and try again.'
+        setPodmanError(
+          'Podman service is not available. Start Podman (e.g., `podman machine start`) and try again.'
         );
       } else {
         toast.error('Failed to launch terminal profile. Please try again.');
-        setDockerError('Failed to launch terminal profile. Please try again.');
+        setPodmanError('Failed to launch terminal profile. Please try again.');
       }
     } finally {
       // Remove loading state for this profile
@@ -421,26 +475,30 @@ export function TerminalPage() {
           },
         });
 
-        const updatedProfile = response.profile;
+        const updatedProfile = response.profile
+          ? normalizeTerminalProfile(response.profile)
+          : null;
 
         setProfiles(prev =>
-          prev.map(profile => {
-            if (profile.id !== profileId) {
-              return profile;
-            }
+          prev
+            .map(profile => {
+              if (profile.id !== profileId) {
+                return profile;
+              }
 
-            if (updatedProfile) {
-              return updatedProfile;
-            }
+              if (updatedProfile) {
+                return updatedProfile;
+              }
 
-            return {
-              ...profile,
-              settings: {
-                ...profile.settings,
-                securitySettings: securityPayload,
-              },
-            };
-          })
+              return {
+                ...profile,
+                settings: {
+                  ...profile.settings,
+                  securitySettings: securityPayload,
+                },
+              };
+            })
+            .sort((a, b) => a.name.localeCompare(b.name))
         );
       } catch (error) {
         console.error('Failed to update terminal security settings:', error);
@@ -451,99 +509,109 @@ export function TerminalPage() {
   );
 
   const handleProfileDetailsUpdate = useCallback(
-    async (profileId: string, details: { name: string; description: string }) => {
-      try {
-        const payload = {
-          name: details.name.trim(),
-          description: details.description,
-        };
+    async (
+      profileId: string,
+      details: { name: string; description: string; categories: string[] }
+    ) => {
+      const trimmedName = details.name.trim();
+      if (!trimmedName) {
+        return;
+      }
 
+      const trimmedDescription = details.description.trim();
+      const existingProfile = profiles.find(profile => profile.id === profileId);
+      const existingMetadata = existingProfile?.settings?.metadata ?? {};
+      const metadata = { ...existingMetadata, categories: details.categories };
+
+      try {
         const response = await api.call({
           method: 'PUT',
           path: `/terminals/profiles/${profileId}`,
-          body: payload,
+          body: {
+            name: trimmedName,
+            description: trimmedDescription,
+            categories: details.categories,
+            settings: {
+              metadata,
+            },
+          },
         });
 
-        const updatedProfile = response.profile;
-
-        setProfiles(prev =>
-          prev.map(profile => {
-            if (profile.id !== profileId) {
-              return profile;
-            }
-
-            if (updatedProfile) {
-              return updatedProfile;
-            }
-
-            return {
-              ...profile,
-              name: payload.name,
-              description: payload.description,
-            };
-          })
-        );
+        if (response.profile) {
+          setProfiles(prev =>
+            prev
+              .map(profile =>
+                profile.id === profileId ? normalizeTerminalProfile(response.profile) : profile
+              )
+              .sort((a, b) => a.name.localeCompare(b.name))
+          );
+        }
       } catch (error) {
         console.error('Failed to update terminal profile details:', error);
         throw error;
       }
     },
-    [setProfiles]
+    [profiles, setProfiles]
   );
 
   // Get selected profile
   const selectedProfile = profiles.find(profile => profile.id === selectedProfileId) || null;
-  const requiresDocker = profileRequiresDocker(selectedProfile);
+  const requiresPodman = profileRequiresPodman(selectedProfile);
 
   useEffect(() => {
-    if (requiresDocker) {
+    if (requiresPodman) {
       setExecutionMode('container');
     }
-  }, [requiresDocker]);
+  }, [requiresPodman]);
 
   useEffect(() => {
-    setDockerError(null);
+    setPodmanError(null);
   }, [selectedProfileId]);
   const isSelectedProfileManaged = Boolean(selectedProfile?.settings?.metadata?.managed);
 
-  // Filtering logic
-  const filteredProfiles = profiles.filter(profile => {
-    // Status filter
-    if (filter === 'active' && !profile.isActive) return false;
-    if (filter === 'inactive' && profile.isActive) return false;
-
-    // Search filter
+  const filteredProfiles = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    if (query) {
+    if (!query) {
+      return profiles;
+    }
+
+    return profiles.filter(profile => {
       const searchableText = [
         profile.name,
         profile.description,
         profile.settings?.securitySettings?.workingDirectory ||
           profile.settings?.sandbox?.workingDirectory,
-        ...(profile.tags?.map(tag => tag.name) || []),
+        ...(profile.categories || []),
       ]
         .join(' ')
         .toLowerCase();
 
-      if (!searchableText.includes(query)) return false;
-    }
+      return searchableText.includes(query);
+    });
+  }, [profiles, searchQuery]);
 
-    return true;
-  });
+  const filters: FilterPill[] = [{ id: 'all', label: 'All', count: filteredProfiles.length }];
 
-  // Count for filter pills
-  const counts = {
-    all: profiles.length,
-    active: profiles.filter(p => p.isActive).length,
-    inactive: profiles.filter(p => !p.isActive).length,
-  };
-
-  // Filter pills configuration
-  const filters: FilterPill[] = [
-    { id: 'all', label: 'All Profiles', count: counts.all },
-    { id: 'active', label: 'Active', count: counts.active },
-    { id: 'inactive', label: 'Inactive', count: counts.inactive },
-  ];
+  const profileSections = useMemo(
+    () =>
+      Array.from(
+        filteredProfiles.reduce((map, profile) => {
+          const label = primaryTerminalCategory(profile);
+          const key = label.toLowerCase();
+          if (!map.has(key)) {
+            map.set(key, { id: key, label, items: [] as TerminalProfile[] });
+          }
+          map.get(key)!.items.push(profile);
+          return map;
+        }, new Map<string, { id: string; label: string; items: TerminalProfile[] }>())
+      )
+        .map(([, section]) => ({
+          ...section,
+          items: section.items.sort((a, b) => a.name.localeCompare(b.name)),
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
+    [filteredProfiles]
+  );
 
   const handleProfileInfoDirtyChange = useCallback((dirty: boolean) => {
     setProfileInfoDirty(dirty);
@@ -565,7 +633,7 @@ export function TerminalPage() {
     () => [
       {
         id: 'info',
-        label: 'Profile Info',
+        label: 'Details',
         icon: <Info size={16} />,
         component: TerminalProfileInfoTabContent,
         additionalProps: {
@@ -612,6 +680,91 @@ export function TerminalPage() {
     ]
   );
 
+  const buildTerminalProfileEnhancementPrompt = useCallback(
+    (profile: TerminalProfile, userPrompt?: string): string => {
+      const security = profile.settings?.securitySettings || profile.settings?.sandbox;
+      const snapshot = {
+        id: profile.id,
+        name: profile.name,
+        description: profile.description,
+        allowedCommands: security?.allowedCommands ?? [],
+        allowedReadDirectories: security?.allowedReadDirectories ?? [],
+        allowedWriteDirectories: security?.allowedWriteDirectories ?? [],
+        environmentVariables: security?.environmentVariables ?? {},
+        executionMode: security?.executionMode,
+        isManaged: profile.settings?.metadata?.managed ?? false,
+      };
+
+      const goal = userPrompt?.trim()
+        ? userPrompt.trim()
+        : 'Propose sandbox improvements that reinforce security while keeping necessary workflows available.';
+
+      return [
+        'You are the Terminal Profile Builder agent. Review the current profile configuration and propose actionable updates.',
+        'Highlight security implications, provide recommended allowlist changes, and suggest validation steps.',
+        '',
+        '## Current Profile Snapshot',
+        JSON.stringify(snapshot, null, 2),
+        '',
+        `## Requested Focus\n${goal}`,
+      ].join('\n');
+    },
+    []
+  );
+
+  const fetchPreferredProvider = useCallback(async (): Promise<SessionProvider> => {
+    try {
+      const response = await api.call<{
+        success: boolean;
+        settings: { llmProvider?: 'anthropic' | 'openai' };
+      }>({
+        method: 'GET',
+        path: '/system/user-settings',
+      });
+
+      if (response.success && response.settings.llmProvider) {
+        const resolved = response.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+        if (preferredProviderRef.current !== resolved) {
+          preferredProviderRef.current = resolved;
+          setEnhanceSessionProvider(resolved);
+        }
+        return resolved;
+      }
+
+      return preferredProviderRef.current;
+    } catch (error) {
+      console.error('❌ [TerminalPage] Failed to resolve preferred provider:', error);
+      return preferredProviderRef.current;
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchPreferredProvider();
+  }, [fetchPreferredProvider]);
+
+  const handleEnhanceProfile = useCallback(
+    async (userInstruction?: string) => {
+      if (!selectedProfile) {
+        toast.error('Select a terminal profile to enhance first.');
+        return;
+      }
+
+      try {
+        const prompt = buildTerminalProfileEnhancementPrompt(selectedProfile, userInstruction);
+        const provider = await fetchPreferredProvider();
+
+        setEnhanceSessionInitialSession(null);
+        setEnhanceSessionInitialMessage(prompt);
+        setEnhanceSessionProvider(provider);
+        setShowEnhanceSessionDialog(true);
+      } catch (error) {
+        console.error('Failed to prepare terminal profile enhancement session:', error);
+        toast.error('Unable to start enhancement session. Please try again.');
+      }
+    },
+    [buildTerminalProfileEnhancementPrompt, fetchPreferredProvider, selectedProfile, toast]
+  );
+
   // Actions for detail panel
   const actions: ActionConfig[] = selectedProfile
     ? [
@@ -619,13 +772,28 @@ export function TerminalPage() {
           id: 'launch',
           label: launchingProfiles.has(selectedProfile.id)
             ? 'Launching...'
-            : requiresDocker
-              ? 'Launch Terminal (Docker)'
-              : 'Launch Terminal',
+            : 'Launch',
           variant: 'primary',
           icon: <Terminal size={16} />,
           loading: launchingProfiles.has(selectedProfile.id),
           onClick: () => handleLaunchProfile(selectedProfile.id),
+        },
+        {
+          id: 'enhance',
+          label: 'Enhance',
+          variant: 'secondary',
+          icon: <Sparkles size={16} />,
+          onClick: () => {
+            void handleEnhanceProfile();
+          },
+          onPhraseClick: phrase => {
+            void handleEnhanceProfile(phrase.phrase);
+          },
+          examplePhrases: [
+            { phrase: 'Restrict this profile to read-only access except ${session} and ${session_tools}.', safeForAutoLaunch: true },
+            { phrase: 'Allow git, npm, and vitest while keeping destructive commands blocked.' },
+            { phrase: 'Document usage notes and validation steps for this sandbox.' },
+          ],
         },
       ]
     : [];
@@ -690,51 +858,6 @@ export function TerminalPage() {
       ]
     : [];
 
-  // Security mode toggle component
-  const securityToggle = (
-    <div className="flex items-center gap-3 mb-4 p-3 bg-neutral-50 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
-      <Shield
-        size={16}
-        className={
-          requiresDocker || executionMode === 'container' ? 'text-green-600' : 'text-orange-600'
-        }
-      />
-      <div className="flex-1">
-        <div className="font-medium text-sm text-neutral-900 dark:text-neutral-100">
-          Security:{' '}
-          {requiresDocker || executionMode === 'container'
-            ? 'Container Isolation'
-            : 'Unrestricted Access'}
-        </div>
-        <div className="text-xs text-neutral-600 dark:text-neutral-400">
-          {requiresDocker || executionMode === 'container'
-            ? 'Commands run in isolated Docker container with filesystem and command allowlists'
-            : 'Full system access - use with caution'}
-        </div>
-        {requiresDocker && (
-          <div className="mt-2 inline-flex items-center gap-2 text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/30 px-2 py-1 rounded-full">
-            Requires Docker
-          </div>
-        )}
-      </div>
-      <button
-        onClick={() =>
-          setExecutionMode(prev => (prev === 'container' ? 'unrestricted' : 'container'))
-        }
-        disabled={requiresDocker}
-        className={`px-3 py-1 text-xs rounded-full transition-colors ${
-          requiresDocker || executionMode === 'container'
-            ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
-            : 'bg-orange-100 text-orange-800 hover:bg-orange-200 dark:bg-orange-900 dark:text-orange-200'
-        } ${requiresDocker ? 'cursor-not-allowed opacity-60' : ''}`}
-      >
-        {requiresDocker
-          ? 'Docker Required'
-          : `Switch to ${executionMode === 'container' ? 'Unrestricted' : 'Container'}`}
-      </button>
-    </div>
-  );
-
   // Custom list item renderer to include terminal-specific icon
   const renderListItem = (item: TerminalProfile, isSelected: boolean, onClick: () => void) => (
     <div
@@ -761,13 +884,6 @@ export function TerminalPage() {
             className={`flex items-center gap-2 font-medium truncate ${isSelected ? 'text-white' : ''}`}
           >
             <span className="truncate">{item.name}</span>
-            {profileRequiresDocker(item) && (
-              <span
-                className={`${isSelected ? 'bg-white/20 text-white' : 'bg-blue-100 text-blue-700'} text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full`}
-              >
-                Requires Docker
-              </span>
-            )}
           </div>
           <div
             className={`text-xs leading-relaxed line-clamp-2 ${
@@ -776,16 +892,27 @@ export function TerminalPage() {
           >
             {item.description || 'No description available'}
           </div>
+          {item.categories && item.categories.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1">
+              {item.categories.map(category => (
+                <span
+                  key={`${item.id}-${category}`}
+                  className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                    isSelected
+                      ? 'bg-white/15 text-white'
+                      : 'bg-neutral-100 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-200'
+                  }`}
+                >
+                  {category}
+                </span>
+              ))}
+            </div>
+          )}
           {(item.settings?.securitySettings?.workingDirectory ||
             item.settings?.sandbox?.workingDirectory) && (
             <div className={`text-xs mt-1 ${isSelected ? 'text-blue-300' : 'text-blue-600'}`}>
               {item.settings?.securitySettings?.workingDirectory ||
                 item.settings?.sandbox?.workingDirectory}
-            </div>
-          )}
-          {item.isActive && (
-            <div className={`text-xs mt-1 ${isSelected ? 'text-green-300' : 'text-green-600'}`}>
-              Active session
             </div>
           )}
         </div>
@@ -799,7 +926,7 @@ export function TerminalPage() {
         <ListSidebar
           title="Terminals"
           description="Create, secure, and launch predefined terminal environments for your agents."
-          items={filteredProfiles}
+          sections={profileSections}
           selectedId={selectedProfileId}
           onSelect={setSelectedProfileId}
           loading={loading}
@@ -807,8 +934,8 @@ export function TerminalPage() {
           onSearchChange={setSearchQuery}
           searchPlaceholder="Search profiles..."
           filters={filters}
-          activeFilter={filter}
-          onFilterChange={filterId => setFilter(filterId as typeof filter)}
+          activeFilter="all"
+          onFilterChange={() => {}}
           onCreateAction={() => setShowCreateModal(true)}
           createButtonText="Create"
           renderItem={renderListItem}
@@ -816,43 +943,47 @@ export function TerminalPage() {
           emptyStateDescription="Create your first terminal profile"
         />
 
-        <div className="flex-1 flex flex-col min-h-0">
-          <DetailPanel
-            item={selectedProfile}
-            tabs={tabs}
-            actions={actions}
-            title={selectedProfile?.name}
-            subtitle={selectedProfile?.description || 'Terminal execution profile'}
-            emptyStateTitle="Select a terminal profile to view details"
-            emptyStateDescription="Create a new profile or choose one from the list"
-            headerContent={
-              selectedProfile ? (
-                <div className="space-y-3">
-                  {dockerError && (
-                    <div className="text-xs px-3 py-2 rounded-lg bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-100 border border-red-200 dark:border-red-800">
-                      {dockerError}
-                    </div>
-                  )}
-                  {securityToggle}
+        <DetailView
+          item={selectedProfile}
+          tabs={tabs}
+          actions={actions}
+          title={selectedProfile?.name || 'Details'}
+          subtitle={
+            selectedProfile
+              ? selectedProfile.description || 'Document how to use this terminal profile.'
+              : undefined
+          }
+          emptyStateTitle="Select a terminal profile to view details"
+          emptyStateDescription="Create a new profile or choose one from the list"
+          footerLeftActions={leftFooterActions}
+          footerRightActions={rightFooterActions}
+          afterPanel={
+            selectedProfile && podmanError ? (
+              <div className="px-8 py-4">
+                <div className="text-xs px-3 py-2 rounded-lg bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-100 border border-red-200 dark:border-red-800">
+                  {podmanError}
                 </div>
-              ) : undefined
-            }
-          />
-
-          {(leftFooterActions.length > 0 || rightFooterActions.length > 0) && (
-            <div className="h-[70px] border-t border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900">
-              <PageFooter
-                leftActions={leftFooterActions}
-                rightActions={rightFooterActions}
-                className="h-full"
-                paddingClassName="px-6 sm:px-8 lg:px-12"
-              />
-            </div>
-          )}
-        </div>
+              </div>
+            ) : null
+          }
+        />
       </TwoPaneLayout>
 
       {/* Create Profile Modal */}
+      <AgentSessionDialog
+        isOpen={showEnhanceSessionDialog}
+        onClose={() => {
+          setShowEnhanceSessionDialog(false);
+          setEnhanceSessionInitialSession(null);
+        }}
+        agentId={TERMINAL_PROFILE_BUILDER_AGENT_ID}
+        provider={enhanceSessionProvider}
+        initialMessage={enhanceSessionInitialMessage}
+        shouldPrefillInitialMessage={false}
+        messagePlaceholder="Describe the command or filesystem policy changes you want for this terminal profile."
+        initialSession={enhanceSessionInitialSession}
+      />
+
       {showCreateModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
           <div className="bg-white dark:bg-neutral-800 rounded-lg p-6 w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto">
@@ -885,6 +1016,22 @@ export function TerminalPage() {
                   rows={3}
                   className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-neutral-50 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
                 />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
+                  Categories (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={newProfileCategory}
+                  onChange={e => setNewProfileCategory(e.target.value)}
+                  placeholder="Managed, Production"
+                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-neutral-50 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                />
+                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                  Separate multiple categories with commas.
+                </p>
               </div>
 
               <div>

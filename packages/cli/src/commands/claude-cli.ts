@@ -1,6 +1,6 @@
 import { PathManager } from '@aglit-ai/types';
 import { BaseCommandHandler } from './base-handler';
-import { openTerminalWindow, buildDockerRunCommand, type DockerMountOptions } from '../utils/terminal-launcher';
+import { openTerminalWindow } from '../utils/terminal-launcher';
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -74,7 +74,7 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       console.log(`📁 Session: ${sessionPath}`);
       console.log(`📡 MCP Server: ${serverName} (configured in .claude.json)`);
       if (needsContainer) {
-        console.log(`🐳 Execution Mode: Docker container (sandboxed)`);
+        console.log(`🫙 Execution Mode: Podman container (sandboxed)`);
       } else {
         console.log(`⚡ Execution Mode: Unrestricted (direct spawn)`);
       }
@@ -86,7 +86,7 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     } else if (!this.oneShot) {
       // Only log "Starting Claude CLI..." if NOT in one-shot mode
       if (needsContainer) {
-        console.log('🐳 Starting Claude CLI in sandboxed Docker container...');
+        console.log('🫙 Starting Claude CLI in sandboxed Podman container...');
       } else {
         console.log('Starting Claude CLI…');
       }
@@ -116,7 +116,7 @@ export class ClaudeCliHandler extends BaseCommandHandler {
         console.log('\n📋 Starting Claude CLI:');
         console.log('  • Claude CLI will start with your configured agent');
         if (needsContainer) {
-          console.log('  • 🐳 Running in sandboxed Docker container for security');
+          console.log('  • 🫙 Running in sandboxed Podman container for security');
         }
         if (this.initial) {
           console.log(`  • Initial message will be sent: "${this.initial.substring(0, 50)}${this.initial.length > 50 ? '...' : ''}"`);
@@ -125,7 +125,7 @@ export class ClaudeCliHandler extends BaseCommandHandler {
         console.log('  • Use Ctrl+C to exit Claude CLI when done');
         console.log('  • Your agent tools will be available during the session');
       } else if (needsContainer) {
-        console.log('🐳 Starting Claude CLI in sandboxed Docker container...');
+        console.log('🫙 Starting Claude CLI in sandboxed Podman container...');
       }
 
     const nodeExecutable = PathManager.getNodeExecutablePath();
@@ -158,7 +158,7 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     if (needsContainer) {
       // Container mode: Use backend terminal profile launch API
       // This ensures all security settings (read-only dirs, allowed commands, etc.) are enforced
-      console.log(`\n🐳 Launching Claude CLI in sandboxed container...`);
+      console.log(`\n🫙 Launching Claude CLI in sandboxed Podman container...`);
 
       try {
         const agentConfig = await this.getAgentConfig(agentId);

@@ -57,7 +57,7 @@ export const TOOL_BUILDER: AgentConfig = {
     '- If real API access is not available, inform the user of this limitation instead of creating mock data\n',
     isDefault: true,
     tags: ['default'],
-    categories: ['Default'],
+    categories: ['Default', 'System'],
     toolIds: [
       // Core system tools
     //   '1p_system_get_system_prompt',

@@ -260,7 +260,7 @@ export class TerminalProvider {
 - File manipulation and data processing
 - System administration tasks
 - Package manager operations (npm, pip, brew, etc.)
-- Docker and containerization commands
+- Podman and containerization commands
 - Database operations via CLI tools
 
 **Performance and reliability:**
