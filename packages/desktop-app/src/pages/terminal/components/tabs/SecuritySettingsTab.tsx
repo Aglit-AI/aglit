@@ -49,6 +49,7 @@ const DEFAULT_ALLOWED_COMMANDS = [
   'codex',
   'aglit',
 ];
+const DEFAULT_CONTAINER_RUNTIME: 'podman' | 'docker' = 'podman';
 
 export function SecuritySettingsTab({
   item,

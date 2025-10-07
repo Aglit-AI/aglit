@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { inject, injectable, container } from 'tsyringe';
 import { promisify } from 'util';
-import { ContainerBackendManager, ContainerSession } from './container-service';
+import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './container-service';
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
@@ -19,6 +19,7 @@ export interface TerminalSecurityOptions {
   enableNetworking?: boolean;
   environmentVariables?: Record<string, string>;
   executionMode?: 'container' | 'unrestricted';
+  containerRuntime?: ContainerRuntime;
   headless?: boolean; // Whether to open a visible terminal window
   autoRunCommand?: string; // Command to run automatically when terminal opens
 }
@@ -127,6 +128,13 @@ export class TerminalService {
   ) {
     this.storageManager = storageManager;
     console.log('🔧 [TerminalService] Initialized with StorageManager integration and session support');
+  }
+
+  private runtimeEmoji(runtime: ContainerRuntime | undefined): string {
+    if (runtime === 'docker') {
+      return '🐋';
+    }
+    return '🫙';
   }
 
   private normalizePath(target: string, base?: string): string {
@@ -478,25 +486,28 @@ export class TerminalService {
         throw new Error(`Session not found: ${sessionId}`);
       }
 
-      // Get or create container session
+      const runtimePreference = options.containerRuntime;
+
       if (!session.containerSession) {
-        const backend = await this.containerManager.getBackend();
+        const backend = await this.containerManager.getBackend(runtimePreference);
         session.containerSession = await backend.createSession(sessionId, session.workingDirectory, options);
-        console.log(`🐋 [TerminalService] Created container session: ${session.containerSession.containerId}`);
+        session.containerSession.runtime = backend.name;
+        console.log(`${this.runtimeEmoji(backend.name)} [TerminalService] Created container session: ${session.containerSession.containerId}`);
       }
 
+      const containerRuntime = session.containerSession.runtime;
       const timeoutMs = 20000; // Universal 20-second timeout
 
       console.log(`🔐 [TerminalService] Executing containerized command: ${command}`);
       console.log(`🔐 [TerminalService] Container: ${session.containerSession.containerId}`);
+      console.log(`🔐 [TerminalService] Runtime: ${containerRuntime}`);
       console.log(`🔐 [TerminalService] Working directory: /workspace`);
 
-      // Execute command in container
-      const backend = await this.containerManager.getBackend();
+      const backend = await this.containerManager.getBackend(containerRuntime);
       const result = await backend.executeCommand(session.containerSession.containerId, command);
 
       const duration = Date.now() - startTime;
-      console.log(`✅ [TerminalService] Containerized command completed in ${duration}ms`);
+      console.log(`✅ [TerminalService] Containerized command completed in ${duration}ms using ${containerRuntime}`);
 
       return {
         sessionId,
@@ -754,6 +765,10 @@ export class TerminalService {
       options.allowedReadDirectories = session.allowedReadDirectories;
       options.allowedWriteDirectories = session.allowedWriteDirectories;
       options.allowedCommands = session.allowedCommands;
+      const runtimePreference: ContainerRuntime | undefined = options.containerRuntime;
+      if (runtimePreference) {
+        options.containerRuntime = runtimePreference;
+      }
 
       // Store session
       this.sessions.set(sessionId, session);
@@ -761,9 +776,11 @@ export class TerminalService {
       // If container mode, create container session immediately before opening terminal
       if (executionMode === 'container') {
         try {
-          const backend = await this.containerManager.getBackend();
+          const backend = await this.containerManager.getBackend(runtimePreference);
           session.containerSession = await backend.createSession(sessionId, session.workingDirectory, options);
-          console.log(`🐋 [TerminalService] Created container session: ${session.containerSession.containerId}`);
+          session.containerSession.runtime = backend.name;
+          options.containerRuntime = backend.name;
+          console.log(`${this.runtimeEmoji(backend.name)} [TerminalService] Created container session: ${session.containerSession.containerId}`);
         } catch (containerError) {
           // Clean up the session we just created
           this.sessions.delete(sessionId);
@@ -811,11 +828,13 @@ export class TerminalService {
             throw new Error('Container session was not created - cannot open terminal');
           }
 
+          const containerRuntime = session.containerSession.runtime;
+
           // Use the container backend's terminal opening method
           asyncOperations.push(
             (async () => {
               try {
-                const backend = await this.containerManager.getBackend();
+                const backend = await this.containerManager.getBackend(containerRuntime);
                 const agentName = agentId ? await this.resolveAgentName(agentId) : 'Terminal';
                 await backend.openTerminalWindow(
                   session.containerSession!.containerId,
@@ -824,7 +843,7 @@ export class TerminalService {
                   options,
                   options.autoRunCommand
                 );
-                console.log(`✅ [TerminalService] Container terminal window opened for session: ${sessionId}`);
+                console.log(`✅ [TerminalService] Container terminal window opened for session: ${sessionId} using ${containerRuntime}`);
               } catch (terminalError) {
                 // For container mode, terminal failure is critical - cleanup and rethrow
                 this.sessions.delete(sessionId);
@@ -923,7 +942,8 @@ export class TerminalService {
         try {
           execResult = await this.executeWithContainer(command, sessionId, {
             ...options,
-            workingDirectory: session.workingDirectory
+            workingDirectory: session.workingDirectory,
+            containerRuntime: session.containerSession?.runtime || options.containerRuntime,
           });
         } catch (containerError) {
           // If container execution fails due to backend unavailability, fail the entire request
@@ -1555,9 +1575,10 @@ This README is generated once per session and provides guidance for analyzing te
 
       // Clean up container session
       if (session.containerSession) {
-        const backend = await this.containerManager.getBackend();
+        const containerRuntime = session.containerSession.runtime;
+        const backend = await this.containerManager.getBackend(containerRuntime);
         await backend.destroySession(session.containerSession.containerId);
-        console.log(`🐋 [TerminalService] Destroyed container: ${session.containerSession.containerId}`);
+        console.log(`${this.runtimeEmoji(containerRuntime)} [TerminalService] Destroyed container: ${session.containerSession.containerId}`);
       }
 
       // Clean up session sandbox (legacy)

@@ -1,8 +1,10 @@
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
+import { ContainerRuntime } from '../../core/container-service';
 
 export interface TerminalSecuritySettingsDefinition {
   shell?: string;
   executionMode?: 'container' | 'unrestricted';
+  containerRuntime?: ContainerRuntime;
   allowedCommands?: string[];
   allowedReadDirectories?: string[];
   allowedWriteDirectories?: string[];
@@ -85,6 +87,7 @@ export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfi
     securitySettings: {
       shell: 'bash',
       executionMode: 'container',
+      containerRuntime: 'podman',
       allowedCommands: [...DEFAULT_TERMINAL_ALLOWED_COMMANDS],
       allowedReadDirectories: ['${session}', '${session_tools}', '/tmp'],
       allowedWriteDirectories: ['${session}', '${session_tools}', '/tmp'],
@@ -131,6 +134,7 @@ export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfi
     securitySettings: {
       shell: 'bash',
       executionMode: 'container',
+      containerRuntime: 'podman',
       allowedCommands: [...DEFAULT_TERMINAL_ALLOWED_COMMANDS],
       allowedReadDirectories: ['${session}', '${session_tools}', '${home}', '/tmp'],
       allowedWriteDirectories: ['${session}', '${session_tools}', '/tmp'],

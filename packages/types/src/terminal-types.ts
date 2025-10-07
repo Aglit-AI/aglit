@@ -7,6 +7,7 @@
 export interface TerminalSecuritySettings {
   workingDirectory?: string;
   executionMode?: 'container' | 'unrestricted';
+  containerRuntime?: 'podman' | 'docker';
   allowedReadDirectories?: string[];
   allowedWriteDirectories?: string[];
   allowedCommands?: string[];
