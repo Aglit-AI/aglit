@@ -129,13 +129,19 @@ const DEFAULT_SECURITY_CONFIG: TerminalSecuritySettings = {
   allowedReadDirectories: ['${workspace}', '${session}', '/tmp'],
   allowedWriteDirectories: ['${workspace}', '${session}', '/tmp'],
   allowedCommands: [...DEFAULT_ALLOWED_COMMANDS],
+  containerRuntime: 'podman',
 };
 
 type SessionProvider = 'claude' | 'codex';
 
 const TERMINAL_PROFILE_BUILDER_AGENT_ID = 'terminal-profile-builder';
 
-const profileRequiresPodman = (profile: TerminalProfile | null | undefined): boolean => {
+const getProfileRuntime = (profile: TerminalProfile | null | undefined): 'podman' | 'docker' => {
+  const security = profile?.settings?.securitySettings || profile?.settings?.sandbox;
+  return security?.containerRuntime === 'docker' ? 'docker' : 'podman';
+};
+
+const profileRequiresContainer = (profile: TerminalProfile | null | undefined): boolean => {
   if (!profile) return false;
   const security = profile.settings?.securitySettings || profile.settings?.sandbox;
   if (!security) return false;
@@ -199,6 +205,7 @@ export function TerminalPage() {
     allowedReadDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || [])],
     allowedWriteDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || [])],
     allowedCommands: [...(DEFAULT_SECURITY_CONFIG.allowedCommands || [])],
+    containerRuntime: DEFAULT_SECURITY_CONFIG.containerRuntime,
   }));
   const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
   const [executionMode, setExecutionMode] = useState<'container' | 'unrestricted'>('unrestricted');
@@ -343,7 +350,8 @@ export function TerminalPage() {
     try {
       console.log('Launching terminal profile:', profileId);
       const profileForLaunch = profiles.find(profile => profile.id === profileId) || null;
-      const requiresPodmanForLaunch = profileRequiresPodman(profileForLaunch);
+      const requiresContainerForLaunch = profileRequiresContainer(profileForLaunch);
+      const runtimeForLaunch = getProfileRuntime(profileForLaunch);
 
       // Set loading state for this profile
       setLaunchingProfiles(prev => new Set(prev).add(profileId));
@@ -355,6 +363,7 @@ export function TerminalPage() {
         params: { profileId },
         body: {
           executionMode: executionMode,
+          containerRuntime: runtimeForLaunch,
           agentId: 'terminal-profile',
         },
       });
@@ -365,8 +374,8 @@ export function TerminalPage() {
         // Refresh profiles to get updated lastUsed time
         await loadProfiles();
         toast.success(
-          requiresPodmanForLaunch
-            ? 'Terminal launched inside Podman container.'
+          requiresContainerForLaunch
+            ? `Terminal launched inside ${runtimeForLaunch === 'docker' ? 'Docker' : 'Podman'} container.`
             : 'Terminal launched successfully.'
         );
       } else {
@@ -377,9 +386,11 @@ export function TerminalPage() {
       console.error('Failed to launch terminal profile:', error);
       const message = error instanceof Error ? error.message : String(error);
       const normalized = message.toLowerCase();
-      if (normalized.includes('podman') || normalized.includes('container')) {
+      if (normalized.includes('podman') || normalized.includes('docker') || normalized.includes('container')) {
         toast.error(
-          'Podman is required for this terminal profile. Please ensure Podman is running (for example, `podman machine start`) and try again.'
+          runtimeForLaunch === 'docker'
+            ? 'Docker is required for this terminal profile. Please ensure Docker Desktop is running and try again.'
+            : 'Podman is required for this terminal profile. Please ensure Podman is running (for example, `podman machine start`) and try again.'
         );
       } else {
         toast.error('Failed to launch terminal profile. Please try again.');
@@ -448,12 +459,14 @@ export function TerminalPage() {
       })();
 
       const workingDirectory = config.workingDirectory?.trim() || undefined;
+      const containerRuntimeValue = config.containerRuntime === 'docker' ? 'docker' : 'podman';
 
       const securityPayload: TerminalSecuritySettings = {
         ...(workingDirectory ? { workingDirectory } : {}),
         allowedReadDirectories: mergedReadDirectories,
         allowedWriteDirectories: sanitizedWriteDirectories,
         allowedCommands: effectiveCommands,
+        containerRuntime: containerRuntimeValue,
       };
 
       try {
@@ -548,13 +561,14 @@ export function TerminalPage() {
 
   // Get selected profile
   const selectedProfile = profiles.find(profile => profile.id === selectedProfileId) || null;
-  const requiresPodman = profileRequiresPodman(selectedProfile);
+  const requiresContainer = profileRequiresContainer(selectedProfile);
+  const selectedRuntime = getProfileRuntime(selectedProfile);
 
   useEffect(() => {
-    if (requiresPodman) {
+    if (requiresContainer) {
       setExecutionMode('container');
     }
-  }, [requiresPodman]);
+  }, [requiresContainer]);
 
   const isSelectedProfileManaged = Boolean(selectedProfile?.settings?.metadata?.managed);
 
