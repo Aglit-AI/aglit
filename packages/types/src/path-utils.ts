@@ -50,8 +50,26 @@ export class PathManager {
    * Works across development, bundled app, and custom installation scenarios
    */
   static getAppInstallationPath(): string {
-    if (process.env.AGLIT_AI_PATH) {
-      return process.env.AGLIT_AI_PATH;
+    const overridePath = process.env.AGLIT_AI_PATH;
+    if (overridePath) {
+      const resolvedOverride = path.resolve(overridePath);
+
+      const overrideExists = fs.existsSync(resolvedOverride);
+      const hasStandaloneServer = overrideExists && (
+        fs.existsSync(path.join(resolvedOverride, 'packages', 'api', 'dist', 'standalone', 'mcp-stdio-server.js')) ||
+        fs.existsSync(path.join(resolvedOverride, 'node_modules', '@aglit-ai', 'api', 'dist', 'standalone', 'mcp-stdio-server.js')) ||
+        fs.existsSync(path.join(resolvedOverride, 'app.asar', 'node_modules', '@aglit-ai', 'api', 'dist', 'standalone', 'mcp-stdio-server.js'))
+      );
+
+      if (overrideExists && hasStandaloneServer) {
+        return resolvedOverride;
+      }
+
+      const reason = overrideExists ?
+        'missing built MCP standalone server under packages/api or node_modules' :
+        'directory not found';
+
+      console.warn(`⚠️ [PathManager] Ignoring AGLIT_AI_PATH override (${resolvedOverride}) – ${reason}. Falling back to auto-detection.`);
     }
 
     // Check if we're in development mode FIRST - HIGHEST PRIORITY
@@ -104,20 +122,44 @@ export class PathManager {
    */
   static getMCPStandalonePath(): string {
     const appPath = this.getAppInstallationPath();
+    const workspaceRoot = this.findWorkspaceRoot();
+    const overridePath = process.env.AGLIT_AI_PATH ? path.resolve(process.env.AGLIT_AI_PATH) : null;
 
-    // Define path candidates based on app installation path
-    const candidatePaths: string[] = [
-      // Development: monorepo structure
-      path.join(appPath, 'packages/api/dist/standalone/mcp-stdio-server.js'),
-      // Production: installed package
-      path.join(appPath, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
-      // Bundled Electron app
-      path.join(appPath, 'app.asar/node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
-    ];
+    const baseCandidates = new Set<string>();
+    if (appPath) {
+      baseCandidates.add(appPath);
+    }
+    if (workspaceRoot) {
+      baseCandidates.add(workspaceRoot);
+    }
+    if (overridePath) {
+      baseCandidates.add(overridePath);
+    }
+
+    // Current working directory can be useful when running via scripts
+    baseCandidates.add(process.cwd());
+
+    const candidatePaths: string[] = [];
+
+    for (const basePath of baseCandidates) {
+      candidatePaths.push(
+        path.join(basePath, 'packages/api/dist/standalone/mcp-stdio-server.js'),
+        path.join(basePath, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
+        path.join(basePath, 'app.asar/node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js')
+      );
+    }
+
+    // Ensure legacy relative paths remain as final fallbacks
+    candidatePaths.push(
+      path.resolve('packages/api/dist/standalone/mcp-stdio-server.js'),
+      path.resolve('node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js')
+    );
+
+    const uniqueCandidates = candidatePaths.filter((candidate, index) => candidatePaths.indexOf(candidate) === index);
 
     // Try each candidate path and return the first one that exists
     try {
-      for (const candidatePath of candidatePaths) {
+      for (const candidatePath of uniqueCandidates) {
         if (fs.existsSync(candidatePath)) {
           // Resolve to absolute path to ensure it works from any cwd
           return path.resolve(candidatePath);
@@ -127,8 +169,11 @@ export class PathManager {
       // Silent fallback
     }
 
-    // Fallback - return the most likely path as absolute
-    return path.resolve(candidatePaths[0]);
+    const fallbackPath = uniqueCandidates[0] ? path.resolve(uniqueCandidates[0]) : path.resolve('node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js');
+
+    console.warn(`⚠️ [PathManager] Unable to locate MCP standalone server. Falling back to default path: ${fallbackPath}`);
+
+    return fallbackPath;
   }
 
   /**
