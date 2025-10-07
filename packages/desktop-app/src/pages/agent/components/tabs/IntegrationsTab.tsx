@@ -359,31 +359,34 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
   ];
 
   return (
-    <div className="pt-3">
-      {/* Provider Pills - Horizontal Scroll */}
-      <div className="overflow-x-auto mb-6">
-        <div className="flex gap-2 min-w-max">
-          {allProviders.map(provider => (
-            <button
-              key={provider}
-              onClick={() => setActiveProvider(provider)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-colors whitespace-nowrap ${
-                activeProvider === provider
-                  ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
-                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-600'
-              }`}
-            >
-              {getProviderIcon(provider)}
-              {getProviderLabel(provider)}
-            </button>
-          ))}
-        </div>
-      </div>
+    <div className="space-y-6 py-8">
+      <DetailSectionCard
+        title="Integration Channels"
+        description="Publish this agent to other surfaces and generate setup instructions for each deployment target."
+      >
+        <div className="space-y-6">
+          <div className="overflow-x-auto">
+            <div className="flex min-w-max gap-2">
+              {allProviders.map(provider => (
+                <button
+                  key={provider}
+                  onClick={() => setActiveProvider(provider)}
+                  className={`flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+                    activeProvider === provider
+                      ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-600'
+                  }`}
+                >
+                  {getProviderIcon(provider)}
+                  {getProviderLabel(provider)}
+                </button>
+              ))}
+            </div>
+          </div>
 
-      {/* Provider Content */}
-      <div className="space-y-4">
-        {activeProvider === 'claude-web' && (
-          <div>
+          <div className="space-y-4">
+            {activeProvider === 'claude-web' && (
+              <div>
             {remoteAccessEnabled ? (
               <div className="space-y-3">
                 <MCPEndpointSection
@@ -687,6 +690,8 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
           </div>
         )}
       </div>
+    </div>
+      </DetailSectionCard>
     </div>
   );
 }

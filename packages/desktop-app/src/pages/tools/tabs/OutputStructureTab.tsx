@@ -42,12 +42,13 @@ export function OutputStructureTab({ tool, formState, onFormChange }: OutputStru
   );
 
   return (
-    <DetailSectionCard
-      title="Output Schema"
-      description="Define the structure of data this tool returns."
-      headerRight={toggleGroup}
-    >
-      <SchemaEditor
+    <div className="space-y-6 py-8">
+      <DetailSectionCard
+        title="Output Schema"
+        description="Define the structure of data this tool returns."
+        headerRight={toggleGroup}
+      >
+        <SchemaEditor
         value={
           isCustomTool ? formState.outputSchemaText : JSON.stringify(tool.outputSchema || {}, null, 2)
         }
@@ -85,7 +86,8 @@ export function OutputStructureTab({ tool, formState, onFormChange }: OutputStru
         showHeader={false}
         viewMode={viewMode}
         onViewModeChange={setViewMode}
-      />
-    </DetailSectionCard>
+        />
+      </DetailSectionCard>
+    </div>
   );
 }

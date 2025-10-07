@@ -1035,35 +1035,33 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
 
   if (evaluationEntries.length === 0) {
     return (
-      <div className="p-8 space-y-6 h-full overflow-y-auto">
-        <div className="text-center py-12">
-          <BarChart3 className="mx-auto h-16 w-16 text-neutral-400 dark:text-neutral-500 mb-4" />
-          <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-2">
-            No Evaluations Yet
-          </h3>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400 max-w-md mx-auto">
-            When this agent has the Submit Evaluation tool, each task will be completed with a confidence score, you&apos;ll see the
-            results charted here along with qualitative feedback.
-          </p>
-        </div>
+      <div className="space-y-6 py-8">
+        <DetailSectionCard
+          title="Evaluation History"
+          description="Once this agent submits evaluations, trend data and detailed feedback will appear here."
+        >
+          <div className="py-12 text-center">
+            <BarChart3 className="mx-auto mb-4 h-16 w-16 text-neutral-400 dark:text-neutral-500" />
+            <h3 className="mb-2 text-lg font-medium text-neutral-900 dark:text-neutral-100">
+              No Evaluations Yet
+            </h3>
+            <p className="mx-auto max-w-md text-sm text-neutral-600 dark:text-neutral-400">
+              When this agent has the Submit Evaluation tool, each task will include a confidence score and qualitative feedback.
+            </p>
+          </div>
+        </DetailSectionCard>
+        {dialogs}
       </div>
     );
   }
 
   return (
-    <div className="p-8 space-y-6 h-full overflow-y-auto">
-      <div className="border border-neutral-200 dark:border-neutral-700 rounded-xl bg-white dark:bg-neutral-900/40 p-6 shadow-sm">
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-              Weighted Average Score
-            </h3>
-            <p className="text-xs text-neutral-600 dark:text-neutral-400">
-              An weighted score between 1-100 for {agent.name} as ranked by an LLM.
-            </p>
-          </div>
-        </div>
-        <div className="h-32 relative">
+    <div className="space-y-6 py-8 h-full overflow-y-auto">
+      <DetailSectionCard
+        title="Weighted Average Score"
+        description={`A weighted score between 1-100 for ${agent.name} based on recent evaluation runs.`}
+      >
+        <div className="relative h-32">
           {chartData.length > 0 ? (
             <ResponsiveContainer width="100%" height="100%">
               <LineChart
@@ -1185,21 +1183,16 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
             ))}
           </div>
         )}
-      </div>
+      </DetailSectionCard>
 
-      <div className="border border-neutral-200 dark:border-neutral-700 rounded-xl bg-white dark:bg-neutral-900/40 shadow-sm overflow-hidden">
-        <div className="px-6 py-4 border-b border-neutral-200 dark:border-neutral-800">
-          <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-            Evaluation Feedback
-          </h3>
-          <p className="text-xs text-neutral-600 dark:text-neutral-400">
-            Review feedback quickly and open detailed evaluation context
-          </p>
-        </div>
-        <div>
-          <table className="min-w-full text-sm">
-            <thead className="bg-neutral-50 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 text-xs uppercase">
-              <tr>
+      <DetailSectionCard
+        title="Evaluation Feedback"
+        description="Review feedback quickly and open detailed evaluation context."
+        className="overflow-hidden"
+      >
+        <table className="min-w-full text-sm">
+          <thead className="bg-neutral-50 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 text-xs uppercase">
+            <tr>
                 <th className="px-4 py-3 text-left font-semibold">Feedback</th>
                 <th className="px-4 py-3 text-left font-semibold">Timestamp</th>
                 <th className="px-4 py-3 text-left font-semibold">Agent Version</th>
@@ -1290,9 +1283,17 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
             </div>
           </div>
         )}
-      </div>
+      </DetailSectionCard>
 
-      <Dialog
+      {dialogs}
+    </div>
+  );
+}
+
+const dialogs = (
+  <>
+  </>
+);
         isOpen={detailsOpen}
         onClose={handleCloseDetails}
         title="Evaluation Details"

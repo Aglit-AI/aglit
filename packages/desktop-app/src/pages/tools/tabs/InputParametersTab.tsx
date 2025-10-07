@@ -42,12 +42,13 @@ export function InputParametersTab({ tool, formState, onFormChange }: InputParam
   );
 
   return (
-    <DetailSectionCard
-      title="Input Schema"
-      description="Define the input parameters this tool accepts."
-      headerRight={toggleGroup}
-    >
-      <SchemaEditor
+    <div className="space-y-6 py-8">
+      <DetailSectionCard
+        title="Input Schema"
+        description="Define the input parameters this tool accepts."
+        headerRight={toggleGroup}
+      >
+        <SchemaEditor
         value={
           isCustomTool ? formState.inputSchemaText : JSON.stringify(tool.inputSchema || {}, null, 2)
         }
@@ -77,7 +78,8 @@ export function InputParametersTab({ tool, formState, onFormChange }: InputParam
         showHeader={false}
         viewMode={viewMode}
         onViewModeChange={setViewMode}
-      />
-    </DetailSectionCard>
+        />
+      </DetailSectionCard>
+    </div>
   );
 }
