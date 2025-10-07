@@ -21,6 +21,125 @@ type Provider = 'claude' | 'codex';
 
 type BuilderType = 'agent' | 'tool';
 
+type ImprovementRequestOptions = {
+  additionalNotes: string;
+  startDirectory: string | null;
+};
+
+interface AgentImprovementSessionState {
+  isOpen: boolean;
+  initialMessage: string;
+  provider: Provider;
+  enhancementTarget: {
+    id: string;
+    name: string;
+    description?: string | null;
+    version?: number | null;
+    updatedAt?: string | null;
+    summaryTitle?: string;
+  } | null;
+}
+
+const formatDateIso = (value: Date | string): string => {
+  try {
+    if (value instanceof Date) {
+      return value.toISOString();
+    }
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toISOString();
+  } catch {
+    return String(value);
+  }
+};
+
+const truncateText = (value: string, maxLength = 600): string => {
+  if (!value) {
+    return '';
+  }
+  if (value.length <= maxLength) {
+    return value;
+  }
+  return `${value.slice(0, maxLength).trimEnd()}…`;
+};
+
+const safePrettyJson = (value: unknown): string => {
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch (error) {
+    console.error('⚠️ [AgentSessionDialog] Failed to stringify payload for improvement prompt:', error);
+    return typeof value === 'string' ? value : String(value);
+  }
+};
+
+const buildAgentImprovementPrompt = ({
+  agentConfig,
+  session,
+  additionalNotes,
+  startDirectory,
+}: {
+  agentConfig: AgentConfig;
+  session: SessionConversation;
+  additionalNotes: string;
+  startDirectory?: string | null;
+}): string => {
+  const chosenStartDir = startDirectory && startDirectory.trim().length > 0
+    ? startDirectory.trim()
+    : (agentConfig.startDirectory || null);
+
+  const configurationSnapshot = {
+    id: agentConfig.id,
+    name: agentConfig.name,
+    shortDescription: agentConfig.shortDescription,
+    systemPrompt: agentConfig.systemPrompt,
+    categories: agentConfig.categories,
+    startDirectory: chosenStartDir,
+    remoteAccessEnabled: agentConfig.remoteAccessEnabled ?? false,
+    remoteAccessDomain: agentConfig.remoteAccessDomain ?? null,
+    securityConfig: agentConfig.securityConfig ?? null,
+    toolIds: agentConfig.toolIds,
+    toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext ?? {},
+    examplePhrases: agentConfig.examplePhrases ?? [],
+  };
+
+  const recentMessages = (session.messages || []).slice(-6).map(message => ({
+    role: message.role,
+    timestamp: formatDateIso(message.timestamp),
+    preview: truncateText(typeof message.content === 'string' ? message.content : String(message.content)),
+  }));
+
+  const recentTools = (session.toolExecutions || []).slice(-5).map(execution => ({
+    toolName: execution.toolName,
+    timestamp: formatDateIso(execution.timestamp),
+    isError: execution.isError,
+    approvalStatus: execution.approvalStatus ?? (execution.requiresApproval ? 'pending' : 'executed'),
+  }));
+
+  const sessionSummary = {
+    sessionId: session.id,
+    agentId: session.agentId,
+    startedAt: formatDateIso(session.startTime),
+    lastActivity: formatDateIso(session.lastActivity),
+    projectPath: session.metadata?.project ?? null,
+    messageCount: session.messages?.length ?? 0,
+    toolExecutionCount: session.toolExecutions?.length ?? 0,
+    recentMessages,
+    recentToolExecutions: recentTools,
+  };
+
+  const sections: Array<string | null> = [
+    'You are the Agent Builder. Review the agent configuration below and recommend targeted improvements focused on safety, capability, reliability, and maintainability.',
+    additionalNotes.trim().length > 0 ? `Operator notes:\n${additionalNotes.trim()}` : null,
+    `Preferred working directory: ${chosenStartDir || 'Not specified (use the existing configuration or confirm with the operator).'}`,
+    'Current agent configuration snapshot:',
+    safePrettyJson(configurationSnapshot),
+    'Recent session summary:',
+    safePrettyJson(sessionSummary),
+    'Provide concrete recommendations for updates (system prompt revisions, tool changes, guardrails, or missing capabilities) and explain the rationale for each change before applying them.'
+  ];
+
+  return sections.filter(Boolean).join('\n\n');
+};
+
 interface BuilderCatalogEntry<T> {
   id: string;
   name: string;
@@ -335,6 +454,7 @@ interface AgentSessionDialogProps {
     updatedAt?: string | null;
     summaryTitle?: string;
   } | null;
+  showImproveAgentButton?: boolean;
 }
 
 export function AgentSessionDialog({
@@ -349,7 +469,8 @@ export function AgentSessionDialog({
   shouldPrefillInitialMessage = true,
   messagePlaceholder,
   maxMessageLines = 10,
-  enhancementTarget = null
+  enhancementTarget = null,
+  showImproveAgentButton = true
 }: AgentSessionDialogProps) {
   const [message, setMessage] = useState(() => (shouldPrefillInitialMessage ? initialMessage || '' : ''));
   const [selectedProvider, setSelectedProvider] = useState<Provider>(provider);
@@ -371,6 +492,7 @@ export function AgentSessionDialog({
   const [abortController, setAbortController] = useState<AbortController | null>(null);
   const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
   const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
+  const [agentImprovementSession, setAgentImprovementSession] = useState<AgentImprovementSessionState | null>(null);
   const streamCleanupRef = useRef<(() => void) | null>(null);
   const cancelRequestedRef = useRef(false);
   const codexStreamBufferRef = useRef('');
@@ -396,7 +518,7 @@ export function AgentSessionDialog({
   } | null>(null);
   const [recentTargetUpdate, setRecentTargetUpdate] = useState<{ version: number; timestamp: number } | null>(null);
 
-  const { info } = useToast();
+  const { info, error: showError } = useToast();
   const agents = useAgentStore(state => state.agents);
   const agent = agents.find(a => a.id === agentId);
   const registerDelegation = useDelegationStore(state => state.registerDelegation);
@@ -1078,6 +1200,69 @@ export function AgentSessionDialog({
     setAgentTestInitialMessage(initialPrompt ? initialPrompt.trim() : '');
     setShowAgentTestModal(true);
   }, []);
+
+  const handleRequestAgentImprovement = useCallback(async ({ additionalNotes, startDirectory }: ImprovementRequestOptions) => {
+    const activeSession = currentSession ?? persistedSessionRef.current;
+    if (!activeSession) {
+      showError('Session data is still loading. Try again once the session finishes initializing.');
+      return;
+    }
+
+    try {
+      const agentConfig = await api.call<AgentConfig>({
+        method: 'GET',
+        path: `/agents/${agentId}`
+      });
+
+      if (!agentConfig) {
+        throw new Error('Agent configuration could not be loaded.');
+      }
+
+      const fallbackStartDirectory = (() => {
+        if (startDirectory && startDirectory.trim().length > 0) {
+          return startDirectory.trim();
+        }
+        if (agentConfig.startDirectory && agentConfig.startDirectory.trim().length > 0) {
+          return agentConfig.startDirectory.trim();
+        }
+        const projectPath = activeSession.metadata?.project;
+        if (projectPath && projectPath.trim().length > 0) {
+          return projectPath.trim();
+        }
+        if (import.meta.env?.DEV) {
+          return '/Users/allen/Projects/aglit-ai';
+        }
+        return '';
+      })();
+
+      const improvementPrompt = buildAgentImprovementPrompt({
+        agentConfig,
+        session: activeSession,
+        additionalNotes,
+        startDirectory: fallbackStartDirectory,
+      });
+
+      const version = (agentConfig as any)?.version ?? null;
+      const updatedAt = (agentConfig as any)?.updatedAt ?? null;
+
+      setAgentImprovementSession({
+        isOpen: true,
+        initialMessage: improvementPrompt,
+        provider: selectedProvider,
+        enhancementTarget: {
+          id: agentId,
+          name: agentConfig.name || activeSession.agentName,
+          description: agentConfig.shortDescription || agentConfig.description || activeSession.title,
+          version,
+          updatedAt,
+          summaryTitle: 'Improve Agent'
+        }
+      });
+    } catch (error) {
+      console.error('❌ [AgentSessionDialog] Failed to launch agent improvement session:', error);
+      showError('Unable to start agent improvement session. Please try again.');
+    }
+  }, [agentId, api, currentSession, selectedProvider, showError]);
 
   // No longer needed - JSON mode provides clean text output
 
@@ -3092,10 +3277,30 @@ export function AgentSessionDialog({
     };
   }, [isOpen, handleClose]);
 
+  useEffect(() => {
+    if (!isOpen) {
+      setAgentImprovementSession(null);
+    }
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   const displayedSession = currentSession ?? persistedSessionRef.current;
   const displayedSessionId = displayedSession?.id || null;
+
+  const viewerDefaultStartDirectory = (() => {
+    if (agent?.startDirectory && agent.startDirectory.trim().length > 0) {
+      return agent.startDirectory.trim();
+    }
+    const projectPath = displayedSession?.metadata?.project;
+    if (projectPath && projectPath.trim().length > 0) {
+      return projectPath.trim();
+    }
+    if (import.meta.env?.DEV) {
+      return '/Users/allen/Projects/aglit-ai';
+    }
+    return '';
+  })();
 
   const delegationConnections = displayedSessionId
     ? (() => {
@@ -3150,6 +3355,9 @@ export function AgentSessionDialog({
         pendingToolApproval={pendingToolApproval}
         onNavigateToSession={handleNavigateToSession}
         currentSessionId={displayedSessionId || undefined}
+        onRequestAgentImprovement={showImproveAgentButton && agentId !== 'agent-builder' ? handleRequestAgentImprovement : undefined}
+        defaultImproveStartDirectory={viewerDefaultStartDirectory}
+        showImproveAgentButton={showImproveAgentButton && agentId !== 'agent-builder'}
         onApproveTool={async (toolExecutionId: string) => {
           if (!pendingToolApproval) return;
 
@@ -3324,6 +3532,19 @@ export function AgentSessionDialog({
             setAgentTestCandidate(null);
             setAgentTestInitialMessage('');
           }}
+        />
+      ) : null}
+      {agentImprovementSession?.isOpen ? (
+        <AgentSessionDialog
+          isOpen={agentImprovementSession.isOpen}
+          onClose={() => setAgentImprovementSession(null)}
+          agentId="agent-builder"
+          provider={agentImprovementSession.provider}
+          initialMessage={agentImprovementSession.initialMessage}
+          shouldPrefillInitialMessage={true}
+          messagePlaceholder="Describe what should change about this agent."
+          enhancementTarget={agentImprovementSession.enhancementTarget}
+          showImproveAgentButton={false}
         />
       ) : null}
     </>

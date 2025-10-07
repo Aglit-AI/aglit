@@ -112,6 +112,7 @@ export interface DetailPanelProps<T> {
   // Header customization
   title?: string;
   subtitle?: string;
+  subtitleClassName?: string;
   quickActions?: QuickAction[];
   renderHeader?: (item: T) => React.ReactNode;
   headerContent?: React.ReactNode;

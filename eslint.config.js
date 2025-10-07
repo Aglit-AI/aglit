@@ -1,0 +1,112 @@
+const js = require('@eslint/js');
+const tseslint = require('@typescript-eslint/eslint-plugin');
+const tsparser = require('@typescript-eslint/parser');
+
+module.exports = [
+  js.configs.recommended,
+  {
+    files: ['packages/**/*.{ts,tsx,js,jsx}'],
+    languageOptions: {
+      parser: tsparser,
+      parserOptions: {
+        ecmaVersion: 2021,
+        sourceType: 'module',
+        ecmaFeatures: {
+          jsx: true,
+          decorators: true,
+        },
+        experimentalDecorators: true,
+        emitDecoratorMetadata: true,
+      },
+      globals: {
+        window: 'readonly',
+        document: 'readonly',
+        console: 'readonly',
+        process: 'readonly',
+        Buffer: 'readonly',
+        __dirname: 'readonly',
+        __filename: 'readonly',
+        global: 'readonly',
+        module: 'readonly',
+        require: 'readonly',
+        exports: 'readonly',
+        setTimeout: 'readonly',
+        clearTimeout: 'readonly',
+        setInterval: 'readonly',
+        clearInterval: 'readonly',
+        fetch: 'readonly',
+        HTMLDivElement: 'readonly',
+        HTMLInputElement: 'readonly',
+        HTMLButtonElement: 'readonly',
+        HTMLImageElement: 'readonly',
+        HTMLElement: 'readonly',
+        Element: 'readonly',
+        Node: 'readonly',
+        File: 'readonly',
+        Event: 'readonly',
+        KeyboardEvent: 'readonly',
+        MouseEvent: 'readonly',
+        React: 'readonly',
+        ResizeObserver: 'readonly',
+        localStorage: 'readonly',
+        alert: 'readonly',
+        AbortController: 'readonly',
+        FormData: 'readonly',
+        URL: 'readonly',
+        URLSearchParams: 'readonly',
+      },
+    },
+    plugins: {
+      '@typescript-eslint': tseslint,
+    },
+    rules: {
+      // TypeScript specific rules
+      '@typescript-eslint/no-unused-vars': 'off',
+      'no-unused-vars': 'off',
+      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/explicit-function-return-type': 'off',
+      '@typescript-eslint/explicit-module-boundary-types': 'off',
+      '@typescript-eslint/no-non-null-assertion': 'off',
+
+      // General rules
+      'no-console': 'off',
+      'no-debugger': 'error',
+      'prefer-const': 'error',
+      'no-var': 'error',
+      'no-undef': 'off',
+      'no-empty': 'off',
+
+      // Custom rules for AGLIT AI path management
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "BinaryExpression[operator='+'][left.type='CallExpression'][left.callee.object.name='process'][left.callee.property.name='cwd'][right.type='Literal'][right.value*='dist-electron']",
+          message:
+            'Use PathManager.getMCPStandalonePath() instead of process.cwd() + "dist-electron" for Electron compatibility',
+        },
+        {
+          selector: "Literal[value*='mcp-stdio-server.js']",
+          message:
+            'Use PathManager.getMCPStandalonePath() instead of hardcoded MCP standalone paths for Electron compatibility',
+        },
+        {
+          selector: "TemplateLiteral > TemplateElement[value.raw*='dist-electron']",
+          message:
+            'Use PathManager.getAppInstallationPath() instead of hardcoded dist-electron paths for Electron compatibility',
+        },
+      ],
+    },
+  },
+  {
+    ignores: [
+      'dist/',
+      'dist-electron/',
+      'node_modules/',
+      '**/*.config.js',
+      '**/*.config.ts',
+      '**/build/',
+      '**/coverage/',
+    ],
+  },
+];
