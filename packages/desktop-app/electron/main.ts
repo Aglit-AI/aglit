@@ -1,4 +1,5 @@
 import * as dotenv from 'dotenv';
+import { spawnSync } from 'child_process';
 import { EventEmitter } from 'events';
 import * as os from 'os';
 import * as path from 'path';
@@ -142,6 +143,18 @@ const activeExecuteOneShotStreams = new Map<string, {
   abort: () => void;
   cleanup: () => void;
 }>();
+
+// macOS Gatekeeper workaround: ensure bundled helpers (e.g., Node runtime) are not quarantined.
+if (process.platform === 'darwin') {
+  try {
+    const appBundlePath = path.resolve(process.execPath, '../../..');
+    spawnSync('xattr', ['-dr', 'com.apple.quarantine', appBundlePath], {
+      stdio: 'ignore'
+    });
+  } catch (error) {
+    console.warn('⚠️ Failed to remove quarantine attributes:', error);
+  }
+}
 
 // Global function to create browser views from tools (no longer needed for external browser approach)
 /*

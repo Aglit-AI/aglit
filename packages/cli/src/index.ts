@@ -62,16 +62,23 @@ program
     }
 
     // Get installation info - set AGLIT_AI_PATH first to ensure consistent path resolution
-    if (!process.env.AGLIT_AI_PATH) {
-      const appPath = PathManager.getAppInstallationPath();
-      process.env.AGLIT_AI_PATH = appPath;
+    const resolvedAppPath = PathManager.getAppInstallationPath();
+    const existingAppPath = process.env.AGLIT_AI_PATH;
+    const shouldOverrideAppPath = !existingAppPath
+      || existingAppPath !== resolvedAppPath
+      || !require('fs').existsSync(existingAppPath);
+
+    if (shouldOverrideAppPath) {
+      process.env.AGLIT_AI_PATH = resolvedAppPath;
       if (verbose) {
-        console.log('🔧 [Aglit CLI] Set AGLIT_AI_PATH:', appPath);
+        console.log('🔧 [Aglit CLI] Using AGLIT_AI_PATH:', resolvedAppPath);
       }
+    } else if (verbose) {
+      console.log('🔧 [Aglit CLI] Retaining existing AGLIT_AI_PATH:', existingAppPath);
     }
 
     const installationInfo = {
-      appInstallationPath: PathManager.getAppInstallationPath(),
+      appInstallationPath: process.env.AGLIT_AI_PATH || resolvedAppPath,
       mcpStandalonePath: PathManager.getMCPStandalonePath(),
       mcpStandaloneRelativePath: PathManager.getMCPStandaloneRelativePath(),
       nodeExecutablePath: PathManager.getNodeExecutablePath(),
