@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 // Import path-to-regexp for parameter matching (v6.x ES6 modules)
-import { pathToRegexp, type Keys } from 'path-to-regexp';
+import { pathToRegexp, type Keys, type Key } from 'path-to-regexp';
 
 export interface RouteDefinition {
   path: string;
@@ -36,11 +36,9 @@ export class RouteRegistry {
     this.routes.set(key, definition);
 
     // Compile the regex for parameter matching and cache it
-    const compiledResult = pathToRegexp(path);
-    const regex = (compiledResult as { regexp?: RegExp }).regexp ?? (compiledResult as unknown as RegExp);
-    const keys = (compiledResult as { keys?: Keys }).keys ?? ([] as Keys);
+    const { regexp, keys } = pathToRegexp(path);
 
-    this.compiledRoutes.set(key, { regex, keys });
+    this.compiledRoutes.set(key, { regex: regexp, keys });
   }
 
   /**
@@ -94,9 +92,11 @@ export class RouteRegistry {
         if (match) {
           // Extract parameters from the match
           const params: Record<string, string> = {};
-          compiled.keys.forEach((key, index) => {
-            if (match[index + 1] !== undefined) {
-              params[key.name] = match[index + 1];
+          compiled.keys.forEach((key: Key, index: number) => {
+            const paramValue = match[index + 1];
+            if (paramValue !== undefined) {
+              const paramName = typeof key.name === 'string' ? key.name : String(key.name);
+              params[paramName] = paramValue;
             }
           });
           return { route: definition, params };
@@ -133,5 +133,6 @@ export class RouteRegistry {
    */
   clear(): void {
     this.routes.clear();
+    this.compiledRoutes.clear();
   }
 }
