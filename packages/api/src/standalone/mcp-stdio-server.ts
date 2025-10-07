@@ -18,7 +18,10 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import * as http from 'http';
 import { URL } from 'url';
+import * as fs from 'fs';
+import * as path from 'path';
 import { initializeCliEnvironment, type CliBootstrapServices } from '../bootstrap/cli-environment';
+import { PathManager } from '@aglit-ai/types';
 
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
@@ -30,6 +33,7 @@ const args = process.argv.slice(2);
 let agentId = DEFAULT_AGENT_ID;
 let agentVersion: string | undefined;
 let sessionPath: string | undefined;
+let sessionIdArg: string | undefined;
 
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--agent-id' && i + 1 < args.length) {
@@ -38,6 +42,8 @@ for (let i = 0; i < args.length; i++) {
     agentVersion = args[i + 1];
   } else if (args[i] === '--session-path' && i + 1 < args.length) {
     sessionPath = args[i + 1];
+  } else if (args[i] === '--session-id' && i + 1 < args.length) {
+    sessionIdArg = args[i + 1];
   }
 }
 
@@ -141,8 +147,52 @@ let server: Server | null = null;
 // Use AGLIT_SESSION_ID from environment if available, otherwise generate random UUID
 // This allows sessions to persist across conversation resumes
 const crypto = require('crypto');
-const mcpSessionId = process.env.AGLIT_SESSION_ID || sessionPath?.split('/').pop() || crypto.randomUUID();
+const mcpSessionId = sessionIdArg
+  || process.env.AGLIT_SESSION_ID
+  || sessionPath?.split('/').pop()
+  || crypto.randomUUID();
 process.stderr.write(`📝 [MCP Stdio] Session ID: ${mcpSessionId}${process.env.AGLIT_SESSION_ID ? ' (from AGLIT_SESSION_ID env)' : sessionPath ? ' (from session path)' : ' (random UUID)'}\n`);
+
+let resolvedSessionPath: string | null = sessionPath ?? null;
+let resolvingSessionPath: Promise<string | undefined> | null = null;
+
+async function ensureSessionPath(): Promise<string | undefined> {
+  if (resolvedSessionPath !== null) {
+    return resolvedSessionPath || undefined;
+  }
+
+  if (!resolvingSessionPath) {
+    resolvingSessionPath = (async () => {
+      const fallback = process.env.AGLIT_SESSION_PATH;
+      const candidateSessionId = sessionIdArg || mcpSessionId;
+
+      if (!candidateSessionId) {
+        return fallback;
+      }
+
+      try {
+        if (USE_LOCAL_SERVICES) {
+          const services = await ensureLocalServices();
+          const derivedPath = services.sessionManager.getSessionPath(agentId, candidateSessionId);
+          resolvedSessionPath = derivedPath;
+          return derivedPath;
+        }
+
+        const userData = PathManager.getUserDataPath();
+        const derivedPath = path.join(userData, 'agents', agentId, 'sessions', candidateSessionId);
+        await fs.promises.mkdir(derivedPath, { recursive: true });
+        resolvedSessionPath = derivedPath;
+        return derivedPath;
+      } catch (error) {
+        process.stderr.write(`⚠️  [MCP Stdio] Failed to resolve session path from session ID: ${error}\n`);
+        resolvedSessionPath = fallback ?? null;
+        return fallback;
+      }
+    })();
+  }
+
+  return resolvingSessionPath;
+}
 
 // Setup MCP handlers function
 function setupMCPHandlers(server: Server) {
@@ -277,6 +327,8 @@ function setupMCPHandlers(server: Server) {
       // Call the agent tool execution endpoint with version support
       const versionPath = agentVersion ? `/${agentVersion}` : '';
       const url = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}${versionPath}/tools/execute`;
+      const effectiveSessionPath = await ensureSessionPath();
+
       const response = await makeHttpRequest(url, {
         method: 'POST',
         body: {
@@ -292,14 +344,15 @@ function setupMCPHandlers(server: Server) {
           },
           _meta: {
             userId: '3p-integration',
-            sessionPath: sessionPath || process.env.AGLIT_SESSION_PATH,
+            sessionId: mcpSessionId,
+            conversationSessionId: mcpSessionId,
+            sessionPath: effectiveSessionPath,
+            conversationSessionPath: effectiveSessionPath,
           }
         },
       });
 
-      process.stderr.write(`🔍 [MCP Stdio] Session path from CLI arg: ${sessionPath || 'NOT SET'}\n`);
-      process.stderr.write(`🔍 [MCP Stdio] Session path from env: ${process.env.AGLIT_SESSION_PATH || 'NOT SET'}\n`);
-      process.stderr.write(`🔍 [MCP Stdio] Using session path: ${sessionPath || process.env.AGLIT_SESSION_PATH || 'NONE'}\n`);
+      process.stderr.write(`🔍 [MCP Stdio] Session path from args/env resolved to: ${effectiveSessionPath || 'NONE'}\n`);
 
       process.stderr.write(`✅ [MCP Stdio] Tool execution completed: ${toolId}\n`);
 
