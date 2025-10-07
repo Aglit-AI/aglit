@@ -51,6 +51,7 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
       '1p_apple_delete_note',
       '1p_apple_list_note_folders',
       // Contacts tools
+      '1p_apple_contacts',
       '1p_apple_create_contact',
       '1p_apple_get_contacts_database',
       // Mail tools

@@ -76,7 +76,7 @@ export function AgentSecurity({
 
     onSecurityConfigChange(updatedConfig);
     setAutoDefaultApplied(true);
-  }, [agent.securityConfig, autoDefaultApplied, browserProfiles, loading, onSecurityConfigChange]);
+  }, [agent.securityConfig, autoDefaultApplied, browserProfiles, terminalProfiles, loading, onSecurityConfigChange]);
 
   const loadProfiles = async () => {
     try {
