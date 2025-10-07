@@ -1,15 +1,19 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
 
 /**
  * Start Recording tool - starts video recording of browser session
  */
 @injectable()
-export class StartRecordingTool {
+export class StartRecordingTool extends BaseBrowserTool {
   constructor(
-    @inject('BrowserService') private browserService: BrowserService
-  ) {}
+    @inject('BrowserService') browserService: BrowserService
+  ) {
+    super(browserService);
+  }
 
   get id(): string {
     return '1p_browser_start_recording';
@@ -49,7 +53,9 @@ export class StartRecordingTool {
     // sessionId is optional, will use default if not provided
   }
 
-  async execute(args: any, context?: any): Promise<CallToolResult> {
+  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+    let sessionId: string | undefined;
+
     try {
       const agentId = args.agentId || context?.agentId;
       if (!agentId) {
@@ -58,7 +64,7 @@ export class StartRecordingTool {
 
       const requestedSessionId = args.sessionId || context?.sessionId;
       const resolvedSessionId = this.browserService.resolveSessionIdForAgent(agentId, requestedSessionId);
-      const sessionId = resolvedSessionId || this.browserService.generateSessionId();
+      sessionId = resolvedSessionId || this.browserService.generateSessionId();
 
       console.log(`🎥 [StartRecording] Starting video recording for session: ${sessionId}`);
 
@@ -78,7 +84,7 @@ export class StartRecordingTool {
         startTime: recordingInfo.startTime
       };
 
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: `🎥 Video recording started successfully!
@@ -98,15 +104,25 @@ The browser session is now being recorded. All interactions, page changes, and a
           isRecording: true
         }
       };
+      return {
+        result,
+        sessionId,
+        captureUrl: session.page.url()
+      };
 
     } catch (error) {
       console.error(`❌ [StartRecording] Error: ${error}`);
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: `Error starting video recording: ${error instanceof Error ? error.message : error}`
         }],
         isError: true
+      };
+      return {
+        result,
+        sessionId,
+        skipAutomaticCapture: true
       };
     }
   }

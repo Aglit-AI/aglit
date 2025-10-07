@@ -1,15 +1,19 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
 
 /**
  * Open Tab tool - creates a new tab in a browser session
  */
 @injectable()
-export class OpenTabTool {
+export class OpenTabTool extends BaseBrowserTool {
   constructor(
-    @inject('BrowserService') private browserService: BrowserService
-  ) {}
+    @inject('BrowserService') browserService: BrowserService
+  ) {
+    super(browserService);
+  }
 
   get id(): string {
     return '1p_browser_open_tab';
@@ -52,7 +56,9 @@ export class OpenTabTool {
     // sessionId derived from MCP context
   }
 
-  async execute(args: any, context?: any): Promise<CallToolResult> {
+  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+    let sessionId: string | undefined;
+
     try {
       const agentId = args.agentId || context?.agentId;
       if (!agentId) {
@@ -68,7 +74,7 @@ export class OpenTabTool {
         throw new Error(`${missingIdText} Use 'open_browser' or 'navigate' before opening new tabs.`);
       }
 
-      const sessionId = session.sessionId;
+      sessionId = session.sessionId;
 
       const result = await this.browserService.createNewPage(sessionId, args.url);
 
@@ -77,7 +83,7 @@ export class OpenTabTool {
 
       const urlText = args.url ? ` and navigated to ${args.url}` : '';
 
-      return {
+      const response: CallToolResult = {
         content: [{
           type: 'text',
           text: `🆕 **New Tab Created**
@@ -97,8 +103,24 @@ New tab created${urlText} and is now the active tab. Use other browser tools to 
           tabs
         }
       };
+      return {
+        result: response,
+        sessionId,
+        captureUrl: result.url
+      };
     } catch (error) {
-      throw new Error(`Failed to create new tab: ${error instanceof Error ? error.message : error}`);
+      const result: CallToolResult = {
+        content: [{
+          type: 'text',
+          text: `Failed to create new tab: ${error instanceof Error ? error.message : error}`
+        }],
+        isError: true
+      };
+      return {
+        result,
+        sessionId,
+        skipAutomaticCapture: true
+      };
     }
   }
 }

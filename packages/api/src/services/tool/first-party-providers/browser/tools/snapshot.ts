@@ -1,15 +1,19 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
 
 /**
  * Snapshot tool - captures complete browser state for user flow recreation
  */
 @injectable()
-export class SnapshotTool {
+export class SnapshotTool extends BaseBrowserTool {
   constructor(
-    @inject('BrowserService') private browserService: BrowserService
-  ) {}
+    @inject('BrowserService') browserService: BrowserService
+  ) {
+    super(browserService);
+  }
 
   get id(): string {
     return '1p_browser_snapshot';
@@ -52,7 +56,9 @@ export class SnapshotTool {
     // sessionId derived from MCP context
   }
 
-  async execute(args: any, context?: any): Promise<CallToolResult> {
+  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+    let sessionId: string | undefined;
+
     try {
       const agentId = args.agentId || context?.agentId;
       if (!agentId) {
@@ -65,16 +71,17 @@ export class SnapshotTool {
         const missingIdText = requestedSessionId
           ? `Browser session not found: ${requestedSessionId}.`
           : 'No active browser session found for this agent.';
-        return {
+        const result: CallToolResult = {
           content: [{
             type: 'text',
             text: `❌ ${missingIdText} Use 'open_browser' or 'navigate' to create a session before taking a snapshot.`
           }],
           isError: true
         };
+        return { result, skipAutomaticCapture: true };
       }
 
-      const sessionId = session.sessionId;
+      sessionId = session.sessionId;
 
       const { description } = args;
 
@@ -86,10 +93,6 @@ export class SnapshotTool {
       // Capture current page state
       const title = await session.page.title();
       const currentUrl = session.page.url();
-
-      // Save full page capture with all assets
-      console.log(`📄 [Snapshot] Capturing full page data...`);
-      const capturePath = await this.browserService.saveFullPageCapture(sessionId, currentUrl);
 
       // Extract detailed page overview
       console.log(`🔍 [Snapshot] Extracting page overview...`);
@@ -105,10 +108,6 @@ export class SnapshotTool {
         buttons: [],
         images: []
       };
-
-      // Take trace snapshot
-      console.log(`🎬 [Snapshot] Taking trace snapshot...`);
-      await this.browserService.takeTraceSnapshot(sessionId);
 
       // Get session statistics
       const sessionStats = this.browserService.getSessionStats(sessionId);
@@ -143,10 +142,10 @@ export class SnapshotTool {
           userActions: session.userActions.length,
           videoRecording: isRecording ? 'active' : 'inactive'
         },
-        capturePath
+        capturePath: 'Attached via capture metadata'
       };
 
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: `📸 **Snapshot Created Successfully!**
@@ -167,8 +166,6 @@ export class SnapshotTool {
 - **User Actions**: ${snapshotSummary.activity.userActions} total
 - **Video Recording**: ${snapshotSummary.activity.videoRecording}
 
-**Snapshot Location**: \`${capturePath}\`
-
 This snapshot contains:
 ✅ Full page HTML and assets
 ✅ Screenshot of current state
@@ -187,20 +184,30 @@ This snapshot contains:
         _meta: {
           snapshot: snapshotSummary,
           sessionId,
-          capturePath,
           timestamp: snapshotSummary.timestamp,
           humanReadableContent
         }
       };
 
+      return {
+        result,
+        sessionId,
+        captureUrl: currentUrl
+      };
+
     } catch (error) {
       console.error(`❌ [Snapshot] Error: ${error}`);
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: `Error creating snapshot: ${error instanceof Error ? error.message : error}`
         }],
         isError: true
+      };
+      return {
+        result,
+        sessionId,
+        skipAutomaticCapture: true
       };
     }
   }

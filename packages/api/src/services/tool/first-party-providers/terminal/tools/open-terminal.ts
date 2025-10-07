@@ -3,6 +3,7 @@ import { inject, injectable } from 'tsyringe';
 import { TerminalService } from '../../../../core/terminal-service';
 import { TerminalProfileService } from '../../../../profile/terminal-profile-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
 
 @injectable()
 export class OpenTerminalTool {
@@ -92,7 +93,7 @@ export class OpenTerminalTool {
 
       const availableApps = ['terminal', 'iterm2', 'system'];
 
-      return {
+      const baseResult: CallToolResult = {
         content: [{
           type: 'text',
           text: `✅ Terminal session created successfully
@@ -124,6 +125,8 @@ Available terminal apps on this system: ${availableApps.join(', ')}`
           terminalOpened: !headless
         }
       };
+
+      return augmentResultWithTerminalHistory(baseResult, session.sessionId, session.agentId);
     } catch (error: any) {
       console.error(`❌ [OpenTerminalTool] Error creating terminal session:`, error);
 

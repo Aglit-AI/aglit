@@ -1,6 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
 
 export class TypeTool {
   get name(): string {
@@ -149,7 +150,7 @@ ${result.output}
 **Tip:** Use \`view_terminal\` with sessionId \`${sessionId}\` to see current terminal state or \`snapshot\` to capture complete terminal state.`;
       }
 
-      return {
+      const baseResult: CallToolResult = {
         content: [{
           type: 'text',
           text: resultText
@@ -164,6 +165,8 @@ ${result.output}
           outputLength: result.output?.length || 0
         }
       };
+
+      return augmentResultWithTerminalHistory(baseResult, sessionId, session.agentId);
 
     } catch (error: any) {
       console.error(`❌ [TypeTool] Error:`, error);

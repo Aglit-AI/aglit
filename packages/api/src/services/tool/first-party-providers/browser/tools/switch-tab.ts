@@ -1,15 +1,19 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
 
 /**
  * Switch Tab tool - switches to a specific tab in a browser session
  */
 @injectable()
-export class SwitchTabTool {
+export class SwitchTabTool extends BaseBrowserTool {
   constructor(
-    @inject('BrowserService') private browserService: BrowserService
-  ) {}
+    @inject('BrowserService') browserService: BrowserService
+  ) {
+    super(browserService);
+  }
 
   get id(): string {
     return '1p_browser_switch_tab';
@@ -58,7 +62,9 @@ export class SwitchTabTool {
     }
   }
 
-  async execute(args: any, context?: any): Promise<CallToolResult> {
+  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+    let sessionId: string | undefined;
+
     try {
       const agentId = args.agentId || context?.agentId;
       if (!agentId) {
@@ -74,14 +80,14 @@ export class SwitchTabTool {
         throw new Error(`${missingIdText} Use 'open_browser' or 'navigate' before switching tabs.`);
       }
 
-      const sessionId = session.sessionId;
+      sessionId = session.sessionId;
 
       const result = await this.browserService.switchToPage(sessionId, args.tabIndex);
 
       // Get updated tab list to show current state
       const tabs = await this.browserService.getAllPages(sessionId);
 
-      return {
+      const response: CallToolResult = {
         content: [{
           type: 'text',
           text: `✅ **Tab Switch Successful**
@@ -102,8 +108,24 @@ The tab is now active and ready for interaction. Use other browser tools to inte
           tabs
         }
       };
+      return {
+        result: response,
+        sessionId,
+        captureUrl: result.url
+      };
     } catch (error) {
-      throw new Error(`Failed to switch to tab ${args.tabIndex}: ${error instanceof Error ? error.message : error}`);
+      const result: CallToolResult = {
+        content: [{
+          type: 'text',
+          text: `Failed to switch to tab ${args.tabIndex}: ${error instanceof Error ? error.message : error}`
+        }],
+        isError: true
+      };
+      return {
+        result,
+        sessionId,
+        skipAutomaticCapture: true
+      };
     }
   }
 }

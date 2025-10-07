@@ -1,5 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { TerminalService } from '../../../../core/terminal-service';
+import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
 
 /**
  * Snapshot tool - captures complete terminal session state for flow recreation
@@ -145,7 +146,7 @@ Use \`open_terminal\` to create a new session first.`
 
       const storageNamespace = `agents/${session.agentId || 'default'}/sessions/${sessionId}/terminal/snapshots`;
 
-      return {
+      const baseResult: CallToolResult = {
         content: [{
           type: 'text',
           text: `✅ **Terminal Snapshot Saved**
@@ -173,6 +174,8 @@ Use this snapshot as a comprehensive reference point for recreating terminal ses
           terminalBufferLength: terminalBuffer.length
         }
       };
+
+      return augmentResultWithTerminalHistory(baseResult, sessionId, session.agentId);
 
     } catch (error: any) {
       console.error(`❌ [TerminalSnapshot] Error:`, error);

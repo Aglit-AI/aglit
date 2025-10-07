@@ -22,7 +22,7 @@
   },
   "restartable": "rs",
   "verbose": true,
-  "exec": "tsc -p ../api/tsconfig.json --incremental && tsc -p ../types/tsconfig.json --incremental --if-present && tsc -p tsconfig.electron.json --noEmitOnError false --skipLibCheck --incremental && electron dist-electron/desktop-app/electron/main.js",
+  "exec": "tsc -p ../api/tsconfig.json --incremental && tsc -p ../types/tsconfig.json --incremental && tsc -p tsconfig.electron.json --noEmitOnError false --skipLibCheck --incremental && electron dist-electron/desktop-app/electron/main.js",
   "events": {
     "restart": "echo '🔄 Electron process restarted due to API/Electron changes'"
   }

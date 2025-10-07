@@ -1,15 +1,19 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
 
 /**
  * List Tabs tool - displays all open tabs in a browser session
  */
 @injectable()
-export class ListTabsTool {
+export class ListTabsTool extends BaseBrowserTool {
   constructor(
-    @inject('BrowserService') private browserService: BrowserService
-  ) {}
+    @inject('BrowserService') browserService: BrowserService
+  ) {
+    super(browserService);
+  }
 
   get id(): string {
     return '1p_browser_list_tabs';
@@ -47,17 +51,20 @@ export class ListTabsTool {
     // No arguments to validate
   }
 
-  async execute(args: any, context?: any): Promise<CallToolResult> {
+  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+    let sessionId: string | undefined;
+
     try {
       const agentId = args.agentId || context?.agentId;
       if (!agentId) {
-        return {
+        const result: CallToolResult = {
           content: [{
             type: 'text',
             text: 'Agent ID is required to list browser tabs. This should be provided automatically by the MCP server.'
           }],
           isError: true
         };
+        return { result, skipAutomaticCapture: true };
       }
 
       const requestedSessionId = args.sessionId || context?.sessionId;
@@ -66,21 +73,22 @@ export class ListTabsTool {
         const missingIdText = requestedSessionId
           ? `Browser session not found: ${requestedSessionId}.`
           : 'No active browser session found for this agent.';
-        return {
+        const result: CallToolResult = {
           content: [{
             type: 'text',
             text: `❌ ${missingIdText} Use 'open_browser' or 'navigate' before listing tabs.`
           }],
           isError: true
         };
+        return { result, skipAutomaticCapture: true };
       }
 
-      const sessionId = session.sessionId;
+      sessionId = session.sessionId;
 
       const tabs = await this.browserService.getAllPages(sessionId);
 
       if (tabs.length === 0) {
-        return {
+        const result: CallToolResult = {
           content: [{
             type: 'text',
             text: `📋 **No Tabs Found**
@@ -97,6 +105,11 @@ No tabs are currently open in this browser session.`
             totalTabs: 0,
             activeTabIndex: -1
           }
+        };
+        return {
+          result,
+          sessionId,
+          captureUrl: session.page.url()
         };
       }
 
@@ -115,7 +128,7 @@ No tabs are currently open in this browser session.`
         return `**${tab.index}**: ${activeIndicator}\n   📄 ${truncatedTitle}\n   🔗 ${truncatedUrl}`;
       }).join('\n\n');
 
-      return {
+      const result: CallToolResult = {
         content: [{
           type: 'text',
           text: `📋 **Browser Tabs** (Session: ${sessionId})
@@ -141,8 +154,24 @@ ${tabsList}
           activeTabIndex
         }
       };
+      return {
+        result,
+        sessionId,
+        captureUrl: session.page.url()
+      };
     } catch (error) {
-      throw new Error(`Failed to list tabs: ${error instanceof Error ? error.message : error}`);
+      const result: CallToolResult = {
+        content: [{
+          type: 'text',
+          text: `Failed to list tabs: ${error instanceof Error ? error.message : error}`
+        }],
+        isError: true
+      };
+      return {
+        result,
+        sessionId,
+        skipAutomaticCapture: true
+      };
     }
   }
 }
