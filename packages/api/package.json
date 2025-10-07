@@ -4,6 +4,7 @@
   "description": "Core API services and routers for Aglit AI",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "files": ["dist", "package.json", "README.md", "LICENSE"],
   "scripts": {
     "prebuild": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-task-interface.js && node ../../scripts/sync-tool-interface.js",
     "build": "tsc",
@@ -12,7 +13,8 @@
     "type-check": "tsc --noEmit",
     "lint": "eslint src",
     "test": "jest",
-    "setup-python": "node scripts/setup-python-deps.js"
+    "setup-python": "node scripts/setup-python-deps.js",
+    "prepack": "rimraf dist && npm run build"
   },
   "dependencies": {
     "@aglit-ai/crypto": "file:../crypto",
@@ -86,7 +88,8 @@
     "prettier": "^3.6.2",
     "supertest": "^6.3.3",
     "ts-jest": "^29.4.4",
-    "typescript": "^5.2.2"
+    "typescript": "^5.2.2",
+    "wrangler": "^4.42.1"
   },
   "keywords": [
     "api",

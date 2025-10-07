@@ -364,7 +364,7 @@ export function SessionViewerDialog({
   const [phraseVisible, setPhraseVisible] = useState(true);
 
   useEffect(() => {
-    if (!examplePhrases || examplePhrases.length <= 1) return;
+    if (!isOpen || !examplePhrases || examplePhrases.length <= 1) return;
 
     const interval = setInterval(() => {
       setPhraseVisible(false);
@@ -375,7 +375,7 @@ export function SessionViewerDialog({
     }, 8000);
 
     return () => clearInterval(interval);
-  }, [examplePhrases]);
+  }, [examplePhrases, isOpen]);
 
   const placeholderText = useMemo(() => {
     if (examplePhrases && examplePhrases.length > 0) {

@@ -1003,14 +1003,16 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
         )}
       </Dialog>
 
-      <SessionViewerDialog
-        isOpen={viewerOpen}
-        onClose={() => {
-          setViewerOpen(false);
-          setSelectedSession(null);
-        }}
-        session={selectedSession}
-      />
+      {viewerOpen && selectedSession && (
+        <SessionViewerDialog
+          isOpen={viewerOpen}
+          onClose={() => {
+            setViewerOpen(false);
+            setSelectedSession(null);
+          }}
+          session={selectedSession}
+        />
+      )}
       {retryAgentId && (
         <AgentSessionDialog
           key={retryDialogKey}

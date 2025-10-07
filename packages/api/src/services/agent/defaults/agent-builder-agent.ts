@@ -72,6 +72,7 @@ export const AGENT_BUILDER: AgentConfig = {
       '1p_agent_builder_get_agent',
       '1p_agent_builder_create_tool',
       '1p_agent_builder_update_tool',
+      '1p_agent_builder_get_feedback' as ToolId,
       '1p_agent_builder_test_tool',
       '1p_agent_builder_test_agent' as ToolId,
       '1p_agent_builder_view_session' as ToolId,

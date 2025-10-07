@@ -51,8 +51,15 @@ export interface DraftToolBundle {
   meta: ToolMetaInfo;
 }
 
+const generateLocalToolId = () => {
+  const random = typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function'
+    ? globalThis.crypto.randomUUID().replace(/-/g, '')
+    : Math.random().toString(16).slice(2);
+  return `local_${random}`;
+};
+
 export const createDraftTool = (type: CustomToolType = 'code'): DraftToolBundle => {
-  const draftId = `draft-${Date.now()}`;
+  const draftId = generateLocalToolId();
   const createdAt = new Date().toISOString();
   const form = defaultFormState(type);
 
@@ -151,8 +158,11 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     metadata.setup = (body as any).documentation;
   }
 
-  const displayName = tool.displayName || tool.name || 'Untitled Tool';
   const providerId = 'custom';
+  const rawDisplayName = tool.displayName || tool.name || 'Untitled Tool';
+  const displayName = rawDisplayName.startsWith(`${providerId}:`)
+    ? rawDisplayName.slice(providerId.length + 1)
+    : rawDisplayName;
   const derivedName = `${providerId}:${displayName}`;
 
   const listItem: ToolListItem = {

@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import * as os from 'os';
@@ -262,19 +263,16 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
   public toProviderTool(record: CustomToolApiModel): ProviderTool {
     const displayName = record.tool.name || record.id;
-    const normalizedName = record.tool.normalizedName || normalizeToolName(displayName);
-    const name = buildToolId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID, normalizedName);
-
     const categories = Array.isArray(record.tool.categories) && record.tool.categories.length > 0
       ? record.tool.categories
       : ['custom'];
 
     return {
       id: record.id,
-      name,
+      name: record.id,
       displayName,
       providerId: LOCAL_TOOLS_PROVIDER_ID,
-      normalizedName,
+      normalizedName: record.tool.normalizedName || normalizeToolName(displayName),
       description: record.tool.description,
       shortDescription: record.tool.description?.slice(0, 100) || displayName,
       categories,
@@ -1057,7 +1055,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     await this.assertUniqueToolName(normalizedName, existing?.id ?? explicitId);
 
-    const toolId = explicitId || existing?.id || buildToolId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID, normalizedName);
+    const generateId = () => `local_${crypto.randomUUID().replace(/-/g, '')}`;
+    const toolId = explicitId || existing?.id || generateId();
     const createdAt = existing?.createdAt || new Date().toISOString();
     const updatedAt = new Date().toISOString();
 

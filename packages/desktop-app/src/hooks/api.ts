@@ -48,7 +48,14 @@ class UnifiedAPIService {
         const result = await electronAPI.invoke('api', request);
         return result;
       } catch (ipcError) {
-        console.error(`❌ [API] ${request.method} ${request.path} IPC failed:`, ipcError);
+        const isOptionalFeature = this.isOptionalFeature(request.path);
+        const is404Error = this.is404Error(ipcError);
+
+        if (isOptionalFeature && is404Error) {
+          console.warn(`⚠️ [API] Optional feature not available (IPC): ${request.method} ${request.path}`);
+        } else {
+          console.error(`❌ [API] ${request.method} ${request.path} IPC failed:`, ipcError);
+        }
         throw ipcError;
       }
     }
@@ -99,9 +106,7 @@ class UnifiedAPIService {
     } catch (restError) {
       // Suppress console errors for known optional features with 404 errors
       const isOptionalFeature = this.isOptionalFeature(request.path);
-      const is404Error =
-        restError instanceof Error &&
-        (restError.message.includes('404') || restError.message.includes('Not Found'));
+      const is404Error = this.is404Error(restError);
 
       if (isOptionalFeature && is404Error) {
         console.warn(`⚠️ [API] Optional feature not available: ${request.path}`);
@@ -119,8 +124,15 @@ class UnifiedAPIService {
       '/terminals',
       '/mcp/experimental',
       '/system/read-tool-file',
+      '/agents/agent-builder/tools/execute',
     ];
     return optionalFeaturePaths.some(optionalPath => path.includes(optionalPath));
+  }
+
+  private is404Error(error: unknown): boolean {
+    if (!error) return false;
+    const message = error instanceof Error ? error.message : String(error);
+    return message.includes('404') || message.toLowerCase().includes('not found');
   }
 
   resolveUrl(path: string): string {
