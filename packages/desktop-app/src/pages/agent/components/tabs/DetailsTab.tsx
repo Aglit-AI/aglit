@@ -127,7 +127,7 @@ export function DetailsTab({
             const phrase = phraseEntry?.phrase || '';
             const safeForAutoLaunch = Boolean(phraseEntry?.safeForAutoLaunch);
             return (
-              <div key={index} className="flex flex-col gap-2 rounded-xl border border-neutral-200 bg-white p-3 shadow-sm dark:border-neutral-700 dark:bg-neutral-900 sm:flex-row sm:items-center">
+              <div key={index} className="flex flex-col gap-2 rounded-xl bg-white shadow-sm dark:border-neutral-700 dark:bg-neutral-900 sm:flex-row sm:items-center">
                 <input
                   type="text"
                   className="flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 shadow-inner focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"

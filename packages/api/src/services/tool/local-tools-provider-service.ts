@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { promises as fsPromises } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container, inject, injectable } from 'tsyringe';
@@ -75,7 +76,7 @@ export interface CustomToolApiModel {
 
 export const LOCAL_TOOLS_PROVIDER_ORIGINAL_ID = 'local';
 export const LOCAL_TOOLS_PROVIDER_ID = normalizeProviderId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID);
-const STORAGE_NAMESPACE = 'custom';
+const CUSTOM_TOOL_STORAGE_DIR = 'custom-tools';
 
 const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
   const normalized: ExtendedJSONSchema = {
@@ -94,15 +95,105 @@ const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & {
 export class LocalToolsProviderService implements ToolProviderAdapter {
 
   private userData: string;
+  private toolStorageRoot: string;
   constructor(
     @inject('OAuthManager') private oauthManager: OAuthManager,
     @inject('StorageManager') private storageManager: FileStorageManager,
   ) {
     this.userData = this.storageManager.userDataPath;
+    this.toolStorageRoot = path.join(this.userData, CUSTOM_TOOL_STORAGE_DIR);
+    this.ensureDirectory(this.toolStorageRoot);
   }
 
   private getToolsProvider(): ToolsProviderService {
     return container.resolve(ToolsProviderService);
+  }
+
+  private ensureDirectory(targetPath: string): void {
+    try {
+      if (!fs.existsSync(targetPath)) {
+        fs.mkdirSync(targetPath, { recursive: true });
+      }
+    } catch (error) {
+      console.warn(`[USER-TOOLS] Failed to ensure directory ${targetPath}:`, error);
+    }
+  }
+
+  private async readJsonFile<T>(filePath: string): Promise<T | null> {
+    try {
+      const raw = await fsPromises.readFile(filePath, 'utf8');
+      return JSON.parse(raw) as T;
+    } catch (error: any) {
+      if (error?.code === 'ENOENT') {
+        return null;
+      }
+      console.warn(`[USER-TOOLS] Failed to read JSON file ${filePath}:`, error);
+      return null;
+    }
+  }
+
+  private async writeJsonFile(filePath: string, value: unknown): Promise<void> {
+    await fsPromises.mkdir(path.dirname(filePath), { recursive: true });
+    await fsPromises.writeFile(filePath, JSON.stringify(value, null, 2), 'utf8');
+  }
+
+  private async deleteFile(filePath: string): Promise<void> {
+    try {
+      await fsPromises.rm(filePath, { force: true });
+    } catch (error) {
+      if ((error as any)?.code !== 'ENOENT') {
+        console.warn(`[USER-TOOLS] Failed to delete file ${filePath}:`, error);
+      }
+    }
+  }
+
+  private async deleteDirectory(directoryPath: string): Promise<void> {
+    try {
+      await fsPromises.rm(directoryPath, { recursive: true, force: true });
+    } catch (error) {
+      console.warn(`[USER-TOOLS] Failed to delete directory ${directoryPath}:`, error);
+    }
+  }
+
+  private async listToolDirectories(): Promise<string[]> {
+    try {
+      const entries = await fsPromises.readdir(this.toolStorageRoot, { withFileTypes: true });
+      return entries.filter(entry => entry.isDirectory()).map(entry => entry.name);
+    } catch (error) {
+      console.warn('[USER-TOOLS] Failed to list custom tool directories:', error);
+      return [];
+    }
+  }
+
+  private encodeToolId(toolId: string): string {
+    return Buffer.from(toolId).toString('base64url');
+  }
+
+  private decodeToolId(encoded: string): string {
+    return Buffer.from(encoded, 'base64url').toString('utf8');
+  }
+
+  private getToolDirectory(toolId: string, ensure: boolean = false): string {
+    const encoded = this.encodeToolId(toolId);
+    const dir = path.join(this.toolStorageRoot, encoded);
+    if (ensure) {
+      this.ensureDirectory(dir);
+    }
+    return dir;
+  }
+
+  private getVersionFilePath(toolId: string, version: number, ensure: boolean = false): string {
+    const toolDir = this.getToolDirectory(toolId, ensure);
+    const versionsDir = path.join(toolDir, 'versions');
+    if (ensure) {
+      this.ensureDirectory(versionsDir);
+    }
+    return path.join(versionsDir, `${version}.json`);
+  }
+
+  private getMetadataFilePath(toolId: string, ensure: boolean = false): string {
+    const toolDir = this.getToolDirectory(toolId, ensure);
+    return path.join(toolDir, 'metadata.json');
   }
 
   async getProviderDescriptors(): Promise<ProviderDescriptor[]> {
@@ -770,39 +861,23 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   }
 
   private async loadToolVersion(toolId: string, version: number): Promise<StoredCustomToolRecord | null> {
-    try {
-      return await this.storageManager.get<StoredCustomToolRecord>(STORAGE_NAMESPACE, `${toolId}:${version}`) || null;
-    } catch (error) {
-      console.error(`Failed to load tool version ${version} for ${toolId}:`, error);
-      return null;
-    }
+    const filePath = this.getVersionFilePath(toolId, version);
+    return await this.readJsonFile<StoredCustomToolRecord>(filePath);
   }
 
   private async saveToolVersion(toolId: string, version: number, record: StoredCustomToolRecord): Promise<void> {
-    try {
-      await this.storageManager.put(STORAGE_NAMESPACE, `${toolId}:${version}`, record);
-    } catch (error) {
-      console.error(`Failed to save tool version ${version} for ${toolId}:`, error);
-      throw new Error(`Failed to save tool version ${version}`);
-    }
+    const filePath = this.getVersionFilePath(toolId, version, true);
+    await this.writeJsonFile(filePath, record);
   }
 
   private async loadToolMetadata(toolId: string): Promise<VersionedToolMetadata | null> {
-    try {
-      return await this.storageManager.get<VersionedToolMetadata>(STORAGE_NAMESPACE, `${toolId}:metadata`) || null;
-    } catch (error) {
-      console.error(`Failed to load tool metadata for ${toolId}:`, error);
-      return null;
-    }
+    const filePath = this.getMetadataFilePath(toolId);
+    return await this.readJsonFile<VersionedToolMetadata>(filePath);
   }
 
   private async saveToolMetadata(toolId: string, metadata: VersionedToolMetadata): Promise<void> {
-    try {
-      await this.storageManager.put(STORAGE_NAMESPACE, `${toolId}:metadata`, metadata);
-    } catch (error) {
-      console.error(`Failed to save tool metadata for ${toolId}:`, error);
-      throw new Error('Failed to save tool metadata');
-    }
+    const filePath = this.getMetadataFilePath(toolId, true);
+    await this.writeJsonFile(filePath, metadata);
   }
 
   private async assertUniqueToolName(normalizedName: string, currentId?: string | null): Promise<void> {
@@ -844,11 +919,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   }
 
   private async deleteToolVersion(toolId: string, version: number): Promise<void> {
-    try {
-      await this.storageManager.delete(STORAGE_NAMESPACE, `${toolId}:${version}`);
-    } catch (error) {
-      console.error(`Failed to delete tool version ${version} for ${toolId}:`, error);
-    }
+    const filePath = this.getVersionFilePath(toolId, version);
+    await this.deleteFile(filePath);
   }
 
   // Removed legacy file system scanning methods - now using StorageManager directly
@@ -1139,20 +1211,21 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   }
 
   async getCustomTools(_userId?: string): Promise<CustomToolApiModel[]> {
-
-    // Get all keys from the single database file
-    const allKeys = await this.storageManager.list(STORAGE_NAMESPACE, '');
-
-    // Extract unique tool IDs from keys (format: toolId:version or toolId:metadata)
-    const toolIds = [...new Set(allKeys.map(key => key.split(':')[0]))];
-
+    const directories = await this.listToolDirectories();
     const tools: CustomToolApiModel[] = [];
-    for (const toolId of toolIds) {
+
+    for (const dirName of directories) {
+      let toolId: string;
+      try {
+        toolId = this.decodeToolId(dirName);
+      } catch (error) {
+        console.warn(`[USER-TOOLS] Skipping invalid tool directory ${dirName}:`, error);
+        continue;
+      }
+
       const record = await this.getLatestToolVersion(toolId);
       if (record) {
         tools.push(this.toApiModel(record));
-      } else {
-        console.log(`⚠️ [USER-TOOLS] Failed to load tool: ${toolId}`);
       }
     }
 
@@ -1187,28 +1260,19 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
 
     if (version !== undefined) {
-      // Delete specific version
       const record = await this.loadToolVersion(toolId, version);
       if (!record) {
         return false;
       }
 
-      // Delete the version file
       await this.deleteToolVersion(toolId, version);
 
-      // Code is stored in JSON, no separate file cleanup needed
-
-      // Update metadata
       delete metadata.versions[version];
       const remainingVersions = Object.keys(metadata.versions).map(Number);
 
       if (remainingVersions.length === 0) {
-        // Delete the metadata key as well if no versions remain
-        try {
-          await this.storageManager.delete(STORAGE_NAMESPACE, `${toolId}:metadata`);
-        } catch (error) {
-          console.error(`Failed to delete tool metadata for ${toolId}:`, error);
-        }
+        await this.deleteFile(this.getMetadataFilePath(toolId));
+        await this.deleteDirectory(this.getToolDirectory(toolId));
         console.log(`🗑️ [USER-TOOLS] Deleted entire custom tool: ${record.tool.name} (${toolId})`);
       } else {
         // Update latest version if necessary
@@ -1226,26 +1290,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
       return true;
     } else {
-      // Delete entire tool (all versions)
-      const metadata = await this.loadToolMetadata(toolId);
-      const allVersions = await this.getAllToolVersions(toolId);
-
-      // Delete all version keys
-      if (metadata) {
-        for (const version of Object.keys(metadata.versions).map(Number)) {
-          await this.deleteToolVersion(toolId, version);
-        }
-      }
-
-      // Delete the metadata key
-      try {
-        await this.storageManager.delete(STORAGE_NAMESPACE, `${toolId}:metadata`);
-      } catch (error) {
-        console.error(`Failed to delete tool metadata for ${toolId}:`, error);
-      }
-
-      const toolName = allVersions[0]?.tool.name || toolId;
-      console.log(`🗑️ [USER-TOOLS] Deleted entire custom tool: ${toolName} (${toolId}) with ${allVersions.length} versions`);
+      const toolDir = this.getToolDirectory(toolId);
+      await this.deleteDirectory(toolDir);
+      console.log(`🗑️ [USER-TOOLS] Deleted entire custom tool directory: ${toolId}`);
       return true;
     }
   }

@@ -835,8 +835,8 @@ export abstract class BaseCommandHandler {
   }
 
 
-  protected appendAdditionalArgs(baseCommand: string): string {
-    if (this.providerArgs.length === 0) {
+  protected appendAdditionalArgs(baseCommand: string, includeProviderArgs: boolean = true): string {
+    if (!includeProviderArgs || this.providerArgs.length === 0) {
       return baseCommand;
     }
     const tokens = baseCommand.match(/(?:"[^"]+"|'[^']+'|\S+)/g) || [];
