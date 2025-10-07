@@ -15,14 +15,14 @@
     "../api/src/generated/**/*",
     "../types/src/generated/**/*"
   ],
-  "delay": 1500,
+  "delay": 500,
   "env": {
     "NODE_ENV": "development",
     "VITE_DEV_SERVER_URL": "http://localhost:5174"
   },
   "restartable": "rs",
   "verbose": true,
-  "exec": "echo '🔄 Rebuilding API and Electron...' && npm run build --workspace=@aglit-ai/api && npm run build --workspace=@aglit-ai/types --if-present && tsc -p tsconfig.electron.json --noEmitOnError false --skipLibCheck && echo '✅ Starting Electron...' && electron dist-electron/desktop-app/electron/main.js",
+  "exec": "tsc -p tsconfig.electron.json --noEmitOnError false --skipLibCheck --incremental && electron dist-electron/desktop-app/electron/main.js",
   "events": {
     "restart": "echo '🔄 Electron process restarted due to API/Electron changes'"
   }
