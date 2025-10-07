@@ -1,7 +1,17 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BaseAppleTool } from '../../base-apple-tool';
 import { AppleScriptContext } from '../../types';
-import { EXECUTION_TIMEOUTS, ERROR_MESSAGES } from '../../constants';
+import { EXECUTION_TIMEOUTS } from '../../constants';
+import {
+  ContactAddress,
+  ContactEmail,
+  ContactDetails as SqlContactDetails,
+  ContactPhone,
+  ContactSummary as SqlContactSummary,
+  getContactDetailsByQuery as getContactDetailsFromDb,
+  listContacts as listContactsFromDb,
+  searchContacts as searchContactsFromDb
+} from './contacts-sqlite';
 
 /**
  * Tool for managing contacts via macOS Contacts app
@@ -77,6 +87,7 @@ export class ContactsTool extends BaseAppleTool {
       this.checkMacOSCompatibility();
 
       const { action, query, contact_data, limit = 10 } = args;
+      const resolvedLimit = this.normalizeLimit(limit);
 
       if (!action) {
         return this.formatErrorResult('Action is required');
@@ -84,13 +95,13 @@ export class ContactsTool extends BaseAppleTool {
 
       switch (action) {
         case 'search':
-          return await this.searchContacts(query, limit);
+          return await this.searchContacts(query, resolvedLimit);
         case 'create':
           return await this.createContact(contact_data);
         case 'get_details':
           return await this.getContactDetails(query);
         case 'list_all':
-          return await this.listAllContacts(limit);
+          return await this.listAllContacts(resolvedLimit);
         default:
           return this.formatErrorResult(`Unknown action: ${action}`);
       }
@@ -106,75 +117,25 @@ export class ContactsTool extends BaseAppleTool {
       return this.formatErrorResult('Search query is required for search action');
     }
 
-    const script = `
-      tell application "Contacts"
-        set searchResults to {}
-        set allPeople to every person
-        set resultCount to 0
+    try {
+      const results = searchContactsFromDb(query.trim(), limit);
 
-        repeat with aPerson in allPeople
-          if resultCount >= ${limit} then exit repeat
+      if (results.length === 0) {
+        return this.formatSuccessResult(
+          `📇 **Contacts Search**\n\nNo contacts found matching \`${query.trim()}\``,
+          { results: [] }
+        );
+      }
 
-          set personName to (first name of aPerson as string) & " " & (last name of aPerson as string)
-          set phoneList to {}
-          set emailList to {}
-
-          try
-            repeat with aPhone in phones of aPerson
-              set end of phoneList to (value of aPhone as string)
-            end repeat
-          end try
-
-          try
-            repeat with anEmail in emails of aPerson
-              set end of emailList to (value of anEmail as string)
-            end repeat
-          end try
-
-          set phoneString to ""
-          repeat with aPhone in phoneList
-            set phoneString to phoneString & aPhone & " "
-          end repeat
-
-          set emailString to ""
-          repeat with anEmail in emailList
-            set emailString to emailString & anEmail & " "
-          end repeat
-
-          if (personName contains "${query}") or (phoneString contains "${query}") or (emailString contains "${query}") then
-            set resultCount to resultCount + 1
-            set contactInfo to "Name: " & personName
-            if phoneList is not {} then
-              set contactInfo to contactInfo & " | Phone: " & (item 1 of phoneList)
-            end if
-            if emailList is not {} then
-              set contactInfo to contactInfo & " | Email: " & (item 1 of emailList)
-            end if
-            set end of searchResults to contactInfo
-          end if
-        end repeat
-
-        if searchResults is {} then
-          return "No contacts found matching: ${query}"
-        else
-          return "Found " & (count of searchResults) & " contacts:\\n" & (searchResults as string)
-        end if
-      end tell
-    `;
-
-    const context: AppleScriptContext = {
-      script: script.replace(/\${query}/g, this.escapeAppleScriptString(query)),
-      returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
-    };
-
-    const result = await this.executeAppleScript(context);
-
-    if (!result.success) {
-      return this.formatErrorResult(result.error || 'Failed to search contacts');
+      const message = this.buildSummaryMarkdown('📇 **Contacts Search Results**', results);
+      return this.formatSuccessResult(message, { results });
+    } catch (error: any) {
+      console.error('❌ [ContactsTool] Database search failed:', error);
+      return this.formatErrorResult(
+        'Failed to search contacts via the macOS Contacts database',
+        error instanceof Error ? error.message : error
+      );
     }
-
-    return this.formatSuccessResult(`📇 **Contacts Search Results**\n\n${result.output}`);
   }
 
   private async createContact(contactData: any): Promise<CallToolResult> {
@@ -236,116 +197,187 @@ export class ContactsTool extends BaseAppleTool {
       return this.formatErrorResult('Contact identifier is required for get_details action');
     }
 
-    const script = `
-      tell application "Contacts"
-        set allPeople to every person
+    try {
+      const contact = getContactDetailsFromDb(query.trim());
 
-        repeat with aPerson in allPeople
-          set personName to (first name of aPerson as string) & " " & (last name of aPerson as string)
+      if (!contact) {
+        return this.formatSuccessResult(
+          `📇 **Contact Details**\n\nNo contact found matching \`${query.trim()}\``
+        );
+      }
 
-          if personName contains "${query}" then
-            set contactDetails to "Name: " & personName & "\\n"
-
-            try
-              set org to organization of aPerson
-              if org is not missing value then
-                set contactDetails to contactDetails & "Company: " & org & "\\n"
-              end if
-            end try
-
-            try
-              repeat with aPhone in phones of aPerson
-                set contactDetails to contactDetails & "Phone (" & (label of aPhone) & "): " & (value of aPhone) & "\\n"
-              end repeat
-            end try
-
-            try
-              repeat with anEmail in emails of aPerson
-                set contactDetails to contactDetails & "Email (" & (label of anEmail) & "): " & (value of anEmail) & "\\n"
-              end repeat
-            end try
-
-            try
-              repeat with anAddress in addresses of aPerson
-                set contactDetails to contactDetails & "Address (" & (label of anAddress) & "): " & (formatted address of anAddress) & "\\n"
-              end repeat
-            end try
-
-            try
-              set notes to note of aPerson
-              if notes is not missing value and notes is not "" then
-                set contactDetails to contactDetails & "Notes: " & notes & "\\n"
-              end if
-            end try
-
-            return contactDetails
-          end if
-        end repeat
-
-        return "Contact not found: ${query}"
-      end tell
-    `;
-
-    const context: AppleScriptContext = {
-      script: script.replace(/\${query}/g, this.escapeAppleScriptString(query)),
-      returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
-    };
-
-    const result = await this.executeAppleScript(context);
-
-    if (!result.success) {
-      return this.formatErrorResult(result.error || 'Failed to get contact details');
+      const detailsMarkdown = this.buildContactDetailsMarkdown(contact);
+      return this.formatSuccessResult(`📇 **Contact Details**\n\n${detailsMarkdown}`, { contact });
+    } catch (error: any) {
+      console.error('❌ [ContactsTool] Failed to retrieve contact details:', error);
+      return this.formatErrorResult(
+        'Failed to load contact details from the macOS Contacts database',
+        error instanceof Error ? error.message : error
+      );
     }
-
-    return this.formatSuccessResult(`📇 **Contact Details**\n\n${result.output}`);
   }
 
   private async listAllContacts(limit: number): Promise<CallToolResult> {
-    const script = `
-      tell application "Contacts"
-        set allPeople to every person
-        set contactList to {}
-        set count to 0
+    try {
+      const contacts = listContactsFromDb(limit);
 
-        repeat with aPerson in allPeople
-          if count >= ${limit} then exit repeat
-          set count to count + 1
+      if (contacts.length === 0) {
+        return this.formatSuccessResult('📇 **All Contacts**\n\nNo contacts found.', { results: [] });
+      }
 
-          set personName to (first name of aPerson as string) & " " & (last name of aPerson as string)
-          set phoneList to {}
+      const message = this.buildSummaryMarkdown('📇 **All Contacts**', contacts);
+      return this.formatSuccessResult(message, { results: contacts });
+    } catch (error: any) {
+      console.error('❌ [ContactsTool] Failed to list contacts:', error);
+      return this.formatErrorResult(
+        'Failed to list contacts via the macOS Contacts database',
+        error instanceof Error ? error.message : error
+      );
+    }
+  }
 
-          try
-            repeat with aPhone in phones of aPerson
-              set end of phoneList to (value of aPhone as string)
-            end repeat
-          end try
+  private buildSummaryMarkdown(title: string, contacts: SqlContactSummary[]): string {
+    const lines: string[] = [title, ''];
+    for (const contact of contacts) {
+      lines.push(this.buildSummaryLine(contact));
+    }
+    return lines.join('\n');
+  }
 
-          set contactInfo to personName
-          if phoneList is not {} then
-            set contactInfo to contactInfo & " - " & (item 1 of phoneList)
-          end if
-
-          set end of contactList to contactInfo
-        end repeat
-
-        return "Total contacts: " & count & "\\n" & (contactList as string)
-      end tell
-    `;
-
-    const context: AppleScriptContext = {
-      script,
-      returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
-    };
-
-    const result = await this.executeAppleScript(context);
-
-    if (!result.success) {
-      return this.formatErrorResult(result.error || 'Failed to list contacts');
+  private buildSummaryLine(contact: SqlContactSummary): string {
+    const descriptorParts: string[] = [];
+    if (contact.jobTitle) {
+      descriptorParts.push(contact.jobTitle);
+    }
+    if (contact.organization) {
+      descriptorParts.push(contact.organization);
     }
 
-    return this.formatSuccessResult(`📇 **All Contacts**\n\n${result.output}`);
+    const header = descriptorParts.length > 0
+      ? `**${contact.displayName}** — ${descriptorParts.join(', ')}`
+      : `**${contact.displayName}**`;
+
+    const detailParts: string[] = [];
+    if (contact.primaryPhone) {
+      detailParts.push(`Phone: ${this.formatPhoneValue(contact.primaryPhone)}`);
+    }
+    if (contact.primaryEmail) {
+      detailParts.push(`Email: ${this.formatEmailValue(contact.primaryEmail)}`);
+    }
+
+    const lines = [`- ${header}`];
+    if (detailParts.length > 0) {
+      lines.push(`  - ${detailParts.join(' | ')}`);
+    }
+
+    return lines.join('\n');
+  }
+
+  private buildContactDetailsMarkdown(contact: SqlContactDetails): string {
+    const lines: string[] = [];
+
+    lines.push(`**Name:** ${contact.displayName}`);
+
+    if (contact.nickname) {
+      lines.push(`**Nickname:** ${contact.nickname}`);
+    }
+
+    if (contact.jobTitle || contact.organization) {
+      const details: string[] = [];
+      if (contact.jobTitle) {
+        details.push(contact.jobTitle);
+      }
+      if (contact.organization) {
+        details.push(contact.organization);
+      }
+      lines.push(`**Organization:** ${details.join(', ')}`);
+    }
+
+    if (contact.phones.length > 0) {
+      lines.push('');
+      lines.push('**Phones:**');
+      for (const phone of contact.phones) {
+        lines.push(`- ${this.formatPhoneValue(phone)}`);
+      }
+    }
+
+    if (contact.emails.length > 0) {
+      lines.push('');
+      lines.push('**Emails:**');
+      for (const email of contact.emails) {
+        lines.push(`- ${this.formatEmailValue(email)}`);
+      }
+    }
+
+    if (contact.addresses.length > 0) {
+      lines.push('');
+      lines.push('**Addresses:**');
+      for (const address of contact.addresses) {
+        lines.push(`- ${this.formatAddressLine(address)}`);
+      }
+    }
+
+    if (contact.note && contact.note.trim().length > 0) {
+      lines.push('');
+      lines.push('**Notes:**');
+      for (const noteLine of contact.note.trim().split(/\r?\n/)) {
+        lines.push(`> ${noteLine}`);
+      }
+    }
+
+    return lines.join('\n');
+  }
+
+  private formatPhoneValue(phone: ContactPhone): string {
+    const label = this.formatLabel(phone.label);
+    const base = label ? `${label}: ${phone.number}` : phone.number;
+    return phone.isPrimary ? `${base} (primary)` : base;
+  }
+
+  private formatEmailValue(email: ContactEmail): string {
+    const label = this.formatLabel(email.label);
+    const base = label ? `${label}: ${email.address}` : email.address;
+    return email.isPrimary ? `${base} (primary)` : base;
+  }
+
+  private formatAddressLine(address: ContactAddress): string {
+    const label = this.formatLabel(address.label) ?? 'Address';
+    const components = [
+      address.street,
+      address.subLocality,
+      address.city,
+      address.state,
+      address.postalCode,
+      address.country
+    ]
+      .map(part => (part ?? '').trim())
+      .filter(part => part.length > 0);
+
+    const base = components.length > 0 ? components.join(', ') : '—';
+    const primarySuffix = address.isPrimary ? ' (primary)' : '';
+    return `${label}${primarySuffix}: ${base}`;
+  }
+
+  private formatLabel(label: string | null): string | null {
+    if (!label) {
+      return null;
+    }
+
+    const trimmed = label.trim();
+    if (trimmed.length === 0) {
+      return null;
+    }
+
+    const [firstChar, ...rest] = trimmed;
+    return `${firstChar.toUpperCase()}${rest.join('')}`;
+  }
+
+  private normalizeLimit(limit: any): number {
+    const parsed = typeof limit === 'number' ? limit : parseInt(limit, 10);
+    if (!Number.isFinite(parsed)) {
+      return 10;
+    }
+    return Math.min(Math.max(Math.floor(parsed), 1), 100);
   }
 
 }
