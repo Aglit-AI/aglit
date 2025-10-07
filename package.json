@@ -66,7 +66,7 @@
     "test:cli:grok": "npm run test:grok --workspace=@aglit-ai/cli",
     "test:cli:all": "npm run test:all --workspace=@aglit-ai/cli",
     "prepare": "husky || true",
-    "deploy": "node scripts/deploy-all.js",
+    "deploy": "npm run build && node scripts/deploy-all.js",
     "rebuild": "npx electron-rebuild -f -w node-pty --force-abi",
     "postinstall": "npm run rebuild --workspace=@aglit-ai/desktop-app"
   },
