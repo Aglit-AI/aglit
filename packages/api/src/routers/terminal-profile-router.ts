@@ -7,6 +7,7 @@ import * as os from 'os';
 import { container } from 'tsyringe';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { TerminalProfileService, TerminalSecuritySettings } from '../services/profile/terminal-profile-service';
+import { ContainerRuntime } from '../services/core/container-service';
 import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -326,7 +327,7 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
   const launchProfileHandler = async (req: Request, res: Response) => {
     try {
       const { profileId } = req.params;
-      const { workingDirectory, executionMode, autoRunCommand, agentId } = req.body;
+      const { workingDirectory, executionMode, autoRunCommand, agentId, containerRuntime } = req.body;
       const deprecatedCommand = typeof req.body.command === 'string' ? req.body.command : undefined;
       const launchCommandRaw = typeof autoRunCommand === 'string' ? autoRunCommand : deprecatedCommand;
       const launchCommand = launchCommandRaw && typeof launchCommandRaw === 'string'
@@ -432,17 +433,38 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
 
       console.log(`🔐 [TerminalProfileRouter] Execution mode: ${selectedExecutionMode}`);
 
+      const profileRuntime = securitySettings.containerRuntime as ContainerRuntime | undefined;
+      const normalizedRequestRuntime = typeof containerRuntime === 'string'
+        ? containerRuntime.toLowerCase()
+        : undefined;
+      const requestRuntime = normalizedRequestRuntime === 'docker' || normalizedRequestRuntime === 'podman'
+        ? (normalizedRequestRuntime as ContainerRuntime)
+        : undefined;
+
+      let selectedRuntime: ContainerRuntime | undefined;
+      if (selectedExecutionMode === 'container') {
+        selectedRuntime = requestRuntime || profileRuntime || 'podman';
+      } else {
+        selectedRuntime = requestRuntime || profileRuntime;
+      }
+
+      if (selectedRuntime) {
+        console.log(`${selectedRuntime === 'docker' ? '🐋' : '🫙'} [TerminalProfileRouter] Requested container runtime: ${selectedRuntime}`);
+      }
+
       // FAIL FAST: Check container availability BEFORE doing anything else
       if (selectedExecutionMode === 'container') {
         try {
-          await deps.terminalService.getContainerManager().getBackend();
-          console.log(`✅ [TerminalProfileRouter] Container backend available for profile: ${profile.name}`);
+          const backend = await deps.terminalService.getContainerManager().getBackend(selectedRuntime);
+          console.log(`${backend.name === 'docker' ? '🐋' : '🫙'} [TerminalProfileRouter] Container backend available for profile: ${profile.name}`);
         } catch (containerError) {
           const errorMessage = containerError instanceof Error ? containerError.message : String(containerError);
-          console.error(`🫙 [TerminalProfileRouter] CONTAINER BACKEND UNAVAILABLE: ${errorMessage}`);
+          const runtimeLabel = selectedRuntime === 'docker' ? 'Docker' : 'Podman';
+          const emoji = selectedRuntime === 'docker' ? '🐋' : '🫙';
+          console.error(`${emoji} [TerminalProfileRouter] ${runtimeLabel.toUpperCase()} BACKEND UNAVAILABLE: ${errorMessage}`);
           res.status(503).json({
             error: 'Container backend unavailable',
-            message: 'Container isolation requested but no container backend (Apple Container CLI or Podman) is available. Please install Podman or Apple Container Framework.',
+            message: `Container isolation requested but the ${runtimeLabel} backend is unavailable. Please start ${runtimeLabel} and try again.`,
             details: errorMessage,
             requiresContainerSetup: true
           });
@@ -471,6 +493,7 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         workingDirectory: effectiveWorkingDirectory,
         environmentVariables: securitySettings.environmentVariables || {},
         executionMode: selectedExecutionMode,
+        containerRuntime: selectedRuntime,
         headless: false, // Open visible terminal window
         autoRunCommand: launchCommand // Pass the command to run in the terminal
       };
@@ -500,6 +523,7 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         // Determine security mode based on execution mode
         const isContainerMode = selectedExecutionMode === 'container';
         const securityModeLabel = isContainerMode ? 'Container' : 'Unrestricted';
+        const runtimeLabel = session.containerSession?.runtime || selectedRuntime;
 
         // If there's a launch command, execute it through the terminal service
         if (launchCommand) {
@@ -514,7 +538,9 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         logCheckpoint('terminal-window-opened');
 
         // Send welcome message via terminal service showing the actual execution mode
-        const executionModeInfo = isContainerMode ? 'Container isolation enabled' : 'Unrestricted access';
+        const executionModeInfo = isContainerMode
+          ? `Container isolation enabled${runtimeLabel ? ` (${runtimeLabel})` : ''}`
+          : 'Unrestricted access';
         const welcomeCommand = `echo "🔒 Terminal Profile: ${profile.name}" && echo "📁 Working directory: ${resolvedWorkingDirectory}" && echo "⚡ Session: ${sessionId}" && echo "🛡️ ${executionModeInfo}"`;
 
         // Non-blocking welcome message
