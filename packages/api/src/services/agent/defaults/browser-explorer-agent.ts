@@ -56,7 +56,6 @@ export const BROWSER_EXPLORER: AgentConfig = {
       'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.' +
       browserExplorerSecurityContext,
     isDefault: true,
-    tags: ['default'],
     categories: ['Default'],
     securityConfig: {
       terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX,

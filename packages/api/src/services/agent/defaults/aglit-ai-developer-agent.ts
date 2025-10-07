@@ -59,7 +59,6 @@ In the system prompt, make sure to hint for the agent to sleep after making code
     '- If a command fails or the Electron app crashes, capture the full failure context and propose targeted mitigation steps instead of retrying blindly.',
   ].join('\n'),
   isDefault: true,
-  tags: ['default', 'example'],
   categories: ['Example'],
   hidden: !isDevelopment,
   disabled: !isDevelopment,

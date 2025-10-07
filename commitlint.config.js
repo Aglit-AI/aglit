@@ -1,9 +1,53 @@
+const fs = require('node:fs');
+const path = require('node:path');
+
+const repoRoot = __dirname;
+
+const packageNodeModules = (function collectWorkspaceNodeModules() {
+  const packagesDir = path.join(repoRoot, 'packages');
+  if (!fs.existsSync(packagesDir)) {
+    return [];
+  }
+
+  return fs
+    .readdirSync(packagesDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => path.join(packagesDir, entry.name, 'node_modules'))
+    .filter((candidate) => fs.existsSync(candidate));
+})();
+
+const candidateSearchPaths = [
+  path.join(repoRoot, 'node_modules'),
+  ...packageNodeModules,
+];
+
+function loadConventionalConfig() {
+  try {
+    return require('@commitlint/config-conventional');
+  } catch (primaryError) {
+    for (const candidate of candidateSearchPaths) {
+      try {
+        const resolvedPath = require.resolve('@commitlint/config-conventional', {
+          paths: [candidate],
+        });
+
+        return require(resolvedPath);
+      } catch (_) {
+        // Continue searching other locations.
+      }
+    }
+
+    throw primaryError;
+  }
+}
+
+const baseConfig = loadConventionalConfig();
+
 module.exports = {
-  extends: ['@commitlint/config-conventional'],
+  ...baseConfig,
   rules: {
-    // Allow longer subject lines for detailed security commits
+    ...(baseConfig.rules ?? {}),
     'subject-max-length': [2, 'always', 100],
-    // Require specific types for security-related commits
     'type-enum': [
       2,
       'always',
@@ -19,8 +63,8 @@ module.exports = {
         'revert',
         'style',
         'test',
-        'security' // Add security type for security-related commits
-      ]
-    ]
-  }
+        'security',
+      ],
+    ],
+  },
 };

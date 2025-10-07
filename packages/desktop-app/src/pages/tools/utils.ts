@@ -1,9 +1,9 @@
 import type {
-  CustomToolType,
-  ToolFormErrors,
-  ToolFormState,
-  ToolListItem,
-  ToolMetaInfo,
+    CustomToolType,
+    ToolFormErrors,
+    ToolFormState,
+    ToolListItem,
+    ToolMetaInfo,
 } from './types';
 
 export interface CustomToolApiModel {
@@ -152,7 +152,7 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
   }
 
   const displayName = tool.displayName || tool.name || 'Untitled Tool';
-  const providerId = 'custom-tools';
+  const providerId = 'custom';
   const derivedName = `${providerId}:${displayName}`;
 
   const listItem: ToolListItem = {

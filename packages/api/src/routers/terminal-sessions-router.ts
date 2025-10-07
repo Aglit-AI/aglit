@@ -262,7 +262,9 @@ export function createTerminalSessionsRouter(deps: TerminalSessionsRouterDepende
           return res.status(400).json({ error: 'Terminal container session not available' });
         }
 
-        const backend = await deps.terminalService.getContainerManager().getBackend();
+        const backend = await deps.terminalService
+          .getContainerManager()
+          .getBackend(containerSession.runtime);
         await backend.openTerminalWindow(
           containerSession.containerId,
           session.agentId || 'Terminal Session',

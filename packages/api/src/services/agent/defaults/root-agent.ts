@@ -7,8 +7,7 @@ export const ROOT_AGENT: AgentConfig = {
     shortDescription: 'Universal access to all tools for direct execution',
     systemPrompt: 'Universal agent with access to all available tools. Used for direct tool execution from browser and terminal pages.',
     isDefault: true,
-    tags: ['default', 'system'],
-    categories: ['Default'],
+    categories: ['System'],
     toolIds: [], // Will be populated dynamically from ToolsProviderService
     hidden: true // Hidden from UI - system agent for internal use only
 }

@@ -24,6 +24,7 @@
     "array-flatten": "^1.1.1",
     "better-sqlite3": "^12.4.1",
     "cloudflare": "^3.3.0",
+    "commitlint": "^20.1.0",
     "compression": "^1.7.4",
     "cookie-parser": "^1.4.6",
     "cors": "^2.8.5",
@@ -57,6 +58,8 @@
     "ws": "^8.14.2"
   },
   "devDependencies": {
+    "@commitlint/cli": "^20.1.0",
+    "@commitlint/config-conventional": "^20.0.0",
     "@eslint/js": "^9.37.0",
     "@trivago/prettier-plugin-sort-imports": "^5.2.2",
     "@types/archiver": "^6.0.2",

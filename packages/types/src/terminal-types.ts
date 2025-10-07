@@ -21,7 +21,7 @@ export interface TerminalSecuritySettings {
 // Legacy alias retained for backwards compatibility
 export type TerminalSandboxSettings = Pick<
   TerminalSecuritySettings,
-  'allowedReadDirectories' | 'allowedWriteDirectories' | 'allowedCommands'
+  'allowedReadDirectories' | 'allowedWriteDirectories' | 'allowedCommands' | 'containerRuntime'
 >;
 
 export interface TerminalProfileMetadata {

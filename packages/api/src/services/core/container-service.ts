@@ -1,5 +1,4 @@
 import { exec } from 'child_process';
-import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
@@ -45,7 +44,7 @@ export interface ContainerBackend {
  * Provides container isolation using Podman
  */
 export class PodmanContainerBackend implements ContainerBackend {
-  name = 'podman';
+  public readonly name: ContainerRuntime = 'podman';
   private containerPool: Map<string, ContainerSession> = new Map(); // Available containers
   private assignedContainers: Map<string, string> = new Map(); // sessionId -> containerId
   private poolSize = 3; // Number of pre-warmed containers
@@ -57,8 +56,6 @@ export class PodmanContainerBackend implements ContainerBackend {
   private startPromise: Promise<void> | null = null;
 
   private getSandboxHostPath(): string {
-    const os = require('os');
-    const path = require('path');
     return path.join(os.homedir(), '.aglit-ai', 'container-sandboxes');
   }
 
@@ -164,8 +161,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     const containerId = `terminal-pool-${poolId}`;
 
     try {
-      const homeDir = require('os').homedir();
-      const path = require('path');
+      const homeDir = os.homedir();
 
       // Import PathManager to get Node.js and CLI paths
       const { PathManager } = require('@aglit-ai/types');
@@ -266,8 +262,7 @@ export class PodmanContainerBackend implements ContainerBackend {
   private async createNewContainer(sessionId: string, workingDirectory: string): Promise<ContainerSession> {
     const containerId = `terminal-${sessionId}-${Date.now()}`;
 
-    const homeDir = require('os').homedir();
-    const path = require('path');
+    const homeDir = os.homedir();
 
     // Import PathManager to get Node.js and CLI paths
     const { PathManager } = require('@aglit-ai/types');
@@ -464,7 +459,6 @@ export class PodmanContainerBackend implements ContainerBackend {
     // If autoRunCommand is provided, translate host paths to container paths
     let shellCommand = autoRunCommand || 'exec bash';
     if (autoRunCommand) {
-      const path = require('path');
       const { PathManager } = require('@aglit-ai/types');
 
       // Get host paths
@@ -606,7 +600,7 @@ export class PodmanContainerBackend implements ContainerBackend {
  * Provides container isolation using Docker Desktop / Docker Engine
  */
 export class DockerContainerBackend implements ContainerBackend {
-  name = 'docker';
+  public readonly name: ContainerRuntime = 'docker';
   private containerPool: Map<string, ContainerSession> = new Map();
   private assignedContainers: Map<string, string> = new Map();
   private poolSize = 3;
@@ -676,17 +670,6 @@ export class DockerContainerBackend implements ContainerBackend {
     }
   }
 
-  private async ensureBasePackages(containerId: string): Promise<void> {
-    try {
-      await execAsync(`docker exec ${containerId} /bin/sh -lc "command -v bash >/dev/null 2>&1"`);
-    } catch {
-      console.log(`🐋 [DockerBackend] Installing base packages inside ${containerId}`);
-      await execAsync(
-        `docker exec ${containerId} /bin/sh -lc "apk update >/dev/null 2>&1 && apk add --no-cache bash coreutils findutils grep util-linux file nodejs npm >/dev/null 2>&1"`
-      );
-    }
-  }
-
   private async prewarmContainers(workingDirectory: string): Promise<void> {
     const currentPoolSize = this.containerPool.size;
     const containersToCreate = Math.max(0, this.poolSize - currentPoolSize);
@@ -726,7 +709,6 @@ export class DockerContainerBackend implements ContainerBackend {
       ];
 
       await execAsync(dockerCommand.join(' '));
-      await this.ensureBasePackages(containerId);
 
       const containerSession: ContainerSession = {
         sessionId: '',
@@ -826,7 +808,6 @@ export class DockerContainerBackend implements ContainerBackend {
     ];
 
     await execAsync(dockerCommand.join(' '));
-    await this.ensureBasePackages(containerId);
 
     const symlinkCommands = [
       `[ -f /usr/local/claude-cli/${claudeCliBasename} ] && ln -sf /usr/local/claude-cli/${claudeCliBasename} /usr/local/bin/claude`,
