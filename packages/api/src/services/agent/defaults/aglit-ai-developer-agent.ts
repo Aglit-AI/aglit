@@ -7,8 +7,7 @@ const isDevelopment = process.env.NODE_ENV === 'development';
 export const AGLIT_AI_DEVELOPER_AGENT: AgentConfig = {
   id: 'aglit-ai-developer',
   name: 'Aglit AI Developer',
-  shortDescription: `
-### This agent was generted from the following:
+  shortDescription: `### This agent was generted from the following:
 Can you help develop a new default agent of Aglit AI Developer with a category of Example?
 
 The idea here is that:
