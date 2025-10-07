@@ -247,6 +247,17 @@ Examples:
         process.exit(1);
       }
 
+      // Generate icons before deploying
+      console.log('🎨 Generating app icons...');
+      try {
+        const rootDir = path.join(__dirname, '..');
+        execSync('node assets/generate-icons.js', { cwd: rootDir, stdio: 'inherit' });
+        console.log('✅ Icons generated successfully');
+      } catch (error) {
+        console.error('❌ Failed to generate icons:', error.message);
+        console.error('⚠️  Continuing with deploy anyway...');
+      }
+
       const deployVersion = incrementVersion(currentVersion, deployType);
       console.log(`🚀 Full deploy: ${deployVersion} (${deployType} update)`);
 
