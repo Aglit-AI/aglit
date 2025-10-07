@@ -17,7 +17,7 @@ bg.putalpha(mask)
 
 # Load and resize the star icon
 try:
-    icon = Image.open('/Users/allen/Projects/enterprise-desktop/assets/icons/icon.png').convert('RGBA')
+    icon = Image.open('/Users/allen/Projects/aglit-ai/assets/icons/icon.png').convert('RGBA')
     icon = icon.resize((icon_size, icon_size), Image.LANCZOS)
 
     # Calculate position to center the icon
@@ -26,7 +26,7 @@ try:
 
     # Composite the icon onto the background
     bg.paste(icon, (x, y), icon)
-    bg.save('/Users/allen/Projects/enterprise-desktop/assets/icons/icon-1024x1024.png')
+    bg.save('/Users/allen/Projects/aglit-ai/assets/icons/icon-1024x1024.png')
     print("Success")
 except Exception as e:
     print(f"Error: {e}")

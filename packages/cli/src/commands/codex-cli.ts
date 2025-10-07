@@ -1,10 +1,10 @@
-import { spawn, type ChildProcess, type SpawnOptions } from 'child_process';
-import { URL, fileURLToPath } from 'url';
-import { randomUUID } from 'crypto';
 import { PathManager } from '@aglit-ai/types';
+import { spawn, type ChildProcess, type SpawnOptions } from 'child_process';
+import { randomUUID } from 'crypto';
 import * as fs from 'fs';
-import * as path from 'path';
 import * as os from 'os';
+import * as path from 'path';
+import { URL, fileURLToPath } from 'url';
 import { BaseCommandHandler } from './base-handler';
 
 export class CodexCliHandler extends BaseCommandHandler {
@@ -115,7 +115,6 @@ export class CodexCliHandler extends BaseCommandHandler {
               for (const [name, definition] of entries) {
                 const commandPath = definition?.command;
                 const shouldDrop = typeof commandPath !== 'string'
-                  || commandPath.includes('enterprise-desktop')
                   || !fs.existsSync(commandPath);
                 if (shouldDrop) {
                   removedCount++;

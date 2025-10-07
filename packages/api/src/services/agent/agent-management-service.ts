@@ -907,15 +907,14 @@ export class AgentManagementService {
       const { _meta = {} } = req.body as any;
       const stream = _meta.stream === true;
       const progressToken = _meta.progressToken; // MCP progress token for notifications
-      const requestToolContext = this.extractToolContext(_meta);
+      const requestToolContext = this.extractToolContext(_meta) || {};
       const sessionIdFromConversationMeta = typeof _meta.conversationSessionId === 'string'
         ? _meta.conversationSessionId
         : undefined;
       const sessionIdFromMeta = typeof _meta.sessionId === 'string' ? _meta.sessionId : undefined;
       const sessionIdFromParamsContext = typeof params?.context?.sessionId === 'string' ? params.context.sessionId : undefined;
       const sessionIdFromBodyContext = typeof (req.body as any)?.context?.sessionId === 'string' ? (req.body as any).context.sessionId : undefined;
-      const conversationSessionId = sessionIdFromConversationMeta
-        || sessionIdFromMeta;
+      const conversationSessionId = sessionIdFromConversationMeta || sessionIdFromMeta;
 
       let requestSessionId = conversationSessionId
         || sessionIdFromParamsContext
@@ -1007,9 +1006,12 @@ export class AgentManagementService {
       const requiresApproval = this.toolRequiresApproval(agentConfig, tool, toolName);
 
       let sessionPath: string | undefined;
-      if (requestSessionId) {
+      const effectiveSessionId = requestSessionId || conversationSessionId;
+      requestSessionId = effectiveSessionId;
+
+      if (effectiveSessionId) {
         const agentSessionsPath = path.join(os.homedir(), '.aglit-ai', 'agents', agentId, 'sessions');
-        sessionPath = path.join(agentSessionsPath, requestSessionId);
+        sessionPath = path.join(agentSessionsPath, effectiveSessionId);
       } else {
         const conversationSessionPathHint = typeof _meta?.conversationSessionPath === 'string'
           ? _meta.conversationSessionPath.trim()
@@ -1024,6 +1026,19 @@ export class AgentManagementService {
           sessionPath = sessionPathFromMeta;
         }
       }
+
+      const effectiveContext = typeof params.context === 'object' && params.context !== null
+        ? (params.context as Record<string, any>)
+        : {};
+      effectiveContext.agentId = agentId;
+      if (effectiveSessionId) {
+        effectiveContext.sessionId = effectiveSessionId;
+      }
+      (params as any).context = effectiveContext;
+      if (effectiveSessionId) {
+        (requestToolContext as any).sessionId = effectiveSessionId;
+      }
+      (requestToolContext as any).agentId = agentId;
 
       if (stream) {
         // Set up Server-Sent Events streaming response
