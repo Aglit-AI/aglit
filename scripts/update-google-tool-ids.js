@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const googleToolsPath = path.join(__dirname, '../packages/api/src/services/tool/tools/providers/google');
+const googleToolsPath = path.join(__dirname, '../packages/desktop-app/api/src/services/tool/tools/providers/google');
 
 function updateFile(filePath) {
   const content = fs.readFileSync(filePath, 'utf-8');

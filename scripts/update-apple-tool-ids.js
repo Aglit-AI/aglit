@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
 
-const appleToolsPath = path.join(__dirname, '../packages/api/src/services/tool/tools/providers/apple/tools');
+const appleToolsPath = path.join(__dirname, '../packages/desktop-app/api/src/services/tool/tools/providers/apple/tools');
 
 function updateFile(filePath) {
   const content = fs.readFileSync(filePath, 'utf-8');

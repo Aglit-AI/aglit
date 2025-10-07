@@ -3,7 +3,9 @@
   "version": "0.3.2",
   "private": true,
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "packages/desktop-app/api",
+    "packages/desktop-app/cli"
   ],
   "scripts": {
     "dev": "sh ./dev.sh",
@@ -39,7 +41,7 @@
     "start": "npm run start --workspace=@aglit-ai/desktop-app",
     "start:mcp": "npm run start:mcp --workspace=@aglit-ai/desktop-app",
     "start:mcp:executive-assistant": "npm run start:mcp:executive-assistant --workspace=@aglit-ai/desktop-app",
-    "aglit": "node packages/cli/bin/aglit.js",
+    "aglit": "node packages/desktop-app/cli/bin/aglit.js",
     "lint": "npm run lint --workspaces",
     "lint:fix": "npm run lint:fix --workspaces",
     "format": "npm run format --workspaces",

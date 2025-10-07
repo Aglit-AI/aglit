@@ -10,7 +10,7 @@ function resolveScriptPath(): string {
   const candidates = [
     path.resolve(__dirname, '../../../../../scripts/eventkit_calendar.py'),
     path.resolve(__dirname, '../../../../../../scripts/eventkit_calendar.py'),
-    path.resolve(process.cwd(), 'packages/api/scripts/eventkit_calendar.py'),
+    path.resolve(process.cwd(), 'packages/desktop-app/api/scripts/eventkit_calendar.py'),
     path.resolve(process.cwd(), 'scripts/eventkit_calendar.py'),
   ];
 

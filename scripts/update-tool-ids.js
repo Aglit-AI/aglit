@@ -13,7 +13,7 @@ if (!provider || !prefix) {
   process.exit(1);
 }
 
-const toolsPath = path.join(__dirname, `../packages/api/src/services/tool/tools/providers/${provider}`);
+const toolsPath = path.join(__dirname, `../packages/desktop-app/api/src/services/tool/tools/providers/${provider}`);
 
 if (!fs.existsSync(toolsPath)) {
   console.error(`Provider path not found: ${toolsPath}`);

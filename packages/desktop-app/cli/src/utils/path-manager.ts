@@ -25,7 +25,7 @@ export class PathManager {
     // Try different path patterns based on deployment scenario
     const candidatePaths: string[] = [
       path.join(appPath, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
-      path.join(appPath, 'packages/api/dist/standalone/mcp-stdio-server.js'),
+      path.join(appPath, 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
       path.join(appPath, 'dist-electron/desktop-app/electron/mcp-server/standalone.js'),
       path.join(appPath, 'packages/desktop-app/dist-electron/desktop-app/electron/mcp-server/standalone.js'),
     ];
@@ -73,7 +73,7 @@ export class PathManager {
     // Try different path patterns based on deployment scenario
     const candidatePaths: string[] = [
       path.join(appPath, 'node_modules/@aglit-ai/cli/dist/index.js'),
-      path.join(appPath, 'packages/cli/dist/index.js'),
+      path.join(appPath, 'packages/desktop-app/cli/dist/index.js'),
       path.join(appPath, 'dist-electron/cli/index.js'),
     ];
 

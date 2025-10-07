@@ -26,23 +26,22 @@ function resolveCliPath(installPath) {
 
   if (installPath) {
     candidates.push(
-      path.join(installPath, '../cli/bin/aglit.js'),
       path.join(installPath, 'cli/bin/aglit.js'),
-      path.join(installPath, '../../cli/bin/aglit.js')
+      path.join(installPath, 'packages/desktop-app/cli/bin/aglit.js')
     );
   }
 
   if (process.resourcesPath) {
     candidates.push(
       path.join(process.resourcesPath, 'cli/bin/aglit.js'),
-      path.join(process.resourcesPath, '../cli/bin/aglit.js')
+      path.join(process.resourcesPath, 'packages/desktop-app/cli/bin/aglit.js')
     );
   }
 
   candidates.push(
+    path.resolve(__dirname, '../cli/bin/aglit.js'),
     path.resolve(__dirname, '../../cli/bin/aglit.js'),
-    path.resolve(__dirname, '../../../cli/bin/aglit.js'),
-    path.resolve(process.cwd(), 'packages/cli/bin/aglit.js'),
+    path.resolve(process.cwd(), 'packages/desktop-app/cli/bin/aglit.js'),
     path.resolve(process.cwd(), 'cli/bin/aglit.js')
   );
 

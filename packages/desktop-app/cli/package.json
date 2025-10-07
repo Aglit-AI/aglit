@@ -23,7 +23,7 @@
   },
   "dependencies": {
     "@aglit-ai/api": "file:../api",
-    "@aglit-ai/types": "file:../types",
+    "@aglit-ai/types": "file:../../types",
     "@modelcontextprotocol/sdk": "^1.17.4",
     "commander": "^12.1.0",
     "commitlint": "^20.1.0",
