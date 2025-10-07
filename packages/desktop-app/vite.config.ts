@@ -8,12 +8,13 @@ export default defineConfig(({ mode }) => ({
     // ESLint disabled during dev for faster HMR - run separately with npm run lint
   ],
   esbuild: {
-    sourcemap: mode === 'development', // Enable sourcemaps in development only
+    sourcemap: false, // Disable sourcemaps for faster dev builds
     minifyIdentifiers: mode === 'production',
     minifySyntax: mode === 'production',
     minifyWhitespace: mode === 'production',
     legalComments: 'none', // Remove comments in production
     treeShaking: true,
+    logLevel: 'error', // Reduce console noise
   },
   server: {
     port: parseInt(process.env.VITE_DESKTOP_APP_PORT || '5174'),
@@ -60,7 +61,7 @@ export default defineConfig(({ mode }) => ({
   },
   build: {
     outDir: 'dist',
-    sourcemap: mode === 'development', // Enable sourcemaps in development only
+    sourcemap: false, // Disable for faster builds
     minify: mode === 'production' ? 'esbuild' : false, // Minify production builds
     target: 'esnext',
     rollupOptions: {

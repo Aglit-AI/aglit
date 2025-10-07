@@ -1,5 +1,5 @@
 {
-  "watch": ["electron/**/*", "../api/src/**/*", "../types/src/**/*"],
+  "watch": ["electron/**/*"],
   "ext": "ts",
   "ignore": [
     "node_modules/**/*",
