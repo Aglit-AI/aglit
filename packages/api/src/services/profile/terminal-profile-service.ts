@@ -137,23 +137,6 @@ const MANAGED_TERMINAL_PROFILES = [
       primaryProvider: 'default' as const
     },
     version: 1
-  },
-  {
-    id: 'terminal-profile-tool-builder-sandbox',
-    slug: 'tool-builder-sandbox',
-    name: 'Tool Builder Sandbox',
-    description: 'Read access to the developer home with writes constrained to session and tool output directories.',
-    securitySettings: {
-      shell: 'bash',
-      executionMode: 'container' as const,
-      allowedCommands: [...DEFAULT_ALLOWED_COMMANDS, 'rm'],
-      allowedReadDirectories: ['~', '${session}', '/tmp'],
-      allowedWriteDirectories: ['${session}', '${session_tools}', '/tmp'],
-      timeoutSeconds: 600,
-      maxProcesses: 5,
-      primaryProvider: 'default' as const
-    },
-    version: 1
   }
 ] as const;
 

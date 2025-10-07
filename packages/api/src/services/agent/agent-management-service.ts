@@ -10,26 +10,26 @@ import {
   AgentVersionDelta,
   AgentVersionHistory,
   CallToolResult,
-  VersionChange,
-  JSONRPCResponse
+  JSONRPCResponse,
+  VersionChange
 } from '@aglit-ai/types';
 import os from 'os';
 import path from 'path';
+import { emitEventToSession, killProcessBySessionId } from '../../routers/execute-one-shot-registry';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { ToolsProviderService } from '../tool/tools-provider-service';
 import { ProviderTool } from '../tool/tool-provider-types';
-import { emitEventToSession, killProcessBySessionId } from '../../routers/execute-one-shot-registry';
-import { PendingApprovalEntry, registerPendingApproval, consumePendingApproval, toSessionPausedAction } from './pending-approval-registry';
+import { ToolsProviderService } from '../tool/tools-provider-service';
+import { consumePendingApproval, PendingApprovalEntry, registerPendingApproval, toSessionPausedAction } from './pending-approval-registry';
 
 import { AGENT_BUILDER } from './defaults/agent-builder-agent';
+import { AGLIT_AI_DEVELOPER_AGENT } from './defaults/aglit-ai-developer-agent';
 import { BROWSER_EXPLORER } from './defaults/browser-explorer-agent';
 import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
+import { FILE_EXPLORER } from './defaults/file-explorer-agent';
 import { ROOT_AGENT, ROOT_AGENT_ID } from './defaults/root-agent';
-import { TERMINAL_EXPLORER } from './defaults/terminal-explorer';
 import { TOOL_BUILDER } from './defaults/tool-builder-agent';
 import { WEB_DEVELOPMENT_AGENT } from './defaults/web-development-agent';
-import { AGLIT_AI_DEVELOPER_AGENT } from './defaults/aglit-ai-developer-agent';
 
 
 const DEFAULT_AGENTS: AgentConfig[] = [
@@ -40,7 +40,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
   TOOL_BUILDER,
   ROOT_AGENT,
   EXECUTIVE_ASSISTANT,
-  TERMINAL_EXPLORER
+  FILE_EXPLORER
 ];
 
 @injectable()

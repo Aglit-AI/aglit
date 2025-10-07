@@ -1,8 +1,8 @@
 import { AgentConfig } from "@aglit-ai/types";
 
-export const TERMINAL_EXPLORER: AgentConfig = {
-  id: 'terminal-explorer',
-  name: 'Terminal Explorer',
+export const FILE_EXPLORER: AgentConfig = {
+  id: 'file-explorer',
+  name: 'File Explorer',
   shortDescription: 'File system navigation, exploration, and terminal command execution',
   examplePhrases: [
     {
