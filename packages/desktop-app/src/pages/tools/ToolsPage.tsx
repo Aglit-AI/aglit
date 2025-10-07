@@ -1505,10 +1505,10 @@ export function ToolsPage() {
   };
 
   // Filter pills configuration - dynamically generated from available categories
-  const filters: FilterPill[] = categoriesAndCounts.categories.map(categoryId => ({
+  const filters: FilterPill[] = categoriesAndCounts.categories.map((categoryId: string) => ({
     id: categoryId,
     label: categoryId === 'all' ? 'All' : categoryId === 'custom' ? 'Custom' : categoryId,
-    count: categoriesAndCounts.counts[categoryId] || 0,
+    count: (categoriesAndCounts.counts as Record<string, number>)[categoryId] || 0,
   }));
 
   const handleEnhanceTool = useCallback(async () => {

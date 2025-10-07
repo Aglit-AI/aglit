@@ -1,7 +1,5 @@
-import { ToolBody, ToolType } from '@aglit-ai/types';
-
 // Shared types for tool editing interfaces
-export type CustomToolType = ToolType;
+export type CustomToolType = 'bash' | 'node' | 'python' | 'browser' | 'api' | 'code';
 
 export interface ToolFormState {
   id: string | null;
@@ -44,7 +42,7 @@ export interface ToolListItem {
   integrationInstructions?: string;
   testCases?: any[];
   metadata?: any;
-  body?: ToolBody;
+  body?: any;
   isCustom?: boolean;
   isDraft?: boolean;
   security?: string | Record<string, unknown>;

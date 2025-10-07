@@ -1,5 +1,5 @@
 {
-  "watch": ["electron/**/*", "../api/src/**/*", "../types/src/**/*"],
+  "watch": ["electron/**/*", "scripts/**/*", "../api/src/**/*", "../types/src/**/*"],
   "ext": "ts",
   "ignore": [
     "node_modules/**/*",
@@ -22,7 +22,7 @@
   },
   "restartable": "rs",
   "verbose": true,
-  "exec": "tsc -p ../api/tsconfig.json --incremental && tsc -p ../types/tsconfig.json --incremental && tsc -p tsconfig.electron.json --noEmitOnError false --skipLibCheck --incremental && electron dist-electron/desktop-app/electron/main.js",
+  "exec": "tsc -p ../api/tsconfig.json --incremental && tsc -p ../types/tsconfig.json --incremental && tsc -p tsconfig.electron.json --noEmitOnError false --skipLibCheck --incremental && node scripts/sync-runtime-scripts.js && electron dist-electron/desktop-app/electron/main.js",
   "events": {
     "restart": "echo '🔄 Electron process restarted due to API/Electron changes'"
   }

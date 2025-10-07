@@ -216,7 +216,7 @@ export function VersionsTab({ tool }: VersionsTabProps) {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm text-neutral-600 dark:text-neutral-400 mb-3">
                     <div>
                       <span className="font-medium">Tool Name:</span>{' '}
-                      {version.tool.displayName || version.tool.name}
+                      {(version.tool as any).displayName || version.tool.name}
                     </div>
                     <div>
                       <span className="font-medium">Type:</span> {version.tool.type}

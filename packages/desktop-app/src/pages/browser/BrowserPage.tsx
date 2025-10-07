@@ -136,7 +136,7 @@ const SecuritySettingsTabContent = ({
 );
 
 const SessionHistoryTabContent = ({ item }: { item: BrowserProfile }) => (
-  <SessionHistoryTab item={item} />
+  <SessionHistoryTab item={item as any} />
 );
 
 export function BrowserPage() {

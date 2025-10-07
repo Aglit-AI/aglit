@@ -332,7 +332,8 @@ export function ToolConfigureDialog({
         <div className="space-y-4">
           {Object.entries(inputSchema.properties).map(([paramKey, paramSchema]: [string, any]) => {
             const isFixed = fixedInputs.hasOwnProperty(paramKey);
-            const currentValue = fixedInputs[paramKey] || '';
+            const rawValue = fixedInputs[paramKey];
+            const currentValue = typeof rawValue === 'object' && rawValue !== null ? JSON.stringify(rawValue) : String(rawValue || '');
 
             return (
               <div

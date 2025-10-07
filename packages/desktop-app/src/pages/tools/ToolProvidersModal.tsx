@@ -761,7 +761,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                                     <div className="text-sm text-neutral-600 dark:text-neutral-400">
                                       <strong className="font-medium">Tools:</strong>{' '}
                                       {provider.tools
-                                        .map(tool => tool.displayName || tool.name)
+                                        .map(tool => (tool as any).displayName || tool.name)
                                         .join(', ')}
                                     </div>
                                   )}
