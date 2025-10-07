@@ -6,7 +6,7 @@ import { Cpu, Info, Plus, Server, Settings } from 'lucide-react';
 import {
   ActionConfig,
   BaseListItem,
-  DetailPanel,
+  DetailView,
   FilterPill,
   ListSidebar,
   TabConfig,

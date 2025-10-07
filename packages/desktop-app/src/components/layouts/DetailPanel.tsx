@@ -106,6 +106,8 @@ export function DetailPanel<T>({
   const activeTabConfig = tabs.find(tab => tab.id === activeTab);
   const TabComponent = activeTabConfig?.component;
 
+  const resolvedTitle = title ?? 'Details';
+
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-white dark:bg-neutral-900">
       {/* Header */}
@@ -113,7 +115,7 @@ export function DetailPanel<T>({
         renderHeader(item)
       ) : (
         <DetailHeader
-          title={title || 'Details'}
+          title={resolvedTitle}
           subtitle={subtitle}
           subtitleClassName={subtitleClassName}
           actions={actions}

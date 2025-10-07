@@ -536,7 +536,7 @@ export class UserOAuthRouter {
       }
 
       if (!userSession) {
-        return res.status(401).json({ error: 'Not authenticated' });
+        return res.status(204).json({  });
       }
 
       // Only check if session is explicitly marked as inactive (from failed refresh token validation)

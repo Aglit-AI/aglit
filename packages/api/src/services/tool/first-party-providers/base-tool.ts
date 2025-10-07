@@ -119,28 +119,41 @@ export abstract class BaseTool {
         .map(word => word.charAt(0).toUpperCase() + word.slice(1))
         .join(' ');
 
-    const formatAction = (actionParts: string[]) =>
-      actionParts
+    const GENERIC_SEGMENTS = new Set(['agent', 'builder', 'browser', 'tool', 'tools', 'system']);
+
+    const formatAction = (actionParts: string[], providerSlug?: string) => {
+      const filtered = actionParts.filter(segment => {
+        const lower = segment.toLowerCase();
+        if (providerSlug && lower === providerSlug.toLowerCase()) {
+          return false;
+        }
+        return !GENERIC_SEGMENTS.has(lower);
+      });
+
+      const effectiveParts = filtered.length > 0 ? filtered : actionParts;
+
+      return effectiveParts
         .map(segment => segment.split('-').map(titleCase).join('-'))
         .join(' ')
         .replace(/\bId\b/g, 'ID');
+    };
 
     if (parts[0] === '1p' && parts.length >= 3) {
       const provider = titleCase(parts[1]);
-      const action = formatAction(parts.slice(2));
-      return `${provider}: ${action}`;
+      const action = formatAction(parts.slice(2), parts[1]);
+      return action || provider;
     }
 
     if ((parts[0] === '3p' || parts[0] === '1p') && parts.length >= 2) {
       const provider = titleCase(parts[1]);
-      const action = formatAction(parts.slice(2));
-      return action ? `${provider}: ${action}` : provider;
+      const action = formatAction(parts.slice(2), parts[1]);
+      return action || provider;
     }
 
     if (parts[0] === 'local' && parts.length >= 2) {
-      return `Custom: ${formatAction(parts.slice(1))}`;
+      return formatAction(parts.slice(1)) || 'Custom Tool';
     }
 
-    return formatAction(parts);
+    return formatAction(parts) || 'Tool';
   }
 }

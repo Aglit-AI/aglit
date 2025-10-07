@@ -183,6 +183,10 @@ export class TerminalService {
         return this.normalizePath(process.cwd());
       }
 
+      if (candidate === '${home}' || candidate === '${user_home}' || candidate === '${userHome}') {
+        return this.normalizePath(os.homedir());
+      }
+
       return this.normalizePath(candidate, workingDirectory);
     };
 
@@ -1737,8 +1741,6 @@ This README is generated once per session and provides guidance for analyzing te
    * This method is reused across tools that need to open terminal windows
    */
   async openVisibleTerminal(workingDirectory: string, sessionId: string): Promise<void> {
-    const { PathManager } = require('@aglit-ai/types');
-
     try {
       console.log(`🖥️ [TerminalService] ========== openVisibleTerminal CALLED ==========`);
       console.log(`🖥️ [TerminalService] sessionId: ${sessionId}`);
@@ -1752,24 +1754,37 @@ This README is generated once per session and provides guidance for analyzing te
 
       // Create a new tmux session in the working directory
       let sessionAlreadyExists = false;
-      await new Promise((resolve, reject) => {
-        exec(`tmux new-session -d -s "${tmuxSessionName}" -c "${workingDirectory}"`, (error: any, stdout: string) => {
+      let tmuxAvailable = true;
+      await new Promise<void>((resolve, reject) => {
+        exec(`tmux new-session -d -s "${tmuxSessionName}" -c "${workingDirectory}"`, (error: any, stdout: string, stderr: string) => {
           if (error) {
             const message = typeof error.message === 'string' ? error.message : String(error);
+            const combined = `${message}\n${stderr || ''}`;
+            if (combined.includes('command not found') || combined.includes('not found: tmux')) {
+              console.warn('⚠️ [TerminalService] tmux not available, falling back to bundled terminal launcher');
+              tmuxAvailable = false;
+              resolve();
+              return;
+            }
             if (message.includes('duplicate session')) {
               console.log(`ℹ️  [TerminalService] tmux session already exists, reusing: ${tmuxSessionName}`);
               sessionAlreadyExists = true;
-              resolve(stdout);
+              resolve();
               return;
             }
             console.error(`❌ [TerminalService] tmux session creation failed:`, message);
             reject(error);
           } else {
             console.log(`✅ [TerminalService] tmux session created successfully`);
-            resolve(stdout);
+            resolve();
           }
         });
       });
+
+      if (!tmuxAvailable) {
+        await this.openTerminalFallback(workingDirectory);
+        return;
+      }
 
       // Only open a new Terminal.app window if this is a new tmux session
       // If the session already existed, assume a terminal window is already attached
@@ -1781,14 +1796,14 @@ This README is generated once per session and provides guidance for analyzing te
       // Open Terminal.app and attach to the tmux session
       const attachCommand = `osascript -e 'tell application "Terminal" to do script "tmux attach-session -t \\"${tmuxSessionName}\\""' -e 'tell application "Terminal" to activate'`;
 
-      await new Promise((resolve, reject) => {
+      await new Promise<void>((resolve, reject) => {
         exec(attachCommand, (error: any, stdout: string, stderr: string) => {
           if (error) {
             console.error(`❌ [TerminalService] Failed to attach terminal to tmux:`, error.message);
             reject(error);
           } else {
             console.log(`✅ [TerminalService] Terminal attached to tmux session`);
-            resolve(stdout);
+            resolve();
           }
         });
       });
@@ -1799,6 +1814,77 @@ This README is generated once per session and provides guidance for analyzing te
       console.error(`❌ [TerminalService] Failed to open visible terminal:`, error);
       throw new Error(`Failed to open terminal window: ${error.message}`);
     }
+  }
+
+  private async openTerminalFallback(workingDirectory: string): Promise<void> {
+    const expandedWorkingDir = this.normalizePath(workingDirectory) || process.cwd();
+
+    if (process.platform === 'darwin') {
+      const tempDir = path.join(os.tmpdir(), 'aglit-terminal-launcher');
+      await fs.mkdir(tempDir, { recursive: true });
+      const scriptId = `launch-${Date.now()}-${Math.random().toString(36).substr(2, 6)}.sh`;
+      const scriptPath = path.join(tempDir, scriptId);
+      const scriptContents = `#!/bin/bash\ncd "${expandedWorkingDir}"\nexec bash\n`;
+      await fs.writeFile(scriptPath, scriptContents, { mode: 0o755 });
+
+      await new Promise<void>((resolve, reject) => {
+        const command = `osascript -e 'tell application "Terminal" to do script "${scriptPath}"' -e 'tell application "Terminal" to activate'`;
+        exec(command, error => {
+          if (error) {
+            console.error('❌ [TerminalService] AppleScript terminal launch failed:', error);
+            reject(error);
+            return;
+          }
+          resolve();
+        });
+      });
+
+      setTimeout(() => {
+        void fs.unlink(scriptPath).catch(() => {});
+      }, 5000);
+
+      console.log('✅ [TerminalService] Fallback terminal window opened via AppleScript');
+      return;
+    }
+
+    if (process.platform === 'win32') {
+      const cdCommand = `cd /d "${expandedWorkingDir}"`;
+      await new Promise<void>((resolve, reject) => {
+        exec(`start cmd /k "${cdCommand} && cmd"`, error => {
+          if (error) {
+            console.error('❌ [TerminalService] Windows terminal fallback failed:', error);
+            reject(error);
+            return;
+          }
+          resolve();
+        });
+      });
+      console.log('✅ [TerminalService] Fallback terminal window opened on Windows');
+      return;
+    }
+
+    const terminals = ['gnome-terminal', 'konsole', 'xfce4-terminal', 'xterm'];
+    for (const terminal of terminals) {
+      try {
+        await execAsync(`which ${terminal}`);
+        await new Promise<void>((resolve, reject) => {
+          const command = `${terminal} --working-directory="${expandedWorkingDir}" -e "bash -c 'exec bash'"`;
+          exec(command, error => {
+            if (error) {
+              reject(error);
+              return;
+            }
+            resolve();
+          });
+        });
+        console.log(`✅ [TerminalService] Fallback terminal launched via ${terminal}`);
+        return;
+      } catch (error) {
+        // Try next terminal
+      }
+    }
+
+    throw new Error('No terminal fallback succeeded');
   }
 
   /**

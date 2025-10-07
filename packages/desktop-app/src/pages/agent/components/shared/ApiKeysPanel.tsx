@@ -200,13 +200,13 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
       {/* Existing API Keys */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Key className="h-4 w-4 text-neutral-500 dark:text-neutral-300" />
-            <h4 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-              API Keys ({config.keys.length})
-            </h4>
-          </div>
           <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
+              <Key className="h-4 w-4 text-neutral-500 dark:text-neutral-300" />
+              <h4 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                API Keys ({config.keys.length})
+              </h4>
+            </div>
             <ApiKeyGenerator
               agentId={agent.id}
               variant="compact"
@@ -214,28 +214,28 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
               onError={handleGenerationError}
               className="inline-flex"
             />
-            {totalPages > 1 && (
-              <div className="flex items-center gap-1">
-                <button
-                  onClick={() => goToPage(currentPage - 1)}
-                  disabled={currentPage === 1}
-                  className="p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <ChevronLeft size={14} />
-                </button>
-                <span className="text-xs text-neutral-600 dark:text-neutral-400 px-2">
-                  {currentPage} of {totalPages}
-                </span>
-                <button
-                  onClick={() => goToPage(currentPage + 1)}
-                  disabled={currentPage === totalPages}
-                  className="p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <ChevronRight size={14} />
-                </button>
-              </div>
-            )}
           </div>
+          {totalPages > 1 && (
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => goToPage(currentPage - 1)}
+                disabled={currentPage === 1}
+                className="p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <ChevronLeft size={14} />
+              </button>
+              <span className="text-xs text-neutral-600 dark:text-neutral-400 px-2">
+                {currentPage} of {totalPages}
+              </span>
+              <button
+                onClick={() => goToPage(currentPage + 1)}
+                disabled={currentPage === totalPages}
+                className="p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <ChevronRight size={14} />
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="space-y-2">

@@ -1,4 +1,38 @@
-import { AgentConfig } from "@aglit-ai/types";
+import { AgentConfig, DEFAULT_TERMINAL_PROFILE_IDS } from "@aglit-ai/types";
+import { MANAGED_TERMINAL_PROFILE_DEFINITIONS } from "../../profile/defaults";
+
+const SESSION_SANDBOX_PROFILE = MANAGED_TERMINAL_PROFILE_DEFINITIONS.find(
+  profile => profile.id === DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX
+);
+
+const describeDirectory = (value: string): string => {
+  switch (value) {
+    case '${session}':
+      return '${session} (ephemeral session workspace)';
+    case '${session_tools}':
+      return '${session_tools} (session-specific tool directory)';
+    case '${workspace}':
+      return '${workspace} (repository workspace)';
+    case '${home}':
+      return '${home} (user home directory)';
+    case '/tmp':
+      return '/tmp (temporary scratch space)';
+    default:
+      return value;
+  }
+};
+
+const formatDirectoryList = (values?: string[]): string =>
+  values && values.length
+    ? values.map(describeDirectory).join(', ')
+    : 'None';
+
+const formatCommandList = (values?: string[]): string =>
+  values && values.length ? values.join(', ') : 'See terminal security policy';
+
+const browserExplorerSecurityContext = SESSION_SANDBOX_PROFILE
+  ? `\n\n## Security Context\n- Terminal profile: Session Sandbox (Podman containerised).\n  - Allowed commands: ${formatCommandList(SESSION_SANDBOX_PROFILE.securitySettings.allowedCommands)}\n  - Read directories: ${formatDirectoryList(SESSION_SANDBOX_PROFILE.securitySettings.allowedReadDirectories)}\n  - Write directories: ${formatDirectoryList(SESSION_SANDBOX_PROFILE.securitySettings.allowedWriteDirectories)}\n- Browser profile: Global access (no domain restrictions enforced by default).\n- Stay within the approved commands and directories; request explicit approval before expanding scope.`
+  : '';
 
 export const BROWSER_EXPLORER: AgentConfig = {
     id: 'browser-explorer',
@@ -19,10 +53,14 @@ export const BROWSER_EXPLORER: AgentConfig = {
         },
     ],
     systemPrompt:
-      'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
+      'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.' +
+      browserExplorerSecurityContext,
     isDefault: true,
     tags: ['default'],
     categories: ['Default'],
+    securityConfig: {
+      terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX,
+    },
     toolIds: [
       // Core system tools (automatically injected)
       // '1p_system_get_system_prompt',

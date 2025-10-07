@@ -88,6 +88,9 @@ export * from './storage-types';
 // HTML templates
 export * from './html-templates';
 
+// Shared defaults
+export * from './defaults/profile-ids';
+
 // Worker-safe exports (no Node.js dependencies)
 export {
   User,

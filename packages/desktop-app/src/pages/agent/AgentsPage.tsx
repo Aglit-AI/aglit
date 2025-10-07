@@ -27,11 +27,10 @@ import { GradientButton } from '../../components/GradientButton';
 import {
   ActionConfig,
   BaseListItem,
-  DetailPanel,
+  DetailView,
   FilterPill,
   FilterPills,
   FooterAction,
-  PageFooter,
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
@@ -1727,46 +1726,32 @@ export function AgentsPage() {
         </div>
 
         {/* Detail panel with footer */}
-        <div className="flex-1 flex flex-col min-h-0">
-          <DetailPanel
-            item={current}
-            tabs={tabs}
-            actions={actions}
-            loading={agentLoading}
-            title={current?.name || 'Agent'}
-            subtitle={current?.shortDescription || 'AI Agent Configuration'}
-            subtitleClassName="text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed line-clamp-2"
-            quickActions={
-              current
-                ? [
-                    {
-                      id: 'clone',
-                      icon: <Copy size={14} />,
-                      onClick: () => setShowCloneModal(true),
-                      title: 'Clone agent',
-                    },
-                  ]
-                : []
-            }
-            emptyStateTitle="Select an agent"
-            emptyStateDescription="Choose an agent from the list to view its details and configuration"
-            headerPaddingClassName="px-6 sm:px-8 lg:px-12"
-            tabPaddingClassName="px-6 sm:px-8 lg:px-12"
-            contentPaddingClassName="px-6 sm:px-8 lg:px-12"
-          />
-
-          {/* Fixed footer - only render if there are actions */}
-          {(leftFooterActions.length > 0 || rightFooterActions.length > 0) && (
-            <div className="h-[70px] border-t border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800">
-              <PageFooter
-                leftActions={leftFooterActions}
-                rightActions={rightFooterActions}
-                className="h-full"
-                paddingClassName="px-6 sm:px-8 lg:px-12"
-              />
-            </div>
-          )}
-        </div>
+        <DetailView
+          item={current}
+          tabs={tabs}
+          actions={actions}
+          loading={agentLoading}
+          title={current?.name || 'Agent'}
+          subtitle={current?.shortDescription || 'AI Agent Configuration'}
+          subtitleClassName="text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed line-clamp-2"
+          quickActions={
+            current
+              ? [
+                  {
+                    id: 'clone',
+                    icon: <Copy size={14} />,
+                    onClick: () => setShowCloneModal(true),
+                    title: 'Clone agent',
+                  },
+                ]
+              : []
+          }
+          emptyStateTitle="Select an agent"
+          emptyStateDescription="Choose an agent from the list to view its details and configuration"
+          footerLeftActions={leftFooterActions}
+          footerRightActions={rightFooterActions}
+          footerClassName="bg-white dark:bg-neutral-800"
+        />
       </TwoPaneLayout>
 
       {/* Clone Agent Modal */}

@@ -2,6 +2,7 @@
 export { TwoPaneLayout } from './TwoPaneLayout';
 export { ListSidebar } from './ListSidebar';
 export { DetailPanel } from './DetailPanel';
+export { DetailView } from './DetailView';
 export { DetailHeader } from './DetailHeader';
 export { FilterPills } from './FilterPills';
 export { PageFooter, type FooterAction } from './PageFooter';

@@ -25,14 +25,14 @@ import {
 
 import { ConfirmDialog, Dialog } from '../../components/Dialog';
 import { EnhancementSummaryCard } from '../../components/EnhancementSummaryCard';
+import { DetailSectionCard } from '../../components/DetailSectionCard';
 import {
   type ActionConfig,
   type BaseListItem,
-  DetailPanel,
+  DetailView,
   type FilterPill,
   type FooterAction,
   ListSidebar,
-  PageFooter,
   type TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
@@ -149,15 +149,10 @@ function extractActionNode(task: Task | null): AskLLMActionNode | null {
 const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onChange }) => {
   return (
     <div className="space-y-6 py-8">
-      <section className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-900/5 dark:bg-neutral-900 dark:ring-neutral-700">
-        <h3 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">
-          Task Details
-        </h3>
-        <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-          Provide a descriptive name and summary so people understand what this task automates.
-        </p>
-
-        <div className="mt-6 space-y-4">
+      <DetailSectionCard
+        title="Task Details"
+        description="Provide a descriptive name, categories, and summary so people understand what this task automates."
+      >
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
               Name
@@ -220,8 +215,7 @@ const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onCh
               <option value="paused">Paused</option>
             </select>
           </div>
-        </div>
-      </section>
+      </DetailSectionCard>
     </div>
   );
 };
@@ -1369,29 +1363,17 @@ export function TasksPage() {
           noResultsDescription="Try adjusting search text or switch filters"
         />
 
-        <div className="flex-1 flex flex-col min-h-0">
-          <DetailPanel
-            item={currentTask}
-            tabs={tabs}
-            actions={detailActions}
-            title={currentTask?.name || 'Select a task'}
-            subtitle={
-              currentTask ? formatStatus(currentTask.status) : 'Choose a task from the list'
-            }
-            emptyStateTitle="Select a task to configure"
-            emptyStateDescription="Choose a task or create a new one to begin"
-            headerPaddingClassName="px-8"
-            tabPaddingClassName="px-8"
-            contentPaddingClassName="px-8"
-          />
-
-          <PageFooter
-            leftActions={footerLeftActions}
-            rightActions={footerRightActions}
-            paddingClassName="px-8"
-            className="h-[70px] border-t border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900"
-          />
-        </div>
+        <DetailView
+          item={currentTask}
+          tabs={tabs}
+          actions={detailActions}
+          title={currentTask?.name || 'Select a task'}
+          subtitle={currentTask ? formatStatus(currentTask.status) : 'Choose a task from the list'}
+          emptyStateTitle="Select a task to configure"
+          emptyStateDescription="Choose a task or create a new one to begin"
+          footerLeftActions={footerLeftActions}
+          footerRightActions={footerRightActions}
+        />
       </TwoPaneLayout>
 
       <ConfirmDialog

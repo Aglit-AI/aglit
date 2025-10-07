@@ -22,11 +22,10 @@ import { AgentSessionDialog } from '../../components/AgentSessionDialog';
 import {
   ActionConfig,
   BaseListItem,
-  DetailPanel,
+  DetailView,
   FilterPill,
   FooterAction,
   ListSidebar,
-  PageFooter,
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
@@ -39,6 +38,7 @@ import { ToolFeedback } from './ToolFeedback';
 import { ToolProvidersModal } from './ToolProvidersModal';
 import { ToolTestModal } from './ToolTestModal';
 import { ImplementationTab } from './tabs/ImplementationTab';
+import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { InputParametersTab } from './tabs/InputParametersTab';
 import { OutputStructureTab } from './tabs/OutputStructureTab';
 import { VersionsTab } from './tabs/VersionsTab';
@@ -289,84 +289,72 @@ const DetailsTabContent = ({
   );
 
   return (
-    <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
-      <div className="max-w-2xl mx-auto py-6 sm:py-8 space-y-6 sm:space-y-8">
-        {/* Tool Name */}
-        <div className="mb-6">
-          <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-            Tool Name <span className="text-red-500">*</span>
-          </h4>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-            Display name for this tool (required)
-          </p>
-          <input
-            type="text"
-            className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
-            value={detailsFormData.name}
-            onChange={e => syncFieldChange('name', e.target.value)}
-            disabled={item.isDefault}
-            placeholder="Enter tool name..."
-            required
-          />
-        </div>
+    <div className="space-y-6 py-8">
+      <DetailSectionCard
+        title="Tool Overview"
+        description="Name, summarize, and categorize this tool so teammates can recognize it quickly."
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              Tool Name <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 shadow-inner focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
+              value={detailsFormData.name}
+              onChange={e => syncFieldChange('name', e.target.value)}
+              disabled={item.isDefault}
+              placeholder="Enter tool name..."
+              required
+            />
+          </div>
 
-        {/* Short Description */}
-        <div className="mb-6">
-          <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-            Short Description
-          </h4>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-            Brief summary shown in the tool list and header (optional)
-          </p>
-          <input
-            type="text"
-            className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
-            value={detailsFormData.shortDescription}
-            onChange={e => syncFieldChange('shortDescription', e.target.value)}
-            disabled={item.isDefault}
-            placeholder="Brief tool summary..."
-          />
-        </div>
+          <div>
+            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              Short Description
+            </label>
+            <input
+              type="text"
+              className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 shadow-inner focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
+              value={detailsFormData.shortDescription}
+              onChange={e => syncFieldChange('shortDescription', e.target.value)}
+              disabled={item.isDefault}
+              placeholder="Brief tool summary..."
+            />
+          </div>
 
-        {/* Description */}
-        <div className="mb-6">
-          <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-            Description <span className="text-red-500">*</span>
-          </h4>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-            Detailed description of how this tool works - this is how the tool will be described to
-            the LLM (required)
-          </p>
-          <textarea
-            className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
-            value={detailsFormData.description}
-            onChange={e => syncFieldChange('description', e.target.value)}
-            disabled={item.isDefault}
-            rows={4}
-            placeholder="Detailed description for the LLM..."
-            required
-          />
+          <div>
+            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              Category <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 shadow-inner focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
+              value={detailsFormData.category}
+              onChange={e => syncFieldChange('category', e.target.value)}
+              disabled={item.isDefault}
+              placeholder="e.g., Browser Automation, File Operations..."
+              required
+            />
+          </div>
         </div>
+      </DetailSectionCard>
 
-        {/* Category */}
-        <div className="mb-6">
-          <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-            Category <span className="text-red-500">*</span>
-          </h4>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-            Tool category for organization and filtering (required)
-          </p>
-          <input
-            type="text"
-            className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
-            value={detailsFormData.category}
-            onChange={e => syncFieldChange('category', e.target.value)}
-            disabled={item.isDefault}
-            placeholder="e.g., Browser Automation, File Operations..."
-            required
-          />
-        </div>
-      </div>
+      <DetailSectionCard
+        title="Description"
+        description="Explain the tool’s behavior and intent. This content is provided to the LLM."
+      >
+        <textarea
+          className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3 py-3 text-sm text-neutral-900 shadow-inner focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
+          value={detailsFormData.description}
+          onChange={e => syncFieldChange('description', e.target.value)}
+          disabled={item.isDefault}
+          rows={6}
+          placeholder="Detailed description for the LLM..."
+          required
+        />
+      </DetailSectionCard>
     </div>
   );
 };
@@ -1773,49 +1761,35 @@ export function ToolsPage() {
         />
 
         {/* Detail panel with footer */}
-        <div className="flex-1 flex flex-col min-h-0">
-          <DetailPanel
-            key={selectedTool?.id} // Force re-render when tool changes
-            item={selectedTool}
-            tabs={tabs}
-            actions={actions}
-            title={selectedTool?.displayName || selectedTool?.name}
-            subtitle={
-              selectedTool?.shortDescription ||
-              selectedTool?.description ||
-              'Tool information and testing'
-            }
-            quickActions={
-              selectedTool?.isCustom
-                ? [
-                    {
-                      id: 'clone',
-                      icon: <Copy size={14} />,
-                      onClick: handleCloneTool,
-                      title: 'Clone tool',
-                    },
-                  ]
-                : []
-            }
-            emptyStateTitle="Select a tool to view details"
-            emptyStateDescription="Choose a tool from the list to view details"
-            headerPaddingClassName="px-6 sm:px-8 lg:px-12"
-            tabPaddingClassName="px-6 sm:px-8 lg:px-12"
-            contentPaddingClassName="px-6 sm:px-8 lg:px-12"
-          />
-
-          {/* Fixed footer - only render if there are actions */}
-          {(leftFooterActions.length > 0 || rightFooterActions.length > 0) && (
-            <div className="h-[70px] border-t border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800">
-              <PageFooter
-                leftActions={leftFooterActions}
-                rightActions={rightFooterActions}
-                className="h-full"
-                paddingClassName="px-6 sm:px-8 lg:px-12"
-              />
-            </div>
-          )}
-        </div>
+        <DetailView
+          key={selectedTool?.id}
+          item={selectedTool}
+          tabs={tabs}
+          actions={actions}
+          title={selectedTool?.displayName || selectedTool?.name || 'Details'}
+          subtitle={
+            selectedTool?.shortDescription ||
+            selectedTool?.description ||
+            'Tool information and testing'
+          }
+          quickActions={
+            selectedTool?.isCustom
+              ? [
+                  {
+                    id: 'clone',
+                    icon: <Copy size={14} />,
+                    onClick: handleCloneTool,
+                    title: 'Clone tool',
+                  },
+                ]
+              : []
+          }
+          emptyStateTitle="Select a tool to view details"
+          emptyStateDescription="Choose a tool from the list to view details"
+          footerLeftActions={leftFooterActions}
+          footerRightActions={rightFooterActions}
+          footerClassName="bg-white dark:bg-neutral-800"
+        />
       </TwoPaneLayout>
 
       {/* Test Tool Modal */}

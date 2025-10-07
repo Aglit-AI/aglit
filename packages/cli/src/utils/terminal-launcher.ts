@@ -3,7 +3,7 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 
-export interface DockerMountOptions {
+export interface PodmanMountOptions {
   sessionPath: string;
   claudeConfigPath?: string;
   codexConfigPath?: string;
@@ -13,13 +13,13 @@ export interface DockerMountOptions {
 }
 
 /**
- * Build a Docker run command with specific volume mounts
+ * Build a Podman run command with specific volume mounts
  * Used for running CLI tools in isolated containers
  */
-export function buildDockerRunCommand(
+export function buildPodmanRunCommand(
   image: string,
   commandArgs: string[],
-  mounts: DockerMountOptions,
+  mounts: PodmanMountOptions,
   nodeExecutable?: string,
   cliPath?: string
 ): string {
@@ -72,9 +72,9 @@ export function buildDockerRunCommand(
 
   const fullCommand = `${containerNodePath} ${containerCliPath} ${escapedArgs.join(' ')}`;
 
-  // Build full docker run command
-  const dockerCmd = [
-    'docker run',
+  // Build full podman run command
+  const podmanCmd = [
+    'podman run',
     '--rm',           // Remove container when done
     '-it',            // Interactive terminal
     ...volumeArgs,
@@ -85,7 +85,7 @@ export function buildDockerRunCommand(
     `"${fullCommand}"`
   ].join(' ');
 
-  return dockerCmd;
+  return podmanCmd;
 }
 
 /**

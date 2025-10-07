@@ -57,7 +57,7 @@ export const AGENT_BUILDER: AgentConfig = {
       '- When tool refinement or implementation work is needed, delegate to the Tool Builder agent using the `delegate` tool. Provide clear goals, required tooling changes, and success criteria when delegating.',
     isDefault: true,
     tags: ['default'],
-    categories: ['Default'],
+    categories: ['Default', 'System'],
     toolIds: [
       // Core system tools
       // '1p_system_get_system_prompt',

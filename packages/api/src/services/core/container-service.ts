@@ -35,11 +35,11 @@ export interface ContainerBackend {
 }
 
 /**
- * Docker backend implementation
- * Provides container isolation using Docker
+ * Podman backend implementation
+ * Provides container isolation using Podman
  */
-export class DockerContainerBackend implements ContainerBackend {
-  name = 'docker';
+export class PodmanContainerBackend implements ContainerBackend {
+  name = 'podman';
   private containerPool: Map<string, ContainerSession> = new Map(); // Available containers
   private assignedContainers: Map<string, string> = new Map(); // sessionId -> containerId
   private poolSize = 3; // Number of pre-warmed containers
@@ -58,7 +58,7 @@ export class DockerContainerBackend implements ContainerBackend {
 
   async isAvailable(): Promise<boolean> {
     try {
-      await execAsync('docker info --format "{{json .}}"');
+      await execAsync('podman info --format "{{json .}}"');
       return true;
     } catch {
       return false;
@@ -68,15 +68,12 @@ export class DockerContainerBackend implements ContainerBackend {
   private async performStart(): Promise<void> {
     const platform = process.platform;
     try {
-      if (platform === 'darwin') {
-        console.log('🐋 [DockerBackend] Attempting to launch Docker Desktop…');
-        await execAsync('open -a Docker');
-      } else if (platform === 'win32') {
-        console.log('🐋 [DockerBackend] Attempting to launch Docker Desktop on Windows…');
+      if (platform === 'darwin' || platform === 'win32') {
+        console.log('🫙 [PodmanBackend] Ensuring Podman machine is running…');
         const commands = [
-          'powershell -Command "Start-Process -FilePath \'Docker Desktop\'"',
-          'powershell -Command "Start-Process -FilePath \'C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe\'"'
+          'podman machine start'
         ];
+
         let started = false;
         for (const command of commands) {
           try {
@@ -84,15 +81,21 @@ export class DockerContainerBackend implements ContainerBackend {
             started = true;
             break;
           } catch {
-            // Try the next command path
+            // Try next fallback command
           }
         }
+
         if (!started) {
-          console.warn('⚠️ [DockerBackend] Unable to auto-start Docker Desktop on Windows.');
+          console.warn('⚠️ [PodmanBackend] Unable to auto-start Podman machine—run `podman machine start` manually.');
         }
       } else {
-        console.log('🐋 [DockerBackend] Attempting to start docker service…');
-        const commands = ['systemctl start docker', 'service docker start'];
+        console.log('🫙 [PodmanBackend] Ensuring Podman socket is active…');
+        const commands = [
+          'systemctl --user start podman.socket',
+          'systemctl start podman',
+          'service podman start'
+        ];
+
         let started = false;
         for (const command of commands) {
           try {
@@ -103,12 +106,13 @@ export class DockerContainerBackend implements ContainerBackend {
             // Try next service start command
           }
         }
+
         if (!started) {
-          console.warn('⚠️ [DockerBackend] Unable to auto-start docker service—manual start may be required.');
+          console.warn('⚠️ [PodmanBackend] Unable to auto-start Podman service—manual start may be required.');
         }
       }
     } catch (error) {
-      console.warn('⚠️ [DockerBackend] Failed to initiate Docker startup:', error);
+      console.warn('⚠️ [PodmanBackend] Failed to initiate Podman startup:', error);
     }
   }
 
@@ -135,7 +139,7 @@ export class DockerContainerBackend implements ContainerBackend {
 
     if (containersToCreate === 0) return;
 
-    console.log(`🔥 [DockerBackend] Pre-warming ${containersToCreate} containers for pool`);
+    console.log(`🔥 [PodmanBackend] Pre-warming ${containersToCreate} containers for pool`);
 
     const createPromises = [];
     for (let i = 0; i < containersToCreate; i++) {
@@ -143,7 +147,7 @@ export class DockerContainerBackend implements ContainerBackend {
     }
 
     await Promise.all(createPromises);
-    console.log(`✅ [DockerBackend] Pool now has ${this.containerPool.size} ready containers`);
+    console.log(`✅ [PodmanBackend] Pool now has ${this.containerPool.size} ready containers`);
   }
 
   /**
@@ -159,17 +163,15 @@ export class DockerContainerBackend implements ContainerBackend {
 
       // Import PathManager to get Node.js and CLI paths
       const { PathManager } = require('@aglit-ai/types');
-      const nodeExecutable = PathManager.getNodeExecutablePath();
       const claudeCliPath = PathManager.getClaudeCliPath();
       const codexCliPath = PathManager.getCodexCliPath();
 
       // Get directories containing the executables
-      const nodeDir = path.dirname(nodeExecutable);
       const claudeCliDir = path.dirname(claudeCliPath);
       const codexCliDir = path.dirname(codexCliPath);
 
-      const dockerCommand = [
-        'docker run -d',
+      const podmanCommand = [
+        'podman run -d',
         '--name', containerId,
         '-v', `${workingDirectory}:/workspace:rw`,
         '-v', `${homeDir}/.claude.json:/root/.claude.json:rw`,
@@ -183,7 +185,7 @@ export class DockerContainerBackend implements ContainerBackend {
         'sh -c "apk add --no-cache bash coreutils findutils grep util-linux file nodejs npm >/dev/null 2>&1 && exec tail -f /dev/null"'
       ];
 
-      await execAsync(dockerCommand.join(' '));
+      await execAsync(podmanCommand.join(' '));
 
       const containerSession: ContainerSession = {
         sessionId: '', // Will be assigned when used
@@ -194,9 +196,9 @@ export class DockerContainerBackend implements ContainerBackend {
       };
 
       this.containerPool.set(containerId, containerSession);
-      console.log(`🐋 [DockerBackend] Created pool container: ${containerId}`);
+      console.log(`🫙 [PodmanBackend] Created pool container: ${containerId}`);
     } catch (error) {
-      console.error(`❌ [DockerBackend] Failed to create pool container: ${error}`);
+      console.error(`❌ [PodmanBackend] Failed to create pool container: ${error}`);
     }
   }
 
@@ -205,7 +207,7 @@ export class DockerContainerBackend implements ContainerBackend {
    */
   private async isContainerRunning(containerId: string): Promise<boolean> {
     try {
-      const { stdout } = await execAsync(`docker inspect -f '{{.State.Running}}' ${containerId}`);
+      const { stdout } = await execAsync(`podman inspect -f '{{.State.Running}}' ${containerId}`);
       return stdout.trim() === 'true';
     } catch {
       return false;
@@ -224,7 +226,7 @@ export class DockerContainerBackend implements ContainerBackend {
       const isRunning = await this.isContainerRunning(container.containerId);
 
       if (!isRunning) {
-        console.warn(`⚠️ [DockerBackend] Pool container ${container.containerId} is not running, removing from pool`);
+        console.warn(`⚠️ [PodmanBackend] Pool container ${container.containerId} is not running, removing from pool`);
         this.containerPool.delete(container.containerId);
         // Try to clean up the dead container
         this.immediateCleanup(container.containerId).catch(console.error);
@@ -238,7 +240,7 @@ export class DockerContainerBackend implements ContainerBackend {
       this.assignedContainers.set(sessionId, container.containerId);
       this.containerPool.delete(container.containerId);
 
-      console.log(`♻️ [DockerBackend] Reused pool container ${container.containerId} for session ${sessionId}`);
+      console.log(`♻️ [PodmanBackend] Reused pool container ${container.containerId} for session ${sessionId}`);
 
       // Start pre-warming replacement containers
       this.prewarmContainers(workingDirectory).catch(console.error);
@@ -247,7 +249,7 @@ export class DockerContainerBackend implements ContainerBackend {
     }
 
     // Pool is empty or all containers were dead, create new container immediately
-    console.log(`🚀 [DockerBackend] Pool empty or unhealthy, creating new container for session ${sessionId}`);
+    console.log(`🚀 [PodmanBackend] Pool empty or unhealthy, creating new container for session ${sessionId}`);
     return await this.createNewContainer(sessionId, workingDirectory);
   }
 
@@ -262,12 +264,10 @@ export class DockerContainerBackend implements ContainerBackend {
 
     // Import PathManager to get Node.js and CLI paths
     const { PathManager } = require('@aglit-ai/types');
-    const nodeExecutable = PathManager.getNodeExecutablePath();
     const claudeCliPath = PathManager.getClaudeCliPath();
     const codexCliPath = PathManager.getCodexCliPath();
 
     // Get directories containing the executables
-    const nodeDir = path.dirname(nodeExecutable);
     const claudeCliDir = path.dirname(claudeCliPath);
     const codexCliDir = path.dirname(codexCliPath);
     const claudeCliBasename = path.basename(claudeCliPath);
@@ -278,7 +278,7 @@ export class DockerContainerBackend implements ContainerBackend {
       try {
         const parsed = new URL(rawUrl);
         if (['localhost', '127.0.0.1', '0.0.0.0'].includes(parsed.hostname)) {
-          parsed.hostname = 'host.docker.internal';
+          parsed.hostname = 'host.containers.internal';
           return parsed.toString();
         }
         return rawUrl;
@@ -289,10 +289,9 @@ export class DockerContainerBackend implements ContainerBackend {
 
     const resolvedApiUrl = resolveApiUrlForContainer();
 
-    const dockerCommand = [
-      'docker run -d',
+    const podmanCommand = [
+      'podman run -d',
       '--name', containerId,
-      '--add-host', 'host.docker.internal:host-gateway',
       '-e', `AGLIT_API_URL=${resolvedApiUrl}`,
       '-v', `${workingDirectory}:/workspace:rw`,
       '-v', `${homeDir}/.claude.json:/root/.claude.json:rw`,
@@ -306,7 +305,7 @@ export class DockerContainerBackend implements ContainerBackend {
       'sh -c "apk add --no-cache bash coreutils findutils grep util-linux file nodejs npm >/dev/null 2>&1 && exec tail -f /dev/null"'
     ];
 
-    await execAsync(dockerCommand.join(' '));
+    await execAsync(podmanCommand.join(' '));
 
     const symlinkCommands = [
       `[ -f /usr/local/claude-cli/${claudeCliBasename} ] && ln -sf /usr/local/claude-cli/${claudeCliBasename} /usr/local/bin/claude`,
@@ -314,10 +313,10 @@ export class DockerContainerBackend implements ContainerBackend {
     ].join(' && ');
 
     try {
-      await execAsync(`docker exec ${containerId} /bin/sh -lc ${JSON.stringify(symlinkCommands)}`);
-      console.log(`🔗 [DockerBackend] Created CLI symlinks inside container ${containerId}`);
+      await execAsync(`podman exec ${containerId} /bin/sh -lc ${JSON.stringify(symlinkCommands)}`);
+      console.log(`🔗 [PodmanBackend] Created CLI symlinks inside container ${containerId}`);
     } catch (error) {
-      console.warn(`⚠️ [DockerBackend] Failed to create CLI symlinks for ${containerId}:`, error);
+      console.warn(`⚠️ [PodmanBackend] Failed to create CLI symlinks for ${containerId}:`, error);
     }
 
     const containerSession: ContainerSession = {
@@ -329,7 +328,7 @@ export class DockerContainerBackend implements ContainerBackend {
     };
 
     this.assignedContainers.set(sessionId, containerId);
-    console.log(`🐋 [DockerBackend] Created new container: ${containerId}`);
+    console.log(`🫙 [PodmanBackend] Created new container: ${containerId}`);
 
     return containerSession;
   }
@@ -350,9 +349,9 @@ export class DockerContainerBackend implements ContainerBackend {
     if (!restricted) {
       // Remove sandbox directory to restore default PATH behaviour
       try {
-        await execAsync(`docker exec ${containerId} /bin/sh -c 'rm -rf ${this.sandboxBinDir}'`);
+        await execAsync(`podman exec ${containerId} /bin/sh -c 'rm -rf ${this.sandboxBinDir}'`);
       } catch (error) {
-        console.warn(`⚠️ [DockerBackend] Failed to reset sandbox PATH for ${containerId}: ${error}`);
+        console.warn(`⚠️ [PodmanBackend] Failed to reset sandbox PATH for ${containerId}: ${error}`);
       }
       this.restrictedContainers.delete(containerId);
       return;
@@ -375,11 +374,11 @@ export class DockerContainerBackend implements ContainerBackend {
 
     try {
       // Use single quotes for the script to prevent host shell from expanding variables
-      await execAsync(`docker exec ${containerId} /bin/sh -c '${script.replace(/'/g, "'\\''")}'`);
+      await execAsync(`podman exec ${containerId} /bin/sh -c '${script.replace(/'/g, "'\\''")}'`);
       this.restrictedContainers.add(containerId);
-      console.log(`🛡️ [DockerBackend] Applied command allowlist to ${containerId}: ${commands.join(', ')}`);
+      console.log(`🛡️ [PodmanBackend] Applied command allowlist to ${containerId}: ${commands.join(', ')}`);
     } catch (error) {
-      console.error(`❌ [DockerBackend] Failed to configure command allowlist for ${containerId}: ${error}`);
+      console.error(`❌ [PodmanBackend] Failed to configure command allowlist for ${containerId}: ${error}`);
       throw new Error('Failed to configure container command allowlist');
     }
   }
@@ -398,12 +397,12 @@ export class DockerContainerBackend implements ContainerBackend {
       await this.configureCommandAllowlist(containerSession.containerId, securityOptions);
 
       const duration = Date.now() - startTime;
-      console.log(`⚡ [DockerBackend] Session created in ${duration}ms using container: ${containerSession.containerId}`);
+      console.log(`⚡ [PodmanBackend] Session created in ${duration}ms using container: ${containerSession.containerId}`);
 
       return containerSession;
     } catch (error) {
-      console.error(`❌ [DockerBackend] Failed to create session: ${error}`);
-      throw new Error(`Failed to create Docker container: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`❌ [PodmanBackend] Failed to create session: ${error}`);
+      throw new Error(`Failed to create Podman container: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -415,7 +414,7 @@ export class DockerContainerBackend implements ContainerBackend {
         ? `export PATH=${this.sandboxBinDir}`
         : '';
       const shellSteps = [pathExport, 'cd /workspace', command].filter(Boolean).join(' && ');
-      const execCommand = `docker exec ${containerId} /bin/sh -lc ${JSON.stringify(shellSteps)}`;
+      const execCommand = `podman exec ${containerId} /bin/sh -lc ${JSON.stringify(shellSteps)}`;
 
       const result = await execAsync(execCommand);
       const duration = Date.now() - startTime;
@@ -477,19 +476,19 @@ export class DockerContainerBackend implements ContainerBackend {
         .replace(claudeCliPath, `/usr/local/claude-cli/${claudeCliBasename}`)
         .replace(codexCliPath, `/usr/local/codex-cli/${codexCliBasename}`);
 
-      console.log(`🔄 [DockerBackend] Translated command for container:`);
+      console.log(`🔄 [PodmanBackend] Translated command for container:`);
       console.log(`   Host: ${autoRunCommand}`);
       console.log(`   Container: ${shellCommand}`);
     }
 
     const innerParts = [pathExport, 'cd /workspace', shellCommand].filter(Boolean);
     const innerCommand = innerParts.join(' && ');
-    const attachCommand = `docker exec -it ${containerId} /bin/sh -lc ${JSON.stringify(innerCommand)}`;
+    const attachCommand = `podman exec -it ${containerId} /bin/sh -lc ${JSON.stringify(innerCommand)}`;
 
     const banner = [
       `echo "🌐 Terminal Profile: ${profileName} (Container)"`,
       `echo "⚡ Session: ${sessionId}"`,
-      `echo "🐋 Container: ${containerId}"`
+      `echo "🫙 Container: ${containerId}"`
     ].join(' && ');
 
     const hostCommand = `${banner} && ${attachCommand}`;
@@ -521,7 +520,7 @@ export class DockerContainerBackend implements ContainerBackend {
       }
     }
 
-    console.log(`🐋 [DockerBackend] Opened terminal window for container: ${containerId}`);
+    console.log(`🫙 [PodmanBackend] Opened terminal window for container: ${containerId}`);
   }
 
   async destroySession(containerId: string): Promise<void> {
@@ -534,7 +533,7 @@ export class DockerContainerBackend implements ContainerBackend {
       this.restrictedContainers.delete(containerId);
 
       this.scheduleContainerCleanup(containerId);
-      console.log(`⏰ [DockerBackend] Scheduled cleanup for container ${containerId} in ${this.cleanupTimeout / 1000}s`);
+      console.log(`⏰ [PodmanBackend] Scheduled cleanup for container ${containerId} in ${this.cleanupTimeout / 1000}s`);
     } else {
       await this.immediateCleanup(containerId);
     }
@@ -562,12 +561,12 @@ export class DockerContainerBackend implements ContainerBackend {
    */
   private async immediateCleanup(containerId: string): Promise<void> {
     try {
-      await execAsync(`docker stop ${containerId}`);
-      await execAsync(`docker rm ${containerId}`);
+      await execAsync(`podman stop ${containerId}`);
+      await execAsync(`podman rm ${containerId}`);
       this.restrictedContainers.delete(containerId);
-      console.log(`🗑️ [DockerBackend] Destroyed container: ${containerId}`);
+      console.log(`🗑️ [PodmanBackend] Destroyed container: ${containerId}`);
     } catch (error) {
-      console.warn(`⚠️ [DockerBackend] Failed to cleanup container ${containerId}:`, error);
+      console.warn(`⚠️ [PodmanBackend] Failed to cleanup container ${containerId}:`, error);
     }
   }
 
@@ -578,7 +577,7 @@ export class DockerContainerBackend implements ContainerBackend {
       }
       this.cleanupTimers.clear();
 
-      const { stdout } = await execAsync('docker ps -a --filter "name=terminal-" --format "{{.Names}}"');
+      const { stdout } = await execAsync('podman ps -a --filter "name=terminal-" --format "{{.Names}}"');
       const containerNames = stdout.trim().split('\n').filter(Boolean);
 
       await Promise.all(containerNames.map(name => this.immediateCleanup(name)));
@@ -587,15 +586,15 @@ export class DockerContainerBackend implements ContainerBackend {
       this.assignedContainers.clear();
       this.restrictedContainers.clear();
 
-      console.log(`🐋 [DockerBackend] Cleaned up ${containerNames.length} containers and cleared pool`);
+      console.log(`🫙 [PodmanBackend] Cleaned up ${containerNames.length} containers and cleared pool`);
     } catch (error) {
-      console.warn(`⚠️ [DockerBackend] Failed to cleanup all sessions:`, error);
+      console.warn(`⚠️ [PodmanBackend] Failed to cleanup all sessions:`, error);
     }
   }
 }
 
 /**
- * Container backend manager that only supports Docker
+ * Container backend manager targeting Podman
  */
 export class ContainerBackendManager {
   private backend: ContainerBackend;
@@ -603,7 +602,7 @@ export class ContainerBackendManager {
   private availabilityPromise: Promise<ContainerBackend> | null = null;
 
   constructor() {
-    this.backend = new DockerContainerBackend();
+    this.backend = new PodmanContainerBackend();
   }
 
   private async tryEnsureBackend(): Promise<ContainerBackend> {
@@ -611,7 +610,7 @@ export class ContainerBackendManager {
 
     if (await backend.isAvailable()) {
       this.selectedBackend = backend;
-      console.log('🐋 [ContainerBackendManager] Docker backend is available.');
+      console.log('🫙 [ContainerBackendManager] Podman backend is available.');
       return backend;
     }
 
@@ -626,14 +625,14 @@ export class ContainerBackendManager {
     while (Date.now() - start < timeoutMs) {
       if (await backend.isAvailable()) {
         this.selectedBackend = backend;
-        console.log('🐋 [ContainerBackendManager] Docker backend became available.');
+        console.log('🫙 [ContainerBackendManager] Podman backend became available.');
         return backend;
       }
-      console.log('🐋 [ContainerBackendManager] Waiting for Docker daemon to start…');
+      console.log('🫙 [ContainerBackendManager] Waiting for Podman service to start…');
       await sleep(pollInterval);
     }
 
-    throw new Error('Docker daemon is not running. Please start Docker Desktop and try again.');
+    throw new Error('Podman service is not running. Please start Podman (for example, `podman machine start`) and try again.');
   }
 
   async getBackend(): Promise<ContainerBackend> {

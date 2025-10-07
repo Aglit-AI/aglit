@@ -148,7 +148,7 @@ export function ApiKeyGenerator({
               className="flex items-center gap-1 px-3 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors disabled:opacity-50"
             >
               <Key className="h-3 w-3" />
-              {generating ? 'Generating...' : 'Generate API Key'}
+              {generating ? 'Creating...' : 'Create API Key'}
             </button>
           ) : (
             <div className="space-y-2">
