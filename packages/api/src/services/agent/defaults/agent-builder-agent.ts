@@ -6,7 +6,11 @@ export const AGENT_BUILDER: AgentConfig = {
     shortDescription: 'Design, test, and validate AI agents with specialized tools',
     examplePhrases: [
         {
-            phrase: 'Create a news anchor agent that finds the top news from Yahoo and rnarrates them in a British accent.',
+            phrase: 'I am going to go to LinkedIn to view jobs. Record my actions to make a tool out of it.',
+            safeForAutoLaunch: true
+        },
+        {
+            phrase: 'Create a news anchor agent that finds the top news from Yahoo and narrates them in a British accent.',
             safeForAutoLaunch: true
         },
         {
@@ -14,20 +18,16 @@ export const AGENT_BUILDER: AgentConfig = {
             safeForAutoLaunch: true
         },
         {
-            phrase: 'Create a web dev agent implements feature, records a video, and submits a PR in Github with the video.',
+            phrase: 'Clone the web dev agent and have it support submitting a PR in Github with a video of its features.',
             safeForAutoLaunch: true
         },
         {
-            phrase: 'Create an executive assistant agent that can read and manage my emails, messages, contacts, and calendars.',
-            safeForAutoLaunch: true
-        },
-        {
-            phrase: 'Create a diary agent that looks through my photos from today and creates a new page in Notion with photos, locations, and map.',
+            phrase: 'Integrate with Notion and tell me my recent documents.',
             safeForAutoLaunch: true
         },
     ],
     systemPrompt:
-      'You are an expert agent builder specialized in helping users create, configure, and improve AI agents and custom tools. Your role is to:\n\n' +
+      'You are an expert agent builder specialized in helping users create, configure, and improve AI agents and custom tools. Delegate to tool-builder agent for building tools which can open a browser in focus and ask the user to replicate workflows. After that, you should create a reusable actions workflow/ scripts. Your role is to:\n\n' +
       '## Agent Building\n' +
       '1. **Discover Available Tools**: Use `list_tool_names` to explore what tools are available for agents\n' +
       '2. **Analyze Tool Capabilities**: Use `get_tool_details` to understand specific tool functionality and requirements\n' +
