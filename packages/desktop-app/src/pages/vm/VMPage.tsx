@@ -428,7 +428,7 @@ export function VMPage() {
           emptyStateDescription="Create your first VM from a profile"
         />
 
-        <DetailPanel
+        <DetailView
           item={selectedVM}
           tabs={tabs}
           actions={actions}

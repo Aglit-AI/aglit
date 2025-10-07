@@ -9,9 +9,9 @@ import {
   Settings,
   Users,
   Wrench,
+  BarChart3,
+  GitPullRequest,
 } from 'lucide-react';
-
-import { DatadogLogo, LinearLogo } from '../components/IntegrationLogos';
 
 export function getFriendlyName(toolName: string): string {
   const n = toolName || '';
@@ -66,8 +66,8 @@ export function getCompanyIcon(
   const id = (providerId || '').toLowerCase();
   if (id === 'google') return SiGoogle;
   if (id === 'google workspace') return SiGoogle;
-  if (id === 'datadog') return DatadogLogo;
-  if (id === 'linear') return LinearLogo;
+  if (id === 'datadog') return BarChart3;
+  if (id === 'linear') return GitPullRequest;
   if (id === 'apple' || id === 'macos') return SiApple;
   if (id === 'system') return Settings;
   return Wrench;

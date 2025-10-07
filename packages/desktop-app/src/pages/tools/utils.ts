@@ -1,5 +1,3 @@
-import { ToolInterface, ToolType } from '@aglit-ai/types';
-
 import type {
   CustomToolType,
   ToolFormErrors,
@@ -10,7 +8,7 @@ import type {
 
 export interface CustomToolApiModel {
   id: string;
-  tool: ToolInterface;
+  tool: any;
   testCases: any[];
   createdAt: string;
   updatedAt: string;
@@ -94,7 +92,7 @@ export const createDraftTool = (type: CustomToolType = 'code'): DraftToolBundle 
   return { tool, form, meta };
 };
 
-const normalizeToolType = (type?: ToolType | string | null): CustomToolType => {
+const normalizeToolType = (type?: string | null): CustomToolType => {
   if (!type) return 'code';
   return type === 'browser' ? 'browser' : 'code';
 };

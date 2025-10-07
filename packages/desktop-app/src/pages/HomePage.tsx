@@ -116,7 +116,7 @@ const AgentCard = memo(function AgentCard({
   onNavigateToAgent: (agentId: string) => void;
   onPhraseClick: (agentId: string, phrase: AgentExamplePhrase) => void;
 }) {
-  const initials = agent.name
+  const initials = (agent.name || 'Agent')
     .split(' ')
     .map((part: string) => part.charAt(0))
     .join('')
@@ -163,7 +163,7 @@ const AgentCard = memo(function AgentCard({
             <ExamplePhraseCarousel
               phrases={agent.examplePhrases}
               agentId={agent.id}
-              agentName={agent.name}
+              agentName={agent.name || 'Agent'}
               onPhraseClick={onPhraseClick}
             />
           </div>

@@ -98,7 +98,7 @@ const TerminalSecuritySettingsTabContent = ({
 );
 
 const TerminalSessionHistoryTabContent = ({ item }: { item: TerminalProfile }) => (
-  <SessionHistoryTab item={item} />
+  <SessionHistoryTab item={item as any} />
 );
 
 const DEFAULT_ALLOWED_COMMANDS = [

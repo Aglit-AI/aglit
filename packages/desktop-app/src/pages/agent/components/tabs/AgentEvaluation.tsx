@@ -795,10 +795,8 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
           setDetailsTab('request');
           setDetailsError(null);
         }}
-        size="xl"
-        className="bg-gradient-to-br from-slate-900 via-slate-900 to-blue-950/80 text-blue-50"
+        maxWidth="7xl"
         title={detailsEntry ? detailsEntry.summary : 'Evaluation Details'}
-        description={detailsEntry ? `Evaluation completed ${detailsEntry.completedAt ? new Date(detailsEntry.completedAt).toLocaleString() : 'recently'}` : undefined}
       >
         {detailsEntry ? (
           <div className="space-y-6">
