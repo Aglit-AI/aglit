@@ -40,11 +40,20 @@ export class RouteRegistry {
 
     // Support both legacy (object) and future (RegExp) return shapes
     const regex = compiled instanceof RegExp ? compiled : compiled?.regexp;
-    const keys: Keys = compiled instanceof RegExp ? [] : compiled?.keys ?? [];
+    const extractedKeys = compiled instanceof RegExp ? undefined : compiled?.keys;
 
     if (!regex) {
       throw new Error(`Failed to compile route pattern: ${path}`);
     }
+
+    const fallbackKeys: Keys = Array.from(path.matchAll(/[:*]([A-Za-z0-9_-]+)/g)).map(match => ({
+      type: match[0].startsWith('*') ? 'wildcard' : 'param',
+      name: match[1],
+    })) as unknown as Keys;
+
+    const keys: Keys = Array.isArray(extractedKeys) && extractedKeys.length > 0
+      ? (extractedKeys as Keys)
+      : fallbackKeys;
 
     this.compiledRoutes.set(key, { regex, keys });
   }
