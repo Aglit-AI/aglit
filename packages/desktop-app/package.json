@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.62",
+  "version": "0.4.63",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -80,8 +80,8 @@
     "test:all": "npm run test && npm run test:integration"
   },
   "dependencies": {
-    "@aglit-ai/api": "*",
-    "@aglit-ai/types": "*",
+    "@aglit-ai/api": "workspace:*",
+    "@aglit-ai/types": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.17.4",
     "@modelcontextprotocol/server-filesystem": "^2025.8.21",
     "@openai/codex": "^0.42.0",
@@ -160,7 +160,8 @@
     "typescript": "^5.5.4",
     "vite": "^5.4.1",
     "vite-plugin-eslint": "^1.8.1",
-    "wait-on": "^7.2.0"
+    "wait-on": "^7.2.0",
+    "wrangler": "^4.42.1"
   },
   "build": {
     "appId": "com.aglit.ai",
@@ -170,19 +171,13 @@
     "compression": "maximum",
     "asar": true,
     "asarUnpack": [
-      "node_modules/node-pty/**/*",
-      "../api/node_modules/node-pty/**/*"
+      "**/*.node"
     ],
     "files": [
       "dist/**",
       "dist-electron/**",
-      "../cli/dist/**",
-      "../cli/bin/**",
-      "../cli/package.json",
-      "../api/dist/**",
-      "../api/node_modules/node-pty/**",
-      "node_modules",
-      "../api/node_modules"
+      "package.json",
+      "node_modules/**"
     ],
     "publish": [
       {
