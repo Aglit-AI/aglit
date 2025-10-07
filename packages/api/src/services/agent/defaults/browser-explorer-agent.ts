@@ -6,15 +6,15 @@ export const BROWSER_EXPLORER: AgentConfig = {
     shortDescription: 'Web browsing, research, and automated interactions',
     examplePhrases: [
         {
-            phrase: 'What are the trending stocks today on Marketwatch? Can you also share any console log errors?',
+            phrase: 'What are the trending stocks today on Marketwatch?',
             safeForAutoLaunch: true
         },
         {
-            phrase: 'Play the latest Black Pink song on YouTube',
+            phrase: 'Play the latest Black Pink song on YouTube.',
             safeForAutoLaunch: true
         },
         {
-            phrase: 'Get me the trending news articles on Yahoo. Can you share a CURL request to get them?',
+            phrase: 'Get me the trending news articles on Yahoo.',
             safeForAutoLaunch: true
         },
     ],
