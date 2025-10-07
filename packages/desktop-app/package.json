@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.61",
+  "version": "0.4.62",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -179,6 +179,7 @@
       "../cli/dist/**",
       "../cli/bin/**",
       "../cli/package.json",
+      "../api/dist/**",
       "../api/node_modules/node-pty/**",
       "node_modules",
       "../api/node_modules"
