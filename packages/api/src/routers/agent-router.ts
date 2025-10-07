@@ -1293,10 +1293,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           }
         }
 
-        // Call provider CLI directly instead of going through aglit wrapper
-        let cliPath: string;
-        let args: string[];
-
         // Build conversation history prefill for both Claude and Codex
         const buildConversationPrefill = (providerName: string): string | null => {
           try {
@@ -1383,71 +1379,28 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           effectiveQuery = `System: ${systemPromptForSession}\n\n${query}`;
         }
 
-        if (effectiveProvider === 'claude') {
-          cliPath = PathManager.getClaudeCliPath();
-          // Don't use --resume or --session-id, conversation history built inline above
-          args = [
-            '--print',
-            '--output-format', 'stream-json',
-            '--verbose',
-            '--dangerously-skip-permissions',
-            effectiveQuery
-          ];
-        } else if (effectiveProvider === 'codex') {
-          cliPath = PathManager.getCodexCliPath();
-          args = [
-            'exec',
-            '--experimental-json',
-            '--skip-git-repo-check',
-            '--dangerously-bypass-approvals-and-sandbox'
-          ];
-        } else {
+        const aglitCliPath = PathManager.getAglitCliPath();
+        if (!['claude', 'codex'].includes(effectiveProvider)) {
           throw new Error(`Unknown provider: ${effectiveProvider}`);
         }
+
+        const spawnArgs: string[] = [
+          aglitCliPath,
+          '-a',
+          agentId,
+          '-p',
+          effectiveProvider,
+          '--session',
+          actualSessionId,
+          '--one-shot',
+          effectiveQuery
+        ];
 
         const appPath = PathManager.getAppInstallationPath();
 
         let codexPromptForLogging: string | null = null;
 
         if (effectiveProvider === 'codex') {
-          const fsSync = require('fs');
-          const candidateBases = new Set<string>();
-
-          const appInstall = PathManager.getAppInstallationPath();
-          if (appInstall) {
-            candidateBases.add(appInstall);
-          }
-
-          if (typeof process.env.AGLIT_AI_PATH === 'string') {
-            candidateBases.add(process.env.AGLIT_AI_PATH);
-          }
-
-          try {
-            const workspaceRoot = (PathManager as any).findWorkspaceRoot?.();
-            if (workspaceRoot) {
-              candidateBases.add(workspaceRoot);
-            }
-          } catch (_) {
-            /* no-op */
-          }
-
-          candidateBases.add(process.cwd());
-          candidateBases.add(path.resolve(process.cwd(), '..'));
-
-          const fallbackCodexPaths: string[] = [];
-          for (const base of candidateBases) {
-            fallbackCodexPaths.push(path.join(base, 'node_modules/@openai/codex/bin/codex.js'));
-            fallbackCodexPaths.push(path.join(base, 'node_modules/.bin/codex'));
-          }
-
-          const resolvedFallback = fallbackCodexPaths.find(candidate => candidate && fsSync.existsSync(candidate));
-          if (resolvedFallback && !fsSync.existsSync(cliPath)) {
-            console.warn('⚠️ [AgentRouter] Codex CLI not found at primary path, using fallback:', resolvedFallback);
-            cliPath = resolvedFallback;
-          }
-
-          // Build the full prompt with conversation history and the effective query
-          // (effectiveQuery already includes conversation history if it exists, or system prompt if first message)
           const combinedPrompt = effectiveQuery;
 
           console.log(`📝 [AgentRouter] Codex final prompt (${combinedPrompt.length} chars):`);
@@ -1456,7 +1409,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           console.log(`   - Combined prompt preview: ${combinedPrompt.substring(0, 300)}...`);
 
           codexPromptForLogging = combinedPrompt;
-          args.push(combinedPrompt);
         }
 
         // Log system prompt (only once per conversation) and then the user's message
@@ -1580,12 +1532,12 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           const previewSource = codexPromptForLogging ?? (typeof originalQuery === 'string' ? originalQuery : '');
           const previewPrompt = previewSource.replace(/\s+/g, ' ').slice(0, 200);
           console.log('🔧 [AgentRouter] Executing Codex command', {
-            command: [nodeExecutable, cliPath, ...args].join(' '),
+            command: [nodeExecutable, ...spawnArgs].join(' '),
             aglitSessionId: actualSessionId,
             promptPreview: previewPrompt
           });
         } else {
-          console.log('🔧 [AgentRouter] Executing:', nodeExecutable, cliPath, args.join(' '));
+          console.log('🔧 [AgentRouter] Executing:', [nodeExecutable, ...spawnArgs].join(' '));
         }
         console.log('\n========== ONE-SHOT TERMINAL OUTPUT START ==========');
 
@@ -1597,6 +1549,10 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           AGLIT_SESSION_PATH: sessionPath,
           AGLIT_SESSION_ID: actualSessionId,
           AGLIT_AI_PATH: appPath,
+          AGLIT_SESSION_PATH_OVERRIDE: sessionPath,
+          AGLIT_ONE_SHOT_RAW_PROMPT: '1',
+          AGLIT_ONE_SHOT_JSON: '1',
+          AGLIT_MCP_USE_LOCAL_SERVICES: '1',
           IS_AGLIT_DESKTOP_APP_SESSION: 'true', // Flag for MCP server to detect desktop sessions
           // Disable buffering for real-time output
           PYTHONUNBUFFERED: '1',
@@ -1765,7 +1721,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           const pty = require('node-pty');
           const cols = Number(process.stdout?.columns) || Number(process.env.COLUMNS) || 120;
           const rows = Number(process.stdout?.rows) || Number(process.env.LINES) || 30;
-          const ptyProcess = pty.spawn(nodeExecutable, [cliPath, ...args], {
+          const ptyProcess = pty.spawn(nodeExecutable, spawnArgs, {
             cwd: sessionPath,
             env,
             cols,
@@ -1826,7 +1782,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             }
           };
         } else {
-          childProcess = spawn(nodeExecutable, [cliPath, ...args], {
+          childProcess = spawn(nodeExecutable, spawnArgs, {
             cwd: sessionPath,
             env,
             stdio: ['pipe', 'pipe', 'pipe']

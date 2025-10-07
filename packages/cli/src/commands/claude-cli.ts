@@ -286,17 +286,24 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     const workingDirectory = process.cwd();
 
     // Build conversation history prefill for resume
-    const conversationPrefill = this.buildConversationHistoryPrefill(sessionPath);
-    const combinedPrompt = conversationPrefill
-      ? `${conversationPrefill}\n\nNew request: ${userCommand}`
-      : userCommand;
+    const useRawPrompt = process.env.AGLIT_ONE_SHOT_RAW_PROMPT === '1';
+    const forceJsonOutput = process.env.AGLIT_ONE_SHOT_JSON === '1';
+    const conversationPrefill = useRawPrompt ? null : this.buildConversationHistoryPrefill(sessionPath);
+    const combinedPrompt = useRawPrompt
+      ? userCommand
+      : conversationPrefill
+        ? `${conversationPrefill}\n\nNew request: ${userCommand}`
+        : userCommand;
 
-    // Log the combined message to conversation history
-    await this.logUserMessage(sessionPath, combinedPrompt);
+    if (!useRawPrompt) {
+      // Log the combined message to conversation history
+      await this.logUserMessage(sessionPath, combinedPrompt);
+    }
 
     // Don't pass session-id - we manage conversation history manually via text prefill
     const args = [
       claudeCliPath,
+      ...(forceJsonOutput ? ['--print', '--output-format', 'stream-json', '--verbose'] : []),
       '--dangerously-skip-permissions',
       ...this.providerArgs,
       combinedPrompt
