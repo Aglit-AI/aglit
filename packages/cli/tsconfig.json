@@ -1,10 +1,12 @@
 {
+  "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "target": "ES2022",
-    "module": "Node16",
+    "module": "CommonJS",
     "lib": [
       "ES2022",
-      "DOM"
+      "DOM",
+      "DOM.Iterable"
     ],
     "outDir": "dist",
     "strict": true,
@@ -14,8 +16,21 @@
     "declaration": true,
     "declarationMap": true,
     "sourceMap": true,
-    "moduleResolution": "Node16",
-    "resolveJsonModule": true
+    "moduleResolution": "Node",
+    "resolveJsonModule": true,
+    "baseUrl": ".",
+    "paths": {
+      "@aglit-ai/api": ["../api/src"],
+      "@aglit-ai/api/*": ["../api/src/*"],
+      "@aglit-ai/types": ["../types/src"],
+      "@aglit-ai/types/*": ["../types/src/*"],
+      "@modelcontextprotocol/sdk/client": [
+        "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/client/index"
+      ],
+      "@modelcontextprotocol/sdk/client/*": [
+        "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/client/*"
+      ]
+    }
   },
   "include": [
     "src/**/*"

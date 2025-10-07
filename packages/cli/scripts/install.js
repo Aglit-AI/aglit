@@ -9,6 +9,16 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+const shouldSkipInstall = () => {
+  if (process.env.AGLIT_CLI_SKIP_INSTALL && process.env.AGLIT_CLI_SKIP_INSTALL !== '0') {
+    return true;
+  }
+  if (process.env.CI && process.env.CI !== '0' && process.env.CI !== 'false') {
+    return true;
+  }
+  return false;
+};
+
 function findWorkspaceRoot(startDir) {
   let currentDir = startDir;
   while (currentDir && currentDir !== path.dirname(currentDir)) {
@@ -36,6 +46,11 @@ function copyRecursive(src, dest) {
 }
 
 try {
+  if (shouldSkipInstall()) {
+    console.log('[aglit-cli] Skipping install script (CI or skip flag detected).');
+    process.exit(0);
+  }
+
   const cliRoot = path.resolve(__dirname, '..');
   const workspaceRoot = findWorkspaceRoot(cliRoot) || path.resolve(cliRoot, '..', '..');
 
