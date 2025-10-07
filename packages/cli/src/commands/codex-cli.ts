@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess, type SpawnOptions } from 'child_process';
+import { URL, fileURLToPath } from 'url';
 import { randomUUID } from 'crypto';
 import { PathManager } from '@aglit-ai/types';
 import * as fs from 'fs';
@@ -708,7 +709,15 @@ done`;
       throw new Error('Codex CLI path not provided');
     }
 
-    const workspacePath = spawnOptions.cwd ? path.resolve(spawnOptions.cwd) : process.cwd();
+    const cwdOption = spawnOptions.cwd;
+    let workspacePath: string;
+    if (typeof cwdOption === 'string') {
+      workspacePath = path.resolve(cwdOption);
+    } else if (cwdOption instanceof URL) {
+      workspacePath = path.resolve(fileURLToPath(cwdOption));
+    } else {
+      workspacePath = process.cwd();
+    }
     const normalizedSessionPath = path.resolve(sessionPath);
     const codexCliPath = path.resolve(args[0]);
     const codexArgs = args.slice(1);
@@ -771,8 +780,8 @@ done`;
     }
 
     const containerEnv = new Map<string, string>();
-    containerEnv.set('AGLIT_SESSION_PATH', '/session');
-    containerEnv.set('AGLIT_SESSION_PATH_OVERRIDE', '/session');
+    containerEnv.set('AGLIT_SESSION_PATH', normalizedSessionPath);
+    containerEnv.set('AGLIT_SESSION_PATH_OVERRIDE', normalizedSessionPath);
     containerEnv.set('AGLIT_SESSION_ID', sessionId);
     containerEnv.set('AGLIT_AI_PATH', appPath);
     containerEnv.set('AGLIT_MCP_USE_LOCAL_SERVICES', '1');

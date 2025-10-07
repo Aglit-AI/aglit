@@ -1688,8 +1688,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
                   mcpServerPath,
                   '--agent-id',
                   agentId,
-                  '--session-path',
-                  sessionPath  // Pass session path as CLI argument
+                  '--session-id',
+                  actualSessionId  // Pass session identifier for MCP session resolution
                 ],
                 {
                   env: process.env,

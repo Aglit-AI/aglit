@@ -22,16 +22,16 @@ import { ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { consumePendingApproval, PendingApprovalEntry, registerPendingApproval, toSessionPausedAction } from './pending-approval-registry';
 
-import { AGENT_BUILDER } from './defaults/agent-builder-agent';
+import { AGENT_BUILDER } from './system/agent-builder-agent';
 import { AGLIT_AI_DEVELOPER_AGENT } from './defaults/aglit-ai-developer-agent';
 import { BROWSER_EXPLORER } from './defaults/browser-explorer-agent';
-import { BROWSER_PROFILE_BUILDER_AGENT } from './defaults/browser-profile-builder-agent';
+import { BROWSER_PROFILE_BUILDER_AGENT } from './system/browser-profile-builder-agent';
 import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
 import { FILE_EXPLORER } from './defaults/file-explorer-agent';
-import { ROOT_AGENT, ROOT_AGENT_ID } from './defaults/root-agent';
-import { TOOL_BUILDER } from './defaults/tool-builder-agent';
+import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
+import { TOOL_BUILDER } from './system/tool-builder-agent';
 import { WEB_DEVELOPMENT_AGENT } from './defaults/web-development-agent';
-import { TERMINAL_PROFILE_BUILDER_AGENT } from './defaults/terminal-profile-builder-agent';
+import { TERMINAL_PROFILE_BUILDER_AGENT } from './system/terminal-profile-builder-agent';
 
 
 const DEFAULT_AGENTS: AgentConfig[] = [
@@ -908,10 +908,18 @@ export class AgentManagementService {
       const stream = _meta.stream === true;
       const progressToken = _meta.progressToken; // MCP progress token for notifications
       const requestToolContext = this.extractToolContext(_meta);
+      const sessionIdFromConversationMeta = typeof _meta.conversationSessionId === 'string'
+        ? _meta.conversationSessionId
+        : undefined;
       const sessionIdFromMeta = typeof _meta.sessionId === 'string' ? _meta.sessionId : undefined;
       const sessionIdFromParamsContext = typeof params?.context?.sessionId === 'string' ? params.context.sessionId : undefined;
       const sessionIdFromBodyContext = typeof (req.body as any)?.context?.sessionId === 'string' ? (req.body as any).context.sessionId : undefined;
-      let requestSessionId = sessionIdFromMeta || sessionIdFromParamsContext || sessionIdFromBodyContext;
+      const conversationSessionId = sessionIdFromConversationMeta
+        || sessionIdFromMeta;
+
+      let requestSessionId = conversationSessionId
+        || sessionIdFromParamsContext
+        || sessionIdFromBodyContext;
 
       if (!requestSessionId) {
         const sessionPathHint = typeof _meta.sessionPath === 'string' ? _meta.sessionPath.trim() : '';
@@ -998,11 +1006,23 @@ export class AgentManagementService {
       const approvalBypassed = this.isApprovalBypassed(_meta);
       const requiresApproval = this.toolRequiresApproval(agentConfig, tool, toolName);
 
-      const sessionPathFromMeta = _meta?.sessionPath;
-      let sessionPath = sessionPathFromMeta;
-      if (!sessionPath && requestSessionId) {
+      let sessionPath: string | undefined;
+      if (requestSessionId) {
         const agentSessionsPath = path.join(os.homedir(), '.aglit-ai', 'agents', agentId, 'sessions');
         sessionPath = path.join(agentSessionsPath, requestSessionId);
+      } else {
+        const conversationSessionPathHint = typeof _meta?.conversationSessionPath === 'string'
+          ? _meta.conversationSessionPath.trim()
+          : '';
+        const sessionPathFromMeta = typeof _meta?.sessionPath === 'string'
+          ? _meta.sessionPath.trim()
+          : '';
+
+        if (conversationSessionPathHint) {
+          sessionPath = conversationSessionPathHint;
+        } else if (sessionPathFromMeta) {
+          sessionPath = sessionPathFromMeta;
+        }
       }
 
       if (stream) {
@@ -1217,7 +1237,15 @@ export class AgentManagementService {
           sessionPath,
           willLog: !!sessionPath
         });
-        await this.logToolExecution(agentId, toolName, args, mcpResult, sessionPath);
+        if (sessionPath) {
+          await this.logToolExecution(agentId, toolName, args, mcpResult, sessionPath);
+        } else {
+          console.warn('⚠️ [AgentManagementService] Missing session path for tool logging (non-streaming).', {
+            agentId,
+            toolName,
+            sessionId: requestSessionId
+          });
+        }
 
         // updatedContext handling removed - no longer needed in _meta response
 
