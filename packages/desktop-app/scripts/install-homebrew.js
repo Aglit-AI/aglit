@@ -29,8 +29,9 @@ class HomebrewInstaller {
   }
 
   buildAppleScript(shellCommand) {
-    const escaped = shellCommand.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-    return `do shell script "${escaped}" with administrator privileges`;
+    const wrapperCommand = `/bin/bash -lc ${JSON.stringify(shellCommand)}`;
+    const appleScriptLiteral = JSON.stringify(wrapperCommand);
+    return `do shell script ${appleScriptLiteral} with administrator privileges`;
   }
 
   async runWithPrivileges(shellCommand, options = {}) {

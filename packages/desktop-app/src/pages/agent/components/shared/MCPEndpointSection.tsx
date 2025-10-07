@@ -31,7 +31,7 @@ export function MCPEndpointSection({
           <span className="font-medium text-neutral-700 dark:text-slate-200">MCP Endpoint</span>
           {showUpgradeButton && (
             <UpgradePlanDialog
-              currentTier={subscription.tier}
+              currentTier={subscription.tier as any}
               size="sm"
               variant="primary-light"
               className="text-xs shine-button"
@@ -79,7 +79,7 @@ export function MCPEndpointSection({
         <span className="font-medium text-neutral-700 dark:text-slate-200">MCP Endpoint</span>
         {showUpgradeButton && (
           <UpgradePlanDialog
-            currentTier={subscription.tier}
+            currentTier={subscription.tier as any}
             size="sm"
             variant="primary-light"
             className="text-xs shine-button"
