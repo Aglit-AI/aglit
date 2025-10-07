@@ -6,9 +6,24 @@ const os = require('os');
 const path = require('path');
 
 let ensureHomebrew;
-try {
-  ({ ensureHomebrew } = require('../packages/desktop-app/scripts/install-homebrew.js'));
-} catch (error) {
+const homebrewCandidates = [
+  path.join(__dirname, '..', 'packages', 'desktop-app', 'scripts', 'install-homebrew.js'),
+  path.join(__dirname, 'install-homebrew.js'),
+  path.join(__dirname, '..', 'scripts', 'install-homebrew.js'),
+];
+
+for (const candidate of homebrewCandidates) {
+  try {
+    if (fs.existsSync(candidate)) {
+      ({ ensureHomebrew } = require(candidate));
+      break;
+    }
+  } catch (error) {
+    // Try next candidate
+  }
+}
+
+if (typeof ensureHomebrew !== 'function') {
   // Homebrew installer may not exist in some builds (e.g., API-only environment)
   ensureHomebrew = null;
 }

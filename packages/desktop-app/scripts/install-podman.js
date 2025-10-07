@@ -321,13 +321,31 @@ class PodmanInstaller {
 
     if (!target) {
       this.log('No Podman machine detected. Initializing default machine (this may take a minute)...');
-      const initResult = await this.runCommand('podman machine init', { allowFail: true });
-      if (initResult.code !== 0) {
-        const combined = `${initResult.stdout}\n${initResult.stderr}`;
-        if (!/already exists/i.test(combined)) {
-          this.warn('Failed to initialize Podman machine automatically.');
-          return false;
+
+      const initCommands = [
+        'podman machine init --name podman-machine-default --now',
+        'yes | podman machine init --name podman-machine-default --now',
+        'yes | podman machine init --now',
+      ];
+
+      let initialized = false;
+      for (const command of initCommands) {
+        const initResult = await this.runCommand(command, { allowFail: true });
+        if (initResult.code === 0) {
+          initialized = true;
+          break;
         }
+
+        const combined = `${initResult.stdout}\n${initResult.stderr}`;
+        if (/already exists/i.test(combined)) {
+          initialized = true;
+          break;
+        }
+      }
+
+      if (!initialized) {
+        this.warn('Failed to initialize Podman machine automatically.');
+        return false;
       }
 
       const postInit = await this.runCommand('podman machine ls --format json', { quiet: true, allowFail: true });
