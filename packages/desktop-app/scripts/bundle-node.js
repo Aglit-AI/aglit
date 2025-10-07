@@ -33,32 +33,52 @@ const RUNTIME_DIR = path.join(DESKTOP_APP_DIR, 'dist-electron/runtime');
 
 // Platform-specific Node.js download URLs
 const PLATFORM_CONFIGS = {
-  darwin: {
-    arch: 'x64',
-    filename: `node-${NODE_VERSION}-darwin-x64.tar.gz`,
-    executable: 'node',
-    url: `https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-darwin-x64.tar.gz`
+  darwin: (arch) => {
+    const normalizedArch = arch === 'arm64' ? 'arm64' : 'x64';
+    const filename = `node-${NODE_VERSION}-darwin-${normalizedArch}.tar.gz`;
+    return {
+      arch: normalizedArch,
+      filename,
+      executable: 'node',
+      url: `https://nodejs.org/dist/${NODE_VERSION}/${filename}`
+    };
   },
-  win32: {
-    arch: 'x64',
-    filename: `node-${NODE_VERSION}-win-x64.zip`,
-    executable: 'node.exe',
-    url: `https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-win-x64.zip`
+  win32: () => {
+    const filename = `node-${NODE_VERSION}-win-x64.zip`;
+    return {
+      arch: 'x64',
+      filename,
+      executable: 'node.exe',
+      url: `https://nodejs.org/dist/${NODE_VERSION}/${filename}`
+    };
   },
-  linux: {
-    arch: 'x64',
-    filename: `node-${NODE_VERSION}-linux-x64.tar.xz`,
-    executable: 'node',
-    url: `https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-linux-x64.tar.xz`
+  linux: (arch) => {
+    const normalizedArch = arch === 'arm64' ? 'arm64' : 'x64';
+    const filename = `node-${NODE_VERSION}-linux-${normalizedArch}.tar.xz`;
+    return {
+      arch: normalizedArch,
+      filename,
+      executable: 'node',
+      url: `https://nodejs.org/dist/${NODE_VERSION}/${filename}`
+    };
   }
 };
 
 function getCurrentPlatform() {
   const platform = process.platform;
-  if (!PLATFORM_CONFIGS[platform]) {
+  const arch = process.arch;
+
+  const resolver = PLATFORM_CONFIGS[platform];
+  if (!resolver) {
     throw new Error(`Unsupported platform: ${platform}`);
   }
-  return PLATFORM_CONFIGS[platform];
+
+  const config = typeof resolver === 'function' ? resolver(arch) : resolver;
+  if (!config) {
+    throw new Error(`Unsupported architecture '${arch}' on platform '${platform}'`);
+  }
+
+  return config;
 }
 
 function ensureDirectoryExists(dirPath) {

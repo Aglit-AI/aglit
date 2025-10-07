@@ -9,6 +9,7 @@ import type {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import api from './api';
+import { ensureAgentName } from '../utils/agentName';
 
 // Query keys for caching
 export const agentKeys = {
@@ -66,9 +67,13 @@ export function useCreateAgent() {
       securityConfig?: any;
       examplePhrases?: any[];
     }): Promise<AgentConfig> => {
+      const payload = {
+        ...agentData,
+        name: ensureAgentName(agentData.name),
+      };
       return await callApi<AgentConfig>('/agents', {
         method: 'POST',
-        body: JSON.stringify(agentData),
+        body: JSON.stringify(payload),
       });
     },
     onSuccess: data => {

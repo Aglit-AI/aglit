@@ -9,6 +9,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 import api from '../hooks/api';
+import { ensureAgentName } from '../utils/agentName';
 
 // Default contexts for each tool
 export const DEFAULT_TOOL_CONTEXTS: Partial<Record<ToolName, string>> = {
@@ -146,9 +147,10 @@ export const useAgentStore = create<AgentState>()(
           typeof crypto !== 'undefined' && (crypto as any).randomUUID
             ? (crypto as any).randomUUID()
             : `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+        const agentName = ensureAgentName(name);
         const agent: Agent = {
           id,
-          name: name || 'New Agent',
+          name: agentName,
           toolIds: [],
           toolIdToAgentSpecificToolContext: {},
           examplePhrases: [],
