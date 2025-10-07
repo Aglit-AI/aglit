@@ -72,6 +72,9 @@ export function SecuritySettingsTab({
   const [writeDirectoriesInput, setWriteDirectoriesInput] = useState(
     DEFAULT_ALLOWED_WRITE_DIRECTORIES.join('\n')
   );
+  const [containerRuntime, setContainerRuntime] = useState<'podman' | 'docker'>(
+    DEFAULT_CONTAINER_RUNTIME
+  );
   const [saving, setSaving] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -79,6 +82,7 @@ export function SecuritySettingsTab({
   const initialCommandsRef = useRef('');
   const initialReadDirectoriesRef = useRef(DEFAULT_ALLOWED_READ_DIRECTORIES.join('\n'));
   const initialWriteDirectoriesRef = useRef(DEFAULT_ALLOWED_WRITE_DIRECTORIES.join('\n'));
+  const initialRuntimeRef = useRef<'podman' | 'docker'>(DEFAULT_CONTAINER_RUNTIME);
   const lastSaveSignalRef = useRef<number | undefined>(saveSignal);
 
   useEffect(() => {
@@ -100,19 +104,23 @@ export function SecuritySettingsTab({
       : DEFAULT_ALLOWED_WRITE_DIRECTORIES;
     const readDirectoriesString = readDirectories.join('\n');
     const writeDirectoriesString = writeDirectories.join('\n');
+    const runtimeValue = currentSecurity?.containerRuntime === 'docker' ? 'docker' : 'podman';
 
     setCommandsInput(commandsString);
     setReadDirectoriesInput(readDirectoriesString);
     setWriteDirectoriesInput(writeDirectoriesString);
+    setContainerRuntime(runtimeValue);
     setSuccessMessage(null);
     setErrorMessage(null);
     initialCommandsRef.current = commandsString;
     initialReadDirectoriesRef.current = readDirectoriesString;
     initialWriteDirectoriesRef.current = writeDirectoriesString;
+    initialRuntimeRef.current = runtimeValue;
   }, [
     currentSecurity?.allowedCommands,
     currentSecurity?.allowedReadDirectories,
     currentSecurity?.allowedWriteDirectories,
+    currentSecurity?.containerRuntime,
     item.id,
   ]);
 
@@ -123,6 +131,7 @@ export function SecuritySettingsTab({
     setCommandsInput(DEFAULT_ALLOWED_COMMANDS.join('\n'));
     setReadDirectoriesInput(DEFAULT_ALLOWED_READ_DIRECTORIES.join('\n'));
     setWriteDirectoriesInput(DEFAULT_ALLOWED_WRITE_DIRECTORIES.join('\n'));
+    setContainerRuntime(DEFAULT_CONTAINER_RUNTIME);
     setSuccessMessage(null);
     setErrorMessage(null);
   }, [disabled]);
@@ -181,6 +190,7 @@ export function SecuritySettingsTab({
       allowedReadDirectories: mergedReadDirectories,
       allowedWriteDirectories: effectiveWriteDirectories,
       allowedCommands: effectiveCommands,
+      containerRuntime,
     };
 
     try {
@@ -189,6 +199,7 @@ export function SecuritySettingsTab({
       initialCommandsRef.current = commandsInput;
       initialReadDirectoriesRef.current = readDirectoriesInput;
       initialWriteDirectoriesRef.current = writeDirectoriesInput;
+      initialRuntimeRef.current = containerRuntime;
     } catch (error) {
       setErrorMessage('Failed to update security settings. Please try again.');
     } finally {
@@ -217,6 +228,7 @@ export function SecuritySettingsTab({
 
     const readList = currentSecurity?.allowedReadDirectories;
     const writeList = currentSecurity?.allowedWriteDirectories;
+    const runtime = currentSecurity?.containerRuntime === 'docker' ? 'Docker' : 'Podman';
 
     const directoryLabel = [
       readList?.includes('*')
@@ -231,11 +243,12 @@ export function SecuritySettingsTab({
           : 'Write: default',
     ].join(' • ');
 
-    return { commandLabel, directoryLabel };
+    return { commandLabel, directoryLabel, runtime };
   }, [
     currentSecurity?.allowedCommands,
     currentSecurity?.allowedReadDirectories,
     currentSecurity?.allowedWriteDirectories,
+    currentSecurity?.containerRuntime,
   ]);
 
   const normalizeMultiline = useCallback((value: string) => {
@@ -256,9 +269,10 @@ export function SecuritySettingsTab({
     return (
       JSON.stringify(nextCommands) !== JSON.stringify(currentCommands) ||
       JSON.stringify(nextReadDirectories) !== JSON.stringify(currentReadDirectories) ||
-      JSON.stringify(nextWriteDirectories) !== JSON.stringify(currentWriteDirectories)
+      JSON.stringify(nextWriteDirectories) !== JSON.stringify(currentWriteDirectories) ||
+      containerRuntime !== initialRuntimeRef.current
     );
-  }, [commandsInput, normalizeMultiline, readDirectoriesInput, writeDirectoriesInput]);
+  }, [commandsInput, containerRuntime, normalizeMultiline, readDirectoriesInput, writeDirectoriesInput]);
 
   useEffect(() => {
     onDirtyChange?.(hasPendingChanges);
@@ -280,6 +294,7 @@ export function SecuritySettingsTab({
       setCommandsInput(initialCommandsRef.current);
       setReadDirectoriesInput(initialReadDirectoriesRef.current);
       setWriteDirectoriesInput(initialWriteDirectoriesRef.current);
+      setContainerRuntime(initialRuntimeRef.current);
       setSuccessMessage(null);
       setErrorMessage(null);
       lastResetSignalRef.current = resetSignal;
@@ -315,6 +330,9 @@ export function SecuritySettingsTab({
       <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
         {securitySummary.directoryLabel}
       </div>
+      <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+        Runtime: {securitySummary.runtime}
+      </div>
     </div>
   );
 
@@ -342,6 +360,26 @@ export function SecuritySettingsTab({
                     </div>
                   </div>
                 </div>
+
+                <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                  Container runtime
+                </label>
+                <select
+                  value={containerRuntime}
+                  onChange={event => {
+                    setContainerRuntime(event.target.value as 'podman' | 'docker');
+                    setSuccessMessage(null);
+                    setErrorMessage(null);
+                  }}
+                  className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-600 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed disabled:bg-neutral-200 dark:disabled:bg-neutral-800"
+                  disabled={disabled}
+                >
+                  <option value="podman">Podman (default)</option>
+                  <option value="docker">Docker</option>
+                </select>
+                <p className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+                  Select the container engine to use when this profile runs in container mode.
+                </p>
 
                 <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
                   Allowed commands (one per line)
