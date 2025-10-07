@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 // Import path-to-regexp for parameter matching (v6.x ES6 modules)
-import { pathToRegexp } from 'path-to-regexp';
+import { pathToRegexp, type Keys } from 'path-to-regexp';
 
 export interface RouteDefinition {
   path: string;
@@ -19,7 +19,7 @@ export class RouteRegistry {
   private static instance: RouteRegistry;
   private routes = new Map<string, RouteDefinition>();
   // Cache compiled regexes for performance
-  private compiledRoutes = new Map<string, { regex: RegExp; keys: any[] }>();
+  private compiledRoutes = new Map<string, { regex: RegExp; keys: Keys }>();
 
   static getInstance(): RouteRegistry {
     if (!RouteRegistry.instance) {
@@ -36,9 +36,8 @@ export class RouteRegistry {
     this.routes.set(key, definition);
 
     // Compile the regex for parameter matching and cache it
-    const keys: any[] = [];
-    const regex = pathToRegexp(path, keys);
-    this.compiledRoutes.set(key, { regex, keys });
+    const { regexp, keys } = pathToRegexp(path);
+    this.compiledRoutes.set(key, { regex: regexp, keys });
   }
 
   /**
