@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 
-import { Clock, Terminal, X } from 'lucide-react';
+import { Terminal, Timer, X } from 'lucide-react';
 
-import { typography } from '../../../../components/layouts';
+import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import api from '../../../../hooks/api';
 
 interface TerminalProfile {
@@ -47,6 +47,11 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
   const [isClosingAll, setIsClosingAll] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [sessionsPerPage] = useState(10);
+
+  const activeSessionCount = useMemo(
+    () => sessions.filter(session => session.status === 'active').length,
+    [sessions]
+  );
 
   useEffect(() => {
     loadSessionHistory();
@@ -147,157 +152,173 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
     }
   };
 
-  // Pagination logic
   const indexOfLastSession = currentPage * sessionsPerPage;
   const indexOfFirstSession = indexOfLastSession - sessionsPerPage;
   const currentSessions = sessions.slice(indexOfFirstSession, indexOfLastSession);
-  const totalPages = Math.ceil(sessions.length / sessionsPerPage);
+  const totalPages = Math.max(1, Math.ceil(Math.max(sessions.length, 1) / sessionsPerPage));
 
-  // Group sessions by folder for organization
-  const sessionsByFolder = currentSessions.reduce(
-    (acc, session) => {
-      const folder = session.folder || 'Unknown';
+  const sessionsByFolder = useMemo(() => {
+    return currentSessions.reduce((acc, session) => {
+      const folder = session.folder || 'Terminal sessions';
       if (!acc[folder]) {
         acc[folder] = [];
       }
       acc[folder].push(session);
       return acc;
-    },
-    {} as Record<string, SessionHistoryEntry[]>
+    }, {} as Record<string, SessionHistoryEntry[]>);
+  }, [currentSessions]);
+
+  const headerActions = (
+    <div className="flex items-center gap-3">
+      <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
+        {activeSessionCount} active
+      </span>
+      <button
+        onClick={handleCloseAllTerminals}
+        disabled={isClosingAll || activeSessionCount === 0}
+        className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-sm font-medium text-rose-600 transition-colors hover:border-rose-300 hover:bg-rose-100 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-100 disabled:text-neutral-400 dark:border-rose-500/40 dark:bg-rose-900/20 dark:text-rose-200 dark:hover:border-rose-400/60 dark:hover:bg-rose-900/30 dark:disabled:border-neutral-700 dark:disabled:bg-neutral-800 dark:disabled:text-neutral-600"
+      >
+        <X size={16} />
+        {isClosingAll ? 'Closing…' : 'Close all'}
+      </button>
+    </div>
   );
 
   return (
-    <div className={typography.container}>
-      <div className={typography.section}>
-        <div className="flex justify-between items-center mb-4">
-          <h3 className={typography.sectionHeader}>
-            <Clock size={20} className="text-purple-500" />
-            Session History
-          </h3>
-          <button
-            onClick={handleCloseAllTerminals}
-            disabled={isClosingAll || sessions.filter(s => s.status === 'active').length === 0}
-            className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-red-600 hover:text-red-700 disabled:text-neutral-400 disabled:cursor-not-allowed border border-red-300 hover:border-red-400 disabled:border-neutral-300 rounded-lg transition-colors"
-          >
-            <X size={16} />
-            {isClosingAll ? 'Closing...' : 'Close All'}
-          </button>
-        </div>
-
+    <div className="space-y-6 py-8">
+      <DetailSectionCard
+        title="Session history"
+        description="Inspect recent terminal sessions launched from this profile."
+        headerRight={headerActions}
+      >
         {loading ? (
-          <div className="flex items-center justify-center py-8">
-            <div className="w-5 h-5 border-2 border-purple-500 border-t-transparent rounded-full animate-spin"></div>
-            <span className="ml-2 text-neutral-600 dark:text-neutral-400">Loading sessions...</span>
+          <div className="flex items-center gap-3 text-sm text-neutral-500 dark:text-neutral-400">
+            <div className="h-4 w-4 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
+            Loading sessions…
           </div>
         ) : sessions.length === 0 ? (
-          <div className={typography.emptyState.container}>
-            <Clock className={typography.emptyState.icon} />
-            <h4 className={typography.emptyState.title}>No Sessions Yet</h4>
-            <p className={typography.emptyState.description}>
-              This terminal profile has not been used yet. Launch it to start your first session.
-            </p>
+          <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-neutral-200/80 bg-neutral-50/80 px-6 py-10 text-center text-sm text-neutral-500 dark:border-neutral-700/60 dark:bg-neutral-900/30 dark:text-neutral-400">
+            <Terminal size={28} />
+            <div>
+              <div className="text-sm font-medium text-neutral-700 dark:text-neutral-200">
+                No sessions yet
+              </div>
+              <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                Launch this profile to start tracking terminal history.
+              </p>
+            </div>
           </div>
         ) : (
-          <>
-            <div className="space-y-4">
-              {Object.entries(sessionsByFolder).map(([folder, folderSessions]) => (
-                <div key={folder} className="space-y-3">
-                  <h4 className="text-sm font-medium text-neutral-700 dark:text-neutral-300 border-b border-neutral-200 dark:border-neutral-700 pb-1">
-                    📁 {folder}
-                  </h4>
+          <div className="space-y-6">
+            {Object.entries(sessionsByFolder).map(([folder, folderSessions]) => (
+              <div key={folder} className="space-y-3">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-neutral-100 text-base text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                    📁
+                  </span>
+                  <span className="text-sm font-medium normal-case text-neutral-700 dark:text-neutral-200">
+                    {folder}
+                  </span>
+                </div>
+
+                <div className="space-y-3">
                   {folderSessions.map(session => (
-                    <div key={session.id} className={typography.cardBordered}>
-                      <div className="flex items-center gap-4">
+                    <article
+                      key={session.id}
+                      className="flex flex-col gap-4 rounded-xl border border-neutral-200/70 bg-white/80 p-4 shadow-sm transition-colors hover:border-sky-300 hover:shadow-md dark:border-neutral-700/70 dark:bg-neutral-900/70 dark:hover:border-sky-500/40 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="flex flex-1 items-start gap-3">
                         <div
-                          className={`p-2 rounded-lg ${
+                          className={`flex h-10 w-10 items-center justify-center rounded-xl ${
                             session.status === 'active'
-                              ? 'bg-green-100 dark:bg-green-900/20'
-                              : 'bg-neutral-100 dark:bg-neutral-800'
+                              ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300'
+                              : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'
                           }`}
                         >
-                          <Terminal
-                            className={`w-5 h-5 ${
-                              session.status === 'active'
-                                ? 'text-green-600 dark:text-green-400'
-                                : 'text-neutral-600 dark:text-neutral-400'
-                            }`}
-                          />
+                          <Terminal className="h-5 w-5" />
                         </div>
 
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className={typography.fieldValueEmphasized}>
-                              {session.status === 'active' ? 'Active Session' : 'Previous Session'}
-                            </span>
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-neutral-800 dark:text-neutral-100">
+                            {session.status === 'active' ? 'Active session' : 'Previous session'}
                             {session.status === 'active' && (
-                              <span
-                                className={`px-2 py-1 rounded-full text-xs font-medium ${typography.tag.green}`}
-                              >
+                              <span className="inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
                                 Live
                               </span>
                             )}
                           </div>
-                          <div className={`${typography.small} mt-1`}>
+                          <div className="text-xs text-neutral-500 dark:text-neutral-400">
                             Started {formatRelativeTime(session.startTime)}
                           </div>
-                          <div className="mt-1 text-sm text-blue-600 dark:text-blue-400 font-mono">
+                          <div className="font-mono text-sm text-sky-600 dark:text-sky-400">
                             {session.command}
                           </div>
                         </div>
-
-                        <div className="text-right">
-                          <div className={typography.fieldValueEmphasized}>{session.duration}</div>
-                        </div>
                       </div>
-                    </div>
+
+                      <div className="flex flex-col items-start gap-1 text-sm text-neutral-600 dark:text-neutral-300 sm:items-end">
+                        <span className="font-medium text-neutral-800 dark:text-neutral-100">
+                          {session.duration}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400">
+                          <Timer size={12} />
+                          {session.status === 'active' ? 'Tracking live usage' : 'Session archived'}
+                        </span>
+                      </div>
+                    </article>
                   ))}
                 </div>
-              ))}
-            </div>
+              </div>
+            ))}
 
-            {/* Pagination */}
-            {totalPages > 1 && (
-              <div className="flex justify-center items-center gap-2 mt-6">
+            {sessions.length > sessionsPerPage ? (
+              <div className="flex items-center justify-between gap-3 text-sm text-neutral-500 dark:text-neutral-400">
                 <button
                   onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
                   disabled={currentPage === 1}
-                  className="px-3 py-2 text-sm border border-neutral-300 dark:border-neutral-600 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-neutral-50 dark:hover:bg-neutral-800"
+                  className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
                 >
                   Previous
                 </button>
-
-                <span className="px-3 py-2 text-sm text-neutral-600 dark:text-neutral-400">
-                  Page {currentPage} of {totalPages}
+                <span className="text-xs">
+                  Page {currentPage} of {Math.max(totalPages, 1)}
                 </span>
-
                 <button
                   onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
                   disabled={currentPage === totalPages}
-                  className="px-3 py-2 text-sm border border-neutral-300 dark:border-neutral-600 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-neutral-50 dark:hover:bg-neutral-800"
+                  className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
                 >
                   Next
                 </button>
               </div>
-            )}
-          </>
+            ) : null}
+          </div>
         )}
+      </DetailSectionCard>
 
-        <div>
-          <h3 className={typography.subsectionHeader}>Usage Statistics</h3>
-          <div className="grid grid-cols-2 gap-4">
-            <div className={typography.card}>
-              <div className={typography.small}>Total Sessions</div>
-              <div className={typography.largeValue}>{sessions.length}</div>
+      <DetailSectionCard
+        title="Usage overview"
+        description="Quick stats that show how heavily this profile is used."
+      >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70">
+            <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              Total sessions
             </div>
-            <div className={typography.card}>
-              <div className={typography.small}>Active Sessions</div>
-              <div className={typography.largeValue}>
-                {sessions.filter(s => s.status === 'active').length}
-              </div>
+            <div className="mt-2 text-2xl font-semibold text-neutral-800 dark:text-neutral-100">
+              {sessions.length}
+            </div>
+          </div>
+          <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70">
+            <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              Active sessions
+            </div>
+            <div className="mt-2 text-2xl font-semibold text-neutral-800 dark:text-neutral-100">
+              {activeSessionCount}
             </div>
           </div>
         </div>
-      </div>
+      </DetailSectionCard>
     </div>
   );
 }

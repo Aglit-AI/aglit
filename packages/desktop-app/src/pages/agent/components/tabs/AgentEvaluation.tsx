@@ -1038,7 +1038,7 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
       <div className="space-y-6 py-8">
         <DetailSectionCard
           title="Evaluation History"
-          description="Once this agent submits evaluations, trend data and detailed feedback will appear here."
+          description="Once this agent runs the Submit Evaluation tool, trend data and feedback summaries will appear here."
         >
           <div className="py-12 text-center">
             <BarChart3 className="mx-auto mb-4 h-16 w-16 text-neutral-400 dark:text-neutral-500" />
@@ -1046,11 +1046,10 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
               No Evaluations Yet
             </h3>
             <p className="mx-auto max-w-md text-sm text-neutral-600 dark:text-neutral-400">
-              When this agent has the Submit Evaluation tool, each task will include a confidence score and qualitative feedback.
+              When this agent records evaluations you&apos;ll see confidence scores, trend lines, and qualitative feedback in this tab.
             </p>
           </div>
         </DetailSectionCard>
-        {dialogs}
       </div>
     );
   }
@@ -1059,7 +1058,7 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
     <div className="space-y-6 py-8 h-full overflow-y-auto">
       <DetailSectionCard
         title="Weighted Average Score"
-        description={`A weighted score between 1-100 for ${agent.name} based on recent evaluation runs.`}
+        description={`A weighted score between 1-100 for ${agent.name} based on recent evaluations.`}
       >
         <div className="relative h-32">
           {chartData.length > 0 ? (
@@ -1188,11 +1187,11 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
       <DetailSectionCard
         title="Evaluation Feedback"
         description="Review feedback quickly and open detailed evaluation context."
-        className="overflow-hidden"
       >
-        <table className="min-w-full text-sm">
-          <thead className="bg-neutral-50 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 text-xs uppercase">
-            <tr>
+        <div className="overflow-x-auto">
+          <table className="min-w-full text-sm">
+            <thead className="bg-neutral-50 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 text-xs uppercase">
+              <tr>
                 <th className="px-4 py-3 text-left font-semibold">Feedback</th>
                 <th className="px-4 py-3 text-left font-semibold">Timestamp</th>
                 <th className="px-4 py-3 text-left font-semibold">Agent Version</th>
@@ -1256,7 +1255,7 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
 
         {/* Pagination controls for Feedback Table */}
         {totalPages > 1 && (
-          <div className="flex items-center justify-between px-6 py-3 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900/20">
+          <div className="mt-4 flex items-center justify-between rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-3 text-xs text-neutral-600 dark:border-neutral-700 dark:bg-neutral-900/20 dark:text-neutral-400">
             <div className="text-xs text-neutral-600 dark:text-neutral-400">
               Showing {(evaluationPage - 1) * evaluationPageSize + 1} to{' '}
               {Math.min(evaluationPage * evaluationPageSize, scoreTrend.length)} of{' '}
@@ -1285,15 +1284,7 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
         )}
       </DetailSectionCard>
 
-      {dialogs}
-    </div>
-  );
-}
-
-const dialogs = (
-  <>
-  </>
-);
+      <Dialog
         isOpen={detailsOpen}
         onClose={handleCloseDetails}
         title="Evaluation Details"

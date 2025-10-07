@@ -361,7 +361,7 @@ interface IntegrationsTabContentProps {
 }
 
 const IntegrationsTabContent = ({ item, onLaunchAgent }: IntegrationsTabContentProps) => (
-  <IntegrationsTab item={item} onLaunchAgent={onLaunchAgent} />
+  <IntegrationsTab item={item as any} onLaunchAgent={onLaunchAgent} />
 );
 
 // For the frontend, we'll use a different approach - let the shell handle path expansion
@@ -374,8 +374,8 @@ const IntegrationsTabContent = ({ item, onLaunchAgent }: IntegrationsTabContentP
 // Memoized Agent Card Component for performance
 
 // Helper function to get agent icon
-const getAgentIcon = (agent: Agent) => {
-  const initials = agent.name
+const getAgentIcon = (agent: Agent | AgentListItem) => {
+  const initials = (agent.name || 'Agent')
     .split(' ')
     .map(part => part.charAt(0))
     .join('')
@@ -495,7 +495,7 @@ export function AgentsPage() {
         createdAt: agent.createdAt || new Date().toISOString(),
         isActive: agent.remoteAccessEnabled ?? false,
         tags: categoryTags,
-      };
+      } as AgentListItem;
     });
   }, [backendAgents]);
 
@@ -907,7 +907,7 @@ export function AgentsPage() {
     if (!agentConfig?.toolIdToAgentSpecificToolContext) return allTools;
 
     return allTools.map(tool => {
-      const toolContext = agentConfig.toolIdToAgentSpecificToolContext[tool.id as ToolName];
+      const toolContext = agentConfig.toolIdToAgentSpecificToolContext?.[tool.id as ToolName];
       if (toolContext?.toolMetadata) {
         // Merge the enhanced schema data from agent's tool metadata
         return {
@@ -1122,11 +1122,11 @@ export function AgentsPage() {
       });
 
       // Sync local stores with the persisted agent
-      renameAgent(current.id, updatedAgent.name || updates.name);
-      setAgentDescription(current.id, updatedAgent.systemPrompt || updates.systemPrompt);
+      renameAgent(current.id, updatedAgent.name || updates.name || '');
+      setAgentDescription(current.id, updatedAgent.systemPrompt || updates.systemPrompt || '');
       setAgentShortDescription(
         current.id,
-        updatedAgent.shortDescription || updates.shortDescription
+        updatedAgent.shortDescription || updates.shortDescription || ''
       );
       setAgentPicture(current.id, updatedAgent.picture || updates.picture);
       setAgentCategories(current.id, updatedAgent.categories || updates.categories || []);
@@ -1301,10 +1301,10 @@ export function AgentsPage() {
         setEnhanceSessionAutoLaunch(false);
         // If user provided a custom prompt (from example phrase), prepend it to the enhancement prompt
         const basePrompt = buildAgentEnhancementPrompt({
-          agent: current,
+          agent: current as Agent,
           formData: detailsFormData,
           selectedTools: selected,
-          tools: enhancedTools,
+          tools: enhancedTools as MCPTool[],
           toolContexts: toolIdToAgentSpecificToolContext,
           securityConfig: agentConfig?.securityConfig ?? current.securityConfig,
           userQuery: userPrompt,
@@ -1781,10 +1781,10 @@ export function AgentsPage() {
                   if (!current) return;
                   try {
                     const newAgent = await createAgentMutation.mutateAsync({
-                      name: `${current.name} (Copy)`,
+                      name: `${current.name || 'Agent'} (Copy)`,
                       systemPrompt: current.systemPrompt || '',
-                      toolIds: current.toolIds || [],
-                      shortDescription: current.shortDescription || '',
+                      toolIds: (current.toolIds as string[]) || [],
+                      shortDescription: (current as any).shortDescription || '',
                       categories: current.categories || [],
                       securityConfig: current.securityConfig || {},
                       examplePhrases: current.examplePhrases || [],

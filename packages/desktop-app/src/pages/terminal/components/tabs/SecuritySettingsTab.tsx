@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { TerminalSecuritySettings } from '@aglit-ai/types';
 import { AlertCircle, CheckCircle, HelpCircle, RotateCcw } from 'lucide-react';
 
-import { typography } from '../../../../components/layouts';
+import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 
 interface TerminalProfile {
   id: string;
@@ -303,168 +303,191 @@ export function SecuritySettingsTab({
     }
   }, [saveSignal, disabled, handleSave]);
 
+  const headerSummary = (
+    <div className="hidden rounded-2xl border border-neutral-200/70 bg-white/80 px-5 py-4 text-left text-xs text-neutral-500 shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70 dark:text-neutral-300 lg:block">
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400 dark:text-neutral-500">
+        Current policy
+      </div>
+      <div className="mt-1 text-sm font-semibold text-neutral-800 dark:text-neutral-100">
+        {securitySummary.commandLabel}
+      </div>
+      <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+        {securitySummary.directoryLabel}
+      </div>
+    </div>
+  );
+
   return (
-    <div className={typography.container}>
-      <div className={typography.section}>
-        <div className="space-y-4">
-          <div>
-            <div className={typography.fieldValueEmphasized}>Security Configuration</div>
-            <p className={`${typography.small} mt-1`}>
-              Define the sandbox rules that apply whenever this profile launches a terminal session.
-            </p>
-            <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
-              {securitySummary.commandLabel} • {securitySummary.directoryLabel}
-            </div>
-          </div>
-
-          <div className="bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 rounded-xl p-4 space-y-4">
-            <div>
-              <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
-                Allowed Commands (one per line)
-              </label>
-              <textarea
-                value={commandsInput}
-                onChange={event => {
-                  setCommandsInput(event.target.value);
-                  setSuccessMessage(null);
-                  setErrorMessage(null);
-                }}
-                placeholder="ls\nnpm\ngit"
-                rows={4}
-                className="w-full px-3 py-2 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:bg-neutral-200 dark:disabled:bg-neutral-800 disabled:cursor-not-allowed"
-                disabled={disabled}
-              />
-              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">
-                Leave blank to keep the default safe commands and list additional binaries to expand
-                the allowlist.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div className="space-y-6 py-8">
+      <DetailSectionCard
+        title="Sandbox controls"
+        description="Define the sandbox rules applied whenever this profile launches a terminal session."
+        headerRight={headerSummary}
+      >
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-5 shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70">
+            <div className="space-y-6">
               <div>
-                <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
-                  Allowed Read Directories (one per line)
+                <div className="flex flex-col gap-3 lg:hidden">
+                  <div className="rounded-2xl border border-neutral-200/70 bg-white px-4 py-3 text-xs text-neutral-500 shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70 dark:text-neutral-300">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400 dark:text-neutral-500">
+                      Current policy
+                    </div>
+                    <div className="mt-1 text-sm font-semibold text-neutral-800 dark:text-neutral-100">
+                      {securitySummary.commandLabel}
+                    </div>
+                    <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                      {securitySummary.directoryLabel}
+                    </div>
+                  </div>
+                </div>
+
+                <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                  Allowed commands (one per line)
                 </label>
                 <textarea
-                  value={readDirectoriesInput}
+                  value={commandsInput}
                   onChange={event => {
-                    setReadDirectoriesInput(event.target.value);
+                    setCommandsInput(event.target.value);
                     setSuccessMessage(null);
                     setErrorMessage(null);
                   }}
-                  placeholder={'${workspace}\n${session}\n~\n/tmp'}
+                  placeholder="ls\nnpm\ngit"
                   rows={4}
-                  className="w-full px-3 py-2 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:bg-neutral-200 dark:disabled:bg-neutral-800 disabled:cursor-not-allowed"
+                  className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-600 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed disabled:bg-neutral-200 dark:disabled:bg-neutral-800"
                   disabled={disabled}
                 />
-                <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1 flex flex-wrap items-center gap-2">
-                  <span className="flex items-center gap-1">
-                    <code className="font-mono">{'${workspace}'}</code>
-                    <span className="group relative inline-flex items-center">
-                      <HelpCircle
-                        className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
-                        aria-label="Workspace placeholder information"
-                      />
-                      <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 px-2 py-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 shadow-lg z-10">
-                        Expands to the root of your current project workspace.
-                      </span>
-                    </span>
-                  </span>
-                  <span>and</span>
-                  <span className="flex items-center gap-1">
-                    <code className="font-mono">{'${session}'}</code>
-                    <span className="group relative inline-flex items-center">
-                      <HelpCircle
-                        className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
-                        aria-label="Session placeholder information"
-                      />
-                      <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 px-2 py-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 shadow-lg z-10">
-                        Resolves to the isolated storage directory for this agent session.
-                      </span>
-                    </span>
-                  </span>
-                  <span>placeholders to scope what the agent can inspect.</span>
+                <p className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+                  Leave blank to keep the default safe commands and list additional binaries to expand the allowlist.
                 </p>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
-                  Allowed Write Directories (one per line)
-                </label>
-                <textarea
-                  value={writeDirectoriesInput}
-                  onChange={event => {
-                    setWriteDirectoriesInput(event.target.value);
-                    setSuccessMessage(null);
-                    setErrorMessage(null);
-                  }}
-                  placeholder={'${session}\n${session_tools}\n/tmp'}
-                  rows={4}
-                  className="w-full px-3 py-2 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:bg-neutral-200 dark:disabled:bg-neutral-800 disabled:cursor-not-allowed"
-                  disabled={disabled}
-                />
-                <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1 flex flex-wrap items-center gap-2">
-                  <span className="flex items-center gap-1">
-                    <code className="font-mono">{'${session}'}</code>
-                    <span className="group relative inline-flex items-center">
-                      <HelpCircle
-                        className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
-                        aria-label="Session placeholder information"
-                      />
-                      <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 px-2 py-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 shadow-lg z-10">
-                        Resolves to the isolated storage directory for this agent session.
+              <div className="grid gap-6 lg:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                    Allowed read directories (one per line)
+                  </label>
+                  <textarea
+                    value={readDirectoriesInput}
+                    onChange={event => {
+                      setReadDirectoriesInput(event.target.value);
+                      setSuccessMessage(null);
+                      setErrorMessage(null);
+                    }}
+                    placeholder={'${workspace}\n${session}\n~\n/tmp'}
+                    rows={4}
+                    className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-600 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed disabled:bg-neutral-200 dark:disabled:bg-neutral-800"
+                    disabled={disabled}
+                  />
+                  <p className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+                    <span className="flex items-center gap-1">
+                      <code className="font-mono">{'${workspace}'}</code>
+                      <span className="group relative inline-flex items-center">
+                        <HelpCircle
+                          className="h-3.5 w-3.5 cursor-help text-neutral-400 dark:text-neutral-500"
+                          aria-label="Workspace placeholder information"
+                        />
+                        <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 px-2 py-1 text-[10px] text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 dark:bg-neutral-100 dark:text-neutral-900">
+                          Expands to the root of your current project workspace.
+                        </span>
                       </span>
                     </span>
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <code className="font-mono">{'${session_tools}'}</code>
-                    <span className="group relative inline-flex items-center">
-                      <HelpCircle
-                        className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
-                        aria-label="Tool directory placeholder information"
-                      />
-                      <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 px-2 py-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 shadow-lg z-10">
-                        Points to ~/.aglit-ai/tools/&lt;session-id&gt; for the active session.
+                    <span>and</span>
+                    <span className="flex items-center gap-1">
+                      <code className="font-mono">{'${session}'}</code>
+                      <span className="group relative inline-flex items-center">
+                        <HelpCircle
+                          className="h-3.5 w-3.5 cursor-help text-neutral-400 dark:text-neutral-500"
+                          aria-label="Session placeholder information"
+                        />
+                        <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 px-2 py-1 text-[10px] text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 dark:bg-neutral-100 dark:text-neutral-900">
+                          Resolves to the isolated storage directory for this agent session.
+                        </span>
                       </span>
                     </span>
-                  </span>
-                  <span>to control where the agent can write output.</span>
-                </p>
-              </div>
-            </div>
+                    <span>placeholders to scope what the agent can inspect.</span>
+                  </p>
+                </div>
 
-            {!disabled && errorMessage && (
-              <div className={`${typography.infoBox.amber} flex items-center gap-2`}>
-                <AlertCircle className="w-4 h-4" />
-                <span className={typography.small}>{errorMessage}</span>
+                <div>
+                  <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                    Allowed write directories (one per line)
+                  </label>
+                  <textarea
+                    value={writeDirectoriesInput}
+                    onChange={event => {
+                      setWriteDirectoriesInput(event.target.value);
+                      setSuccessMessage(null);
+                      setErrorMessage(null);
+                    }}
+                    placeholder={'${session}\n${session_tools}\n/tmp'}
+                    rows={4}
+                    className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-600 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed disabled:bg-neutral-200 dark:disabled:bg-neutral-800"
+                    disabled={disabled}
+                  />
+                  <p className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+                    <span className="flex items-center gap-1">
+                      <code className="font-mono">{'${session}'}</code>
+                      <span className="group relative inline-flex items-center">
+                        <HelpCircle
+                          className="h-3.5 w-3.5 cursor-help text-neutral-400 dark:text-neutral-500"
+                          aria-label="Session placeholder information"
+                        />
+                        <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 px-2 py-1 text-[10px] text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 dark:bg-neutral-100 dark:text-neutral-900">
+                          Resolves to the isolated storage directory for this agent session.
+                        </span>
+                      </span>
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <code className="font-mono">{'${session_tools}'}</code>
+                      <span className="group relative inline-flex items-center">
+                        <HelpCircle
+                          className="h-3.5 w-3.5 cursor-help text-neutral-400 dark:text-neutral-500"
+                          aria-label="Tool directory placeholder information"
+                        />
+                        <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 px-2 py-1 text-[10px] text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 dark:bg-neutral-100 dark:text-neutral-900">
+                          Points to ~/.aglit-ai/tools/&lt;session-id&gt; for the active session.
+                        </span>
+                      </span>
+                    </span>
+                    <span>to control where the agent can write output.</span>
+                  </p>
+                </div>
               </div>
-            )}
 
-            {!disabled && successMessage && (
-              <div className={`${typography.infoBox.green} flex items-center gap-2`}>
-                <CheckCircle className="w-4 h-4" />
-                <span className={typography.small}>{successMessage}</span>
+              {!disabled && errorMessage ? (
+                <div className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:border-amber-500/60 dark:bg-amber-900/30 dark:text-amber-200">
+                  <AlertCircle className="h-4 w-4" />
+                  <span>{errorMessage}</span>
+                </div>
+              ) : null}
+
+              {!disabled && successMessage ? (
+                <div className="flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs text-emerald-700 dark:border-emerald-500/60 dark:bg-emerald-900/30 dark:text-emerald-200">
+                  <CheckCircle className="h-4 w-4" />
+                  <span>{successMessage}</span>
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={handleResetDefaults}
+                  disabled={saving || disabled}
+                  className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-medium transition-colors ${
+                    saving || disabled
+                      ? 'cursor-not-allowed border-neutral-200 text-neutral-400 dark:border-neutral-700 dark:text-neutral-600'
+                      : 'border-neutral-300 text-neutral-600 hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-300 dark:hover:bg-neutral-800'
+                  }`}
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Restore defaults
+                </button>
               </div>
-            )}
-
-            <div className="flex flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={handleResetDefaults}
-                disabled={saving || disabled}
-                className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium border rounded-lg transition-colors ${
-                  saving || disabled
-                    ? 'border-neutral-200 text-neutral-400 cursor-not-allowed dark:border-neutral-700 dark:text-neutral-600'
-                    : 'border-neutral-300 text-neutral-600 hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-300 dark:hover:bg-neutral-700'
-                }`}
-              >
-                <RotateCcw className="w-4 h-4" />
-                Restore Defaults
-              </button>
             </div>
           </div>
         </div>
-      </div>
+      </DetailSectionCard>
     </div>
   );
 }

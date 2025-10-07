@@ -141,3 +141,14 @@ export interface DefaultListItemProps<T extends BaseListItem> {
   icon?: React.ReactNode;
   showTags?: boolean;
 }
+
+// Footer action configuration
+export interface FooterAction {
+  id: string;
+  label: string;
+  icon?: React.ReactNode;
+  variant?: 'primary' | 'secondary' | 'danger';
+  disabled?: boolean;
+  loading?: boolean;
+  onClick: () => void;
+}
