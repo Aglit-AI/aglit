@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 
 const { exec } = require('child_process');
+const fs = require('fs');
 const os = require('os');
+
+const { ensureHomebrew } = require('./install-homebrew.js');
 
 class PodmanInstaller {
   constructor(options = {}) {
@@ -82,6 +85,13 @@ class PodmanInstaller {
   }
 
   async commandExists(command) {
+    if (command === 'brew' && this.platform === 'darwin') {
+      const brewCandidates = ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'];
+      if (brewCandidates.some(candidate => fs.existsSync(candidate))) {
+        return true;
+      }
+    }
+
     const check = this.platform === 'win32' ? `where ${command}` : `command -v ${command}`;
     const result = await this.runCommand(check, { quiet: true, allowFail: true });
     return result.code === 0;
@@ -130,9 +140,9 @@ class PodmanInstaller {
   }
 
   async installOnMac() {
-    const hasBrew = await this.commandExists('brew');
-    if (!hasBrew) {
-      this.warn('Homebrew not found; unable to install Podman automatically.');
+    const homebrewReady = await ensureHomebrew({ logPrefix: `${this.logPrefix}:homebrew` });
+    if (!homebrewReady) {
+      this.warn('Homebrew setup failed or was cancelled; unable to install Podman automatically.');
       this.warn('Install Homebrew from https://brew.sh/ or install Podman manually: https://podman.io/docs/installation');
       return false;
     }
