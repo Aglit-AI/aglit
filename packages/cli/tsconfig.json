@@ -15,16 +15,16 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "declaration": true,
-    "declarationMap": true,
-    "sourceMap": true,
+    "declarationMap": false,
+    "sourceMap": false,
     "moduleResolution": "Node",
     "resolveJsonModule": true,
     "baseUrl": ".",
     "paths": {
-      "@aglit-ai/api": ["../api/src"],
-      "@aglit-ai/api/*": ["../api/src/*"],
-      "@aglit-ai/types": ["../types/src"],
-      "@aglit-ai/types/*": ["../types/src/*"],
+      "@aglit-ai/api": ["../api/dist/index"],
+      "@aglit-ai/api/*": ["../api/dist/*"],
+      "@aglit-ai/types": ["../types/dist/index"],
+      "@aglit-ai/types/*": ["../types/dist/*"],
       "@modelcontextprotocol/sdk/client": [
         "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/client/index"
       ],
