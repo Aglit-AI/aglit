@@ -18,7 +18,7 @@ export interface TestInstallationInfo {
 
 export class CLITestHelper {
   private static getBinPath(): string {
-    return process.cwd() + '/packages/cli/bin/aglit.js';
+    return process.cwd() + '/packages/desktop-app/cli/bin/aglit.js';
   }
 
   static async executeCLI(options: TestCLIOptions): Promise<{

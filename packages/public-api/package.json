@@ -29,7 +29,7 @@
   "author": "Aglit AI",
   "license": "UNLICENSED",
   "dependencies": {
-    "@aglit-ai/api": "file:../api",
+    "@aglit-ai/api": "file:../desktop-app/api",
     "@aglit-ai/types": "file:../types",
     "commitlint": "^20.1.0",
     "hono": "^4.9.8",

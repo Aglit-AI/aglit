@@ -7,7 +7,7 @@ const rootDir = path.resolve(__dirname, '..');
 const sourcePath = path.join(rootDir, 'packages/types/src/task-interface-reference.ts');
 const targets = [
   path.join(rootDir, 'packages/desktop-app/src/generated/task-interface-reference.ts'),
-  path.join(rootDir, 'packages/api/src/generated/task-interface-reference.ts')
+  path.join(rootDir, 'packages/desktop-app/api/src/generated/task-interface-reference.ts')
 ];
 
 const writeModule = () => {

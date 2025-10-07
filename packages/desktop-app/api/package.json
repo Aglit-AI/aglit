@@ -11,7 +11,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "prebuild": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-task-interface.js && node ../../scripts/sync-tool-interface.js",
+    "prebuild": "node ../../../scripts/sync-agent-interface.js && node ../../../scripts/sync-task-interface.js && node ../../../scripts/sync-tool-interface.js",
     "build": "tsc",
     "postbuild": "node scripts/setup-python-deps.js && node scripts/copy-runtime-assets.js",
     "build:watch": "tsc --watch",
@@ -22,8 +22,8 @@
     "prepack": "rimraf dist && npm run build"
   },
   "dependencies": {
-    "@aglit-ai/crypto": "file:../crypto",
-    "@aglit-ai/types": "file:../types",
+    "@aglit-ai/crypto": "file:../../crypto",
+    "@aglit-ai/types": "file:../../types",
     "@anthropic-ai/claude-code": "^1.0.127",
     "@types/better-sqlite3": "^7.6.13",
     "adm-zip": "^0.5.16",

@@ -5,7 +5,7 @@ const { spawnSync } = require('child_process');
 const path = require('path');
 
 const projectRoot = path.resolve(__dirname, '..', '..', '..');
-const apiDistIndex = path.join(projectRoot, 'packages', 'api', 'dist', 'index.js');
+const apiDistIndex = path.join(projectRoot, 'packages', 'desktop-app', 'api', 'dist', 'index.js');
 
 function buildApiPackage() {
   console.log('[ensure-api-build] Building @aglit-ai/api...');

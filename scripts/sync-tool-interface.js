@@ -8,7 +8,7 @@ const schemaPath = path.join(rootDir, 'packages/types/schema/tool-config.schema.
 const typeOutputPath = path.join(rootDir, 'packages/types/src/generated/tool-builder-input.ts');
 const referenceTargets = [
   path.join(rootDir, 'packages/desktop-app/src/generated/tool-interface-reference.ts'),
-  path.join(rootDir, 'packages/api/src/generated/tool-interface-reference.ts')
+  path.join(rootDir, 'packages/desktop-app/api/src/generated/tool-interface-reference.ts')
 ];
 
 const optional = (property, schema) => !((schema.required || []).includes(property));

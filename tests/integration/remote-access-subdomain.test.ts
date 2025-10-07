@@ -4,8 +4,8 @@
  */
 
 import { describe, test, expect, beforeAll, afterAll, beforeEach } from '@jest/globals';
-import { RemoteAccessService } from '../../packages/api/src/services';
-import { MockCloudflareWorkersService } from '../../packages/api/src/services/tests/security/domain-verification/mock-cloudflare-workers-service';
+import { RemoteAccessService } from '../../packages/desktop-app/api/src/services';
+import { MockCloudflareWorkersService } from '../../packages/desktop-app/api/src/services/tests/security/domain-verification/mock-cloudflare-workers-service';
 import { StorageManager } from '../../packages/types/src';
 import * as crypto from 'crypto';
 import * as fs from 'fs';

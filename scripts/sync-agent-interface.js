@@ -6,7 +6,7 @@ const rootDir = path.resolve(__dirname, '..');
 const schemaPath = path.join(rootDir, 'packages/types/schema/agent-config.schema.json');
 const generatedTypePath = path.join(rootDir, 'packages/types/src/generated/agent-interface.ts');
 const toolIdsOutputPath = path.join(rootDir, 'packages/types/src/generated/tool-ids.ts');
-const providersRoot = path.join(rootDir, 'packages/api/src/services/tool');
+const providersRoot = path.join(rootDir, 'packages/desktop-app/api/src/services/tool');
 const providerDirectories = [
   path.join(providersRoot, 'first-party-providers'),
   path.join(providersRoot, 'third-party-providers'),
@@ -14,7 +14,7 @@ const providerDirectories = [
 ].filter((dir) => fs.existsSync(dir));
 const referenceTargets = [
   path.join(rootDir, 'packages/desktop-app/src/generated/agent-interface-reference.ts'),
-  path.join(rootDir, 'packages/api/src/generated/agent-interface-reference.ts')
+  path.join(rootDir, 'packages/desktop-app/api/src/generated/agent-interface-reference.ts')
 ];
 
 // Temporary manual tool IDs that should be migrated to actual provider implementations.

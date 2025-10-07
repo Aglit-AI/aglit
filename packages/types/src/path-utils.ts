@@ -143,7 +143,7 @@ export class PathManager {
 
     for (const basePath of baseCandidates) {
       candidatePaths.push(
-        path.join(basePath, 'packages/api/dist/standalone/mcp-stdio-server.js'),
+        path.join(basePath, 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
         path.join(basePath, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
         path.join(basePath, 'app.asar/node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js')
       );
@@ -151,7 +151,7 @@ export class PathManager {
 
     // Ensure legacy relative paths remain as final fallbacks
     candidatePaths.push(
-      path.resolve('packages/api/dist/standalone/mcp-stdio-server.js'),
+      path.resolve('packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
       path.resolve('node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js')
     );
 
@@ -187,13 +187,13 @@ export class PathManager {
     if (process.env.NODE_ENV === 'development' || this.findWorkspaceRoot() !== null) {
       // If running from desktop-app package directory
       if (cwd.includes('/packages/desktop-app')) {
-        const relativePath = '../api/dist/standalone/mcp-stdio-server.js';
+        const relativePath = 'api/dist/standalone/mcp-stdio-server.js';
         console.log('🔍 [Path Detection] Using desktop-app relative MCP path for Claude Desktop:', relativePath);
         return relativePath;
       }
 
       // If running from monorepo root
-      const relativePath = 'packages/api/dist/standalone/mcp-stdio-server.js';
+      const relativePath = 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js';
       console.log('🔍 [Path Detection] Using monorepo root relative MCP path for Claude Desktop:', relativePath);
       return relativePath;
     }
@@ -281,7 +281,7 @@ export class PathManager {
 
     // Try different path patterns based on deployment scenario
     const candidatePaths = [
-      path.join(appPath, 'packages/cli/dist/index.js'),  // Development: monorepo structure
+      path.join(appPath, 'packages/desktop-app/cli/dist/index.js'),  // Development: monorepo structure
       path.join(appPath, 'node_modules/@aglit-ai/cli/dist/index.js'), // Production: installed package
       path.join(appPath, 'dist-electron/cli/index.js'), // Bundled: packaged app
     ];

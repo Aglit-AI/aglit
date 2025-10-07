@@ -2251,7 +2251,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         const shouldEmitCodexOutput = (value: string) => {
           const trimmed = value.trim();
           if (!trimmed) {
-            return true;
+            return false;
           }
 
           if (STATUS_LINE_REGEX.test(trimmed)) {
@@ -2280,12 +2280,15 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             return false;
           }
 
+          if (!trimmed.includes('[20')) {
+            return false;
+          }
+
           return true;
         };
 
         const handleStdoutChunk = (rawChunk: string) => {
           const strippedChunk = stripAnsi(rawChunk);
-
           if (isCodexProvider) {
             processCodexChunk(strippedChunk);
           }
@@ -2316,9 +2319,12 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
                   : normalizedLine;
 
                 safeWrite({
-                  type: 'output',
-                  data: `${normalizedLine}\n`,
-                  provider: effectiveProvider,
+                  type: 'message_added',
+                  message: {
+                    role: 'assistant',
+                    content: normalizedLine,
+                    timestamp: new Date(),
+                  },
                 });
               }
 
@@ -2326,7 +2332,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
               continue;
             }
 
-          // Parse JSON event
+            // Parse JSON event
             try {
               const event = JSON.parse(line);
 

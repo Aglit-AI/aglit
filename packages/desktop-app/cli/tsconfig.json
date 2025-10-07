@@ -1,5 +1,5 @@
 {
-  "extends": "../../tsconfig.base.json",
+  "extends": "../../../tsconfig.base.json",
   "compilerOptions": {
     "target": "ES2022",
     "module": "CommonJS",
@@ -21,15 +21,23 @@
     "resolveJsonModule": true,
     "baseUrl": ".",
     "paths": {
-      "@aglit-ai/api": ["../api/dist/index"],
-      "@aglit-ai/api/*": ["../api/dist/*"],
-      "@aglit-ai/types": ["../types/dist/index"],
-      "@aglit-ai/types/*": ["../types/dist/*"],
+      "@aglit-ai/api": [
+        "../api/dist/index"
+      ],
+      "@aglit-ai/api/*": [
+        "../api/dist/*"
+      ],
+      "@aglit-ai/types": [
+        "../../types/dist/index"
+      ],
+      "@aglit-ai/types/*": [
+        "../../types/dist/*"
+      ],
       "@modelcontextprotocol/sdk/client": [
-        "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/client/index"
+        "../../../node_modules/@modelcontextprotocol/sdk/dist/cjs/client/index"
       ],
       "@modelcontextprotocol/sdk/client/*": [
-        "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/client/*"
+        "../../../node_modules/@modelcontextprotocol/sdk/dist/cjs/client/*"
       ]
     }
   },
