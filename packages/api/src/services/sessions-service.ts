@@ -34,7 +34,6 @@ export class SessionsService {
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager
   ) {
-    console.log('📚 [SessionHistoryService] Initialized for session history management');
   }
 
   /**
@@ -49,8 +48,6 @@ export class SessionsService {
       includeMessages = false,
       includeToolExecutions = false
     } = query;
-
-    console.log(`🔍 [SessionHistoryService] Scanning for recent conversations (limit: ${limit}${agentId ? `, agent: ${agentId}` : ''})`);
 
     // Scan all sessions
     const sessions = await this.scanAllSessions(agentId);
@@ -84,7 +81,6 @@ export class SessionsService {
 
     this.lastScanTime = new Date();
 
-    console.log(`✅ [SessionHistoryService] Found ${limitedConversations.length} conversations (total scanned: ${sessions.length})`);
 
     return {
       conversations: limitedConversations,
@@ -100,13 +96,6 @@ export class SessionsService {
   async getConversationById(sessionId: string, agentId: string): Promise<SessionConversation | null> {
     const cacheKey = `${agentId}:${sessionId}`;
     const sessionPath = this.storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId]);
-
-    console.log(`🔍 [SessionHistoryService] Looking for session:`, {
-      sessionId,
-      agentId,
-      sessionPath,
-      exists: fs.existsSync(sessionPath)
-    });
 
     if (!fs.existsSync(sessionPath)) {
       console.warn(`⚠️  [SessionHistoryService] Session not found: ${sessionPath}`);
@@ -413,7 +402,6 @@ export class SessionsService {
               provider,
               approvalStatus: approvalStatus || (entry.content === 'PENDING_APPROVAL' ? 'pending' : undefined)
             };
-            console.log(`📝 [SessionHistoryService] Loaded tool: ${toolRecord.toolName} with args:`, toolRecord.arguments);
 
             const executionId = toolRecord.id;
             const existingIndex = executionId ? indexById.get(executionId) : undefined;
@@ -545,14 +533,10 @@ export class SessionsService {
     const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
     const messages: SessionMessage[] = [];
 
-    console.log(`📂 [SessionHistoryService] Loading messages from: ${conversationLogPath}`);
-    console.log(`📂 [SessionHistoryService] File exists: ${fs.existsSync(conversationLogPath)}`);
-
     if (fs.existsSync(conversationLogPath)) {
       // Parse conversation.jsonl if it exists
       const content = fs.readFileSync(conversationLogPath, 'utf-8');
       const lines = content.trim().split('\n').filter(line => line.trim());
-      console.log(`📂 [SessionHistoryService] Found ${lines.length} lines in conversation.jsonl`);
 
       for (const line of lines) {
         try {
@@ -567,16 +551,11 @@ export class SessionsService {
             timestamp: new Date(entry.timestamp),
             toolUseId: entry.metadata?.toolUse
           };
-          if (entry.role === 'system') {
-            console.log(`📝 [SessionHistoryService] Loaded system message (${entry.content.substring(0, 50)}...)`);
-          }
           messages.push(message);
-          console.log(`📝 [SessionHistoryService] Added ${entry.role} message to array (total: ${messages.length})`);
         } catch (error) {
           console.warn(`⚠️  [SessionHistoryService] Failed to parse conversation log line:`, error);
         }
       }
-      console.log(`📊 [SessionHistoryService] Loaded ${messages.length} total messages from conversation.jsonl`);
     } else {
       console.log(`⚠️  [SessionHistoryService] conversation.jsonl does not exist`);
     }
@@ -766,7 +745,6 @@ export class SessionsService {
   async refreshSession(agentId: string, sessionId: string): Promise<void> {
     const cacheKey = `${agentId}:${sessionId}`;
     this.conversationCache.delete(cacheKey);
-    console.log(`🔄 [SessionHistoryService] Refreshed session: ${cacheKey}`);
   }
 
   /**
