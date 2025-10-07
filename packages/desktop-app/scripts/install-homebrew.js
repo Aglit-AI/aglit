@@ -3,6 +3,7 @@
 const { exec } = require('child_process');
 const fs = require('fs');
 const os = require('os');
+const path = require('path');
 
 const BREW_PATH_CANDIDATES = [
   '/opt/homebrew/bin/brew',
@@ -25,6 +26,27 @@ class HomebrewInstaller {
 
   warn(message) {
     console.warn(`${this.logPrefix} ${message}`);
+  }
+
+  buildAppleScript(shellCommand) {
+    const escaped = shellCommand.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    return `do shell script "${escaped}" with administrator privileges`;
+  }
+
+  async runWithPrivileges(shellCommand, options = {}) {
+    const scriptContent = this.buildAppleScript(shellCommand);
+    const tmpPath = path.join(os.tmpdir(), `aglit-homebrew-${Date.now()}-${Math.random().toString(36).slice(2)}.applescript`);
+
+    try {
+      fs.writeFileSync(tmpPath, scriptContent, 'utf8');
+      return await this.runCommand(`osascript ${tmpPath}`, options);
+    } finally {
+      try {
+        fs.unlinkSync(tmpPath);
+      } catch (error) {
+        // ignore cleanup errors
+      }
+    }
   }
 
   async runCommand(command, options = {}) {
@@ -108,11 +130,9 @@ class HomebrewInstaller {
   }
 
   async installOnMac() {
-    const installCommand = 'NONINTERACTIVE=1 /bin/bash -c \\\"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\\\"';
-    const osaCommand = `osascript -e 'do shell script "${installCommand}" with administrator privileges'`;
-
     this.log('Requesting administrator privileges to install Homebrew…');
-    const result = await this.runCommand(osaCommand, { allowFail: true });
+    const installCommand = 'NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"';
+    const result = await this.runWithPrivileges(installCommand, { allowFail: true });
 
     if (result.code === 0) {
       await this.ensurePathExport();

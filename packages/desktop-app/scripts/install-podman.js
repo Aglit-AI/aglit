@@ -3,8 +3,9 @@
 const { exec } = require('child_process');
 const fs = require('fs');
 const os = require('os');
+const path = require('path');
 
-const { ensureHomebrew } = require('./install-homebrew.js');
+const { ensureHomebrew, HomebrewInstaller } = require('./install-homebrew.js');
 
 class PodmanInstaller {
   constructor(options = {}) {
@@ -16,6 +17,7 @@ class PodmanInstaller {
       ...options,
     };
     this.logPrefix = this.options.logPrefix;
+    this.homebrewHelper = null;
   }
 
   log(message) {
@@ -139,7 +141,45 @@ class PodmanInstaller {
     return false;
   }
 
-  async installOnMac() {
+  getHomebrewHelper() {
+    if (!this.homebrewHelper) {
+      this.homebrewHelper = new HomebrewInstaller({ logPrefix: `${this.logPrefix}:homebrew` });
+    }
+    return this.homebrewHelper;
+  }
+
+  async fixHomebrewPermissions() {
+    const helper = this.getHomebrewHelper();
+    const username = os.userInfo().username;
+    const candidates = [
+      path.join(os.homedir(), 'Library', 'Caches', 'Homebrew'),
+      path.join(os.homedir(), 'Library', 'Logs', 'Homebrew'),
+      '/opt/homebrew'
+    ];
+
+    const existing = candidates.filter(dir => fs.existsSync(dir));
+
+    if (existing.length === 0) {
+      return false;
+    }
+
+    const quoted = existing.map(dir => `"${dir.replace(/"/g, '\\"')}"`).join(' ');
+    const command = `mkdir -p ${quoted} && chown -R ${username} ${quoted} && chmod -R ug+rwX ${quoted}`;
+
+    this.log('Fixing Homebrew directory permissions...');
+    const result = await helper.runWithPrivileges(command, { allowFail: true });
+    if (result.code === 0) {
+      this.log('Homebrew permissions repaired.');
+      return true;
+    }
+
+    this.warn('Failed to repair Homebrew permissions automatically.');
+    return false;
+  }
+
+  async installOnMac(options = {}) {
+    const { retriedPermissions = false } = options;
+
     const homebrewReady = await ensureHomebrew({ logPrefix: `${this.logPrefix}:homebrew` });
     if (!homebrewReady) {
       this.warn('Homebrew setup failed or was cancelled; unable to install Podman automatically.');
@@ -155,6 +195,14 @@ class PodmanInstaller {
       if (/already installed/i.test(combined)) {
         this.log('Podman already installed via Homebrew.');
         return true;
+      }
+
+      if (!retriedPermissions && /not writable by your user/i.test(combined)) {
+        const fixed = await this.fixHomebrewPermissions();
+        if (fixed) {
+          this.log('Retrying Podman installation after repairing Homebrew permissions...');
+          return this.installOnMac({ retriedPermissions: true });
+        }
       }
 
       this.warn(`Homebrew installation returned code ${installResult.code}. Attempting brew upgrade...`);

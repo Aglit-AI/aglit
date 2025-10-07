@@ -2,6 +2,7 @@ import { spawn } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { PathManager } from '@aglit-ai/types';
 
 const VENV_DIR = path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'piper-tts');
 const VENV_PYTHON = path.join(VENV_DIR, 'bin', 'python3');
@@ -24,6 +25,108 @@ export const AVAILABLE_VOICES: Record<string, string> = {
 const DEFAULT_VOICE = 'en-US-male';
 
 let setupPromise: Promise<void> | null = null;
+let pythonEnsurePromise: Promise<boolean> | null = null;
+
+interface PythonCommand {
+  executable: string;
+  prefixArgs: string[];
+}
+
+function resolvePythonInstallerPath(): string | null {
+  const candidates: string[] = [];
+
+  try {
+    const appPath = PathManager.getAppInstallationPath();
+    candidates.push(path.join(appPath, 'scripts/install-python.js'));
+    candidates.push(path.join(appPath, '../scripts/install-python.js'));
+  } catch (error) {
+    // ignore
+  }
+
+  candidates.push(path.resolve(__dirname, '../../../../../../../../scripts/install-python.js'));
+  candidates.push(path.join(process.cwd(), 'scripts/install-python.js'));
+
+  for (const candidate of candidates) {
+    try {
+      if (candidate && fs.existsSync(candidate)) {
+        return candidate;
+      }
+    } catch (error) {
+      // ignore and try next
+    }
+  }
+
+  return null;
+}
+
+async function ensurePythonAvailable(): Promise<boolean> {
+  if (pythonEnsurePromise) {
+    return pythonEnsurePromise;
+  }
+
+  pythonEnsurePromise = (async () => {
+    try {
+      const installerPath = resolvePythonInstallerPath();
+      if (!installerPath) {
+        console.warn('⚠️ [PiperBridge] Python installer script not found; continuing without auto-install.');
+        return false;
+      }
+
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const installerModule = require(installerPath) as { ensurePython?: (options?: Record<string, unknown>) => Promise<boolean> };
+      if (typeof installerModule.ensurePython !== 'function') {
+        console.warn('⚠️ [PiperBridge] Python installer module missing ensurePython export.');
+        return false;
+      }
+
+      const success = await installerModule.ensurePython({ logPrefix: '[PythonInstaller:Piper]' });
+      if (!success) {
+        console.warn('⚠️ [PiperBridge] Python installer reported failure; Python may still be unavailable.');
+      }
+      return success;
+    } catch (error) {
+      console.warn('⚠️ [PiperBridge] Failed to ensure Python dependency:', error instanceof Error ? error.message : error);
+      return false;
+    }
+  })();
+
+  try {
+    return await pythonEnsurePromise;
+  } finally {
+    pythonEnsurePromise = null;
+  }
+}
+
+async function findPythonCommand(): Promise<PythonCommand | null> {
+  const candidates: PythonCommand[] = [];
+
+  if (process.env.PYTHON3) {
+    candidates.push({ executable: process.env.PYTHON3, prefixArgs: [] });
+  }
+
+  candidates.push({ executable: 'python3', prefixArgs: [] });
+  candidates.push({ executable: 'python', prefixArgs: [] });
+
+  if (process.platform === 'win32') {
+    candidates.push({ executable: 'py', prefixArgs: ['-3'] });
+  }
+
+  const seen = new Set<string>();
+
+  for (const candidate of candidates) {
+    if (seen.has(`${candidate.executable} ${candidate.prefixArgs.join(' ')}`)) {
+      continue;
+    }
+    seen.add(`${candidate.executable} ${candidate.prefixArgs.join(' ')}`);
+
+    const result = await runCommand(candidate.executable, [...candidate.prefixArgs, '--version'], 15000);
+    if (result.success) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
 
 async function ensurePiperEnvironment(): Promise<void> {
   // Return existing setup promise if already in progress
@@ -44,13 +147,14 @@ async function ensurePiperEnvironment(): Promise<void> {
     try {
       console.log('🔧 Setting up Piper TTS environment...');
 
-      // Find system Python
-      const systemPython = process.env.PYTHON3 || 'python3';
+      let pythonCommand = await findPythonCommand();
+      if (!pythonCommand) {
+        await ensurePythonAvailable();
+        pythonCommand = await findPythonCommand();
+      }
 
-      // Verify Python is available
-      const pythonCheck = await runCommand(systemPython, ['--version']);
-      if (!pythonCheck.success) {
-        throw new Error(`Python not found. Please install Python 3.8+ (tried: ${systemPython})`);
+      if (!pythonCommand) {
+        throw new Error('Python not found. Please install Python 3.8+ or enable automatic installation.');
       }
 
       // Create venv directory
@@ -58,7 +162,11 @@ async function ensurePiperEnvironment(): Promise<void> {
 
       // Create virtual environment
       console.log('📦 Creating virtual environment...');
-      const venvResult = await runCommand(systemPython, ['-m', 'venv', VENV_DIR]);
+      const venvResult = await runCommand(
+        pythonCommand.executable,
+        [...pythonCommand.prefixArgs, '-m', 'venv', VENV_DIR],
+        120000
+      );
       if (!venvResult.success) {
         throw new Error(`Failed to create virtual environment: ${venvResult.stderr}`);
       }
@@ -67,7 +175,8 @@ async function ensurePiperEnvironment(): Promise<void> {
       console.log('📥 Installing piper-tts (this may take a minute)...');
       const installResult = await runCommand(
         VENV_PYTHON,
-        ['-m', 'pip', 'install', '--quiet', 'piper-tts']
+        ['-m', 'pip', 'install', '--quiet', 'piper-tts'],
+        180000
       );
 
       if (!installResult.success) {
