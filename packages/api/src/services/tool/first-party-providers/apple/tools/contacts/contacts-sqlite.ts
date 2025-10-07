@@ -10,6 +10,7 @@ const CONTACT_DATABASE_FILENAMES = [
 ];
 
 const FALLBACK_CONTACT_NAME_PREFIX = 'Unknown Contact #';
+let contactsDatabasePathOverride: string | null = null;
 
 export interface ContactPhone {
   number: string;
@@ -103,7 +104,20 @@ export interface ContactsDatabaseStats {
   modifiedAt: Date;
 }
 
+export function setContactsDatabasePathOverride(pathOverride: string | null): void {
+  contactsDatabasePathOverride = pathOverride ? path.resolve(pathOverride) : null;
+}
+
 export function findContactsDatabasePath(): string | null {
+  const overrideCandidate = contactsDatabasePathOverride ?? process.env.AGLIT_CONTACTS_DB_PATH;
+  if (overrideCandidate && overrideCandidate.toString().trim().length > 0) {
+    const resolvedOverride = path.resolve(overrideCandidate.toString());
+    // If caller explicitly set override, let downstream code surface errors when file is missing
+    if (contactsDatabasePathOverride || fs.existsSync(resolvedOverride)) {
+      return resolvedOverride;
+    }
+  }
+
   if (!fs.existsSync(ADDRESS_BOOK_DIR)) {
     return null;
   }
@@ -293,8 +307,8 @@ function runContactQuery(options: ContactQueryOptions): ContactSummary[] {
       MAX(CASE WHEN p.ZISPRIMARY = 1 THEN COALESCE(p.ZLABEL, '') END) AS primaryPhoneLabel,
       MAX(CASE WHEN e.ZISPRIMARY = 1 THEN e.ZADDRESS END) AS primaryEmail,
       MAX(CASE WHEN e.ZISPRIMARY = 1 THEN COALESCE(e.ZLABEL, '') END) AS primaryEmailLabel,
-      GROUP_CONCAT(DISTINCT p.ZFULLNUMBER || '::' || COALESCE(p.ZLABEL, '') || '::' || COALESCE(p.ZISPRIMARY, 0), '||') AS phonesRaw,
-      GROUP_CONCAT(DISTINCT e.ZADDRESS || '::' || COALESCE(e.ZLABEL, '') || '::' || COALESCE(e.ZISPRIMARY, 0), '||') AS emailsRaw,
+      GROUP_CONCAT(p.ZFULLNUMBER || '::' || COALESCE(p.ZLABEL, '') || '::' || COALESCE(p.ZISPRIMARY, 0), '||') AS phonesRaw,
+      GROUP_CONCAT(e.ZADDRESS || '::' || COALESCE(e.ZLABEL, '') || '::' || COALESCE(e.ZISPRIMARY, 0), '||') AS emailsRaw,
       MAX(note.ZTEXT) AS noteText
     FROM ZABCDRECORD r
     LEFT JOIN ZABCDPHONENUMBER p ON p.ZOWNER = r.Z_PK
@@ -376,18 +390,34 @@ function parseContactItems(raw: string | null): ParsedItem[] {
     return [];
   }
 
-  return raw
-    .split('||')
-    .map(entry => entry.trim())
-    .filter(entry => entry.length > 0)
-    .map(entry => {
-      const [value = '', label = '', primaryFlag = '0'] = entry.split('::');
-      return {
-        value: value.trim(),
-        label: label.trim().length > 0 ? label.trim() : null,
-        isPrimary: primaryFlag === '1'
-      };
+  const seen = new Set<string>();
+  const items: ParsedItem[] = [];
+
+  for (const entry of raw.split('||')) {
+    const trimmed = entry.trim();
+    if (trimmed.length === 0) {
+      continue;
+    }
+
+    const [value = '', label = '', primaryFlag = '0'] = trimmed.split('::');
+    const normalizedValue = value.trim();
+    const normalizedLabel = label.trim().length > 0 ? label.trim() : null;
+    const isPrimary = primaryFlag === '1';
+    const key = `${normalizedValue.toLowerCase()}|${normalizedLabel?.toLowerCase() ?? ''}|${isPrimary ? '1' : '0'}`;
+
+    if (normalizedValue.length === 0 || seen.has(key)) {
+      continue;
+    }
+
+    seen.add(key);
+    items.push({
+      value: normalizedValue,
+      label: normalizedLabel,
+      isPrimary
     });
+  }
+
+  return items;
 }
 
 function buildDisplayName(row: ContactSummaryRow): string {

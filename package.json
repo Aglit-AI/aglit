@@ -81,7 +81,7 @@
     "ts-jest": "^29.4.3"
   },
   "lint-staged": {
-    "src/**/*.{ts,tsx,js,jsx}": [
+    "packages/**/*.{ts,tsx,js,jsx}": [
       "eslint --fix --quiet",
       "prettier --write"
     ],
