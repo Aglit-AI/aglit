@@ -6,11 +6,10 @@
   "types": "dist/index.d.ts",
   "files": ["dist", "package.json", "README.md", "LICENSE"],
   "scripts": {
-    "prebuild": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-task-interface.js && node ../../scripts/sync-tool-interface.js && node scripts/clean-transpiled-sources.js",
+    "prebuild": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-task-interface.js && node ../../scripts/sync-tool-interface.js",
     "build": "tsc",
     "postbuild": "node scripts/setup-python-deps.js && node scripts/copy-runtime-assets.js",
-    "clean:transpiled": "node scripts/clean-transpiled-sources.js",
-    "build:watch": "npm run prebuild && tsc --watch",
+    "build:watch": "tsc --watch",
     "type-check": "tsc --noEmit",
     "lint": "eslint src",
     "test": "jest",
