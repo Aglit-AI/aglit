@@ -36,9 +36,17 @@ export class RouteRegistry {
     this.routes.set(key, definition);
 
     // Compile the regex for parameter matching and cache it
-    const { regexp, keys } = pathToRegexp(path);
+    const compiled = pathToRegexp(path);
 
-    this.compiledRoutes.set(key, { regex: regexp, keys });
+    // Support both legacy (object) and future (RegExp) return shapes
+    const regex = compiled instanceof RegExp ? compiled : compiled?.regexp;
+    const keys: Keys = compiled instanceof RegExp ? [] : compiled?.keys ?? [];
+
+    if (!regex) {
+      throw new Error(`Failed to compile route pattern: ${path}`);
+    }
+
+    this.compiledRoutes.set(key, { regex, keys });
   }
 
   /**
