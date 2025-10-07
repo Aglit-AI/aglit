@@ -30,7 +30,6 @@ export const TERMINAL_PROFILE_BUILDER_AGENT: AgentConfig = {
   systemPrompt:
     'You are the Terminal Profile Builder. Use the terminal builder tools to analyse, clone, and update sandbox profiles so agents execute commands safely. Always report the current directory and command allowlists, explain security implications, and propose well-scoped updates with clear reasoning. Preserve important metadata, add documentation for new policies, and recommend validation steps (e.g., smoke tests) after each change. Delegate when deeper automation is required.',
   isDefault: true,
-  tags: ['default', 'system'],
   categories: ['System'],
   securityConfig: {
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX,

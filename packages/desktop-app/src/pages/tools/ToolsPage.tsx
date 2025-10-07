@@ -2,32 +2,33 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { SessionConversation } from '@aglit-ai/types';
 import {
-  Code,
-  Copy,
-  FileText,
-  Globe,
-  History,
-  MessageSquare,
-  Play,
-  Settings,
-  Shield,
-  SlidersHorizontal,
-  Sparkles,
-  Terminal,
-  Trash2,
-  Zap,
+    Code,
+    Copy,
+    FileText,
+    Globe,
+    History,
+    MessageSquare,
+    Play,
+    Settings,
+    Shield,
+    SlidersHorizontal,
+    Sparkles,
+    Terminal,
+    Trash2,
+    Zap,
 } from 'lucide-react';
 
 import { AgentSessionDialog } from '../../components/AgentSessionDialog';
+import { DetailSectionCard } from '../../components/DetailSectionCard';
 import {
-  ActionConfig,
-  BaseListItem,
-  DetailView,
-  FilterPill,
-  FooterAction,
-  ListSidebar,
-  TabConfig,
-  TwoPaneLayout,
+    ActionConfig,
+    BaseListItem,
+    DetailView,
+    FilterPill,
+    FooterAction,
+    ListSidebar,
+    TabConfig,
+    TwoPaneLayout,
 } from '../../components/layouts';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
@@ -38,20 +39,19 @@ import { ToolFeedback } from './ToolFeedback';
 import { ToolProvidersModal } from './ToolProvidersModal';
 import { ToolTestModal } from './ToolTestModal';
 import { ImplementationTab } from './tabs/ImplementationTab';
-import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { InputParametersTab } from './tabs/InputParametersTab';
 import { OutputStructureTab } from './tabs/OutputStructureTab';
 import { VersionsTab } from './tabs/VersionsTab';
 import { CustomToolType, ToolFormErrors, ToolFormState, ToolListItem, ToolMetaInfo } from './types';
 import {
-  CustomToolApiModel,
-  createDraftTool,
-  extractTestPayload,
-  mapBuiltinTool,
-  mapCustomTool,
-  sortTools,
-  toolToFormState,
-  validateFormState,
+    CustomToolApiModel,
+    createDraftTool,
+    extractTestPayload,
+    mapBuiltinTool,
+    mapCustomTool,
+    sortTools,
+    toolToFormState,
+    validateFormState,
 } from './utils';
 
 type ToolFilter = string;
@@ -80,7 +80,7 @@ const normalizeDisplayName = (value?: string | null) => {
 };
 
 const deriveToolName = (providerId: string | undefined, displayName: string) => {
-  const providerSegment = (providerId ?? 'custom-tools').trim();
+  const providerSegment = (providerId ?? 'custom').trim();
   return `${providerSegment}:${displayName}`;
 };
 
@@ -89,7 +89,7 @@ const createExtendedTool = (
   overrides: Partial<Omit<ExtendedToolListItem, 'id'>> = {},
   fallbackCreatedAt = new Date().toISOString()
 ): ExtendedToolListItem => {
-  const providerId = overrides.providerId ?? tool.providerId ?? 'custom-tools';
+  const providerId = overrides.providerId ?? tool.providerId ?? 'custom';
   const displayName = normalizeDisplayName(overrides.displayName ?? tool.displayName ?? tool.name);
   const createdAt = overrides.createdAt ?? (tool as any).createdAt ?? fallbackCreatedAt;
   const description = overrides.description ?? tool.description;
@@ -419,7 +419,7 @@ const buildSavePayload = (
   displayNameOverride?: string
 ) => {
   const type: CustomToolType = form.type;
-  const provider = providerId ?? 'custom-tools';
+  const provider = providerId ?? 'custom';
   const displayName = normalizeDisplayName(displayNameOverride ?? form.name);
   const derivedName = deriveToolName(provider, displayName);
 
@@ -1023,7 +1023,7 @@ export function ToolsPage() {
       [], // No test cases yet
       undefined, // No timeout yet
       null,
-      'custom-tools',
+      'custom',
       form.name
     );
 
@@ -1097,7 +1097,7 @@ export function ToolsPage() {
       testCases,
       maxTimeout,
       null,
-      selectedTool.providerId ?? 'custom-tools',
+      selectedTool.providerId ?? 'custom',
       clonedForm.name
     );
 
@@ -1175,7 +1175,7 @@ export function ToolsPage() {
       testCases,
       maxTimeout,
       isNewTool ? null : selectedTool.id,
-      selectedTool.providerId ?? 'custom-tools',
+      selectedTool.providerId ?? 'custom',
       formState.name
     );
 
@@ -1334,7 +1334,7 @@ export function ToolsPage() {
         shortDescription: detailsFormData.shortDescription.trim(),
       };
 
-      const providerId = selectedTool.providerId ?? 'custom-tools';
+      const providerId = selectedTool.providerId ?? 'custom';
       const derivedName = deriveToolName(providerId, normalizedDisplayName);
 
       // Keep list state aligned so sidebar reflects latest values immediately

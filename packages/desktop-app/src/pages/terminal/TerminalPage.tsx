@@ -146,6 +146,10 @@ const profileRequiresContainer = (profile: TerminalProfile | null | undefined): 
   const security = profile.settings?.securitySettings || profile.settings?.sandbox;
   if (!security) return false;
 
+  if (security.executionMode === 'container') {
+    return true;
+  }
+
   const commands = Array.isArray(security.allowedCommands) ? security.allowedCommands : [];
   const readDirs = Array.isArray(security.allowedReadDirectories)
     ? security.allowedReadDirectories
@@ -196,17 +200,6 @@ export function TerminalPage() {
   const [loading, setLoading] = useState(true);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [newProfileName, setNewProfileName] = useState('');
-  const [newProfileDescription, setNewProfileDescription] = useState('');
-  const [newProfileWorkingDir, setNewProfileWorkingDir] = useState('');
-  const [newProfileCategory, setNewProfileCategory] = useState('');
-  const [securityConfig, setSecurityConfig] = useState<TerminalSecuritySettings>(() => ({
-    allowedReadDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || [])],
-    allowedWriteDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || [])],
-    allowedCommands: [...(DEFAULT_SECURITY_CONFIG.allowedCommands || [])],
-    containerRuntime: DEFAULT_SECURITY_CONFIG.containerRuntime,
-  }));
   const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
   const [executionMode, setExecutionMode] = useState<'container' | 'unrestricted'>('unrestricted');
   const [profileInfoDirty, setProfileInfoDirty] = useState(false);
@@ -250,101 +243,55 @@ export function TerminalPage() {
     loadProfiles();
   }, [loadProfiles]);
 
-  const handleCreateProfile = async () => {
-    if (!newProfileName.trim()) {
-      return;
+  const handleQuickCreateProfile = useCallback(async () => {
+    const baseName = 'New Terminal Profile';
+    const existingNames = new Set(profiles.map(profile => profile.name));
+    let candidateName = baseName;
+    let suffix = 2;
+    while (existingNames.has(candidateName)) {
+      candidateName = `${baseName} ${suffix}`;
+      suffix += 1;
     }
 
+    const defaultSecurity: TerminalSecuritySettings = {
+      allowedReadDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || [])],
+      allowedWriteDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || [])],
+      allowedCommands: [...(DEFAULT_SECURITY_CONFIG.allowedCommands || [])],
+      containerRuntime: DEFAULT_SECURITY_CONFIG.containerRuntime,
+    };
+
     try {
-      const sanitizedReadDirectories = Array.from(
-        new Set(
-          (securityConfig.allowedReadDirectories || []).map(dir => dir.trim()).filter(Boolean)
-        )
-      );
-
-      const sanitizedWriteDirectories = Array.from(
-        new Set(
-          (securityConfig.allowedWriteDirectories || []).map(dir => dir.trim()).filter(Boolean)
-        )
-      );
-
-      if (sanitizedReadDirectories.length === 0) {
-        sanitizedReadDirectories.push(...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || []));
-      }
-
-      if (sanitizedWriteDirectories.length === 0) {
-        sanitizedWriteDirectories.push(...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || []));
-      }
-
-      const mergedReadDirectories = Array.from(
-        new Set([...sanitizedReadDirectories, ...sanitizedWriteDirectories])
-      );
-
-      const sanitizedCommands = securityConfig.allowedCommands
-        ? Array.from(new Set(securityConfig.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
-        : undefined;
-
-      const workingDirectory = newProfileWorkingDir.trim() || undefined;
-
-      const effectiveCommands = (() => {
-        if (!sanitizedCommands || sanitizedCommands.length === 0) {
-          return [...DEFAULT_ALLOWED_COMMANDS];
-        }
-
-        if (sanitizedCommands.includes('*')) {
-          return ['*'];
-        }
-
-        return sanitizedCommands;
-      })();
-
-      const categories = Array.from(
-        new Set(
-          newProfileCategory
-            .split(',')
-            .map(token => token.trim())
-            .filter(Boolean)
-        )
-      );
-
-      const profileData = {
-        name: newProfileName.trim(),
-        description: newProfileDescription.trim() || undefined,
-        categories,
-        settings: {
-          metadata: { categories },
-          securitySettings: {
-            ...(workingDirectory ? { workingDirectory } : {}),
-            allowedReadDirectories: mergedReadDirectories,
-            allowedWriteDirectories: sanitizedWriteDirectories,
-            allowedCommands: effectiveCommands,
-          },
-        },
-      };
-
-      await api.call({
+      const response = await api.call<{ profile?: TerminalProfile }>({
         method: 'POST',
         path: '/terminals/profiles',
-        body: profileData,
+        body: {
+          name: candidateName,
+          description: '',
+          settings: {
+            securitySettings: defaultSecurity,
+          },
+        },
       });
 
-      await loadProfiles();
+      const createdProfile = response?.profile
+        ? normalizeTerminalProfile(response.profile as TerminalProfile)
+        : null;
 
-      setNewProfileName('');
-      setNewProfileDescription('');
-      setNewProfileWorkingDir('');
-      setNewProfileCategory('');
-      setSecurityConfig({
-        allowedReadDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || [])],
-        allowedWriteDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || [])],
-        allowedCommands: [...(DEFAULT_SECURITY_CONFIG.allowedCommands || [])],
-      });
-      setShowCreateModal(false);
+      if (createdProfile) {
+        setProfiles(prev => {
+          const next = [...prev, createdProfile].sort((a, b) => a.name.localeCompare(b.name));
+          return next;
+        });
+        setSelectedProfileId(createdProfile.id);
+        toast.success('Terminal profile created.');
+      } else {
+        await loadProfiles();
+      }
     } catch (error) {
       console.error('Failed to create terminal profile:', error);
       toast.error('Failed to create terminal profile. Please try again.');
     }
-  };
+  }, [loadProfiles, profiles, toast]);
 
   const handleLaunchProfile = async (profileId: string) => {
     try {
@@ -939,8 +886,8 @@ export function TerminalPage() {
           filters={filters}
           activeFilter="all"
           onFilterChange={() => {}}
-          onCreateAction={() => setShowCreateModal(true)}
-          createButtonText="Create"
+          onCreateAction={handleQuickCreateProfile}
+          createButtonText="New profile"
           renderItem={renderListItem}
           emptyStateTitle="No terminal profiles yet"
           emptyStateDescription="Create your first terminal profile"
@@ -1056,6 +1003,25 @@ export function TerminalPage() {
                 </div>
 
                 <div className="space-y-4 bg-neutral-50 dark:bg-neutral-700/50 p-4 rounded-lg">
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
+                      Container Runtime
+                    </label>
+                    <select
+                      value={securityConfig.containerRuntime === 'docker' ? 'docker' : 'podman'}
+                      onChange={event =>
+                        setSecurityConfig(prev => ({
+                          ...prev,
+                          containerRuntime: event.target.value === 'docker' ? 'docker' : 'podman',
+                        }))
+                      }
+                      className="w-full px-2 py-1 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+                    >
+                      <option value="podman">Podman (default)</option>
+                      <option value="docker">Docker</option>
+                    </select>
+                  </div>
+
                   <div>
                     <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
                       Allowed Commands (one per line)

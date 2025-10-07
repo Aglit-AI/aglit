@@ -21,9 +21,12 @@
   "author": "Aglit AI",
   "license": "UNLICENSED",
   "dependencies": {
-    "@aglit-ai/types": "file:../types"
+    "@aglit-ai/types": "file:../types",
+    "commitlint": "^20.1.0"
   },
   "devDependencies": {
+    "@commitlint/cli": "^20.1.0",
+    "@commitlint/config-conventional": "^20.0.0",
     "@eslint/js": "^9.37.0",
     "@trivago/prettier-plugin-sort-imports": "^5.2.2",
     "@types/jest": "^29.5.5",

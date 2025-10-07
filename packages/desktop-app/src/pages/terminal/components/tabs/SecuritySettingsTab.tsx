@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { TerminalSecuritySettings } from '@aglit-ai/types';
 import { AlertCircle, CheckCircle, HelpCircle, RotateCcw } from 'lucide-react';
@@ -319,29 +319,11 @@ export function SecuritySettingsTab({
     }
   }, [saveSignal, disabled, handleSave]);
 
-  const headerSummary = (
-    <div className="hidden rounded-2xl border border-neutral-200/70 bg-white/80 px-5 py-4 text-left text-xs text-neutral-500 shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70 dark:text-neutral-300 lg:block">
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400 dark:text-neutral-500">
-        Current policy
-      </div>
-      <div className="mt-1 text-sm font-semibold text-neutral-800 dark:text-neutral-100">
-        {securitySummary.commandLabel}
-      </div>
-      <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-        {securitySummary.directoryLabel}
-      </div>
-      <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-        Runtime: {securitySummary.runtime}
-      </div>
-    </div>
-  );
-
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
         title="Sandbox controls"
         description="Define the sandbox rules applied whenever this profile launches a terminal session."
-        headerRight={headerSummary}
       >
         <div className="space-y-6">
           <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-5 shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70">
@@ -357,6 +339,9 @@ export function SecuritySettingsTab({
                     </div>
                     <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
                       {securitySummary.directoryLabel}
+                    </div>
+                    <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                      Runtime: {securitySummary.runtime}
                     </div>
                   </div>
                 </div>

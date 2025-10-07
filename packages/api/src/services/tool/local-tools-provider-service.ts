@@ -75,7 +75,7 @@ export interface CustomToolApiModel {
 
 export const LOCAL_TOOLS_PROVIDER_ORIGINAL_ID = 'local';
 export const LOCAL_TOOLS_PROVIDER_ID = normalizeProviderId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID);
-const STORAGE_NAMESPACE = 'custom-tools';
+const STORAGE_NAMESPACE = 'custom';
 
 const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
   const normalized: ExtendedJSONSchema = {

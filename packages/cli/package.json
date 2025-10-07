@@ -26,9 +26,12 @@
     "@aglit-ai/types": "file:../types",
     "@modelcontextprotocol/sdk": "^1.17.4",
     "commander": "^12.1.0",
+    "commitlint": "^20.1.0",
     "node-pty": "^1.0.0"
   },
   "devDependencies": {
+    "@commitlint/cli": "^20.1.0",
+    "@commitlint/config-conventional": "^20.0.0",
     "@eslint/js": "^9.37.0",
     "@trivago/prettier-plugin-sort-imports": "^5.2.2",
     "@types/jest": "^29.0.0",

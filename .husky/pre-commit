@@ -1,1 +1,8 @@
-npx lint-staged
+#!/usr/bin/env sh
+
+set -e
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+npx lint-staged --cwd "$repo_root"

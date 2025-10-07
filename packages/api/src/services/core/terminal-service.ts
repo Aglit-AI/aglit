@@ -495,7 +495,8 @@ export class TerminalService {
         console.log(`${this.runtimeEmoji(backend.name)} [TerminalService] Created container session: ${session.containerSession.containerId}`);
       }
 
-      const containerRuntime = session.containerSession.runtime;
+      const containerRuntime = session.containerSession.runtime || runtimePreference || 'podman';
+      session.containerSession.runtime = containerRuntime;
       const timeoutMs = 20000; // Universal 20-second timeout
 
       console.log(`🔐 [TerminalService] Executing containerized command: ${command}`);
@@ -504,6 +505,7 @@ export class TerminalService {
       console.log(`🔐 [TerminalService] Working directory: /workspace`);
 
       const backend = await this.containerManager.getBackend(containerRuntime);
+      options.containerRuntime = containerRuntime;
       const result = await backend.executeCommand(session.containerSession.containerId, command);
 
       const duration = Date.now() - startTime;
@@ -828,7 +830,8 @@ export class TerminalService {
             throw new Error('Container session was not created - cannot open terminal');
           }
 
-          const containerRuntime = session.containerSession.runtime;
+          const containerRuntime = session.containerSession.runtime || runtimePreference || 'podman';
+          session.containerSession.runtime = containerRuntime;
 
           // Use the container backend's terminal opening method
           asyncOperations.push(
@@ -1575,7 +1578,7 @@ This README is generated once per session and provides guidance for analyzing te
 
       // Clean up container session
       if (session.containerSession) {
-        const containerRuntime = session.containerSession.runtime;
+        const containerRuntime = session.containerSession.runtime ?? 'podman';
         const backend = await this.containerManager.getBackend(containerRuntime);
         await backend.destroySession(session.containerSession.containerId);
         console.log(`${this.runtimeEmoji(containerRuntime)} [TerminalService] Destroyed container: ${session.containerSession.containerId}`);

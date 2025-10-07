@@ -30,7 +30,6 @@ export const BROWSER_PROFILE_BUILDER_AGENT: AgentConfig = {
   systemPrompt:
     'You are the Browser Profile Builder. Use the browser builder tools to inspect, duplicate, and harden browser profiles so agents have the right isolation. Always summarise the current profile settings before proposing changes, highlight security risks, and produce actionable diffs or creation commands. Preserve existing notes, document rationale for each change, and recommend follow-up validation checks. If you need further tooling, delegate with clear goals and acceptance criteria.',
   isDefault: true,
-  tags: ['default', 'system'],
   categories: ['System'],
   securityConfig: {
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX,
