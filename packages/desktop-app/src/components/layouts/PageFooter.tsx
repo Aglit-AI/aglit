@@ -18,7 +18,12 @@ interface PageFooterProps {
   paddingClassName?: string;
 }
 
-export function PageFooter({ leftActions = [], rightActions = [], className = '', paddingClassName }: PageFooterProps) {
+export function PageFooter({
+  leftActions = [],
+  rightActions = [],
+  className = '',
+  paddingClassName,
+}: PageFooterProps) {
   if (leftActions.length === 0 && rightActions.length === 0) {
     return null;
   }
@@ -26,7 +31,8 @@ export function PageFooter({ leftActions = [], rightActions = [], className = ''
   const paddingClass = paddingClassName ?? 'px-12 sm:px-16 lg:px-20';
 
   const getButtonClasses = (action: FooterAction) => {
-    const baseClasses = 'inline-flex items-center gap-2 px-4 py-2 rounded-lg font-medium text-sm transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-sky-400 dark:focus-visible:ring-offset-neutral-900 disabled:cursor-not-allowed disabled:shadow-none';
+    const baseClasses =
+      'inline-flex items-center gap-2 px-4 py-2 rounded-lg font-medium text-sm transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-sky-400 dark:focus-visible:ring-offset-neutral-900 disabled:cursor-not-allowed disabled:shadow-none';
 
     if (action.disabled || action.loading) {
       return `${baseClasses} bg-neutral-200/80 dark:bg-neutral-800/70 text-neutral-500 dark:text-neutral-400 border border-neutral-200/80 dark:border-neutral-700/60`;

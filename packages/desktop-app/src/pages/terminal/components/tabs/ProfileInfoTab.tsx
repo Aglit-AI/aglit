@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
 import { AlertCircle, CheckCircle } from 'lucide-react';
 
 import { typography } from '../../../../components/layouts';
@@ -14,7 +15,10 @@ interface TerminalProfile {
 
 interface ProfileInfoTabProps {
   item: TerminalProfile;
-  onUpdateProfile?: (profileId: string, details: { name: string; description: string }) => Promise<void>;
+  onUpdateProfile?: (
+    profileId: string,
+    details: { name: string; description: string }
+  ) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
   onSavingChange?: (saving: boolean) => void;
   resetSignal?: number;
@@ -29,7 +33,7 @@ export function ProfileInfoTab({
   onSavingChange,
   resetSignal,
   saveSignal,
-  disabled = false
+  disabled = false,
 }: ProfileInfoTabProps) {
   const [profileName, setProfileName] = useState(item.name);
   const [profileDescription, setProfileDescription] = useState(item.description ?? '');
@@ -110,7 +114,7 @@ export function ProfileInfoTab({
     try {
       await onUpdateProfile(item.id, {
         name: trimmedName,
-        description: trimmedDescription
+        description: trimmedDescription,
       });
       setProfileName(trimmedName);
       setProfileDescription(trimmedDescription);
@@ -122,7 +126,16 @@ export function ProfileInfoTab({
       setDetailsSaving(false);
       onSavingChange?.(false);
     }
-  }, [disabled, hasDetailsChanges, item.description, item.id, onSavingChange, onUpdateProfile, profileDescription, profileName]);
+  }, [
+    disabled,
+    hasDetailsChanges,
+    item.description,
+    item.id,
+    onSavingChange,
+    onUpdateProfile,
+    profileDescription,
+    profileName,
+  ]);
 
   const lastResetSignalRef = useRef<number | undefined>(resetSignal);
 

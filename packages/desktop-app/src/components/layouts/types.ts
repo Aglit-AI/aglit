@@ -1,4 +1,5 @@
 import React from 'react';
+
 import type { AgentExamplePhrase } from '@aglit-ai/types';
 
 // Quick action for detail header

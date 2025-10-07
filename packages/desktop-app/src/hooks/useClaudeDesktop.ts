@@ -47,7 +47,7 @@ export function useClaudeDesktop() {
       const result = await api.call<ClaudeDesktopStatusResult>({
         method: 'GET',
         path: '/agents/:agentId/claude-status',
-        params: { agentId }
+        params: { agentId },
       });
       setClaudeStatus(result);
       return result;
@@ -90,7 +90,7 @@ export function useClaudeDesktop() {
         method: 'POST',
         path: '/agents/:agentId/configure-claude',
         params: { agentId },
-        body: { autoRestart }
+        body: { autoRestart },
       });
 
       if (result.success) {
@@ -135,7 +135,7 @@ export function useClaudeDesktop() {
         method: 'DELETE',
         path: '/agents/:agentId/configure-claude',
         params: { agentId },
-        body: { autoRestart }
+        body: { autoRestart },
       });
 
       if (result.success) {

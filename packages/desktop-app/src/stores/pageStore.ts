@@ -1,7 +1,16 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-export type View = 'home' | 'agents' | 'tasks' | 'tools' | 'browser' | 'terminal' | 'virtual-machine' | 'chat' | 'settings';
+export type View =
+  | 'home'
+  | 'agents'
+  | 'tasks'
+  | 'tools'
+  | 'browser'
+  | 'terminal'
+  | 'virtual-machine'
+  | 'chat'
+  | 'settings';
 
 interface PageState {
   currentView: View;
@@ -10,7 +19,7 @@ interface PageState {
 
 export const usePageStore = create<PageState>()(
   persist(
-    (set) => ({
+    set => ({
       currentView: 'home',
       setCurrentView: (view: View) => set({ currentView: view }),
     }),

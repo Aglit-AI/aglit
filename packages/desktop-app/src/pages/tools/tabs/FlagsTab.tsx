@@ -9,11 +9,12 @@ interface FlagsTabProps {
 }
 
 export function FlagsTab({ tool }: FlagsTabProps) {
-  const securityNotes = typeof tool.security === 'string'
-    ? tool.security
-    : tool.security
-      ? JSON.stringify(tool.security, null, 2)
-      : undefined;
+  const securityNotes =
+    typeof tool.security === 'string'
+      ? tool.security
+      : tool.security
+        ? JSON.stringify(tool.security, null, 2)
+        : undefined;
 
   const flagSections = [
     {

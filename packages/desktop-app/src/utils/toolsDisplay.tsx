@@ -1,7 +1,15 @@
 import React from 'react';
 import { SiApple, SiGmail, SiGoogle, SiGooglecalendar, SiGoogledrive } from 'react-icons/si';
 
-import { Calendar as CalendarIcon, Database, Mail, Search, Settings, Users, Wrench } from 'lucide-react';
+import {
+  Calendar as CalendarIcon,
+  Database,
+  Mail,
+  Search,
+  Settings,
+  Users,
+  Wrench,
+} from 'lucide-react';
 
 import { DatadogLogo, LinearLogo } from '../components/IntegrationLogos';
 
@@ -49,9 +57,7 @@ export function getCompanyName(providerId: string): string {
   if (map[id]) {
     return map[id];
   }
-  return providerId
-    ? providerId.replace(/\b\w/g, char => char.toUpperCase())
-    : 'Other';
+  return providerId ? providerId.replace(/\b\w/g, char => char.toUpperCase()) : 'Other';
 }
 
 export function getCompanyIcon(

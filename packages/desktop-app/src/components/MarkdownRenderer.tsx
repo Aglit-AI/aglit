@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import ReactMarkdown, { Components } from 'react-markdown';
+
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 
@@ -106,10 +107,13 @@ export function MarkdownRenderer({
   components,
   enableBreaks = false,
 }: MarkdownRendererProps) {
-  const mergedComponents = useMemo<Components>(() => ({
-    ...baseComponents,
-    ...components,
-  }), [components]);
+  const mergedComponents = useMemo<Components>(
+    () => ({
+      ...baseComponents,
+      ...components,
+    }),
+    [components]
+  );
 
   const remarkPlugins = enableBreaks ? [remarkGfm, remarkBreaks] : [remarkGfm];
 

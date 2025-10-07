@@ -18,10 +18,11 @@ export function MCPEndpointSection({
   copyToClipboard,
   truncateUrl,
   variant = 'anthropic',
-  isLoadingSubscription = false
+  isLoadingSubscription = false,
 }: MCPEndpointSectionProps) {
   // Don't show upgrade button while loading or if user has paid tier
-  const showUpgradeButton = !isLoadingSubscription && (!subscription.tier || subscription.tier === 'free');
+  const showUpgradeButton =
+    !isLoadingSubscription && (!subscription.tier || subscription.tier === 'free');
 
   if (variant === 'openai') {
     return (

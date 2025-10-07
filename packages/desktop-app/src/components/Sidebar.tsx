@@ -1,31 +1,31 @@
 import React from 'react';
 
+import { SessionConversation, User as UserType } from '@aglit-ai/types';
 import {
-    Bot,
-    CalendarClock,
-    CheckCircle,
-    ChevronLeft,
-    ChevronRight,
-    Cpu,
-    Crown,
-    Download,
-    Globe,
-    Home,
-    Settings,
-    Terminal,
-    User,
-    Wrench
+  Bot,
+  CalendarClock,
+  CheckCircle,
+  ChevronLeft,
+  ChevronRight,
+  Cpu,
+  Crown,
+  Download,
+  Globe,
+  Home,
+  Settings,
+  Terminal,
+  User,
+  Wrench,
 } from 'lucide-react';
 
-import { SessionConversation, User as UserType } from '@aglit-ai/types';
 import api from '../hooks/api';
 import { useAutoUpdater } from '../hooks/useAutoUpdater';
 import { useUserContext } from '../hooks/useUser';
 import { useAgentStatusStore } from '../stores/agentStatusStore';
 import { useAgentStore } from '../stores/agentStore';
 import { View } from '../stores/pageStore';
-import { useThemeStore } from '../stores/themeStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
+import { useThemeStore } from '../stores/themeStore';
 import { ensureCliProviderLogin } from '../utils/cliAuth';
 import { AgentSessionDialog } from './AgentSessionDialog';
 import { Dialog } from './Dialog';
@@ -77,12 +77,16 @@ export function Sidebar({
     isOpen: false,
     session: null,
     agentId: null,
-    provider: 'claude'
+    provider: 'claude',
   });
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const openSessionDialog = React.useCallback(
-    (conversation: SessionConversation | null, provider: 'claude' | 'codex', overrideAgentId?: string | null) => {
+    (
+      conversation: SessionConversation | null,
+      provider: 'claude' | 'codex',
+      overrideAgentId?: string | null
+    ) => {
       const resolvedAgentId = overrideAgentId || conversation?.agentId || null;
       if (!conversation && !resolvedAgentId) {
         return;
@@ -109,10 +113,13 @@ export function Sidebar({
       return;
     }
 
-    openSessionDialog(pendingNavigation.session, pendingNavigation.provider, pendingNavigation.agentId);
+    openSessionDialog(
+      pendingNavigation.session,
+      pendingNavigation.provider,
+      pendingNavigation.agentId
+    );
     consumeNavigation();
   }, [pendingNavigation, consumeNavigation, openSessionDialog]);
-
 
   const handleCheckForUpdates = async () => {
     setIsCheckingUpdates(true);
@@ -253,7 +260,7 @@ export function Sidebar({
           const providerLabel = provider === 'anthropic' ? 'Claude Code' : 'Codex';
           window.alert(
             `We opened a terminal so you can finish signing in to ${providerLabel}. ` +
-            'Once you complete the login flow, the aglit CLI will manage tool usage for you.'
+              'Once you complete the login flow, the aglit CLI will manage tool usage for you.'
           );
         }
       } catch (loginError) {
@@ -274,7 +281,7 @@ export function Sidebar({
       collapsed ? 'justify-center px-2 py-2.5' : 'gap-2 px-1.5 py-2.5',
       isActiveView(view)
         ? 'bg-slate-950/90 text-white shadow-[0_18px_55px_rgba(2,6,23,0.5)] border border-transparent'
-        : 'text-slate-300 hover:text-white hover:bg-slate-900/60 border border-transparent'
+        : 'text-slate-300 hover:text-white hover:bg-slate-900/60 border border-transparent',
     ].join(' ');
 
   // Check if user is already logged in on component mount
@@ -299,7 +306,6 @@ export function Sidebar({
     checkAuthStatus();
   }, []);
 
-
   return (
     <>
       <aside
@@ -320,7 +326,9 @@ export function Sidebar({
             </button>
           )}
 
-          <nav className={`${collapsed ? 'space-y-1' : 'space-y-1'} ${collapsed ? 'px-1 pt-4' : 'px-1 pt-4'}`}>
+          <nav
+            className={`${collapsed ? 'space-y-1' : 'space-y-1'} ${collapsed ? 'px-1 pt-4' : 'px-1 pt-4'}`}
+          >
             <button
               onClick={() => onNavigate?.('home')}
               className={`${navButtonClass('home')} hover:-translate-y-[1px]`}
@@ -335,7 +343,10 @@ export function Sidebar({
               title={collapsed ? 'Agents' : undefined}
             >
               <div className="relative">
-                <Bot size={16} className="transition-transform duration-300 group-hover:scale-110" />
+                <Bot
+                  size={16}
+                  className="transition-transform duration-300 group-hover:scale-110"
+                />
                 {hasPublishedAgents && (
                   <div className="absolute -top-1 -right-1">
                     <div className="h-2 w-2 rounded-full bg-green-400"></div>
@@ -350,7 +361,10 @@ export function Sidebar({
               className={`${navButtonClass('tasks')} hover:-translate-y-[1px]`}
               title={collapsed ? 'Tasks' : undefined}
             >
-              <CalendarClock size={16} className="transition-transform duration-300 group-hover:scale-110" />
+              <CalendarClock
+                size={16}
+                className="transition-transform duration-300 group-hover:scale-110"
+              />
               {!collapsed && 'Tasks'}
             </button>
             <button
@@ -358,7 +372,10 @@ export function Sidebar({
               className={`${navButtonClass('tools')} hover:-translate-y-[1px]`}
               title={collapsed ? 'Tools' : undefined}
             >
-              <Wrench size={16} className="transition-transform duration-300 group-hover:scale-110" />
+              <Wrench
+                size={16}
+                className="transition-transform duration-300 group-hover:scale-110"
+              />
               {!collapsed && 'Tools'}
             </button>
             <button
@@ -366,7 +383,10 @@ export function Sidebar({
               className={`${navButtonClass('browser')} hover:-translate-y-[1px]`}
               title={collapsed ? 'Browsers' : undefined}
             >
-              <Globe size={16} className="transition-transform duration-300 group-hover:scale-110" />
+              <Globe
+                size={16}
+                className="transition-transform duration-300 group-hover:scale-110"
+              />
               {!collapsed && 'Browsers'}
             </button>
             <button
@@ -374,7 +394,10 @@ export function Sidebar({
               className={`${navButtonClass('terminal')} hover:-translate-y-[1px]`}
               title={collapsed ? 'Terminals' : undefined}
             >
-              <Terminal size={16} className="transition-transform duration-300 group-hover:scale-110" />
+              <Terminal
+                size={16}
+                className="transition-transform duration-300 group-hover:scale-110"
+              />
               {!collapsed && 'Terminals'}
             </button>
           </nav>
@@ -401,8 +424,8 @@ export function Sidebar({
                     messages: [],
                     toolExecutions: [],
                     metadata: {
-                      provider: fallbackProvider
-                    }
+                      provider: fallbackProvider,
+                    },
                   });
 
                   if (isActive && isSynthetic) {
@@ -416,7 +439,7 @@ export function Sidebar({
                       conversation: SessionConversation;
                     }>({
                       method: 'GET',
-                      path: `/sessions/${sessionId}?agentId=${agentId}`
+                      path: `/sessions/${sessionId}?agentId=${agentId}`,
                     });
 
                     if (result.success && result.conversation) {
@@ -430,7 +453,9 @@ export function Sidebar({
                       return;
                     }
 
-                    console.warn('⚠️ Failed to load conversation from history, falling back to synthetic session.');
+                    console.warn(
+                      '⚠️ Failed to load conversation from history, falling back to synthetic session.'
+                    );
                     openSessionDialog(buildSyntheticConversation(), fallbackProvider, agentId);
                   } catch (error) {
                     console.error('Failed to load conversation:', error);
@@ -452,14 +477,14 @@ export function Sidebar({
               <User size={collapsed ? 14 : 16} className="text-current" />
               {!collapsed && (
                 <>
-                <div className="min-w-0 flex-1 text-left">
-                  <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
-                    {user ? `${user.firstName} ${user.lastName}` : 'Guest'}
-                  </div>
-                  <div className="truncate text-[11px] text-slate-500 dark:text-slate-300">
-                    {subscription.plan === 'Free'
-                      ? 'Free plan'
-                      : subscription.plan === 'Pro'
+                  <div className="min-w-0 flex-1 text-left">
+                    <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                      {user ? `${user.firstName} ${user.lastName}` : 'Guest'}
+                    </div>
+                    <div className="truncate text-[11px] text-slate-500 dark:text-slate-300">
+                      {subscription.plan === 'Free'
+                        ? 'Free plan'
+                        : subscription.plan === 'Pro'
                           ? 'Pro plan'
                           : subscription.plan === 'Business'
                             ? 'Business plan'
@@ -468,7 +493,7 @@ export function Sidebar({
                               : 'Free plan'}
                     </div>
                   </div>
-                <Settings size={12} className="text-slate-400 dark:text-slate-300" />
+                  <Settings size={12} className="text-slate-400 dark:text-slate-300" />
                 </>
               )}
             </button>
@@ -489,11 +514,16 @@ export function Sidebar({
             {profilePicture ? (
               <img
                 src={profilePicture}
-                alt={`${user?.firstName ?? ''} ${user?.lastName ?? ''}`.trim() || 'User profile picture'}
+                alt={
+                  `${user?.firstName ?? ''} ${user?.lastName ?? ''}`.trim() ||
+                  'User profile picture'
+                }
                 className="w-full h-full object-cover"
               />
+            ) : user ? (
+              `${user.firstName?.charAt(0) ?? ''}${user.lastName?.charAt(0) ?? ''}`
             ) : (
-              user ? `${user.firstName?.charAt(0) ?? ''}${user.lastName?.charAt(0) ?? ''}` : 'G'
+              'G'
             )}
           </div>
           <div>
@@ -501,44 +531,62 @@ export function Sidebar({
               {user ? `${user.firstName} ${user.lastName}` : 'Guest'}
             </h3>
             <p className="text-sm text-blue-100/70">
-              {user ? `${subscription.plan === 'Free' ? 'Free' :
-                        subscription.plan === 'Pro' ? 'Pro' :
-                        subscription.plan === 'Business' ? 'Business' :
-                        subscription.plan === 'Enterprise' ? 'Enterprise' : 'Free'} Plan • ${user.email}` : 'Not signed in'}
+              {user
+                ? `${
+                    subscription.plan === 'Free'
+                      ? 'Free'
+                      : subscription.plan === 'Pro'
+                        ? 'Pro'
+                        : subscription.plan === 'Business'
+                          ? 'Business'
+                          : subscription.plan === 'Enterprise'
+                            ? 'Enterprise'
+                            : 'Free'
+                  } Plan • ${user.email}`
+                : 'Not signed in'}
             </p>
           </div>
         </div>
 
         <div className="space-y-6 max-h-[60vh] overflow-y-auto">
-
           {/* Subscription Section - MOVED TO TOP */}
           {user && (
             <section>
               <div className="flex items-center gap-2 mb-3">
                 <Crown size={16} className="text-blue-300" />
-                <h4 className="text-md font-medium text-blue-100">
-                  Subscription
-                </h4>
+                <h4 className="text-md font-medium text-blue-100">Subscription</h4>
               </div>
               <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30 space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-sm font-medium text-blue-100">
-                      {subscription.plan === 'Free' ? 'Free Plan' :
-                       subscription.plan === 'Pro' ? 'Pro Plan' :
-                       subscription.plan === 'Business' ? 'Business Plan' :
-                       subscription.plan === 'Enterprise' ? 'Enterprise Plan' : 'Current Plan'}
+                      {subscription.plan === 'Free'
+                        ? 'Free Plan'
+                        : subscription.plan === 'Pro'
+                          ? 'Pro Plan'
+                          : subscription.plan === 'Business'
+                            ? 'Business Plan'
+                            : subscription.plan === 'Enterprise'
+                              ? 'Enterprise Plan'
+                              : 'Current Plan'}
                     </p>
                     <p className="text-xs text-blue-100/60">
                       {subscription.plan === 'Free'
                         ? 'Upgrade to unlock premium features and rights to commercialize'
-                        : 'Access to premium features and agent publishing'
-                      }
+                        : 'Access to premium features and agent publishing'}
                     </p>
                   </div>
                   {subscription.plan !== 'Enterprise' && (
                     <UpgradePlanDialog
-                      currentTier={subscription.plan === 'Free' ? 'free' : subscription.plan === 'Pro' ? 'pro' : subscription.plan === 'Business' ? 'business' : 'enterprise'}
+                      currentTier={
+                        subscription.plan === 'Free'
+                          ? 'free'
+                          : subscription.plan === 'Pro'
+                            ? 'pro'
+                            : subscription.plan === 'Business'
+                              ? 'business'
+                              : 'enterprise'
+                      }
                       currentPlan={subscription.plan}
                       size="sm"
                       variant="primary-light"
@@ -556,9 +604,7 @@ export function Sidebar({
           <section>
             <div className="flex items-center gap-2 mb-3">
               <Cpu size={16} className="text-blue-300" />
-              <h4 className="text-md font-medium text-blue-100">
-                AI Provider
-              </h4>
+              <h4 className="text-md font-medium text-blue-100">AI Provider</h4>
             </div>
             <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30">
               <div className="text-xs text-blue-100/60 mb-3 space-y-1">
@@ -677,9 +723,7 @@ export function Sidebar({
             <section>
               <div className="flex items-center gap-2 mb-3">
                 <Download size={16} className="text-blue-300" />
-                <h4 className="text-md font-medium text-blue-100">
-                  Updates
-                </h4>
+                <h4 className="text-md font-medium text-blue-100">Updates</h4>
               </div>
               <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30 space-y-3">
                 <div className="flex items-center justify-between">
@@ -718,9 +762,7 @@ export function Sidebar({
 
                 <div className="space-y-2">
                   <label className="flex items-center justify-between">
-                    <span className="text-sm font-medium text-blue-100">
-                      Automatic Updates
-                    </span>
+                    <span className="text-sm font-medium text-blue-100">Automatic Updates</span>
                     <input
                       type="checkbox"
                       defaultChecked
@@ -739,25 +781,30 @@ export function Sidebar({
           <section>
             <div className="flex items-center gap-2 mb-3">
               <Settings size={16} className="text-blue-300" />
-              <h4 className="text-md font-medium text-blue-100">
-                Data Management
-              </h4>
+              <h4 className="text-md font-medium text-blue-100">Data Management</h4>
             </div>
             <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30 space-y-3">
               <div>
-                <p className="text-sm font-medium text-blue-100 mb-1">
-                  Session History
-                </p>
+                <p className="text-sm font-medium text-blue-100 mb-1">Session History</p>
                 <p className="text-xs text-blue-100/60 mb-3">
-                  Delete all agent session data including conversation history, tool executions, and browser sessions
+                  Delete all agent session data including conversation history, tool executions, and
+                  browser sessions
                 </p>
                 <button
                   onClick={async () => {
-                    if (confirm('Are you sure you want to delete all agent session data? This action cannot be undone.')) {
+                    if (
+                      confirm(
+                        'Are you sure you want to delete all agent session data? This action cannot be undone.'
+                      )
+                    ) {
                       try {
-                        const result = await api.call<{ success: boolean; deletedCount: number; message: string }>({
+                        const result = await api.call<{
+                          success: boolean;
+                          deletedCount: number;
+                          message: string;
+                        }>({
                           method: 'DELETE',
-                          path: '/sessions/all'
+                          path: '/sessions/all',
                         });
 
                         if (result.success) {
@@ -808,10 +855,22 @@ export function Sidebar({
               ) : (
                 <>
                   <svg className="w-4 h-4" viewBox="0 0 24 24">
-                    <path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-                    <path fill="currentColor" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-                    <path fill="currentColor" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
-                    <path fill="currentColor" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+                    <path
+                      fill="currentColor"
+                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                    />
+                    <path
+                      fill="currentColor"
+                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                    />
+                    <path
+                      fill="currentColor"
+                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                    />
+                    <path
+                      fill="currentColor"
+                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                    />
                   </svg>
                   Sign in with Google
                 </>
@@ -830,7 +889,7 @@ export function Sidebar({
               isOpen: false,
               session: null,
               agentId: null,
-              provider: 'claude'
+              provider: 'claude',
             })
           }
           agentId={sessionDialogState.agentId}

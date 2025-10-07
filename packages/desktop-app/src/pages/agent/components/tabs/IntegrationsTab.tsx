@@ -1,9 +1,11 @@
+import { useCallback, useEffect, useState } from 'react';
+
 import { AgentConfig } from '@aglit-ai/types';
 import { Sparkles } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+
 import { GradientButton } from '../../../../components/GradientButton';
 import api from '../../../../hooks/api';
-import { useDomainSetup, type RemoteAccessResult } from '../../../../hooks/useDomainSetup';
+import { type RemoteAccessResult, useDomainSetup } from '../../../../hooks/useDomainSetup';
 import { useUserContext } from '../../../../hooks/useUser';
 import { useAgentStatusStore } from '../../../../stores/agentStatusStore';
 import { useAgentStore } from '../../../../stores/agentStore';
@@ -24,11 +26,21 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
   const [activeProvider, setActiveProvider] = useState<Provider>('claude-code');
 
   // Provider config states
-  const [claudeWebConfigStatus, setClaudeWebConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
-  const [claudeDesktopConfigStatus, setClaudeDesktopConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
-  const [claudeCodeConfigStatus, setClaudeCodeConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
-  const [chatgptConfigStatus, setChatgptConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
-  const [codexConfigStatus, setCodexConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
+  const [claudeWebConfigStatus, setClaudeWebConfigStatus] = useState<
+    'idle' | 'configuring' | 'success' | 'error'
+  >('idle');
+  const [claudeDesktopConfigStatus, setClaudeDesktopConfigStatus] = useState<
+    'idle' | 'configuring' | 'success' | 'error'
+  >('idle');
+  const [claudeCodeConfigStatus, setClaudeCodeConfigStatus] = useState<
+    'idle' | 'configuring' | 'success' | 'error'
+  >('idle');
+  const [chatgptConfigStatus, setChatgptConfigStatus] = useState<
+    'idle' | 'configuring' | 'success' | 'error'
+  >('idle');
+  const [codexConfigStatus, setCodexConfigStatus] = useState<
+    'idle' | 'configuring' | 'success' | 'error'
+  >('idle');
   const [localInstructions, setLocalInstructions] = useState<string>('');
 
   // Remote access state
@@ -36,7 +48,11 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
   const [pollingTempUrl, setPollingTempUrl] = useState(false);
 
   // Get user subscription info
-  const { subscription, isLoading: isLoadingSubscription, syncSubscriptionStatus } = useUserContext();
+  const {
+    subscription,
+    isLoading: isLoadingSubscription,
+    syncSubscriptionStatus,
+  } = useUserContext();
 
   // Get theme
   const { theme } = useThemeStore();
@@ -45,13 +61,14 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
   const agentStatus = useAgentStatusStore(state =>
     agent?.id ? state.getAgentStatus(agent.id) : null
   );
-  const { isOnline, lastHeartbeat, remoteAccessEnabled, remoteAccessDomain, tunnelUrl } = agentStatus || {
-    isOnline: false,
-    lastHeartbeat: null,
-    remoteAccessEnabled: false,
-    remoteAccessDomain: null,
-    tunnelUrl: null
-  };
+  const { isOnline, lastHeartbeat, remoteAccessEnabled, remoteAccessDomain, tunnelUrl } =
+    agentStatus || {
+      isOnline: false,
+      lastHeartbeat: null,
+      remoteAccessEnabled: false,
+      remoteAccessDomain: null,
+      tunnelUrl: null,
+    };
 
   const { setAgentRemoteAccess, refreshAgents } = useAgentStore();
   const {
@@ -90,7 +107,7 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
       const response = await api.call<{ success: boolean }>({
         method: 'POST',
         path: `/agents/${agent.id}/configure-claude`,
-        body: { autoRestart: true }
+        body: { autoRestart: true },
       });
 
       if (response?.success !== false) {
@@ -138,58 +155,63 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
   }, [agent.id, onLaunchAgent]);
 
   // Remote access handlers
-  const pollForTempUrl = useCallback(async (agentId: string) => {
-    if (pollingTempUrl) return;
+  const pollForTempUrl = useCallback(
+    async (agentId: string) => {
+      if (pollingTempUrl) return;
 
-    setPollingTempUrl(true);
-    console.log(`🔄 [IntegrationsTab] Starting polling for temp URL for agent: ${agentId}`);
+      setPollingTempUrl(true);
+      console.log(`🔄 [IntegrationsTab] Starting polling for temp URL for agent: ${agentId}`);
 
-    const maxAttempts = 12;
-    let attempts = 0;
+      const maxAttempts = 12;
+      let attempts = 0;
 
-    const poll = async (): Promise<void> => {
-      if (attempts >= maxAttempts) {
-        console.log(`⏰ [IntegrationsTab] Polling timeout for agent: ${agentId}`);
-        setPollingTempUrl(false);
-        return;
-      }
-
-      attempts++;
-
-      try {
-        const response = await api.call<{
-          success: boolean;
-          tunnelUrl: string | null;
-          isActive: boolean;
-          tunnelStatus: string | null;
-          message: string;
-        }>({
-          method: 'GET',
-          path: `/remote-access/agent/${agentId}/temp-url`
-        });
-
-        if (response.success && response.tunnelUrl) {
-          console.log(`✅ [IntegrationsTab] Got temp URL for ${agentId}: ${response.tunnelUrl}`);
-          if (agentId) {
-            useAgentStatusStore.getState().refreshAgent(agentId);
-          }
+      const poll = async (): Promise<void> => {
+        if (attempts >= maxAttempts) {
+          console.log(`⏰ [IntegrationsTab] Polling timeout for agent: ${agentId}`);
           setPollingTempUrl(false);
-          if (agent) {
-            setAgentRemoteAccess(agent.id, true, undefined, undefined);
-          }
           return;
         }
 
-        console.log(`⏳ [IntegrationsTab] Still waiting for temp URL... attempt ${attempts}/${maxAttempts}`);
-        setTimeout(poll, 5000);
-      } catch (error) {
-        console.error(`❌ [IntegrationsTab] Error polling for temp URL:`, error);
-        setTimeout(poll, 5000);
-      }
-    };
+        attempts++;
 
-    poll();
-  }, [pollingTempUrl, agent, setAgentRemoteAccess]);
+        try {
+          const response = await api.call<{
+            success: boolean;
+            tunnelUrl: string | null;
+            isActive: boolean;
+            tunnelStatus: string | null;
+            message: string;
+          }>({
+            method: 'GET',
+            path: `/remote-access/agent/${agentId}/temp-url`,
+          });
+
+          if (response.success && response.tunnelUrl) {
+            console.log(`✅ [IntegrationsTab] Got temp URL for ${agentId}: ${response.tunnelUrl}`);
+            if (agentId) {
+              useAgentStatusStore.getState().refreshAgent(agentId);
+            }
+            setPollingTempUrl(false);
+            if (agent) {
+              setAgentRemoteAccess(agent.id, true, undefined, undefined);
+            }
+            return;
+          }
+
+          console.log(
+            `⏳ [IntegrationsTab] Still waiting for temp URL... attempt ${attempts}/${maxAttempts}`
+          );
+          setTimeout(poll, 5000);
+        } catch (error) {
+          console.error(`❌ [IntegrationsTab] Error polling for temp URL:`, error);
+          setTimeout(poll, 5000);
+        }
+      };
+
+      poll();
+    },
+    [pollingTempUrl, agent, setAgentRemoteAccess]
+  );
 
   useEffect(() => {
     // Sync subscription status when component mounts
@@ -218,7 +240,12 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
           pollForTempUrl(agent.id);
         } else {
           if (remoteAccessResult && agent) {
-            setAgentRemoteAccess(agent.id, true, remoteAccessResult.domain, remoteAccessResult.publicKey);
+            setAgentRemoteAccess(
+              agent.id,
+              true,
+              remoteAccessResult.domain,
+              remoteAccessResult.publicKey
+            );
           }
         }
       }, 1000);
@@ -227,7 +254,14 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
         clearTimeout(timer);
       };
     }
-  }, [domainStatus, remoteAccessResult, agent, setAgentRemoteAccess, subscription.tier, pollForTempUrl]);
+  }, [
+    domainStatus,
+    remoteAccessResult,
+    agent,
+    setAgentRemoteAccess,
+    subscription.tier,
+    pollForTempUrl,
+  ]);
 
   const handleEnableRemote = useCallback(async () => {
     if (domainStatus === 'running') return;
@@ -259,51 +293,76 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
       case 'claude-web':
       case 'claude-desktop':
       case 'claude-code':
-        return <img src="/claude.png" alt={getProviderLabel(provider)} className="w-5 h-5 rounded" />;
+        return (
+          <img src="/claude.png" alt={getProviderLabel(provider)} className="w-5 h-5 rounded" />
+        );
       case 'chatgpt':
       case 'codex':
-        return <img src="/chat-gpt.png" alt={getProviderLabel(provider)} className="w-5 h-5 rounded" />;
+        return (
+          <img src="/chat-gpt.png" alt={getProviderLabel(provider)} className="w-5 h-5 rounded" />
+        );
     }
   };
 
   const getProviderLabel = (provider: Provider) => {
     switch (provider) {
-      case 'claude-web': return 'Claude Web';
-      case 'claude-desktop': return 'Claude Desktop';
-      case 'claude-code': return 'Claude Code';
-      case 'chatgpt': return 'ChatGPT';
-      case 'codex': return 'Codex';
+      case 'claude-web':
+        return 'Claude Web';
+      case 'claude-desktop':
+        return 'Claude Desktop';
+      case 'claude-code':
+        return 'Claude Code';
+      case 'chatgpt':
+        return 'ChatGPT';
+      case 'codex':
+        return 'Codex';
     }
   };
 
   const getProviderStatus = (provider: Provider) => {
     switch (provider) {
-      case 'claude-web': return claudeWebConfigStatus;
-      case 'claude-desktop': return claudeDesktopConfigStatus;
-      case 'claude-code': return claudeCodeConfigStatus;
-      case 'chatgpt': return chatgptConfigStatus;
-      case 'codex': return codexConfigStatus;
+      case 'claude-web':
+        return claudeWebConfigStatus;
+      case 'claude-desktop':
+        return claudeDesktopConfigStatus;
+      case 'claude-code':
+        return claudeCodeConfigStatus;
+      case 'chatgpt':
+        return chatgptConfigStatus;
+      case 'codex':
+        return codexConfigStatus;
     }
   };
 
   const getProviderHandler = (provider: Provider) => {
     switch (provider) {
-      case 'claude-web': return handleEnableForClaudeWeb;
-      case 'claude-desktop': return handleEnableForClaudeDesktop;
-      case 'claude-code': return handleEnableForClaudeCode;
-      case 'chatgpt': return handleEnableForChatGPT;
-      case 'codex': return handleEnableForCodex;
+      case 'claude-web':
+        return handleEnableForClaudeWeb;
+      case 'claude-desktop':
+        return handleEnableForClaudeDesktop;
+      case 'claude-code':
+        return handleEnableForClaudeCode;
+      case 'chatgpt':
+        return handleEnableForChatGPT;
+      case 'codex':
+        return handleEnableForCodex;
     }
   };
 
-  const allProviders: Provider[] = ['claude-code', 'claude-desktop', 'claude-web', 'chatgpt', 'codex'];
+  const allProviders: Provider[] = [
+    'claude-code',
+    'claude-desktop',
+    'claude-web',
+    'chatgpt',
+    'codex',
+  ];
 
   return (
     <div className="pt-3">
       {/* Provider Pills - Horizontal Scroll */}
       <div className="overflow-x-auto mb-6">
         <div className="flex gap-2 min-w-max">
-          {allProviders.map((provider) => (
+          {allProviders.map(provider => (
             <button
               key={provider}
               onClick={() => setActiveProvider(provider)}
@@ -323,291 +382,309 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
       {/* Provider Content */}
       <div className="space-y-4">
         {activeProvider === 'claude-web' && (
-                <div>
-                  {(remoteAccessEnabled) ? (
-                    <div className="space-y-3">
-                      <MCPEndpointSection
-                        displayUrl={
-                          // For paid users, prioritize stable domain over temporary tunnel
-                          subscription.tier !== 'free' && remoteAccessDomain
-                            ? `https://${remoteAccessDomain}`
-                            : tunnelUrl
-                            ? `https://${tunnelUrl}`
-                            : remoteAccessDomain
-                            ? `https://${remoteAccessDomain}`
-                            : ''
-                        }
-                        agentId={agent.id}
-                        subscription={subscription}
-                        copyToClipboard={copyToClipboard}
-                        truncateUrl={truncateUrl}
-                        variant="anthropic"
-                        isLoadingSubscription={isLoadingSubscription}
-                      />
-                      <div className="text-xs text-neutral-600 dark:text-neutral-400">
-                        <p className="mb-2 font-medium">Setup Instructions:</p>
-                        <ol className="list-decimal list-inside space-y-1 ml-2">
-                          <li>
-                            Go to{' '}
-                            <a
-                              href="https://claude.ai/settings/connectors"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 underline"
-                            >
-                              claude.ai/settings/connectors
-                            </a>
-                          </li>
-                          <li>Click "Add custom connector"</li>
-                          <li>Enter the MCP endpoint above</li>
-                          <br/>
-                          <i>Note: We recommend disabling your other connectors to avoid confusing the LLM.</i>
-                        </ol>
-                      </div>
-                      <div className="mt-4">
-                        <img
-                          src={`/anthropic-remote-guide-${theme}.png`}
-                          alt="Anthropic Remote Guide - How to add MCP connector in Claude.ai"
-                          className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
-                        />
-                      </div>
-
-                      {/* Unpublish button */}
-                      <div className="flex justify-end pt-4">
-                        <button
-                          onClick={handleDisable}
-                          className="px-4 py-2 rounded-lg border border-slate-600/60 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/50 transition-colors duration-300 text-sm"
-                        >
-                          Unpublish
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div>
-                      <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
-                        Publish your agent to get an MCP endpoint that can be used with Claude Web/Mobile.
-                      </p>
-                      <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-4">
-                        Use the "Publish" button below to create an MCP endpoint.
-                      </p>
-
-                      {/* Publish button */}
-                      <div className="flex justify-end">
-                        <GradientButton
-                          variant="primary"
-                          onClick={handleEnableRemote}
-                          disabled={domainStatus === 'running'}
-                        >
-                          <Sparkles className="h-4 w-4" />
-                          <span>{domainStatus === 'running' ? 'Publishing...' : 'Publish'}</span>
-                        </GradientButton>
-                      </div>
-                    </div>
-                  )}
+          <div>
+            {remoteAccessEnabled ? (
+              <div className="space-y-3">
+                <MCPEndpointSection
+                  displayUrl={
+                    // For paid users, prioritize stable domain over temporary tunnel
+                    subscription.tier !== 'free' && remoteAccessDomain
+                      ? `https://${remoteAccessDomain}`
+                      : tunnelUrl
+                        ? `https://${tunnelUrl}`
+                        : remoteAccessDomain
+                          ? `https://${remoteAccessDomain}`
+                          : ''
+                  }
+                  agentId={agent.id}
+                  subscription={subscription}
+                  copyToClipboard={copyToClipboard}
+                  truncateUrl={truncateUrl}
+                  variant="anthropic"
+                  isLoadingSubscription={isLoadingSubscription}
+                />
+                <div className="text-xs text-neutral-600 dark:text-neutral-400">
+                  <p className="mb-2 font-medium">Setup Instructions:</p>
+                  <ol className="list-decimal list-inside space-y-1 ml-2">
+                    <li>
+                      Go to{' '}
+                      <a
+                        href="https://claude.ai/settings/connectors"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 underline"
+                      >
+                        claude.ai/settings/connectors
+                      </a>
+                    </li>
+                    <li>Click "Add custom connector"</li>
+                    <li>Enter the MCP endpoint above</li>
+                    <br />
+                    <i>
+                      Note: We recommend disabling your other connectors to avoid confusing the LLM.
+                    </i>
+                  </ol>
                 </div>
-              )}
+                <div className="mt-4">
+                  <img
+                    src={`/anthropic-remote-guide-${theme}.png`}
+                    alt="Anthropic Remote Guide - How to add MCP connector in Claude.ai"
+                    className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
+                  />
+                </div>
 
-              {activeProvider === 'claude-desktop' && (
-                <div>
-                  <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
-                    <p className="mb-2 font-medium">Setup Instructions:</p>
-                    <ol className="list-decimal list-inside space-y-1 ml-2">
-                      <li>Press the Configure button below</li>
-                      <li>This will automatically configure Claude Desktop with this agent</li>
-                      <li>Launch Claude Desktop to start using this agent</li>
-                      <br/>
-                      <i>Note: We recommend disabling your other connectors to avoid confusing the LLM.</i>
-                    </ol>
-                  </div>
-                  {getProviderStatus(activeProvider) === 'success' && (
-                    <div className="p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg mb-3">
-                      <div className="flex items-center space-x-2">
-                        <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                        <span className="text-sm font-medium text-green-800 dark:text-green-300">✅ Successfully configured for Claude Desktop</span>
-                      </div>
-                    </div>
-                  )}
-                  {getProviderStatus(activeProvider) === 'error' && (
-                    <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg mb-3">
-                      <span className="text-sm text-red-800 dark:text-red-300">❌ Configuration failed. Use the Configure button below to try again.</span>
-                    </div>
-                  )}
-                  <div className="mb-4">
-                    <McpConfigManager provider="claude-desktop" />
-                  </div>
-                  <div className="mb-4">
-                    <img
-                      src={`/anthropic-local-guide-${theme}.png`}
-                      alt="Claude Desktop Guide - How to configure agents in Claude Desktop"
-                      className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
+                {/* Unpublish button */}
+                <div className="flex justify-end pt-4">
+                  <button
+                    onClick={handleDisable}
+                    className="px-4 py-2 rounded-lg border border-slate-600/60 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/50 transition-colors duration-300 text-sm"
+                  >
+                    Unpublish
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
+                  Publish your agent to get an MCP endpoint that can be used with Claude Web/Mobile.
+                </p>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-4">
+                  Use the "Publish" button below to create an MCP endpoint.
+                </p>
+
+                {/* Publish button */}
+                <div className="flex justify-end">
+                  <GradientButton
+                    variant="primary"
+                    onClick={handleEnableRemote}
+                    disabled={domainStatus === 'running'}
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    <span>{domainStatus === 'running' ? 'Publishing...' : 'Publish'}</span>
+                  </GradientButton>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeProvider === 'claude-desktop' && (
+          <div>
+            <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
+              <p className="mb-2 font-medium">Setup Instructions:</p>
+              <ol className="list-decimal list-inside space-y-1 ml-2">
+                <li>Press the Configure button below</li>
+                <li>This will automatically configure Claude Desktop with this agent</li>
+                <li>Launch Claude Desktop to start using this agent</li>
+                <br />
+                <i>
+                  Note: We recommend disabling your other connectors to avoid confusing the LLM.
+                </i>
+              </ol>
+            </div>
+            {getProviderStatus(activeProvider) === 'success' && (
+              <div className="p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg mb-3">
+                <div className="flex items-center space-x-2">
+                  <div className="w-2 h-2 bg-green-500 rounded-full"></div>
+                  <span className="text-sm font-medium text-green-800 dark:text-green-300">
+                    ✅ Successfully configured for Claude Desktop
+                  </span>
+                </div>
+              </div>
+            )}
+            {getProviderStatus(activeProvider) === 'error' && (
+              <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg mb-3">
+                <span className="text-sm text-red-800 dark:text-red-300">
+                  ❌ Configuration failed. Use the Configure button below to try again.
+                </span>
+              </div>
+            )}
+            <div className="mb-4">
+              <McpConfigManager provider="claude-desktop" />
+            </div>
+            <div className="mb-4">
+              <img
+                src={`/anthropic-local-guide-${theme}.png`}
+                alt="Claude Desktop Guide - How to configure agents in Claude Desktop"
+                className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
+              />
+            </div>
+
+            {/* Configure button */}
+            <div className="flex justify-end">
+              <GradientButton
+                variant="primary"
+                onClick={getProviderHandler(activeProvider)}
+                disabled={getProviderStatus(activeProvider) === 'configuring'}
+              >
+                <Sparkles className="h-4 w-4" />
+                <span>
+                  {getProviderStatus(activeProvider) === 'configuring' && 'Configuring...'}
+                  {getProviderStatus(activeProvider) === 'success' && '✅ Configured'}
+                  {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
+                  {getProviderStatus(activeProvider) === 'idle' && 'Configure'}
+                </span>
+              </GradientButton>
+            </div>
+          </div>
+        )}
+
+        {activeProvider === 'claude-code' && (
+          <div>
+            <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
+              <p className="mb-2 font-medium">Setup Instructions:</p>
+              <ol className="list-decimal list-inside space-y-1 ml-2">
+                <li>Click the Launch button below to open a session with this agent</li>
+                <li>The agent will guide you through configuring it for Claude Code</li>
+                <li>Follow the prompts to complete the setup</li>
+              </ol>
+            </div>
+
+            {/* Command snippet */}
+            <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
+              <div className="flex items-center justify-between">
+                <code className="text-sm font-mono text-neutral-800 dark:text-neutral-200">
+                  aglit -p claude -a {agent.id}
+                </code>
+                <button
+                  onClick={() => copyToClipboard(`aglit -p claude -a ${agent.id}`)}
+                  className="ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
+                  title="Copy command"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
                     />
-                  </div>
+                  </svg>
+                </button>
+              </div>
+            </div>
 
-                  {/* Configure button */}
-                  <div className="flex justify-end">
-                    <GradientButton
-                      variant="primary"
-                      onClick={getProviderHandler(activeProvider)}
-                      disabled={getProviderStatus(activeProvider) === 'configuring'}
-                    >
-                      <Sparkles className="h-4 w-4" />
-                      <span>
-                        {getProviderStatus(activeProvider) === 'configuring' && 'Configuring...'}
-                        {getProviderStatus(activeProvider) === 'success' && '✅ Configured'}
-                        {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
-                        {getProviderStatus(activeProvider) === 'idle' && 'Configure'}
-                      </span>
-                    </GradientButton>
-                  </div>
+            {/* Launch button */}
+            <div className="flex justify-end">
+              <GradientButton
+                variant="primary"
+                onClick={getProviderHandler(activeProvider)}
+                disabled={getProviderStatus(activeProvider) === 'configuring'}
+              >
+                <Sparkles className="h-4 w-4" />
+                <span>
+                  {getProviderStatus(activeProvider) === 'configuring' && 'Launching...'}
+                  {getProviderStatus(activeProvider) === 'success' && '✅ Launched'}
+                  {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
+                  {getProviderStatus(activeProvider) === 'idle' && 'Launch'}
+                </span>
+              </GradientButton>
+            </div>
+          </div>
+        )}
+
+        {activeProvider === 'chatgpt' && (
+          <div>
+            <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+              ChatGPT (Custom Instructions)
+            </h3>
+            <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
+              Generate custom GPT instructions that you can copy and paste into ChatGPT to create a
+              custom GPT with this agent's capabilities.
+            </p>
+
+            {getProviderStatus(activeProvider) === 'success' && localInstructions && (
+              <div className="mb-4 p-4 bg-neutral-50 dark:bg-neutral-900 rounded-lg">
+                <div className="flex items-center justify-between mb-2">
+                  <h4 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                    Custom GPT Instructions
+                  </h4>
+                  <button
+                    onClick={() => navigator.clipboard.writeText(localInstructions)}
+                    className="px-2 py-1 text-xs bg-sky-100 dark:bg-sky-900/20 text-sky-700 dark:text-sky-300 rounded hover:bg-sky-200 dark:hover:bg-sky-900/40 transition-colors"
+                  >
+                    Copy
+                  </button>
                 </div>
-              )}
+                <pre className="text-xs text-neutral-700 dark:text-neutral-300 whitespace-pre-wrap max-h-32 overflow-y-auto">
+                  {localInstructions}
+                </pre>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
+                  Copy these instructions and paste them into a new Custom GPT in ChatGPT.
+                </p>
+              </div>
+            )}
 
-              {activeProvider === 'claude-code' && (
-                <div>
-                  <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
-                    <p className="mb-2 font-medium">Setup Instructions:</p>
-                    <ol className="list-decimal list-inside space-y-1 ml-2">
-                      <li>Click the Launch button below to open a session with this agent</li>
-                      <li>The agent will guide you through configuring it for Claude Code</li>
-                      <li>Follow the prompts to complete the setup</li>
-                    </ol>
-                  </div>
+            {/* Generate button */}
+            <div className="flex justify-end">
+              <GradientButton
+                variant="primary"
+                onClick={getProviderHandler(activeProvider)}
+                disabled={getProviderStatus(activeProvider) === 'configuring'}
+              >
+                <Sparkles className="h-4 w-4" />
+                <span>
+                  {getProviderStatus(activeProvider) === 'configuring' && 'Generating...'}
+                  {getProviderStatus(activeProvider) === 'success' && '✅ Generated'}
+                  {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
+                  {getProviderStatus(activeProvider) === 'idle' && 'Generate Instructions'}
+                </span>
+              </GradientButton>
+            </div>
+          </div>
+        )}
 
-                  {/* Command snippet */}
-                  <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
-                    <div className="flex items-center justify-between">
-                      <code className="text-sm font-mono text-neutral-800 dark:text-neutral-200">
-                        aglit -p claude -a {agent.id}
-                      </code>
-                      <button
-                        onClick={() => copyToClipboard(`aglit -p claude -a ${agent.id}`)}
-                        className="ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
-                        title="Copy command"
-                      >
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                        </svg>
-                      </button>
-                    </div>
-                  </div>
+        {activeProvider === 'codex' && (
+          <div>
+            <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
+              <p className="mb-2 font-medium">Setup Instructions:</p>
+              <ol className="list-decimal list-inside space-y-1 ml-2">
+                <li>Click the Launch button below to open a session with this agent</li>
+                <li>The agent will guide you through configuring it for Codex</li>
+                <li>Follow the prompts to complete the setup</li>
+              </ol>
+            </div>
 
-                  {/* Launch button */}
-                  <div className="flex justify-end">
-                    <GradientButton
-                      variant="primary"
-                      onClick={getProviderHandler(activeProvider)}
-                      disabled={getProviderStatus(activeProvider) === 'configuring'}
-                    >
-                      <Sparkles className="h-4 w-4" />
-                      <span>
-                        {getProviderStatus(activeProvider) === 'configuring' && 'Launching...'}
-                        {getProviderStatus(activeProvider) === 'success' && '✅ Launched'}
-                        {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
-                        {getProviderStatus(activeProvider) === 'idle' && 'Launch'}
-                      </span>
-                    </GradientButton>
-                  </div>
-                </div>
-              )}
+            {/* Command snippet */}
+            <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
+              <div className="flex items-center justify-between">
+                <code className="text-sm font-mono text-neutral-800 dark:text-neutral-200">
+                  aglit -p codex -a {agent.id}
+                </code>
+                <button
+                  onClick={() => copyToClipboard(`aglit -p codex -a ${agent.id}`)}
+                  className="ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
+                  title="Copy command"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
+                    />
+                  </svg>
+                </button>
+              </div>
+            </div>
 
-              {activeProvider === 'chatgpt' && (
-                <div>
-                  <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-                    ChatGPT (Custom Instructions)
-                  </h3>
-                  <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
-                    Generate custom GPT instructions that you can copy and paste into ChatGPT to create
-                    a custom GPT with this agent's capabilities.
-                  </p>
-
-                  {getProviderStatus(activeProvider) === 'success' && localInstructions && (
-                    <div className="mb-4 p-4 bg-neutral-50 dark:bg-neutral-900 rounded-lg">
-                      <div className="flex items-center justify-between mb-2">
-                        <h4 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-                          Custom GPT Instructions
-                        </h4>
-                        <button
-                          onClick={() => navigator.clipboard.writeText(localInstructions)}
-                          className="px-2 py-1 text-xs bg-sky-100 dark:bg-sky-900/20 text-sky-700 dark:text-sky-300 rounded hover:bg-sky-200 dark:hover:bg-sky-900/40 transition-colors"
-                        >
-                          Copy
-                        </button>
-                      </div>
-                      <pre className="text-xs text-neutral-700 dark:text-neutral-300 whitespace-pre-wrap max-h-32 overflow-y-auto">
-                        {localInstructions}
-                      </pre>
-                      <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
-                        Copy these instructions and paste them into a new Custom GPT in ChatGPT.
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Generate button */}
-                  <div className="flex justify-end">
-                    <GradientButton
-                      variant="primary"
-                      onClick={getProviderHandler(activeProvider)}
-                      disabled={getProviderStatus(activeProvider) === 'configuring'}
-                    >
-                      <Sparkles className="h-4 w-4" />
-                      <span>
-                        {getProviderStatus(activeProvider) === 'configuring' && 'Generating...'}
-                        {getProviderStatus(activeProvider) === 'success' && '✅ Generated'}
-                        {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
-                        {getProviderStatus(activeProvider) === 'idle' && 'Generate Instructions'}
-                      </span>
-                    </GradientButton>
-                  </div>
-                </div>
-              )}
-
-              {activeProvider === 'codex' && (
-                <div>
-                  <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
-                    <p className="mb-2 font-medium">Setup Instructions:</p>
-                    <ol className="list-decimal list-inside space-y-1 ml-2">
-                      <li>Click the Launch button below to open a session with this agent</li>
-                      <li>The agent will guide you through configuring it for Codex</li>
-                      <li>Follow the prompts to complete the setup</li>
-                    </ol>
-                  </div>
-
-                  {/* Command snippet */}
-                  <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
-                    <div className="flex items-center justify-between">
-                      <code className="text-sm font-mono text-neutral-800 dark:text-neutral-200">
-                        aglit -p codex -a {agent.id}
-                      </code>
-                      <button
-                        onClick={() => copyToClipboard(`aglit -p codex -a ${agent.id}`)}
-                        className="ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
-                        title="Copy command"
-                      >
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                        </svg>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Launch button */}
-                  <div className="flex justify-end">
-                    <GradientButton
-                      variant="primary"
-                      onClick={getProviderHandler(activeProvider)}
-                      disabled={getProviderStatus(activeProvider) === 'configuring'}
-                    >
-                      <Sparkles className="h-4 w-4" />
-                      <span>
-                        {getProviderStatus(activeProvider) === 'configuring' && 'Launching...'}
-                        {getProviderStatus(activeProvider) === 'success' && '✅ Launched'}
-                        {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
-                        {getProviderStatus(activeProvider) === 'idle' && 'Launch'}
-                      </span>
-                    </GradientButton>
-                  </div>
-                </div>
-              )}
+            {/* Launch button */}
+            <div className="flex justify-end">
+              <GradientButton
+                variant="primary"
+                onClick={getProviderHandler(activeProvider)}
+                disabled={getProviderStatus(activeProvider) === 'configuring'}
+              >
+                <Sparkles className="h-4 w-4" />
+                <span>
+                  {getProviderStatus(activeProvider) === 'configuring' && 'Launching...'}
+                  {getProviderStatus(activeProvider) === 'success' && '✅ Launched'}
+                  {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
+                  {getProviderStatus(activeProvider) === 'idle' && 'Launch'}
+                </span>
+              </GradientButton>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

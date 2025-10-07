@@ -89,7 +89,7 @@ export function useDomainSetup(agentId?: string) {
       const data = await api.call({
         method: 'POST',
         path: '/remote-access/configure',
-        body: { agentId }
+        body: { agentId },
       });
 
       const { success, publicKey, subdomain, domain, tunnel } = data as {
@@ -158,7 +158,7 @@ export function useDomainSetup(agentId?: string) {
       const data = await api.call<{ success: boolean; message?: string }>({
         method: 'POST',
         path: '/remote-access/unpublish',
-        body: { agentId }
+        body: { agentId },
       });
 
       if (!data.success) {

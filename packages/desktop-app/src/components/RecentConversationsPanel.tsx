@@ -1,18 +1,13 @@
-import { ConversationSummary, SessionPausedAction } from '@aglit-ai/types';
-import {
-  AlertTriangle,
-  Bot,
-  FlaskConical,
-  GitBranch,
-  MessageCircle,
-  Sparkles
-} from 'lucide-react';
 import React from 'react';
+
+import { ConversationSummary, SessionPausedAction } from '@aglit-ai/types';
+import { AlertTriangle, Bot, FlaskConical, GitBranch, MessageCircle, Sparkles } from 'lucide-react';
+
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import {
-  ActiveSessionEntry,
   ActivePausedAction,
-  useSessionStreamingStore
+  ActiveSessionEntry,
+  useSessionStreamingStore,
 } from '../stores/sessionStreamingStore';
 
 export type CustomConversationTag =
@@ -128,9 +123,10 @@ export function RecentConversationsPanel({
         return input as SessionPausedAction;
       }
 
-      const createdAt = typeof input.createdAt === 'string'
-        ? new Date(input.createdAt)
-        : new Date(input.createdAt ?? Date.now());
+      const createdAt =
+        typeof input.createdAt === 'string'
+          ? new Date(input.createdAt)
+          : new Date(input.createdAt ?? Date.now());
       const updatedAt = input.updatedAt
         ? typeof input.updatedAt === 'string'
           ? new Date(input.updatedAt)
@@ -148,37 +144,41 @@ export function RecentConversationsPanel({
         tool: {
           name: input.tool.name,
           resolvedId: input.tool.resolvedId,
-          arguments: input.tool.arguments
+          arguments: input.tool.arguments,
         },
-        message: input.message
+        message: input.message,
       };
     };
 
-    const entries = new Map<string, {
-      summary: ConversationSummary;
-      isActive: boolean;
-      isSynthetic: boolean;
-      activeEntry?: ActiveSessionEntry;
-      source?: 'history' | 'active' | 'custom';
-      customTag?: CustomConversationTag;
-      metadata?: Record<string, any>;
-      disabled?: boolean;
-    }>();
+    const entries = new Map<
+      string,
+      {
+        summary: ConversationSummary;
+        isActive: boolean;
+        isSynthetic: boolean;
+        activeEntry?: ActiveSessionEntry;
+        source?: 'history' | 'active' | 'custom';
+        customTag?: CustomConversationTag;
+        metadata?: Record<string, any>;
+        disabled?: boolean;
+      }
+    >();
 
     const sourceSummaries = includeRecentHistory ? summaries : [];
 
     for (const summary of sourceSummaries) {
       const normalizedSummary: ConversationSummary = {
         ...summary,
-        lastActivity: summary.lastActivity instanceof Date
-          ? summary.lastActivity
-          : new Date(summary.lastActivity)
+        lastActivity:
+          summary.lastActivity instanceof Date
+            ? summary.lastActivity
+            : new Date(summary.lastActivity),
       };
       entries.set(summary.id, {
         summary: normalizedSummary,
         isActive: false,
         isSynthetic: false,
-        source: 'history'
+        source: 'history',
       });
     }
 
@@ -189,10 +189,11 @@ export function RecentConversationsPanel({
       Object.entries(activeSessions).forEach(([sessionId, activeEntry]) => {
         const existing = entries.get(sessionId);
         const lastActivity = activeEntry.lastActivity ?? activeEntry.startedAt;
-        const pausedAction = convertPausedAction(activeEntry.pausedAction) ?? existing?.summary.pausedAction ?? null;
+        const pausedAction =
+          convertPausedAction(activeEntry.pausedAction) ?? existing?.summary.pausedAction ?? null;
         const pendingFlag = Boolean(
           (pausedAction && pausedAction.status === 'pending') ||
-          activeEntry.hasPendingApproval === true
+            activeEntry.hasPendingApproval === true
         );
 
         const syntheticSummary: ConversationSummary = existing?.summary ?? {
@@ -206,7 +207,7 @@ export function RecentConversationsPanel({
           hasErrors: false,
           hasPendingApproval: pendingFlag,
           pausedAction,
-          preview: undefined
+          preview: undefined,
         };
 
         const mergedSummary = existing
@@ -218,7 +219,7 @@ export function RecentConversationsPanel({
                 ? coerceDate(activeEntry.lastActivity)
                 : existing.summary.lastActivity,
               hasPendingApproval: pendingFlag,
-              pausedAction
+              pausedAction,
             }
           : { ...syntheticSummary, hasPendingApproval: pendingFlag, pausedAction };
 
@@ -226,7 +227,7 @@ export function RecentConversationsPanel({
           summary: {
             ...mergedSummary,
             hasPendingApproval: pendingFlag,
-            pausedAction
+            pausedAction,
           },
           isActive: true,
           isSynthetic: !existing,
@@ -234,7 +235,7 @@ export function RecentConversationsPanel({
           source: existing?.source ?? 'active',
           customTag: existing?.customTag,
           metadata: existing?.metadata,
-          disabled: existing?.disabled
+          disabled: existing?.disabled,
         });
       });
     }
@@ -246,9 +247,10 @@ export function RecentConversationsPanel({
 
       const summary: ConversationSummary = {
         ...entry.summary,
-        lastActivity: entry.summary.lastActivity instanceof Date
-          ? entry.summary.lastActivity
-          : new Date(entry.summary.lastActivity)
+        lastActivity:
+          entry.summary.lastActivity instanceof Date
+            ? entry.summary.lastActivity
+            : new Date(entry.summary.lastActivity),
       };
 
       const context = entry.context ?? {};
@@ -260,7 +262,7 @@ export function RecentConversationsPanel({
         source: context.source ?? 'custom',
         customTag: context.customTag,
         metadata: context.metadata,
-        disabled: context.disabled
+        disabled: context.disabled,
       });
     });
 
@@ -286,9 +288,7 @@ export function RecentConversationsPanel({
     <div className="flex flex-col flex-1 overflow-hidden relative rounded-b-[18px]">
       {!hideHeader && (
         <div className="px-3 py-2 pb-1 flex-shrink-0">
-          <div className="text-xs font-semibold text-slate-400">
-            {title}
-          </div>
+          <div className="text-xs font-semibold text-slate-400">{title}</div>
         </div>
       )}
 
@@ -297,89 +297,116 @@ export function RecentConversationsPanel({
         {loading && displaySummaries.length === 0 ? (
           <div className="py-2 text-center text-xs text-slate-400">Loading...</div>
         ) : displaySummaries.length === 0 ? (
-          <div className="py-2 text-center text-xs text-slate-400">
-            {emptyStateMessage}
-          </div>
+          <div className="py-2 text-center text-xs text-slate-400">{emptyStateMessage}</div>
         ) : (
           <div className="space-y-1">
-            {displaySummaries.map(({ summary, isActive, isSynthetic, activeEntry, source, customTag, metadata, disabled }) => {
-              return (
-                <button
-                  key={summary.id}
-                  onClick={() => handleConversationClick(summary, {
-                    isActive,
-                    isSynthetic,
-                    activeEntry,
-                    source,
-                    customTag,
-                    metadata,
-                    disabled
-                  })}
-                  className={`group relative w-full rounded-lg p-2 text-left transition-all hover:bg-slate-900/40 ${disabled ? 'opacity-60 cursor-not-allowed hover:bg-transparent' : ''}`}
-                  disabled={disabled}
-                >
-                  <div className="flex flex-col gap-1">
-                    <div className="flex items-start gap-2">
-                      {summary.hasPendingApproval ? (
-                        <AlertTriangle size={14} className="mt-[2px] flex-shrink-0 text-amber-300" />
-                      ) : customTag === 'agent-test' ? (
-                        <Bot size={14} className="mt-[2px] flex-shrink-0 text-emerald-300" />
-                      ) : customTag === 'tool-test' ? (
-                        <FlaskConical size={14} className="mt-[2px] flex-shrink-0 text-sky-300" />
-                      ) : customTag === 'delegation-child' || customTag === 'delegation-parent' ? (
-                        <GitBranch size={14} className="mt-[2px] flex-shrink-0 text-blue-300" />
-                      ) : isActive ? (
-                        <div className="flex-shrink-0 flex items-center gap-[2px] mt-[2px]">
-                          <span className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce" style={{ animationDelay: '0ms', animationDuration: '900ms' }} />
-                          <span className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce" style={{ animationDelay: '220ms', animationDuration: '900ms' }} />
-                          <span className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce" style={{ animationDelay: '440ms', animationDuration: '900ms' }} />
+            {displaySummaries.map(
+              ({
+                summary,
+                isActive,
+                isSynthetic,
+                activeEntry,
+                source,
+                customTag,
+                metadata,
+                disabled,
+              }) => {
+                return (
+                  <button
+                    key={summary.id}
+                    onClick={() =>
+                      handleConversationClick(summary, {
+                        isActive,
+                        isSynthetic,
+                        activeEntry,
+                        source,
+                        customTag,
+                        metadata,
+                        disabled,
+                      })
+                    }
+                    className={`group relative w-full rounded-lg p-2 text-left transition-all hover:bg-slate-900/40 ${disabled ? 'opacity-60 cursor-not-allowed hover:bg-transparent' : ''}`}
+                    disabled={disabled}
+                  >
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-start gap-2">
+                        {summary.hasPendingApproval ? (
+                          <AlertTriangle
+                            size={14}
+                            className="mt-[2px] flex-shrink-0 text-amber-300"
+                          />
+                        ) : customTag === 'agent-test' ? (
+                          <Bot size={14} className="mt-[2px] flex-shrink-0 text-emerald-300" />
+                        ) : customTag === 'tool-test' ? (
+                          <FlaskConical size={14} className="mt-[2px] flex-shrink-0 text-sky-300" />
+                        ) : customTag === 'delegation-child' ||
+                          customTag === 'delegation-parent' ? (
+                          <GitBranch size={14} className="mt-[2px] flex-shrink-0 text-blue-300" />
+                        ) : isActive ? (
+                          <div className="flex-shrink-0 flex items-center gap-[2px] mt-[2px]">
+                            <span
+                              className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
+                              style={{ animationDelay: '0ms', animationDuration: '900ms' }}
+                            />
+                            <span
+                              className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
+                              style={{ animationDelay: '220ms', animationDuration: '900ms' }}
+                            />
+                            <span
+                              className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
+                              style={{ animationDelay: '440ms', animationDuration: '900ms' }}
+                            />
+                          </div>
+                        ) : (
+                          <MessageCircle
+                            size={12}
+                            className="mt-0.5 flex-shrink-0 text-slate-400"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
+                          {summary.title || (isActive ? 'Active session' : 'Session')}
                         </div>
-                      ) : (
-                        <MessageCircle size={12} className="mt-0.5 flex-shrink-0 text-slate-400" />
-                      )}
-                      <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
-                        {summary.title || (isActive ? 'Active session' : 'Session')}
+                        {metadata?.badge ? (
+                          <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-blue-300 bg-blue-500/10 border border-blue-400/30 rounded-full px-2 py-[2px]">
+                            {metadata.badge}
+                          </span>
+                        ) : customTag === 'agent-test' || customTag === 'tool-test' ? (
+                          <Sparkles size={12} className="text-blue-300 flex-shrink-0" />
+                        ) : null}
                       </div>
-                      {metadata?.badge ? (
-                        <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-blue-300 bg-blue-500/10 border border-blue-400/30 rounded-full px-2 py-[2px]">
-                          {metadata.badge}
+                      <div className="flex items-center gap-2 text-[10px] text-slate-400">
+                        <span className="flex-shrink-0">{summary.agentName}</span>
+                        <span className="flex-shrink-0">•</span>
+                        <span className="flex-shrink-0">
+                          {formatRelativeTime(summary.lastActivity)}
                         </span>
-                      ) : customTag === 'agent-test' || customTag === 'tool-test' ? (
-                        <Sparkles size={12} className="text-blue-300 flex-shrink-0" />
-                      ) : null}
-                    </div>
-                    <div className="flex items-center gap-2 text-[10px] text-slate-400">
-                      <span className="flex-shrink-0">{summary.agentName}</span>
-                      <span className="flex-shrink-0">•</span>
-                      <span className="flex-shrink-0">{formatRelativeTime(summary.lastActivity)}</span>
-                      {metadata?.statusLabel && (
-                        <>
-                          <span className="flex-shrink-0">•</span>
-                          <span className="flex-shrink-0">{metadata.statusLabel}</span>
-                        </>
+                        {metadata?.statusLabel && (
+                          <>
+                            <span className="flex-shrink-0">•</span>
+                            <span className="flex-shrink-0">{metadata.statusLabel}</span>
+                          </>
+                        )}
+                      </div>
+                      {summary.preview && (
+                        <div className="text-[10px] text-slate-400/80 line-clamp-2">
+                          {summary.preview}
+                        </div>
+                      )}
+                      {summary.hasErrors && (
+                        <div className="text-[10px] text-red-400">Has errors</div>
                       )}
                     </div>
-                    {summary.preview && (
-                      <div className="text-[10px] text-slate-400/80 line-clamp-2">
-                        {summary.preview}
-                      </div>
-                    )}
-                    {summary.hasErrors && (
-                      <div className="text-[10px] text-red-400">Has errors</div>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
+                  </button>
+                );
+              }
+            )}
           </div>
         )}
       </div>
 
       {/* Bottom fade effect to indicate scrollable content */}
       {displaySummaries.length > 0 && (
-        <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-12 rounded-b-[18px] bg-gradient-to-t from-slate-900/40 via-slate-900/10 to-transparent dark:from-slate-900/45 dark:via-slate-900/18"
-        />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 rounded-b-[18px] bg-gradient-to-t from-slate-900/40 via-slate-900/10 to-transparent dark:from-slate-900/45 dark:via-slate-900/18" />
       )}
     </div>
   );

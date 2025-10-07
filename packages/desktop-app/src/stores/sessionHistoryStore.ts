@@ -1,5 +1,6 @@
 import { ConversationSummary, SessionConversation } from '@aglit-ai/types';
 import { create } from 'zustand';
+
 import api from '../hooks/api';
 
 interface SessionHistoryState {
@@ -43,7 +44,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         lastScanTime: string;
       }>({
         method: 'GET',
-        path: `/sessions/summaries?${queryParams.toString()}`
+        path: `/sessions/summaries?${queryParams.toString()}`,
       });
 
       if (result.success) {
@@ -51,7 +52,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           summaries: result.summaries,
           totalCount: result.totalCount,
           lastScanTime: new Date(result.lastScanTime),
-          loading: false
+          loading: false,
         });
       } else {
         console.error('Failed to load recent conversations:', result);
@@ -73,13 +74,13 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         conversation: SessionConversation;
       }>({
         method: 'GET',
-        path: `/sessions/${sessionId}?agentId=${agentId}`
+        path: `/sessions/${sessionId}?agentId=${agentId}`,
       });
 
       if (result.success) {
         set({
           currentConversation: result.conversation,
-          loading: false
+          loading: false,
         });
       } else {
         console.error('Failed to load conversation:', result);
@@ -97,7 +98,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       await api.call({
         method: 'POST',
         path: '/sessions/refresh',
-        body: {}
+        body: {},
       });
 
       // Reload summaries after refresh
@@ -110,5 +111,5 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
   // Clear current conversation
   clearCurrentConversation: () => {
     set({ currentConversation: null });
-  }
+  },
 }));

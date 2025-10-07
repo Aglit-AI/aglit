@@ -1,4 +1,3 @@
-
 import { SchemaEditor } from '../schema/SchemaEditor';
 import type { ToolFormState, ToolListItem } from '../types';
 
@@ -13,8 +12,10 @@ export function InputParametersTab({ tool, formState, onFormChange }: InputParam
 
   return (
     <SchemaEditor
-      value={isCustomTool ? formState.inputSchemaText : JSON.stringify(tool.inputSchema || {}, null, 2)}
-      onChange={isCustomTool ? (value) => onFormChange('inputSchemaText', value) : () => {}}
+      value={
+        isCustomTool ? formState.inputSchemaText : JSON.stringify(tool.inputSchema || {}, null, 2)
+      }
+      onChange={isCustomTool ? value => onFormChange('inputSchemaText', value) : () => {}}
       title="Input Schema"
       description="Define the input parameters that this tool accepts. Users will provide these parameters when executing the tool."
       placeholder={`{

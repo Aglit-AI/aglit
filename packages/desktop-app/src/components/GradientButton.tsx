@@ -27,7 +27,7 @@ export function GradientButton({
     'primary-light':
       'bg-gradient-to-r from-sky-100 via-blue-100 to-indigo-100 dark:from-sky-900/25 dark:via-blue-900/25 dark:to-indigo-900/25 border border-sky-200/60 dark:border-sky-700/40 text-sky-700 dark:text-sky-300 shadow-sm hover:from-sky-200 hover:via-blue-200 hover:to-indigo-200 dark:hover:from-sky-800/35 dark:hover:via-blue-800/35 dark:hover:to-indigo-800/35 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-transform',
     secondary:
-      'bg-gradient-to-r from-sky-50 via-blue-50 to-cyan-50 dark:from-sky-900/40 dark:via-blue-900/40 dark:to-cyan-900/40 border border-sky-300/70 dark:border-sky-600/50 text-sky-700 dark:text-sky-300 shadow-sm hover:from-sky-100 hover:via-blue-100 hover:to-cyan-100 dark:hover:from-sky-800/50 dark:hover:via-blue-800/50 dark:hover:to-cyan-800/50 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-transform'
+      'bg-gradient-to-r from-sky-50 via-blue-50 to-cyan-50 dark:from-sky-900/40 dark:via-blue-900/40 dark:to-cyan-900/40 border border-sky-300/70 dark:border-sky-600/50 text-sky-700 dark:text-sky-300 shadow-sm hover:from-sky-100 hover:via-blue-100 hover:to-cyan-100 dark:hover:from-sky-800/50 dark:hover:via-blue-800/50 dark:hover:to-cyan-800/50 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-transform',
   };
 
   const disabledVariantClasses: Record<NonNullable<GradientButtonProps['variant']>, string> = {
@@ -36,7 +36,7 @@ export function GradientButton({
     'primary-light':
       'bg-neutral-200/80 dark:bg-neutral-800/70 text-neutral-500 dark:text-neutral-400 border border-neutral-200/80 dark:border-neutral-700/60 cursor-not-allowed shadow-none',
     secondary:
-      'bg-neutral-200/80 dark:bg-neutral-800/70 text-neutral-500 dark:text-neutral-400 border border-neutral-200/80 dark:border-neutral-700/60 cursor-not-allowed shadow-none'
+      'bg-neutral-200/80 dark:bg-neutral-800/70 text-neutral-500 dark:text-neutral-400 border border-neutral-200/80 dark:border-neutral-700/60 cursor-not-allowed shadow-none',
   };
 
   const sizeClasses = {

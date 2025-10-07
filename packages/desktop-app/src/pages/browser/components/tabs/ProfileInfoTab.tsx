@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
 import { AlertCircle, CheckCircle } from 'lucide-react';
+
 import { typography } from '../../../../components/layouts';
 
 interface BrowserProfile {
@@ -10,7 +12,10 @@ interface BrowserProfile {
 
 interface ProfileInfoTabProps {
   item: BrowserProfile;
-  onUpdateProfile?: (profileId: string, details: { name: string; description: string }) => Promise<void>;
+  onUpdateProfile?: (
+    profileId: string,
+    details: { name: string; description: string }
+  ) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
   onSavingChange?: (saving: boolean) => void;
   resetSignal?: number;
@@ -25,7 +30,7 @@ export function ProfileInfoTab({
   onSavingChange,
   resetSignal,
   saveSignal,
-  disabled = false
+  disabled = false,
 }: ProfileInfoTabProps) {
   const [profileName, setProfileName] = useState(item.name);
   const [profileDescription, setProfileDescription] = useState(item.description ?? '');
@@ -128,7 +133,7 @@ export function ProfileInfoTab({
     try {
       await onUpdateProfile(item.id, {
         name: trimmedName,
-        description: trimmedDescription
+        description: trimmedDescription,
       });
       setProfileName(trimmedName);
       setProfileDescription(trimmedDescription);
@@ -158,7 +163,7 @@ export function ProfileInfoTab({
         console.error('Failed to save browser profile details from footer:', error);
       });
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saveSignal, disabled]);
 
   return (
@@ -204,7 +209,8 @@ export function ProfileInfoTab({
           </div>
 
           <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            Use a clear name and description so teammates know which browsing rules and cookies apply when they launch this profile.
+            Use a clear name and description so teammates know which browsing rules and cookies
+            apply when they launch this profile.
           </p>
 
           {!disabled && successMessage && (

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { AgentTool, AgentToolContext } from '@aglit-ai/types';
 import { Lock, Settings as SettingsIcon, Shield, Tag, User, X } from 'lucide-react';
 
-import { AgentTool, AgentToolContext } from '@aglit-ai/types';
 import { Dialog } from '../../../../components/Dialog';
 import { GradientButton } from '../../../../components/GradientButton';
 import { MCPTool } from '../../../../types/toolTypes';
@@ -112,10 +112,17 @@ export function ToolConfigureDialog({
     });
 
     return Array.from(optionMap.values()).sort((a, b) => a.name.localeCompare(b.name));
-  }, [availableDelegationAgents, deriveExistingDelegationTargets, localToolContext.delegateTargets]);
+  }, [
+    availableDelegationAgents,
+    deriveExistingDelegationTargets,
+    localToolContext.delegateTargets,
+  ]);
 
   const buildDelegateMetadata = useCallback(
-    (currentMetadata: AgentTool | undefined, targets: Array<{ id: string; name: string }>): AgentTool | undefined => {
+    (
+      currentMetadata: AgentTool | undefined,
+      targets: Array<{ id: string; name: string }>
+    ): AgentTool | undefined => {
       const baseMetadata = deepClone(
         currentMetadata ??
           toolContext.toolMetadata ??
@@ -197,7 +204,9 @@ export function ToolConfigureDialog({
               .filter(option => updatedTargetsRaw.some(target => target.id === option.id))
               .map(option => {
                 const found = updatedTargetsRaw.find(target => target.id === option.id);
-                return found ? { id: found.id, name: found.name } : { id: option.id, name: option.name };
+                return found
+                  ? { id: found.id, name: found.name }
+                  : { id: option.id, name: option.name };
               })
           : updatedTargetsRaw;
 
@@ -217,7 +226,9 @@ export function ToolConfigureDialog({
   useEffect(() => {
     if (tool) {
       // Use provider name as default category for 3P MCP tools
-      const defaultCategory = tool.providerId || (Array.isArray(tool.categories) && tool.categories.length > 0 ? tool.categories[0] : '');
+      const defaultCategory =
+        tool.providerId ||
+        (Array.isArray(tool.categories) && tool.categories.length > 0 ? tool.categories[0] : '');
 
       const delegationTargets = deriveExistingDelegationTargets();
 
@@ -241,7 +252,9 @@ export function ToolConfigureDialog({
   };
 
   const handleReset = () => {
-    const defaultCategory = tool?.providerId || (Array.isArray(tool?.categories) && tool?.categories?.length ? tool?.categories[0] : '');
+    const defaultCategory =
+      tool?.providerId ||
+      (Array.isArray(tool?.categories) && tool?.categories?.length ? tool?.categories[0] : '');
     const delegationTargets = deriveExistingDelegationTargets();
 
     setLocalToolContext({
@@ -265,7 +278,11 @@ export function ToolConfigureDialog({
     const inputSchema = tool?.inputSchema;
     const fixedInputs = localToolContext.fixedInputs || {};
 
-    if (!inputSchema || !inputSchema.properties || Object.keys(inputSchema.properties).length === 0) {
+    if (
+      !inputSchema ||
+      !inputSchema.properties ||
+      Object.keys(inputSchema.properties).length === 0
+    ) {
       return (
         <div className="text-center py-6">
           <Lock className="mx-auto h-12 w-12 text-neutral-400 mb-4" />
@@ -307,8 +324,8 @@ export function ToolConfigureDialog({
             Configure Fixed Inputs
           </h3>
           <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-4">
-            Set fixed values for tool parameters that should always use the same value for this agent.
-            When a parameter is fixed, the agent won't be able to modify it during execution.
+            Set fixed values for tool parameters that should always use the same value for this
+            agent. When a parameter is fixed, the agent won't be able to modify it during execution.
           </p>
         </div>
 
@@ -318,7 +335,10 @@ export function ToolConfigureDialog({
             const currentValue = fixedInputs[paramKey] || '';
 
             return (
-              <div key={paramKey} className="border border-neutral-200 dark:border-neutral-700 rounded-lg p-4">
+              <div
+                key={paramKey}
+                className="border border-neutral-200 dark:border-neutral-700 rounded-lg p-4"
+              >
                 <div className="flex items-center justify-between mb-2">
                   <div className="flex items-center gap-2">
                     <label className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
@@ -375,7 +395,9 @@ export function ToolConfigureDialog({
                       <input
                         type="number"
                         value={currentValue}
-                        onChange={e => handleFixedInputChange(paramKey, parseFloat(e.target.value) || 0)}
+                        onChange={e =>
+                          handleFixedInputChange(paramKey, parseFloat(e.target.value) || 0)
+                        }
                         className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
                         placeholder="Enter number value"
                       />
@@ -416,7 +438,8 @@ export function ToolConfigureDialog({
             <div className="space-y-1">
               {Object.entries(fixedInputs).map(([key, value]) => (
                 <div key={key} className="text-xs text-emerald-700 dark:text-emerald-300">
-                  <span className="font-mono">{key}</span>: <span className="font-mono">{JSON.stringify(value)}</span>
+                  <span className="font-mono">{key}</span>:{' '}
+                  <span className="font-mono">{JSON.stringify(value)}</span>
                 </div>
               ))}
             </div>
@@ -542,7 +565,8 @@ export function ToolConfigureDialog({
                     Category
                   </label>
                   <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
-                    Categorize this tool for organization. Defaults to the provider name for 3P MCP tools.
+                    Categorize this tool for organization. Defaults to the provider name for 3P MCP
+                    tools.
                   </p>
                   <input
                     type="text"
@@ -621,17 +645,21 @@ export function ToolConfigureDialog({
                       Delegation Targets
                     </label>
                     <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
-                      Choose which agents this agent can delegate work to. Delegations are attempted in the order shown below.
+                      Choose which agents this agent can delegate work to. Delegations are attempted
+                      in the order shown below.
                     </p>
 
                     {delegateOptions.length === 0 ? (
                       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 px-3 py-4 text-sm text-neutral-600 dark:text-neutral-300">
-                        No other agents are available for delegation yet. Create or enable another agent to delegate tasks.
+                        No other agents are available for delegation yet. Create or enable another
+                        agent to delegate tasks.
                       </div>
                     ) : (
                       <div className="space-y-2">
                         {delegateOptions.map(option => {
-                          const isSelected = (localToolContext.delegateTargets || []).some(target => target.id === option.id);
+                          const isSelected = (localToolContext.delegateTargets || []).some(
+                            target => target.id === option.id
+                          );
                           const isCurrentAgent = option.id === currentAgentId;
                           return (
                             <label
@@ -665,23 +693,24 @@ export function ToolConfigureDialog({
                       </div>
                     )}
 
-                    {localToolContext.delegateTargets && localToolContext.delegateTargets.length > 0 && (
-                      <div className="mt-3">
-                        <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 uppercase tracking-wide">
-                          Execution order
-                        </span>
-                        <div className="mt-2 flex flex-wrap gap-2">
-                          {localToolContext.delegateTargets.map(target => (
-                            <span
-                              key={target.id}
-                              className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300"
-                            >
-                              {target.name}
-                            </span>
-                          ))}
+                    {localToolContext.delegateTargets &&
+                      localToolContext.delegateTargets.length > 0 && (
+                        <div className="mt-3">
+                          <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 uppercase tracking-wide">
+                            Execution order
+                          </span>
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {localToolContext.delegateTargets.map(target => (
+                              <span
+                                key={target.id}
+                                className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+                              >
+                                {target.name}
+                              </span>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      )}
                   </div>
                 )}
               </div>

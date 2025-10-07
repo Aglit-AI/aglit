@@ -13,24 +13,24 @@ interface ToastState {
   removeToast: (id: string) => void;
 }
 
-export const useToastStore = create<ToastState>((set) => ({
+export const useToastStore = create<ToastState>(set => ({
   toasts: [],
   addToast: (message: string, type: 'success' | 'error' | 'info' = 'success', duration = 8000) => {
     const id = Math.random().toString(36).substring(7);
-    set((state) => ({
-      toasts: [...state.toasts, { id, message, type, duration }]
+    set(state => ({
+      toasts: [...state.toasts, { id, message, type, duration }],
     }));
 
     // Auto-remove after duration
     setTimeout(() => {
-      set((state) => ({
-        toasts: state.toasts.filter((t) => t.id !== id)
+      set(state => ({
+        toasts: state.toasts.filter(t => t.id !== id),
       }));
     }, duration);
   },
   removeToast: (id: string) => {
-    set((state) => ({
-      toasts: state.toasts.filter((t) => t.id !== id)
+    set(state => ({
+      toasts: state.toasts.filter(t => t.id !== id),
     }));
   },
 }));

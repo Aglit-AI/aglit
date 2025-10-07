@@ -1,5 +1,6 @@
-import { Clock, Sparkles } from 'lucide-react';
 import React, { useMemo } from 'react';
+
+import { Clock, Sparkles } from 'lucide-react';
 
 interface EnhancementSummaryCardProps {
   title?: string;
@@ -36,7 +37,7 @@ export function EnhancementSummaryCard({
   updatedAt,
   recentVersion,
   recentUpdateAt,
-  className = ''
+  className = '',
 }: EnhancementSummaryCardProps) {
   const showRecentUpdate = useMemo(() => {
     if (!recentVersion || !recentUpdateAt) {
@@ -58,18 +59,14 @@ export function EnhancementSummaryCard({
         <span className="font-mono text-xs text-cyan-100">{versionLabel}</span>
       </div>
 
-      <div className="mt-2 text-lg font-semibold text-white leading-snug">
-        {name}
-      </div>
+      <div className="mt-2 text-lg font-semibold text-white leading-snug">{name}</div>
 
       {description ? (
         <p className="mt-3 text-xs leading-relaxed text-cyan-100/80 whitespace-pre-line max-h-28 overflow-y-auto">
           {description}
         </p>
       ) : (
-        <p className="mt-3 text-xs text-cyan-100/60">
-          No description provided yet.
-        </p>
+        <p className="mt-3 text-xs text-cyan-100/60">No description provided yet.</p>
       )}
 
       {showRecentUpdate ? (
@@ -86,4 +83,3 @@ export function EnhancementSummaryCard({
     </div>
   );
 }
-

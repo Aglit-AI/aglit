@@ -1,6 +1,8 @@
-import { Plus, Search } from 'lucide-react';
 import React from 'react';
-import { useVirtualization, VirtualizedContainer } from '../../hooks/useVirtualization';
+
+import { Plus, Search } from 'lucide-react';
+
+import { VirtualizedContainer, useVirtualization } from '../../hooks/useVirtualization';
 import { GradientButton } from '../GradientButton';
 import { FilterPills } from './FilterPills';
 import { BaseListItem, DefaultListItemProps, ListSidebarProps } from './types';
@@ -8,94 +10,95 @@ import { BaseListItem, DefaultListItemProps, ListSidebarProps } from './types';
 /**
  * Default list item renderer for basic items - Memoized for performance
  */
-const DefaultListItem = React.memo(function DefaultListItem<T extends BaseListItem>({
-  item,
-  isSelected,
-  onClick,
-  icon,
-  showTags = true
-}: DefaultListItemProps<T>) {
-  const displayLabel = (item as unknown as { displayName?: string })?.displayName || item.name;
-  return (
-    <div
-      className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
-        isSelected
-          ? 'sidebar-selected text-white shadow-lg'
-          : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
-      }`}
-      onClick={onClick}
-    >
-      <div className="flex items-start gap-3">
-        {icon && (
-          <div
-            className={`p-2 rounded-lg ${
-              isSelected
-                ? 'bg-white/15 text-white'
-                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
-            }`}
-          >
-            {icon}
-          </div>
-        )}
-        <div className="flex-1 min-w-0 overflow-hidden">
-          <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
-            {displayLabel}
-          </div>
-          <div
-            className={`text-xs leading-relaxed line-clamp-2 ${
-              isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
-            }`}
-          >
-            {item.description || 'No description available'}
-          </div>
-          {showTags && item.tags && item.tags.length > 0 && (
-            <div className="flex flex-wrap gap-1 mt-2">
-              {item.tags.slice(0, 2).map((tag, index) => {
-                const tagId = typeof tag === 'string' ? tag : tag.id;
-                const tagLabel = typeof tag === 'string' ? tag : tag.name;
-
-                return (
-                  <span
-                    key={tagId ?? `tag-${index}`}
-                    className={`text-xs px-2 py-0.5 rounded-full ${
-                      isSelected
-                        ? 'bg-white/20 text-white'
-                        : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300'
-                    }`}
-                  >
-                    {tagLabel}
-                  </span>
-                );
-              })}
-              {item.tags.length > 2 && (
-                <span
-                  className={`text-xs px-2 py-0.5 rounded-full ${
-                    isSelected
-                      ? 'bg-white/20 text-white'
-                      : 'bg-slate-900/50 text-slate-100'
-                  }`}
-                >
-                  +{item.tags.length - 2}
-                </span>
-              )}
+const DefaultListItem = React.memo(
+  function DefaultListItem<T extends BaseListItem>({
+    item,
+    isSelected,
+    onClick,
+    icon,
+    showTags = true,
+  }: DefaultListItemProps<T>) {
+    const displayLabel = (item as unknown as { displayName?: string })?.displayName || item.name;
+    return (
+      <div
+        className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
+          isSelected
+            ? 'sidebar-selected text-white shadow-lg'
+            : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
+        }`}
+        onClick={onClick}
+      >
+        <div className="flex items-start gap-3">
+          {icon && (
+            <div
+              className={`p-2 rounded-lg ${
+                isSelected
+                  ? 'bg-white/15 text-white'
+                  : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
+              }`}
+            >
+              {icon}
             </div>
           )}
+          <div className="flex-1 min-w-0 overflow-hidden">
+            <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
+              {displayLabel}
+            </div>
+            <div
+              className={`text-xs leading-relaxed line-clamp-2 ${
+                isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
+              }`}
+            >
+              {item.description || 'No description available'}
+            </div>
+            {showTags && item.tags && item.tags.length > 0 && (
+              <div className="flex flex-wrap gap-1 mt-2">
+                {item.tags.slice(0, 2).map((tag, index) => {
+                  const tagId = typeof tag === 'string' ? tag : tag.id;
+                  const tagLabel = typeof tag === 'string' ? tag : tag.name;
+
+                  return (
+                    <span
+                      key={tagId ?? `tag-${index}`}
+                      className={`text-xs px-2 py-0.5 rounded-full ${
+                        isSelected
+                          ? 'bg-white/20 text-white'
+                          : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300'
+                      }`}
+                    >
+                      {tagLabel}
+                    </span>
+                  );
+                })}
+                {item.tags.length > 2 && (
+                  <span
+                    className={`text-xs px-2 py-0.5 rounded-full ${
+                      isSelected ? 'bg-white/20 text-white' : 'bg-slate-900/50 text-slate-100'
+                    }`}
+                  >
+                    +{item.tags.length - 2}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
-    </div>
-  );
-}, (prevProps, nextProps) => {
-  // Custom comparison for better performance
-  return (
-    prevProps.item.id === nextProps.item.id &&
-    prevProps.isSelected === nextProps.isSelected &&
-    prevProps.item.name === nextProps.item.name &&
-    prevProps.item.description === nextProps.item.description &&
-    prevProps.item.lastUsed === nextProps.item.lastUsed &&
-    prevProps.item.isActive === nextProps.item.isActive &&
-    prevProps.showTags === nextProps.showTags
-  );
-});
+    );
+  },
+  (prevProps, nextProps) => {
+    // Custom comparison for better performance
+    return (
+      prevProps.item.id === nextProps.item.id &&
+      prevProps.isSelected === nextProps.isSelected &&
+      prevProps.item.name === nextProps.item.name &&
+      prevProps.item.description === nextProps.item.description &&
+      prevProps.item.lastUsed === nextProps.item.lastUsed &&
+      prevProps.item.isActive === nextProps.item.isActive &&
+      prevProps.showTags === nextProps.showTags
+    );
+  }
+);
 
 /**
  * Standardized list sidebar component with search, filters, and item list
@@ -128,9 +131,8 @@ export function ListSidebar<T extends BaseListItem>({
   emptyStateTitle = 'No items yet',
   emptyStateDescription = 'Create your first item to get started',
   noResultsTitle = 'No items match your search',
-  noResultsDescription = 'Try adjusting your search or filters'
+  noResultsDescription = 'Try adjusting your search or filters',
 }: ListSidebarProps<T>) {
-
   // Virtualization for large item lists - improves scroll performance
   const ITEM_HEIGHT = 92;
   const ITEM_GAP = 8; // matches space-y-2 spacing
@@ -145,7 +147,7 @@ export function ListSidebar<T extends BaseListItem>({
     return sections
       .map(section => ({
         ...section,
-        items: section.items ?? []
+        items: section.items ?? [],
       }))
       .filter(section => section.items.length > 0);
   }, [sections]);
@@ -161,18 +163,13 @@ export function ListSidebar<T extends BaseListItem>({
   const shouldVirtualize = !hasSections && allItems.length > 15;
   const virtualizationEnabled = shouldVirtualize && hasMeasurements;
 
-  const {
-    containerRef,
-    virtualItems,
-    beforeHeight,
-    afterHeight,
-    isVirtualized
-  } = useVirtualization(allItems, {
-    itemHeight,
-    itemGap,
-    overscan: 3, // Render 3 extra items above/below visible area for smoother scrolling
-    enabled: virtualizationEnabled // Enable virtualization once item metrics are measured for consistency
-  });
+  const { containerRef, virtualItems, beforeHeight, afterHeight, isVirtualized } =
+    useVirtualization(allItems, {
+      itemHeight,
+      itemGap,
+      overscan: 3, // Render 3 extra items above/below visible area for smoother scrolling
+      enabled: virtualizationEnabled, // Enable virtualization once item metrics are measured for consistency
+    });
 
   React.useLayoutEffect(() => {
     const container = containerRef.current;
@@ -201,14 +198,12 @@ export function ListSidebar<T extends BaseListItem>({
     }
   }, [virtualItems, allItems, shouldVirtualize, hasMeasurements]);
 
-  const defaultRenderItem = React.useCallback((item: T, isSelected: boolean, onClick: () => void) => (
-    <DefaultListItem
-      key={item.id}
-      item={item}
-      isSelected={isSelected}
-      onClick={onClick}
-    />
-  ), []);
+  const defaultRenderItem = React.useCallback(
+    (item: T, isSelected: boolean, onClick: () => void) => (
+      <DefaultListItem key={item.id} item={item} isSelected={isSelected} onClick={onClick} />
+    ),
+    []
+  );
 
   const emptyClick = React.useCallback(() => undefined, []);
 
@@ -225,7 +220,7 @@ export function ListSidebar<T extends BaseListItem>({
       selectedElement.scrollIntoView({
         behavior: 'smooth',
         block: 'nearest',
-        inline: 'nearest'
+        inline: 'nearest',
       });
     }
   }, [selectedId]);
@@ -327,7 +322,9 @@ export function ListSidebar<T extends BaseListItem>({
                     }
 
                     const itemId = item.id;
-                    const itemKey = itemId ? `${virtualItem.index}-${itemId}` : `virtual-item-${virtualItem.index}`;
+                    const itemKey = itemId
+                      ? `${virtualItem.index}-${itemId}`
+                      : `virtual-item-${virtualItem.index}`;
                     const isSelected = itemId ? selectedId === itemId : false;
                     const clickHandler = itemId ? () => onSelect(itemId) : undefined;
 
@@ -341,7 +338,7 @@ export function ListSidebar<T extends BaseListItem>({
                           height: `${virtualItem.size}px`,
                           width: '100%',
                           display: 'flex',
-                          alignItems: 'stretch'
+                          alignItems: 'stretch',
                         }}
                       >
                         {itemRenderer(item, isSelected, clickHandler || emptyClick)}
@@ -372,7 +369,9 @@ export function ListSidebar<T extends BaseListItem>({
                           }
 
                           const itemId = item.id;
-                          const itemKey = itemId ? `${sectionKey}-${itemId}` : `${sectionKey}-item-${index}`;
+                          const itemKey = itemId
+                            ? `${sectionKey}-${itemId}`
+                            : `${sectionKey}-item-${index}`;
                           const isSelected = itemId ? selectedId === itemId : false;
                           const clickHandler = itemId ? () => onSelect(itemId) : undefined;
                           return (

@@ -2,24 +2,24 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ConfirmDialog } from './components/Dialog';
 import { ErrorToastContainer } from './components/ErrorToast';
-import { LLMProviderSetupDialog } from './components/settings/LLMProviderSetupDialog';
 import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateNotificationContainer } from './components/UpdateNotification';
+import { LLMProviderSetupDialog } from './components/settings/LLMProviderSetupDialog';
 import api from './hooks/api';
 import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { useToastStore } from './hooks/useToast';
 import { useSubscriptionSync } from './hooks/useUser';
+import { HomePage } from './pages/HomePage';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
-import { HomePage } from './pages/HomePage';
 import { TasksPage } from './pages/task/TasksPage';
 import { TerminalPage } from './pages/terminal/TerminalPage';
 import { ToolsPage } from './pages/tools/ToolsPage';
 import { VMPage } from './pages/vm/VMPage';
-import { usePageStore, View } from './stores/pageStore';
+import { View, usePageStore } from './stores/pageStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 
 // Window typings are declared in src/electron.d.ts
@@ -64,7 +64,7 @@ export default function App() {
       try {
         const response = await api.call<{ success: boolean; hasCompletedSetup: boolean }>({
           method: 'GET',
-          path: '/system/user-settings/setup-status'
+          path: '/system/user-settings/setup-status',
         });
 
         if (response.success && !response.hasCompletedSetup) {
@@ -89,7 +89,7 @@ export default function App() {
       await api.call({
         method: 'PUT',
         path: '/system/user-settings',
-        body: { llmProvider: provider }
+        body: { llmProvider: provider },
       });
 
       setShowProviderSetup(false);
@@ -124,7 +124,6 @@ export default function App() {
     syncSubscriptionStatus();
   }, [syncNow, isAuthenticated]);
 
-
   // Global keyboard shortcuts for input fields
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
@@ -152,7 +151,7 @@ export default function App() {
       api.call({
         method: 'POST',
         path: '/system/traffic-light-hover',
-        body: { isHovered: true }
+        body: { isHovered: true },
       });
     };
 
@@ -160,7 +159,7 @@ export default function App() {
       api.call({
         method: 'POST',
         path: '/system/traffic-light-hover',
-        body: { isHovered: false }
+        body: { isHovered: false },
       });
     };
 
@@ -175,7 +174,6 @@ export default function App() {
       };
     }
   }, []);
-
 
   // Handle sidebar navigation
   const handleSidebarClick = useCallback(
@@ -221,7 +219,9 @@ export default function App() {
         <div className="absolute inset-0 bg-[linear-gradient(rgba(109,136,189,0.07)_1px,transparent_1px),linear-gradient(90deg,rgba(109,136,189,0.07)_1px,transparent_1px)] bg-[size:140px_140px] opacity-24 dark:bg-[linear-gradient(rgba(79,109,179,0.08)_1px,transparent_1px),linear-gradient(90deg,rgba(79,109,179,0.08)_1px,transparent_1px)]"></div>
       </div>
 
-      <div className={`relative z-10 flex h-full w-full py-6 lg:py-8 ${sidebarCollapsed ? 'gap-1.5 pl-1.5 pr-2 sm:pr-3 lg:pr-4' : 'gap-4 px-2 sm:px-3 lg:px-4'}`}>
+      <div
+        className={`relative z-10 flex h-full w-full py-6 lg:py-8 ${sidebarCollapsed ? 'gap-1.5 pl-1.5 pr-2 sm:pr-3 lg:pr-4' : 'gap-4 px-2 sm:px-3 lg:px-4'}`}
+      >
         <Sidebar
           onNavigate={handleSidebarClick}
           currentView={currentView}

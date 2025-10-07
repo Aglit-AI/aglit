@@ -1,13 +1,13 @@
 import { useCallback, useState } from 'react';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-
 import type {
   AgentConfig,
   AgentContextsResponse,
   AgentToolContext,
-  AgentToolsListResponse
+  AgentToolsListResponse,
 } from '@aglit-ai/types';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
 import api from './api';
 
 // Query keys for caching
@@ -67,7 +67,7 @@ export function useCreateAgent() {
         body: JSON.stringify(agentData),
       });
     },
-    onSuccess: (data) => {
+    onSuccess: data => {
       // Invalidate the agent list to trigger a refetch
       queryClient.invalidateQueries({ queryKey: agentKeys.lists() });
 
@@ -113,7 +113,7 @@ export function useDeleteAgent() {
       await api.call({
         method: 'DELETE',
         path: '/agents/:agentId',
-        params: { agentId }
+        params: { agentId },
       });
     },
     onSuccess: (_, agentId) => {
@@ -265,9 +265,7 @@ export function useGetAgentContexts() {
     try {
       setLoading(true);
       setError(null);
-      const response = await callApi<AgentContextsResponse>(
-        `/agents/${agentId}/contexts`
-      );
+      const response = await callApi<AgentContextsResponse>(`/agents/${agentId}/contexts`);
       const contexts = response.contexts || {};
       setAgentContexts(contexts);
       return contexts;

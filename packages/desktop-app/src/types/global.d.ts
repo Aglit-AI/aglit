@@ -1,7 +1,6 @@
 /// <reference types="react" />
 /// <reference types="vite/client" />
-
-import { StreamData, ChatMessage as ImportedChatMessage } from '@aglit-ai/types';
+import { ChatMessage as ImportedChatMessage, StreamData } from '@aglit-ai/types';
 
 declare module '*?raw' {
   const content: string;
@@ -11,22 +10,50 @@ declare module '*?raw' {
 declare global {
   interface ElectronAPI {
     invoke?: (channel: string, ...args: any[]) => Promise<any>;
-    sendChatMessage: (args: { messages: {role:'user'|'assistant'|'system', content:string}[], provider?: string, model?: string }) => Promise<unknown>;
-    chat: (args: { provider: 'openai'|'anthropic'|'ollama', messages: {role:'user'|'assistant'|'system', content:string}[], model?: string }) => Promise<unknown>;
+    sendChatMessage: (args: {
+      messages: { role: 'user' | 'assistant' | 'system'; content: string }[];
+      provider?: string;
+      model?: string;
+    }) => Promise<unknown>;
+    chat: (args: {
+      provider: 'openai' | 'anthropic' | 'ollama';
+      messages: { role: 'user' | 'assistant' | 'system'; content: string }[];
+      model?: string;
+    }) => Promise<unknown>;
     onChatStream: (callback: (data: StreamData) => void) => void;
     removeChatStreamListener: () => void;
     // Chat persistence API
     getChats: (userId: string) => Promise<ImportedChatMessage[]>;
     getChat: (userId: string, chatId: string) => Promise<ImportedChatMessage | null>;
-    createChat: (userId: string, title?: string, initialMessage?: string) => Promise<{ chatId: string }>;
-    updateChat: (userId: string, chatId: string, updates: Partial<ImportedChatMessage>) => Promise<boolean>;
-    addMessage: (userId: string, chatId: string, message: Omit<ImportedChatMessage, 'id'>) => Promise<{ messageId: string }>;
-    updateMessage: (userId: string, chatId: string, messageIndex: number, updates: Partial<ImportedChatMessage>) => Promise<boolean>;
+    createChat: (
+      userId: string,
+      title?: string,
+      initialMessage?: string
+    ) => Promise<{ chatId: string }>;
+    updateChat: (
+      userId: string,
+      chatId: string,
+      updates: Partial<ImportedChatMessage>
+    ) => Promise<boolean>;
+    addMessage: (
+      userId: string,
+      chatId: string,
+      message: Omit<ImportedChatMessage, 'id'>
+    ) => Promise<{ messageId: string }>;
+    updateMessage: (
+      userId: string,
+      chatId: string,
+      messageIndex: number,
+      updates: Partial<ImportedChatMessage>
+    ) => Promise<boolean>;
     deleteChat: (userId: string, chatId: string) => Promise<boolean>;
     clearChats: (userId: string) => Promise<boolean>;
-  
+
     browserAgent: {
-      execute: (args: { userRequest: string, conversationHistory?: Array<{role: string, content: string}> }) => Promise<unknown>;
+      execute: (args: {
+        userRequest: string;
+        conversationHistory?: Array<{ role: string; content: string }>;
+      }) => Promise<unknown>;
       onStream: (callback: (data: StreamData) => void) => void;
       removeStreamListener: () => void;
     };
@@ -40,22 +67,30 @@ declare global {
         streamId: string;
         model?: string;
       }) => Promise<{ success: boolean; streamId: string }>;
-      onExecuteOneShotStream: (
-        streamId: string,
-        callback: (data: any) => void
-      ) => () => void;
+      onExecuteOneShotStream: (streamId: string, callback: (data: any) => void) => () => void;
       removeExecuteOneShotListeners: (streamId: string) => void;
       cancelExecuteOneShot: (streamId: string) => void;
     };
-  
-    checkOllamaInstallation: () => Promise<{ installed: boolean, version?: string }>;
-    installOllama: () => Promise<{ success: boolean, error?: string }>;
-    downloadOllamaModels: (priorityModels: string[]) => Promise<{ success: boolean, results: Array<{ model: string, success: boolean, error?: string }> }>;
-    getOllamaStatus: () => Promise<{ running: boolean, models: string[] }>;
+
+    checkOllamaInstallation: () => Promise<{ installed: boolean; version?: string }>;
+    installOllama: () => Promise<{ success: boolean; error?: string }>;
+    downloadOllamaModels: (
+      priorityModels: string[]
+    ) => Promise<{
+      success: boolean;
+      results: Array<{ model: string; success: boolean; error?: string }>;
+    }>;
+    getOllamaStatus: () => Promise<{ running: boolean; models: string[] }>;
     getBestOllamaModel: () => Promise<{ model: string | null }>;
-    createBrowserView: (options: { url: string, bounds: { x: number, y: number, width: number, height: number } }) => Promise<{ viewId: string }>;
+    createBrowserView: (options: {
+      url: string;
+      bounds: { x: number; y: number; width: number; height: number };
+    }) => Promise<{ viewId: string }>;
     destroyBrowserView: (viewId: string) => Promise<{ success: boolean }>;
-    setBrowserViewBounds: (viewId: string, bounds: { x: number, y: number, width: number, height: number }) => Promise<{ success: boolean }>;
+    setBrowserViewBounds: (
+      viewId: string,
+      bounds: { x: number; y: number; width: number; height: number }
+    ) => Promise<{ success: boolean }>;
     loadURL: (viewId: string, url: string) => Promise<{ success: boolean }>;
     destroyAllBrowserViews: () => Promise<{ success: boolean }>;
     startTextSelection: (viewId: string) => Promise<{ success: boolean }>;
@@ -63,14 +98,22 @@ declare global {
     onTextSelected: (callback: (data: { viewId: string; text: string }) => void) => void;
     removeTextSelectionListener: () => void;
     openExternal: (url: string) => Promise<void>;
-    showNotification: (args: { title?: string, body?: string, silent?: boolean }) => Promise<{ success: boolean, message?: string, error?: string }>;
+    showNotification: (args: {
+      title?: string;
+      body?: string;
+      silent?: boolean;
+    }) => Promise<{ success: boolean; message?: string; error?: string }>;
   }
 
   interface Window {
     electronAPI?: ElectronAPI;
     api?: {
-      chat: (args: { provider: 'openai'|'anthropic'|'ollama', messages: {role:'user'|'assistant'|'system', content:string}[], model?: string }) => Promise<unknown>;
-      onChatStream: (callback: (data: { text: string, done: boolean }) => void) => void;
+      chat: (args: {
+        provider: 'openai' | 'anthropic' | 'ollama';
+        messages: { role: 'user' | 'assistant' | 'system'; content: string }[];
+        model?: string;
+      }) => Promise<unknown>;
+      onChatStream: (callback: (data: { text: string; done: boolean }) => void) => void;
       removeChatStreamListener: () => void;
     };
   }
@@ -92,7 +135,10 @@ declare global {
 
   namespace JSX {
     interface IntrinsicElements {
-      webview: React.DetailedHTMLProps<React.WebViewHTMLAttributes<HTMLWebViewElement>, HTMLWebViewElement>;
+      webview: React.DetailedHTMLProps<
+        React.WebViewHTMLAttributes<HTMLWebViewElement>,
+        HTMLWebViewElement
+      >;
     }
   }
 

@@ -1,13 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-
 import {
   CreateTaskRequest,
   Task,
   TaskRun,
   TaskRunDetail,
   TaskRunListResponse,
-  UpdateTaskRequest
+  UpdateTaskRequest,
 } from '@aglit-ai/types';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import api from './api';
 
@@ -55,14 +54,14 @@ export function useCreateTask() {
     mutationFn: async (payload: Partial<CreateTaskRequest>): Promise<Task> => {
       const response = await callApi<{ task: Task }>('/tasks', {
         method: 'POST',
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
       });
       return response.task;
     },
-    onSuccess: (task) => {
+    onSuccess: task => {
       queryClient.invalidateQueries({ queryKey: taskKeys.list() });
       queryClient.setQueryData(taskKeys.detail(task.id), task);
-    }
+    },
   });
 }
 
@@ -70,17 +69,23 @@ export function useUpdateTask() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ taskId, updates }: { taskId: string; updates: UpdateTaskRequest }): Promise<Task> => {
+    mutationFn: async ({
+      taskId,
+      updates,
+    }: {
+      taskId: string;
+      updates: UpdateTaskRequest;
+    }): Promise<Task> => {
       const response = await callApi<{ task: Task }>(`/tasks/${taskId}`, {
         method: 'PUT',
-        body: JSON.stringify(updates)
+        body: JSON.stringify(updates),
       });
       return response.task;
     },
-    onSuccess: (task) => {
+    onSuccess: task => {
       queryClient.invalidateQueries({ queryKey: taskKeys.list() });
       queryClient.setQueryData(taskKeys.detail(task.id), task);
-    }
+    },
   });
 }
 
@@ -95,7 +100,7 @@ export function useDeleteTask() {
       queryClient.invalidateQueries({ queryKey: taskKeys.list() });
       queryClient.removeQueries({ queryKey: taskKeys.detail(taskId) });
       queryClient.invalidateQueries({ queryKey: taskKeys.runs(taskId) });
-    }
+    },
   });
 }
 
@@ -119,20 +124,20 @@ export function useRecordTaskRun() {
   return useMutation({
     mutationFn: async ({
       taskId,
-      run
+      run,
     }: {
       taskId: string;
       run: Partial<TaskRunDetail> & { status: TaskRun['status'] };
     }): Promise<TaskRunDetail> => {
       const response = await callApi<{ run: TaskRunDetail }>(`/tasks/${taskId}/runs`, {
         method: 'POST',
-        body: JSON.stringify(run)
+        body: JSON.stringify(run),
       });
       return response.run;
     },
     onSuccess: (_run, variables) => {
       queryClient.invalidateQueries({ queryKey: taskKeys.runs(variables.taskId) });
       queryClient.invalidateQueries({ queryKey: taskKeys.detail(variables.taskId) });
-    }
+    },
   });
 }

@@ -43,11 +43,11 @@ export const useConsoleErrorToast = () => {
         'Non-passive event listener',
         'Failed to fetch chrome-extension://',
         'Uncaught (in promise) AbortError: The operation was aborted',
-        'Failed to execute \'removeChild\' on \'Node\'',
+        "Failed to execute 'removeChild' on 'Node'",
         'Unchecked runtime.lastError',
-        'GET /oauth/user IPC failed: Error invoking remote method \'api\': Error: HTTP 401: Not authenticated',
-        'GET /subscriptions/status IPC failed: Error invoking remote method \'api\': Error: HTTP 401: Authentication required',
-        'GET /subscriptions/receipts IPC failed: Error invoking remote method \'api\': Error: HTTP 401: Authentication required',
+        "GET /oauth/user IPC failed: Error invoking remote method 'api': Error: HTTP 401: Not authenticated",
+        "GET /subscriptions/status IPC failed: Error invoking remote method 'api': Error: HTTP 401: Authentication required",
+        "GET /subscriptions/receipts IPC failed: Error invoking remote method 'api': Error: HTTP 401: Authentication required",
       ];
 
       if (skipPatterns.some(pattern => message.includes(pattern))) {
@@ -71,9 +71,7 @@ export const useConsoleErrorToast = () => {
 
     // Also capture unhandled promise rejections
     const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
-      const message = event.reason instanceof Error 
-        ? event.reason.message 
-        : String(event.reason);
+      const message = event.reason instanceof Error ? event.reason.message : String(event.reason);
 
       // Skip if already handled by console.error
       if (message.includes('Uncaught (in promise)')) return;

@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
 import { Plus, Shield, X } from 'lucide-react';
+
 import { typography } from '../../../../components/layouts';
 import api from '../../../../hooks/api';
 
@@ -39,7 +41,7 @@ export function SecuritySettingsTab({
   onSavingChange,
   resetSignal,
   saveSignal,
-  disabled = false
+  disabled = false,
 }: SecuritySettingsTabProps) {
   const securitySettings = item.settings?.securitySettings;
   const networkAccessControls = item.settings?.networkAccessControls;
@@ -95,7 +97,7 @@ export function SecuritySettingsTab({
     if (!networkAccessControls.allowAllByDefault && networkAccessControls.allowedDomains?.length) {
       allowedOrigins = [
         ...networkAccessControls.allowedDomains.map(domain => `http://${domain}:*`),
-        ...networkAccessControls.allowedDomains.map(domain => `https://${domain}:*`)
+        ...networkAccessControls.allowedDomains.map(domain => `https://${domain}:*`),
       ];
       hasRestrictions = true;
     }
@@ -178,8 +180,8 @@ export function SecuritySettingsTab({
         ...item.settings,
         securitySettings: {
           ...securitySettings,
-          allowedOrigins: sanitizedOrigins
-        }
+          allowedOrigins: sanitizedOrigins,
+        },
       };
 
       await api.call({
@@ -187,8 +189,8 @@ export function SecuritySettingsTab({
         path: '/browser-profiles/:profileId',
         params: { profileId: item.id },
         body: {
-          settings: updatedSettings
-        }
+          settings: updatedSettings,
+        },
       });
 
       setIsEditing(false);
@@ -205,11 +207,17 @@ export function SecuritySettingsTab({
   };
 
   const normalizedAllowedOrigins = useMemo(() => {
-    return allowedOrigins.map(origin => origin.trim()).filter(Boolean).sort((a, b) => a.localeCompare(b));
+    return allowedOrigins
+      .map(origin => origin.trim())
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b));
   }, [allowedOrigins]);
 
   const normalizedEditingOrigins = useMemo(() => {
-    return editingOrigins.map(origin => origin.trim()).filter(Boolean).sort((a, b) => a.localeCompare(b));
+    return editingOrigins
+      .map(origin => origin.trim())
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b));
   }, [editingOrigins]);
 
   const hasPendingChanges = useMemo(() => {
@@ -273,7 +281,7 @@ export function SecuritySettingsTab({
         console.error('Failed to save browser security settings from footer:', error);
       });
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saveSignal, disabled]);
 
   if (!hasRestrictions && !isEditing) {
@@ -281,12 +289,10 @@ export function SecuritySettingsTab({
       <div className={typography.container}>
         <div className={typography.emptyState.container}>
           <Shield className={typography.emptyState.icon} />
-          <h3 className={typography.emptyState.title}>
-            No Security Restrictions
-          </h3>
+          <h3 className={typography.emptyState.title}>No Security Restrictions</h3>
           <p className={typography.emptyState.description}>
-            This browser profile allows access to all websites and origins.
-            No specific restrictions are configured.
+            This browser profile allows access to all websites and origins. No specific restrictions
+            are configured.
           </p>
           {!disabled && (
             <button
@@ -324,9 +330,7 @@ export function SecuritySettingsTab({
           <div className={typography.card}>
             <div className="space-y-4">
               <div>
-                <h4 className={typography.fieldLabel}>
-                  Allowed Origins
-                </h4>
+                <h4 className={typography.fieldLabel}>Allowed Origins</h4>
 
                 {isEditing ? (
                   <div className="space-y-4">
@@ -338,7 +342,7 @@ export function SecuritySettingsTab({
                               <input
                                 type="text"
                                 value={origin}
-                                onChange={(event) => updateOrigin(index, event.target.value)}
+                                onChange={event => updateOrigin(index, event.target.value)}
                                 placeholder="https://example.com or https://*.example.com"
                                 className={`flex-1 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 disabled:bg-neutral-200 dark:disabled:bg-neutral-800 disabled:cursor-not-allowed ${originErrors[index] ? 'border-red-400 focus:ring-red-500 focus:border-red-500 dark:border-red-500' : 'border-neutral-300 dark:border-neutral-600'}`}
                                 disabled={disabled}
@@ -354,7 +358,9 @@ export function SecuritySettingsTab({
                               </button>
                             </div>
                             {originErrors[index] && (
-                              <p className={`text-xs text-red-600 dark:text-red-400`}>{originErrors[index]}</p>
+                              <p className={`text-xs text-red-600 dark:text-red-400`}>
+                                {originErrors[index]}
+                              </p>
                             )}
                           </div>
                         ))
@@ -374,8 +380,8 @@ export function SecuritySettingsTab({
                       <textarea
                         ref={pendingInputRef}
                         value={pendingInput}
-                        onChange={(event) => setPendingInput(event.target.value)}
-                        onKeyDown={(event) => {
+                        onChange={event => setPendingInput(event.target.value)}
+                        onKeyDown={event => {
                           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
                             event.preventDefault();
                             addPendingOrigins();
@@ -388,7 +394,8 @@ export function SecuritySettingsTab({
                       />
                       <div className="flex items-start justify-between gap-2">
                         <p className={`${typography.small} flex-1`}>
-                          Enter one origin per line or separate them with commas. Existing entries and duplicates are ignored automatically.
+                          Enter one origin per line or separate them with commas. Existing entries
+                          and duplicates are ignored automatically.
                         </p>
                         {!disabled && (
                           <button
@@ -432,7 +439,10 @@ export function SecuritySettingsTab({
                         </p>
                         <div className="flex flex-wrap gap-2">
                           {allowedOrigins.map((origin, index) => (
-                            <span key={index} className={`inline-flex items-center gap-1 ${typography.tag.gray}`}>
+                            <span
+                              key={index}
+                              className={`inline-flex items-center gap-1 ${typography.tag.gray}`}
+                            >
                               <span className="font-mono text-xs">{origin}</span>
                             </span>
                           ))}
@@ -456,22 +466,23 @@ export function SecuritySettingsTab({
         </div>
 
         <div>
-          <h3 className={typography.subsectionHeader}>
-            Security Notes
-          </h3>
+          <h3 className={typography.subsectionHeader}>Security Notes</h3>
           <div className={typography.infoBox.blue}>
             <div className={typography.infoText.blue}>
               <div className="space-y-2">
                 <p>
-                  <strong>Allowed Origins:</strong> Only these origins will be permitted.
-                  All other origins will be blocked automatically.
+                  <strong>Allowed Origins:</strong> Only these origins will be permitted. All other
+                  origins will be blocked automatically.
                 </p>
                 <p>
-                  <strong>Wildcards:</strong> Use patterns like <code className={typography.codeInline}>https://*.example.com</code> to
-                  match subdomains, or <code className={typography.codeInline}>http://localhost:*</code> to match any localhost port.
+                  <strong>Wildcards:</strong> Use patterns like{' '}
+                  <code className={typography.codeInline}>https://*.example.com</code> to match
+                  subdomains, or <code className={typography.codeInline}>http://localhost:*</code>{' '}
+                  to match any localhost port.
                 </p>
                 <p>
-                  <strong>Empty List:</strong> If no allowed origins are specified, all websites are accessible.
+                  <strong>Empty List:</strong> If no allowed origins are specified, all websites are
+                  accessible.
                 </p>
               </div>
             </div>

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { DetailPanelProps, TabConfig } from './types';
+
 import { DetailHeader } from './DetailHeader';
+import { DetailPanelProps, TabConfig } from './types';
 
 interface TabNavigationProps {
   tabs: TabConfig[];
@@ -9,9 +10,16 @@ interface TabNavigationProps {
   paddingClassName?: string;
 }
 
-function TabNavigation({ tabs, activeTab, onTabChange, paddingClassName = 'px-12 sm:px-16 lg:px-20' }: TabNavigationProps) {
+function TabNavigation({
+  tabs,
+  activeTab,
+  onTabChange,
+  paddingClassName = 'px-12 sm:px-16 lg:px-20',
+}: TabNavigationProps) {
   return (
-    <div className={`${paddingClassName} border-b border-neutral-200/60 dark:border-neutral-800/60 overflow-x-auto`}>
+    <div
+      className={`${paddingClassName} border-b border-neutral-200/60 dark:border-neutral-800/60 overflow-x-auto`}
+    >
       <div className="flex min-w-max space-x-6 sm:space-x-8">
         {tabs.map(tab => {
           const isActive = activeTab === tab.id;
@@ -28,11 +36,13 @@ function TabNavigation({ tabs, activeTab, onTabChange, paddingClassName = 'px-12
               {tab.icon}
               {tab.label}
               {tab.badge && (
-                <span className={`ml-2 px-2 py-0.5 rounded-full text-xs ${
-                  isActive
-                    ? 'bg-sky-100 text-sky-700 dark:bg-sky-900 dark:text-sky-300'
-                    : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-700 dark:text-neutral-400'
-                }`}>
+                <span
+                  className={`ml-2 px-2 py-0.5 rounded-full text-xs ${
+                    isActive
+                      ? 'bg-sky-100 text-sky-700 dark:bg-sky-900 dark:text-sky-300'
+                      : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-700 dark:text-neutral-400'
+                  }`}
+                >
                   {tab.badge}
                 </span>
               )}
@@ -62,7 +72,7 @@ export function DetailPanel<T>({
   contentPaddingClassName = 'px-12 sm:px-16 lg:px-20',
   emptyStateTitle = 'Select an item to view details',
   emptyStateDescription = 'Choose an item from the list to see more information',
-  emptyStateIcon
+  emptyStateIcon,
 }: DetailPanelProps<T>) {
   const [activeTab, setActiveTab] = useState(tabs.length > 0 ? tabs[0].id : '');
 
@@ -72,9 +82,7 @@ export function DetailPanel<T>({
       <div className="flex-1 flex items-center justify-center">
         <div className="text-center">
           {emptyStateIcon}
-          <div className="text-neutral-500 dark:text-neutral-400 mb-2">
-            {emptyStateTitle}
-          </div>
+          <div className="text-neutral-500 dark:text-neutral-400 mb-2">{emptyStateTitle}</div>
           <div className="text-sm text-neutral-400 dark:text-neutral-500">
             {emptyStateDescription}
           </div>
@@ -125,7 +133,9 @@ export function DetailPanel<T>({
       )}
 
       {/* Tab Content */}
-      <div className={`flex-1 overflow-y-auto bg-neutral-100 dark:bg-neutral-800 ${contentPaddingClassName}`}>
+      <div
+        className={`flex-1 overflow-y-auto bg-neutral-100 dark:bg-neutral-800 ${contentPaddingClassName}`}
+      >
         {TabComponent ? (
           <TabComponent key={activeTab} item={item} {...(activeTabConfig?.additionalProps || {})} />
         ) : (

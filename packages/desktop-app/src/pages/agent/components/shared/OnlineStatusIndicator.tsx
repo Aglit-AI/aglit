@@ -1,4 +1,5 @@
 import React from 'react';
+
 import { useAgentStatusStore } from '../../../../stores/agentStatusStore';
 
 export interface OnlineStatusIndicatorProps {
@@ -16,18 +17,18 @@ export function OnlineStatusIndicator({
   className = '',
   showLabel = false,
   lastSeen,
-  isPublished = false
+  isPublished = false,
 }: OnlineStatusIndicatorProps) {
   const sizeClasses = {
     sm: 'w-2 h-2',
     md: 'w-3 h-3',
-    lg: 'w-4 h-4'
+    lg: 'w-4 h-4',
   };
 
   const labelSizeClasses = {
     sm: 'text-[10px]',
     md: 'text-xs',
-    lg: 'text-sm'
+    lg: 'text-sm',
   };
 
   const formatLastSeen = (date: Date | string | undefined) => {
@@ -90,7 +91,7 @@ export function OnlineStatusIndicator({
 export function AgentStatusIndicator({
   agentId,
   size = 'md',
-  showLabel = false
+  showLabel = false,
 }: {
   agentId: string;
   size?: 'sm' | 'md' | 'lg';

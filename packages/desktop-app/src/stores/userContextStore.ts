@@ -56,7 +56,7 @@ export const useUserContextStore = create<UserContextState>((set, get) => ({
       // Update current time even with cached context
       const updatedContext = {
         ...context,
-        currentTime: getBasicContext().currentTime
+        currentTime: getBasicContext().currentTime,
       };
       get().setContext(updatedContext);
       return updatedContext;
@@ -95,7 +95,7 @@ export const useUserContextStore = create<UserContextState>((set, get) => ({
   clearContext: () => {
     set({
       context: null,
-      lastUpdated: null
+      lastUpdated: null,
     });
   },
 
@@ -110,8 +110,9 @@ export const useUserContextStore = create<UserContextState>((set, get) => ({
     prompt += `- Locale: ${contextToUse.locale}\n`;
 
     if (contextToUse.location) {
-      const locationParts = [contextToUse.location.city, contextToUse.location.country]
-        .filter(Boolean);
+      const locationParts = [contextToUse.location.city, contextToUse.location.country].filter(
+        Boolean
+      );
 
       if (locationParts.length > 0) {
         prompt += `- Location: ${locationParts.join(', ')}\n`;
@@ -125,14 +126,14 @@ export const useUserContextStore = create<UserContextState>((set, get) => ({
   setContext: (context: UserContext) => {
     set({
       context,
-      lastUpdated: Date.now()
+      lastUpdated: Date.now(),
     });
   },
 
   // Set gathering state
   setGathering: (isGathering: boolean) => {
     set({ isGathering });
-  }
+  },
 }));
 
 // Helper function to get basic context (timezone, time, locale)
@@ -180,17 +181,14 @@ async function getLocationWithTimeout(): Promise<UserContext['location'] | undef
     getLocationInternal(),
     new Promise<undefined>((_, reject) =>
       setTimeout(() => reject(new Error('Location timeout')), 3000)
-    )
+    ),
   ]);
 }
 
 // Internal location gathering logic
 async function getLocationInternal(): Promise<UserContext['location'] | undefined> {
   const position = await getCurrentPosition();
-  const location = await reverseGeocode(
-    position.coords.latitude,
-    position.coords.longitude
-  );
+  const location = await reverseGeocode(position.coords.latitude, position.coords.longitude);
   return location;
 }
 
@@ -198,8 +196,8 @@ async function getLocationInternal(): Promise<UserContext['location'] | undefine
 function getCurrentPosition(): Promise<GeolocationPosition> {
   return new Promise((resolve, reject) => {
     navigator.geolocation.getCurrentPosition(
-      (position) => resolve(position),
-      (error) => reject(new Error(`Geolocation error: ${error.message}`)),
+      position => resolve(position),
+      error => reject(new Error(`Geolocation error: ${error.message}`)),
       {
         timeout: 10000,
         enableHighAccuracy: false,

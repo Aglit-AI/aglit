@@ -13,15 +13,9 @@ interface UnsavedChangesGuard {
 
 interface UnsavedChangesState {
   guards: Record<GuardId, UnsavedChangesGuard>;
-  registerGuard: (
-    id: GuardId,
-    guard?: Partial<Omit<UnsavedChangesGuard, 'id'>>
-  ) => void;
+  registerGuard: (id: GuardId, guard?: Partial<Omit<UnsavedChangesGuard, 'id'>>) => void;
   unregisterGuard: (id: GuardId) => void;
-  updateGuard: (
-    id: GuardId,
-    updates: Partial<Omit<UnsavedChangesGuard, 'id'>>
-  ) => void;
+  updateGuard: (id: GuardId, updates: Partial<Omit<UnsavedChangesGuard, 'id'>>) => void;
   hasUnsavedChanges: () => boolean;
   getWarningMessage: () => string;
   confirmNavigationIfNeeded: () => boolean;
@@ -68,8 +62,7 @@ export const useUnsavedChangesStore = create<UnsavedChangesState>((set, get) => 
         },
       };
     }),
-  hasUnsavedChanges: () =>
-    Object.values(get().guards).some(guard => guard.hasUnsavedChanges),
+  hasUnsavedChanges: () => Object.values(get().guards).some(guard => guard.hasUnsavedChanges),
   getWarningMessage: () => {
     const guardWithMessage = Object.values(get().guards).find(
       guard => guard.hasUnsavedChanges && guard.message

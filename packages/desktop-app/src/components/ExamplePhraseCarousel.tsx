@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
+
 import type { AgentExamplePhrase } from '@aglit-ai/types';
 
 interface ExamplePhraseCarouselProps {
@@ -12,7 +13,7 @@ export function ExamplePhraseCarousel({
   phrases,
   variant = 'default',
   className = '',
-  onClick
+  onClick,
 }: ExamplePhraseCarouselProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isVisible, setIsVisible] = useState(true);
@@ -45,14 +46,14 @@ export function ExamplePhraseCarousel({
   const containerClasses = isHero
     ? `relative w-full transition-all duration-500 ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'}`
     : isActionHint
-    ? `transition-all duration-400 max-w-[300px] ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'}`
-    : `text-left overflow-hidden w-full transition-all duration-400 ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'}`;
+      ? `transition-all duration-400 max-w-[300px] ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'}`
+      : `text-left overflow-hidden w-full transition-all duration-400 ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'}`;
 
   const textClasses = isHero
     ? 'text-sm italic text-blue-200/90 cursor-pointer hover:text-blue-100 hover:underline '
     : isActionHint
-    ? 'text-xs italic text-neutral-500 dark:text-neutral-400 cursor-pointer hover:text-neutral-700 dark:hover:text-neutral-300 hover:underline transition-colors truncate block'
-    : 'text-xs italic text-blue-200/70 cursor-pointer hover:text-blue-200 hover:underline line-clamp-2 w-full text-left';
+      ? 'text-xs italic text-neutral-500 dark:text-neutral-400 cursor-pointer hover:text-neutral-700 dark:hover:text-neutral-300 hover:underline transition-colors truncate block'
+      : 'text-xs italic text-blue-200/70 cursor-pointer hover:text-blue-200 hover:underline line-clamp-2 w-full text-left';
 
   const handleClick = () => {
     if (onClick && displayPhrase) {

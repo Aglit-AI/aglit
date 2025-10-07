@@ -2,11 +2,7 @@ import { useEffect } from 'react';
 
 import { useUnsavedChangesStore } from '../stores/unsavedChangesStore';
 
-export function useUnsavedChangesGuard(
-  id: string,
-  hasUnsavedChanges: boolean,
-  message?: string
-) {
+export function useUnsavedChangesGuard(id: string, hasUnsavedChanges: boolean, message?: string) {
   const registerGuard = useUnsavedChangesStore(state => state.registerGuard);
   const updateGuard = useUnsavedChangesStore(state => state.updateGuard);
   const unregisterGuard = useUnsavedChangesStore(state => state.unregisterGuard);

@@ -1,5 +1,7 @@
 import { ensureCliProviderLogin } from '@/utils/cliAuth';
+
 import { useState } from 'react';
+
 import { Dialog } from '../Dialog';
 import { GradientButton } from '../GradientButton';
 
@@ -8,7 +10,10 @@ interface LLMProviderSetupDialogProps {
   onProviderSelected: (provider: 'anthropic' | 'openai') => Promise<void>;
 }
 
-export function LLMProviderSetupDialog({ isOpen, onProviderSelected }: LLMProviderSetupDialogProps) {
+export function LLMProviderSetupDialog({
+  isOpen,
+  onProviderSelected,
+}: LLMProviderSetupDialogProps) {
   const [selectedProvider, setSelectedProvider] = useState<'anthropic' | 'openai' | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -25,7 +30,7 @@ export function LLMProviderSetupDialog({ isOpen, onProviderSelected }: LLMProvid
           const providerLabel = selectedProvider === 'anthropic' ? 'Claude Code' : 'Codex';
           window.alert(
             `We opened a terminal so you can finish signing in to ${providerLabel}. ` +
-            'After you complete the login flow, the aglit CLI will manage tool usage on your behalf.'
+              'After you complete the login flow, the aglit CLI will manage tool usage on your behalf.'
           );
         }
       } catch (loginError) {
@@ -47,8 +52,13 @@ export function LLMProviderSetupDialog({ isOpen, onProviderSelected }: LLMProvid
       <div className="space-y-6">
         {/* Explanation */}
         <div className="text-sm text-blue-100/70 space-y-1">
-          <p>Select which AI provider you have a subscription with. This will be used for all LLM operations in the app.</p>
-          <p className="text-xs text-blue-100/60">Aglit CLI will manage tool use on your behalf after you complete the provider login.</p>
+          <p>
+            Select which AI provider you have a subscription with. This will be used for all LLM
+            operations in the app.
+          </p>
+          <p className="text-xs text-blue-100/60">
+            Aglit CLI will manage tool use on your behalf after you complete the provider login.
+          </p>
         </div>
 
         {/* Provider Options */}
@@ -111,7 +121,8 @@ export function LLMProviderSetupDialog({ isOpen, onProviderSelected }: LLMProvid
         {/* Note */}
         <div className="bg-blue-900/20 border border-blue-400/20 rounded-lg p-4">
           <p className="text-xs text-blue-200/70">
-            <strong>Note:</strong> You can change this setting later in the Settings page. Terminal profiles can override this default on a per-profile basis.
+            <strong>Note:</strong> You can change this setting later in the Settings page. Terminal
+            profiles can override this default on a per-profile basis.
           </p>
         </div>
 

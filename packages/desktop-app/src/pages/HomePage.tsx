@@ -1,11 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-
 import analyticsService from '@/analytics';
 import { AgentSessionDialog } from '@/components/AgentSessionDialog';
 import api from '@/hooks/api';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
+
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
 import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
 import { Sparkles } from 'lucide-react';
 
@@ -19,7 +20,7 @@ const ExamplePhraseCarousel = memo(function ExamplePhraseCarousel({
   agentId,
   agentName,
   onPhraseClick,
-  variant = 'default'
+  variant = 'default',
 }: {
   phrases?: AgentExamplePhrase[];
   agentId: string;
@@ -81,7 +82,9 @@ const ExamplePhraseCarousel = memo(function ExamplePhraseCarousel({
   );
 });
 
-const normalizeExamplePhrase = (input?: AgentExamplePhrase | string | null): AgentExamplePhrase | null => {
+const normalizeExamplePhrase = (
+  input?: AgentExamplePhrase | string | null
+): AgentExamplePhrase | null => {
   if (!input) {
     return null;
   }
@@ -106,7 +109,7 @@ const AgentCard = memo(function AgentCard({
   agent,
   onLaunchAgent,
   onNavigateToAgent,
-  onPhraseClick
+  onPhraseClick,
 }: {
   agent: Agent;
   onLaunchAgent: (agentId: string, examplePhrase?: AgentExamplePhrase | string) => void;
@@ -121,9 +124,7 @@ const AgentCard = memo(function AgentCard({
     .toUpperCase();
   const trimmedDescription = agent.shortDescription?.trim();
   const displayDescription = trimmedDescription
-    ? `${trimmedDescription.slice(0, 160)}${
-        trimmedDescription.length > 160 ? '…' : ''
-      }`
+    ? `${trimmedDescription.slice(0, 160)}${trimmedDescription.length > 160 ? '…' : ''}`
     : 'No description provided yet.';
 
   return (
@@ -190,17 +191,17 @@ const AgentCard = memo(function AgentCard({
 
 export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const AGENT_BUILDER_ID = 'agent-builder';
-const TOOL_BUILDER_ID = 'tool-builder';
-const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
-  { phrase: 'Make a tool that says things out loud' },
-  { phrase: 'Make a tool that gets the top 10 stocks today from Yahoo Finance' },
-  { phrase: 'Watch what I do in the browser and make a tool for it' }
-];
-const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
-  { phrase: 'Build an agent that helps me triage customer support tickets' },
-  { phrase: 'Create an agent that analyzes code reviews and suggests improvements' },
-  { phrase: 'Make an agent that coordinates my daily standup updates' }
-];
+  const TOOL_BUILDER_ID = 'tool-builder';
+  const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
+    { phrase: 'Make a tool that says things out loud' },
+    { phrase: 'Make a tool that gets the top 10 stocks today from Yahoo Finance' },
+    { phrase: 'Watch what I do in the browser and make a tool for it' },
+  ];
+  const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
+    { phrase: 'Build an agent that helps me triage customer support tickets' },
+    { phrase: 'Create an agent that analyzes code reviews and suggests improvements' },
+    { phrase: 'Make an agent that coordinates my daily standup updates' },
+  ];
 
   const agents = useAgentStore(state => state.agents);
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
@@ -228,7 +229,9 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
   const [sessionInitialMessage, setSessionInitialMessage] = useState('');
   const [sessionAutoLaunch, setSessionAutoLaunch] = useState(false);
   const [sessionDialogKey, setSessionDialogKey] = useState(0);
-  const [sessionInitialSession, setSessionInitialSession] = useState<SessionConversation | null>(null);
+  const [sessionInitialSession, setSessionInitialSession] = useState<SessionConversation | null>(
+    null
+  );
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
 
@@ -248,20 +251,22 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
         const statusMap: Record<string, boolean> = {};
 
         // Check each agent's remote access status individually
-        await Promise.all(agents.map(async (agent) => {
-          try {
-            const status = await api.call<{
-              remoteAccessEnabled: boolean;
-            }>({
-              method: 'GET',
-              path: `/agents/${agent.id}/status`,
-            });
-            statusMap[agent.id] = status.remoteAccessEnabled;
-          } catch (error) {
-            console.error(`Failed to get status for agent ${agent.id}:`, error);
-            statusMap[agent.id] = false;
-          }
-        }));
+        await Promise.all(
+          agents.map(async agent => {
+            try {
+              const status = await api.call<{
+                remoteAccessEnabled: boolean;
+              }>({
+                method: 'GET',
+                path: `/agents/${agent.id}/status`,
+              });
+              statusMap[agent.id] = status.remoteAccessEnabled;
+            } catch (error) {
+              console.error(`Failed to get status for agent ${agent.id}:`, error);
+              statusMap[agent.id] = false;
+            }
+          })
+        );
 
         setRemoteConfigStatus(statusMap);
       } catch (error) {
@@ -277,16 +282,17 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
     }
   }, [agents]);
 
-
   const featuredAgents = useMemo(
     () =>
       agents.filter(agent => {
         if (!agent?.id) return false;
         // Exclude hidden agents and agent/tool builders (covered by hero CTAs)
-        return agent.id !== AGENT_BUILDER_ID &&
-               agent.id !== TOOL_BUILDER_ID &&
-               agent.id !== 'root-agent' &&
-               agent.id !== 'aglit-ai-developer';
+        return (
+          agent.id !== AGENT_BUILDER_ID &&
+          agent.id !== TOOL_BUILDER_ID &&
+          agent.id !== 'root-agent' &&
+          agent.id !== 'aglit-ai-developer'
+        );
       }),
     [agents]
   );
@@ -298,9 +304,10 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
   );
 
   const agentBuilderPhrases = useMemo(
-    () => agentBuilderAgent?.examplePhrases && agentBuilderAgent.examplePhrases.length > 0
-      ? agentBuilderAgent.examplePhrases
-      : AGENT_BUILDER_SAMPLE_PHRASES,
+    () =>
+      agentBuilderAgent?.examplePhrases && agentBuilderAgent.examplePhrases.length > 0
+        ? agentBuilderAgent.examplePhrases
+        : AGENT_BUILDER_SAMPLE_PHRASES,
     [agentBuilderAgent]
   );
 
@@ -350,55 +357,63 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
     consumeNavigation();
   }, [pendingNavigation, consumeNavigation]);
 
-  const handleLaunchAgent = useCallback(async (agentId: string, examplePhrase?: AgentExamplePhrase | string) => {
-    try {
-      const phraseObject = normalizeExamplePhrase(examplePhrase);
-      const starterMessage = phraseObject?.phrase || '';
-      const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
+  const handleLaunchAgent = useCallback(
+    async (agentId: string, examplePhrase?: AgentExamplePhrase | string) => {
+      try {
+        const phraseObject = normalizeExamplePhrase(examplePhrase);
+        const starterMessage = phraseObject?.phrase || '';
+        const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
 
-      const resolvedProvider = await fetchPreferredProvider();
-      setSessionProvider(resolvedProvider);
+        const resolvedProvider = await fetchPreferredProvider();
+        setSessionProvider(resolvedProvider);
 
-      analyticsService.trackEvent('agent_launched', {
-        agent_id: agentId,
-        source: 'home_page',
-        timestamp: Date.now(),
-        mode: 'session_dialog'
-      });
+        analyticsService.trackEvent('agent_launched', {
+          agent_id: agentId,
+          source: 'home_page',
+          timestamp: Date.now(),
+          mode: 'session_dialog',
+        });
 
-      setSessionAgentId(agentId);
-      setSessionInitialSession(null);
-      setSessionInitialMessage(starterMessage);
-      setSessionAutoLaunch(shouldAutoLaunch);
-      setSessionDialogKey(prev => prev + 1); // Force remount with new key
-      setShowSessionDialog(true);
-    } catch (error) {
-      console.error('❌ [HomePage] Failed to open session dialog:', error);
-      const phraseObject = normalizeExamplePhrase(examplePhrase);
-      const starterMessage = phraseObject?.phrase || '';
-      const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
-      setSessionAgentId(agentId);
-      setSessionInitialSession(null);
-      setSessionInitialMessage(starterMessage);
-      setSessionAutoLaunch(shouldAutoLaunch);
-      setSessionDialogKey(prev => prev + 1);
-      setShowSessionDialog(true);
-    }
-  }, [fetchPreferredProvider]);
+        setSessionAgentId(agentId);
+        setSessionInitialSession(null);
+        setSessionInitialMessage(starterMessage);
+        setSessionAutoLaunch(shouldAutoLaunch);
+        setSessionDialogKey(prev => prev + 1); // Force remount with new key
+        setShowSessionDialog(true);
+      } catch (error) {
+        console.error('❌ [HomePage] Failed to open session dialog:', error);
+        const phraseObject = normalizeExamplePhrase(examplePhrase);
+        const starterMessage = phraseObject?.phrase || '';
+        const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
+        setSessionAgentId(agentId);
+        setSessionInitialSession(null);
+        setSessionInitialMessage(starterMessage);
+        setSessionAutoLaunch(shouldAutoLaunch);
+        setSessionDialogKey(prev => prev + 1);
+        setShowSessionDialog(true);
+      }
+    },
+    [fetchPreferredProvider]
+  );
 
-  const handlePhraseClick = useCallback(async (agentId: string, phrase: AgentExamplePhrase) => {
-    try {
-      await handleLaunchAgent(agentId, phrase);
-    } catch (error) {
-      console.error('Failed to handle phrase click:', error);
-    }
-  }, [handleLaunchAgent]);
+  const handlePhraseClick = useCallback(
+    async (agentId: string, phrase: AgentExamplePhrase) => {
+      try {
+        await handleLaunchAgent(agentId, phrase);
+      } catch (error) {
+        console.error('Failed to handle phrase click:', error);
+      }
+    },
+    [handleLaunchAgent]
+  );
 
-  const handleNavigateToAgent = useCallback((agentId: string) => {
-    setCurrentAgent(agentId);
-    onNavigateToAgents?.();
-  }, [setCurrentAgent, onNavigateToAgents]);
-
+  const handleNavigateToAgent = useCallback(
+    (agentId: string) => {
+      setCurrentAgent(agentId);
+      onNavigateToAgents?.();
+    },
+    [setCurrentAgent, onNavigateToAgents]
+  );
 
   const heroStats = [
     { label: '# Agents', value: '5', hint: 'from launch to first prompt' },
@@ -409,19 +424,40 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 dark:from-slate-950 dark:via-slate-900 dark:to-neutral-950">
       {/* Epic animated mesh background - Fixed position for smooth scrolling */}
-      <div className="fixed inset-0 overflow-hidden pointer-events-none" style={{ willChange: 'transform' }}>
+      <div
+        className="fixed inset-0 overflow-hidden pointer-events-none"
+        style={{ willChange: 'transform' }}
+      >
         {/* Large animated orbs */}
-        <div className="absolute top-0 left-1/4 w-[800px] h-[800px] bg-blue-500/30 dark:bg-blue-500/30 rounded-full blur-[150px] animate-pulse" style={{ transform: 'translateZ(0)' }}></div>
-        <div className="absolute bottom-0 right-1/4 w-[700px] h-[700px] bg-slate-700/30 dark:bg-slate-700/30 rounded-full blur-[150px] animate-pulse" style={{ animationDelay: '1s', transform: 'translateZ(0)' }}></div>
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[900px] h-[900px] bg-sky-500/20 dark:bg-sky-500/20 rounded-full blur-[180px] animate-pulse" style={{ animationDelay: '2s', transform: 'translateZ(0)' }}></div>
+        <div
+          className="absolute top-0 left-1/4 w-[800px] h-[800px] bg-blue-500/30 dark:bg-blue-500/30 rounded-full blur-[150px] animate-pulse"
+          style={{ transform: 'translateZ(0)' }}
+        ></div>
+        <div
+          className="absolute bottom-0 right-1/4 w-[700px] h-[700px] bg-slate-700/30 dark:bg-slate-700/30 rounded-full blur-[150px] animate-pulse"
+          style={{ animationDelay: '1s', transform: 'translateZ(0)' }}
+        ></div>
+        <div
+          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[900px] h-[900px] bg-sky-500/20 dark:bg-sky-500/20 rounded-full blur-[180px] animate-pulse"
+          style={{ animationDelay: '2s', transform: 'translateZ(0)' }}
+        ></div>
 
         {/* Additional accent orbs */}
-        <div className="absolute top-1/4 right-1/3 w-[400px] h-[400px] bg-cyan-500/20 dark:bg-cyan-500/20 rounded-full blur-[120px] animate-pulse" style={{ animationDelay: '1.5s', transform: 'translateZ(0)' }}></div>
-        <div className="absolute bottom-1/4 left-1/3 w-[500px] h-[500px] bg-blue-600/20 dark:bg-blue-600/20 rounded-full blur-[140px] animate-pulse" style={{ animationDelay: '2.5s', transform: 'translateZ(0)' }}></div>
+        <div
+          className="absolute top-1/4 right-1/3 w-[400px] h-[400px] bg-cyan-500/20 dark:bg-cyan-500/20 rounded-full blur-[120px] animate-pulse"
+          style={{ animationDelay: '1.5s', transform: 'translateZ(0)' }}
+        ></div>
+        <div
+          className="absolute bottom-1/4 left-1/3 w-[500px] h-[500px] bg-blue-600/20 dark:bg-blue-600/20 rounded-full blur-[140px] animate-pulse"
+          style={{ animationDelay: '2.5s', transform: 'translateZ(0)' }}
+        ></div>
       </div>
 
       {/* Animated grid overlay - Fixed position */}
-      <div className="fixed inset-0 bg-[linear-gradient(rgba(56,189,248,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.03)_1px,transparent_1px)] bg-[size:100px_100px] [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)] animate-pulse pointer-events-none" style={{ animationDuration: '4s', transform: 'translateZ(0)' }}></div>
+      <div
+        className="fixed inset-0 bg-[linear-gradient(rgba(56,189,248,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.03)_1px,transparent_1px)] bg-[size:100px_100px] [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)] animate-pulse pointer-events-none"
+        style={{ animationDuration: '4s', transform: 'translateZ(0)' }}
+      ></div>
 
       {/* Content Container - Centered */}
       <div className="relative z-10 mx-auto flex w-full flex-1 flex-col items-center justify-center max-w-6xl">
@@ -430,7 +466,11 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
           <div className="text-center space-y-4 w-full max-w-5xl">
             {/* Epic Badge */}
             <div className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-blue-500/20 via-slate-800/20 to-blue-500/20 border border-blue-400/40 px-4 py-2 backdrop-blur-2xl shadow-[0_0_40px_rgba(56,189,248,0.3)] hover:shadow-[0_0_80px_rgba(56,189,248,0.6)] transition-all duration-500 group opacity-0 animate-fade-in-up animate-float hover:scale-110">
-              <img src="/logo.png" alt="Aglit AI" className="h-4 w-4 brightness-0 invert group-hover:scale-125 group-hover:rotate-[360deg] transition-all duration-700" />
+              <img
+                src="/logo.png"
+                alt="Aglit AI"
+                className="h-4 w-4 brightness-0 invert group-hover:scale-125 group-hover:rotate-[360deg] transition-all duration-700"
+              />
               <span className="text-xs font-bold uppercase tracking-[0.4em] bg-gradient-to-r from-blue-200 via-cyan-200 to-slate-300 bg-clip-text text-transparent animate-gradient bg-[length:200%_auto]">
                 Aglit AI
               </span>
@@ -442,19 +482,31 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
                 className="mx-auto flex w-full max-w-5xl flex-nowrap items-baseline justify-center whitespace-nowrap text-center font-black leading-[1.05] tracking-tight sm:tracking-tighter px-4"
                 style={{ fontSize: 'clamp(0.6rem, 4vw, 4.5rem)', overflow: 'visible' }}
               >
-                <span className="inline-flex pr-[0.08em] text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]" style={{ animationDelay: '0.1s' }}>
+                <span
+                  className="inline-flex pr-[0.08em] text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]"
+                  style={{ animationDelay: '0.1s' }}
+                >
                   Build agents in
                 </span>
-                <span className="relative inline-block mx-[0.04em] opacity-0 animate-fade-in-up" style={{ animationDelay: '0.3s' }}>
+                <span
+                  className="relative inline-block mx-[0.04em] opacity-0 animate-fade-in-up"
+                  style={{ animationDelay: '0.3s' }}
+                >
                   {/* Main text with animated gradient and natural glow */}
                   <span
                     className="relative px-[0.12em] text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-sky-400 animate-gradient bg-[length:200%_auto] hover:scale-105 transition-transform duration-300"
                     style={{
-                      filter: 'drop-shadow(0 0 40px rgba(56, 189, 248, 0.5)) drop-shadow(0 0 20px rgba(56, 189, 248, 0.4))',
+                      filter:
+                        'drop-shadow(0 0 40px rgba(56, 189, 248, 0.5)) drop-shadow(0 0 20px rgba(56, 189, 248, 0.4))',
                     }}
-                  >minutes</span>
+                  >
+                    minutes
+                  </span>
                 </span>
-                <span className="inline-flex pl-[0.08em] text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]" style={{ animationDelay: '0.5s' }}>
+                <span
+                  className="inline-flex pl-[0.08em] text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]"
+                  style={{ animationDelay: '0.5s' }}
+                >
                   <span className="px-[0.1em]">not months</span>
                 </span>
               </h1>
@@ -463,11 +515,16 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
                 className="mx-auto w-full max-w-5xl whitespace-nowrap text-center text-blue-100/90 leading-relaxed font-light pt-1 opacity-0 animate-fade-in-up"
                 style={{ animationDelay: '0.7s', fontSize: 'clamp(0.65rem, 1.8vw, 1.125rem)' }}
               >
-                <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1">One click. Production-ready AI agents.</span>
+                <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1">
+                  One click. Production-ready AI agents.
+                </span>
               </p>
 
               {/* CTA Buttons */}
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-3 opacity-0 animate-fade-in-up" style={{ animationDelay: '0.9s' }}>
+              <div
+                className="flex flex-wrap items-center justify-center gap-3 pt-3 opacity-0 animate-fade-in-up"
+                style={{ animationDelay: '0.9s' }}
+              >
                 <button
                   type="button"
                   onClick={async () => {
@@ -476,7 +533,8 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
                       setSessionProvider(resolvedProvider);
                       setSessionAgentId(AGENT_BUILDER_ID);
                       // Use first sample phrase as default - user can manually click Send to start
-                      const defaultPhrase = AGENT_BUILDER_SAMPLE_PHRASES[0]?.phrase || 'Build an agent for me';
+                      const defaultPhrase =
+                        AGENT_BUILDER_SAMPLE_PHRASES[0]?.phrase || 'Build an agent for me';
                       setSessionInitialMessage(defaultPhrase);
                       setSessionDialogKey(prev => prev + 1);
                       setShowSessionDialog(true);
@@ -518,49 +576,53 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
 
         {/* Featured Agents Section */}
         <div className="mx-auto w-full max-w-6xl pb-6">
-        <section className="px-6 sm:px-8 lg:px-12 pt-2">
-          <h2 className="text-xl font-semibold text-white dark:text-white sm:text-2xl">
-            <span className="bg-gradient-to-r from-blue-300 via-cyan-300 to-slate-300 bg-clip-text text-transparent">Your Agents</span>
-          </h2>
-        </section>
+          <section className="px-6 sm:px-8 lg:px-12 pt-2">
+            <h2 className="text-xl font-semibold text-white dark:text-white sm:text-2xl">
+              <span className="bg-gradient-to-r from-blue-300 via-cyan-300 to-slate-300 bg-clip-text text-transparent">
+                Your Agents
+              </span>
+            </h2>
+          </section>
 
-        <section className="flex-1 pb-3">
-          <div className="relative">
-            <div
-              className="flex gap-6 overflow-x-auto overflow-y-visible px-6 sm:px-8 lg:px-12 pb-12 pt-8 scrollbar-hide"
-              style={{
-                WebkitMaskImage: 'linear-gradient(to right, rgba(0,0,0,0) 0, rgba(0,0,0,1) 32px, rgba(0,0,0,1) calc(100% - 32px), rgba(0,0,0,0) 100%)',
-                maskImage: 'linear-gradient(to right, rgba(0,0,0,0) 0, rgba(0,0,0,1) 32px, rgba(0,0,0,1) calc(100% - 32px), rgba(0,0,0,0) 100%)'
-              }}
-            >
-              {featuredAgents.length === 0 ? (
-                <div className="flex min-h-[200px] w-full items-center justify-center rounded-3xl border border-dashed border-blue-400/30 bg-slate-800/40 backdrop-blur-sm p-6 text-center text-sm text-blue-100/70">
-                  <div className="space-y-2 max-w-md">
-                    <p>Your workspace doesn&apos;t have any agents yet.</p>
-                    <button
-                      type="button"
-                      onClick={onNavigateToAgents}
-                      className="inline-flex items-center gap-2 rounded-md bg-blue-600/20 px-4 py-2 text-sm font-medium text-blue-100 shadow-sm transition hover:bg-blue-600/30"
-                    >
-                      Build your first agent
-                      <span aria-hidden>→</span>
-                    </button>
+          <section className="flex-1 pb-3">
+            <div className="relative">
+              <div
+                className="flex gap-6 overflow-x-auto overflow-y-visible px-6 sm:px-8 lg:px-12 pb-12 pt-8 scrollbar-hide"
+                style={{
+                  WebkitMaskImage:
+                    'linear-gradient(to right, rgba(0,0,0,0) 0, rgba(0,0,0,1) 32px, rgba(0,0,0,1) calc(100% - 32px), rgba(0,0,0,0) 100%)',
+                  maskImage:
+                    'linear-gradient(to right, rgba(0,0,0,0) 0, rgba(0,0,0,1) 32px, rgba(0,0,0,1) calc(100% - 32px), rgba(0,0,0,0) 100%)',
+                }}
+              >
+                {featuredAgents.length === 0 ? (
+                  <div className="flex min-h-[200px] w-full items-center justify-center rounded-3xl border border-dashed border-blue-400/30 bg-slate-800/40 backdrop-blur-sm p-6 text-center text-sm text-blue-100/70">
+                    <div className="space-y-2 max-w-md">
+                      <p>Your workspace doesn&apos;t have any agents yet.</p>
+                      <button
+                        type="button"
+                        onClick={onNavigateToAgents}
+                        className="inline-flex items-center gap-2 rounded-md bg-blue-600/20 px-4 py-2 text-sm font-medium text-blue-100 shadow-sm transition hover:bg-blue-600/30"
+                      >
+                        Build your first agent
+                        <span aria-hidden>→</span>
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ) : (
-                featuredAgents.map(agent => (
-                  <AgentCard
-                    key={agent.id}
-                    agent={agent}
-                    onLaunchAgent={handleLaunchAgent}
-                    onNavigateToAgent={handleNavigateToAgent}
-                    onPhraseClick={handlePhraseClick}
-                  />
-                ))
-              )}
+                ) : (
+                  featuredAgents.map(agent => (
+                    <AgentCard
+                      key={agent.id}
+                      agent={agent}
+                      onLaunchAgent={handleLaunchAgent}
+                      onNavigateToAgent={handleNavigateToAgent}
+                      onPhraseClick={handlePhraseClick}
+                    />
+                  ))
+                )}
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
         </div>
       </div>
 

@@ -1,29 +1,48 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Code, Copy, FileText, Globe, History, MessageSquare, Play, Settings, Shield, SlidersHorizontal, Sparkles, Terminal, Trash2, Zap } from 'lucide-react';
+import type { SessionConversation } from '@aglit-ai/types';
+import {
+  Code,
+  Copy,
+  FileText,
+  Globe,
+  History,
+  MessageSquare,
+  Play,
+  Settings,
+  Shield,
+  SlidersHorizontal,
+  Sparkles,
+  Terminal,
+  Trash2,
+  Zap,
+} from 'lucide-react';
 
 import { AgentSessionDialog } from '../../components/AgentSessionDialog';
-import type { SessionConversation } from '@aglit-ai/types';
-import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FooterAction, ListSidebar, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
+import {
+  ActionConfig,
+  BaseListItem,
+  DetailPanel,
+  FilterPill,
+  FooterAction,
+  ListSidebar,
+  PageFooter,
+  TabConfig,
+  TwoPaneLayout,
+} from '../../components/layouts';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { TOOL_INTERFACE_REFERENCE } from '../../prompts/toolInterfaceReference';
+import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
+import { ToolFeedback } from './ToolFeedback';
+import { ToolProvidersModal } from './ToolProvidersModal';
+import { ToolTestModal } from './ToolTestModal';
 import { ImplementationTab } from './tabs/ImplementationTab';
 import { InputParametersTab } from './tabs/InputParametersTab';
 import { OutputStructureTab } from './tabs/OutputStructureTab';
 import { VersionsTab } from './tabs/VersionsTab';
-import { ToolFeedback } from './ToolFeedback';
-import { ToolProvidersModal } from './ToolProvidersModal';
-import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
-import { ToolTestModal } from './ToolTestModal';
-import {
-  CustomToolType,
-  ToolFormErrors,
-  ToolFormState,
-  ToolListItem,
-  ToolMetaInfo,
-} from './types';
+import { CustomToolType, ToolFormErrors, ToolFormState, ToolListItem, ToolMetaInfo } from './types';
 import {
   CustomToolApiModel,
   createDraftTool,
@@ -71,9 +90,7 @@ const createExtendedTool = (
   fallbackCreatedAt = new Date().toISOString()
 ): ExtendedToolListItem => {
   const providerId = overrides.providerId ?? tool.providerId ?? 'custom-tools';
-  const displayName = normalizeDisplayName(
-    overrides.displayName ?? tool.displayName ?? tool.name
-  );
+  const displayName = normalizeDisplayName(overrides.displayName ?? tool.displayName ?? tool.name);
   const createdAt = overrides.createdAt ?? (tool as any).createdAt ?? fallbackCreatedAt;
   const description = overrides.description ?? tool.description;
 
@@ -86,7 +103,7 @@ const createExtendedTool = (
     name: deriveToolName(providerId, displayName),
     description,
     createdAt,
-    tags: overrides.tags ?? ((overrides as any).tags ?? (tool as any).tags ?? []),
+    tags: overrides.tags ?? (overrides as any).tags ?? (tool as any).tags ?? [],
   } as ExtendedToolListItem;
 
   return merged;
@@ -99,7 +116,10 @@ type DetailsFormData = {
   category: string;
 };
 
-type ToolFieldChangeHandler = <K extends keyof ToolFormState>(field: K, value: ToolFormState[K]) => void;
+type ToolFieldChangeHandler = <K extends keyof ToolFormState>(
+  field: K,
+  value: ToolFormState[K]
+) => void;
 
 type SessionProvider = 'claude' | 'codex';
 
@@ -122,7 +142,10 @@ const parseJsonMaybe = (value?: string) => {
   try {
     return JSON.parse(trimmed);
   } catch (error) {
-    console.warn('Unable to parse JSON string for tool enhancement prompt, returning raw text.', error);
+    console.warn(
+      'Unable to parse JSON string for tool enhancement prompt, returning raw text.',
+      error
+    );
     return trimmed;
   }
 };
@@ -142,9 +165,15 @@ const buildToolEnhancementPrompt = ({
   meta,
   userQuery,
 }: ToolEnhancementPromptArgs) => {
-  const inputSchemaCandidate = formState?.inputSchemaText ? parseJsonMaybe(formState.inputSchemaText) : null;
-  const outputSchemaCandidate = formState?.outputSchemaText ? parseJsonMaybe(formState.outputSchemaText) : null;
-  const testCasesCandidate = formState?.testCasesText ? parseJsonMaybe(formState.testCasesText) : null;
+  const inputSchemaCandidate = formState?.inputSchemaText
+    ? parseJsonMaybe(formState.inputSchemaText)
+    : null;
+  const outputSchemaCandidate = formState?.outputSchemaText
+    ? parseJsonMaybe(formState.outputSchemaText)
+    : null;
+  const testCasesCandidate = formState?.testCasesText
+    ? parseJsonMaybe(formState.testCasesText)
+    : null;
 
   const snapshot = {
     toolId: tool.id,
@@ -216,9 +245,11 @@ const buildToolEnhancementPrompt = ({
       '---',
       "### User's Request",
       implementationPaths.length
-        ? ['Implementation paths:', ...implementationPaths.map(pathStr => `- ${pathStr}`), ''].join('\n')
+        ? ['Implementation paths:', ...implementationPaths.map(pathStr => `- ${pathStr}`), ''].join(
+            '\n'
+          )
         : '',
-      `Request: ${userQuery}`
+      `Request: ${userQuery}`,
     ]
       .filter(Boolean)
       .join('\n');
@@ -254,89 +285,91 @@ const DetailsTabContent = ({
         onFormChange(field as keyof ToolFormState, value as ToolFormState[keyof ToolFormState]);
       }
     },
-    [onDetailsChange, onFormChange, formState, item.isCustom],
+    [onDetailsChange, onFormChange, formState, item.isCustom]
   );
 
   return (
-  <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
-    <div className="max-w-2xl mx-auto py-6 sm:py-8 space-y-6 sm:space-y-8">
-      {/* Tool Name */}
-      <div className="mb-6">
-        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-          Tool Name <span className="text-red-500">*</span>
-        </h4>
-        <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-          Display name for this tool (required)
-        </p>
-        <input
-          type="text"
-          className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
-          value={detailsFormData.name}
-          onChange={(e) => syncFieldChange('name', e.target.value)}
-          disabled={item.isDefault}
-          placeholder="Enter tool name..."
-          required
-        />
-      </div>
+    <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
+      <div className="max-w-2xl mx-auto py-6 sm:py-8 space-y-6 sm:space-y-8">
+        {/* Tool Name */}
+        <div className="mb-6">
+          <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+            Tool Name <span className="text-red-500">*</span>
+          </h4>
+          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
+            Display name for this tool (required)
+          </p>
+          <input
+            type="text"
+            className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
+            value={detailsFormData.name}
+            onChange={e => syncFieldChange('name', e.target.value)}
+            disabled={item.isDefault}
+            placeholder="Enter tool name..."
+            required
+          />
+        </div>
 
-      {/* Short Description */}
-      <div className="mb-6">
-        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">Short Description</h4>
-        <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-          Brief summary shown in the tool list and header (optional)
-        </p>
-        <input
-          type="text"
-          className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
-          value={detailsFormData.shortDescription}
-          onChange={(e) => syncFieldChange('shortDescription', e.target.value)}
-          disabled={item.isDefault}
-          placeholder="Brief tool summary..."
-        />
-      </div>
+        {/* Short Description */}
+        <div className="mb-6">
+          <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+            Short Description
+          </h4>
+          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
+            Brief summary shown in the tool list and header (optional)
+          </p>
+          <input
+            type="text"
+            className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
+            value={detailsFormData.shortDescription}
+            onChange={e => syncFieldChange('shortDescription', e.target.value)}
+            disabled={item.isDefault}
+            placeholder="Brief tool summary..."
+          />
+        </div>
 
-      {/* Description */}
-      <div className="mb-6">
-        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-          Description <span className="text-red-500">*</span>
-        </h4>
-        <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-          Detailed description of how this tool works - this is how the tool will be described to the LLM (required)
-        </p>
-        <textarea
-          className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
-          value={detailsFormData.description}
-          onChange={(e) => syncFieldChange('description', e.target.value)}
-          disabled={item.isDefault}
-          rows={4}
-          placeholder="Detailed description for the LLM..."
-          required
-        />
-      </div>
+        {/* Description */}
+        <div className="mb-6">
+          <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+            Description <span className="text-red-500">*</span>
+          </h4>
+          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
+            Detailed description of how this tool works - this is how the tool will be described to
+            the LLM (required)
+          </p>
+          <textarea
+            className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
+            value={detailsFormData.description}
+            onChange={e => syncFieldChange('description', e.target.value)}
+            disabled={item.isDefault}
+            rows={4}
+            placeholder="Detailed description for the LLM..."
+            required
+          />
+        </div>
 
-      {/* Category */}
-      <div className="mb-6">
-        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-          Category <span className="text-red-500">*</span>
-        </h4>
-        <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-          Tool category for organization and filtering (required)
-        </p>
-        <input
-          type="text"
-          className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
-          value={detailsFormData.category}
-          onChange={(e) => syncFieldChange('category', e.target.value)}
-          disabled={item.isDefault}
-          placeholder="e.g., Browser Automation, File Operations..."
-          required
-        />
+        {/* Category */}
+        <div className="mb-6">
+          <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+            Category <span className="text-red-500">*</span>
+          </h4>
+          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
+            Tool category for organization and filtering (required)
+          </p>
+          <input
+            type="text"
+            className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
+            value={detailsFormData.category}
+            onChange={e => syncFieldChange('category', e.target.value)}
+            disabled={item.isDefault}
+            placeholder="e.g., Browser Automation, File Operations..."
+            required
+          />
+        </div>
       </div>
     </div>
-  </div>
   );
 };
-
 
 interface SchemaTabContentProps {
   item: ExtendedToolListItem;
@@ -365,7 +398,11 @@ const FeedbackTabContent = React.memo(({ item }: { item: ExtendedToolListItem })
 FeedbackTabContent.displayName = 'FeedbackTabContent';
 
 const getToolIcon = (tool: ToolListItem) => {
-  if (tool.type === 'browser' || tool.categories?.includes('Browser') || tool.providerId?.includes('browser'))
+  if (
+    tool.type === 'browser' ||
+    tool.categories?.includes('Browser') ||
+    tool.providerId?.includes('browser')
+  )
     return <Globe className="w-5 h-5 text-green-600" aria-hidden="true" />;
   if (tool.categories?.includes('Terminal') || tool.providerId?.includes('terminal'))
     return <Terminal className="w-5 h-5 text-green-600" aria-hidden="true" />;
@@ -455,7 +492,8 @@ export function ToolsPage() {
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const preferredProviderRef = useRef<SessionProvider>('claude');
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
-  const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] = useState<SessionConversation | null>(null);
+  const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
+    useState<SessionConversation | null>(null);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const [implementationReloadToken, setImplementationReloadToken] = useState(0);
@@ -535,14 +573,14 @@ export function ToolsPage() {
     }
 
     const signature = `${selectedTool.id}|${path}|${formState.type}`;
-    const currentContent = formState.type === 'code'
-      ? formState.implementationContent
-      : formState.browserWorkflow;
+    const currentContent =
+      formState.type === 'code' ? formState.implementationContent : formState.browserWorkflow;
 
     if (
       signature === lastImplementationSignatureRef.current &&
       implementationReloadToken === lastReloadTokenRef.current &&
-      currentContent && currentContent.trim()
+      currentContent &&
+      currentContent.trim()
     ) {
       return;
     }
@@ -582,14 +620,17 @@ export function ToolsPage() {
         setImplementationLoadError(null);
       } catch (error) {
         if (cancelled) return;
-        const message = error instanceof Error ? error.message : 'Failed to load implementation file.';
+        const message =
+          error instanceof Error ? error.message : 'Failed to load implementation file.';
         const isMissingFile = /404|not found/i.test(message);
 
         if (isMissingFile) {
           const fallback = formState.type === 'code' ? SHELL_TEMPLATE : DEFAULT_BROWSER_WORKFLOW;
           if (formState.type === 'code') {
             setFormState(prev => (prev ? { ...prev, implementationContent: fallback } : prev));
-            setInitialFormState(prev => (prev ? { ...prev, implementationContent: fallback } : prev));
+            setInitialFormState(prev =>
+              prev ? { ...prev, implementationContent: fallback } : prev
+            );
           } else {
             setFormState(prev => (prev ? { ...prev, browserWorkflow: fallback } : prev));
             setInitialFormState(prev => (prev ? { ...prev, browserWorkflow: fallback } : prev));
@@ -632,16 +673,19 @@ export function ToolsPage() {
     category: '',
   });
 
-  const implementationTabRenderer = useCallback(({ item, formState, onFormChange }: SchemaTabContentProps) => (
-    <ImplementationTab
-      tool={item}
-      formState={formState}
-      onFormChange={onFormChange}
-      onReload={requestImplementationReload}
-      isLoading={isImplementationLoading}
-      loadError={implementationLoadError}
-    />
-  ), [requestImplementationReload, isImplementationLoading, implementationLoadError]);
+  const implementationTabRenderer = useCallback(
+    ({ item, formState, onFormChange }: SchemaTabContentProps) => (
+      <ImplementationTab
+        tool={item}
+        formState={formState}
+        onFormChange={onFormChange}
+        onReload={requestImplementationReload}
+        isLoading={isImplementationLoading}
+        loadError={implementationLoadError}
+      />
+    ),
+    [requestImplementationReload, isImplementationLoading, implementationLoadError]
+  );
 
   const loadAllTools = useCallback(async () => {
     try {
@@ -658,23 +702,24 @@ export function ToolsPage() {
             isActive: false,
             isCustom: false,
             isDefault: true, // Built-in tools are default tools
-            tags: []
+            tags: [],
           },
           tool.createdAt || new Date().toISOString()
         )
       );
-      const customTools: ExtendedToolListItem[] = (data.customTools || []).map((entry: CustomToolApiModel) =>
-        createExtendedTool(
-          mapCustomTool(entry),
-          {
-            createdAt: entry.createdAt || new Date().toISOString(),
-            isActive: false,
-            isCustom: true,
-            isDefault: false, // Custom tools are not default
-            tags: []
-          },
-          entry.createdAt || new Date().toISOString()
-        )
+      const customTools: ExtendedToolListItem[] = (data.customTools || []).map(
+        (entry: CustomToolApiModel) =>
+          createExtendedTool(
+            mapCustomTool(entry),
+            {
+              createdAt: entry.createdAt || new Date().toISOString(),
+              isActive: false,
+              isCustom: true,
+              isDefault: false, // Custom tools are not default
+              tags: [],
+            },
+            entry.createdAt || new Date().toISOString()
+          )
       );
 
       const combined = [...customTools, ...builtinTools].sort(sortTools);
@@ -724,7 +769,7 @@ export function ToolsPage() {
 
   const selectedTool = useMemo(
     () => tools.find(tool => tool.id === selectedToolId) || null,
-    [tools, selectedToolId],
+    [tools, selectedToolId]
   );
 
   useEffect(() => {
@@ -798,10 +843,10 @@ export function ToolsPage() {
                 targetType: 'tool',
                 targetId: selectedTool.id,
                 includeAddressed: false,
-                limit: 1
-              }
-            }
-          }
+                limit: 1,
+              },
+            },
+          },
         });
 
         if (result.success && result.examplePhrase) {
@@ -838,8 +883,8 @@ export function ToolsPage() {
         // Special filter for custom tools
         filtered = filtered.filter(tool => tool.isCustom);
       } else {
-        filtered = filtered.filter(tool =>
-          tool.categories?.includes(filter) || getProviderName(tool) === filter
+        filtered = filtered.filter(
+          tool => tool.categories?.includes(filter) || getProviderName(tool) === filter
         );
       }
     }
@@ -848,7 +893,13 @@ export function ToolsPage() {
     if (query) {
       filtered = filtered.filter(tool => {
         const displayName = tool.displayName || tool.name;
-        const haystack = [displayName, tool.description, tool.categories?.join(' '), tool.providerId, tool.name]
+        const haystack = [
+          displayName,
+          tool.description,
+          tool.categories?.join(' '),
+          tool.providerId,
+          tool.name,
+        ]
           .filter(Boolean)
           .join(' ')
           .toLowerCase();
@@ -885,7 +936,7 @@ export function ToolsPage() {
     return groupedTools.sortedCategories.map(category => ({
       id: category,
       label: category,
-      items: groupedTools.groups[category]
+      items: groupedTools.groups[category],
     }));
   }, [groupedTools]);
 
@@ -940,7 +991,9 @@ export function ToolsPage() {
     });
   }, [selectedTool]);
 
-  const hasDetailsChanges = Boolean(savedDetailsSnapshot && currentDetailsSnapshot !== savedDetailsSnapshot);
+  const hasDetailsChanges = Boolean(
+    savedDetailsSnapshot && currentDetailsSnapshot !== savedDetailsSnapshot
+  );
 
   // Combined unsaved changes state
   const hasAnyUnsavedChanges = hasChanges || hasDetailsChanges || detailsSaveStatus === 'saving';
@@ -1007,7 +1060,7 @@ export function ToolsPage() {
           isActive: false,
           isCustom: true,
           isDefault: false,
-          tags: []
+          tags: [],
         },
         createdTimestamp
       );
@@ -1043,7 +1096,7 @@ export function ToolsPage() {
     const clonedForm = {
       ...formState,
       id: null, // Clear ID to create new tool
-      name: `${formState.name} (Copy)`
+      name: `${formState.name} (Copy)`,
     };
 
     // Validate and get schemas
@@ -1076,7 +1129,7 @@ export function ToolsPage() {
           isActive: false,
           isCustom: true,
           isDefault: false,
-          tags: []
+          tags: [],
         },
         clonedTimestamp
       );
@@ -1114,7 +1167,8 @@ export function ToolsPage() {
       return;
     }
 
-    const { errors, inputSchema, outputSchema, testCases, maxTimeout } = validateFormState(formState);
+    const { errors, inputSchema, outputSchema, testCases, maxTimeout } =
+      validateFormState(formState);
 
     if (Object.keys(errors).length > 0) {
       setValidationErrors(errors);
@@ -1141,9 +1195,7 @@ export function ToolsPage() {
     setSaveError(null);
 
     try {
-      const path = isNewTool
-        ? '/user/tools'
-        : `/user/tools/${selectedTool.id}`;
+      const path = isNewTool ? '/user/tools' : `/user/tools/${selectedTool.id}`;
       const method = isNewTool ? 'POST' : 'PUT';
 
       const data: any = await api.call({
@@ -1152,10 +1204,14 @@ export function ToolsPage() {
         body: payload,
       });
 
-      const targetPath = formState.codeFilePath?.trim() || (formState.type === 'code' ? 'main.sh' : 'main.actions');
-      const fileContent = formState.type === 'code'
-        ? (formState.implementationContent ?? SHELL_TEMPLATE)
-        : (formState.browserWorkflow?.trim() ? formState.browserWorkflow : DEFAULT_BROWSER_WORKFLOW);
+      const targetPath =
+        formState.codeFilePath?.trim() || (formState.type === 'code' ? 'main.sh' : 'main.actions');
+      const fileContent =
+        formState.type === 'code'
+          ? (formState.implementationContent ?? SHELL_TEMPLATE)
+          : formState.browserWorkflow?.trim()
+            ? formState.browserWorkflow
+            : DEFAULT_BROWSER_WORKFLOW;
 
       await api.call({
         method: 'POST',
@@ -1177,12 +1233,14 @@ export function ToolsPage() {
           isActive: false,
           isCustom: true,
           isDefault: false,
-          tags: []
+          tags: [],
         },
         savedTimestamp
       );
 
-      setTools(prev => prev.map(tool => (tool.id === selectedTool.id ? extendedSavedTool : tool)).sort(sortTools));
+      setTools(prev =>
+        prev.map(tool => (tool.id === selectedTool.id ? extendedSavedTool : tool)).sort(sortTools)
+      );
       setSelectedToolId(extendedSavedTool.id);
 
       const { form, meta } = toolToFormState(savedTool);
@@ -1190,7 +1248,8 @@ export function ToolsPage() {
         ...form,
         type: formState.type,
         codeFilePath: formState.codeFilePath,
-        implementationContent: formState.type === 'code' ? fileContent : formState.implementationContent,
+        implementationContent:
+          formState.type === 'code' ? fileContent : formState.implementationContent,
         browserWorkflow: formState.type === 'browser' ? fileContent : formState.browserWorkflow,
       };
 
@@ -1256,8 +1315,8 @@ export function ToolsPage() {
         body: {
           params: {
             name: selectedTool.id,
-            arguments: payload
-          }
+            arguments: payload,
+          },
         },
       });
       setTestResult(JSON.stringify(data, null, 2));
@@ -1304,8 +1363,8 @@ export function ToolsPage() {
                   ? [normalizedDetails.category]
                   : tool.categories,
               }
-            : tool,
-        ),
+            : tool
+        )
       );
 
       // Keep form state in sync so subsequent handleSave persists these edits
@@ -1317,7 +1376,7 @@ export function ToolsPage() {
               description: normalizedDetails.description,
               category: normalizedDetails.category,
             }
-          : prev,
+          : prev
       );
 
       setDetailsFormData({
@@ -1353,7 +1412,7 @@ export function ToolsPage() {
       hasChanges,
       selectedTool: selectedTool?.id,
       detailsFormData,
-      formState
+      formState,
     });
 
     // Save details if there are changes
@@ -1395,15 +1454,25 @@ export function ToolsPage() {
     sessionId?: string
   ) => {
     const invocationName = tool.id;
-    console.log('Executing tool:', invocationName, `(${tool.displayName || tool.name || tool.id})`, 'with params:', parameters, 'browser profile:', browserProfileId, 'terminal profile:', terminalProfileId);
+    console.log(
+      'Executing tool:',
+      invocationName,
+      `(${tool.displayName || tool.name || tool.id})`,
+      'with params:',
+      parameters,
+      'browser profile:',
+      browserProfileId,
+      'terminal profile:',
+      terminalProfileId
+    );
 
     try {
       // Use root agent to execute the tool
       const body: any = {
         params: {
           name: invocationName,
-          arguments: parameters
-        }
+          arguments: parameters,
+        },
       };
 
       if (sessionId && sessionId.trim()) {
@@ -1420,8 +1489,8 @@ export function ToolsPage() {
             ...body.params.arguments,
             context: {
               ...(body.params.arguments.context || {}),
-              sessionId: sessionId.trim()
-            }
+              sessionId: sessionId.trim(),
+            },
           };
         }
       }
@@ -1437,7 +1506,7 @@ export function ToolsPage() {
       const data = await api.call({
         method: 'POST',
         path: '/agents/root-agent/tools/execute',
-        body
+        body,
       });
 
       return data;
@@ -1486,63 +1555,75 @@ export function ToolsPage() {
   }, [currentMeta, detailsFormData, fetchPreferredProvider, formState, selectedTool, toast]);
 
   // Actions for detail panel
-  const actions: ActionConfig[] = selectedTool ? [
-    {
-      id: 'invoke',
-      label: isTesting ? 'Invoking...' : 'Invoke',
-      variant: 'primary',
-      icon: <Play size={16} />,
-      loading: isTesting,
-      onClick: () => handleTestTool(selectedTool.id)
-    },
-    {
-      id: 'enhance',
-      label: 'Enhance',
-      variant: 'secondary',
-      icon: <Sparkles size={16} />,
-      onClick: () => { void handleEnhanceTool(); },
-      disabled: selectedTool.isDefault,
-      examplePhrases: latestFeedback
-        ? [{ phrase: 'Improve the tool with the feedback collected' }]
-        : [
-            { phrase: 'Make this tool faster' },
-            { phrase: 'Make the tool handle these edge cases better' },
-            { phrase: 'Add better error messages to this tool' }
-          ]
-    }
-  ] : [];
+  const actions: ActionConfig[] = selectedTool
+    ? [
+        {
+          id: 'invoke',
+          label: isTesting ? 'Invoking...' : 'Invoke',
+          variant: 'primary',
+          icon: <Play size={16} />,
+          loading: isTesting,
+          onClick: () => handleTestTool(selectedTool.id),
+        },
+        {
+          id: 'enhance',
+          label: 'Enhance',
+          variant: 'secondary',
+          icon: <Sparkles size={16} />,
+          onClick: () => {
+            void handleEnhanceTool();
+          },
+          disabled: selectedTool.isDefault,
+          examplePhrases: latestFeedback
+            ? [{ phrase: 'Improve the tool with the feedback collected' }]
+            : [
+                { phrase: 'Make this tool faster' },
+                { phrase: 'Make the tool handle these edge cases better' },
+                { phrase: 'Add better error messages to this tool' },
+              ],
+        },
+      ]
+    : [];
 
   // Footer actions configuration
   const isAnySaving = saveStatus === 'saving' || detailsSaveStatus === 'saving';
 
-  const leftFooterActions: FooterAction[] = selectedTool ? [
-    {
-      id: 'revert',
-      label: 'Revert',
-      variant: 'secondary',
-      onClick: () => { handleCombinedRevert(); },
-      disabled: !hasAnyUnsavedChanges || isAnySaving
-    },
-    {
-      id: 'delete',
-      label: 'Delete',
-      variant: 'danger',
-      icon: <Trash2 size={16} />,
-      onClick: handleDelete,
-      disabled: selectedTool.isDefault || isAnySaving
-    }
-  ] : [];
+  const leftFooterActions: FooterAction[] = selectedTool
+    ? [
+        {
+          id: 'revert',
+          label: 'Revert',
+          variant: 'secondary',
+          onClick: () => {
+            handleCombinedRevert();
+          },
+          disabled: !hasAnyUnsavedChanges || isAnySaving,
+        },
+        {
+          id: 'delete',
+          label: 'Delete',
+          variant: 'danger',
+          icon: <Trash2 size={16} />,
+          onClick: handleDelete,
+          disabled: selectedTool.isDefault || isAnySaving,
+        },
+      ]
+    : [];
 
-  const rightFooterActions: FooterAction[] = selectedTool ? [
-    {
-      id: 'save',
-      label: 'Save Changes',
-      variant: 'primary',
-      onClick: () => { handleCombinedSave(); },
-      disabled: !hasAnyUnsavedChanges || selectedTool.isDefault,
-      loading: isAnySaving
-    }
-  ] : [];
+  const rightFooterActions: FooterAction[] = selectedTool
+    ? [
+        {
+          id: 'save',
+          label: 'Save Changes',
+          variant: 'primary',
+          onClick: () => {
+            handleCombinedSave();
+          },
+          disabled: !hasAnyUnsavedChanges || selectedTool.isDefault,
+          loading: isAnySaving,
+        },
+      ]
+    : [];
 
   // Tab wrapper components (like AgentsPage)
   // Tab configuration for detail panel (like AgentsPage)
@@ -1608,47 +1689,47 @@ export function ToolsPage() {
   }, [selectedTool, detailsFormData, setDetailsFormData, formState, handleFieldChange]);
 
   // Custom list item renderer - Memoized for performance
-  const renderListItem = React.useCallback((item: ExtendedToolListItem, isSelected: boolean, onClick: () => void) => {
-    const displayLabel = isSelected && formState
-      ? formState.name || 'Untitled Tool'
-      : item.displayName || item.name;
-    const displayDescription = isSelected && formState ? formState.description : item.description;
+  const renderListItem = React.useCallback(
+    (item: ExtendedToolListItem, isSelected: boolean, onClick: () => void) => {
+      const displayLabel =
+        isSelected && formState ? formState.name || 'Untitled Tool' : item.displayName || item.name;
+      const displayDescription = isSelected && formState ? formState.description : item.description;
 
-    return (
-      <div
-        className={`w-full px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
-          isSelected
-            ? 'sidebar-selected text-white shadow-lg'
-            : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
-        }`}
-        onClick={onClick}
-      >
-        <div className="flex items-start gap-3 w-full">
-          <div
-            className={`p-2 rounded-lg flex-shrink-0 ${
-              isSelected
-                ? 'bg-white/15 text-white'
-                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
-            }`}
-          >
-            {getToolIcon(item)}
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className={`font-medium ${isSelected ? 'text-white' : ''}`}>
-              {displayLabel}
-            </div>
+      return (
+        <div
+          className={`w-full px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
+            isSelected
+              ? 'sidebar-selected text-white shadow-lg'
+              : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
+          }`}
+          onClick={onClick}
+        >
+          <div className="flex items-start gap-3 w-full">
             <div
-              className={`text-xs line-clamp-2 text-neutral-500  wrap ${
-                isSelected ? 'text-white' : ''
+              className={`p-2 rounded-lg flex-shrink-0 ${
+                isSelected
+                  ? 'bg-white/15 text-white'
+                  : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
               }`}
             >
-              {displayDescription || 'No description available'}
+              {getToolIcon(item)}
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className={`font-medium ${isSelected ? 'text-white' : ''}`}>{displayLabel}</div>
+              <div
+                className={`text-xs line-clamp-2 text-neutral-500  wrap ${
+                  isSelected ? 'text-white' : ''
+                }`}
+              >
+                {displayDescription || 'No description available'}
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    );
-  }, [formState]);
+      );
+    },
+    [formState]
+  );
 
   const showCreateButton = filter === 'all' || filter === 'custom';
 
@@ -1680,7 +1761,7 @@ export function ToolsPage() {
           searchPlaceholder="Search tools..."
           filters={filters}
           activeFilter={filter}
-          onFilterChange={(filterId) => setFilter(filterId as ToolFilter)}
+          onFilterChange={filterId => setFilter(filterId as ToolFilter)}
           onCreateAction={showCreateButton ? handleCreateTool : undefined}
           createButtonText="Create"
           headerActions={headerActions}
@@ -1699,15 +1780,23 @@ export function ToolsPage() {
             tabs={tabs}
             actions={actions}
             title={selectedTool?.displayName || selectedTool?.name}
-            subtitle={selectedTool?.shortDescription || selectedTool?.description || 'Tool information and testing'}
-            quickActions={selectedTool?.isCustom ? [
-              {
-                id: 'clone',
-                icon: <Copy size={14} />,
-                onClick: handleCloneTool,
-                title: 'Clone tool'
-              }
-            ] : []}
+            subtitle={
+              selectedTool?.shortDescription ||
+              selectedTool?.description ||
+              'Tool information and testing'
+            }
+            quickActions={
+              selectedTool?.isCustom
+                ? [
+                    {
+                      id: 'clone',
+                      icon: <Copy size={14} />,
+                      onClick: handleCloneTool,
+                      title: 'Clone tool',
+                    },
+                  ]
+                : []
+            }
             emptyStateTitle="Select a tool to view details"
             emptyStateDescription="Choose a tool from the list to view details"
             headerPaddingClassName="px-6 sm:px-8 lg:px-12"
@@ -1731,25 +1820,26 @@ export function ToolsPage() {
 
       {/* Test Tool Modal */}
       <ToolTestModal
-        tool={selectedTool ? {
-          id: selectedTool.id,
-          name: selectedTool.name,
-          displayName: selectedTool.displayName,
-          description: selectedTool.description || '',
-          category: selectedTool.categories?.[0] || 'custom',
-          providerId: selectedTool.providerId || '',
-          inputSchema: selectedTool.inputSchema
-        } : null}
+        tool={
+          selectedTool
+            ? {
+                id: selectedTool.id,
+                name: selectedTool.name,
+                displayName: selectedTool.displayName,
+                description: selectedTool.description || '',
+                category: selectedTool.categories?.[0] || 'custom',
+                providerId: selectedTool.providerId || '',
+                inputSchema: selectedTool.inputSchema,
+              }
+            : null
+        }
         isOpen={isTestModalOpen}
         onClose={() => setIsTestModalOpen(false)}
         onExecuteTool={handleExecuteToolFromModal}
       />
 
       {/* Tool Providers Modal */}
-      <ToolProvidersModal
-        isOpen={isMcpSettingsOpen}
-        onClose={() => setIsMcpSettingsOpen(false)}
-      />
+      <ToolProvidersModal isOpen={isMcpSettingsOpen} onClose={() => setIsMcpSettingsOpen(false)} />
 
       <AgentSessionDialog
         isOpen={showEnhanceSessionDialog}

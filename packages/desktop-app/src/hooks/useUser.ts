@@ -1,16 +1,16 @@
 import { useCallback, useState } from 'react';
 
-import { create } from 'zustand';
-
 import type {
   AllToolsResponse,
   AvailableToolsResponse,
-  ToolCategoriesResponse,
-  UserToolsResponse,
   Plan,
   SubscriptionStatusResponse,
+  ToolCategoriesResponse,
   UserSubscriptionData,
+  UserToolsResponse,
 } from '@aglit-ai/types';
+import { create } from 'zustand';
+
 import { MCPTool } from '../types/toolTypes';
 import api from './api';
 
@@ -94,7 +94,6 @@ export function useAllTools() {
       setLoading(false);
     }
   }, []);
-
 
   const getAvailableTools = useCallback(
     async (userId: string): Promise<{ available: MCPTool[]; unavailable: MCPTool[] }> => {
@@ -205,7 +204,14 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
   isLoading: false,
   lastSyncAt: undefined,
   setUserTier: (tier: UserTier) => {
-    const plan = tier === 'pro' ? 'Pro' : tier === 'business' ? 'Business' : tier === 'enterprise' ? 'Enterprise' : 'Free';
+    const plan =
+      tier === 'pro'
+        ? 'Pro'
+        : tier === 'business'
+          ? 'Business'
+          : tier === 'enterprise'
+            ? 'Enterprise'
+            : 'Free';
     set({
       subscription: {
         ...get().subscription,
@@ -245,7 +251,6 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
         },
         lastSyncAt: Date.now(),
       });
-
     } catch (error: any) {
       // Check if it's an authentication error
       const isAuthError =

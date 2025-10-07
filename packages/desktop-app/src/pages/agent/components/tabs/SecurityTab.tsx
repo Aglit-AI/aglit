@@ -1,4 +1,5 @@
 import { AgentSecurityConfig } from '@aglit-ai/types';
+
 import { typography } from '../../../../components/layouts';
 import { Agent } from '../../../../stores/agentStore';
 import { AgentSecurity } from '../shared/AgentSecurity';
@@ -31,7 +32,7 @@ export function SecurityTab({
           disabled={item?.isDefault || false}
         />
       </div>
-      <br/>
+      <br />
       <div className={typography.section}>
         <ApiKeysPanel agent={item} />
       </div>

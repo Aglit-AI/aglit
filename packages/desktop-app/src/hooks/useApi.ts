@@ -1,5 +1,7 @@
 import { useCallback } from 'react';
+
 import { Chat, Message } from '@aglit-ai/types';
+
 import api from './api';
 
 /**
@@ -11,7 +13,7 @@ export const useApi = () => {
   const listChats = useCallback(async () => {
     return api.call<{ chats: Chat[] }>({
       method: 'GET',
-      path: '/chats/'
+      path: '/chats/',
     });
   }, []);
 
@@ -19,29 +21,32 @@ export const useApi = () => {
     return api.call<{ chat: Chat }>({
       method: 'GET',
       path: '/chats/:chatId',
-      params: { chatId }
+      params: { chatId },
     });
   }, []);
 
-  const createChat = useCallback(async (
-    userId: string = 'default-user',
-    title?: string,
-    initialMessage?: string,
-    agentId?: string
-  ) => {
-    return api.call<{ chat: Chat }>({
-      method: 'POST',
-      path: '/chats/',
-      body: { userId, title, initialMessage, agentId }
-    });
-  }, []);
+  const createChat = useCallback(
+    async (
+      userId: string = 'default-user',
+      title?: string,
+      initialMessage?: string,
+      agentId?: string
+    ) => {
+      return api.call<{ chat: Chat }>({
+        method: 'POST',
+        path: '/chats/',
+        body: { userId, title, initialMessage, agentId },
+      });
+    },
+    []
+  );
 
   const updateChat = useCallback(async (chatId: string, updates: Partial<Chat>) => {
     return api.call<{ chat: Chat }>({
       method: 'PUT',
       path: '/chats/:chatId',
       params: { chatId },
-      body: updates
+      body: updates,
     });
   }, []);
 
@@ -49,7 +54,7 @@ export const useApi = () => {
     return api.call<void>({
       method: 'DELETE',
       path: '/chats/:chatId',
-      params: { chatId }
+      params: { chatId },
     });
   }, []);
 
@@ -58,49 +63,51 @@ export const useApi = () => {
       method: 'POST',
       path: '/chats/:chatId/messages',
       params: { chatId },
-      body: message
+      body: message,
     });
   }, []);
 
-  const updateMessage = useCallback(async (
-    chatId: string,
-    messageIndex: number,
-    updates: Partial<Message>
-  ) => {
-    return api.call<void>({
-      method: 'PUT',
-      path: '/chats/:chatId/messages/:messageIndex',
-      params: { chatId, messageIndex: messageIndex.toString() },
-      body: updates
-    });
-  }, []);
+  const updateMessage = useCallback(
+    async (chatId: string, messageIndex: number, updates: Partial<Message>) => {
+      return api.call<void>({
+        method: 'PUT',
+        path: '/chats/:chatId/messages/:messageIndex',
+        params: { chatId, messageIndex: messageIndex.toString() },
+        body: updates,
+      });
+    },
+    []
+  );
 
-  const importChat = useCallback(async (importData: {
-    chatHistory: Array<{ role: 'user' | 'assistant'; content: string; timestamp?: string }>;
-    title?: string;
-    summary?: string;
-    reason?: string;
-    metadata?: Record<string, any>;
-  }) => {
-    return api.call<{
-      success: boolean;
-      importedChatId?: string;
-      importedChatTitle?: string;
-      importedMessageCount?: number;
-      message?: string;
-      error?: string;
-    }>({
-      method: 'POST',
-      path: '/chats/import',
-      body: importData
-    });
-  }, []);
+  const importChat = useCallback(
+    async (importData: {
+      chatHistory: Array<{ role: 'user' | 'assistant'; content: string; timestamp?: string }>;
+      title?: string;
+      summary?: string;
+      reason?: string;
+      metadata?: Record<string, any>;
+    }) => {
+      return api.call<{
+        success: boolean;
+        importedChatId?: string;
+        importedChatTitle?: string;
+        importedMessageCount?: number;
+        message?: string;
+        error?: string;
+      }>({
+        method: 'POST',
+        path: '/chats/import',
+        body: importData,
+      });
+    },
+    []
+  );
 
   const stopStream = useCallback(async (chatId: string) => {
     return api.call<{ success: boolean }>({
       method: 'POST',
       path: '/chats/:chatId/stop',
-      params: { chatId }
+      params: { chatId },
     });
   }, []);
 
@@ -108,7 +115,7 @@ export const useApi = () => {
   const getAllAgents = useCallback(async () => {
     return api.call<{ agents: any[] }>({
       method: 'GET',
-      path: '/agents'
+      path: '/agents',
     });
   }, []);
 
@@ -116,7 +123,7 @@ export const useApi = () => {
     return api.call<any>({
       method: 'GET',
       path: '/agents/:agentId',
-      params: { agentId }
+      params: { agentId },
     });
   }, []);
 
@@ -124,7 +131,7 @@ export const useApi = () => {
     return api.call<any>({
       method: 'POST',
       path: '/agents',
-      body: agentData
+      body: agentData,
     });
   }, []);
 
@@ -133,7 +140,7 @@ export const useApi = () => {
       method: 'PUT',
       path: '/agents/:agentId',
       params: { agentId },
-      body: updates
+      body: updates,
     });
   }, []);
 
@@ -141,61 +148,60 @@ export const useApi = () => {
     return api.call<void>({
       method: 'DELETE',
       path: '/agents/:agentId',
-      params: { agentId }
+      params: { agentId },
     });
   }, []);
 
   // Tool execution methods
-  const executeTool = useCallback(async (
-    toolName: string,
-    args: any,
-    userId: string,
-    agentId: string,
-    providerId: string
-  ) => {
-    return api.call<any>({
-      method: 'POST',
-      path: '/tools/execute',
-      body: { toolName, args, userId, agentId, providerId }
-    });
-  }, []);
+  const executeTool = useCallback(
+    async (toolName: string, args: any, userId: string, agentId: string, providerId: string) => {
+      return api.call<any>({
+        method: 'POST',
+        path: '/tools/execute',
+        body: { toolName, args, userId, agentId, providerId },
+      });
+    },
+    []
+  );
 
-  const executeAgentTool = useCallback(async (agentId: string, toolName: string, args: any = {}) => {
-    return api.call<any>({
-      method: 'POST',
-      path: '/agents/:agentId/tools/execute',
-      params: { agentId },
-      body: {
-        params: {
-          name: toolName,
-          arguments: args,
+  const executeAgentTool = useCallback(
+    async (agentId: string, toolName: string, args: any = {}) => {
+      return api.call<any>({
+        method: 'POST',
+        path: '/agents/:agentId/tools/execute',
+        params: { agentId },
+        body: {
+          params: {
+            name: toolName,
+            arguments: args,
+          },
         },
-      }
-    });
-  }, []);
+      });
+    },
+    []
+  );
 
   const closeAllBrowserSessions = useCallback(async () => {
     return executeAgentTool('browser-explorer', 'close_all_browser_sessions', {});
   }, [executeAgentTool]);
 
   // System methods
-  const showNotification = useCallback(async (
-    title: string,
-    body: string,
-    silent: boolean = false
-  ) => {
-    return api.call<{ success: boolean; message?: string; error?: string }>({
-      method: 'POST',
-      path: '/system/notification',
-      body: { title, body, silent }
-    });
-  }, []);
+  const showNotification = useCallback(
+    async (title: string, body: string, silent: boolean = false) => {
+      return api.call<{ success: boolean; message?: string; error?: string }>({
+        method: 'POST',
+        path: '/system/notification',
+        body: { title, body, silent },
+      });
+    },
+    []
+  );
 
   const openExternal = useCallback(async (url: string) => {
     return api.call<{ success: boolean; error?: string }>({
       method: 'POST',
       path: '/system/open-external',
-      body: { url }
+      body: { url },
     });
   }, []);
 
@@ -203,53 +209,53 @@ export const useApi = () => {
     return api.call<void>({
       method: 'POST',
       path: '/system/traffic-light-hover',
-      body: { isHovered }
+      body: { isHovered },
     });
   }, []);
 
   // Claude Desktop configuration methods
-  const configureClaudeDesktop = useCallback(async (
-    agentId: string,
-    options: { autoRestart?: boolean } = {}
-  ) => {
-    return api.call<{
-      success: boolean;
-      message?: string;
-      error?: string;
-      serverName?: string;
-      cleanedUpServers?: string[];
-      restartAttempted?: boolean;
-      restartSucceeded?: boolean;
-      restartMethod?: 'applescript' | 'process' | 'shell';
-      restartError?: string;
-    }>({
-      method: 'POST',
-      path: '/agents/:agentId/configure-claude',
-      params: { agentId },
-      body: { autoRestart: options.autoRestart || false }
-    });
-  }, []);
+  const configureClaudeDesktop = useCallback(
+    async (agentId: string, options: { autoRestart?: boolean } = {}) => {
+      return api.call<{
+        success: boolean;
+        message?: string;
+        error?: string;
+        serverName?: string;
+        cleanedUpServers?: string[];
+        restartAttempted?: boolean;
+        restartSucceeded?: boolean;
+        restartMethod?: 'applescript' | 'process' | 'shell';
+        restartError?: string;
+      }>({
+        method: 'POST',
+        path: '/agents/:agentId/configure-claude',
+        params: { agentId },
+        body: { autoRestart: options.autoRestart || false },
+      });
+    },
+    []
+  );
 
-  const disableClaudeDesktop = useCallback(async (
-    agentId: string,
-    options: { autoRestart?: boolean } = {}
-  ) => {
-    return api.call<{
-      success: boolean;
-      message?: string;
-      error?: string;
-      serverName?: string;
-      restartAttempted?: boolean;
-      restartSucceeded?: boolean;
-      restartMethod?: string;
-      restartError?: string;
-    }>({
-      method: 'DELETE',
-      path: '/agents/:agentId/configure-claude',
-      params: { agentId },
-      body: { autoRestart: options.autoRestart || false }
-    });
-  }, []);
+  const disableClaudeDesktop = useCallback(
+    async (agentId: string, options: { autoRestart?: boolean } = {}) => {
+      return api.call<{
+        success: boolean;
+        message?: string;
+        error?: string;
+        serverName?: string;
+        restartAttempted?: boolean;
+        restartSucceeded?: boolean;
+        restartMethod?: string;
+        restartError?: string;
+      }>({
+        method: 'DELETE',
+        path: '/agents/:agentId/configure-claude',
+        params: { agentId },
+        body: { autoRestart: options.autoRestart || false },
+      });
+    },
+    []
+  );
 
   const checkClaudeDesktopStatus = useCallback(async (agentId: string) => {
     return api.call<{
@@ -264,29 +270,29 @@ export const useApi = () => {
     }>({
       method: 'GET',
       path: '/agents/:agentId/claude-status',
-      params: { agentId }
+      params: { agentId },
     });
   }, []);
 
   // ChatGPT configuration methods
-  const configureChatGPT = useCallback(async (
-    agentId: string,
-    options: { type?: 'instruction' | 'action' } = {}
-  ) => {
-    return api.call<{
-      success: boolean;
-      message?: string;
-      error?: string;
-      configuration?: any;
-      type?: string;
-      instructions?: string;
-    }>({
-      method: 'POST',
-      path: '/agents/:agentId/configure-chatgpt',
-      params: { agentId },
-      body: { type: options.type || 'instruction' }
-    });
-  }, []);
+  const configureChatGPT = useCallback(
+    async (agentId: string, options: { type?: 'instruction' | 'action' } = {}) => {
+      return api.call<{
+        success: boolean;
+        message?: string;
+        error?: string;
+        configuration?: any;
+        type?: string;
+        instructions?: string;
+      }>({
+        method: 'POST',
+        path: '/agents/:agentId/configure-chatgpt',
+        params: { agentId },
+        body: { type: options.type || 'instruction' },
+      });
+    },
+    []
+  );
 
   const configureChatGPTDesktop = useCallback(async () => {
     return api.call<{
@@ -297,7 +303,7 @@ export const useApi = () => {
       mcpServers?: Array<{ agentId: string; name: string; port: number; running: boolean }>;
     }>({
       method: 'POST',
-      path: '/configure-chatgpt-desktop'
+      path: '/configure-chatgpt-desktop',
     });
   }, []);
 
@@ -305,7 +311,7 @@ export const useApi = () => {
   const getUserTools = useCallback(async () => {
     return api.call<{ tools: any[] }>({
       method: 'GET',
-      path: '/user/tools'
+      path: '/user/tools',
     });
   }, []);
 
@@ -313,7 +319,7 @@ export const useApi = () => {
   const get = useCallback(async <T = any>(path: string) => {
     return api.call<T>({
       method: 'GET',
-      path: path
+      path: path,
     });
   }, []);
 
@@ -321,7 +327,7 @@ export const useApi = () => {
     return api.call<T>({
       method: 'POST',
       path: path,
-      body: body
+      body: body,
     });
   }, []);
 
@@ -329,14 +335,14 @@ export const useApi = () => {
     return api.call<T>({
       method: 'PUT',
       path: path,
-      body: body
+      body: body,
     });
   }, []);
 
   const del = useCallback(async <T = any>(path: string) => {
     return api.call<T>({
       method: 'DELETE',
-      path: path
+      path: path,
     });
   }, []);
 
@@ -394,6 +400,6 @@ export const useApi = () => {
     streamChat: api.streamChat.bind(api),
 
     // Environment info
-    getEnvironmentInfo: api.getEnvironmentInfo.bind(api)
+    getEnvironmentInfo: api.getEnvironmentInfo.bind(api),
   };
 };

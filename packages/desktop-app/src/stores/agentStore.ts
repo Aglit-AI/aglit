@@ -1,7 +1,13 @@
+import {
+  AgentConfig,
+  AgentExamplePhrase,
+  AgentSecurityConfig,
+  AgentToolContext,
+  ToolName,
+} from '@aglit-ai/types';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-import { AgentConfig, AgentExamplePhrase, AgentSecurityConfig, AgentToolContext, ToolName } from '@aglit-ai/types';
 import api from '../hooks/api';
 
 // Default contexts for each tool
@@ -96,18 +102,20 @@ const toExamplePhrase = (input: string | AgentExamplePhrase): AgentExamplePhrase
   const phrase = (input?.phrase || '').trim();
   return {
     phrase,
-    ...(input?.safeForAutoLaunch !== undefined ? { safeForAutoLaunch: input.safeForAutoLaunch } : {}),
+    ...(input?.safeForAutoLaunch !== undefined
+      ? { safeForAutoLaunch: input.safeForAutoLaunch }
+      : {}),
   };
 };
 
-const normalizeExamplePhrases = (phrases: Array<string | AgentExamplePhrase> | undefined | null): AgentExamplePhrase[] => {
+const normalizeExamplePhrases = (
+  phrases: Array<string | AgentExamplePhrase> | undefined | null
+): AgentExamplePhrase[] => {
   if (!Array.isArray(phrases)) {
     return [];
   }
 
-  return phrases
-    .map(toExamplePhrase)
-    .filter(item => Boolean(item.phrase));
+  return phrases.map(toExamplePhrase).filter(item => Boolean(item.phrase));
 };
 
 // Load agents from backend unified API with fallback
@@ -154,7 +162,7 @@ export const useAgentStore = create<AgentState>()(
         await api.call({
           method: 'DELETE',
           path: '/agents/:agentId',
-          params: { agentId: id }
+          params: { agentId: id },
         });
 
         // If backend deletion succeeded, update local state
@@ -229,10 +237,14 @@ export const useAgentStore = create<AgentState>()(
         }));
       },
       setAgentStartDirectory: (id: string, startDirectory?: string) => {
-        set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, startDirectory } : a)) }));
+        set(state => ({
+          agents: state.agents.map(a => (a.id === id ? { ...a, startDirectory } : a)),
+        }));
       },
       setAgentSecurityConfig: (id: string, securityConfig: AgentSecurityConfig) => {
-        set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, securityConfig } : a)) }));
+        set(state => ({
+          agents: state.agents.map(a => (a.id === id ? { ...a, securityConfig } : a)),
+        }));
       },
       setAgentRemoteAccess: (id: string, enabled: boolean, domain?: string, publicKey?: string) => {
         set(state => ({

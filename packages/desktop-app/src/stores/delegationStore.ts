@@ -32,21 +32,25 @@ interface DelegationState {
     childAgentId?: string | null;
     childAgentName?: string | null;
   }) => void;
-  markCompleted: (payload: {
-    parentSessionId: string;
-    childSessionId?: string | null;
-  }) => void;
+  markCompleted: (payload: { parentSessionId: string; childSessionId?: string | null }) => void;
   clear: () => void;
 }
 
-const createRecordId = (parentSessionId: string) => `${parentSessionId}::${Date.now()}::${Math.random().toString(36).slice(2, 8)}`;
+const createRecordId = (parentSessionId: string) =>
+  `${parentSessionId}::${Date.now()}::${Math.random().toString(36).slice(2, 8)}`;
 
 export const useDelegationStore = create<DelegationState>((set, get) => ({
   records: {},
   linksByParent: {},
   linksByChild: {},
 
-  registerDelegation: ({ parentSessionId, parentAgentId, parentAgentName, targetAgentId, targetAgentName }) => {
+  registerDelegation: ({
+    parentSessionId,
+    parentAgentId,
+    parentAgentName,
+    targetAgentId,
+    targetAgentName,
+  }) => {
     if (!parentSessionId) {
       return '';
     }

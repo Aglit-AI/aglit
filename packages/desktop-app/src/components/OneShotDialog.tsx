@@ -1,8 +1,10 @@
 import analyticsService from '@/analytics';
-import { SessionConversation } from '@aglit-ai/types';
-import { Sparkles, X } from 'lucide-react';
+
 import { useCallback, useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
+
+import { SessionConversation } from '@aglit-ai/types';
+import { Sparkles, X } from 'lucide-react';
 
 import api from '../hooks/api';
 import { useToast } from '../hooks/useToast';
@@ -18,7 +20,13 @@ interface OneShotDialogProps {
   initialMessage?: string;
 }
 
-export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessage }: OneShotDialogProps) {
+export function OneShotDialog({
+  isOpen,
+  onClose,
+  agentId,
+  provider,
+  initialMessage,
+}: OneShotDialogProps) {
   const [query, setQuery] = useState(initialMessage || '');
   const [loading, setLoading] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -84,7 +92,7 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
         agent_id: agentId,
         provider,
         source: 'one_shot_dialog',
-        timestamp: Date.now()
+        timestamp: Date.now(),
       });
 
       console.log('🚀 [OneShotDialog] Starting one-shot execution');
@@ -104,8 +112,8 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
           method: 'POST',
           path: `/agents/${agentId}/sessions/init`,
           body: {
-            provider
-          }
+            provider,
+          },
         });
 
         if (!(init?.success && typeof init.sessionId === 'string' && init.sessionId.trim())) {
@@ -123,7 +131,9 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
         console.error('❌ [OneShotDialog] Failed to initialize session:', initError);
         setLoading(false);
         setAbortController(null);
-        alert(`Failed to start session: ${initError instanceof Error ? initError.message : 'Unknown error'}`);
+        alert(
+          `Failed to start session: ${initError instanceof Error ? initError.message : 'Unknown error'}`
+        );
         return;
       }
 
@@ -136,16 +146,18 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
         startTime: new Date(),
         lastActivity: new Date(),
         title: prefixedQuery.substring(0, 60) + (prefixedQuery.length > 60 ? '...' : ''),
-        messages: [{
-          role: 'user',
-          content: prefixedQuery,
-          timestamp: new Date()
-        }],
+        messages: [
+          {
+            role: 'user',
+            content: prefixedQuery,
+            timestamp: new Date(),
+          },
+        ],
         toolExecutions: [],
         metadata: {
           provider: initializedProvider,
-          ...(initializedModel ? { model: initializedModel } : {})
-        }
+          ...(initializedModel ? { model: initializedModel } : {}),
+        },
       };
 
       // Show session viewer immediately with streaming session
@@ -163,9 +175,9 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
         body: JSON.stringify({
           provider,
           query: prefixedQuery,
-          sessionId: initializedSessionId
+          sessionId: initializedSessionId,
         }),
-        signal: controller.signal
+        signal: controller.signal,
       });
 
       if (!response.ok || !response.body) {
@@ -208,74 +220,83 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
           try {
             const event = JSON.parse(payload);
 
-              if (event.type === 'output' || event.type === 'error_output') {
-                // Append output to streaming display
-                const normalizedChunk = typeof event.data === 'string'
+            if (event.type === 'output' || event.type === 'error_output') {
+              // Append output to streaming display
+              const normalizedChunk =
+                typeof event.data === 'string'
                   ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
                   : '';
-                streamingAccumulator += normalizedChunk;
-                setStreamingOutput(streamingAccumulator);
+              streamingAccumulator += normalizedChunk;
+              setStreamingOutput(streamingAccumulator);
 
-                // Don't add assistant message yet - wait for final session load
-                // This prevents timestamp ordering issues with tool executions
-                setCurrentSession(prev => prev ? {
-                  ...prev,
-                  lastActivity: new Date()
-                } : null);
-              } else if (event.type === 'tool_start') {
-                // Add tool execution to the session (in progress)
-                console.log('🔧 [OneShotDialog] Tool execution started:', event.data);
-                setCurrentSession(prev => prev ? {
-                  ...prev,
-                  toolExecutions: [
-                    ...(prev.toolExecutions || []),
-                    {
-                      id: event.data.id,
-                      toolName: event.data.toolName,
-                      arguments: event.data.arguments,
-                      result: null,
-                      isError: false,
-                      timestamp: new Date(event.data.timestamp),
-                      filePath: '',
-                      duration: undefined
+              // Don't add assistant message yet - wait for final session load
+              // This prevents timestamp ordering issues with tool executions
+              setCurrentSession(prev =>
+                prev
+                  ? {
+                      ...prev,
+                      lastActivity: new Date(),
                     }
-                  ],
-                  lastActivity: new Date()
-                } : null);
-              } else if (event.type === 'tool_complete') {
-                // Update tool execution with result
-                console.log('✅ [OneShotDialog] Tool execution completed:', event.data);
-                setCurrentSession(prev => {
-                  if (!prev) return null;
-                  const toolExecutions = [...(prev.toolExecutions || [])];
-                  const toolIndex = toolExecutions.findIndex(t => t.id === event.data.id);
-                  if (toolIndex !== -1) {
-                    toolExecutions[toolIndex] = {
-                      ...toolExecutions[toolIndex],
-                      result: event.data.result,
-                      isError: event.data.isError,
-                      // Store full tool data (request + response + metadata) for raw JSON view
-                      fullToolData: event.data.fullToolData
-                    };
-                  }
-                  return {
-                    ...prev,
-                    toolExecutions,
-                    lastActivity: new Date()
+                  : null
+              );
+            } else if (event.type === 'tool_start') {
+              // Add tool execution to the session (in progress)
+              console.log('🔧 [OneShotDialog] Tool execution started:', event.data);
+              setCurrentSession(prev =>
+                prev
+                  ? {
+                      ...prev,
+                      toolExecutions: [
+                        ...(prev.toolExecutions || []),
+                        {
+                          id: event.data.id,
+                          toolName: event.data.toolName,
+                          arguments: event.data.arguments,
+                          result: null,
+                          isError: false,
+                          timestamp: new Date(event.data.timestamp),
+                          filePath: '',
+                          duration: undefined,
+                        },
+                      ],
+                      lastActivity: new Date(),
+                    }
+                  : null
+              );
+            } else if (event.type === 'tool_complete') {
+              // Update tool execution with result
+              console.log('✅ [OneShotDialog] Tool execution completed:', event.data);
+              setCurrentSession(prev => {
+                if (!prev) return null;
+                const toolExecutions = [...(prev.toolExecutions || [])];
+                const toolIndex = toolExecutions.findIndex(t => t.id === event.data.id);
+                if (toolIndex !== -1) {
+                  toolExecutions[toolIndex] = {
+                    ...toolExecutions[toolIndex],
+                    result: event.data.result,
+                    isError: event.data.isError,
+                    // Store full tool data (request + response + metadata) for raw JSON view
+                    fullToolData: event.data.fullToolData,
                   };
-                });
-              } else if (event.type === 'complete') {
-                completedSessionId = event.sessionId;
-                console.log('✅ [OneShotDialog] One-shot execution completed', event);
-                if (provider === 'codex') {
-                  setStreamingOutput('');
                 }
-              } else if (event.type === 'error') {
-                throw new Error(event.error);
+                return {
+                  ...prev,
+                  toolExecutions,
+                  lastActivity: new Date(),
+                };
+              });
+            } else if (event.type === 'complete') {
+              completedSessionId = event.sessionId;
+              console.log('✅ [OneShotDialog] One-shot execution completed', event);
+              if (provider === 'codex') {
+                setStreamingOutput('');
               }
-            } catch (e) {
-              console.warn('⚠️ [OneShotDialog] Failed to parse SSE event:', segment, e);
+            } else if (event.type === 'error') {
+              throw new Error(event.error);
             }
+          } catch (e) {
+            console.warn('⚠️ [OneShotDialog] Failed to parse SSE event:', segment, e);
+          }
         }
       }
 
@@ -295,7 +316,7 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
             conversation: SessionConversation;
           }>({
             method: 'GET',
-            path: `/sessions/${completedSessionId}?agentId=${agentId}`
+            path: `/sessions/${completedSessionId}?agentId=${agentId}`,
           });
 
           console.log('📋 [OneShotDialog] Session loaded:', result);
@@ -304,7 +325,9 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
             console.log('📋 [OneShotDialog] Updating with full structured session');
             setCurrentSession(result.conversation);
           } else {
-            console.warn('⚠️ [OneShotDialog] Failed to load full session, keeping streaming session');
+            console.warn(
+              '⚠️ [OneShotDialog] Failed to load full session, keeping streaming session'
+            );
             // Keep the streaming session with output if we can't load the full one
           }
         } catch (loadError) {
@@ -312,7 +335,9 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
           // Keep the streaming session with output
         }
       } else {
-        console.warn('⚠️ [OneShotDialog] No completed session ID received, keeping streaming session');
+        console.warn(
+          '⚠️ [OneShotDialog] No completed session ID received, keeping streaming session'
+        );
       }
     } catch (error) {
       // Handle abort separately - don't show error for user cancellation
@@ -389,7 +414,7 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
   const dialogContent = (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
-      onClick={(event) => {
+      onClick={event => {
         if (event.target === event.currentTarget) {
           handleClose();
         }
@@ -397,7 +422,7 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
     >
       <div
         className="relative w-full max-w-2xl bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden flex flex-col"
-        onClick={(e) => e.stopPropagation()}
+        onClick={e => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-8 py-4 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
@@ -425,13 +450,14 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
                   What do you want the agent to do?
                 </label>
                 <p className="text-xs text-blue-300/60 mb-3">
-                  One-shot mode automatically approves all tool use without confirmation. Only use this for agents that do not have access to sensitive info or powerful tools.
+                  One-shot mode automatically approves all tool use without confirmation. Only use
+                  this for agents that do not have access to sensitive info or powerful tools.
                 </p>
               </div>
               <textarea
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
+                onChange={e => setQuery(e.target.value)}
+                onKeyDown={e => {
                   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                     e.preventDefault();
                     handleExecute();

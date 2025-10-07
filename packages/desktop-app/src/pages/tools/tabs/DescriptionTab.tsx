@@ -19,11 +19,12 @@ export function DescriptionTab({
   onTestTool,
   onDeleteTool,
 }: DescriptionTabProps) {
-  const securityNotes = typeof tool.security === 'string'
-    ? tool.security
-    : tool.security
-      ? JSON.stringify(tool.security, null, 2)
-      : null;
+  const securityNotes =
+    typeof tool.security === 'string'
+      ? tool.security
+      : tool.security
+        ? JSON.stringify(tool.security, null, 2)
+        : null;
 
   return (
     <div className="flex-1 p-8 overflow-y-auto">

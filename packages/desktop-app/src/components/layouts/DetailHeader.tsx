@@ -1,5 +1,7 @@
-import type { AgentExamplePhrase } from '@aglit-ai/types';
 import React from 'react';
+
+import type { AgentExamplePhrase } from '@aglit-ai/types';
+
 import { ExamplePhraseCarousel } from '../ExamplePhraseCarousel';
 import { GradientButton } from '../GradientButton';
 import { ActionConfig, QuickAction } from './types';
@@ -24,7 +26,7 @@ export function DetailHeader({
   actions = [],
   quickActions = [],
   children,
-  className = 'px-12 sm:px-16 lg:px-20'
+  className = 'px-12 sm:px-16 lg:px-20',
 }: DetailHeaderProps) {
   return (
     <div className={`${className} pt-6 pb-4`}>
@@ -74,7 +76,9 @@ export function DetailHeader({
                   size={action.size || 'md'}
                   className={action.id === 'enhance' ? 'animate-pulse-inner' : ''}
                 >
-                  {action.loading ? 'Loading...' : (
+                  {action.loading ? (
+                    'Loading...'
+                  ) : (
                     <div className="flex items-center gap-2">
                       {action.icon}
                       <span>{action.label}</span>
@@ -113,14 +117,15 @@ export function DetailHeader({
 
                 // Find the action with example phrases (typically the Enhance button)
                 const actionWithPhrases = actions.find(
-                  action => !action.loading && (action.examplePhrases?.length || action.examplePhrase)
+                  action =>
+                    !action.loading && (action.examplePhrases?.length || action.examplePhrase)
                 );
 
                 return allPhrases.length > 0 && actionWithPhrases ? (
                   <ExamplePhraseCarousel
                     phrases={allPhrases}
                     variant="action-hint"
-                    onClick={(phrase) => {
+                    onClick={phrase => {
                       if (actionWithPhrases.onPhraseClick) {
                         actionWithPhrases.onPhraseClick(phrase);
                       } else {

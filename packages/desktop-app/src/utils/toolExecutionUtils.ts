@@ -32,14 +32,18 @@ const sanitizeExecutionResult = (execution: ToolExecutionRecord): ToolExecutionR
       ...execution,
       result: undefined,
       approvalStatus: execution.approvalStatus === 'pending' ? 'pending' : execution.approvalStatus,
-      requiresApproval: execution.approvalStatus === 'pending' ? true : false
+      requiresApproval: execution.approvalStatus === 'pending' ? true : false,
     };
   }
 
-  if (execution.approvalStatus && execution.approvalStatus !== 'pending' && execution.requiresApproval) {
+  if (
+    execution.approvalStatus &&
+    execution.approvalStatus !== 'pending' &&
+    execution.requiresApproval
+  ) {
     return {
       ...execution,
-      requiresApproval: false
+      requiresApproval: false,
     };
   }
 
@@ -47,9 +51,10 @@ const sanitizeExecutionResult = (execution: ToolExecutionRecord): ToolExecutionR
 };
 
 const extractCanonicalToolName = (execution: ToolExecutionRecord): string => {
-  const resolvedId = typeof execution.metadata?.resolvedToolId === 'string'
-    ? execution.metadata.resolvedToolId.trim()
-    : '';
+  const resolvedId =
+    typeof execution.metadata?.resolvedToolId === 'string'
+      ? execution.metadata.resolvedToolId.trim()
+      : '';
   const rawName = typeof execution.toolName === 'string' ? execution.toolName.trim() : '';
   const source = resolvedId || rawName;
   if (!source) {
@@ -61,9 +66,10 @@ const extractCanonicalToolName = (execution: ToolExecutionRecord): string => {
 };
 
 const getTimestampBucketSeconds = (execution: ToolExecutionRecord): number => {
-  const date = execution.timestamp instanceof Date
-    ? execution.timestamp
-    : new Date(execution.timestamp ?? Date.now());
+  const date =
+    execution.timestamp instanceof Date
+      ? execution.timestamp
+      : new Date(execution.timestamp ?? Date.now());
   const time = date.getTime();
   if (Number.isNaN(time)) {
     return Math.floor(Date.now() / 1000);
@@ -71,7 +77,9 @@ const getTimestampBucketSeconds = (execution: ToolExecutionRecord): number => {
   return Math.floor(time / 1000);
 };
 
-const getCanonicalToolKey = (execution: ToolExecutionRecord): { key: string; canonical: string; timestampSeconds: number } => {
+const getCanonicalToolKey = (
+  execution: ToolExecutionRecord
+): { key: string; canonical: string; timestampSeconds: number } => {
   const canonicalName = extractCanonicalToolName(execution);
   const timestampSeconds = getTimestampBucketSeconds(execution);
 
@@ -79,7 +87,7 @@ const getCanonicalToolKey = (execution: ToolExecutionRecord): { key: string; can
     return {
       key: `${canonicalName}|${timestampSeconds}`,
       canonical: canonicalName,
-      timestampSeconds
+      timestampSeconds,
     };
   }
 
@@ -88,7 +96,7 @@ const getCanonicalToolKey = (execution: ToolExecutionRecord): { key: string; can
   return {
     key: `${fallback}|${timestampSeconds}`,
     canonical: fallback,
-    timestampSeconds
+    timestampSeconds,
   };
 };
 
@@ -138,7 +146,10 @@ export const dedupeToolExecutions = (
   }
 
   const keyIndexMap = new Map<string, number>();
-  const canonicalMap = new Map<string, { index: number; timestampSeconds: number; isMcp: boolean }>();
+  const canonicalMap = new Map<
+    string,
+    { index: number; timestampSeconds: number; isMcp: boolean }
+  >();
   const keepIndices = new Set<number>();
 
   executions.forEach((execution, index) => {
@@ -168,7 +179,11 @@ export const dedupeToolExecutions = (
       keepIndices.delete(existingIndex);
       keepIndices.add(index);
       keyIndexMap.set(key, index);
-      canonicalMap.set(canonical, { index, timestampSeconds, isMcp: isMcpToolExecution(preferred) });
+      canonicalMap.set(canonical, {
+        index,
+        timestampSeconds,
+        isMcp: isMcpToolExecution(preferred),
+      });
     }
   });
 
@@ -180,12 +195,15 @@ export const dedupeToolExecutions = (
 export const dedupeSessionToolExecutions = (session: SessionConversation): SessionConversation => {
   const originalExecutions = session.toolExecutions ?? [];
   const deduped = dedupeToolExecutions(originalExecutions, session.metadata?.provider);
-  if (deduped.length === originalExecutions.length && deduped.every((execution, index) => execution === originalExecutions[index])) {
+  if (
+    deduped.length === originalExecutions.length &&
+    deduped.every((execution, index) => execution === originalExecutions[index])
+  ) {
     return session;
   }
 
   return {
     ...session,
-    toolExecutions: deduped
+    toolExecutions: deduped,
   };
 };

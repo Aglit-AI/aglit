@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { TerminalSecuritySettings } from '@aglit-ai/types';
 import { AlertCircle, CheckCircle, HelpCircle, RotateCcw } from 'lucide-react';
 
 import { typography } from '../../../../components/layouts';
-import { TerminalSecuritySettings } from '@aglit-ai/types';
 
 interface TerminalProfile {
   id: string;
@@ -46,7 +47,7 @@ const DEFAULT_ALLOWED_COMMANDS = [
   'df',
   'claude',
   'codex',
-  'aglit'
+  'aglit',
 ];
 
 export function SecuritySettingsTab({
@@ -56,7 +57,7 @@ export function SecuritySettingsTab({
   onSavingChange,
   resetSignal,
   saveSignal,
-  disabled = false
+  disabled = false,
 }: SecuritySettingsTabProps) {
   const currentSecurity = useMemo(
     () => item.settings?.securitySettings || item.settings?.sandbox,
@@ -64,8 +65,12 @@ export function SecuritySettingsTab({
   );
 
   const [commandsInput, setCommandsInput] = useState('');
-  const [readDirectoriesInput, setReadDirectoriesInput] = useState(DEFAULT_ALLOWED_READ_DIRECTORIES.join('\n'));
-  const [writeDirectoriesInput, setWriteDirectoriesInput] = useState(DEFAULT_ALLOWED_WRITE_DIRECTORIES.join('\n'));
+  const [readDirectoriesInput, setReadDirectoriesInput] = useState(
+    DEFAULT_ALLOWED_READ_DIRECTORIES.join('\n')
+  );
+  const [writeDirectoriesInput, setWriteDirectoriesInput] = useState(
+    DEFAULT_ALLOWED_WRITE_DIRECTORIES.join('\n')
+  );
   const [saving, setSaving] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -103,7 +108,12 @@ export function SecuritySettingsTab({
     initialCommandsRef.current = commandsString;
     initialReadDirectoriesRef.current = readDirectoriesString;
     initialWriteDirectoriesRef.current = writeDirectoriesString;
-  }, [currentSecurity?.allowedCommands, currentSecurity?.allowedReadDirectories, currentSecurity?.allowedWriteDirectories, item.id]);
+  }, [
+    currentSecurity?.allowedCommands,
+    currentSecurity?.allowedReadDirectories,
+    currentSecurity?.allowedWriteDirectories,
+    item.id,
+  ]);
 
   const handleResetDefaults = useCallback(() => {
     if (disabled) {
@@ -141,9 +151,15 @@ export function SecuritySettingsTab({
       .map(cmd => cmd.trim())
       .filter(Boolean);
 
-    const effectiveReadDirectories = readDirectories.length ? readDirectories : DEFAULT_ALLOWED_READ_DIRECTORIES;
-    const effectiveWriteDirectories = writeDirectories.length ? writeDirectories : DEFAULT_ALLOWED_WRITE_DIRECTORIES;
-    const mergedReadDirectories = Array.from(new Set([...effectiveReadDirectories, ...effectiveWriteDirectories]));
+    const effectiveReadDirectories = readDirectories.length
+      ? readDirectories
+      : DEFAULT_ALLOWED_READ_DIRECTORIES;
+    const effectiveWriteDirectories = writeDirectories.length
+      ? writeDirectories
+      : DEFAULT_ALLOWED_WRITE_DIRECTORIES;
+    const mergedReadDirectories = Array.from(
+      new Set([...effectiveReadDirectories, ...effectiveWriteDirectories])
+    );
 
     const effectiveCommands = (() => {
       if (!commands.length) {
@@ -158,10 +174,12 @@ export function SecuritySettingsTab({
     })();
 
     const config: TerminalSecuritySettings = {
-      ...(currentSecurity?.workingDirectory ? { workingDirectory: currentSecurity.workingDirectory } : {}),
+      ...(currentSecurity?.workingDirectory
+        ? { workingDirectory: currentSecurity.workingDirectory }
+        : {}),
       allowedReadDirectories: mergedReadDirectories,
       allowedWriteDirectories: effectiveWriteDirectories,
-      allowedCommands: effectiveCommands
+      allowedCommands: effectiveCommands,
     };
 
     try {
@@ -176,7 +194,16 @@ export function SecuritySettingsTab({
       setSaving(false);
       onSavingChange?.(false);
     }
-  }, [commandsInput, currentSecurity?.workingDirectory, disabled, item.id, onSavingChange, onUpdateSecurity, readDirectoriesInput, writeDirectoriesInput]);
+  }, [
+    commandsInput,
+    currentSecurity?.workingDirectory,
+    disabled,
+    item.id,
+    onSavingChange,
+    onUpdateSecurity,
+    readDirectoriesInput,
+    writeDirectoriesInput,
+  ]);
 
   const securitySummary = useMemo(() => {
     const commandList = currentSecurity?.allowedCommands;
@@ -200,11 +227,15 @@ export function SecuritySettingsTab({
         ? 'Write: all'
         : writeList && writeList.length
           ? `Write: ${writeList.length}`
-          : 'Write: default'
+          : 'Write: default',
     ].join(' • ');
 
     return { commandLabel, directoryLabel };
-  }, [currentSecurity?.allowedCommands, currentSecurity?.allowedReadDirectories, currentSecurity?.allowedWriteDirectories]);
+  }, [
+    currentSecurity?.allowedCommands,
+    currentSecurity?.allowedReadDirectories,
+    currentSecurity?.allowedWriteDirectories,
+  ]);
 
   const normalizeMultiline = useCallback((value: string) => {
     return value
@@ -304,7 +335,8 @@ export function SecuritySettingsTab({
                 disabled={disabled}
               />
               <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">
-                Leave blank to keep the default safe commands and list additional binaries to expand the allowlist.
+                Leave blank to keep the default safe commands and list additional binaries to expand
+                the allowlist.
               </p>
             </div>
 
@@ -400,7 +432,6 @@ export function SecuritySettingsTab({
                 </p>
               </div>
             </div>
-
 
             {!disabled && errorMessage && (
               <div className={`${typography.infoBox.amber} flex items-center gap-2`}>

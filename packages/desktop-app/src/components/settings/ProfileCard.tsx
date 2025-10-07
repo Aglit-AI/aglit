@@ -1,4 +1,5 @@
 import React from 'react';
+
 import { Calendar, ExternalLink, Settings, Trash2 } from 'lucide-react';
 
 export interface ProfileTag {
@@ -99,9 +100,7 @@ export function ProfileCard({
         <div className="flex items-center gap-3">
           <div
             className={`w-10 h-10 rounded-full flex items-center justify-center ${
-              isActive
-                ? 'bg-green-100 dark:bg-green-900'
-                : 'bg-neutral-100 dark:bg-neutral-700'
+              isActive ? 'bg-green-100 dark:bg-green-900' : 'bg-neutral-100 dark:bg-neutral-700'
             }`}
           >
             <div
@@ -116,22 +115,15 @@ export function ProfileCard({
           </div>
           <div className="flex-1">
             <div className="flex items-center gap-2">
-              <h3 className="font-medium text-neutral-900 dark:text-neutral-100">
-                {name}
-              </h3>
+              <h3 className="font-medium text-neutral-900 dark:text-neutral-100">{name}</h3>
               {securityIndicator?.show && (
-                <div
-                  className="w-4 h-4 text-blue-500"
-                  title={securityIndicator.title}
-                >
+                <div className="w-4 h-4 text-blue-500" title={securityIndicator.title}>
                   {securityIndicator.icon}
                 </div>
               )}
             </div>
             {isActive && (
-              <span className="text-xs text-green-600 dark:text-green-400 font-medium">
-                Active
-              </span>
+              <span className="text-xs text-green-600 dark:text-green-400 font-medium">Active</span>
             )}
           </div>
         </div>

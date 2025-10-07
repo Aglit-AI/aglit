@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { X, AlertTriangle } from 'lucide-react';
+
+import { AlertTriangle, X } from 'lucide-react';
 
 interface ErrorToastProps {
   message: string;
@@ -8,11 +9,11 @@ interface ErrorToastProps {
   duration?: number;
 }
 
-export const ErrorToast: React.FC<ErrorToastProps> = ({ 
-  message, 
-  onClose, 
-  autoClose = true, 
-  duration = 5000 
+export const ErrorToast: React.FC<ErrorToastProps> = ({
+  message,
+  onClose,
+  autoClose = true,
+  duration = 5000,
 }) => {
   useEffect(() => {
     if (autoClose) {
@@ -51,15 +52,15 @@ interface ErrorToastContainerProps {
   onRemoveError: (id: string) => void;
 }
 
-export const ErrorToastContainer: React.FC<ErrorToastContainerProps> = ({ 
-  errors, 
-  onRemoveError 
+export const ErrorToastContainer: React.FC<ErrorToastContainerProps> = ({
+  errors,
+  onRemoveError,
 }) => {
   if (errors.length === 0) return null;
 
   return (
     <div className="fixed top-4 right-4 z-50 space-y-2">
-      {errors.map((error) => (
+      {errors.map(error => (
         <ErrorToast
           key={error.id}
           message={error.message}

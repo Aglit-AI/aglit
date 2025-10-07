@@ -1,7 +1,8 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
-import { Plus, Code, Eye, AlertCircle } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { SchemaFieldEditor, SchemaField } from './SchemaFieldEditor';
+import { AlertCircle, Code, Eye, Plus } from 'lucide-react';
+
+import { SchemaField, SchemaFieldEditor } from './SchemaFieldEditor';
 
 interface SchemaEditorProps {
   value: string; // JSON string representation of schema
@@ -25,7 +26,7 @@ export function SchemaEditor({
   placeholder = '{}',
   title = 'Schema',
   description,
-  readOnly = false
+  readOnly = false,
 }: SchemaEditorProps) {
   const [fields, setFields] = useState<Record<string, SchemaField>>({});
   const [requiredFields, setRequiredFields] = useState<string[]>([]);
@@ -49,7 +50,7 @@ export function SchemaEditor({
         default: prop.default,
         enum: prop.enum,
         format: prop.format,
-        example: prop.example
+        example: prop.example,
       };
 
       // Handle array items
@@ -81,7 +82,7 @@ export function SchemaEditor({
     const convertField = (field: SchemaField): any => {
       const prop: any = {
         type: field.type,
-        description: field.description
+        description: field.description,
       };
 
       if (field.default !== undefined) {
@@ -133,7 +134,7 @@ export function SchemaEditor({
     const schema: JSONSchema = {
       type: 'object',
       properties,
-      required
+      required,
     };
 
     return schema;
@@ -218,12 +219,12 @@ export function SchemaEditor({
       name: newFieldName,
       type: 'string',
       description: '',
-      required: false
+      required: false,
     };
 
     const updatedFields = {
       ...fields,
-      [newFieldName]: newField
+      [newFieldName]: newField,
     };
 
     setFields(updatedFields);
@@ -270,9 +271,7 @@ export function SchemaEditor({
               {title}
             </h3>
             {description && (
-              <p className="text-sm text-neutral-600 dark:text-neutral-400">
-                {description}
-              </p>
+              <p className="text-sm text-neutral-600 dark:text-neutral-400">{description}</p>
             )}
           </div>
 
@@ -320,7 +319,7 @@ export function SchemaEditor({
                   <SchemaFieldEditor
                     key={fieldName}
                     field={field}
-                    onFieldChange={(updatedField) => updateField(fieldName, updatedField)}
+                    onFieldChange={updatedField => updateField(fieldName, updatedField)}
                     onDelete={() => deleteField(fieldName)}
                     canDelete={Object.keys(fields).length > 1}
                     readOnly={readOnly}
@@ -329,9 +328,7 @@ export function SchemaEditor({
               </div>
             ) : (
               <div className="text-center py-12 border-2 border-dashed border-neutral-300 dark:border-neutral-600 rounded-lg">
-                <div className="text-neutral-500 dark:text-neutral-400 mb-2">
-                  No fields defined
-                </div>
+                <div className="text-neutral-500 dark:text-neutral-400 mb-2">No fields defined</div>
                 <div className="text-sm text-neutral-400 dark:text-neutral-500 mb-4">
                   Add fields to define the schema structure
                 </div>
@@ -359,17 +356,22 @@ export function SchemaEditor({
                 className="w-full px-3 py-3 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 font-mono resize-none disabled:opacity-50 disabled:cursor-not-allowed"
                 rows={20}
                 value={jsonInput}
-                onChange={(e) => handleJsonChange(e.target.value)}
+                onChange={e => handleJsonChange(e.target.value)}
                 placeholder={placeholder}
                 disabled={readOnly}
               />
             </div>
 
             <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
-              <h5 className="text-sm font-medium text-blue-800 dark:text-blue-200 mb-2">JSON Schema Format</h5>
+              <h5 className="text-sm font-medium text-blue-800 dark:text-blue-200 mb-2">
+                JSON Schema Format
+              </h5>
               <p className="text-sm text-blue-700 dark:text-blue-300">
-                Use standard JSON Schema format. The schema should have <code className="bg-blue-200 dark:bg-blue-800 px-1 rounded">type: "object"</code>,
-                <code className="bg-blue-200 dark:bg-blue-800 px-1 rounded">properties</code>, and optionally <code className="bg-blue-200 dark:bg-blue-800 px-1 rounded">required</code> arrays.
+                Use standard JSON Schema format. The schema should have{' '}
+                <code className="bg-blue-200 dark:bg-blue-800 px-1 rounded">type: "object"</code>,
+                <code className="bg-blue-200 dark:bg-blue-800 px-1 rounded">properties</code>, and
+                optionally{' '}
+                <code className="bg-blue-200 dark:bg-blue-800 px-1 rounded">required</code> arrays.
               </p>
             </div>
           </div>

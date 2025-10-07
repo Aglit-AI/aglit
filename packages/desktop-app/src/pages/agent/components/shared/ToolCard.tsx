@@ -1,7 +1,6 @@
 import { MCPTool } from '@/types/toolTypes';
+
 import { AgentToolContext } from '@aglit-ai/types';
-
-
 import { Check, Play, Settings } from 'lucide-react';
 
 interface ToolCardProps {
@@ -34,8 +33,8 @@ export function ToolCard({
         disabled
           ? 'bg-neutral-50/50 dark:bg-neutral-800/20 border-neutral-200 dark:border-neutral-700 opacity-60 cursor-not-allowed'
           : isSelected
-          ? 'bg-neutral-100/80 dark:bg-neutral-700/60 border-neutral-300 dark:border-neutral-500 shadow-sm hover:shadow-md ring-1 ring-neutral-300/50 dark:ring-neutral-500/40 cursor-pointer'
-          : 'bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-700 hover:border-neutral-300 dark:hover:border-neutral-600 hover:shadow-md cursor-pointer'
+            ? 'bg-neutral-100/80 dark:bg-neutral-700/60 border-neutral-300 dark:border-neutral-500 shadow-sm hover:shadow-md ring-1 ring-neutral-300/50 dark:ring-neutral-500/40 cursor-pointer'
+            : 'bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-700 hover:border-neutral-300 dark:hover:border-neutral-600 hover:shadow-md cursor-pointer'
       }`}
     >
       {/* Tool header */}

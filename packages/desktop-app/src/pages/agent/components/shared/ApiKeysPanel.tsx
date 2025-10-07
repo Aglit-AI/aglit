@@ -1,7 +1,19 @@
 import api from '@/hooks/api';
 import { Agent } from '@/stores/agentStore';
-import { AlertTriangle, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Key, Trash2 } from 'lucide-react';
+
 import { useEffect, useState } from 'react';
+
+import {
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Eye,
+  EyeOff,
+  Key,
+  Trash2,
+} from 'lucide-react';
+
 import { ApiKeyGenerator } from './ApiKeyGenerator';
 
 interface ApiKey {
@@ -34,9 +46,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
     return (
       <div className="flex-1 min-h-0 flex flex-col">
         <div className="flex items-center justify-center py-16">
-          <div className="text-sm text-neutral-600 dark:text-neutral-400">
-            No agent selected
-          </div>
+          <div className="text-sm text-neutral-600 dark:text-neutral-400">No agent selected</div>
         </div>
       </div>
     );
@@ -52,7 +62,10 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
     const loadConfig = async () => {
       try {
         setLoading(true);
-        const response = await api.call<ApiKeysConfig>({ method: 'GET', path: `/agents/${agent.id}/api-keys` });
+        const response = await api.call<ApiKeysConfig>({
+          method: 'GET',
+          path: `/agents/${agent.id}/api-keys`,
+        });
         setConfig(response);
       } catch (err) {
         console.warn('API keys config not found, using defaults');
@@ -67,7 +80,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
   const handleKeyGenerated = (newKey: ApiKey) => {
     setConfig(prev => ({
       ...prev,
-      keys: [...prev.keys, newKey]
+      keys: [...prev.keys, newKey],
     }));
 
     // Show the key immediately
@@ -88,7 +101,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
 
       setConfig(prev => ({
         ...prev,
-        keys: prev.keys.filter(key => key.id !== keyId)
+        keys: prev.keys.filter(key => key.id !== keyId),
       }));
 
       // Remove from visible keys
@@ -140,7 +153,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
       month: 'short',
       day: 'numeric',
       hour: '2-digit',
-      minute: '2-digit'
+      minute: '2-digit',
     });
   };
 
@@ -226,7 +239,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
         </div>
 
         <div className="space-y-2">
-          {paginatedKeys.map((apiKey) => {
+          {paginatedKeys.map(apiKey => {
             const isVisible = visibleKeys.has(apiKey.id);
             const isCopied = copiedKey === apiKey.id;
             const keyTruncated = isKeyTruncated(apiKey.key);
@@ -251,7 +264,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
 
                     <div className="flex items-center gap-2 mb-2">
                       <code className="bg-neutral-100 dark:bg-neutral-900 px-2 py-1 rounded text-xs font-mono text-neutral-800 dark:text-neutral-200 flex-1 min-w-0 truncate">
-                        {keyTruncated ? apiKey.key : (isVisible ? apiKey.key : maskKey(apiKey.key))}
+                        {keyTruncated ? apiKey.key : isVisible ? apiKey.key : maskKey(apiKey.key)}
                       </code>
                       {!keyTruncated && (
                         <button
@@ -272,9 +285,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
                         </button>
                       )}
                       {!keyTruncated && isCopied && (
-                        <span className="text-xs text-green-600 dark:text-green-400">
-                          Copied!
-                        </span>
+                        <span className="text-xs text-green-600 dark:text-green-400">Copied!</span>
                       )}
                     </div>
 
@@ -303,7 +314,9 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
             <div className="text-center py-6 text-neutral-500 dark:text-neutral-400">
               <Key size={24} className="mx-auto mb-2 opacity-50" />
               <p className="text-sm">No API keys generated yet</p>
-              <p className="text-xs">Generate your first API key above to get started with integrations</p>
+              <p className="text-xs">
+                Generate your first API key above to get started with integrations
+              </p>
             </div>
           )}
         </div>

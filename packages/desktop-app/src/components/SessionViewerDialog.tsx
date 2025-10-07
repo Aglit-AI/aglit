@@ -1,17 +1,30 @@
-import { AgentConfig, SessionConversation, SessionPausedAction } from '@aglit-ai/types';
-import { Bot, Check, ChevronDown, ChevronUp, Copy, Download, MessageCircle, Send, Sparkles, Wrench, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
+import { AgentConfig, SessionConversation, SessionPausedAction } from '@aglit-ai/types';
+import {
+  Bot,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  MessageCircle,
+  Send,
+  Sparkles,
+  Wrench,
+  X,
+} from 'lucide-react';
+
+import { DelegationRecord } from '../stores/delegationStore';
+import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { MCPTool } from '../types/toolTypes';
 import { dedupeToolExecutions } from '../utils/toolExecutionUtils';
+import { Dialog } from './Dialog';
 import { EnhancementSummaryCard } from './EnhancementSummaryCard';
+import { GradientButton } from './GradientButton';
 import { BuilderHighlight, LiveTestPanel } from './LiveTestPanel';
 import MarkdownRenderer from './MarkdownRenderer';
-import { Dialog } from './Dialog';
-import { GradientButton } from './GradientButton';
-import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
-import { DelegationRecord } from '../stores/delegationStore';
 
 const BUILDER_ACTION_KEYWORDS = ['create_tool', 'update_tool', 'create_agent', 'update_agent'];
 
@@ -62,7 +75,10 @@ interface SessionViewerDialogProps {
   onRejectTool?: (toolExecutionId: string) => Promise<void>;
   currentSessionId?: string;
   onNavigateToSession?: (sessionId: string, agentId?: string) => void;
-  onRequestAgentImprovement?: (options: { additionalNotes: string; startDirectory: string | null }) => Promise<void> | void;
+  onRequestAgentImprovement?: (options: {
+    additionalNotes: string;
+    startDirectory: string | null;
+  }) => Promise<void> | void;
   defaultImproveStartDirectory?: string | null;
   showImproveAgentButton?: boolean;
 }
@@ -148,7 +164,10 @@ export function SessionViewerDialog({
     }
 
     if (session.toolExecutions) {
-      const dedupedExecutions = dedupeToolExecutions(session.toolExecutions, session.metadata?.provider);
+      const dedupedExecutions = dedupeToolExecutions(
+        session.toolExecutions,
+        session.metadata?.provider
+      );
       dedupedExecutions.forEach(execution => {
         items.push({ type: 'tool', timestamp: new Date(execution.timestamp), data: execution });
       });
@@ -160,7 +179,8 @@ export function SessionViewerDialog({
 
   const filteredTimeline = timelineItems;
 
-  const lastTimelineEntry = timelineItems.length > 0 ? timelineItems[timelineItems.length - 1] : null;
+  const lastTimelineEntry =
+    timelineItems.length > 0 ? timelineItems[timelineItems.length - 1] : null;
 
   const lastAssistantMessageIsBuilderProposal = useMemo(() => {
     if (!lastTimelineEntry || lastTimelineEntry.type !== 'message') {
@@ -189,14 +209,16 @@ export function SessionViewerDialog({
 
   const hasDelegationConnections = Boolean(
     delegationConnections &&
-    (delegationConnections.parent || (delegationConnections.children && delegationConnections.children.length > 0))
+      (delegationConnections.parent ||
+        (delegationConnections.children && delegationConnections.children.length > 0))
   );
 
   const hasBuilderHighlights = builderHighlights && builderHighlights.length > 0;
 
   const shouldShowLiveTestPanel = Boolean(
-    (builderType && (pendingBuilderProposal || lastAssistantMessageIsBuilderProposal || hasBuilderHighlights)) ||
-    hasDelegationConnections
+    (builderType &&
+      (pendingBuilderProposal || lastAssistantMessageIsBuilderProposal || hasBuilderHighlights)) ||
+      hasDelegationConnections
   );
 
   // Track whether the user is near the bottom so we can resume auto-scroll when new content arrives
@@ -208,7 +230,8 @@ export function SessionViewerDialog({
     }
 
     const handleScroll = () => {
-      const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+      const distanceFromBottom =
+        container.scrollHeight - container.scrollTop - container.clientHeight;
       wasAtBottomRef.current = distanceFromBottom <= 48;
     };
 
@@ -272,9 +295,10 @@ export function SessionViewerDialog({
     setCollapsedMessages(prev => {
       const next: Record<string, boolean> = {};
       session.messages.forEach((message, idx) => {
-        const timestamp = message.timestamp instanceof Date
-          ? message.timestamp.toISOString()
-          : String(message.timestamp);
+        const timestamp =
+          message.timestamp instanceof Date
+            ? message.timestamp.toISOString()
+            : String(message.timestamp);
         const key = `${timestamp}-${idx}`;
         const isAssistant = message.role === 'assistant';
         const content = typeof message.content === 'string' ? message.content : '';
@@ -301,7 +325,7 @@ export function SessionViewerDialog({
   const toggleMessageCollapsed = useCallback((key: string) => {
     setCollapsedMessages(prev => ({
       ...prev,
-      [key]: !prev[key]
+      [key]: !prev[key],
     }));
   }, []);
 
@@ -309,26 +333,23 @@ export function SessionViewerDialog({
     return new Date(date).toLocaleString();
   };
 
-
   const followUpProviderOptions = providerOptions ?? [
     { value: 'claude' as const, label: 'Claude' },
-    { value: 'codex' as const, label: 'Codex' }
+    { value: 'codex' as const, label: 'Codex' },
   ];
 
   const sessionId = session?.id ?? null;
-  const streamingEntry = useSessionStreamingStore(useCallback(state => (
-    sessionId ? state.activeSessions[sessionId] : undefined
-  ), [sessionId]));
+  const streamingEntry = useSessionStreamingStore(
+    useCallback(state => (sessionId ? state.activeSessions[sessionId] : undefined), [sessionId])
+  );
 
   const storeHasStream = Boolean(streamingEntry?.streamId);
-  const storePending = Boolean(streamingEntry?.hasPendingApproval || streamingEntry?.pausedAction?.status === 'pending');
+  const storePending = Boolean(
+    streamingEntry?.hasPendingApproval || streamingEntry?.pausedAction?.status === 'pending'
+  );
 
   const followUpDisabled = Boolean(
-    isSendingFollowUp ||
-    isStreaming ||
-    storeHasStream ||
-    storePending ||
-    !followUpMessage.trim()
+    isSendingFollowUp || isStreaming || storeHasStream || storePending || !followUpMessage.trim()
   );
 
   const handleSendClick = useCallback(() => {
@@ -361,7 +382,7 @@ export function SessionViewerDialog({
       const phrase = examplePhrases[currentPhraseIndex];
       return `Try asking... "${phrase}"`;
     }
-    return "Send a follow-up without leaving this session.";
+    return 'Send a follow-up without leaving this session.';
   }, [examplePhrases, currentPhraseIndex]);
 
   const toggleToolExpanded = (index: number) => {
@@ -448,13 +469,15 @@ export function SessionViewerDialog({
       provider: providerLabel,
       model: modelLabel,
       session,
-      streamingOutput: streamingOutput && streamingOutput.trim().length > 0 ? streamingOutput : undefined,
+      streamingOutput:
+        streamingOutput && streamingOutput.trim().length > 0 ? streamingOutput : undefined,
     };
   }, [session, providerLabel, modelLabel, streamingOutput]);
 
-  const exportJson = useMemo(() => (
-    exportPayload ? JSON.stringify(exportPayload, null, 2) : null
-  ), [exportPayload]);
+  const exportJson = useMemo(
+    () => (exportPayload ? JSON.stringify(exportPayload, null, 2) : null),
+    [exportPayload]
+  );
 
   useEffect(() => {
     if (!isExportDialogOpen) {
@@ -523,34 +546,33 @@ export function SessionViewerDialog({
       const isUserMessage = message.role === 'user';
       const isAssistantMessage = message.role === 'assistant';
       const isSystemMessage = message.role === 'system';
-      const timestamp = message.timestamp instanceof Date
-        ? message.timestamp.toISOString()
-        : String(message.timestamp);
+      const timestamp =
+        message.timestamp instanceof Date
+          ? message.timestamp.toISOString()
+          : String(message.timestamp);
       const messageKey = `${timestamp}-${index}`;
-      const messageText = typeof message.content === 'string'
-        ? message.content
-        : '';
-      const userLines = isUserMessage && typeof messageText === 'string'
-        ? messageText.split(/\r?\n/)
-        : [];
+      const messageText = typeof message.content === 'string' ? message.content : '';
+      const userLines =
+        isUserMessage && typeof messageText === 'string' ? messageText.split(/\r?\n/) : [];
       const totalUserLines = userLines.length;
-      const shouldCollapseAssistant = isAssistantMessage
-        && typeof messageText === 'string'
-        && messageText.length > 400
-        && message !== latestAssistantMessage;
+      const shouldCollapseAssistant =
+        isAssistantMessage &&
+        typeof messageText === 'string' &&
+        messageText.length > 400 &&
+        message !== latestAssistantMessage;
       const shouldScrollUser = isUserMessage && totalUserLines > 5;
       const shouldAllowCollapse = shouldCollapseAssistant;
       const isCollapsed = shouldAllowCollapse && collapsedMessages[messageKey];
-      const renderedContent = typeof message.content === 'string'
-        ? messageText
-        : message.content;
+      const renderedContent = typeof message.content === 'string' ? messageText : message.content;
       const hiddenUserLineCount = shouldScrollUser ? Math.max(totalUserLines - 5, 0) : 0;
       const collapseButtonLabel = isCollapsed ? 'Expand' : 'Collapse';
       const showGradientOverlay = isCollapsed && shouldCollapseAssistant;
 
       return (
         <div
-          className={(isUserMessage || isSystemMessage) ? 'flex justify-end mb-4' : 'flex justify-start mb-4'}
+          className={
+            isUserMessage || isSystemMessage ? 'flex justify-end mb-4' : 'flex justify-start mb-4'
+          }
         >
           <div
             className={`w-2/3 p-4 rounded-lg ${
@@ -565,20 +587,23 @@ export function SessionViewerDialog({
               {isAssistantMessage ? (
                 <Bot size={14} className="text-emerald-400" />
               ) : (
-                <MessageCircle size={14} className={
-                  isUserMessage ? 'text-blue-400' : 'text-slate-400'
-                } />
+                <MessageCircle
+                  size={14}
+                  className={isUserMessage ? 'text-blue-400' : 'text-slate-400'}
+                />
               )}
-              <span className={`text-xs font-semibold uppercase ${
-                isUserMessage ? 'text-blue-300' :
-                isAssistantMessage ? 'text-emerald-300' :
-                'text-slate-300'
-              }`}>
+              <span
+                className={`text-xs font-semibold uppercase ${
+                  isUserMessage
+                    ? 'text-blue-300'
+                    : isAssistantMessage
+                      ? 'text-emerald-300'
+                      : 'text-slate-300'
+                }`}
+              >
                 {isAssistantMessage ? session.agentName : message.role}
               </span>
-              <span className="text-xs text-slate-500">
-                {formatTimestamp(message.timestamp)}
-              </span>
+              <span className="text-xs text-slate-500">{formatTimestamp(message.timestamp)}</span>
             </div>
 
             <div
@@ -625,14 +650,14 @@ export function SessionViewerDialog({
     const isRawJson = showRawJson.has(index);
     const resultPreview = getToolResultText(execution.result);
     const rawToolName = execution.toolName || 'Unnamed tool';
-    const displayToolName = rawToolName.length > 36
-      ? `…${rawToolName.slice(-36)}`
-      : rawToolName;
+    const displayToolName = rawToolName.length > 36 ? `…${rawToolName.slice(-36)}` : rawToolName;
     const fullArgsJson = JSON.stringify(execution.arguments ?? {}, null, 2);
     const hasDetailedArgs = fullArgsJson && fullArgsJson !== '{}' && fullArgsJson !== 'null';
     const isArgsExpanded = expandedArgs.has(index);
     const shouldShowArgsExpand = hasDetailedArgs && fullArgsJson.length > 240;
-    const argsPreview = hasDetailedArgs ? `${fullArgsJson.slice(0, 240)}${fullArgsJson.length > 240 ? '…' : ''}` : '';
+    const argsPreview = hasDetailedArgs
+      ? `${fullArgsJson.slice(0, 240)}${fullArgsJson.length > 240 ? '…' : ''}`
+      : '';
     const rawResultData = (execution as any).fullToolData || execution.result;
     const isRejected = execution.approvalStatus === 'rejected';
     const rejectionMessage = (() => {
@@ -650,24 +675,19 @@ export function SessionViewerDialog({
       return undefined;
     })();
     const shouldShowResultExpand = Boolean(
-      rawResultData && (
-        (typeof rawResultData === 'string' && rawResultData.length > 360) ||
-        typeof rawResultData !== 'string'
-      )
+      rawResultData &&
+        ((typeof rawResultData === 'string' && rawResultData.length > 360) ||
+          typeof rawResultData !== 'string')
     );
 
-    const pendingMatches = pendingToolApproval?.id === execution.id && pendingToolApproval?.status === 'pending';
+    const pendingMatches =
+      pendingToolApproval?.id === execution.id && pendingToolApproval?.status === 'pending';
     const isExecuting = Boolean((execution as any).metadata?.isExecuting);
     const awaitingApproval = Boolean(
-      pendingMatches ||
-      (execution.requiresApproval && execution.approvalStatus === 'pending')
+      pendingMatches || (execution.requiresApproval && execution.approvalStatus === 'pending')
     );
     const showPendingState = awaitingApproval && !isExecuting;
-    const showApprovalControls = Boolean(
-      pendingMatches &&
-      onApproveTool &&
-      onRejectTool
-    );
+    const showApprovalControls = Boolean(pendingMatches && onApproveTool && onRejectTool);
 
     const hasResult = (() => {
       if (isRejected) {
@@ -697,13 +717,11 @@ export function SessionViewerDialog({
       <div className="mb-4 flex justify-start">
         <div className="w-2/3 rounded-xl border border-slate-700/60 bg-slate-800/60 p-4 shadow-lg">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
-              <Wrench size={12} className="text-slate-200" />
+            <Wrench size={12} className="text-slate-200" />
             <span className="font-semibold text-slate-200" title={rawToolName}>
               {displayToolName}
             </span>
-            <span className="text-xs text-slate-500">
-              {formatTimestamp(execution.timestamp)}
-            </span>
+            <span className="text-xs text-slate-500">{formatTimestamp(execution.timestamp)}</span>
             {execution.duration != null && (
               <>
                 <span className="opacity-60">•</span>
@@ -724,9 +742,25 @@ export function SessionViewerDialog({
               </span>
             ) : isExecuting ? (
               <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-blue-500/40 bg-blue-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-blue-200">
-                <svg className="animate-spin h-3 w-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                <svg
+                  className="animate-spin h-3 w-3"
+                  xmlns="http://www.w3.org/2000/svg"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                >
+                  <circle
+                    className="opacity-25"
+                    cx="12"
+                    cy="12"
+                    r="10"
+                    stroke="currentColor"
+                    strokeWidth="4"
+                  ></circle>
+                  <path
+                    className="opacity-75"
+                    fill="currentColor"
+                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                  ></path>
                 </svg>
                 Executing
               </span>
@@ -765,70 +799,98 @@ export function SessionViewerDialog({
                 </pre>
               )
             ) : (
-              <span className="mt-2 block text-[11px] text-slate-500">No structured arguments captured.</span>
+              <span className="mt-2 block text-[11px] text-slate-500">
+                No structured arguments captured.
+              </span>
             )}
           </div>
 
           {isExecuting ? (
             <div className="mt-3 rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3">
               <div className="flex items-center gap-2 text-sm text-blue-200">
-                <svg className="animate-spin h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                <svg
+                  className="animate-spin h-4 w-4"
+                  xmlns="http://www.w3.org/2000/svg"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                >
+                  <circle
+                    className="opacity-25"
+                    cx="12"
+                    cy="12"
+                    r="10"
+                    stroke="currentColor"
+                    strokeWidth="4"
+                  ></circle>
+                  <path
+                    className="opacity-75"
+                    fill="currentColor"
+                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                  ></path>
                 </svg>
                 <span>Executing tool in background...</span>
               </div>
             </div>
-          ) : hasResult && !showPendingState && (
-            <div className="mt-3 rounded-lg border border-slate-700/40 bg-slate-900/40">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-700/40 px-3 py-2">
-              <span className="text-[11px] uppercase tracking-wide text-slate-400">
-                Result
-              </span>
-                <button
-                  type="button"
-                  className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
-                  onClick={() => toggleToolExpanded(index)}
-                >
-                  {isToolExpanded ? 'Collapse' : 'Expand'}
-                </button>
-            </div>
-            <div className="px-4 py-3 text-sm text-slate-200">
-            {isToolExpanded ? (
-              isRawJson ? (
-                <pre className="max-h-60 overflow-x-auto overflow-y-auto whitespace-pre bg-slate-950/40 p-3 text-xs text-slate-200/80">
-                  {JSON.stringify(rawResultData, null, 2)}
-                </pre>
-              ) : resultPreview ? (
-                <MarkdownRenderer
-                  content={resultPreview}
-                  className="prose prose-invert prose-sm max-w-none"
-                  enableBreaks
-                />
-              ) : isRejected ? (
-                <span className="text-xs text-rose-300">
-                  {rejectionMessage ?? 'Tool execution was rejected by the user.'}
-                </span>
-              ) : (
-                <span className="text-xs text-slate-500 italic">
-                  No formatted content available. Switch to raw JSON to inspect the full payload.
-                </span>
-              )
-            ) : resultPreview ? (
-              <MarkdownRenderer
-                content={resultPreview.length > 360 ? `${resultPreview.slice(0, 360)}…` : resultPreview}
-                className="prose prose-invert prose-sm max-w-none"
-                enableBreaks
-              />
-            ) : isRejected ? (
-                <span className="text-rose-300 font-semibold">
-                  {rejectionMessage ? (rejectionMessage.length > 360 ? `${rejectionMessage.slice(0, 360)}…` : rejectionMessage) : 'Rejected'}
-                </span>
-              ) : (
-                <span className="text-slate-400 italic">No text result returned.</span>
-              )}
-            </div>
-            </div>
+          ) : (
+            hasResult &&
+            !showPendingState && (
+              <div className="mt-3 rounded-lg border border-slate-700/40 bg-slate-900/40">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-700/40 px-3 py-2">
+                  <span className="text-[11px] uppercase tracking-wide text-slate-400">Result</span>
+                  <button
+                    type="button"
+                    className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
+                    onClick={() => toggleToolExpanded(index)}
+                  >
+                    {isToolExpanded ? 'Collapse' : 'Expand'}
+                  </button>
+                </div>
+                <div className="px-4 py-3 text-sm text-slate-200">
+                  {isToolExpanded ? (
+                    isRawJson ? (
+                      <pre className="max-h-60 overflow-x-auto overflow-y-auto whitespace-pre bg-slate-950/40 p-3 text-xs text-slate-200/80">
+                        {JSON.stringify(rawResultData, null, 2)}
+                      </pre>
+                    ) : resultPreview ? (
+                      <MarkdownRenderer
+                        content={resultPreview}
+                        className="prose prose-invert prose-sm max-w-none"
+                        enableBreaks
+                      />
+                    ) : isRejected ? (
+                      <span className="text-xs text-rose-300">
+                        {rejectionMessage ?? 'Tool execution was rejected by the user.'}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-slate-500 italic">
+                        No formatted content available. Switch to raw JSON to inspect the full
+                        payload.
+                      </span>
+                    )
+                  ) : resultPreview ? (
+                    <MarkdownRenderer
+                      content={
+                        resultPreview.length > 360
+                          ? `${resultPreview.slice(0, 360)}…`
+                          : resultPreview
+                      }
+                      className="prose prose-invert prose-sm max-w-none"
+                      enableBreaks
+                    />
+                  ) : isRejected ? (
+                    <span className="text-rose-300 font-semibold">
+                      {rejectionMessage
+                        ? rejectionMessage.length > 360
+                          ? `${rejectionMessage.slice(0, 360)}…`
+                          : rejectionMessage
+                        : 'Rejected'}
+                    </span>
+                  ) : (
+                    <span className="text-slate-400 italic">No text result returned.</span>
+                  )}
+                </div>
+              </div>
+            )
           )}
 
           {isToolExpanded && execution.result && !showPendingState && !isExecuting && (
@@ -859,7 +921,6 @@ export function SessionViewerDialog({
               </button>
             </div>
           )}
-
         </div>
       </div>
     );
@@ -868,287 +929,308 @@ export function SessionViewerDialog({
   const content = (
     <>
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-2 sm:p-4">
-        <div className={`relative w-full ${builderType ? 'max-w-6xl' : 'max-w-4xl'} max-h-[95vh] sm:max-h-[90vh] ${builderType ? 'flex flex-col lg:flex-row lg:items-stretch gap-2 sm:gap-4' : ''}`}>
-        {/* Main Dialog */}
-        <div className={`bg-slate-900 rounded-2xl shadow-2xl border border-slate-700 flex flex-col overflow-hidden ${builderType ? 'order-1 lg:order-2 flex-1 min-h-0' : 'w-full max-h-[95vh] sm:max-h-[90vh]'}`}>
-        {/* Header */}
-        <div className="p-4 sm:p-6 border-b border-slate-700 flex-shrink-0">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div className="flex-1 min-w-0">
-              <h2 className="text-xl font-semibold text-white truncate">
-                {session.title}
-              </h2>
-              <div className="mt-1 text-xs text-slate-500 flex flex-wrap items-center gap-2">
-                <span className="font-mono text-slate-400">Session ID: {session.id}</span>
-                <span>•</span>
-                <span>{formatTimestamp(session.startTime)}</span>
-              </div>
-              <div className="flex items-center gap-3 mt-3 text-sm text-slate-400">
-                <span>{session.agentName}</span>
-                <span>•</span>
-                <span className="capitalize">{providerLabel}</span>
-                <span>•</span>
-                <span className="capitalize">{modelLabel}</span>
-              </div>
-            </div>
-            <div className="flex w-full flex-col gap-3 lg:w-72 lg:flex-shrink-0 lg:items-end">
-              <div className="flex justify-end gap-2">
-                {showImproveAgentButton && onRequestAgentImprovement ? (
-                  <GradientButton
-                    onClick={() => {
-                      void Promise.resolve(onRequestAgentImprovement({
-                        additionalNotes: '',
-                        startDirectory: computedDefaultImproveStartDirectory || null
-                      })).catch(() => undefined);
-                    }}
-                    variant="secondary"
-                    size="sm"
-                    className="min-w-[110px]"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <Sparkles size={16} />
-                      <span>Enhance</span>
-                    </span>
-                  </GradientButton>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={() => setIsExportDialogOpen(true)}
-                  disabled={!exportJson}
-                  className={`inline-flex items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-800/40 px-3 py-2 text-xs font-semibold text-slate-200 transition-colors ${
-                    exportJson
-                      ? 'hover:bg-slate-800/70 focus:outline-none focus:ring-2 focus:ring-blue-500/40'
-                      : 'opacity-40 cursor-not-allowed'
-                  }`}
-                >
-                  <Download size={16} />
-                  <span className="hidden sm:inline">Export</span>
-                </button>
-                <button
-                  onClick={onClose}
-                  className="p-2 rounded-lg hover:bg-slate-800 transition-colors"
-                  aria-label="Close"
-                >
-                  <X size={20} className="text-slate-400" />
-                </button>
-              </div>
-              {enhancementSummary ? (
-                <EnhancementSummaryCard
-                  title={enhancementSummary.title ?? 'Enhancing Agent'}
-                  name={enhancementSummary.name}
-                  version={enhancementSummary.version}
-                  description={enhancementSummary.description}
-                  updatedAt={enhancementSummary.updatedAt}
-                  recentVersion={enhancementSummary.recentVersion}
-                  recentUpdateAt={enhancementSummary.recentUpdateAt}
-                  className="w-full"
-                />
-              ) : null}
-            </div>
-          </div>
-        </div>
-
-        {/* Content */}
         <div
-          ref={scrollContainerRef}
-          className="flex-1 overflow-y-auto p-4 sm:p-6 min-h-0"
-          style={{
-            WebkitOverflowScrolling: 'touch',
-            backfaceVisibility: 'hidden',
-            transform: 'translateZ(0)',
-            willChange: 'transform',
-          }}
+          className={`relative w-full ${builderType ? 'max-w-6xl' : 'max-w-4xl'} max-h-[95vh] sm:max-h-[90vh] ${builderType ? 'flex flex-col lg:flex-row lg:items-stretch gap-2 sm:gap-4' : ''}`}
         >
-          {/* System Prompt Section - Always show at top if present */}
-          {systemPrompt && (
-            <div className="flex justify-end mb-4">
-              <div className="w-2/3 p-4 rounded-lg bg-slate-700/30 border border-slate-600/40">
-                <div className="flex items-center gap-2 mb-2">
-                  <MessageCircle size={14} className="text-slate-400" />
-                  <span className="text-xs font-semibold uppercase text-slate-300">
-                    System Prompt
-                  </span>
+          {/* Main Dialog */}
+          <div
+            className={`bg-slate-900 rounded-2xl shadow-2xl border border-slate-700 flex flex-col overflow-hidden ${builderType ? 'order-1 lg:order-2 flex-1 min-h-0' : 'w-full max-h-[95vh] sm:max-h-[90vh]'}`}
+          >
+            {/* Header */}
+            <div className="p-4 sm:p-6 border-b border-slate-700 flex-shrink-0">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                <div className="flex-1 min-w-0">
+                  <h2 className="text-xl font-semibold text-white truncate">{session.title}</h2>
+                  <div className="mt-1 text-xs text-slate-500 flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-slate-400">Session ID: {session.id}</span>
+                    <span>•</span>
+                    <span>{formatTimestamp(session.startTime)}</span>
+                  </div>
+                  <div className="flex items-center gap-3 mt-3 text-sm text-slate-400">
+                    <span>{session.agentName}</span>
+                    <span>•</span>
+                    <span className="capitalize">{providerLabel}</span>
+                    <span>•</span>
+                    <span className="capitalize">{modelLabel}</span>
+                  </div>
                 </div>
-                <div className="text-sm text-slate-200 max-h-[10rem] overflow-y-auto leading-relaxed whitespace-pre-wrap">
-                  <MarkdownRenderer
-                    content={systemPrompt}
-                    className="text-sm text-slate-200 prose prose-invert prose-sm max-w-none"
-                    enableBreaks
-                  />
+                <div className="flex w-full flex-col gap-3 lg:w-72 lg:flex-shrink-0 lg:items-end">
+                  <div className="flex justify-end gap-2">
+                    {showImproveAgentButton && onRequestAgentImprovement ? (
+                      <GradientButton
+                        onClick={() => {
+                          void Promise.resolve(
+                            onRequestAgentImprovement({
+                              additionalNotes: '',
+                              startDirectory: computedDefaultImproveStartDirectory || null,
+                            })
+                          ).catch(() => undefined);
+                        }}
+                        variant="secondary"
+                        size="sm"
+                        className="min-w-[110px]"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <Sparkles size={16} />
+                          <span>Enhance</span>
+                        </span>
+                      </GradientButton>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => setIsExportDialogOpen(true)}
+                      disabled={!exportJson}
+                      className={`inline-flex items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-800/40 px-3 py-2 text-xs font-semibold text-slate-200 transition-colors ${
+                        exportJson
+                          ? 'hover:bg-slate-800/70 focus:outline-none focus:ring-2 focus:ring-blue-500/40'
+                          : 'opacity-40 cursor-not-allowed'
+                      }`}
+                    >
+                      <Download size={16} />
+                      <span className="hidden sm:inline">Export</span>
+                    </button>
+                    <button
+                      onClick={onClose}
+                      className="p-2 rounded-lg hover:bg-slate-800 transition-colors"
+                      aria-label="Close"
+                    >
+                      <X size={20} className="text-slate-400" />
+                    </button>
+                  </div>
+                  {enhancementSummary ? (
+                    <EnhancementSummaryCard
+                      title={enhancementSummary.title ?? 'Enhancing Agent'}
+                      name={enhancementSummary.name}
+                      version={enhancementSummary.version}
+                      description={enhancementSummary.description}
+                      updatedAt={enhancementSummary.updatedAt}
+                      recentVersion={enhancementSummary.recentVersion}
+                      recentUpdateAt={enhancementSummary.recentUpdateAt}
+                      className="w-full"
+                    />
+                  ) : null}
                 </div>
               </div>
             </div>
-          )}
 
-          {delegationState && (
-            <div className="flex justify-start mb-4">
-              <div
-                className={`w-2/3 p-4 rounded-lg border flex items-center gap-3 ${
-                  delegationState.status === 'running'
-                    ? 'border-amber-400/40 bg-amber-500/10 text-amber-200'
-                    : 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200'
-                }`}
-              >
-                <Bot size={16} className={delegationState.status === 'running' ? 'text-amber-300' : 'text-emerald-300'} />
-                <div className="flex flex-col">
-                  <span className="text-sm font-semibold">
-                    {delegationState.status === 'running' ? 'Delegating to' : 'Delegation completed by'} {delegationState.targetAgentName}
-                  </span>
-                  <span className="text-xs opacity-80">
-                    {delegationState.status === 'running'
-                      ? 'Awaiting delegated agent results…'
-                      : 'Results received. Original agent resuming.'}
-                  </span>
-                  {delegationState.delegatedChatId && (
-                    <span className="text-[11px] opacity-70 font-mono">
-                      Chat ID: {delegationState.delegatedChatId}
-                    </span>
-                  )}
-                </div>
-                {delegationState.status === 'running' ? (
-                  <span className="ml-auto flex gap-1">
-                    <span className="w-2 h-2 rounded-full bg-amber-300 animate-ping" />
-                    <span className="w-2 h-2 rounded-full bg-amber-300 animate-ping" style={{ animationDelay: '150ms' }} />
-                    <span className="w-2 h-2 rounded-full bg-amber-300 animate-ping" style={{ animationDelay: '300ms' }} />
-                  </span>
-                ) : (
-                  <span className="ml-auto text-emerald-300">
-                    ✓
-                  </span>
-                )}
-              </div>
-            </div>
-          )}
-
-          {filteredTimeline.length > 0 ? (
-            <>
-              <div>
-                {filteredTimeline.map((item, index) => {
-                  const itemKey = item.type === 'message'
-                    ? `message-${index}-${item.timestamp.getTime()}`
-                    : `tool-${index}-${item.timestamp.getTime()}`;
-
-                  return (
-                    <div key={itemKey}>
-                      {renderTimelineItem(item, index)}
+            {/* Content */}
+            <div
+              ref={scrollContainerRef}
+              className="flex-1 overflow-y-auto p-4 sm:p-6 min-h-0"
+              style={{
+                WebkitOverflowScrolling: 'touch',
+                backfaceVisibility: 'hidden',
+                transform: 'translateZ(0)',
+                willChange: 'transform',
+              }}
+            >
+              {/* System Prompt Section - Always show at top if present */}
+              {systemPrompt && (
+                <div className="flex justify-end mb-4">
+                  <div className="w-2/3 p-4 rounded-lg bg-slate-700/30 border border-slate-600/40">
+                    <div className="flex items-center gap-2 mb-2">
+                      <MessageCircle size={14} className="text-slate-400" />
+                      <span className="text-xs font-semibold uppercase text-slate-300">
+                        System Prompt
+                      </span>
                     </div>
-                  );
-                })}
-              </div>
-
-          {isStreaming && !pendingToolApproval && (
-            <div className="flex justify-start mt-4">
-              <div className="w-2/3 p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-                <div className="flex items-center gap-2">
-                  <Bot size={14} className="text-emerald-400" />
-                      <span className="text-xs font-semibold uppercase text-emerald-300">
-                        {session.agentName}
-                      </span>
-                      <span className="text-xs text-emerald-200/80">thinking…</span>
-                      <span className="flex gap-1 ml-auto">
-                        <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
-                        <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
-                        <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
-                      </span>
+                    <div className="text-sm text-slate-200 max-h-[10rem] overflow-y-auto leading-relaxed whitespace-pre-wrap">
+                      <MarkdownRenderer
+                        content={systemPrompt}
+                        className="text-sm text-slate-200 prose prose-invert prose-sm max-w-none"
+                        enableBreaks
+                      />
                     </div>
                   </div>
                 </div>
               )}
-            </>
-          ) : (
-            <div className="text-center py-12 text-slate-400">
-              <MessageCircle size={48} className="mx-auto mb-4 opacity-50" />
-              <p>No messages or tool executions recorded for this session.</p>
+
+              {delegationState && (
+                <div className="flex justify-start mb-4">
+                  <div
+                    className={`w-2/3 p-4 rounded-lg border flex items-center gap-3 ${
+                      delegationState.status === 'running'
+                        ? 'border-amber-400/40 bg-amber-500/10 text-amber-200'
+                        : 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200'
+                    }`}
+                  >
+                    <Bot
+                      size={16}
+                      className={
+                        delegationState.status === 'running' ? 'text-amber-300' : 'text-emerald-300'
+                      }
+                    />
+                    <div className="flex flex-col">
+                      <span className="text-sm font-semibold">
+                        {delegationState.status === 'running'
+                          ? 'Delegating to'
+                          : 'Delegation completed by'}{' '}
+                        {delegationState.targetAgentName}
+                      </span>
+                      <span className="text-xs opacity-80">
+                        {delegationState.status === 'running'
+                          ? 'Awaiting delegated agent results…'
+                          : 'Results received. Original agent resuming.'}
+                      </span>
+                      {delegationState.delegatedChatId && (
+                        <span className="text-[11px] opacity-70 font-mono">
+                          Chat ID: {delegationState.delegatedChatId}
+                        </span>
+                      )}
+                    </div>
+                    {delegationState.status === 'running' ? (
+                      <span className="ml-auto flex gap-1">
+                        <span className="w-2 h-2 rounded-full bg-amber-300 animate-ping" />
+                        <span
+                          className="w-2 h-2 rounded-full bg-amber-300 animate-ping"
+                          style={{ animationDelay: '150ms' }}
+                        />
+                        <span
+                          className="w-2 h-2 rounded-full bg-amber-300 animate-ping"
+                          style={{ animationDelay: '300ms' }}
+                        />
+                      </span>
+                    ) : (
+                      <span className="ml-auto text-emerald-300">✓</span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {filteredTimeline.length > 0 ? (
+                <>
+                  <div>
+                    {filteredTimeline.map((item, index) => {
+                      const itemKey =
+                        item.type === 'message'
+                          ? `message-${index}-${item.timestamp.getTime()}`
+                          : `tool-${index}-${item.timestamp.getTime()}`;
+
+                      return <div key={itemKey}>{renderTimelineItem(item, index)}</div>;
+                    })}
+                  </div>
+
+                  {isStreaming && !pendingToolApproval && (
+                    <div className="flex justify-start mt-4">
+                      <div className="w-2/3 p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
+                        <div className="flex items-center gap-2">
+                          <Bot size={14} className="text-emerald-400" />
+                          <span className="text-xs font-semibold uppercase text-emerald-300">
+                            {session.agentName}
+                          </span>
+                          <span className="text-xs text-emerald-200/80">thinking…</span>
+                          <span className="flex gap-1 ml-auto">
+                            <span
+                              className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
+                              style={{ animationDelay: '0ms' }}
+                            />
+                            <span
+                              className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
+                              style={{ animationDelay: '150ms' }}
+                            />
+                            <span
+                              className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
+                              style={{ animationDelay: '300ms' }}
+                            />
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="text-center py-12 text-slate-400">
+                  <MessageCircle size={48} className="mx-auto mb-4 opacity-50" />
+                  <p>No messages or tool executions recorded for this session.</p>
+                </div>
+              )}
             </div>
-          )}
 
-        </div>
+            {onSendFollowUp && onFollowUpMessageChange && (
+              <div className="border-t border-slate-700 bg-slate-900/80 p-4 sm:p-6 flex-shrink-0 space-y-4">
+                {onFollowUpProviderChange && followUpProvider && (
+                  <div className="flex flex-col gap-2">
+                    <span className="text-xs font-semibold text-slate-300 uppercase tracking-wide">
+                      Provider
+                    </span>
+                    <div className="flex gap-2 flex-wrap">
+                      {followUpProviderOptions.map(option => (
+                        <button
+                          key={option.value}
+                          onClick={() => onFollowUpProviderChange(option.value)}
+                          className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
+                            followUpProvider === option.value
+                              ? 'border-blue-400/70 bg-blue-500/20 text-blue-100 shadow-[0_0_14px_rgba(59,130,246,0.25)]'
+                              : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:border-blue-400/40 hover:text-blue-100'
+                          }`}
+                          disabled={isSendingFollowUp || isStreaming}
+                          type="button"
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
-        {onSendFollowUp && onFollowUpMessageChange && (
-          <div className="border-t border-slate-700 bg-slate-900/80 p-4 sm:p-6 flex-shrink-0 space-y-4">
-            {onFollowUpProviderChange && followUpProvider && (
-              <div className="flex flex-col gap-2">
-                <span className="text-xs font-semibold text-slate-300 uppercase tracking-wide">Provider</span>
-                <div className="flex gap-2 flex-wrap">
-                  {followUpProviderOptions.map(option => (
-                    <button
-                      key={option.value}
-                      onClick={() => onFollowUpProviderChange(option.value)}
-                      className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
-                        followUpProvider === option.value
-                          ? 'border-blue-400/70 bg-blue-500/20 text-blue-100 shadow-[0_0_14px_rgba(59,130,246,0.25)]'
-                          : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:border-blue-400/40 hover:text-blue-100'
-                      }`}
-                      disabled={isSendingFollowUp || isStreaming}
-                      type="button"
-                    >
-                      {option.label}
-                    </button>
-                  ))}
+                <div className="space-y-2">
+                  <div className="relative">
+                    <textarea
+                      value={followUpMessage}
+                      onChange={event => onFollowUpMessageChange(event.target.value)}
+                      placeholder={placeholderText}
+                      className="w-full h-20 sm:h-28 pr-12 pl-4 py-3 bg-slate-800/60 border border-slate-600/50 rounded-lg text-slate-200 placeholder-slate-400/60 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
+                    />
+                    {onAbort ? (
+                      <button
+                        onClick={onAbort}
+                        className="absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
+                        type="button"
+                        aria-label="Terminate request"
+                      >
+                        <span className="h-3 w-3 rounded-sm bg-white" />
+                      </button>
+                    ) : (
+                      <button
+                        onClick={handleSendClick}
+                        disabled={followUpDisabled}
+                        className={`absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
+                          followUpDisabled
+                            ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
+                            : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-900 ring-sky-300/60'
+                        }`}
+                        type="button"
+                        aria-label="Send follow-up"
+                      >
+                        <Send size={16} />
+                      </button>
+                    )}
+                  </div>
+                  {followUpHelperText && (
+                    <p className="text-xs text-slate-400">{followUpHelperText}</p>
+                  )}
                 </div>
               </div>
             )}
+          </div>
 
-            <div className="space-y-2">
-              <div className="relative">
-                <textarea
-                  value={followUpMessage}
-                  onChange={event => onFollowUpMessageChange(event.target.value)}
-                  placeholder={placeholderText}
-                  className="w-full h-20 sm:h-28 pr-12 pl-4 py-3 bg-slate-800/60 border border-slate-600/50 rounded-lg text-slate-200 placeholder-slate-400/60 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
-                />
-                {onAbort ? (
-                  <button
-                    onClick={onAbort}
-                    className="absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
-                    type="button"
-                    aria-label="Terminate request"
-                  >
-                    <span className="h-3 w-3 rounded-sm bg-white" />
-                  </button>
-                ) : (
-                  <button
-                    onClick={handleSendClick}
-                    disabled={followUpDisabled}
-                    className={`absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
-                      followUpDisabled
-                        ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
-                        : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-900 ring-sky-300/60'
-                    }`}
-                    type="button"
-                    aria-label="Send follow-up"
-                  >
-                    <Send size={16} />
-                  </button>
-                )}
-              </div>
-              {followUpHelperText && (
-                <p className="text-xs text-slate-400">
-                  {followUpHelperText}
-                </p>
-              )}
+          {/* Live Test Panel */}
+          {shouldShowLiveTestPanel && (
+            <div className="order-2 lg:order-1 w-full lg:w-[320px] xl:w-[360px] flex-shrink-0 max-h-[40vh] lg:max-h-none overflow-hidden">
+              <LiveTestPanel
+                highlights={builderHighlights}
+                isLoading={builderSyncing}
+                onTestTool={onTestTool}
+                onTestAgent={onTestAgent}
+                fallbackExamplePhrases={examplePhrases}
+                delegationConnections={delegationConnections}
+                currentSessionId={currentSessionId}
+                onNavigateToSession={onNavigateToSession}
+                onClose={onClose}
+              />
             </div>
-          </div>
-        )}
-      </div>
-
-        {/* Live Test Panel */}
-        {shouldShowLiveTestPanel && (
-          <div className="order-2 lg:order-1 w-full lg:w-[320px] xl:w-[360px] flex-shrink-0 max-h-[40vh] lg:max-h-none overflow-hidden">
-            <LiveTestPanel
-              highlights={builderHighlights}
-              isLoading={builderSyncing}
-              onTestTool={onTestTool}
-              onTestAgent={onTestAgent}
-              fallbackExamplePhrases={examplePhrases}
-              delegationConnections={delegationConnections}
-              currentSessionId={currentSessionId}
-              onNavigateToSession={onNavigateToSession}
-              onClose={onClose}
-            />
-          </div>
-        )}
-      </div>
+          )}
+        </div>
       </div>
       <Dialog
         isOpen={isExportDialogOpen}
@@ -1159,7 +1241,8 @@ export function SessionViewerDialog({
         {exportJson ? (
           <div className="flex flex-col gap-4">
             <p className="text-sm text-blue-100/80">
-              Download or copy a JSON snapshot of this session, including messages, tool executions, and metadata.
+              Download or copy a JSON snapshot of this session, including messages, tool executions,
+              and metadata.
             </p>
             <div className="flex flex-wrap items-center gap-3">
               <button
@@ -1182,7 +1265,11 @@ export function SessionViewerDialog({
                 }`}
               >
                 {copyStatus === 'copied' ? <Check size={16} /> : <Copy size={16} />}
-                {copyStatus === 'copied' ? 'Copied!' : copyStatus === 'error' ? 'Copy Failed' : 'Copy to Clipboard'}
+                {copyStatus === 'copied'
+                  ? 'Copied!'
+                  : copyStatus === 'error'
+                    ? 'Copy Failed'
+                    : 'Copy to Clipboard'}
               </button>
             </div>
             <div className="rounded-lg border border-blue-400/20 bg-slate-950/60">
@@ -1192,9 +1279,7 @@ export function SessionViewerDialog({
             </div>
           </div>
         ) : (
-          <p className="text-sm text-blue-100/80">
-            Session data is not available to export.
-          </p>
+          <p className="text-sm text-blue-100/80">Session data is not available to export.</p>
         )}
       </Dialog>
     </>

@@ -1,8 +1,17 @@
-import { Cpu, Info, Plus, Server, Settings } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { VMInstance, VMProfile } from '@aglit-ai/types';
-import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../../components/layouts';
+import { Cpu, Info, Plus, Server, Settings } from 'lucide-react';
+
+import {
+  ActionConfig,
+  BaseListItem,
+  DetailPanel,
+  FilterPill,
+  ListSidebar,
+  TabConfig,
+  TwoPaneLayout,
+} from '../../components/layouts';
 import api from '../../hooks/api';
 import { ActionsTab } from './components/tabs/ActionsTab';
 import { ResourcesTab } from './components/tabs/ResourcesTab';
@@ -25,7 +34,9 @@ export function VMPage() {
   const [loading, setLoading] = useState(true);
   const [selectedVMId, setSelectedVMId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [filter, setFilter] = useState<'all' | 'profiles' | 'instances' | 'running' | 'stopped'>('all');
+  const [filter, setFilter] = useState<'all' | 'profiles' | 'instances' | 'running' | 'stopped'>(
+    'all'
+  );
   const [error, setError] = useState<string | null>(null);
   const [launchingVMs, setLaunchingVMs] = useState<Set<string>>(new Set());
 
@@ -37,7 +48,7 @@ export function VMPage() {
       // Load VM profiles and instances
       const [profilesData, instancesData] = await Promise.all([
         api.call({ method: 'GET', path: '/vm-profiles/' }),
-        api.call({ method: 'GET', path: '/vms/' })
+        api.call({ method: 'GET', path: '/vms/' }),
       ]);
 
       // Combine profiles and instances into card data
@@ -56,12 +67,12 @@ export function VMPage() {
               cpu: profile.resources.cpu,
               memory: profile.resources.memory,
               vram: profile.resources.vram,
-              disk: profile.resources.disk
+              disk: profile.resources.disk,
             },
             tags: [
               { id: 'profile', name: 'Profile', color: 'blue' },
-              { id: profile.ostype.toLowerCase(), name: profile.ostype, color: 'gray' }
-            ]
+              { id: profile.ostype.toLowerCase(), name: profile.ostype, color: 'gray' },
+            ],
           });
         });
       }
@@ -69,8 +80,12 @@ export function VMPage() {
       // Add instances as cards
       if (instancesData.success && instancesData.data) {
         instancesData.data.forEach((instance: VMInstance) => {
-          const statusColor = instance.status === 'running' ? 'green' :
-                             instance.status === 'paused' ? 'yellow' : 'gray';
+          const statusColor =
+            instance.status === 'running'
+              ? 'green'
+              : instance.status === 'paused'
+                ? 'yellow'
+                : 'gray';
 
           cards.push({
             id: instance.id,
@@ -83,8 +98,8 @@ export function VMPage() {
             lastUsed: instance.lastStarted,
             tags: [
               { id: 'instance', name: 'Instance', color: 'purple' },
-              { id: instance.status, name: instance.status, color: statusColor }
-            ]
+              { id: instance.status, name: instance.status, color: statusColor },
+            ],
           });
         });
       }
@@ -111,7 +126,6 @@ export function VMPage() {
       });
 
       setLoading(false);
-
     } catch (error: any) {
       console.error('Failed to load VM data:', error);
       setError(error.message || 'Failed to load VM data');
@@ -126,7 +140,7 @@ export function VMPage() {
       await api.call({
         method: 'POST',
         path: '/vms',
-        body: { profileId }
+        body: { profileId },
       });
 
       await loadData();
@@ -149,7 +163,7 @@ export function VMPage() {
       await api.call({
         method: 'POST',
         path: `/vms/${instanceId}/${action}`,
-        body: {}
+        body: {},
       });
 
       setTimeout(() => loadData(), 1000);
@@ -175,7 +189,7 @@ export function VMPage() {
     try {
       await api.call({
         method: 'DELETE',
-        path: `/vms/${vmId}`
+        path: `/vms/${vmId}`,
       });
 
       setVmData(prev => prev.filter(vm => vm.id !== vmId));
@@ -249,11 +263,9 @@ export function VMPage() {
     // Search filter
     const query = searchQuery.trim().toLowerCase();
     if (query) {
-      const searchableText = [
-        vm.name,
-        vm.description,
-        ...(vm.tags?.map(tag => tag.name) || [])
-      ].join(' ').toLowerCase();
+      const searchableText = [vm.name, vm.description, ...(vm.tags?.map(tag => tag.name) || [])]
+        .join(' ')
+        .toLowerCase();
 
       if (!searchableText.includes(query)) return false;
     }
@@ -285,14 +297,14 @@ export function VMPage() {
       id: 'info',
       label: 'VM Info',
       icon: <Info size={16} />,
-      component: VMInfoTab
+      component: VMInfoTab,
     },
     {
       id: 'resources',
       label: 'Resources',
       icon: <Cpu size={16} />,
       component: ResourcesTab,
-      badge: selectedVM?.resources ? '⚡' : undefined
+      badge: selectedVM?.resources ? '⚡' : undefined,
     },
     {
       id: 'actions',
@@ -304,42 +316,47 @@ export function VMPage() {
           onAction={handleVMAction}
           isLoading={selectedVM ? launchingVMs.has(selectedVM.id) : false}
         />
-      )
-    }
+      ),
+    },
   ];
 
   // Actions for detail panel (quick actions in header)
-  const actions: ActionConfig[] = selectedVM ? [
-    {
-      id: 'refresh',
-      label: 'Refresh',
-      variant: 'secondary',
-      loading: loading,
-      onClick: loadData
-    },
-    ...(selectedVM.isProfile ? [
-      {
-        id: 'create-vm',
-        label: launchingVMs.has(selectedVM.id) ? 'Creating...' : 'Create VM',
-        variant: 'primary' as const,
-        icon: <Plus size={16} />,
-        loading: launchingVMs.has(selectedVM.id),
-        onClick: () => handleVMAction('create', selectedVM.id)
-      }
-    ] : [
-      {
-        id: 'control-vm',
-        label: selectedVM.status === 'running' ? 'Pause' : 'Start',
-        variant: 'primary' as const,
-        icon: <Server size={16} />,
-        loading: launchingVMs.has(selectedVM.id),
-        onClick: () => handleVMAction(
-          selectedVM.status === 'running' ? 'pause' : 'start',
-          selectedVM.id
-        )
-      }
-    ])
-  ] : [];
+  const actions: ActionConfig[] = selectedVM
+    ? [
+        {
+          id: 'refresh',
+          label: 'Refresh',
+          variant: 'secondary',
+          loading: loading,
+          onClick: loadData,
+        },
+        ...(selectedVM.isProfile
+          ? [
+              {
+                id: 'create-vm',
+                label: launchingVMs.has(selectedVM.id) ? 'Creating...' : 'Create VM',
+                variant: 'primary' as const,
+                icon: <Plus size={16} />,
+                loading: launchingVMs.has(selectedVM.id),
+                onClick: () => handleVMAction('create', selectedVM.id),
+              },
+            ]
+          : [
+              {
+                id: 'control-vm',
+                label: selectedVM.status === 'running' ? 'Pause' : 'Start',
+                variant: 'primary' as const,
+                icon: <Server size={16} />,
+                loading: launchingVMs.has(selectedVM.id),
+                onClick: () =>
+                  handleVMAction(
+                    selectedVM.status === 'running' ? 'pause' : 'start',
+                    selectedVM.id
+                  ),
+              },
+            ]),
+      ]
+    : [];
 
   // Custom list item renderer to include VM-specific details
   const renderListItem = (item: VMCardData, isSelected: boolean, onClick: () => void) => (
@@ -403,7 +420,7 @@ export function VMPage() {
           searchPlaceholder="Search VMs..."
           filters={filters}
           activeFilter={filter}
-          onFilterChange={(filterId) => setFilter(filterId as typeof filter)}
+          onFilterChange={filterId => setFilter(filterId as typeof filter)}
           onCreateAction={loadData}
           createButtonText="Refresh"
           renderItem={renderListItem}
@@ -416,7 +433,9 @@ export function VMPage() {
           tabs={tabs}
           actions={actions}
           title={selectedVM?.name}
-          subtitle={selectedVM?.description || (selectedVM?.isProfile ? 'VM template' : 'VM instance')}
+          subtitle={
+            selectedVM?.description || (selectedVM?.isProfile ? 'VM template' : 'VM instance')
+          }
           emptyStateTitle="Select a virtual machine to view details"
           emptyStateDescription="Choose a VM or template from the list"
         />

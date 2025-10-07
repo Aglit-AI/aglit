@@ -1,5 +1,7 @@
 import React from 'react';
-import { Play, Pause, Square, Trash2, Copy } from 'lucide-react';
+
+import { Copy, Pause, Play, Square, Trash2 } from 'lucide-react';
+
 import { typography } from '../../../../components/layouts';
 
 interface VMProfile {
@@ -25,19 +27,14 @@ export function ActionsTab({ item, onAction, isLoading }: ActionsTabProps) {
     <div className={typography.container}>
       <div className={typography.section}>
         <div>
-          <h3 className={typography.sectionHeader}>
-            Available Actions
-          </h3>
+          <h3 className={typography.sectionHeader}>Available Actions</h3>
           <div className="space-y-3">
-
             {/* Profile Actions */}
             {item.isProfile && (
               <div className={typography.infoBox.blue}>
                 <div className="flex items-center justify-between">
                   <div>
-                    <div className={typography.fieldValueEmphasized}>
-                      Create VM Instance
-                    </div>
+                    <div className={typography.fieldValueEmphasized}>Create VM Instance</div>
                     <div className={typography.small}>
                       Create a new virtual machine from this profile template
                     </div>
@@ -61,12 +58,8 @@ export function ActionsTab({ item, onAction, isLoading }: ActionsTabProps) {
                 <div className={typography.infoBox.neutral}>
                   <div className="flex items-center justify-between mb-3">
                     <div>
-                      <div className={typography.fieldValueEmphasized}>
-                        Power Management
-                      </div>
-                      <div className={typography.small}>
-                        Control VM power state
-                      </div>
+                      <div className={typography.fieldValueEmphasized}>Power Management</div>
+                      <div className={typography.small}>Control VM power state</div>
                     </div>
                   </div>
                   <div className="flex gap-2">
@@ -125,7 +118,9 @@ export function ActionsTab({ item, onAction, isLoading }: ActionsTabProps) {
                     Delete {item.isProfile ? 'Profile' : 'VM'}
                   </div>
                   <div className={typography.small}>
-                    Permanently remove this {item.isProfile ? 'profile template' : 'virtual machine'}. This action cannot be undone.
+                    Permanently remove this{' '}
+                    {item.isProfile ? 'profile template' : 'virtual machine'}. This action cannot be
+                    undone.
                   </div>
                 </div>
                 <button
@@ -138,43 +133,46 @@ export function ActionsTab({ item, onAction, isLoading }: ActionsTabProps) {
                 </button>
               </div>
             </div>
-
           </div>
         </div>
 
         <div>
-          <h3 className={typography.subsectionHeader}>
-            Action Guidelines
-          </h3>
+          <h3 className={typography.subsectionHeader}>Action Guidelines</h3>
           <div className={typography.infoBox.amber}>
             <div className={typography.infoText.amber}>
               <div className="space-y-2">
-              {item.isProfile ? (
-                <>
-                  <p>
-                    <strong>Create VM:</strong> Creates a new virtual machine instance based on this profile's configuration.
-                    The new instance will be independent and can be started/stopped separately.
-                  </p>
-                  <p>
-                    <strong>Delete Profile:</strong> Removes this profile template. Existing VMs created from this profile will not be affected.
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p>
-                    <strong>Start:</strong> Powers on the virtual machine and boots the operating system.
-                  </p>
-                  <p>
-                    <strong>Pause:</strong> Temporarily suspends the VM while preserving its current state in memory.
-                  </p>
-                  <p>
-                    <strong>Stop:</strong> Gracefully shuts down the VM and saves its state to disk.
-                  </p>
-                  <p>
-                    <strong>Delete:</strong> Permanently removes the VM and all its data. This cannot be undone.
-                  </p>
-                </>
-              )}
+                {item.isProfile ? (
+                  <>
+                    <p>
+                      <strong>Create VM:</strong> Creates a new virtual machine instance based on
+                      this profile's configuration. The new instance will be independent and can be
+                      started/stopped separately.
+                    </p>
+                    <p>
+                      <strong>Delete Profile:</strong> Removes this profile template. Existing VMs
+                      created from this profile will not be affected.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p>
+                      <strong>Start:</strong> Powers on the virtual machine and boots the operating
+                      system.
+                    </p>
+                    <p>
+                      <strong>Pause:</strong> Temporarily suspends the VM while preserving its
+                      current state in memory.
+                    </p>
+                    <p>
+                      <strong>Stop:</strong> Gracefully shuts down the VM and saves its state to
+                      disk.
+                    </p>
+                    <p>
+                      <strong>Delete:</strong> Permanently removes the VM and all its data. This
+                      cannot be undone.
+                    </p>
+                  </>
+                )}
               </div>
             </div>
           </div>

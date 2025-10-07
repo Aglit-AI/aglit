@@ -44,7 +44,9 @@ export function truncateUrl(url: string, maxLength: number = 50): string {
 
     // Truncate the subdomain hash in the middle
     const hashStart = subdomainHash.substring(0, Math.floor(availableForHash / 2));
-    const hashEnd = subdomainHash.substring(subdomainHash.length - Math.floor(availableForHash / 2));
+    const hashEnd = subdomainHash.substring(
+      subdomainHash.length - Math.floor(availableForHash / 2)
+    );
 
     return `${protocolPrefix}${hashStart}...${hashEnd}${importantSuffix}`;
   }
