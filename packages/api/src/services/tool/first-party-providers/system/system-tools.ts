@@ -8,16 +8,19 @@ import { inject, injectable } from 'tsyringe';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { EvaluationStorageService } from '../../../agent/evaluation-storage-service';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
+import { SpeakTool } from './tools/speak-tool';
 
 @injectable()
 export class SystemToolsProvider {
   name = 'System';
   requiresAuth = false;
+  private speakTool: SpeakTool;
 
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
     @inject('EvaluationStorageService') private evaluationService: EvaluationStorageService
   ) {
+    this.speakTool = new SpeakTool();
   }
 
   getTools(): ProviderTool[] {
@@ -42,6 +45,24 @@ export class SystemToolsProvider {
           properties: {
             systemPrompt: { type: 'string', description: 'The current system prompt' },
             sessionId: { type: 'string', description: 'The current session ID for this conversation' }
+          }
+        }
+      },
+      {
+        id: this.speakTool.id,
+        name: this.speakTool.name,
+        displayName: 'Speak (TTS)',
+        description: this.speakTool.description,
+        shortDescription: this.speakTool.shortDescription,
+        categories: this.speakTool.categories,
+        providerId: '1p-tools',
+        requiresAuth: false,
+        inputSchema: this.speakTool.inputSchema,
+        outputSchema: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean' },
+            message: { type: 'string' }
           }
         }
       },
@@ -113,6 +134,9 @@ export class SystemToolsProvider {
       case 'conversation_complete': // Legacy alias
       case 'submit_feedback': // Legacy alias
         return this.submitFeedback(args, context);
+
+      case '1p_system_speak':
+        return this.speakTool.execute(args, context);
 
       default:
         throw new Error(`Unknown system tool: ${toolName}`);

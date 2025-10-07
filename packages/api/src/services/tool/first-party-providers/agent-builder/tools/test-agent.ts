@@ -1,6 +1,7 @@
 import { AgentConfig, AgentExamplePhrase, CallToolResult } from '@aglit-ai/types';
 import { randomUUID } from 'crypto';
-import { TextDecoder } from 'util';
+import { EventEmitter } from 'events';
+import { createAgentRouter } from '../../../../../routers/agent-router';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
@@ -32,6 +33,8 @@ interface ParsedEvent {
 }
 
 export class TestAgentTool extends BaseAgentBuilderTool {
+  private cachedExecuteHandler: ((req: any, res: any, next: (err?: any) => void) => Promise<void> | void) | null = null;
+
   get id(): string {
     return '1p_agent_builder_test_agent';
   }
@@ -225,6 +228,30 @@ export class TestAgentTool extends BaseAgentBuilderTool {
     }
   }
 
+  private getExecuteOneShotHandler(): (req: any, res: any, next: (err?: any) => void) => Promise<void> | void {
+    if (this.cachedExecuteHandler) {
+      return this.cachedExecuteHandler;
+    }
+
+    const router = createAgentRouter({
+      agentManagementService: this.agentManagementService,
+    }, { prefix: 'agents' });
+
+    const stack: any[] = (router as any)?.stack || [];
+    const layer = stack.find(entry => entry?.route?.path === '/:agentId/execute-one-shot');
+    if (!layer) {
+      throw new Error('Agent execute-one-shot route is not registered.');
+    }
+
+    const handler = layer.route?.stack?.find((mw: any) => typeof mw?.handle === 'function');
+    if (!handler) {
+      throw new Error('Agent execute-one-shot handler is missing.');
+    }
+
+    this.cachedExecuteHandler = handler.handle;
+    return this.cachedExecuteHandler as (req: any, res: any, next: (err?: any) => void) => Promise<void> | void;
+  }
+
   private async resolveAgentPayload(args: TestAgentArgs) {
     const {
       agentId,
@@ -371,76 +398,131 @@ export class TestAgentTool extends BaseAgentBuilderTool {
     events: ParsedEvent[];
     outputPreview: string;
   }> {
-    const port = process.env.SERVER_PORT || '49117';
-    const url = `http://127.0.0.1:${port}/agents/${encodeURIComponent(agentId)}/execute-one-shot`;
-
+    const handler = this.getExecuteOneShotHandler();
     const streamId = `test-agent:${randomUUID()}`;
-    const body = JSON.stringify({
+
+    const events: ParsedEvent[] = [];
+    const outputChunks: string[] = [];
+    let sessionId: string | null = null;
+    let exitCode: number | undefined;
+    let duration: number | undefined;
+    let buffer = '';
+
+    class MockRequest extends EventEmitter {
+      body: any;
+      params: Record<string, string>;
+      method = 'POST';
+      url: string;
+      headers: Record<string, string> = { 'content-type': 'application/json' };
+      hostname = 'localhost';
+
+      constructor(agent: string, payload: any) {
+        super();
+        this.params = { agentId: agent };
+        this.body = payload;
+        this.url = `/agents/${agent}/execute-one-shot`;
+      }
+
+      get(name: string) {
+        return this.headers[name.toLowerCase()];
+      }
+    }
+
+    class MockResponse extends EventEmitter {
+      statusCode = 200;
+      headers: Record<string, string> = {};
+      writableEnded = false;
+
+      write = (chunk: any) => {
+        if (!chunk) return true;
+        const text = typeof chunk === 'string' ? chunk : chunk.toString();
+        buffer += text;
+
+        const segments = buffer.split('\n\n');
+        buffer = segments.pop() ?? '';
+
+        for (const segment of segments) {
+          const trimmed = segment.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const payload = trimmed.slice(5).trim();
+          if (!payload) continue;
+
+          try {
+            const event = JSON.parse(payload) as ParsedEvent;
+            events.push(event);
+
+            if (event.type === 'complete') {
+              sessionId = event.sessionId || sessionId;
+              exitCode = typeof event.exitCode === 'number' ? event.exitCode : exitCode;
+              duration = typeof event.duration === 'number' ? event.duration : duration;
+            }
+
+            if (typeof event.output === 'string') {
+              outputChunks.push(event.output);
+            }
+
+            if (event.type === 'output' && typeof event.data === 'string') {
+              outputChunks.push(event.data);
+            }
+
+            this.emit('event', event);
+          } catch (error) {
+            console.warn('⚠️ [TestAgentTool] Failed to parse stream payload:', error);
+          }
+        }
+
+        return true;
+      };
+
+      end = () => {
+        this.writableEnded = true;
+        if (buffer.trim().length > 0) {
+          this.write('\n\n');
+        }
+        this.emit('finish');
+      };
+
+      status(code: number) {
+        this.statusCode = code;
+        return this;
+      }
+
+      setHeader(name: string, value: string) {
+        this.headers[name.toLowerCase()] = value;
+      }
+
+      json(payload: any) {
+        this.headers['content-type'] = 'application/json';
+        events.push({ type: 'json', data: payload });
+        this.end();
+        return this;
+      }
+    }
+
+    const request = new MockRequest(agentId, {
       provider,
       query: prompt,
       sessionId: requestedSessionId,
       streamId
     });
 
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'text/event-stream'
-      },
-      body
+    const response = new MockResponse();
+
+    const finishPromise = new Promise<void>((resolve, reject) => {
+      response.on('finish', resolve);
+      response.on('error', reject);
     });
 
-    if (!response.ok || !response.body) {
-      throw new Error(`Agent execution endpoint returned ${response.status} ${response.statusText}`);
-    }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    const events: ParsedEvent[] = [];
-    let sessionId: string | null = null;
-    let exitCode: number | undefined;
-    let duration: number | undefined;
-    const outputChunks: string[] = [];
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      const segments = buffer.split('\n\n');
-      buffer = segments.pop() ?? '';
-
-      for (const segment of segments) {
-        const line = segment.trim();
-        if (!line.startsWith('data:')) continue;
-        const payload = line.slice(5).trim();
-        if (!payload) continue;
-
-        try {
-          const event = JSON.parse(payload) as ParsedEvent;
-          events.push(event);
-
-          if (event.type === 'output' && typeof event.data === 'string') {
-            outputChunks.push(event.data);
-          }
-
-          if (event.type === 'complete') {
-            sessionId = event.sessionId || sessionId;
-            exitCode = typeof event.exitCode === 'number' ? event.exitCode : exitCode;
-            duration = typeof event.duration === 'number' ? event.duration : duration;
-          }
-
-          this.emitStreamUpdate(context, 'agent_test:event', {
-            agentId,
-            prompt,
-            event
-          });
-        } catch (error) {
-          console.warn('⚠️ [TestAgentTool] Failed to parse SSE event:', error);
+    try {
+      await Promise.resolve(handler(request as any, response as any, (err?: any) => {
+        if (err) {
+          response.emit('error', err);
         }
-      }
+      }));
+
+      await finishPromise;
+    } catch (error) {
+      throw new Error(`Failed to execute agent one-shot: ${error instanceof Error ? error.message : String(error)}`);
     }
 
     const outputPreview = outputChunks.join('').trim().split('\n').slice(-10).join('\n');

@@ -41,8 +41,8 @@ import {
 // Modular Calendar Tools
 import { CreateCalendarEventTool } from './tools/calendar/create-event';
 import { DeleteCalendarEventTool } from './tools/calendar/delete-event';
-import { ExportCalendarsTool } from './tools/calendar/export-calendars';
 import { ListCalendarsTool } from './tools/calendar/list-calendars';
+import { ListUpcomingEventsTool } from './tools/calendar/list-upcoming-events';
 
 // Modular Mail Tools
 import { ListMailboxesTool } from './tools/mail/list-mailboxes';
@@ -94,8 +94,8 @@ export class AppleProvider {
       // Modular Calendar Tools
       CreateCalendarEventTool,
       ListCalendarsTool,
+      ListUpcomingEventsTool,
       DeleteCalendarEventTool,
-      ExportCalendarsTool,
       // Modular Mail Tools
       SendEmailTool,
       ReadInboxTool,

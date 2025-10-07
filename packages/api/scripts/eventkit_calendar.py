@@ -1,0 +1,619 @@
+#!/usr/bin/env python3
+"""EventKit and Contacts bridge for calendar and contacts integration."""
+
+import argparse
+import datetime as _dt
+import json
+import os
+import re
+import sys
+import threading
+import time
+
+try:
+    import objc  # type: ignore
+    from Foundation import NSDate  # type: ignore
+    from EventKit import (  # type: ignore
+        EKAuthorizationStatusAuthorized,
+        EKAuthorizationStatusDenied,
+        EKAuthorizationStatusNotDetermined,
+        EKAuthorizationStatusRestricted,
+        EKEntityTypeEvent,
+        EKEventStore,
+    )
+    from Contacts import (  # type: ignore
+        CNContactStore,
+        CNEntityType,
+        CNAuthorizationStatusAuthorized,
+        CNAuthorizationStatusDenied,
+        CNAuthorizationStatusNotDetermined,
+        CNAuthorizationStatusRestricted,
+        CNContactFetchRequest,
+        CNContactGivenNameKey,
+        CNContactFamilyNameKey,
+        CNContactPhoneNumbersKey,
+        CNContactEmailAddressesKey,
+        CNContactPostalAddressesKey,
+        CNContactOrganizationNameKey,
+        CNContactJobTitleKey,
+        CNContactNoteKey,
+        CNContactImageDataKey,
+    )
+except ModuleNotFoundError as exc:  # pragma: no cover - import-time guard
+    sys.stdout.write(json.dumps({
+        "error": (
+            "PyObjC / EventKit / Contacts bindings are required (install with `pip install pyobjc-framework-EventKit pyobjc-framework-Contacts`). "
+            f"Import failure: {exc}"
+        ),
+        "error_code": "PYOBJC_MISSING"
+    }))
+    sys.stdout.flush()
+    sys.exit(1)
+
+
+DEFAULT_START = _dt.datetime(1970, 1, 1, tzinfo=_dt.timezone.utc)
+DEFAULT_END = _dt.datetime(2100, 1, 1, tzinfo=_dt.timezone.utc)
+
+
+def _datetime_to_nsdate(value: _dt.datetime) -> NSDate:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=_dt.timezone.utc)
+    return NSDate.dateWithTimeIntervalSince1970_(value.timestamp())
+
+
+def _nsdate_to_datetime(value: NSDate) -> _dt.datetime:
+    return _dt.datetime.fromtimestamp(value.timeIntervalSince1970(), tz=_dt.timezone.utc)
+
+
+def _escape_text(value: str) -> str:
+    return (
+        value.replace("\\", "\\\\")
+        .replace("\n", "\\n")
+        .replace("\r", "")
+        .replace(";", "\\;")
+        .replace(",", "\\,")
+    )
+
+
+def _sanitize_filename(value: str) -> str:
+    sanitized = re.sub(r"[^A-Za-z0-9-_]+", "_", value).strip("_")
+    return sanitized or "calendar"
+
+
+def _request_access(store: EKEventStore, timeout: float = 30.0) -> bool:
+    status = EKEventStore.authorizationStatusForEntityType_(EKEntityTypeEvent)
+    if status == EKAuthorizationStatusAuthorized:
+        return True
+    if status in {EKAuthorizationStatusDenied, EKAuthorizationStatusRestricted}:
+        return False
+
+    finished = threading.Event()
+    result = {"granted": False}
+
+    def completion(granted: bool, error: object) -> None:  # type: ignore[override]
+        result["granted"] = bool(granted)
+        finished.set()
+
+    store.requestAccessToEntityType_completion_(EKEntityTypeEvent, completion)  # type: ignore[attr-defined]
+
+    waited = 0.0
+    step = 0.05
+    while not finished.is_set() and waited < timeout:
+        time.sleep(step)
+        waited += step
+
+    return result["granted"]
+
+
+def _collect_calendars(store: EKEventStore, name_filters: list[str] | None) -> tuple[list[object], list[str]]:
+    calendars = store.calendarsForEntityType_(EKEntityTypeEvent)
+    missing: list[str] = []
+
+    if not name_filters:
+        return list(calendars), missing
+
+    lower_filters = [name.lower() for name in name_filters]
+    matched = []
+    remaining = set(lower_filters)
+
+    for cal in calendars:
+        title = str(cal.title())
+        lower = title.lower()
+        if lower in remaining:
+            matched.append(cal)
+            remaining.discard(lower)
+        elif any(lower == candidate or lower.endswith("/" + candidate) for candidate in remaining):
+            matched.append(cal)
+            remaining = {item for item in remaining if item != lower}
+
+    missing.extend([original for original in name_filters if original.lower() in remaining])
+    return matched, missing
+
+
+def _format_datetime(dt: _dt.datetime, all_day: bool) -> tuple[str, str | None, bool]:
+    if all_day:
+        dt_date = dt.astimezone(_dt.timezone.utc).date()
+        return dt_date.strftime("%Y%m%d"), "VALUE=DATE", False
+
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=_dt.timezone.utc)
+
+    offset = dt.utcoffset()
+    if offset == _dt.timedelta(0):
+        return dt.astimezone(_dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ"), None, True
+
+    local = dt.astimezone()
+    tzname = local.tzname() or "UTC"
+    return local.strftime("%Y%m%dT%H%M%S"), f"TZID={tzname}", False
+
+
+def _build_ics_event(event, now_utc: _dt.datetime) -> list[str]:
+    title = _escape_text(str(event.title() or ""))
+    location = _escape_text(str(event.location() or ""))
+    notes = _escape_text(str(event.notes() or ""))
+
+    url = event.URL()
+    url_string = _escape_text(str(url.absoluteString())) if url else ""
+
+    identifier = _escape_text(str(event.calendarItemIdentifier() or event.eventIdentifier() or ""))
+
+    start_dt = _nsdate_to_datetime(event.startDate())
+    end_dt = _nsdate_to_datetime(event.endDate())
+    all_day = bool(event.isAllDay())
+
+    dtstamp = now_utc.strftime("%Y%m%dT%H%M%SZ")
+    dtstart_value, dtstart_param, dtstart_utc = _format_datetime(start_dt, all_day)
+    dtend_value, dtend_param, dtend_utc = _format_datetime(end_dt, all_day)
+
+    lines = ["BEGIN:VEVENT"]
+    if identifier:
+        lines.append(f"UID:{identifier}")
+    lines.append(f"DTSTAMP:{dtstamp}")
+
+    if dtstart_param:
+        lines.append(f"DTSTART;{dtstart_param}:{dtstart_value}")
+    else:
+        lines.append(f"DTSTART:{dtstart_value}")
+
+    if dtend_param:
+        lines.append(f"DTEND;{dtend_param}:{dtend_value}")
+    else:
+        lines.append(f"DTEND:{dtend_value}")
+
+    if title:
+        lines.append(f"SUMMARY:{title}")
+    if location:
+        lines.append(f"LOCATION:{location}")
+    if notes:
+        lines.append(f"DESCRIPTION:{notes}")
+    if url_string:
+        lines.append(f"URL:{url_string}")
+
+    lines.append("END:VEVENT")
+    return lines
+
+
+def export_calendars(store: EKEventStore, calendars: list[object], output_dir: str, start: _dt.datetime, end: _dt.datetime) -> list[dict[str, object]]:
+    os.makedirs(output_dir, exist_ok=True)
+    results: list[dict[str, object]] = []
+    now_utc = _dt.datetime.now(tz=_dt.timezone.utc)
+
+    start_nsdate = _datetime_to_nsdate(start)
+    end_nsdate = _datetime_to_nsdate(end)
+
+    for calendar in calendars:
+        title = str(calendar.title())
+        filename = _sanitize_filename(title) + ".ics"
+        export_path = os.path.join(output_dir, filename)
+
+        predicate = store.predicateForEventsWithStartDate_endDate_calendars_(start_nsdate, end_nsdate, [calendar])
+        events = store.eventsMatchingPredicate_(predicate) or []
+        events = sorted(events, key=lambda ev: ev.startDate())
+
+        lines = [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Aglit AI//EventKit Export 1.0//EN",
+            f"X-WR-CALNAME:{_escape_text(title)}",
+        ]
+
+        source = calendar.source()
+        if source is not None and hasattr(source, "title"):
+            source_title = str(source.title() or "")
+            if source_title:
+                lines.append(f"X-WR-CALDESC:{_escape_text(source_title)}")
+        else:
+            source_title = ""
+
+        for event in events:
+            lines.extend(_build_ics_event(event, now_utc))
+
+        lines.append("END:VCALENDAR")
+
+        with open(export_path, "w", encoding="utf-8") as handle:
+            handle.write("\r\n".join(lines) + "\r\n")
+
+        results.append(
+            {
+                "name": title,
+                "path": os.path.abspath(export_path),
+                "event_count": len(events),
+                "source": source_title,
+            }
+        )
+
+    return results
+
+
+def list_events(store: EKEventStore, calendars: list[object], start: _dt.datetime, end: _dt.datetime, limit: int | None) -> list[dict[str, object]]:
+    start_nsdate = _datetime_to_nsdate(start)
+    end_nsdate = _datetime_to_nsdate(end)
+
+    results: list[dict[str, object]] = []
+
+    for calendar in calendars:
+        predicate = store.predicateForEventsWithStartDate_endDate_calendars_(start_nsdate, end_nsdate, [calendar])
+        events = store.eventsMatchingPredicate_(predicate) or []
+        for event in events:
+            start_dt = _nsdate_to_datetime(event.startDate())
+            end_dt = _nsdate_to_datetime(event.endDate())
+            timezone = None
+            tz = event.timeZone()
+            if tz is not None and hasattr(tz, "name"):
+                timezone = str(tz.name())
+
+            url = event.URL()
+            url_string = str(url.absoluteString()) if url else ""
+
+            results.append(
+                {
+                    "title": str(event.title() or ""),
+                    "calendar": str(calendar.title() or ""),
+                    "start": start_dt.isoformat(),
+                    "end": end_dt.isoformat(),
+                    "location": str(event.location() or ""),
+                    "notes": str(event.notes() or ""),
+                    "url": url_string,
+                    "allDay": bool(event.isAllDay()),
+                    "timezone": timezone,
+                }
+            )
+
+    results.sort(key=lambda item: item["start"])
+
+    if limit is not None and limit > 0:
+        results = results[:limit]
+
+    return results
+
+
+def parse_datetime(value: str | None, default: _dt.datetime) -> _dt.datetime:
+    if not value:
+        return default
+    try:
+        dt = _dt.datetime.fromisoformat(value)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=_dt.timezone.utc)
+        return dt
+    except ValueError:
+        raise ValueError(f"Invalid datetime value: {value}")
+
+
+def create_event(store: EKEventStore, calendar, title: str, start: _dt.datetime, end: _dt.datetime,
+                all_day: bool = False, location: str = "", notes: str = "",
+                alarm_minutes: int | None = None) -> dict[str, object]:
+    """Create a new calendar event"""
+    from EventKit import EKEvent, EKAlarm  # type: ignore
+
+    event = EKEvent.eventWithEventStore_(store)
+    event.setTitle_(title)
+    event.setStartDate_(_datetime_to_nsdate(start))
+    event.setEndDate_(_datetime_to_nsdate(end))
+    event.setAllDay_(all_day)
+    event.setCalendar_(calendar)
+
+    if location:
+        event.setLocation_(location)
+    if notes:
+        event.setNotes_(notes)
+
+    # Add alarm if requested
+    if alarm_minutes is not None and alarm_minutes > 0:
+        alarm = EKAlarm.alarmWithRelativeOffset_(-alarm_minutes * 60)  # negative for "before"
+        event.addAlarm_(alarm)
+
+    # Save the event
+    error = None
+    success = store.saveEvent_span_error_(event, 0, error)  # 0 = this event only
+
+    if not success:
+        error_msg = str(error) if error else "Unknown error"
+        raise RuntimeError(f"Failed to save event: {error_msg}")
+
+    return {
+        "title": str(event.title() or ""),
+        "calendar": str(calendar.title() or ""),
+        "start": _nsdate_to_datetime(event.startDate()).isoformat(),
+        "end": _nsdate_to_datetime(event.endDate()).isoformat(),
+        "location": str(event.location() or ""),
+        "notes": str(event.notes() or ""),
+        "allDay": bool(event.isAllDay()),
+        "event_id": str(event.eventIdentifier() or "")
+    }
+
+
+def _request_contacts_access(store: CNContactStore, timeout: float = 30.0) -> bool:
+    """Request access to Contacts"""
+    status = CNContactStore.authorizationStatusForEntityType_(0)  # 0 = CNEntityTypeContacts
+    if status == CNAuthorizationStatusAuthorized:
+        return True
+    if status in {CNAuthorizationStatusDenied, CNAuthorizationStatusRestricted}:
+        return False
+
+    finished = threading.Event()
+    result = {"granted": False}
+
+    def completion(granted: bool, error: object) -> None:  # type: ignore[override]
+        result["granted"] = bool(granted)
+        finished.set()
+
+    store.requestAccessForEntityType_completionHandler_(0, completion)  # type: ignore[attr-defined]
+
+    waited = 0.0
+    step = 0.05
+    while not finished.is_set() and waited < timeout:
+        time.sleep(step)
+        waited += step
+
+    return result["granted"]
+
+
+def search_contacts(store: CNContactStore, query: str | None = None, limit: int | None = None) -> list[dict[str, object]]:
+    """Search contacts by name, email, or phone"""
+    keys_to_fetch = [
+        CNContactGivenNameKey,
+        CNContactFamilyNameKey,
+        CNContactPhoneNumbersKey,
+        CNContactEmailAddressesKey,
+        CNContactPostalAddressesKey,
+        CNContactOrganizationNameKey,
+        CNContactJobTitleKey,
+        CNContactNoteKey,
+    ]
+
+    contacts_list = []
+
+    # Create fetch request
+    fetch_request = CNContactFetchRequest.alloc().initWithKeysToFetch_(keys_to_fetch)
+
+    # Fetch all contacts
+    error = None
+    success = store.enumerateContactsWithFetchRequest_error_usingBlock_(
+        fetch_request,
+        error,
+        lambda contact, stop: contacts_list.append(contact)
+    )
+
+    if not success:
+        raise RuntimeError(f"Failed to fetch contacts: {error}")
+
+    # Filter contacts if query provided
+    if query:
+        query_lower = query.lower()
+        filtered = []
+        for contact in contacts_list:
+            # Check name
+            given_name = str(contact.givenName() or "").lower()
+            family_name = str(contact.familyName() or "").lower()
+            full_name = f"{given_name} {family_name}".strip()
+
+            if query_lower in full_name:
+                filtered.append(contact)
+                continue
+
+            # Check phone numbers
+            phone_numbers = contact.phoneNumbers()
+            if phone_numbers:
+                for phone in phone_numbers:
+                    phone_value = str(phone.value().stringValue() or "")
+                    if query_lower in phone_value.lower():
+                        filtered.append(contact)
+                        break
+                else:
+                    # Check emails
+                    emails = contact.emailAddresses()
+                    if emails:
+                        for email in emails:
+                            email_value = str(email.value() or "").lower()
+                            if query_lower in email_value:
+                                filtered.append(contact)
+                                break
+
+        contacts_list = filtered
+
+    # Apply limit
+    if limit and limit > 0:
+        contacts_list = contacts_list[:limit]
+
+    # Convert to dict format
+    results = []
+    for contact in contacts_list:
+        # Get phone numbers
+        phones = []
+        phone_numbers = contact.phoneNumbers()
+        if phone_numbers:
+            for phone in phone_numbers:
+                label = str(phone.label() or "other").replace("_$!<", "").replace(">!$_", "")
+                phones.append({
+                    "label": label,
+                    "number": str(phone.value().stringValue() or "")
+                })
+
+        # Get email addresses
+        emails = []
+        email_addresses = contact.emailAddresses()
+        if email_addresses:
+            for email in email_addresses:
+                label = str(email.label() or "other").replace("_$!<", "").replace(">!$_", "")
+                emails.append({
+                    "label": label,
+                    "address": str(email.value() or "")
+                })
+
+        # Get postal addresses
+        addresses = []
+        postal_addresses = contact.postalAddresses()
+        if postal_addresses:
+            for addr in postal_addresses:
+                label = str(addr.label() or "other").replace("_$!<", "").replace(">!$_", "")
+                postal_addr = addr.value()
+                addresses.append({
+                    "label": label,
+                    "street": str(postal_addr.street() or ""),
+                    "city": str(postal_addr.city() or ""),
+                    "state": str(postal_addr.state() or ""),
+                    "postalCode": str(postal_addr.postalCode() or ""),
+                    "country": str(postal_addr.country() or "")
+                })
+
+        # Try to get note, but handle if not fetched
+        note = ""
+        try:
+            note = str(contact.note() or "")
+        except:
+            pass
+
+        results.append({
+            "identifier": str(contact.identifier() or ""),
+            "givenName": str(contact.givenName() or ""),
+            "familyName": str(contact.familyName() or ""),
+            "organizationName": str(contact.organizationName() or ""),
+            "jobTitle": str(contact.jobTitle() or ""),
+            "phoneNumbers": phones,
+            "emailAddresses": emails,
+            "postalAddresses": addresses,
+            "note": note
+        })
+
+    return results
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="EventKit calendar and Contacts bridge")
+    subparsers = parser.add_subparsers(dest="mode", required=True)
+
+    export_parser = subparsers.add_parser("export", help="Export calendars to ICS files")
+    export_parser.add_argument("--calendar", action="append", dest="calendars")
+    export_parser.add_argument("--output-dir", required=True)
+    export_parser.add_argument("--start")
+    export_parser.add_argument("--end")
+
+    list_parser = subparsers.add_parser("list", help="List events for a time range")
+    list_parser.add_argument("--calendar", action="append", dest="calendars")
+    list_parser.add_argument("--start")
+    list_parser.add_argument("--end")
+    list_parser.add_argument("--limit", type=int)
+
+    create_parser = subparsers.add_parser("create", help="Create a new calendar event")
+    create_parser.add_argument("--calendar", dest="calendar")
+    create_parser.add_argument("--title", required=True)
+    create_parser.add_argument("--start", required=True)
+    create_parser.add_argument("--end", required=True)
+    create_parser.add_argument("--all-day", action="store_true")
+    create_parser.add_argument("--location", default="")
+    create_parser.add_argument("--notes", default="")
+    create_parser.add_argument("--alarm-minutes", type=int)
+
+    contacts_parser = subparsers.add_parser("contacts", help="Search contacts")
+    contacts_parser.add_argument("--query", help="Search query (name, email, or phone)")
+    contacts_parser.add_argument("--limit", type=int, help="Maximum number of results")
+
+    args = parser.parse_args()
+
+    # Handle contacts mode separately (uses CNContactStore instead of EKEventStore)
+    if args.mode == "contacts":
+        contact_store = CNContactStore.alloc().init()
+        if not _request_contacts_access(contact_store):
+            raise PermissionError("Contacts access was not granted. Please allow access to Contacts data.")
+
+        contacts_results = search_contacts(contact_store, args.query, args.limit)
+        result = {"contacts": contacts_results, "count": len(contacts_results)}
+
+        sys.stdout.write(json.dumps(result, ensure_ascii=False))
+        sys.stdout.flush()
+        return 0
+
+    # Calendar modes (use EKEventStore)
+    store = EKEventStore.alloc().init()
+    if not _request_access(store):
+        raise PermissionError("Calendar access was not granted. Please allow access to Calendar data.")
+
+    if args.mode == "create":
+        # Create event mode
+        calendar_filter = [args.calendar] if args.calendar else None
+        calendars, missing = _collect_calendars(store, calendar_filter)
+
+        if len(calendars) == 0:
+            if calendar_filter:
+                raise ValueError(f"Calendar not found: {args.calendar}")
+            else:
+                raise ValueError("No calendars available")
+
+        calendar = calendars[0]  # Use first matched calendar
+
+        start = parse_datetime(args.start, None)
+        end = parse_datetime(args.end, None)
+
+        if start is None:
+            raise ValueError("Invalid start datetime")
+        if end is None:
+            raise ValueError("Invalid end datetime")
+        if start >= end:
+            raise ValueError("Start datetime must be before end datetime")
+
+        event_data = create_event(
+            store,
+            calendar,
+            args.title,
+            start,
+            end,
+            all_day=args.all_day,
+            location=args.location,
+            notes=args.notes,
+            alarm_minutes=args.alarm_minutes
+        )
+
+        result = {
+            "event": event_data,
+            "calendar_used": args.calendar if args.calendar else str(calendar.title())
+        }
+    else:
+        # Export/list modes
+        calendars, missing = _collect_calendars(store, args.calendars if getattr(args, "calendars", None) else None)
+
+        start = parse_datetime(getattr(args, "start", None), DEFAULT_START)
+        end = parse_datetime(getattr(args, "end", None), DEFAULT_END)
+
+        if start >= end:
+            raise ValueError("Start datetime must be before end datetime")
+
+        if args.mode == "export":
+            exported = export_calendars(store, calendars, args.output_dir, start, end)
+            result = {"exported": exported, "missing": missing}
+        else:
+            events = list_events(store, calendars, start, end, args.limit)
+            result = {"events": events, "missing": missing}
+
+    sys.stdout.write(json.dumps(result, ensure_ascii=False))
+    sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as exc:  # noqa: BLE001
+        payload = {"error": str(exc)}
+        sys.stdout.write(json.dumps(payload, ensure_ascii=False))
+        sys.stdout.flush()
+        raise

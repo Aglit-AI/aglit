@@ -2,16 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { BaseAppleTool } from '../../base-apple-tool';
 import { AppleScriptContext } from '../../types';
 import { EXECUTION_TIMEOUTS } from '../../constants';
-import {
-  ContactAddress,
-  ContactEmail,
-  ContactDetails as SqlContactDetails,
-  ContactPhone,
-  ContactSummary as SqlContactSummary,
-  getContactDetailsByQuery as getContactDetailsFromDb,
-  listContacts as listContactsFromDb,
-  searchContacts as searchContactsFromDb
-} from './contacts-sqlite';
+import { searchContacts as searchContactsBridge, ContactRecord } from './contacts-bridge';
 
 /**
  * Tool for managing contacts via macOS Contacts app
@@ -118,21 +109,25 @@ export class ContactsTool extends BaseAppleTool {
     }
 
     try {
-      const results = searchContactsFromDb(query.trim(), limit);
+      const result = await searchContactsBridge({ query: query.trim(), limit });
 
-      if (results.length === 0) {
+      if (result.error) {
+        return this.formatErrorResult(`Failed to search contacts: ${result.error}`);
+      }
+
+      if (!result.data || result.data.contacts.length === 0) {
         return this.formatSuccessResult(
           `📇 **Contacts Search**\n\nNo contacts found matching \`${query.trim()}\``,
           { results: [] }
         );
       }
 
-      const message = this.buildSummaryMarkdown('📇 **Contacts Search Results**', results);
-      return this.formatSuccessResult(message, { results });
+      const message = this.buildSummaryMarkdown('📇 **Contacts Search Results**', result.data.contacts);
+      return this.formatSuccessResult(message, { results: result.data.contacts });
     } catch (error: any) {
-      console.error('❌ [ContactsTool] Database search failed:', error);
+      console.error('❌ [ContactsTool] Search failed:', error);
       return this.formatErrorResult(
-        'Failed to search contacts via the macOS Contacts database',
+        'Failed to search contacts',
         error instanceof Error ? error.message : error
       );
     }
@@ -198,20 +193,25 @@ export class ContactsTool extends BaseAppleTool {
     }
 
     try {
-      const contact = getContactDetailsFromDb(query.trim());
+      const result = await searchContactsBridge({ query: query.trim(), limit: 1 });
 
-      if (!contact) {
+      if (result.error) {
+        return this.formatErrorResult(`Failed to get contact details: ${result.error}`);
+      }
+
+      if (!result.data || result.data.contacts.length === 0) {
         return this.formatSuccessResult(
           `📇 **Contact Details**\n\nNo contact found matching \`${query.trim()}\``
         );
       }
 
+      const contact = result.data.contacts[0];
       const detailsMarkdown = this.buildContactDetailsMarkdown(contact);
       return this.formatSuccessResult(`📇 **Contact Details**\n\n${detailsMarkdown}`, { contact });
     } catch (error: any) {
       console.error('❌ [ContactsTool] Failed to retrieve contact details:', error);
       return this.formatErrorResult(
-        'Failed to load contact details from the macOS Contacts database',
+        'Failed to load contact details',
         error instanceof Error ? error.message : error
       );
     }
@@ -219,24 +219,28 @@ export class ContactsTool extends BaseAppleTool {
 
   private async listAllContacts(limit: number): Promise<CallToolResult> {
     try {
-      const contacts = listContactsFromDb(limit);
+      const result = await searchContactsBridge({ limit });
 
-      if (contacts.length === 0) {
+      if (result.error) {
+        return this.formatErrorResult(`Failed to list contacts: ${result.error}`);
+      }
+
+      if (!result.data || result.data.contacts.length === 0) {
         return this.formatSuccessResult('📇 **All Contacts**\n\nNo contacts found.', { results: [] });
       }
 
-      const message = this.buildSummaryMarkdown('📇 **All Contacts**', contacts);
-      return this.formatSuccessResult(message, { results: contacts });
+      const message = this.buildSummaryMarkdown('📇 **All Contacts**', result.data.contacts);
+      return this.formatSuccessResult(message, { results: result.data.contacts });
     } catch (error: any) {
       console.error('❌ [ContactsTool] Failed to list contacts:', error);
       return this.formatErrorResult(
-        'Failed to list contacts via the macOS Contacts database',
+        'Failed to list contacts',
         error instanceof Error ? error.message : error
       );
     }
   }
 
-  private buildSummaryMarkdown(title: string, contacts: SqlContactSummary[]): string {
+  private buildSummaryMarkdown(title: string, contacts: ContactRecord[]): string {
     const lines: string[] = [title, ''];
     for (const contact of contacts) {
       lines.push(this.buildSummaryLine(contact));
@@ -244,25 +248,29 @@ export class ContactsTool extends BaseAppleTool {
     return lines.join('\n');
   }
 
-  private buildSummaryLine(contact: SqlContactSummary): string {
+  private buildSummaryLine(contact: ContactRecord): string {
+    const displayName = [contact.givenName, contact.familyName].filter(Boolean).join(' ') || 'Unnamed Contact';
+
     const descriptorParts: string[] = [];
     if (contact.jobTitle) {
       descriptorParts.push(contact.jobTitle);
     }
-    if (contact.organization) {
-      descriptorParts.push(contact.organization);
+    if (contact.organizationName) {
+      descriptorParts.push(contact.organizationName);
     }
 
     const header = descriptorParts.length > 0
-      ? `**${contact.displayName}** — ${descriptorParts.join(', ')}`
-      : `**${contact.displayName}**`;
+      ? `**${displayName}** — ${descriptorParts.join(', ')}`
+      : `**${displayName}**`;
 
     const detailParts: string[] = [];
-    if (contact.primaryPhone) {
-      detailParts.push(`Phone: ${this.formatPhoneValue(contact.primaryPhone)}`);
+    if (contact.phoneNumbers.length > 0) {
+      const primaryPhone = contact.phoneNumbers[0];
+      detailParts.push(`Phone: ${primaryPhone.number}`);
     }
-    if (contact.primaryEmail) {
-      detailParts.push(`Email: ${this.formatEmailValue(contact.primaryEmail)}`);
+    if (contact.emailAddresses.length > 0) {
+      const primaryEmail = contact.emailAddresses[0];
+      detailParts.push(`Email: ${primaryEmail.address}`);
     }
 
     const lines = [`- ${header}`];
@@ -273,47 +281,58 @@ export class ContactsTool extends BaseAppleTool {
     return lines.join('\n');
   }
 
-  private buildContactDetailsMarkdown(contact: SqlContactDetails): string {
+  private buildContactDetailsMarkdown(contact: ContactRecord): string {
     const lines: string[] = [];
 
-    lines.push(`**Name:** ${contact.displayName}`);
+    const displayName = [contact.givenName, contact.familyName].filter(Boolean).join(' ') || 'Unnamed Contact';
+    lines.push(`**Name:** ${displayName}`);
 
-    if (contact.nickname) {
-      lines.push(`**Nickname:** ${contact.nickname}`);
-    }
-
-    if (contact.jobTitle || contact.organization) {
+    if (contact.jobTitle || contact.organizationName) {
       const details: string[] = [];
       if (contact.jobTitle) {
         details.push(contact.jobTitle);
       }
-      if (contact.organization) {
-        details.push(contact.organization);
+      if (contact.organizationName) {
+        details.push(contact.organizationName);
       }
       lines.push(`**Organization:** ${details.join(', ')}`);
     }
 
-    if (contact.phones.length > 0) {
+    if (contact.phoneNumbers.length > 0) {
       lines.push('');
       lines.push('**Phones:**');
-      for (const phone of contact.phones) {
-        lines.push(`- ${this.formatPhoneValue(phone)}`);
+      for (const phone of contact.phoneNumbers) {
+        const label = this.formatLabel(phone.label) || 'Phone';
+        lines.push(`- ${label}: ${phone.number}`);
       }
     }
 
-    if (contact.emails.length > 0) {
+    if (contact.emailAddresses.length > 0) {
       lines.push('');
       lines.push('**Emails:**');
-      for (const email of contact.emails) {
-        lines.push(`- ${this.formatEmailValue(email)}`);
+      for (const email of contact.emailAddresses) {
+        const label = this.formatLabel(email.label) || 'Email';
+        lines.push(`- ${label}: ${email.address}`);
       }
     }
 
-    if (contact.addresses.length > 0) {
+    if (contact.postalAddresses.length > 0) {
       lines.push('');
       lines.push('**Addresses:**');
-      for (const address of contact.addresses) {
-        lines.push(`- ${this.formatAddressLine(address)}`);
+      for (const address of contact.postalAddresses) {
+        const label = this.formatLabel(address.label) || 'Address';
+        const components = [
+          address.street,
+          address.city,
+          address.state,
+          address.postalCode,
+          address.country
+        ]
+          .map(part => part.trim())
+          .filter(part => part.length > 0);
+
+        const addressStr = components.length > 0 ? components.join(', ') : '—';
+        lines.push(`- ${label}: ${addressStr}`);
       }
     }
 
@@ -326,36 +345,6 @@ export class ContactsTool extends BaseAppleTool {
     }
 
     return lines.join('\n');
-  }
-
-  private formatPhoneValue(phone: ContactPhone): string {
-    const label = this.formatLabel(phone.label);
-    const base = label ? `${label}: ${phone.number}` : phone.number;
-    return phone.isPrimary ? `${base} (primary)` : base;
-  }
-
-  private formatEmailValue(email: ContactEmail): string {
-    const label = this.formatLabel(email.label);
-    const base = label ? `${label}: ${email.address}` : email.address;
-    return email.isPrimary ? `${base} (primary)` : base;
-  }
-
-  private formatAddressLine(address: ContactAddress): string {
-    const label = this.formatLabel(address.label) ?? 'Address';
-    const components = [
-      address.street,
-      address.subLocality,
-      address.city,
-      address.state,
-      address.postalCode,
-      address.country
-    ]
-      .map(part => (part ?? '').trim())
-      .filter(part => part.length > 0);
-
-    const base = components.length > 0 ? components.join(', ') : '—';
-    const primarySuffix = address.isPrimary ? ' (primary)' : '';
-    return `${label}${primarySuffix}: ${base}`;
   }
 
   private formatLabel(label: string | null): string | null {
