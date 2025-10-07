@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 // Import path-to-regexp for parameter matching (v6.x ES6 modules)
-import { pathToRegexp, type Keys, type Key } from 'path-to-regexp';
+import { pathToRegexp, type Key } from 'path-to-regexp';
 
 export interface RouteDefinition {
   path: string;
@@ -15,11 +15,16 @@ export interface RouteDefinition {
  * Global route registry that manages all routes from all BaseRouter instances.
  * Provides a single source of truth for both REST and IPC routing.
  */
+type RouteKey = { type: Key['type']; name: string };
+type RouteKeys = RouteKey[];
+
+type PathToRegexpResult = RegExp | { regexp: RegExp; keys?: RouteKeys };
+
 export class RouteRegistry {
   private static instance: RouteRegistry;
   private routes = new Map<string, RouteDefinition>();
   // Cache compiled regexes for performance
-  private compiledRoutes = new Map<string, { regex: RegExp; keys: Keys }>();
+  private compiledRoutes = new Map<string, { regex: RegExp; keys: RouteKeys }>();
 
   static getInstance(): RouteRegistry {
     if (!RouteRegistry.instance) {
@@ -36,7 +41,7 @@ export class RouteRegistry {
     this.routes.set(key, definition);
 
     // Compile the regex for parameter matching and cache it
-    const compiled = pathToRegexp(path);
+    const compiled = pathToRegexp(path) as PathToRegexpResult;
 
     // Support both legacy (object) and future (RegExp) return shapes
     const regex = compiled instanceof RegExp ? compiled : compiled?.regexp;
@@ -46,13 +51,13 @@ export class RouteRegistry {
       throw new Error(`Failed to compile route pattern: ${path}`);
     }
 
-    const fallbackKeys: Keys = Array.from(path.matchAll(/[:*]([A-Za-z0-9_-]+)/g)).map(match => ({
-      type: match[0].startsWith('*') ? 'wildcard' : 'param',
+    const fallbackKeys: RouteKeys = Array.from(path.matchAll(/[:*]([A-Za-z0-9_-]+)/g)).map(match => ({
+      type: match[0].startsWith('*') ? ('wildcard' as RouteKey['type']) : ('param' as RouteKey['type']),
       name: match[1],
-    })) as unknown as Keys;
+    }));
 
-    const keys: Keys = Array.isArray(extractedKeys) && extractedKeys.length > 0
-      ? (extractedKeys as Keys)
+    const keys: RouteKeys = Array.isArray(extractedKeys) && extractedKeys.length > 0
+      ? extractedKeys
       : fallbackKeys;
 
     this.compiledRoutes.set(key, { regex, keys });
@@ -109,7 +114,7 @@ export class RouteRegistry {
         if (match) {
           // Extract parameters from the match
           const params: Record<string, string> = {};
-          compiled.keys.forEach((key: Key, index: number) => {
+          compiled.keys.forEach((key: RouteKey, index: number) => {
             const paramValue = match[index + 1];
             if (paramValue !== undefined) {
               const paramName = typeof key.name === 'string' ? key.name : String(key.name);
