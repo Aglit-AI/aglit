@@ -54,6 +54,7 @@ export function DetailPanel<T>({
   loading = false,
   title,
   subtitle,
+  subtitleClassName,
   quickActions = [],
   renderHeader,
   headerPaddingClassName = 'px-12 sm:px-16 lg:px-20',
@@ -106,6 +107,7 @@ export function DetailPanel<T>({
         <DetailHeader
           title={title || 'Details'}
           subtitle={subtitle}
+          subtitleClassName={subtitleClassName}
           actions={actions}
           quickActions={quickActions}
           className={headerPaddingClassName}

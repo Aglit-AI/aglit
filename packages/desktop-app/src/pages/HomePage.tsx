@@ -3,9 +3,9 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import analyticsService from '@/analytics';
 import { AgentSessionDialog } from '@/components/AgentSessionDialog';
 import api from '@/hooks/api';
+import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
-import type { Agent } from '@/stores/agentStore';
 import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
 import { Sparkles } from 'lucide-react';
 
@@ -283,11 +283,10 @@ const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
       agents.filter(agent => {
         if (!agent?.id) return false;
         // Exclude hidden agents and agent/tool builders (covered by hero CTAs)
-        // Agent Builder UUID: af7b3c4d-2e15-4a8f-9b1c-8d4e5f6a7b8c
-        // Tool Builder UUID: e1b7c8d9-6059-7ec2-df50-2b8c9d0e1f2a
-        return !agent.id.startsWith('hidden-') &&
-               agent.id !== AGENT_BUILDER_ID &&
-               agent.id !== TOOL_BUILDER_ID;
+        return agent.id !== AGENT_BUILDER_ID &&
+               agent.id !== TOOL_BUILDER_ID &&
+               agent.id !== 'root-agent' &&
+               agent.id !== 'aglit-ai-developer';
       }),
     [agents]
   );

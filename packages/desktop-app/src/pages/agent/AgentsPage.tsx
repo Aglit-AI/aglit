@@ -1626,6 +1626,7 @@ const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConf
             loading={agentLoading}
             title={current?.name || 'Agent'}
             subtitle={current?.shortDescription || 'AI Agent Configuration'}
+            subtitleClassName="text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed line-clamp-2"
             quickActions={current ? [
               {
                 id: 'clone',

@@ -1,5 +1,4 @@
 import react from '@vitejs/plugin-react-swc'
-import path from 'path'
 import { defineConfig } from 'vite'
 
 // https://vitejs.dev/config/
@@ -19,7 +18,6 @@ export default defineConfig(({ mode }) => ({
   },
   resolve: {
     alias: {
-      '@aglit-ai/shared-ui': path.resolve(__dirname, '../shared-ui/src')
     }
   },
   define: {

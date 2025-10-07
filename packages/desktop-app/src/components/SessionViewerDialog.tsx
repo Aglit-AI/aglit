@@ -1,6 +1,5 @@
 import { AgentConfig, SessionConversation, SessionPausedAction } from '@aglit-ai/types';
-import { useVirtualizer } from '@tanstack/react-virtual';
-import { Bot, ChevronDown, ChevronUp, MessageCircle, Send, Wrench, X } from 'lucide-react';
+import { Bot, Check, ChevronDown, ChevronUp, Copy, Download, MessageCircle, Send, Sparkles, Wrench, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
@@ -9,6 +8,8 @@ import { dedupeToolExecutions } from '../utils/toolExecutionUtils';
 import { EnhancementSummaryCard } from './EnhancementSummaryCard';
 import { BuilderHighlight, LiveTestPanel } from './LiveTestPanel';
 import MarkdownRenderer from './MarkdownRenderer';
+import { Dialog } from './Dialog';
+import { GradientButton } from './GradientButton';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { DelegationRecord } from '../stores/delegationStore';
 
@@ -61,6 +62,9 @@ interface SessionViewerDialogProps {
   onRejectTool?: (toolExecutionId: string) => Promise<void>;
   currentSessionId?: string;
   onNavigateToSession?: (sessionId: string, agentId?: string) => void;
+  onRequestAgentImprovement?: (options: { additionalNotes: string; startDirectory: string | null }) => Promise<void> | void;
+  defaultImproveStartDirectory?: string | null;
+  showImproveAgentButton?: boolean;
 }
 
 export function SessionViewerDialog({
@@ -93,14 +97,18 @@ export function SessionViewerDialog({
   delegationConnections = { parent: null, children: [] },
   currentSessionId,
   onNavigateToSession,
+  onRequestAgentImprovement,
+  defaultImproveStartDirectory,
+  showImproveAgentButton = true,
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
   const [showRawJson, setShowRawJson] = useState<Set<number>>(new Set());
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
+  const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const wasAtBottomRef = useRef(true);
-  const mutationObserverRef = useRef<MutationObserver | null>(null);
 
   const latestAssistantMessage = useMemo(() => {
     if (!session?.messages) {
@@ -149,6 +157,8 @@ export function SessionViewerDialog({
     items.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
     return items;
   }, [isOpen, session]);
+
+  const filteredTimeline = timelineItems;
 
   const lastTimelineEntry = timelineItems.length > 0 ? timelineItems[timelineItems.length - 1] : null;
 
@@ -212,9 +222,27 @@ export function SessionViewerDialog({
     };
   }, [isOpen]);
 
-  // Auto-scroll to bottom when messages or tools update (only if user is already at bottom)
+  // Scroll to bottom once when the dialog opens
   useEffect(() => {
-    if (!isOpen || !session || !scrollContainerRef.current) {
+    if (!isOpen || !scrollContainerRef.current) {
+      return;
+    }
+
+    const rafId = requestAnimationFrame(() => {
+      const container = scrollContainerRef.current;
+      if (!container) {
+        return;
+      }
+      container.scrollTop = container.scrollHeight - container.clientHeight;
+      wasAtBottomRef.current = true;
+    });
+
+    return () => cancelAnimationFrame(rafId);
+  }, [isOpen]);
+
+  // Auto-scroll while streaming when the user stays near the bottom
+  useEffect(() => {
+    if (!isOpen || !isStreaming || !scrollContainerRef.current) {
       return undefined;
     }
 
@@ -228,107 +256,12 @@ export function SessionViewerDialog({
         return;
       }
 
-      const targetScrollTop = container.scrollHeight - container.clientHeight;
-      if (Math.abs(container.scrollTop - targetScrollTop) > 1) {
-        container.scrollTop = targetScrollTop;
-      }
+      container.scrollTop = container.scrollHeight - container.clientHeight;
+      wasAtBottomRef.current = true;
     });
 
     return () => cancelAnimationFrame(rafId);
-  }, [session?.messages, session?.toolExecutions, streamingOutput, isOpen]);
-
-  useEffect(() => {
-    if (!isOpen) {
-      return () => {};
-    }
-
-    const container = scrollContainerRef.current;
-    if (!container) {
-      return () => {};
-    }
-
-    const observer = new MutationObserver(() => {
-      if (!wasAtBottomRef.current) {
-        return;
-      }
-      requestAnimationFrame(() => {
-        const target = scrollContainerRef.current;
-        if (!target) return;
-        target.scrollTop = target.scrollHeight - target.clientHeight;
-      });
-    });
-
-    observer.observe(container, {
-      childList: true,
-      subtree: true
-    });
-
-    mutationObserverRef.current = observer;
-
-    return () => {
-      observer.disconnect();
-      if (mutationObserverRef.current === observer) {
-        mutationObserverRef.current = null;
-      }
-    };
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (!isOpen) {
-      return undefined;
-    }
-
-    const wasAtBottom = wasAtBottomRef.current;
-    const rafId = requestAnimationFrame(() => {
-      const container = scrollContainerRef.current;
-      if (!container || !wasAtBottom) return;
-      container.scrollTop = container.scrollHeight - container.clientHeight;
-    });
-
-    const timeoutId = window.setTimeout(() => {
-      const container = scrollContainerRef.current;
-      if (!container || !wasAtBottomRef.current) return;
-      container.scrollTop = container.scrollHeight - container.clientHeight;
-    }, 120);
-
-    return () => {
-      cancelAnimationFrame(rafId);
-      clearTimeout(timeoutId);
-    };
-  }, [
-    isOpen,
-    session?.messages?.length,
-    session?.toolExecutions?.length,
-    expandedTools.size,
-    expandedArgs.size,
-    showRawJson.size,
-    streamingOutput
-  ]);
-
-  // Ensure we always follow the latest output while the dialog is open
-  useEffect(() => {
-    if (!isOpen || !scrollContainerRef.current) {
-      return undefined;
-    }
-
-    const shouldForceScroll = isStreaming || wasAtBottomRef.current;
-    if (!shouldForceScroll) {
-      return undefined;
-    }
-
-    const rafId = requestAnimationFrame(() => {
-      const container = scrollContainerRef.current;
-      if (!container) {
-        return;
-      }
-      if (!isStreaming && !wasAtBottomRef.current) {
-        return;
-      }
-      container.scrollTop = container.scrollHeight - container.clientHeight;
-    });
-
-    return () => cancelAnimationFrame(rafId);
-  }, [isOpen, isStreaming, session?.messages?.length, session?.toolExecutions?.length, streamingOutput]);
+  }, [isOpen, isStreaming, filteredTimeline.length, streamingOutput]);
 
   useEffect(() => {
     if (!session?.messages) {
@@ -501,27 +434,85 @@ export function SessionViewerDialog({
     return null;
   }
 
-  const filteredTimeline = timelineItems;
   const providerLabel = session.metadata.provider || 'unknown';
   const isCodexProvider = providerLabel.toLowerCase() === 'codex';
   const modelLabel = session.metadata.model ?? 'default';
 
-  const estimateTimelineItemSize = useCallback((index: number) => {
-    const item = filteredTimeline[index];
-    if (!item) {
-      return 220;
+  const exportPayload = useMemo(() => {
+    if (!session) {
+      return null;
     }
-    return item.type === 'tool' ? 260 : 220;
-  }, [filteredTimeline]);
 
-  const timelineVirtualizer = useVirtualizer({
-    count: filteredTimeline.length,
-    getScrollElement: () => scrollContainerRef.current,
-    estimateSize: estimateTimelineItemSize,
-    overscan: 8,
-  });
+    return {
+      exportedAt: new Date().toISOString(),
+      provider: providerLabel,
+      model: modelLabel,
+      session,
+      streamingOutput: streamingOutput && streamingOutput.trim().length > 0 ? streamingOutput : undefined,
+    };
+  }, [session, providerLabel, modelLabel, streamingOutput]);
 
-  const virtualTimelineItems = timelineVirtualizer.getVirtualItems();
+  const exportJson = useMemo(() => (
+    exportPayload ? JSON.stringify(exportPayload, null, 2) : null
+  ), [exportPayload]);
+
+  useEffect(() => {
+    if (!isExportDialogOpen) {
+      setCopyStatus('idle');
+    }
+  }, [isExportDialogOpen]);
+
+  const computedDefaultImproveStartDirectory = useMemo(() => {
+    if (defaultImproveStartDirectory && defaultImproveStartDirectory.trim().length > 0) {
+      return defaultImproveStartDirectory.trim();
+    }
+    const projectPath = session.metadata?.project;
+    if (projectPath && projectPath.trim().length > 0) {
+      return projectPath.trim();
+    }
+    if (import.meta.env?.DEV) {
+      return '/Users/allen/Projects/aglit-ai';
+    }
+    return '';
+  }, [defaultImproveStartDirectory, session.metadata?.project]);
+
+  const handleCopyExport = useCallback(async () => {
+    if (!exportJson) {
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(exportJson);
+      setCopyStatus('copied');
+      setTimeout(() => setCopyStatus('idle'), 2000);
+    } catch (error) {
+      console.error('❌ [SessionViewerDialog] Failed to copy export JSON:', error);
+      setCopyStatus('error');
+      setTimeout(() => setCopyStatus('idle'), 2500);
+    }
+  }, [exportJson]);
+
+  const handleDownloadExport = useCallback(() => {
+    if (!exportJson || !session) {
+      return;
+    }
+
+    try {
+      const blob = new Blob([exportJson], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `session-${session.id}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('❌ [SessionViewerDialog] Failed to download session export:', error);
+      setCopyStatus('error');
+      setTimeout(() => setCopyStatus('idle'), 2500);
+    }
+  }, [exportJson, session]);
 
   const renderTimelineItem = (
     item: { type: 'message' | 'tool'; timestamp: Date; data: any },
@@ -875,8 +866,9 @@ export function SessionViewerDialog({
   };
 
   const content = (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-2 sm:p-4">
-      <div className={`relative w-full ${builderType ? 'max-w-6xl' : 'max-w-4xl'} max-h-[95vh] sm:max-h-[90vh] ${builderType ? 'flex flex-col lg:flex-row lg:items-stretch gap-2 sm:gap-4' : ''}`}>
+    <>
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-2 sm:p-4">
+        <div className={`relative w-full ${builderType ? 'max-w-6xl' : 'max-w-4xl'} max-h-[95vh] sm:max-h-[90vh] ${builderType ? 'flex flex-col lg:flex-row lg:items-stretch gap-2 sm:gap-4' : ''}`}>
         {/* Main Dialog */}
         <div className={`bg-slate-900 rounded-2xl shadow-2xl border border-slate-700 flex flex-col overflow-hidden ${builderType ? 'order-1 lg:order-2 flex-1 min-h-0' : 'w-full max-h-[95vh] sm:max-h-[90vh]'}`}>
         {/* Header */}
@@ -900,7 +892,38 @@ export function SessionViewerDialog({
               </div>
             </div>
             <div className="flex w-full flex-col gap-3 lg:w-72 lg:flex-shrink-0 lg:items-end">
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-2">
+                {showImproveAgentButton && onRequestAgentImprovement ? (
+                  <GradientButton
+                    onClick={() => {
+                      void Promise.resolve(onRequestAgentImprovement({
+                        additionalNotes: '',
+                        startDirectory: computedDefaultImproveStartDirectory || null
+                      })).catch(() => undefined);
+                    }}
+                    variant="secondary"
+                    size="sm"
+                    className="min-w-[110px]"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Sparkles size={16} />
+                      <span>Enhance</span>
+                    </span>
+                  </GradientButton>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setIsExportDialogOpen(true)}
+                  disabled={!exportJson}
+                  className={`inline-flex items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-800/40 px-3 py-2 text-xs font-semibold text-slate-200 transition-colors ${
+                    exportJson
+                      ? 'hover:bg-slate-800/70 focus:outline-none focus:ring-2 focus:ring-blue-500/40'
+                      : 'opacity-40 cursor-not-allowed'
+                  }`}
+                >
+                  <Download size={16} />
+                  <span className="hidden sm:inline">Export</span>
+                </button>
                 <button
                   onClick={onClose}
                   className="p-2 rounded-lg hover:bg-slate-800 transition-colors"
@@ -999,34 +1022,15 @@ export function SessionViewerDialog({
 
           {filteredTimeline.length > 0 ? (
             <>
-              <div
-                style={{
-                  height: timelineVirtualizer.getTotalSize(),
-                  position: 'relative',
-                }}
-              >
-                {virtualTimelineItems.map(virtualRow => {
-                  const item = filteredTimeline[virtualRow.index];
-                  if (!item) {
-                    return null;
-                  }
-
+              <div>
+                {filteredTimeline.map((item, index) => {
                   const itemKey = item.type === 'message'
-                    ? `message-${virtualRow.index}`
-                    : `tool-${virtualRow.index}`;
+                    ? `message-${index}-${item.timestamp.getTime()}`
+                    : `tool-${index}-${item.timestamp.getTime()}`;
 
                   return (
-                    <div
-                      key={itemKey}
-                      ref={timelineVirtualizer.measureElement}
-                      data-index={virtualRow.index}
-                      className="absolute left-0 w-full"
-                      style={{
-                        transform: `translateY(${virtualRow.start}px)`,
-                        willChange: 'transform',
-                      }}
-                    >
-                      {renderTimelineItem(item, virtualRow.index)}
+                    <div key={itemKey}>
+                      {renderTimelineItem(item, index)}
                     </div>
                   );
                 })}
@@ -1145,7 +1149,55 @@ export function SessionViewerDialog({
           </div>
         )}
       </div>
-    </div>
+      </div>
+      <Dialog
+        isOpen={isExportDialogOpen}
+        onClose={() => setIsExportDialogOpen(false)}
+        title="Export Session"
+        maxWidth="4xl"
+      >
+        {exportJson ? (
+          <div className="flex flex-col gap-4">
+            <p className="text-sm text-blue-100/80">
+              Download or copy a JSON snapshot of this session, including messages, tool executions, and metadata.
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={handleDownloadExport}
+                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-4 py-2 text-sm font-semibold text-white shadow-[0_0_20px_rgba(59,130,246,0.35)] hover:shadow-[0_0_32px_rgba(59,130,246,0.55)] transition-all"
+              >
+                <Download size={16} />
+                Download JSON
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyExport}
+                className={`inline-flex items-center gap-2 rounded-lg border border-blue-400/30 px-4 py-2 text-sm font-semibold transition-all ${
+                  copyStatus === 'copied'
+                    ? 'bg-emerald-500/20 text-emerald-200'
+                    : copyStatus === 'error'
+                      ? 'bg-rose-500/20 text-rose-200'
+                      : 'bg-slate-900/40 text-blue-100 hover:bg-slate-800/60'
+                }`}
+              >
+                {copyStatus === 'copied' ? <Check size={16} /> : <Copy size={16} />}
+                {copyStatus === 'copied' ? 'Copied!' : copyStatus === 'error' ? 'Copy Failed' : 'Copy to Clipboard'}
+              </button>
+            </div>
+            <div className="rounded-lg border border-blue-400/20 bg-slate-950/60">
+              <pre className="max-h-[400px] overflow-auto whitespace-pre-wrap p-4 text-xs text-blue-100/90">
+                {exportJson}
+              </pre>
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm text-blue-100/80">
+            Session data is not available to export.
+          </p>
+        )}
+      </Dialog>
+    </>
   );
 
   return ReactDOM.createPortal(content, document.body);

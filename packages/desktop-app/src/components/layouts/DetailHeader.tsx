@@ -7,6 +7,7 @@ import { ActionConfig, QuickAction } from './types';
 interface DetailHeaderProps {
   title: string;
   subtitle?: string;
+  subtitleClassName?: string;
   actions?: ActionConfig[];
   quickActions?: QuickAction[];
   children?: React.ReactNode;
@@ -19,6 +20,7 @@ interface DetailHeaderProps {
 export function DetailHeader({
   title,
   subtitle,
+  subtitleClassName,
   actions = [],
   quickActions = [],
   children,
@@ -51,7 +53,7 @@ export function DetailHeader({
             )}
           </div>
           {subtitle && (
-            <p className="text-neutral-600 dark:text-neutral-400 text-sm">
+            <p className={subtitleClassName || 'text-neutral-600 dark:text-neutral-400 text-sm'}>
               {subtitle}
             </p>
           )}
