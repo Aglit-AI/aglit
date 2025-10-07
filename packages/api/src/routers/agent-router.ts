@@ -1380,7 +1380,13 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         }
 
         const aglitCliPath = PathManager.getAglitCliPath();
-        if (!['claude', 'codex'].includes(effectiveProvider)) {
+        const providerArgTokens: string[] = [];
+
+        if (effectiveProvider === 'claude') {
+          providerArgTokens.push('--print', '--output-format', 'stream-json', '--verbose');
+        } else if (effectiveProvider === 'codex') {
+          providerArgTokens.push('--experimental-json');
+        } else {
           throw new Error(`Unknown provider: ${effectiveProvider}`);
         }
 
@@ -1393,8 +1399,12 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           '--session',
           actualSessionId,
           '--one-shot',
-          effectiveQuery
+          query
         ];
+
+        if (providerArgTokens.length > 0) {
+          spawnArgs.push('--args', providerArgTokens.join(' '));
+        }
 
         const appPath = PathManager.getAppInstallationPath();
 
@@ -1549,9 +1559,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           AGLIT_SESSION_PATH: sessionPath,
           AGLIT_SESSION_ID: actualSessionId,
           AGLIT_AI_PATH: appPath,
-          AGLIT_SESSION_PATH_OVERRIDE: sessionPath,
-          AGLIT_ONE_SHOT_RAW_PROMPT: '1',
-          AGLIT_ONE_SHOT_JSON: '1',
           AGLIT_MCP_USE_LOCAL_SERVICES: '1',
           IS_AGLIT_DESKTOP_APP_SESSION: 'true', // Flag for MCP server to detect desktop sessions
           // Disable buffering for real-time output

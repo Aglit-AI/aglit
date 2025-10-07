@@ -177,7 +177,7 @@ done`;
 
     const codexCommand = this.getCodexCliPath();
     const baseCommand = `${codexCommand} mcp add ${serverName} "${nodeExecutable}" -- "${mcpServerPath}" --agent-id ${agentId}`;
-    const addCommand = this.appendAdditionalArgs(baseCommand);
+    const addCommand = this.appendAdditionalArgs(baseCommand, false);
 
     await this.runCommand(addCommand, `Adding agent ${agentId} as ${serverName}`);
     this.log(`Successfully added agent server: ${serverName}`);
@@ -483,20 +483,13 @@ done`;
       AGLIT_SESSION_ID: sessionId,
     });
 
-    const useRawPrompt = process.env.AGLIT_ONE_SHOT_RAW_PROMPT === '1';
-    const forceJsonOutput = process.env.AGLIT_ONE_SHOT_JSON === '1';
-    const conversationPrefill = useRawPrompt
-      ? null
-      : prefillMessage ?? this.buildConversationHistoryPrefill(sessionPath);
-    const combinedPrompt = useRawPrompt
-      ? userCommand
-      : conversationPrefill
-        ? `${conversationPrefill}\n\nNew request: ${userCommand}`
-        : userCommand;
+    const conversationPrefill = prefillMessage ?? this.buildConversationHistoryPrefill(sessionPath);
+    const combinedPrompt = conversationPrefill
+      ? `${conversationPrefill}\n\nNew request: ${userCommand}`
+      : userCommand;
 
     const args = [
       'exec',
-      ...(forceJsonOutput ? ['--experimental-json'] : []),
       '--skip-git-repo-check',
       '--dangerously-bypass-approvals-and-sandbox',
       ...this.providerArgs,
