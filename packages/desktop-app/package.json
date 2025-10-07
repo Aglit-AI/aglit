@@ -7,7 +7,7 @@
   "main": "dist-electron/desktop-app/electron/main.js",
   "type": "commonjs",
   "scripts": {
-    "dev": "npm run sync:interfaces && concurrently -k \"npm run dev:electron\" \"wait-on tcp:49117 && npm run dev:web\"",
+    "dev": "concurrently -k \"npm run dev:electron\" \"wait-on tcp:49117 && npm run dev:web\" \"npm run dev:interfaces\"",
     "dev:interfaces": "concurrently -k \"node ../../scripts/sync-agent-interface.js --watch\" \"node ../../scripts/sync-task-interface.js --watch\" \"node ../../scripts/sync-tool-interface.js --watch\"",
     "sync:interfaces": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-task-interface.js && node ../../scripts/sync-tool-interface.js",
     "dev:electron-only": "npm run build:ui && npm run dev:electron",
