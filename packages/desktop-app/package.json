@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.63",
+  "version": "0.4.64",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -80,8 +80,8 @@
     "test:all": "npm run test && npm run test:integration"
   },
   "dependencies": {
-    "@aglit-ai/api": "workspace:*",
-    "@aglit-ai/types": "workspace:*",
+    "@aglit-ai/api": "*",
+    "@aglit-ai/types": "*",
     "@modelcontextprotocol/sdk": "^1.17.4",
     "@modelcontextprotocol/server-filesystem": "^2025.8.21",
     "@openai/codex": "^0.42.0",
