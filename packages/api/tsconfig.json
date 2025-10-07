@@ -11,6 +11,7 @@
     "declarationMap": true,
     "sourceMap": true,
     "incremental": true,
+    "tsBuildInfoFile": "dist/.tsbuildinfo",
     "allowSyntheticDefaultImports": true,
     "esModuleInterop": true,
     "jsx": "react",
