@@ -1,20 +1,11 @@
 import react from '@vitejs/plugin-react-swc';
 import { defineConfig } from 'vite';
-import eslint from 'vite-plugin-eslint';
 import path from 'path';
 
 export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
-    // Only include ESLint during development, not during production builds
-    ...(mode === 'development' ? [
-      eslint({
-        include: ['src/**/*.ts', 'src/**/*.tsx'],
-        exclude: ['node_modules/**', 'dist/**', 'dist-electron/**'],
-        failOnError: false,
-        failOnWarning: false,
-      })
-    ] : []),
+    // ESLint disabled during dev for faster HMR - run separately with npm run lint
   ],
   esbuild: {
     sourcemap: mode === 'development', // Enable sourcemaps in development only
@@ -33,8 +24,8 @@ export default defineConfig(({ mode }) => ({
       overlay: true,
     },
     watch: {
-      usePolling: true,
-      interval: 100,
+      // Use native file watching for better performance
+      usePolling: false,
     },
     fs: {
       allow: [path.resolve(__dirname, '..')]
@@ -105,5 +96,11 @@ export default defineConfig(({ mode }) => ({
   },
   optimizeDeps: {
     exclude: ['electron'],
+    // Enable dependency pre-bundling for faster dev startup
+    esbuildOptions: {
+      target: 'esnext',
+    },
   },
+  // Enable better caching for faster rebuilds
+  cacheDir: 'node_modules/.vite',
 }));

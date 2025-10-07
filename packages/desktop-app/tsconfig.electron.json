@@ -10,6 +10,7 @@
     "types": ["node", "react", "react-dom"],
     "sourceMap": false,
     "incremental": true,
+    "tsBuildInfoFile": "dist-electron/.tsbuildinfo",
     "baseUrl": ".",
     "paths": {
       "@aglit-ai/api": ["../api/src"],
