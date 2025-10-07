@@ -2248,8 +2248,48 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         let jsonLineBuffer = '';
 
         // Stream stdout chunks in real-time (now parsing JSON events)
+        const shouldEmitCodexOutput = (value: string) => {
+          const trimmed = value.trim();
+          if (!trimmed) {
+            return true;
+          }
+
+          if (STATUS_LINE_REGEX.test(trimmed)) {
+            return false;
+          }
+
+          const ignoredPrefixes = [
+            'OpenAI Codex',
+            'workdir:',
+            'model:',
+            'provider:',
+            'approval:',
+            'sandbox:',
+            'reasoning effort:',
+            'reasoning summaries:',
+          ];
+
+          if (ignoredPrefixes.some(prefix => trimmed.startsWith(prefix))) {
+            return false;
+          }
+
+          if (
+            trimmed.includes('[FileStorageManager]') ||
+            trimmed.includes('[AgentManagement]')
+          ) {
+            return false;
+          }
+
+          return true;
+        };
+
         const handleStdoutChunk = (rawChunk: string) => {
           const strippedChunk = stripAnsi(rawChunk);
+
+          if (isCodexProvider) {
+            processCodexChunk(strippedChunk);
+          }
+
           if (!strippedChunk.trim()) {
             return;
           }
@@ -2268,11 +2308,25 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             // Skip non-JSON lines (stderr debug messages, etc)
             if (!line.startsWith('{')) {
               console.log('📤 [Non-JSON output]', line);
+
+              if (isCodexProvider && shouldEmitCodexOutput(line)) {
+                const normalizedLine = line.replace(/\u001b\[[0-9;]*m/g, '');
+                assistantOutput = assistantOutput
+                  ? `${assistantOutput}${assistantOutput.endsWith('\n') ? '' : '\n'}${normalizedLine}`
+                  : normalizedLine;
+
+                safeWrite({
+                  type: 'output',
+                  data: `${normalizedLine}\n`,
+                  provider: effectiveProvider,
+                });
+              }
+
               newlineIndex = jsonLineBuffer.indexOf('\n');
               continue;
             }
 
-            // Parse JSON event
+          // Parse JSON event
             try {
               const event = JSON.parse(line);
 
