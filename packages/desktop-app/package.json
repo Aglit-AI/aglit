@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.29",
+  "version": "0.4.47",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -88,6 +88,7 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/react-router-dom": "^5.3.3",
     "axios": "^1.11.0",
+    "commitlint": "^20.1.0",
     "cors": "^2.8.5",
     "dotenv": "^16.6.1",
     "electron-updater": "^6.3.4",
@@ -114,6 +115,8 @@
     "zustand": "^5.0.8"
   },
   "devDependencies": {
+    "@commitlint/cli": "^20.1.0",
+    "@commitlint/config-conventional": "^20.0.0",
     "@electron/rebuild": "^4.0.1",
     "@eslint/js": "^9.37.0",
     "@playwright/test": "^1.55.0",
@@ -156,15 +159,6 @@
     "vite": "^5.4.1",
     "vite-plugin-eslint": "^1.8.1",
     "wait-on": "^7.2.0"
-  },
-  "lint-staged": {
-    "**/*.{ts,tsx,js,jsx}": [
-      "eslint --fix --quiet",
-      "prettier --write"
-    ],
-    "*.{json,css,md}": [
-      "prettier --write"
-    ]
   },
   "build": {
     "appId": "com.aglit.ai",
