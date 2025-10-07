@@ -36,8 +36,11 @@ export class RouteRegistry {
     this.routes.set(key, definition);
 
     // Compile the regex for parameter matching and cache it
-    const { regexp, keys } = pathToRegexp(path);
-    this.compiledRoutes.set(key, { regex: regexp, keys });
+    const compiledResult = pathToRegexp(path);
+    const regex = (compiledResult as { regexp?: RegExp }).regexp ?? (compiledResult as unknown as RegExp);
+    const keys = (compiledResult as { keys?: Keys }).keys ?? ([] as Keys);
+
+    this.compiledRoutes.set(key, { regex, keys });
   }
 
   /**
