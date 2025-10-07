@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { getAssetPath } from '@/utils/assets';
 
 import { FlexibleTabs, Tab } from '../../../../components/layouts/FlexibleTabs';
 import { TabContent } from '../../../../components/layouts/TabContent';
@@ -157,22 +158,22 @@ export function RemoteSdkSnippets({ agentId, domain, subdomain }: RemoteSdkSnipp
     {
       id: 'anthropic',
       name: 'Anthropic',
-      icon: <img src="/anthropic.png" alt="Anthropic" className="w-5 h-5 rounded" />,
+      icon: <img src={getAssetPath('anthropic.png')} alt="Anthropic" className="w-5 h-5 rounded" />,
     },
     {
       id: 'openai',
       name: 'OpenAI',
-      icon: <img src="/chat-gpt.png" alt="OpenAI" className="w-5 h-5 rounded" />,
+      icon: <img src={getAssetPath('chat-gpt.png')} alt="OpenAI" className="w-5 h-5 rounded" />,
     },
     {
       id: 'google',
       name: 'Google',
-      icon: <img src="/google.png" alt="Google" className="w-5 h-5 rounded" />,
+      icon: <img src={getAssetPath('google.png')} alt="Google" className="w-5 h-5 rounded" />,
     },
     {
       id: 'xai',
       name: 'xAI',
-      icon: <img src="/xai.png" alt="xAI" className="w-5 h-5 rounded" />,
+      icon: <img src={getAssetPath('xai.png')} alt="xAI" className="w-5 h-5 rounded" />,
     },
   ] as const;
 

@@ -27,6 +27,7 @@ import { View } from '../stores/pageStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useThemeStore } from '../stores/themeStore';
 import { ensureCliProviderLogin } from '../utils/cliAuth';
+import { getAssetPath } from '@/utils/assets';
 import { AgentSessionDialog } from './AgentSessionDialog';
 import { Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
@@ -622,7 +623,7 @@ export function Sidebar({
                       : 'border-blue-400/30 bg-slate-800/50 hover:border-blue-400/50'
                   } disabled:opacity-50`}
                 >
-                  <img src="/anthropic.png" alt="Anthropic" className="w-4 h-4 object-contain" />
+                  <img src={getAssetPath('anthropic.png')} alt="Anthropic" className="w-4 h-4 object-contain" />
                   <span className="text-sm font-medium text-blue-100">Anthropic</span>
                 </button>
                 <button
@@ -635,7 +636,7 @@ export function Sidebar({
                       : 'border-blue-400/30 bg-slate-800/50 hover:border-blue-400/50'
                   } disabled:opacity-50`}
                 >
-                  <img src="/chat-gpt.png" alt="OpenAI" className="w-4 h-4 object-contain" />
+                  <img src={getAssetPath('chat-gpt.png')} alt="OpenAI" className="w-4 h-4 object-contain" />
                   <span className="text-sm font-medium text-blue-100">OpenAI</span>
                 </button>
               </div>

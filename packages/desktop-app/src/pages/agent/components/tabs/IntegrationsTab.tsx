@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { getAssetPath } from '@/utils/assets';
 
 import { AgentConfig } from '@aglit-ai/types';
 import { Sparkles } from 'lucide-react';
@@ -295,12 +296,20 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
       case 'claude-desktop':
       case 'claude-code':
         return (
-          <img src="/claude.png" alt={getProviderLabel(provider)} className="w-5 h-5 rounded" />
+          <img
+            src={getAssetPath('claude.png')}
+            alt={getProviderLabel(provider)}
+            className="w-5 h-5 rounded"
+          />
         );
       case 'chatgpt':
       case 'codex':
         return (
-          <img src="/chat-gpt.png" alt={getProviderLabel(provider)} className="w-5 h-5 rounded" />
+          <img
+            src={getAssetPath('chat-gpt.png')}
+            alt={getProviderLabel(provider)}
+            className="w-5 h-5 rounded"
+          />
         );
     }
   };

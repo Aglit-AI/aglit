@@ -1,4 +1,5 @@
 import { ensureCliProviderLogin } from '@/utils/cliAuth';
+import { getAssetPath } from '@/utils/assets';
 
 import { useState } from 'react';
 
@@ -75,7 +76,7 @@ export function LLMProviderSetupDialog({
             <div className="flex flex-col items-center space-y-3">
               <div className="w-16 h-16 rounded-lg bg-white/95 flex items-center justify-center p-2">
                 <img
-                  src="/anthropic.png"
+                  src={getAssetPath('anthropic.png')}
                   alt="Anthropic Logo"
                   className="w-full h-full object-contain"
                 />
@@ -102,7 +103,7 @@ export function LLMProviderSetupDialog({
             <div className="flex flex-col items-center space-y-3">
               <div className="w-16 h-16 rounded-lg bg-white/95 flex items-center justify-center p-2">
                 <img
-                  src="/chat-gpt.png"
+                  src={getAssetPath('chat-gpt.png')}
                   alt="OpenAI Logo"
                   className="w-full h-full object-contain"
                 />

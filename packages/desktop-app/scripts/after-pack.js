@@ -10,6 +10,7 @@ const { ensurePodman } = require('./install-podman.js');
 const { CloudflaredInstaller } = require('../../../scripts/install-cloudflared.js');
 const path = require('path');
 const fs = require('fs');
+const { spawnSync } = require('child_process');
 
 /**
  * AfterPack hook for electron-builder
@@ -45,9 +46,37 @@ module.exports = async function afterPack(context) {
       console.warn('⚠️  Cloudflared installation failed, but continuing build');
     }
 
+    // On macOS, re-sign the packaged app so Gatekeeper doesn't see stale signatures.
+    if (process.platform === 'darwin') {
+      const productName = context.packager.appInfo.productFilename;
+      const appPath = path.join(context.appOutDir, `${productName}.app`);
+
+      if (fs.existsSync(appPath)) {
+        console.log(`🔏 Re-signing packaged app at ${appPath}`);
+        const result = spawnSync(
+          'codesign',
+          ['--force', '--deep', '--timestamp=none', '--sign', '-', appPath],
+          { stdio: 'inherit' }
+        );
+
+        if (result.status !== 0) {
+          const error = new Error('codesign failed while re-signing packaged app');
+          error.code = 'CODESIGN_FAILED';
+          throw error;
+        }
+
+        console.log('✅ Applied fresh ad-hoc signature to packaged app');
+      } else {
+        console.warn(`⚠️  Skipping codesign: app bundle not found at ${appPath}`);
+      }
+    }
+
     console.log('✅ AfterPack completed successfully');
   } catch (error) {
     console.warn('⚠️  AfterPack warning:', error.message);
+    if (error && error.code === 'CODESIGN_FAILED') {
+      throw error;
+    }
     // Don't fail the build for installation issues
   }
 };
