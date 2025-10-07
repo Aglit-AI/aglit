@@ -1,6 +1,6 @@
 import { AgentSecurityConfig } from '@aglit-ai/types';
 
-import { typography } from '../../../../components/layouts';
+import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Agent } from '../../../../stores/agentStore';
 import { AgentSecurity } from '../shared/AgentSecurity';
 import { ApiKeysPanel } from '../shared/ApiKeysPanel';
@@ -21,8 +21,11 @@ export function SecurityTab({
   saveStatus,
 }: SecurityTabProps) {
   return (
-    <div className={`${typography.container} bg-neutral-100 dark:bg-neutral-800 min-h-full`}>
-      <div className={typography.section}>
+    <div className="space-y-6 py-8">
+      <DetailSectionCard
+        title="Sandbox Profiles"
+        description="Control which browser and terminal profiles this agent will launch with."
+      >
         <AgentSecurity
           agent={item}
           onSecurityConfigChange={onSecurityConfigChange}
@@ -31,11 +34,14 @@ export function SecurityTab({
           saveStatus={saveStatus}
           disabled={item?.isDefault || false}
         />
-      </div>
-      <br />
-      <div className={typography.section}>
+      </DetailSectionCard>
+
+      <DetailSectionCard
+        title="API Keys"
+        description="Generate and manage API keys for accessing this agent from external systems."
+      >
         <ApiKeysPanel agent={item} />
-      </div>
+      </DetailSectionCard>
     </div>
   );
 }

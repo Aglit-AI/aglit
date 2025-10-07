@@ -237,6 +237,47 @@ async function ensureCliSymlink(stage: 'electron' | 'node') {
     console.warn(`⚠️  Skipping CLI setup during ${stage} startup:`, error instanceof Error ? error.message : error);
   }
 }
+
+let podmanEnsurePromise: Promise<boolean> | null = null;
+
+async function ensurePodmanDependency(stage: 'electron' | 'node') {
+  if (podmanEnsurePromise) {
+    try {
+      await podmanEnsurePromise;
+    } catch {
+      // Parent call already logged the failure
+    }
+    return;
+  }
+
+  try {
+    const {
+      ensurePodman,
+    } = require('../scripts/install-podman.js') as { ensurePodman?: (options?: Record<string, unknown>) => Promise<boolean> };
+
+    if (typeof ensurePodman !== 'function') {
+      console.warn(`⚠️  Podman installer export missing during ${stage} startup`);
+      return;
+    }
+
+    podmanEnsurePromise = ensurePodman({
+      stage,
+      logPrefix: `[PodmanInstaller:${stage}]`,
+    });
+
+    const success = await podmanEnsurePromise;
+
+    if (success) {
+      console.log(`✅ Podman dependency ensured during ${stage} startup`);
+    } else {
+      console.warn(`⚠️  Podman is unavailable after ${stage} setup; container-backed terminals may not launch.`);
+    }
+  } catch (error) {
+    console.warn(`⚠️  Skipping Podman setup during ${stage} startup:`, error instanceof Error ? error.message : error);
+  } finally {
+    podmanEnsurePromise = null;
+  }
+}
 const isMCPOnly = (process.argv.includes('--mcp-only') ||
   process.env.MCP_MODE === 'true' ||
   !isElectronContext) && // Running as pure Node.js (Claude Desktop scenario)
@@ -1857,6 +1898,7 @@ if (isElectronContext) {
   // Electron application startup
   app.whenReady().then(async () => {
     try {
+      await ensurePodmanDependency('electron');
       await ensureCliSymlink('electron');
       await initializeServices();
 
@@ -1996,20 +2038,19 @@ if (isElectronContext) {
 } else {
   // Pure Node.js startup for Claude Desktop
   console.log('🚀 Starting MCP Server in Node.js mode...');
+  (async () => {
+    await ensurePodmanDependency('node');
+    await ensureCliSymlink('node');
 
-  ensureCliSymlink('node').catch((error) => {
-    console.warn('⚠️  CLI setup failed during node startup:', error instanceof Error ? error.message : error);
-  });
-
-  initializeServices()
-    .then(() => {
+    try {
+      await initializeServices();
       console.log('✅ MCP Server started successfully in Node.js mode');
       // Keep process running for Claude Desktop stdio communication
-    })
-    .catch((error) => {
+    } catch (error) {
       console.error('❌ Failed to initialize MCP server:', error);
       process.exit(1);
-    });
+    }
+  })();
 }
 
 

@@ -27,7 +27,7 @@ export function SchemaEditor({
   value,
   onChange,
   placeholder = '{}',
-  title = 'Schema',
+  title,
   description,
   readOnly = false,
   showHeader = true,
@@ -276,16 +276,20 @@ export function SchemaEditor({
     setTimeout(updateJsonFromFields, 0);
   };
 
+  const headerTitle = title ?? (showHeader ? 'Schema' : undefined);
+
   return (
-    <div className="flex-1 p-8 overflow-y-auto">
+    <div className="flex-1 space-y-6">
       <div className="max-w-4xl space-y-6">
         {/* Header */}
         {showHeader && (
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-                {title}
-              </h3>
+              {headerTitle ? (
+                <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+                  {headerTitle}
+                </h3>
+              ) : null}
               {description && (
                 <p className="text-sm text-neutral-600 dark:text-neutral-400">{description}</p>
               )}
@@ -319,11 +323,11 @@ export function SchemaEditor({
           </div>
         )}
 
-        {!showHeader && (title || description) && (
+        {!showHeader && (headerTitle || description) && (
           <div className="flex flex-col gap-1">
-            {title ? (
+            {headerTitle ? (
               <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-                {title}
+                {headerTitle}
               </h3>
             ) : null}
             {description && (

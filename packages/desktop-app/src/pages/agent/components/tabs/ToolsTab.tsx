@@ -1,5 +1,6 @@
 import { AgentToolContext } from '@aglit-ai/types';
 
+import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Agent } from '../../../../stores/agentStore';
 import { MCPTool } from '../../../../types/toolTypes';
 import { AgentToolSelection } from '../shared/AgentToolSelection';
@@ -36,21 +37,35 @@ export function ToolsTab({
   availableDelegationAgents,
 }: ToolsTabProps) {
   return (
-    <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
-      <div className="py-4 sm:py-6 space-y-6">
-        <AgentToolSelection
-          tools={allTools}
-          selectedTools={selectedTools}
-          toolIdToAgentSpecificToolContext={toolIdToAgentSpecificToolContext}
-          onToggleTool={onToggleTool}
-          onToolContextChange={onToolContextChange}
-          onTestTool={onTestTool}
-          showTestButtons={true}
-          disabled={item?.isDefault || false}
-          availableDelegationAgents={availableDelegationAgents}
-          currentAgentId={item.id}
-        />
-      </div>
+    <div className="space-y-6 py-8">
+      <DetailSectionCard
+        title="Tool Access"
+        description="Select the capabilities this agent can call and configure any required context."
+      >
+        {toolsLoading ? (
+          <div className="text-sm text-neutral-500 dark:text-neutral-400">Loading available tools…</div>
+        ) : toolsError ? (
+          <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">
+            We couldn’t load the tool catalog. Please try again in a moment.
+          </div>
+        ) : (
+          <AgentToolSelection
+            tools={allTools}
+            selectedTools={selectedTools}
+            toolIdToAgentSpecificToolContext={toolIdToAgentSpecificToolContext}
+            onToggleTool={onToggleTool}
+            onToolContextChange={onToolContextChange}
+            onTestTool={onTestTool}
+            showTestButtons={true}
+            disabled={item?.isDefault || false}
+            availableDelegationAgents={availableDelegationAgents}
+            currentAgentId={item.id}
+          />
+        )}
+        {saveStatus === 'saved' && !item?.isDefault ? (
+          <div className="text-xs text-green-600 dark:text-green-400">Saved successfully.</div>
+        ) : null}
+      </DetailSectionCard>
     </div>
   );
 }

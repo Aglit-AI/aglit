@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SessionConversation, TerminalSecuritySettings } from '@aglit-ai/types';
 import { HelpCircle, History, Info, RotateCcw, Shield, Sparkles, Terminal, Trash2 } from 'lucide-react';
 
+import { AgentSessionDialog } from '../../components/AgentSessionDialog';
 import {
   ActionConfig,
   BaseListItem,
@@ -13,7 +14,6 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
-import { AgentSessionDialog } from '../../components/AgentSessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
@@ -209,7 +209,6 @@ export function TerminalPage() {
   const [profileSaveSignal, setProfileSaveSignal] = useState(0);
   const [securitySaveSignal, setSecuritySaveSignal] = useState(0);
   const [resetSignal, setResetSignal] = useState(0);
-  const [podmanError, setPodmanError] = useState<string | null>(null);
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
@@ -345,7 +344,6 @@ export function TerminalPage() {
       console.log('Launching terminal profile:', profileId);
       const profileForLaunch = profiles.find(profile => profile.id === profileId) || null;
       const requiresPodmanForLaunch = profileRequiresPodman(profileForLaunch);
-      setPodmanError(null);
 
       // Set loading state for this profile
       setLaunchingProfiles(prev => new Set(prev).add(profileId));
@@ -371,11 +369,9 @@ export function TerminalPage() {
             ? 'Terminal launched inside Podman container.'
             : 'Terminal launched successfully.'
         );
-        setPodmanError(null);
       } else {
         console.error('❌ Failed to launch terminal profile:', response.error || 'Unknown error');
         toast.error(response.message || 'Failed to launch terminal profile.');
-        setPodmanError(response.message || 'Podman is required for this terminal profile.');
       }
     } catch (error) {
       console.error('Failed to launch terminal profile:', error);
@@ -385,12 +381,8 @@ export function TerminalPage() {
         toast.error(
           'Podman is required for this terminal profile. Please ensure Podman is running (for example, `podman machine start`) and try again.'
         );
-        setPodmanError(
-          'Podman service is not available. Start Podman (e.g., `podman machine start`) and try again.'
-        );
       } else {
         toast.error('Failed to launch terminal profile. Please try again.');
-        setPodmanError('Failed to launch terminal profile. Please try again.');
       }
     } finally {
       // Remove loading state for this profile
@@ -564,9 +556,6 @@ export function TerminalPage() {
     }
   }, [requiresPodman]);
 
-  useEffect(() => {
-    setPodmanError(null);
-  }, [selectedProfileId]);
   const isSelectedProfileManaged = Boolean(selectedProfile?.settings?.metadata?.managed);
 
   const filteredProfiles = useMemo(() => {
@@ -957,15 +946,6 @@ export function TerminalPage() {
           emptyStateDescription="Create a new profile or choose one from the list"
           footerLeftActions={leftFooterActions}
           footerRightActions={rightFooterActions}
-          afterPanel={
-            selectedProfile && podmanError ? (
-              <div className="px-8 py-4">
-                <div className="text-xs px-3 py-2 rounded-lg bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-100 border border-red-200 dark:border-red-800">
-                  {podmanError}
-                </div>
-              </div>
-            ) : null
-          }
         />
       </TwoPaneLayout>
 

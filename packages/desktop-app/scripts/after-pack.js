@@ -6,6 +6,7 @@
  */
 
 const { installCLI } = require('./install-cli.js');
+const { ensurePodman } = require('./install-podman.js');
 const { CloudflaredInstaller } = require('../../../scripts/install-cloudflared.js');
 const path = require('path');
 const fs = require('fs');
@@ -23,6 +24,15 @@ module.exports = async function afterPack(context) {
     // Run CLI installation
     console.log('📦 Installing CLI...');
     await installCLI();
+
+    console.log('📦 Ensuring Podman runtime...');
+    const podmanReady = await ensurePodman({ logPrefix: '[PodmanInstaller:afterPack]' });
+
+    if (podmanReady) {
+      console.log('✅ Podman runtime ensured');
+    } else {
+      console.warn('⚠️  Podman installation skipped or failed during packaging');
+    }
 
     // Install cloudflared for tunnel support
     console.log('📦 Installing cloudflared...');
