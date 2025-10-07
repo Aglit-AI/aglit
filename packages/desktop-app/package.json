@@ -171,7 +171,17 @@
     "compression": "maximum",
     "asar": true,
     "asarUnpack": [
-      "**/*.node"
+      "**/*.node",
+      "runtime/**"
+    ],
+    "extraResources": [
+      {
+        "from": "dist-electron/runtime",
+        "to": "runtime",
+        "filter": [
+          "**/*"
+        ]
+      }
     ],
     "files": [
       "dist/**",

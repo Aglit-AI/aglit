@@ -61,6 +61,7 @@ import { IntegrationsTab } from './components/tabs/IntegrationsTab';
 import { SecurityTab } from './components/tabs/SecurityTab';
 import { ToolsTab } from './components/tabs/ToolsTab';
 import { VersionsTab } from './components/tabs/VersionsTab';
+import { generateDefaultAgentName } from '../../utils/agentName';
 
 type AgentCategoryTab =
   | 'all'
@@ -1629,9 +1630,10 @@ export function AgentsPage() {
               </div>
               <GradientButton
                 onClick={() => {
+                  const defaultName = generateDefaultAgentName();
                   createAgentMutation.mutate(
                     {
-                      name: 'New Agent',
+                      name: defaultName,
                       systemPrompt: 'You are a helpful AI assistant.',
                       toolIds: [],
                     },

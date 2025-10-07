@@ -1,5 +1,6 @@
 // Path utilities for dynamic path detection and MCP server configuration
 import { execPath } from 'process';
+import { execSync } from 'child_process';
 import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs';
@@ -163,19 +164,65 @@ export class PathManager {
    * When in Electron context, uses system node for spawning processes
    */
   static getNodeExecutablePath(): string {
-    // Check if we're running inside Electron
-    if (process.execPath.includes('Electron.app')) {
-      // We're in Electron - use system node for spawning since Electron executable can't be used as node
-      try {
-        const { execSync } = require('child_process');
-        const systemNodePath = execSync('which node', { encoding: 'utf8' }).trim();
-        return systemNodePath;
-      } catch (error) {
-        return 'node';
+    const override = process.env.AGLIT_NODE_PATH;
+    if (override && fs.existsSync(override)) {
+      return override;
+    }
+
+    const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
+    const candidates = new Set<string>();
+
+    const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+    if (resourcesPath) {
+      candidates.add(path.join(resourcesPath, 'runtime', executableName));
+      candidates.add(path.join(resourcesPath, 'app.asar.unpacked', 'runtime', executableName));
+
+      // macOS packaged apps sometimes mount app.asar.unpacked next to Resources
+      if (process.platform === 'darwin') {
+        candidates.add(path.join(resourcesPath, '..', 'app.asar.unpacked', 'runtime', executableName));
       }
     }
 
-    // Not in Electron - use current process path
+    const appPath = this.getAppInstallationPath();
+    candidates.add(path.join(appPath, 'runtime', executableName));
+    candidates.add(path.join(appPath, 'dist-electron', 'runtime', executableName));
+
+    const workspaceRoot = this.findWorkspaceRoot();
+    if (workspaceRoot) {
+      candidates.add(path.join(workspaceRoot, 'packages', 'desktop-app', 'dist-electron', 'runtime', executableName));
+    }
+
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate)) {
+          return candidate;
+        }
+      } catch (error) {
+        // Ignore permission/IO errors and continue to next candidate
+      }
+    }
+
+    // If we're running in an Electron context, fall back to system node resolution
+    if (process.versions?.electron) {
+      try {
+        const systemNodePath = execSync(process.platform === 'win32' ? 'where node' : 'which node', {
+          encoding: 'utf8'
+        })
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .find(Boolean);
+
+        if (systemNodePath) {
+          return systemNodePath;
+        }
+      } catch (error) {
+        // Ignore failure and fall through to final fallback
+      }
+
+      return executableName;
+    }
+
+    // Outside Electron (e.g., CLI invoked via Node), the current execPath should already be node
     return process.execPath;
   }
 
