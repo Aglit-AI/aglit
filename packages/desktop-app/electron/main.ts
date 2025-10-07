@@ -239,6 +239,7 @@ async function ensureCliSymlink(stage: 'electron' | 'node') {
 }
 
 let podmanEnsurePromise: Promise<boolean> | null = null;
+let cloudflaredEnsurePromise: Promise<boolean> | null = null;
 
 async function ensurePodmanDependency(stage: 'electron' | 'node') {
   if (podmanEnsurePromise) {
@@ -276,6 +277,43 @@ async function ensurePodmanDependency(stage: 'electron' | 'node') {
     console.warn(`⚠️  Skipping Podman setup during ${stage} startup:`, error instanceof Error ? error.message : error);
   } finally {
     podmanEnsurePromise = null;
+  }
+}
+
+async function ensureCloudflaredDependency(stage: 'electron' | 'node') {
+  if (cloudflaredEnsurePromise) {
+    try {
+      await cloudflaredEnsurePromise;
+    } catch {
+      // Parent call already logged the failure
+    }
+    return;
+  }
+
+  try {
+    const {
+      CloudflaredInstaller,
+    } = require('../scripts/install-cloudflared.js') as { CloudflaredInstaller?: new () => { install: () => Promise<boolean> } };
+
+    if (typeof CloudflaredInstaller !== 'function') {
+      console.warn(`⚠️  Cloudflared installer export missing during ${stage} startup`);
+      return;
+    }
+
+    const installer = new CloudflaredInstaller();
+    cloudflaredEnsurePromise = installer.install();
+
+    const success = await cloudflaredEnsurePromise;
+
+    if (success) {
+      console.log(`✅ Cloudflared dependency ensured during ${stage} startup`);
+    } else {
+      console.warn(`⚠️  Cloudflared is unavailable after ${stage} setup; tunnel features may not work.`);
+    }
+  } catch (error) {
+    console.warn(`⚠️  Skipping Cloudflared setup during ${stage} startup:`, error instanceof Error ? error.message : error);
+  } finally {
+    cloudflaredEnsurePromise = null;
   }
 }
 const isMCPOnly = (process.argv.includes('--mcp-only') ||
@@ -1899,6 +1937,7 @@ if (isElectronContext) {
   app.whenReady().then(async () => {
     try {
       await ensurePodmanDependency('electron');
+      await ensureCloudflaredDependency('electron');
       await ensureCliSymlink('electron');
       await initializeServices();
 
@@ -2040,6 +2079,7 @@ if (isElectronContext) {
   console.log('🚀 Starting MCP Server in Node.js mode...');
   (async () => {
     await ensurePodmanDependency('node');
+    await ensureCloudflaredDependency('node');
     await ensureCliSymlink('node');
 
     try {
