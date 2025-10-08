@@ -75,10 +75,10 @@ import {
   SubscriptionService,
   VMProfileService,
   VMService
-} from '../api/dist';
+} from '../api/src';
 
 // RSA services
-import { RSAKeyManagerService } from '../api/dist';
+import { RSAKeyManagerService } from '../api/src';
 
 // Load environment variables from project root
 // Find project root by looking for package.json
