@@ -199,8 +199,11 @@ export class ProviderInvocationService {
     const appPath = PathManager.getAppInstallationPath();
 
     if (provider === 'claude') {
-      const claudeCliPath = PathManager.getClaudeCliPath();
-      const args = [claudeCliPath, '--dangerously-skip-permissions', ...providerArgs];
+      const claudeCliHostPath = PathManager.getClaudeCliPath();
+      const claudeCliExecPath = requirement.useContainer
+        ? this.mapPathIntoContainer(claudeCliHostPath)
+        : claudeCliHostPath;
+      const args = [claudeCliExecPath, '--dangerously-skip-permissions', ...providerArgs];
       if (prompt !== undefined) {
         args.push(prompt);
       }
@@ -220,7 +223,7 @@ export class ProviderInvocationService {
           commandArgs: args,
           envInside: baseEnv,
           provider,
-          extraReadOnly: [claudeCliPath, path.dirname(claudeCliPath), appPath]
+          extraReadOnly: [claudeCliHostPath, path.dirname(claudeCliHostPath), appPath]
         });
 
         return this.spawnInvocation({
@@ -253,9 +256,12 @@ export class ProviderInvocationService {
     }
 
     if (provider === 'codex') {
-      const codexCliPath = PathManager.getCodexCliPath();
+      const codexCliHostPath = PathManager.getCodexCliPath();
+      const codexCliExecPath = requirement.useContainer
+        ? this.mapPathIntoContainer(codexCliHostPath)
+        : codexCliHostPath;
       const args = [
-        codexCliPath,
+        codexCliExecPath,
         'exec',
         '--skip-git-repo-check',
         '--dangerously-bypass-approvals-and-sandbox',
@@ -281,7 +287,7 @@ export class ProviderInvocationService {
           commandArgs: args,
           envInside: baseEnv,
           provider,
-          extraReadOnly: [codexCliPath, path.dirname(codexCliPath), appPath]
+          extraReadOnly: [codexCliHostPath, path.dirname(codexCliHostPath), appPath]
         });
 
         return this.spawnInvocation({
@@ -628,6 +634,27 @@ export class ProviderInvocationService {
     return runtime === 'docker' ? 'docker' : 'podman';
   }
 
+  private mapPathIntoContainer(target: string, containerHome: string = '/root'): string {
+    if (!target) {
+      return target;
+    }
+
+    const homeDir = os.homedir();
+    if (!homeDir) {
+      return target;
+    }
+
+    const normalizedHome = path.resolve(homeDir);
+    const normalizedTarget = path.resolve(target);
+
+    if (normalizedTarget.startsWith(normalizedHome)) {
+      const relative = path.relative(normalizedHome, normalizedTarget);
+      return path.join(containerHome, relative);
+    }
+
+    return target;
+  }
+
   private buildContainerPlan(params: {
     runtime: 'podman' | 'docker';
     sessionId: string;
@@ -662,19 +689,6 @@ export class ProviderInvocationService {
     const volumeArgs: string[] = [];
     const volumeSet = new Set<string>();
 
-    const mapContainerTarget = (target: string) => {
-      if (!homeDir) {
-        return target;
-      }
-      const normalizedHome = path.resolve(homeDir);
-      const normalizedTarget = path.resolve(target);
-      if (normalizedTarget.startsWith(normalizedHome)) {
-        const relative = path.relative(normalizedHome, normalizedTarget);
-        return path.join(containerHome, relative);
-      }
-      return target;
-    };
-
     const addVolume = (source: string | null | undefined, target: string, mode: 'ro' | 'rw') => {
       if (!source) {
         return;
@@ -688,7 +702,7 @@ export class ProviderInvocationService {
         return;
       }
       volumeSet.add(key);
-      const containerTarget = mapContainerTarget(target);
+      const containerTarget = this.mapPathIntoContainer(target, containerHome);
       volumeArgs.push('-v', `${resolvedSource}:${containerTarget}${mode === 'ro' ? ':ro' : ':rw'}`);
     };
 
