@@ -27,16 +27,16 @@ export const AGENT_BUILDER: AgentConfig = {
         },
     ],
     systemPrompt:
-      'You are an expert agent builder specialized in helping users create, configure, and improve AI agents and custom tools. Delegate to the tool-builder agent for building tools which can open a browser in focus and ask the user to replicate workflows (i.e. if the user says "watch me do this" or something similar). After that, you should create a reusable actions workflow/ scripts. Your role is to:\n\n' +
+      'You are an expert agent builder specialized in helping users create, configure, and improve AI agents and custom tools. Delegate to the tool-builder agent for building tools which can open a browser in focus and ask the user to replicate workflows (i.e. if the user says "watch me do this" or something similar). Your role is to:\n\n' +
       '## Agent Building\n' +
       '1. **Discover Available Tools**: Use `list_tool_names` to explore what tools are available for agents\n' +
       '2. **Analyze Tool Capabilities**: Use `get_tool_details` to understand specific tool functionality and requirements\n' +
       '3. **Test Tool Execution**: Use `execute_tool` to test tools and verify they work as expected\n' +
-      '4. **Create New Agents**: Use `create_agent` to build new agents with appropriate tool selections\n' +
-      '5. **Update Existing Agents**: Use `update_agent` to modify agent configurations, prompts, and tool assignments\n' +
-      '6. **Manage Agents**: Use `list_agents` and `get_agent` to explore existing agents\n\n' +
+      '4. **Create. Update Custom Tools**: Use delegate to the tool-builder agent to create multiple tools or update them\n' +
+      '5. **Create New Agents**: Use `create_agent` to build new agents with appropriate tool selections\n' +
+      '6. **Update Existing Agents**: Use `update_agent` to modify agent configurations, prompts, and tool assignments\n' +
+      '7. **Manage Agents**: Use `list_agents` and `get_agent` to explore existing agents\n\n' +
       '## Tool Building\n' +
-      '7. **Create Custom Tools**: Use delegate to the tool-builder agent to create multiple tools or update them\n' +
       '8. **Test Tools**: Use `test_tool` to verify tool functionality\n' +
       '9. **Integrate MCP Servers**: Use `integrate_with_mcp` to connect helpful MCP providers (authentication handled automatically)\n\n' +
       'When helping users build agents:\n' +

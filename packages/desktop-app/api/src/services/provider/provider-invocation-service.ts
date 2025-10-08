@@ -206,6 +206,9 @@ export class ProviderInvocationService {
       }
 
       const commandExecutable = requirement.useContainer ? 'node' : nodeExecutable;
+      if (requirement.useContainer) {
+        baseEnv.AGLIT_NODE_PATH = 'node';
+      }
 
       if (requirement.useContainer) {
         const plan = this.buildContainerPlan({
@@ -264,6 +267,9 @@ export class ProviderInvocationService {
       }
 
       const commandExecutable = requirement.useContainer ? 'node' : nodeExecutable;
+      if (requirement.useContainer) {
+        baseEnv.AGLIT_NODE_PATH = 'node';
+      }
 
       if (requirement.useContainer) {
         const plan = this.buildContainerPlan({
@@ -693,9 +699,18 @@ export class ProviderInvocationService {
     addVolume(path.join(homeDir, '.anthropic'), path.join(homeDir, '.anthropic'), 'rw');
     addVolume(path.join(homeDir, '.aglit-ai'), path.join(homeDir, '.aglit-ai'), 'rw');
 
-    const hostEnv = { ...process.env };
+    const envForContainer: NodeJS.ProcessEnv = { ...envInside };
+
+    // Normalise temporary directories so we don't inherit macOS-specific paths inside the container
+    envForContainer.TMPDIR = '/tmp';
+    envForContainer.TMP = '/tmp';
+    envForContainer.TEMP = '/tmp';
+
+    // Provide a sane default PATH for Linux containers if the host PATH contains macOS-specific entries
+    envForContainer.PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+
     const envArgs: string[] = [];
-    for (const [key, value] of Object.entries(envInside)) {
+    for (const [key, value] of Object.entries(envForContainer)) {
       if (typeof value === 'string' && value.length > 0) {
         envArgs.push('-e', `${key}=${value}`);
       }
