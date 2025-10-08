@@ -30,9 +30,9 @@ const formatDirectoryList = (values?: string[]): string =>
 const formatCommandList = (values?: string[]): string =>
   values && values.length ? values.join(', ') : 'See terminal security policy';
 
-const browserExplorerSecurityContext = SESSION_SANDBOX_PROFILE
-  ? `\n\n## Security Context\n- Terminal profile: Session Sandbox (Podman containerised).\n  - Allowed commands: ${formatCommandList(SESSION_SANDBOX_PROFILE.securitySettings.allowedCommands)}\n  - Read directories: ${formatDirectoryList(SESSION_SANDBOX_PROFILE.securitySettings.allowedReadDirectories)}\n  - Write directories: ${formatDirectoryList(SESSION_SANDBOX_PROFILE.securitySettings.allowedWriteDirectories)}\n- Browser profile: Global access (no domain restrictions enforced by default).\n- Stay within the approved commands and directories; request explicit approval before expanding scope.`
-  : '';
+// const browserExplorerSecurityContext = SESSION_SANDBOX_PROFILE
+//   ? `\n\n## Security Context\n- Terminal profile: Session Sandbox (Podman containerised).\n  - Allowed commands: ${formatCommandList(SESSION_SANDBOX_PROFILE.securitySettings.allowedCommands)}\n  - Read directories: ${formatDirectoryList(SESSION_SANDBOX_PROFILE.securitySettings.allowedReadDirectories)}\n  - Write directories: ${formatDirectoryList(SESSION_SANDBOX_PROFILE.securitySettings.allowedWriteDirectories)}\n- Browser profile: Global access (no domain restrictions enforced by default).\n- Stay within the approved commands and directories; request explicit approval before expanding scope.`
+//   : '';
 
 export const BROWSER_EXPLORER: AgentConfig = {
     id: 'browser-explorer',
@@ -53,8 +53,7 @@ export const BROWSER_EXPLORER: AgentConfig = {
         },
     ],
     systemPrompt:
-      'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.' +
-      browserExplorerSecurityContext,
+      'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
     isDefault: true,
     categories: ['Default'],
     securityConfig: {

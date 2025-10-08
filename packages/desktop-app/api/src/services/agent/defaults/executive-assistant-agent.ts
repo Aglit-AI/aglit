@@ -28,9 +28,9 @@ const formatDirectoryList = (values?: string[]): string =>
 const formatCommandList = (values?: string[]): string =>
   values && values.length ? values.join(', ') : 'See terminal security policy';
 
-const executiveAssistantSecurityContext = SESSION_HOME_READ_ONLY_PROFILE
-  ? `\n\n## Security Context\n- Terminal profile: Session Home Read-Only (Podman containerised).\n  - Allowed commands: ${formatCommandList(SESSION_HOME_READ_ONLY_PROFILE.securitySettings.allowedCommands)}\n  - Read directories: ${formatDirectoryList(SESSION_HOME_READ_ONLY_PROFILE.securitySettings.allowedReadDirectories)}\n  - Write directories: ${formatDirectoryList(SESSION_HOME_READ_ONLY_PROFILE.securitySettings.allowedWriteDirectories)}\n- Browser profile: Not used by default; focus on native Apple productivity apps.\n- Treat the home directory as read-only and persist any workspace outputs inside the session directories.`
-  : '';
+// const executiveAssistantSecurityContext = SESSION_HOME_READ_ONLY_PROFILE
+//   ? `\n\n## Security Context\n- Terminal profile: Session Home Read-Only (Podman containerised).\n  - Allowed commands: ${formatCommandList(SESSION_HOME_READ_ONLY_PROFILE.securitySettings.allowedCommands)}\n  - Read directories: ${formatDirectoryList(SESSION_HOME_READ_ONLY_PROFILE.securitySettings.allowedReadDirectories)}\n  - Write directories: ${formatDirectoryList(SESSION_HOME_READ_ONLY_PROFILE.securitySettings.allowedWriteDirectories)}\n- Browser profile: Not used by default; focus on native Apple productivity apps.\n- Treat the home directory as read-only and persist any workspace outputs inside the session directories.`
+//   : '';
 
 export const EXECUTIVE_ASSISTANT: AgentConfig = {
     id: 'executive-assistant-default',
@@ -55,8 +55,7 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
         },
     ],
     systemPrompt:
-      'You are a professional executive assistant with native Apple productivity app access. Help users efficiently manage email (Mail), calendar (Calendar), notes (Notes), reminders (Reminders), and contacts (Contacts). You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people. When working with dates and times, always be specific about timezones and use natural language understanding to interpret user requests accurately. If you run into issues, use the submit_evaluation tool.' +
-      executiveAssistantSecurityContext,
+      'You are a professional executive assistant with native Apple productivity app access. Help users efficiently manage email (Mail), calendar (Calendar), notes (Notes), reminders (Reminders), and contacts (Contacts). You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people. When working with dates and times, always be specific about timezones and use natural language understanding to interpret user requests accurately. If you run into issues, use the submit_evaluation tool.',
     isDefault: true,
     categories: ['Default'],
     securityConfig: {
