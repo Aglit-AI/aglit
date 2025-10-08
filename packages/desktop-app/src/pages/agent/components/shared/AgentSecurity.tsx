@@ -41,8 +41,6 @@ export function AgentSecurity({
   const [terminalProfiles, setTerminalProfiles] = useState<TerminalProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [autoDefaultApplied, setAutoDefaultApplied] = useState(false);
-
   // Guard clause for undefined agent
   if (!agent) {
     return (
@@ -58,25 +56,6 @@ export function AgentSecurity({
   useEffect(() => {
     loadProfiles();
   }, []);
-
-  useEffect(() => {
-    setAutoDefaultApplied(false);
-  }, [agent?.id]);
-
-  useEffect(() => {
-    if (loading || autoDefaultApplied) {
-      return;
-    }
-
-    const updatedConfig = {
-      ...(agent.securityConfig || {}),
-      browserProfileId: agent.securityConfig?.browserProfileId || 'browser-profile-no-sandbox',
-      terminalProfileId: agent.securityConfig?.terminalProfileId || 'terminal-profile-no-sandbox',
-    };
-
-    onSecurityConfigChange(updatedConfig);
-    setAutoDefaultApplied(true);
-  }, [agent.securityConfig, autoDefaultApplied, browserProfiles, terminalProfiles, loading, onSecurityConfigChange]);
 
   const loadProfiles = async () => {
     try {

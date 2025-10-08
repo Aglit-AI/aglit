@@ -6,6 +6,8 @@ import * as path from 'path';
 import 'reflect-metadata';
 import { container } from 'tsyringe';
 import * as url from 'url';
+import log from 'electron-log/main';
+export const logger = log;
 // Conditional Electron imports - only when running in Electron context
 let BrowserWindow: any, Menu: any, Notification: any, app: any, ipcMain: any, BrowserView: any;
 
@@ -21,6 +23,30 @@ try {
 } catch (error) {
   // Running as pure Node.js (Claude Desktop scenario)
   console.log('🔧 Running as pure Node.js MCP server (no Electron context)');
+}
+
+// Configure logging so bundled builds persist diagnostics to disk
+try {
+  log.initialize({ spyRendererConsole: false, preload: true });
+  log.catchErrors({ showDialog: false });
+
+  const fileLevel = (process.env.AGLIT_LOG_FILE_LEVEL || process.env.AGLIT_LOG_LEVEL || 'info') as any;
+  const consoleLevel = (process.env.AGLIT_LOG_CONSOLE_LEVEL || 'info') as any;
+
+  log.transports.file.level = fileLevel;
+  log.transports.console.level = consoleLevel;
+  log.transports.file.maxSize = 10 * 1024 * 1024; // 10 MB rolling files
+
+  Object.assign(console, log.functions);
+
+  try {
+    const targetFile = log.transports.file.getFile();
+    log.info(`electron-log initialized. Writing to ${targetFile?.path ?? 'unknown file'}`);
+  } catch (resolveError) {
+    log.warn('electron-log initialized, but failed to resolve log file path:', resolveError);
+  }
+} catch (logInitError) {
+  console.warn('⚠️ Failed to initialize electron-log. Falling back to console output only:', logInitError);
 }
 
 // Import API services and routers from the centralized API package

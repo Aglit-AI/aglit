@@ -149,6 +149,43 @@ const prettyJson = (value: unknown) => {
   }
 };
 
+const serializeSecurityConfig = (config: AgentSecurityConfig | null | undefined) => {
+  if (!config) {
+    return 'null';
+  }
+
+  const normalized = { ...config } as Record<string, unknown>;
+  Object.keys(normalized).forEach(key => {
+    if (normalized[key] === undefined) {
+      delete normalized[key];
+    }
+  });
+
+  return JSON.stringify(
+    Object.keys(normalized)
+      .sort()
+      .reduce<Record<string, unknown>>((acc, key) => {
+        acc[key] = normalized[key];
+        return acc;
+      }, {})
+  );
+};
+
+const normalizeSecurityConfig = (config: AgentSecurityConfig | null | undefined): AgentSecurityConfig | null => {
+  if (!config) {
+    return null;
+  }
+
+  const normalized = { ...config } as Record<string, unknown>;
+  Object.keys(normalized).forEach(key => {
+    if (normalized[key] === undefined) {
+      delete normalized[key];
+    }
+  });
+
+  return Object.keys(normalized).length === 0 ? null : (normalized as AgentSecurityConfig);
+};
+
 interface AgentEnhancementPromptArgs {
   agent: Agent;
   formData: AgentDetailsFormData;
@@ -680,6 +717,9 @@ export function AgentsPage() {
     refetch: refetchAgentConfig,
   } = useGetAgent(currentAgentId || '');
 
+  const [securitySaveStatus, setSecuritySaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [securityConfigDraft, setSecurityConfigDraft] = useState<AgentSecurityConfig | null>(null);
+
   // Check if tools selection has changed from saved state
   const hasToolsChanges = useMemo(() => {
     if (!agentConfig) return false;
@@ -707,26 +747,9 @@ export function AgentsPage() {
   const hasUnsavedChanges = hasToolsChanges || hasToolContextChanges;
 
   const hasSecurityChanges = useMemo(() => {
-    const serialize = (config: AgentSecurityConfig | null | undefined) => {
-      if (!config) return 'null';
-      const normalized = { ...config } as Record<string, unknown>;
-      Object.keys(normalized).forEach(key => {
-        if (normalized[key] === undefined) {
-          delete normalized[key];
-        }
-      });
-      return JSON.stringify(
-        Object.keys(normalized)
-          .sort()
-          .reduce((acc: Record<string, unknown>, key) => {
-            acc[key] = normalized[key];
-            return acc;
-          }, {})
-      );
-    };
-
-    return serialize(current?.securityConfig) !== serialize(agentConfig?.securityConfig);
-  }, [agentConfig?.securityConfig, current?.securityConfig]);
+    const persistedConfig = normalizeSecurityConfig(agentConfig?.securityConfig);
+    return serializeSecurityConfig(securityConfigDraft) !== serializeSecurityConfig(persistedConfig);
+  }, [agentConfig?.securityConfig, securityConfigDraft]);
 
   // Settings modal state
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -735,7 +758,22 @@ export function AgentsPage() {
     isOpen: false,
   });
 
-  const [securitySaveStatus, setSecuritySaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const currentAgentForDisplay = useMemo(() => {
+    if (!current) {
+      return null;
+    }
+
+    const securityConfigForDisplay =
+      securityConfigDraft ??
+      normalizeSecurityConfig(agentConfig?.securityConfig) ??
+      current.securityConfig ??
+      undefined;
+
+    return {
+      ...current,
+      securityConfig: securityConfigForDisplay,
+    } as Agent;
+  }, [agentConfig?.securityConfig, current, securityConfigDraft]);
 
   // Clone Agent Modal state
   const [showCloneModal, setShowCloneModal] = useState(false);
@@ -896,6 +934,21 @@ export function AgentsPage() {
     hasAnyUnsavedChanges,
     'You have unsaved changes on the Agents page. Navigating away will discard them. Continue?'
   );
+
+  useEffect(() => {
+    if (!current) {
+      setSecurityConfigDraft(null);
+      return;
+    }
+
+    const savedConfig = normalizeSecurityConfig(agentConfig?.securityConfig);
+    setSecurityConfigDraft(prev => {
+      if (serializeSecurityConfig(prev) === serializeSecurityConfig(savedConfig)) {
+        return prev;
+      }
+      return savedConfig ? { ...savedConfig } : null;
+    });
+  }, [agentConfig?.securityConfig, current?.id]);
 
   // Initialize form data when current agent changes
   React.useEffect(() => {
@@ -1224,7 +1277,26 @@ const handleCombinedRevert = async () => {
     setSecuritySaveStatus('saving');
 
     try {
-      setAgentSecurityConfig(current.id, current.securityConfig || {});
+      const payloadConfig = securityConfigDraft ? { ...securityConfigDraft } : null;
+      const updatedAgent = await updateAgentMutation.mutateAsync({
+        agentId: current.id,
+        updates: {
+          securityConfig: payloadConfig ?? {},
+        },
+      });
+
+      const persistedConfig = normalizeSecurityConfig(
+        updatedAgent.securityConfig ?? (payloadConfig ?? null)
+      );
+
+      setSecurityConfigDraft(persistedConfig ? { ...persistedConfig } : null);
+      if (persistedConfig) {
+        setAgentSecurityConfig(current.id, persistedConfig);
+      } else {
+        setAgentSecurityConfig(current.id, {} as AgentSecurityConfig);
+      }
+
+      await refetchAgentConfig();
 
       setSecuritySaveStatus('saved');
       setTimeout(() => setSecuritySaveStatus('idle'), 1500);
@@ -1232,20 +1304,35 @@ const handleCombinedRevert = async () => {
       console.error('Failed to save security configuration:', e);
       setSecuritySaveStatus('idle');
     }
-  }, [current, setAgentSecurityConfig]);
+  }, [
+    current,
+    refetchAgentConfig,
+    securityConfigDraft,
+    setAgentSecurityConfig,
+    setSecurityConfigDraft,
+    updateAgentMutation,
+  ]);
 
   const handleSecurityRevert = useCallback(() => {
-    if (!current || !agentConfig) return;
-    setAgentSecurityConfig(current.id, agentConfig.securityConfig || {});
+    if (!current) return;
+    const savedConfig = normalizeSecurityConfig(agentConfig?.securityConfig);
+    setSecurityConfigDraft(savedConfig ? { ...savedConfig } : null);
+    if (savedConfig) {
+      setAgentSecurityConfig(current.id, savedConfig);
+    } else {
+      setAgentSecurityConfig(current.id, {} as AgentSecurityConfig);
+    }
     setSecuritySaveStatus('idle');
-  }, [agentConfig, current, setAgentSecurityConfig]);
+  }, [agentConfig?.securityConfig, current, setAgentSecurityConfig, setSecurityConfigDraft]);
 
   const onSecurityConfigChange = useCallback(
     (securityConfig: AgentSecurityConfig) => {
       if (!current) return;
-      setAgentSecurityConfig(current.id, securityConfig);
+      const normalizedConfig = normalizeSecurityConfig(securityConfig);
+      setSecurityConfigDraft(normalizedConfig ? { ...normalizedConfig } : null);
+      setAgentSecurityConfig(current.id, normalizedConfig ?? ({} as AgentSecurityConfig));
     },
-    [current, setAgentSecurityConfig]
+    [current, setAgentSecurityConfig, setSecurityConfigDraft]
   );
 
   const handleRenameAgent = async () => {
@@ -1348,7 +1435,10 @@ const handleCombinedRevert = async () => {
           selectedTools: selected,
           tools: enhancedTools as MCPTool[],
           toolContexts: toolIdToAgentSpecificToolContext,
-          securityConfig: agentConfig?.securityConfig ?? current.securityConfig,
+          securityConfig:
+            securityConfigDraft ??
+            normalizeSecurityConfig(agentConfig?.securityConfig) ??
+            normalizeSecurityConfig(current.securityConfig as AgentSecurityConfig | null | undefined),
           userQuery: userPrompt,
         });
 
@@ -1770,7 +1860,7 @@ const handleCombinedRevert = async () => {
 
         {/* Detail panel with footer */}
         <DetailView
-          item={current}
+          item={currentAgentForDisplay}
           tabs={tabs}
           actions={actions}
           loading={agentLoading}
@@ -1829,7 +1919,11 @@ const handleCombinedRevert = async () => {
                       toolIds: (current.toolIds as string[]) || [],
                       shortDescription: (current as any).shortDescription || '',
                       categories: current.categories || [],
-                      securityConfig: current.securityConfig || {},
+                      securityConfig:
+                        securityConfigDraft ??
+                        normalizeSecurityConfig(agentConfig?.securityConfig) ??
+                        normalizeSecurityConfig(current.securityConfig as AgentSecurityConfig | null | undefined) ??
+                        {},
                       examplePhrases: current.examplePhrases || [],
                     });
                     setCurrentAgent(newAgent.id);

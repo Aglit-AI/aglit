@@ -90,6 +90,39 @@ function fsCopyDir(source: string, destination: string) {
   fs.cpSync(source, destination, { recursive: true });
 }
 
+function copyDirectoryContents(source: string, destination: string) {
+  if (!fsExistsSync(source)) {
+    return;
+  }
+
+  const entries = fs.readdirSync(source, { withFileTypes: true });
+  for (const entry of entries) {
+    const sourcePath = path.join(source, entry.name);
+    const destinationPath = path.join(destination, entry.name);
+
+    try {
+      if (entry.isDirectory()) {
+        fs.mkdirSync(destinationPath, { recursive: true });
+        copyDirectoryContents(sourcePath, destinationPath);
+      } else if (entry.isSymbolicLink()) {
+        const linkTarget = fs.readlinkSync(sourcePath);
+        try {
+          fs.symlinkSync(linkTarget, destinationPath);
+        } catch {
+          const resolvedTarget = fs.realpathSync(sourcePath);
+          fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
+          fs.copyFileSync(resolvedTarget, destinationPath);
+        }
+      } else {
+        fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
+        fs.copyFileSync(sourcePath, destinationPath);
+      }
+    } catch (error) {
+      console.warn(`⚠️ Failed to copy Codex configuration entry ${sourcePath}:`, error);
+    }
+  }
+}
+
 function ensureFileWithContent(target: string, content: string) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, content, 'utf8');
@@ -103,11 +136,11 @@ function buildCodexConfig(
 ): string {
   const serverName = `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
   const escapedProject = projectPath.replace(/"/g, '\\"');
-  return `trust_level = "trusted"
+return `trust_level = "trusted"
 
 [mcp_servers."${serverName}"]
 command = "node"
-args = ["--", "${standalonePath}", "--agent-id", "${agentId}", "--session-id", "${sessionId}"]
+args = ["${standalonePath}", "--agent-id", "${agentId}", "--session-id", "${sessionId}"]
 
 [projects."${escapedProject}"]
 trust_level = "trusted"
@@ -295,7 +328,11 @@ export class ProviderInvocationService {
 
     if (provider === 'claude') {
       const claudeCliHostPath = PathManager.getClaudeCliPath();
-      const args = [claudeCliHostPath, '--dangerously-skip-permissions', ...providerArgs];
+      const args = [claudeCliHostPath, '--dangerously-skip-permissions'];
+      if (!providerArgs.includes('--session') && sessionId) {
+        args.push('--session', sessionId);
+      }
+      args.push(...providerArgs);
       if (prompt !== undefined) {
         args.push(prompt);
       }
@@ -434,8 +471,11 @@ export class ProviderInvocationService {
         '--skip-git-repo-check',
         '--dangerously-bypass-approvals-and-sandbox',
         '--experimental-json',
-        ...providerArgs,
       ];
+      if (!providerArgs.includes('--session') && sessionId) {
+        args.push('--session', sessionId);
+      }
+      args.push(...providerArgs);
       if (prompt !== undefined) {
         args.push(prompt);
       }
@@ -883,6 +923,9 @@ export class ProviderInvocationService {
   private prepareCodexState(sessionPath: string, homeDir: string): CodexStateSnapshot | null {
     const hostCodexDir = path.join(homeDir, '.codex');
     const hostCodexConfigDir = path.join(homeDir, '.config', 'codex');
+    const hostCodexAppSupportDir = path.join(homeDir, 'Library', 'Application Support', 'codex');
+    const hostCodexAppDataDir = path.join(homeDir, 'AppData', 'Roaming', 'codex');
+    const hostCodexLocalShareDir = path.join(homeDir, '.local', 'share', 'codex');
 
     const stateRoot = path.join(sessionPath, '.codex-state');
 
@@ -895,6 +938,38 @@ export class ProviderInvocationService {
 
       fs.mkdirSync(codexHome, { recursive: true });
       fs.mkdirSync(codexConfig, { recursive: true });
+
+      copyDirectoryContents(hostCodexDir, codexHome);
+      copyDirectoryContents(hostCodexConfigDir, codexConfig);
+
+      if (process.platform === 'darwin') {
+        copyDirectoryContents(hostCodexAppSupportDir, codexConfig);
+      }
+
+      if (process.platform === 'win32') {
+        copyDirectoryContents(hostCodexAppDataDir, codexConfig);
+      }
+
+      if (process.platform === 'linux') {
+        copyDirectoryContents(hostCodexLocalShareDir, codexConfig);
+      }
+
+      console.log(
+        '[ProviderInvocationService] Prepared Codex state',
+        JSON.stringify(
+          {
+            codexHome,
+            codexConfig,
+            hostCodexDir,
+            hostCodexConfigDir,
+            hostCodexAppSupportDir,
+            hostCodexAppDataDir,
+            hostCodexLocalShareDir
+          },
+          null,
+          2
+        )
+      );
 
       return { codexHome, codexConfig };
     } catch (error) {
@@ -927,6 +1002,47 @@ export class ProviderInvocationService {
         if (fsExistsSync(sessionsDir)) {
           fsCopyDir(sessionsDir, path.join(hostCodexDir, 'sessions'));
         }
+      }
+
+      if (staged.codexConfig && fsExistsSync(staged.codexConfig)) {
+        const targets: string[] = [];
+        targets.push(path.join(homeDir, '.config', 'codex'));
+
+        if (process.platform === 'darwin') {
+          targets.push(path.join(homeDir, 'Library', 'Application Support', 'codex'));
+        }
+
+        if (process.platform === 'win32') {
+          targets.push(path.join(homeDir, 'AppData', 'Roaming', 'codex'));
+        }
+
+        if (process.platform === 'linux') {
+          targets.push(path.join(homeDir, '.local', 'share', 'codex'));
+        }
+
+        const persistedTargets: string[] = [];
+
+        for (const targetDir of targets) {
+          try {
+            fs.mkdirSync(targetDir, { recursive: true });
+            copyDirectoryContents(staged.codexConfig, targetDir);
+            persistedTargets.push(targetDir);
+          } catch (error) {
+            console.warn(`⚠️ [ProviderInvocationService] Failed to persist Codex config into ${targetDir}:`, error);
+          }
+        }
+
+        console.log(
+          '[ProviderInvocationService] Persisted Codex config back to host',
+          JSON.stringify(
+            {
+              stagedCodexConfig: staged.codexConfig,
+              persistedTargets
+            },
+            null,
+            2
+          )
+        );
       }
     } catch (error) {
       console.warn('⚠️ [ProviderInvocationService] Failed to persist Codex CLI state back to host:', error);
