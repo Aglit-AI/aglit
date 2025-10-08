@@ -75,6 +75,11 @@ interface CodexStateSnapshot {
   codexConfig?: string | null;
 }
 
+interface ClaudeStateSnapshot {
+  claudeDir?: string | null;
+  claudeJson?: string | null;
+}
+
 function fsCopyDir(source: string, destination: string) {
   try {
     fs.rmSync(destination, { recursive: true, force: true });
@@ -83,6 +88,66 @@ function fsCopyDir(source: string, destination: string) {
   }
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   fs.cpSync(source, destination, { recursive: true });
+}
+
+function ensureFileWithContent(target: string, content: string) {
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, content, 'utf8');
+}
+
+function buildCodexConfig(
+  agentId: string,
+  sessionId: string,
+  standalonePath: string,
+  projectPath: string
+): string {
+  const serverName = `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  const escapedProject = projectPath.replace(/"/g, '\\"');
+  return `trust_level = "trusted"
+
+[mcp_servers."${serverName}"]
+command = "node"
+args = ["--", "${standalonePath}", "--agent-id", "${agentId}", "--session-id", "${sessionId}"]
+
+[projects."${escapedProject}"]
+trust_level = "trusted"
+`;
+}
+
+function buildClaudeProjectConfig(
+  agentId: string,
+  projectPath: string,
+  sessionId: string,
+  standalonePath: string,
+  appPath: string
+) {
+  const serverName = `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  return {
+    projects: {
+      [projectPath]: {
+        mcpServers: {
+          [serverName]: {
+            type: 'stdio',
+            command: 'node',
+            args: [
+              standalonePath,
+              '--agent-id',
+              agentId,
+              '--session-id',
+              sessionId,
+            ],
+            env: {
+              AGLIT_AI_PATH: appPath,
+              AGLIT_SESSION_PATH: projectPath,
+            },
+          },
+        },
+        allowedTools: [],
+        hasTrustDialogAccepted: true,
+        bypassPermissionsModeAccepted: true,
+      },
+    },
+  };
 }
 
 interface ProviderInvocationRegistryEntry {
@@ -227,6 +292,7 @@ export class ProviderInvocationService {
       process.env.AGLIT_MCP_BRIDGE_HOSTS ||
       'host.containers.internal,host.docker.internal,docker.for.mac.host.internal,gateway.containers.internal,127.0.0.1';
 
+
     if (provider === 'claude') {
       const claudeCliHostPath = PathManager.getClaudeCliPath();
       const args = [claudeCliHostPath, '--dangerously-skip-permissions', ...providerArgs];
@@ -236,6 +302,9 @@ export class ProviderInvocationService {
 
       const commandExecutable = requirement.useContainer ? 'node' : nodeExecutable;
       let bridgeHandle: McpBridgeHandle | null = null;
+      const hostHomeDir = os.homedir();
+      let stagedClaudeState: ClaudeStateSnapshot | null = null;
+      const extraWritableVolumes: Array<{ source: string; target: string }> = [];
 
       if (requirement.useContainer) {
         baseEnv.AGLIT_NODE_PATH = 'node';
@@ -243,6 +312,22 @@ export class ProviderInvocationService {
         baseEnv.AGLIT_MCP_ORIGINAL_PATH = mcpStandalonePath;
         baseEnv.AGLIT_MCP_ORIGINAL_NODE = nodeExecutable;
         baseEnv.AGLIT_MCP_BRIDGE_ENTRY_PATH = mcpBridgeEntryPath;
+
+        stagedClaudeState = this.prepareClaudeState(sessionPath, hostHomeDir);
+        this.populateClaudeConfig(
+          stagedClaudeState,
+          agentId,
+          sessionId,
+          '/session',
+          mcpStandalonePath,
+          appPath
+        );
+        if (stagedClaudeState?.claudeDir) {
+          extraWritableVolumes.push({ source: stagedClaudeState.claudeDir, target: '/root/.claude' });
+        }
+        if (stagedClaudeState?.claudeJson) {
+          extraWritableVolumes.push({ source: stagedClaudeState.claudeJson, target: '/root/.claude.json' });
+        }
 
         bridgeHandle = await this.startMcpBridge({
           agentId,
@@ -277,24 +362,26 @@ export class ProviderInvocationService {
             binaryPaths: [
               path.dirname(claudeCliHostPath)
             ],
-            extraWritable: []
+            extraWritable: extraWritableVolumes
           });
 
-          const cleanup = async () => {
-            await plan.cleanup();
-            if (bridgeHandle) {
-              await bridgeHandle.cleanup();
-              bridgeHandle = null;
-            }
-          };
+        const cleanup = async () => {
+          await plan.cleanup();
+          if (bridgeHandle) {
+            await bridgeHandle.cleanup();
+            bridgeHandle = null;
+          }
+          this.persistClaudeState(stagedClaudeState, hostHomeDir);
+        };
 
-          const terminate = async (signal?: NodeJS.Signals) => {
-            await plan.terminate(signal);
-            if (bridgeHandle) {
-              await bridgeHandle.cleanup();
-              bridgeHandle = null;
-            }
-          };
+        const terminate = async (signal?: NodeJS.Signals) => {
+          await plan.terminate(signal);
+          if (bridgeHandle) {
+            await bridgeHandle.cleanup();
+            bridgeHandle = null;
+          }
+          this.persistClaudeState(stagedClaudeState, hostHomeDir);
+        };
 
           return this.spawnInvocation({
             provider,
@@ -367,6 +454,13 @@ export class ProviderInvocationService {
         baseEnv.AGLIT_MCP_BRIDGE_ENTRY_PATH = mcpBridgeEntryPath;
 
         stagedCodexState = this.prepareCodexState(sessionPath, hostHomeDir);
+        this.populateCodexConfig(
+          stagedCodexState,
+          agentId,
+          sessionId,
+          mcpStandalonePath,
+          '/session'
+        );
         if (stagedCodexState?.codexHome) {
           extraWritableVolumes.push({ source: stagedCodexState.codexHome, target: '/root/.codex' });
         }
@@ -397,17 +491,17 @@ export class ProviderInvocationService {
             commandArgs: args,
             envInside: baseEnv,
             provider,
-          extraReadOnly: [
-            codexCliHostPath,
-            path.dirname(codexCliHostPath),
-            appPath,
-            mcpBridgeEntryPath,
-            path.dirname(mcpBridgeEntryPath)
-          ],
-          binaryPaths: [
-            path.dirname(codexCliHostPath)
-          ],
-          extraWritable: extraWritableVolumes
+            extraReadOnly: [
+              codexCliHostPath,
+              path.dirname(codexCliHostPath),
+              appPath,
+              mcpBridgeEntryPath,
+              path.dirname(mcpBridgeEntryPath)
+            ],
+            binaryPaths: [
+              path.dirname(codexCliHostPath)
+            ],
+            extraWritable: extraWritableVolumes
           });
 
           const cleanup = async () => {
@@ -790,30 +884,17 @@ export class ProviderInvocationService {
     const hostCodexDir = path.join(homeDir, '.codex');
     const hostCodexConfigDir = path.join(homeDir, '.config', 'codex');
 
-    if (!fsExistsSync(hostCodexDir) && !fsExistsSync(hostCodexConfigDir)) {
-      return null;
-    }
-
     const stateRoot = path.join(sessionPath, '.codex-state');
 
     try {
       fs.rmSync(stateRoot, { recursive: true, force: true });
       fs.mkdirSync(stateRoot, { recursive: true });
 
-      let codexHome: string | null = null;
-      let codexConfig: string | null = null;
+      const codexHome = path.join(stateRoot, '.codex');
+      const codexConfig = path.join(stateRoot, '.config', 'codex');
 
-      if (fsExistsSync(hostCodexDir)) {
-        codexHome = path.join(stateRoot, '.codex');
-        fs.mkdirSync(codexHome, { recursive: true });
-        fs.cpSync(hostCodexDir, codexHome, { recursive: true });
-      }
-
-      if (fsExistsSync(hostCodexConfigDir)) {
-        codexConfig = path.join(stateRoot, '.config', 'codex');
-        fs.mkdirSync(path.dirname(codexConfig), { recursive: true });
-        fs.cpSync(hostCodexConfigDir, codexConfig, { recursive: true });
-      }
+      fs.mkdirSync(codexHome, { recursive: true });
+      fs.mkdirSync(codexConfig, { recursive: true });
 
       return { codexHome, codexConfig };
     } catch (error) {
@@ -839,6 +920,108 @@ export class ProviderInvocationService {
       }
     } catch (error) {
       console.warn('⚠️ [ProviderInvocationService] Failed to persist Codex CLI state back to host:', error);
+    }
+  }
+
+  private populateCodexConfig(
+    staged: CodexStateSnapshot | null,
+    agentId: string,
+    sessionId: string,
+    standalonePath: string,
+    projectPath: string
+  ): void {
+    if (!staged) {
+      return;
+    }
+
+    const configContent = buildCodexConfig(agentId, sessionId, standalonePath, projectPath);
+
+    if (staged.codexHome) {
+      ensureFileWithContent(path.join(staged.codexHome, 'config.toml'), configContent);
+    }
+
+    if (staged.codexConfig) {
+      ensureFileWithContent(path.join(staged.codexConfig, 'config.toml'), configContent);
+    }
+  }
+
+  private prepareClaudeState(sessionPath: string, homeDir: string): ClaudeStateSnapshot | null {
+    const hostClaudeDir = path.join(homeDir, '.claude');
+    const hostClaudeJson = path.join(homeDir, '.claude.json');
+    const stateRoot = path.join(sessionPath, '.claude-state');
+
+    try {
+      fs.rmSync(stateRoot, { recursive: true, force: true });
+      fs.mkdirSync(stateRoot, { recursive: true });
+
+      const claudeDir = path.join(stateRoot, '.claude');
+      const claudeJson = path.join(stateRoot, '.claude.json');
+
+      fs.mkdirSync(claudeDir, { recursive: true });
+
+      if (fsExistsSync(hostClaudeDir)) {
+        fsCopyDir(hostClaudeDir, claudeDir);
+      }
+
+      if (fsExistsSync(hostClaudeJson)) {
+        fs.copyFileSync(hostClaudeJson, claudeJson);
+      }
+
+      return { claudeDir, claudeJson };
+    } catch (error) {
+      console.warn('⚠️ [ProviderInvocationService] Failed to prepare Claude CLI state for container:', error);
+      return null;
+    }
+  }
+
+  private persistClaudeState(staged: ClaudeStateSnapshot | null, homeDir: string): void {
+    if (!staged) {
+      return;
+    }
+
+    try {
+      if (staged.claudeDir && fsExistsSync(staged.claudeDir)) {
+        const hostClaudeDir = path.join(homeDir, '.claude');
+        fsCopyDir(staged.claudeDir, hostClaudeDir);
+      }
+
+      if (staged.claudeJson && fsExistsSync(staged.claudeJson)) {
+        const hostClaudeJson = path.join(homeDir, '.claude.json');
+        fs.copyFileSync(staged.claudeJson, hostClaudeJson);
+      }
+    } catch (error) {
+      console.warn('⚠️ [ProviderInvocationService] Failed to persist Claude CLI state back to host:', error);
+    }
+  }
+
+  private populateClaudeConfig(
+    staged: ClaudeStateSnapshot | null,
+    agentId: string,
+    sessionId: string,
+    containerSessionPath: string,
+    standalonePath: string,
+    appPath: string
+  ): void {
+    if (!staged) {
+      return;
+    }
+
+    const configObject = buildClaudeProjectConfig(
+      agentId,
+      containerSessionPath,
+      sessionId,
+      standalonePath,
+      appPath
+    );
+
+    const serialized = JSON.stringify(configObject, null, 2);
+
+    if (staged.claudeJson) {
+      ensureFileWithContent(staged.claudeJson, serialized);
+    }
+
+    if (staged.claudeDir) {
+      ensureFileWithContent(path.join(staged.claudeDir, 'mcp_servers.json'), serialized);
     }
   }
 
@@ -1095,6 +1278,9 @@ export class ProviderInvocationService {
       }
       const resolvedSource = path.resolve(source);
       if (!fsExistsSync(resolvedSource)) {
+        return;
+      }
+      if (writableTargetSet.has(path.resolve(target))) {
         return;
       }
       const key = `${resolvedSource}->${target}`;

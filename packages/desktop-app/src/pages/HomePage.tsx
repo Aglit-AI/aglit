@@ -5,8 +5,8 @@ import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getAssetPath } from '@/utils/assets';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
 import { Sparkles } from 'lucide-react';
@@ -292,7 +292,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           agent.id !== AGENT_BUILDER_ID &&
           agent.id !== TOOL_BUILDER_ID &&
           agent.id !== 'root-agent' &&
-          agent.id !== 'aglit-ai-developer'
+          agent.id !== 'aglit-ai-developer' &&
+          agent.id !== 'browser-profile-builder' &&
+          agent.id !== 'terminal-profile-builder'
         );
       }),
     [agents]
