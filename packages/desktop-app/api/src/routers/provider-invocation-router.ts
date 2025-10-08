@@ -560,10 +560,11 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
 
         if (effectiveProvider === 'codex') {
           try {
-            const codexServerName = `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-            const spawnSync = require('child_process').spawnSync;
-            const codexCliExecutable = PathManager.getCodexCliPath();
-            const mcpServerPath = PathManager.getMCPStandalonePath();
+          const codexServerName = `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+          const spawnSync = require('child_process').spawnSync;
+          const codexCliExecutable = PathManager.getCodexCliPath();
+          const mcpServerPath = PathManager.getMCPStandalonePath();
+          const codexNodeExecutable = invocationHandle.requiresContainer ? 'node' : PathManager.getNodeExecutablePath();
 
             const removeCodexServers = () => {
               const serversToRemove = new Set<string>();
@@ -571,11 +572,11 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
               const collectServersFromJson = () => {
                 try {
                   const listResult = spawnSync(
-                    nodeExecutable,
-                    [
-                      codexCliExecutable,
-                      'mcp',
-                      'list',
+                  codexNodeExecutable,
+                  [
+                    codexCliExecutable,
+                    'mcp',
+                    'list',
                       '--json'
                     ],
                     {
@@ -617,11 +618,11 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
               const collectServersFromText = () => {
                 try {
                   const listResult = spawnSync(
-                    nodeExecutable,
-                    [
-                      codexCliExecutable,
-                      'mcp',
-                      'list'
+                  codexNodeExecutable,
+                  [
+                    codexCliExecutable,
+                    'mcp',
+                    'list'
                     ],
                     {
                       env: process.env,
@@ -656,11 +657,11 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
               for (const serverName of serversToRemove) {
                 try {
                   spawnSync(
-                    nodeExecutable,
-                    [
-                      codexCliExecutable,
-                      'mcp',
-                      'remove',
+                  codexNodeExecutable,
+                  [
+                    codexCliExecutable,
+                    'mcp',
+                    'remove',
                       serverName
                     ],
                     {
@@ -678,13 +679,13 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
 
             try {
               const setupResult = spawnSync(
-                nodeExecutable,
+                codexNodeExecutable,
                 [
                   codexCliExecutable,
                   'mcp',
                   'add',
                   codexServerName,
-                  nodeExecutable,
+                  codexNodeExecutable,
                   '--',
                   mcpServerPath,
                   '--agent-id',

@@ -657,9 +657,23 @@ export class ProviderInvocationService {
     const cwd = fsExistsSync(workingDirectory) ? path.resolve(workingDirectory) : path.resolve(sessionPath);
     const normalizedSessionPath = path.resolve(sessionPath);
     const homeDir = os.homedir();
+    const containerHome = '/root';
 
     const volumeArgs: string[] = [];
     const volumeSet = new Set<string>();
+
+    const mapContainerTarget = (target: string) => {
+      if (!homeDir) {
+        return target;
+      }
+      const normalizedHome = path.resolve(homeDir);
+      const normalizedTarget = path.resolve(target);
+      if (normalizedTarget.startsWith(normalizedHome)) {
+        const relative = path.relative(normalizedHome, normalizedTarget);
+        return path.join(containerHome, relative);
+      }
+      return target;
+    };
 
     const addVolume = (source: string | null | undefined, target: string, mode: 'ro' | 'rw') => {
       if (!source) {
@@ -674,7 +688,8 @@ export class ProviderInvocationService {
         return;
       }
       volumeSet.add(key);
-      volumeArgs.push('-v', `${resolvedSource}:${target}${mode === 'ro' ? ':ro' : ':rw'}`);
+      const containerTarget = mapContainerTarget(target);
+      volumeArgs.push('-v', `${resolvedSource}:${containerTarget}${mode === 'ro' ? ':ro' : ':rw'}`);
     };
 
     addVolume(normalizedSessionPath, '/session', 'rw');
@@ -698,6 +713,7 @@ export class ProviderInvocationService {
     addVolume(path.join(homeDir, '.claude.json'), path.join(homeDir, '.claude.json'), 'rw');
     addVolume(path.join(homeDir, '.anthropic'), path.join(homeDir, '.anthropic'), 'rw');
     addVolume(path.join(homeDir, '.aglit-ai'), path.join(homeDir, '.aglit-ai'), 'rw');
+    addVolume(path.join(homeDir, '.codex'), path.join(homeDir, '.codex'), 'rw');
 
     const envForContainer: NodeJS.ProcessEnv = { ...envInside };
 
@@ -705,6 +721,10 @@ export class ProviderInvocationService {
     envForContainer.TMPDIR = '/tmp';
     envForContainer.TMP = '/tmp';
     envForContainer.TEMP = '/tmp';
+    envForContainer.HOME = containerHome;
+    envForContainer.USER = 'root';
+    envForContainer.XDG_CONFIG_HOME = path.join(containerHome, '.config');
+    envForContainer.XDG_CACHE_HOME = path.join(containerHome, '.cache');
 
     // Provide a sane default PATH for Linux containers if the host PATH contains macOS-specific entries
     envForContainer.PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';

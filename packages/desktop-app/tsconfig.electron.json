@@ -22,10 +22,12 @@
     "baseUrl": ".",
     "paths": {
       "@aglit-ai/types": [
-        "../types/dist/index"
+        "../types/dist/index",
+        "../types/src/index"
       ],
       "@aglit-ai/types/*": [
-        "../types/dist/*"
+        "../types/dist/*",
+        "../types/src/*"
       ],
       "@electron/*": [
         "electron/*"
