@@ -1551,6 +1551,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           AGLIT_AI_PATH: appPath,
           AGLIT_SESSION_PATH_OVERRIDE: sessionPath,
           AGLIT_MCP_USE_LOCAL_SERVICES: '1',
+          AGLIT_CLI_EMBEDDED: '1',
           IS_AGLIT_DESKTOP_APP_SESSION: 'true', // Flag for MCP server to detect desktop sessions
           // Disable buffering for real-time output
           PYTHONUNBUFFERED: '1',

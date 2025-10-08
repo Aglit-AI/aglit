@@ -68,81 +68,102 @@ async function ensureRemoteAccessStub(): Promise<void> {
   }
 }
 
+function silenceConsole<T extends keyof Console>(methods: T[]){
+  const originals = new Map<T, Console[T]>();
+  methods.forEach(method => {
+    originals.set(method, console[method]);
+    console[method] = (() => {}) as Console[T];
+  });
+  return () => {
+    methods.forEach(method => {
+      const original = originals.get(method);
+      if (original) {
+        console[method] = original;
+      }
+    });
+  };
+}
+
 export async function initializeCliEnvironment(): Promise<CliBootstrapServices> {
   if (initializationPromise) {
     return initializationPromise;
   }
 
   initializationPromise = (async () => {
-    const storageManager = new FileStorageManager();
-    registerSingleton('StorageManager', storageManager);
-    registerSingleton('StorageInterface', storageManager);
+    const restoreConsole = process.env.AGLIT_CLI_EMBEDDED === '1' ? silenceConsole(['log', 'info', 'warn']) : null;
+    try {
+      const storageManager = new FileStorageManager();
+      registerSingleton('StorageManager', storageManager);
+      registerSingleton('StorageInterface', storageManager);
 
-    const sessionManager = container.resolve(SessionManager);
-    registerSingleton('SessionManager', sessionManager);
+      const sessionManager = container.resolve(SessionManager);
+      registerSingleton('SessionManager', sessionManager);
 
-    const sessionsService = container.resolve(SessionsService);
-    registerSingleton('SessionService', sessionsService);
+      const sessionsService = container.resolve(SessionsService);
+      registerSingleton('SessionService', sessionsService);
 
-    const apiKeyService = container.resolve(ApiKeyService);
-    registerSingleton('ApiKeyService', apiKeyService);
+      const apiKeyService = container.resolve(ApiKeyService);
+      registerSingleton('ApiKeyService', apiKeyService);
 
-    const oauthManager = container.resolve(OAuthManager);
-    registerSingleton('OAuthManager', oauthManager);
+      const oauthManager = container.resolve(OAuthManager);
+      registerSingleton('OAuthManager', oauthManager);
 
-    const terminalProfileService = container.resolve(TerminalProfileService);
-    registerSingleton('TerminalProfileService', terminalProfileService);
+      const terminalProfileService = container.resolve(TerminalProfileService);
+      registerSingleton('TerminalProfileService', terminalProfileService);
 
-    const vmService = container.resolve(VMService);
-    registerSingleton('VMService', vmService);
+      const vmService = container.resolve(VMService);
+      registerSingleton('VMService', vmService);
 
-    const vmProfileService = container.resolve(VMProfileService);
-    registerSingleton('VMProfileService', vmProfileService);
+      const vmProfileService = container.resolve(VMProfileService);
+      registerSingleton('VMProfileService', vmProfileService);
 
-    const terminalService = container.resolve(TerminalService);
-    registerSingleton('TerminalService', terminalService);
+      const terminalService = container.resolve(TerminalService);
+      registerSingleton('TerminalService', terminalService);
 
-    await ensureRemoteAccessStub();
+      await ensureRemoteAccessStub();
 
-    const rsaKeyManager = new RSAKeyManagerService(storageManager as any);
-    registerSingleton('RSAKeyManagerService', rsaKeyManager);
+      const rsaKeyManager = new RSAKeyManagerService(storageManager as any);
+      registerSingleton('RSAKeyManagerService', rsaKeyManager);
 
-    const oauthCredentialService = container.resolve(OAuthCredentialService);
-    registerSingleton('OAuthCredentialService', oauthCredentialService);
+      const oauthCredentialService = container.resolve(OAuthCredentialService);
+      registerSingleton('OAuthCredentialService', oauthCredentialService);
 
-    const agentManagementService = new AgentManagementService(null as any, storageManager);
-    await agentManagementService.initializeAsync();
-    registerSingleton('AgentManagementService', agentManagementService);
+      const agentManagementService = new AgentManagementService(null as any, storageManager);
+      await agentManagementService.initializeAsync();
+      registerSingleton('AgentManagementService', agentManagementService);
 
-    const evaluationStorageService = new EvaluationStorageService(storageManager);
-    registerSingleton('EvaluationStorageService', evaluationStorageService);
+      const evaluationStorageService = new EvaluationStorageService(storageManager);
+      registerSingleton('EvaluationStorageService', evaluationStorageService);
 
-    const dynamicClientRegistry = container.resolve(DynamicClientRegistry);
-    registerSingleton('DynamicClientRegistry', dynamicClientRegistry);
+      const dynamicClientRegistry = container.resolve(DynamicClientRegistry);
+      registerSingleton('DynamicClientRegistry', dynamicClientRegistry);
 
-    const apiKeyOAuthProvider = new ApiKeyOAuthProvider(apiKeyService, dynamicClientRegistry, storageManager);
-    await apiKeyOAuthProvider.initialize();
-    registerSingleton('ApiKeyOAuthProvider', apiKeyOAuthProvider);
+      const apiKeyOAuthProvider = new ApiKeyOAuthProvider(apiKeyService, dynamicClientRegistry, storageManager);
+      await apiKeyOAuthProvider.initialize();
+      registerSingleton('ApiKeyOAuthProvider', apiKeyOAuthProvider);
 
-    const userInformationService = container.resolve(UserInformationService);
-    registerSingleton('UserInformationService', userInformationService);
+      const userInformationService = container.resolve(UserInformationService);
+      registerSingleton('UserInformationService', userInformationService);
 
-    const subscriptionService = container.resolve(SubscriptionProxyService);
-    registerSingleton('SubscriptionProxyService', subscriptionService);
+      const subscriptionService = container.resolve(SubscriptionProxyService);
+      registerSingleton('SubscriptionProxyService', subscriptionService);
 
-    const toolsProviderService = container.resolve(ToolsProviderService);
-    registerSingleton('ToolsProviderService', toolsProviderService);
-    agentManagementService.setToolsProviderService(toolsProviderService);
-    await toolsProviderService.refreshToolCache();
+      const toolsProviderService = container.resolve(ToolsProviderService);
+      registerSingleton('ToolsProviderService', toolsProviderService);
+      agentManagementService.setToolsProviderService(toolsProviderService);
+      await toolsProviderService.refreshToolCache();
 
-    return {
-      storageManager,
-      sessionManager,
-      agentManagementService,
-      terminalProfileService,
-      terminalService,
-      toolsProviderService,
-    } satisfies CliBootstrapServices;
+      return {
+        storageManager,
+        sessionManager,
+        agentManagementService,
+        terminalProfileService,
+        terminalService,
+        toolsProviderService,
+      } satisfies CliBootstrapServices;
+    } finally {
+      restoreConsole?.();
+    }
   })();
 
   return initializationPromise;
