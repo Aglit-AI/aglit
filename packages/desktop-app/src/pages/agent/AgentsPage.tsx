@@ -53,6 +53,7 @@ import type { Agent } from '../../stores/agentStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { MCPTool } from '../../types/toolTypes';
+import { generateDefaultAgentName } from '../../utils/agentName';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
 import { AgentEvaluation } from './components/tabs/AgentEvaluation';
@@ -61,7 +62,6 @@ import { IntegrationsTab } from './components/tabs/IntegrationsTab';
 import { SecurityTab } from './components/tabs/SecurityTab';
 import { ToolsTab } from './components/tabs/ToolsTab';
 import { VersionsTab } from './components/tabs/VersionsTab';
-import { generateDefaultAgentName } from '../../utils/agentName';
 
 type AgentCategoryTab =
   | 'all'
@@ -706,12 +706,36 @@ export function AgentsPage() {
 
   const hasUnsavedChanges = hasToolsChanges || hasToolContextChanges;
 
+  const hasSecurityChanges = useMemo(() => {
+    const serialize = (config: AgentSecurityConfig | null | undefined) => {
+      if (!config) return 'null';
+      const normalized = { ...config } as Record<string, unknown>;
+      Object.keys(normalized).forEach(key => {
+        if (normalized[key] === undefined) {
+          delete normalized[key];
+        }
+      });
+      return JSON.stringify(
+        Object.keys(normalized)
+          .sort()
+          .reduce((acc: Record<string, unknown>, key) => {
+            acc[key] = normalized[key];
+            return acc;
+          }, {})
+      );
+    };
+
+    return serialize(current?.securityConfig) !== serialize(agentConfig?.securityConfig);
+  }, [agentConfig?.securityConfig, current?.securityConfig]);
+
   // Settings modal state
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [editingName, setEditingName] = useState('');
   const [toolTestModalState, setToolTestModalState] = useState<{ isOpen: boolean; tool?: any }>({
     isOpen: false,
   });
+
+  const [securitySaveStatus, setSecuritySaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   // Clone Agent Modal state
   const [showCloneModal, setShowCloneModal] = useState(false);
@@ -859,8 +883,13 @@ export function AgentsPage() {
   }, [detailsComparisonSource, detailsFormData, resolvedExamplePhrases]);
 
   // Combined unsaved changes state (after all useState declarations)
+  const hasAnyUnsavedChangesPlaceholder =
+    hasUnsavedChanges || hasDetailsChanges || hasSecurityChanges;
+
   const hasAnyUnsavedChanges =
-    hasUnsavedChanges || hasDetailsChanges || detailsSaveStatus === 'saving';
+    hasAnyUnsavedChangesPlaceholder ||
+    detailsSaveStatus === 'saving' ||
+    securitySaveStatus === 'saving';
 
   useUnsavedChangesGuard(
     'agents-page',
@@ -883,9 +912,6 @@ export function AgentsPage() {
       });
     }
   }, [agentConfig, currentAgentId, backendAgents, current, resolvedExamplePhrases]);
-
-  // Security tab state
-  const [securitySaveStatus, setSecuritySaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   // Get all available tools from the tools endpoint for tool selection
   const {
@@ -1065,10 +1091,15 @@ export function AgentsPage() {
     setToolTestModalState({ isOpen: false });
   };
 
-  const handleCombinedSave = async () => {
+const handleCombinedSave = async () => {
     // Save details if there are changes
     if (hasDetailsChanges) {
       await handleDetailsSave();
+    }
+
+    // Save security settings if there are changes
+    if (hasSecurityChanges) {
+      await handleSecuritySave();
     }
 
     // Save tools if there are changes
@@ -1077,7 +1108,7 @@ export function AgentsPage() {
     }
   };
 
-  const handleCombinedRevert = async () => {
+const handleCombinedRevert = async () => {
     // Revert details if there are changes
     if (hasDetailsChanges) {
       if (current) {
@@ -1092,6 +1123,10 @@ export function AgentsPage() {
         });
       }
       setDetailsSaveStatus('idle');
+    }
+
+    if (hasSecurityChanges) {
+      handleSecurityRevert();
     }
 
     // Revert tools if there are changes
@@ -1440,7 +1475,7 @@ export function AgentsPage() {
   }, [current, handleLaunchAgent, handleEnhanceAgent, resolvedExamplePhrases, hasEvaluations]);
 
   // Footer actions configuration
-  const isAnySaving = saveLoading || detailsSaveStatus === 'saving';
+  const isAnySaving = saveLoading || detailsSaveStatus === 'saving' || securitySaveStatus === 'saving';
 
   const leftFooterActions: FooterAction[] = current
     ? [
