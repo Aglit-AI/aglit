@@ -10,6 +10,8 @@ import { CodexCliHandler } from './commands/codex-cli';
 import { GrokCliHandler } from './commands/grok-cli';
 
 const program = new Command();
+const isEmbedded = process.env.AGLIT_CLI_EMBEDDED === '1';
+const embeddedLog = (...args: any[]) => { if (!isEmbedded) console.log(...args); };
 
 // CLI Provider handlers
 const handlers: Record<string, any> = {
@@ -47,10 +49,10 @@ program
     const effectiveSessionId = normalizedSessionOption || sessionFromEnv;
 
     if (verbose) {
-      console.log('🔧 [Aglit CLI] Starting with options:', { agent, provider, dryRun, oneShot, initial, session: normalizedSessionOption, sessionEnv: sessionFromEnv });
-    } else if (agent) {
+      embeddedLog('🔧 [Aglit CLI] Starting with options:', { agent, provider, dryRun, oneShot, initial, session: normalizedSessionOption, sessionEnv: sessionFromEnv });
+    } else if (agent && !isEmbedded) {
       console.log(`Configuring ${provider} for agent ${agent}...`);
-    } else {
+    } else if (!isEmbedded) {
       console.log(`Starting ${provider}...`);
     }
 
@@ -71,10 +73,10 @@ program
     if (shouldOverrideAppPath) {
       process.env.AGLIT_AI_PATH = resolvedAppPath;
       if (verbose) {
-        console.log('🔧 [Aglit CLI] Using AGLIT_AI_PATH:', resolvedAppPath);
+        embeddedLog('🔧 [Aglit CLI] Using AGLIT_AI_PATH:', resolvedAppPath);
       }
     } else if (verbose) {
-      console.log('🔧 [Aglit CLI] Retaining existing AGLIT_AI_PATH:', existingAppPath);
+      embeddedLog('🔧 [Aglit CLI] Retaining existing AGLIT_AI_PATH:', existingAppPath);
     }
 
     const installationInfo = {
@@ -85,7 +87,7 @@ program
     };
 
     if (verbose) {
-      console.log('📍 [Aglit CLI] Installation info:', installationInfo);
+      embeddedLog('📍 [Aglit CLI] Installation info:', installationInfo);
     }
 
     // Parse additional arguments if provided
@@ -96,7 +98,7 @@ program
     }
 
     if (verbose && additionalArgs.length > 0) {
-      console.log('📝 [Aglit CLI] Additional arguments:', additionalArgs);
+      embeddedLog('📝 [Aglit CLI] Additional arguments:', additionalArgs);
     }
 
     try {
@@ -105,23 +107,25 @@ program
 
       if (agent) {
         if (verbose) {
-          console.log(`🚀 [Aglit CLI] Configuring ${provider} for agent: ${agent}`);
+          embeddedLog(`🚀 [Aglit CLI] Configuring ${provider} for agent: ${agent}`);
         }
         await handler.execute(agent);
         if (verbose) {
-          console.log(`✅ [Aglit CLI] Successfully configured ${provider} for agent: ${agent}`);
+          embeddedLog(`✅ [Aglit CLI] Successfully configured ${provider} for agent: ${agent}`);
         }
       } else {
         if (verbose) {
-          console.log(`🚀 [Aglit CLI] Starting ${provider} directly (no agent configuration)`);
+          embeddedLog(`🚀 [Aglit CLI] Starting ${provider} directly (no agent configuration)`);
         }
         await handler.executeDirectly();
         if (verbose) {
-          console.log(`✅ [Aglit CLI] Successfully ran ${provider}`);
+          embeddedLog(`✅ [Aglit CLI] Successfully ran ${provider}`);
         }
       }
     } catch (error) {
-      console.error(`❌ [Aglit CLI] Failed to run ${provider}:`, error instanceof Error ? error.message : error);
+      if (!isEmbedded) {
+        console.error(`❌ [Aglit CLI] Failed to run ${provider}:`, error instanceof Error ? error.message : error);
+      }
       process.exit(1);
     }
   });
