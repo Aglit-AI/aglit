@@ -115,6 +115,7 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
     console.log('🎯 [ProviderInvocationRouter] Request body:', req.body);
 
     try {
+      const providerDebug = process.env.AGLIT_PROVIDER_DEBUG === '1';
       const { agentId } = req.params;
       const { provider, query, sessionId, model, streamId, suppressUserMessageLog } = req.body;
 
@@ -1443,7 +1444,12 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
         };
 
         invocationHandle.stdout.on('data', (data: string | Buffer) => {
-          handleStdoutChunk(data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n'));
+          const chunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+          if (providerDebug || invocationHandle.requiresContainer) {
+            const preview = chunk.length > 200 ? `${chunk.slice(0, 200)}…` : chunk;
+            console.log(`[ProviderInvocationRouter][stdout:${effectiveProvider}]`, preview);
+          }
+          handleStdoutChunk(chunk);
         });
 
         // Stream stderr chunks in real-time
@@ -1456,7 +1462,7 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
 
           // JSON mode: stderr is only for debug logs, don't send to frontend
           // All important events (tool executions, output) come through stdout as JSON
-          console.log('⚠️ [stderr]', chunk.replace(/\n/g, '\\n'));
+          console.log(`⚠️ [stderr:${effectiveProvider}]`, chunk.replace(/\n/g, '\\n'));
         });
 
         // Clean up function for bypassPermissionsModeAccepted flag
