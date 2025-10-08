@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { resolveSharedCliPaths } from '../core/container-paths';
 import { spawn } from 'child_process';
 import type { ChildProcess } from 'child_process';
 import { EventEmitter } from 'events';
@@ -327,12 +328,22 @@ export class ProviderInvocationService {
 
 
     if (provider === 'claude') {
-      const claudeCliHostPath = PathManager.getClaudeCliPath();
-      const args = [claudeCliHostPath, '--dangerously-skip-permissions'];
-      if (!providerArgs.includes('--session') && sessionId) {
-        args.push('--session', sessionId);
+      const sanitizedProviderArgs: string[] = [];
+      for (let i = 0; i < providerArgs.length; i++) {
+        if (providerArgs[i] === '--session') {
+          i += 1; // skip session id
+          continue;
+        }
+        sanitizedProviderArgs.push(providerArgs[i]);
       }
-      args.push(...providerArgs);
+
+      const sharedPaths = resolveSharedCliPaths();
+      const claudeCliHostPath = sharedPaths.claudeCliPath;
+      const codexVendorDirShared = sharedPaths.codexVendorDir;
+      const claudeConfigPathShared = sharedPaths.claudeConfigPath;
+      const anthropicDirShared = sharedPaths.anthropicDir;
+      const args = [claudeCliHostPath, '--dangerously-skip-permissions'];
+      args.push(...sanitizedProviderArgs);
       if (prompt !== undefined) {
         args.push(prompt);
       }
@@ -389,13 +400,16 @@ export class ProviderInvocationService {
             commandArgs: args,
             envInside: baseEnv,
             provider,
-            extraReadOnly: [
-              claudeCliHostPath,
-              path.dirname(claudeCliHostPath),
-              appPath,
-              mcpBridgeEntryPath,
-              path.dirname(mcpBridgeEntryPath)
-            ],
+        extraReadOnly: [
+          claudeCliHostPath,
+          path.dirname(claudeCliHostPath),
+          claudeConfigPathShared,
+          anthropicDirShared,
+          ...(codexVendorDirShared ? [codexVendorDirShared] : []),
+          appPath,
+          mcpBridgeEntryPath,
+          path.dirname(mcpBridgeEntryPath)
+        ],
             binaryPaths: [
               path.dirname(claudeCliHostPath)
             ],
@@ -464,7 +478,23 @@ export class ProviderInvocationService {
     }
 
     if (provider === 'codex') {
-      const codexCliHostPath = PathManager.getCodexCliPath();
+      const sanitizedProviderArgs: string[] = [];
+      for (let i = 0; i < providerArgs.length; i++) {
+        if (providerArgs[i] === '--session') {
+          i += 1;
+          continue;
+        }
+        sanitizedProviderArgs.push(providerArgs[i]);
+      }
+
+      const sharedPaths = resolveSharedCliPaths();
+      const codexCliHostPath = sharedPaths.codexCliPath;
+      const codexConfigDirShared = sharedPaths.codexConfigDir;
+      const codexHomeDirShared = sharedPaths.codexHomeDir;
+      const codexVendorDirShared = sharedPaths.codexVendorDir;
+      const claudeConfigPathShared = sharedPaths.claudeConfigPath;
+      const anthropicDirShared = sharedPaths.anthropicDir;
+      const claudeCliDirShared = sharedPaths.claudeCliDir;
       const args = [
         codexCliHostPath,
         'exec',
@@ -472,10 +502,7 @@ export class ProviderInvocationService {
         '--dangerously-bypass-approvals-and-sandbox',
         '--experimental-json',
       ];
-      if (!providerArgs.includes('--session') && sessionId) {
-        args.push('--session', sessionId);
-      }
-      args.push(...providerArgs);
+      args.push(...sanitizedProviderArgs);
       if (prompt !== undefined) {
         args.push(prompt);
       }
@@ -531,13 +558,19 @@ export class ProviderInvocationService {
             commandArgs: args,
             envInside: baseEnv,
             provider,
-            extraReadOnly: [
-              codexCliHostPath,
-              path.dirname(codexCliHostPath),
-              appPath,
-              mcpBridgeEntryPath,
-              path.dirname(mcpBridgeEntryPath)
-            ],
+        extraReadOnly: [
+          codexCliHostPath,
+          path.dirname(codexCliHostPath),
+          codexConfigDirShared,
+          codexHomeDirShared,
+          claudeConfigPathShared,
+          anthropicDirShared,
+          claudeCliDirShared,
+          ...(codexVendorDirShared ? [codexVendorDirShared] : []),
+          appPath,
+          mcpBridgeEntryPath,
+          path.dirname(mcpBridgeEntryPath)
+        ],
             binaryPaths: [
               path.dirname(codexCliHostPath)
             ],

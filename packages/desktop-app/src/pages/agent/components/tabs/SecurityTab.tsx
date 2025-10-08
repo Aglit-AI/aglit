@@ -11,6 +11,7 @@ interface SecurityTabProps {
   onSave: () => void;
   onRevert: () => void;
   saveStatus: 'idle' | 'saving' | 'saved';
+  securityConfigOverride?: AgentSecurityConfig | null;
 }
 
 export function SecurityTab({
@@ -19,6 +20,7 @@ export function SecurityTab({
   onSave,
   onRevert,
   saveStatus,
+  securityConfigOverride,
 }: SecurityTabProps) {
   return (
     <div className="space-y-6 py-8">
@@ -32,6 +34,7 @@ export function SecurityTab({
           onSave={onSave}
           onRevert={onRevert}
           saveStatus={saveStatus}
+          securityConfigOverride={securityConfigOverride}
           disabled={item?.isDefault || false}
         />
       </DetailSectionCard>

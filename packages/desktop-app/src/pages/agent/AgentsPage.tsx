@@ -758,23 +758,6 @@ export function AgentsPage() {
     isOpen: false,
   });
 
-  const currentAgentForDisplay = useMemo(() => {
-    if (!current) {
-      return null;
-    }
-
-    const securityConfigForDisplay =
-      securityConfigDraft ??
-      normalizeSecurityConfig(agentConfig?.securityConfig) ??
-      current.securityConfig ??
-      undefined;
-
-    return {
-      ...current,
-      securityConfig: securityConfigForDisplay,
-    } as Agent;
-  }, [agentConfig?.securityConfig, current, securityConfigDraft]);
-
   // Clone Agent Modal state
   const [showCloneModal, setShowCloneModal] = useState(false);
 
@@ -1290,11 +1273,7 @@ const handleCombinedRevert = async () => {
       );
 
       setSecurityConfigDraft(persistedConfig ? { ...persistedConfig } : null);
-      if (persistedConfig) {
-        setAgentSecurityConfig(current.id, persistedConfig);
-      } else {
-        setAgentSecurityConfig(current.id, {} as AgentSecurityConfig);
-      }
+      setAgentSecurityConfig(current.id, persistedConfig ?? ({} as AgentSecurityConfig));
 
       await refetchAgentConfig();
 
@@ -1317,11 +1296,7 @@ const handleCombinedRevert = async () => {
     if (!current) return;
     const savedConfig = normalizeSecurityConfig(agentConfig?.securityConfig);
     setSecurityConfigDraft(savedConfig ? { ...savedConfig } : null);
-    if (savedConfig) {
-      setAgentSecurityConfig(current.id, savedConfig);
-    } else {
-      setAgentSecurityConfig(current.id, {} as AgentSecurityConfig);
-    }
+    setAgentSecurityConfig(current.id, savedConfig ?? ({} as AgentSecurityConfig));
     setSecuritySaveStatus('idle');
   }, [agentConfig?.securityConfig, current, setAgentSecurityConfig, setSecurityConfigDraft]);
 
@@ -1438,7 +1413,8 @@ const handleCombinedRevert = async () => {
           securityConfig:
             securityConfigDraft ??
             normalizeSecurityConfig(agentConfig?.securityConfig) ??
-            normalizeSecurityConfig(current.securityConfig as AgentSecurityConfig | null | undefined),
+            normalizeSecurityConfig(current.securityConfig as AgentSecurityConfig | null | undefined) ??
+            undefined,
           userQuery: userPrompt,
         });
 
@@ -1658,6 +1634,8 @@ const handleCombinedRevert = async () => {
           onSave: handleSecuritySave,
           onRevert: handleSecurityRevert,
           saveStatus: securitySaveStatus,
+          securityConfigOverride:
+            securityConfigDraft ?? normalizeSecurityConfig(agentConfig?.securityConfig) ?? null,
         },
       },
       {
@@ -1860,7 +1838,7 @@ const handleCombinedRevert = async () => {
 
         {/* Detail panel with footer */}
         <DetailView
-          item={currentAgentForDisplay}
+          item={current}
           tabs={tabs}
           actions={actions}
           loading={agentLoading}
