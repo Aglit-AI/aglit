@@ -911,12 +911,22 @@ export class ProviderInvocationService {
     try {
       if (staged.codexHome && fsExistsSync(staged.codexHome)) {
         const hostCodexDir = path.join(homeDir, '.codex');
-        fsCopyDir(staged.codexHome, hostCodexDir);
-      }
+        fs.mkdirSync(hostCodexDir, { recursive: true });
 
-      if (staged.codexConfig && fsExistsSync(staged.codexConfig)) {
-        const hostCodexConfigDir = path.join(homeDir, '.config', 'codex');
-        fsCopyDir(staged.codexConfig, hostCodexConfigDir);
+        const authPath = path.join(staged.codexHome, 'auth.json');
+        if (fsExistsSync(authPath)) {
+          fs.copyFileSync(authPath, path.join(hostCodexDir, 'auth.json'));
+        }
+
+        const historyPath = path.join(staged.codexHome, 'history.jsonl');
+        if (fsExistsSync(historyPath)) {
+          fs.copyFileSync(historyPath, path.join(hostCodexDir, 'history.jsonl'));
+        }
+
+        const sessionsDir = path.join(staged.codexHome, 'sessions');
+        if (fsExistsSync(sessionsDir)) {
+          fsCopyDir(sessionsDir, path.join(hostCodexDir, 'sessions'));
+        }
       }
     } catch (error) {
       console.warn('⚠️ [ProviderInvocationService] Failed to persist Codex CLI state back to host:', error);
@@ -981,13 +991,20 @@ export class ProviderInvocationService {
 
     try {
       if (staged.claudeDir && fsExistsSync(staged.claudeDir)) {
-        const hostClaudeDir = path.join(homeDir, '.claude');
-        fsCopyDir(staged.claudeDir, hostClaudeDir);
+        const apiKeysPath = path.join(staged.claudeDir, 'api_keys.json');
+        if (fsExistsSync(apiKeysPath)) {
+          const hostClaudeDir = path.join(homeDir, '.claude');
+          fs.mkdirSync(hostClaudeDir, { recursive: true });
+          fs.copyFileSync(apiKeysPath, path.join(hostClaudeDir, 'api_keys.json'));
+        }
       }
 
       if (staged.claudeJson && fsExistsSync(staged.claudeJson)) {
         const hostClaudeJson = path.join(homeDir, '.claude.json');
-        fs.copyFileSync(staged.claudeJson, hostClaudeJson);
+        const parsed = JSON.parse(fs.readFileSync(staged.claudeJson, 'utf8') || '{}');
+        if (parsed?.apiKeys || parsed?.api_keys) {
+          fs.copyFileSync(staged.claudeJson, hostClaudeJson);
+        }
       }
     } catch (error) {
       console.warn('⚠️ [ProviderInvocationService] Failed to persist Claude CLI state back to host:', error);

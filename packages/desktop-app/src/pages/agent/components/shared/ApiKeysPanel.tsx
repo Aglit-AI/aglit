@@ -200,12 +200,6 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
       {/* Existing API Keys */}
       <div className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h4 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">API Keys</h4>
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            {config.keys.length === 1 ? '1 active key' : `${config.keys.length} active keys`}
-          </p>
-        </div>
         <ApiKeyGenerator
           agentId={agent.id}
           variant="compact"
