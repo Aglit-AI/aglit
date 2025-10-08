@@ -33,4 +33,4 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 
 # Start the MCP server with all arguments passed through
-exec node "$PROJECT_DIR/node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js" "$@"
+exec node "$PROJECT_DIR/packages/desktop-app/api/dist/standalone/mcp-stdio-server.js" "$@"

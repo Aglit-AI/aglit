@@ -5,7 +5,7 @@
  * Ported from MockCloudflareWorkersService to use pluggable storage
  */
 
-import { StorageInterface } from '@aglit-ai/api';
+import type { StorageInterface } from '@aglit-ai/types';
 import {
   SubdomainRegistration,
   SubdomainRegistrationRequest,

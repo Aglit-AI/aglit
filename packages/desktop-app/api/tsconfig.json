@@ -1,58 +1,24 @@
 {
   "extends": "../../../tsconfig.base.json",
   "compilerOptions": {
-    "outDir": "dist",
-    "rootDir": "src",
-    "module": "CommonJS",
-    "moduleResolution": "Node",
-    "skipLibCheck": true,
     "target": "ES2020",
+    "module": "commonjs",
+    "rootDir": "src",
+    "outDir": "dist",
     "declaration": true,
-    "declarationMap": false,
-    "sourceMap": false,
-    "incremental": true,
-    "tsBuildInfoFile": "dist/.tsbuildinfo",
-    "allowSyntheticDefaultImports": true,
+    "sourceMap": true,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "composite": false,
+    "noEmit": false,
+    "emitDeclarationOnly": false,
+    "strict": true,
     "esModuleInterop": true,
-    "jsx": "react",
-    "lib": [
-      "ES2020",
-      "DOM",
-      "DOM.Iterable"
-    ],
-    "types": [
-      "node",
-      "react",
-      "react-dom"
-    ],
-    "paths": {
-      "@aglit-ai/types": [
-        "../../types/dist/index"
-      ],
-      "@aglit-ai/types/*": [
-        "../../types/dist/*"
-      ],
-      "@/*": [
-        "./src/*"
-      ],
-      "@modelcontextprotocol/sdk/server": [
-        "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/server/index"
-      ],
-      "@modelcontextprotocol/sdk/server/stdio": [
-        "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/server/stdio"
-      ],
-      "@modelcontextprotocol/sdk/types": [
-        "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/types"
-      ]
-    }
+    "resolveJsonModule": true,
+    "moduleResolution": "node",
+    "types": ["node"],
+    "incremental": true
   },
-  "include": [
-    "src/**/*"
-  ],
-  "exclude": [
-    "dist",
-    "node_modules",
-    "**/*.test.ts",
-    "**/*.spec.ts"
-  ]
+  "include": ["src"],
+  "exclude": ["dist", "tests", "**/*.test.ts", "**/*.spec.ts"]
 }

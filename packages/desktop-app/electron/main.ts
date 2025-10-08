@@ -29,22 +29,18 @@ import {
   ApiKeyOAuthProvider,
   ApiKeyService,
   AutoUpdaterService,
-  // Utils
   BaseRouter,
   BrowserProfileService,
-  // Tools
   BrowserProvider,
   BrowserService,
   ChatGPTDesktopManager,
   ClaudeDesktopManager,
-  // Routers
   createAgentRouter,
   createBrowserProfileRouter,
   createGeminiRouter,
   createRemoteAccessRouter,
   createSessionHistoryRouter,
   createSetupRouter,
-  // Middleware
   createSubdomainResolver,
   createSubscriptionRouter,
   createSystemRouter,
@@ -59,9 +55,7 @@ import {
   createVMRouter,
   DynamicClientRegistry,
   EvaluationStorageService,
-  // Agent Router utilities
   killExecuteOneShotProcess,
-  // Services
   OAuthCredentialService,
   OAuthManager,
   PathManager,
@@ -76,12 +70,13 @@ import {
   TerminalService,
   ToolsProviderService,
   UserInformationService,
+  SubscriptionService,
   VMProfileService,
   VMService
-} from '@aglit-ai/api';
+} from '../api/dist';
 
 // RSA services
-import { RSAKeyManagerService } from '@aglit-ai/api';
+import { RSAKeyManagerService } from '../api/dist';
 
 // Load environment variables from project root
 // Find project root by looking for package.json
@@ -424,34 +419,34 @@ async function initializeServices() {
       console.log('✅ StorageManager and StorageInterface registered');
 
       // Initialize and register SessionManager (depends on StorageManager)
-      const sessionManager = container.resolve(SessionManager);
+      const sessionManager = container.resolve<SessionManager>(SessionManager);
       container.registerInstance('SessionManager', sessionManager);
       console.log('✅ SessionManager initialized and registered');
 
       // Initialize and register SessionHistoryService (depends on StorageManager)
-      const sessionService = container.resolve(SessionsService);
+      const sessionService = container.resolve<SessionsService>(SessionsService);
       container.registerInstance('SessionService', sessionService);
       console.log('✅ SessionService initialized and registered');
 
       // Initialize and register BrowserProfileService (needed by BrowserService)
-      const browserProfileService = container.resolve(BrowserProfileService);
+      const browserProfileService = container.resolve<BrowserProfileService>(BrowserProfileService);
       container.registerInstance('BrowserProfileService', browserProfileService);
       console.log('✅ BrowserProfileService initialized and registered');
 
       // Initialize and register BrowserService (depends on StorageManager and BrowserProfileService)
-      const browserService = container.resolve(BrowserService);
+      const browserService = container.resolve<BrowserService>(BrowserService);
       container.registerInstance('BrowserService', browserService);
 
       // Initialize and register ApiKeyService (depends on StorageManager)
-      const apiKeyService = container.resolve(ApiKeyService);
+      const apiKeyService = container.resolve<ApiKeyService>(ApiKeyService);
       container.registerInstance('ApiKeyService', apiKeyService);
 
       // Register and resolve core services using dependency injection
-      const oauthManager = container.resolve(OAuthManager);
-      const terminalProfileService = container.resolve(TerminalProfileService);
-      const vmService = container.resolve(VMService);
-      const vmProfileService = container.resolve(VMProfileService);
-      const terminalService = container.resolve(TerminalService);
+      const oauthManager = container.resolve<OAuthManager>(OAuthManager);
+      const terminalProfileService = container.resolve<TerminalProfileService>(TerminalProfileService);
+      const vmService = container.resolve<VMService>(VMService);
+      const vmProfileService = container.resolve<VMProfileService>(VMProfileService);
+      const terminalService = container.resolve<TerminalService>(TerminalService);
 
       // Register core services in container first
       container.registerInstance('OAuthManager', oauthManager);
@@ -461,7 +456,7 @@ async function initializeServices() {
       container.registerInstance('VMProfileService', vmProfileService);
 
       // Initialize and register BrowserProvider (depends on BrowserService and BrowserProfileService)
-      const browserProvider = container.resolve(BrowserProvider);
+      const browserProvider = container.resolve<BrowserProvider>(BrowserProvider);
       container.registerInstance('BrowserProvider', browserProvider);
       console.log('✅ Browser provider initialized and registered');
 
@@ -482,20 +477,20 @@ async function initializeServices() {
       console.log('✅ RSA key manager service initialized');
 
       // Resolve RemoteAccessService (handles agent status tracking internally)
-      const remoteAccessService = container.resolve(RemoteAccessService);
+      const remoteAccessService = container.resolve<RemoteAccessService>(RemoteAccessService);
       container.registerInstance('RemoteAccessService', remoteAccessService);
       console.log('✅ Remote access service initialized');
 
       // Register OAuth credential service (depends on RemoteAccessService)
       // IMPORTANT: This must be registered BEFORE ToolsProviderService
-      const oauthCredentialService = container.resolve(OAuthCredentialService);
+      const oauthCredentialService = container.resolve<OAuthCredentialService>(OAuthCredentialService);
       container.registerInstance('OAuthCredentialService', oauthCredentialService);
       console.log('✅ OAuth credential service initialized');
 
       // Initialize ToolsProviderService with manual instantiation to avoid circular dependencies
       // NOTE: ToolsProviderService depends on ThirdPartyMcpToolsProviderService which needs OAuthCredentialService
       console.log('🔧 Preparing ToolsProviderService instance...');
-      const toolsProviderService = container.resolve(ToolsProviderService);
+      const toolsProviderService = container.resolve<ToolsProviderService>(ToolsProviderService);
       container.registerInstance('ToolsProviderService', toolsProviderService);
       agentManagementService.setToolsProviderService(toolsProviderService);
       console.log('✅ ToolsProviderService resolved and registered');
@@ -513,7 +508,7 @@ async function initializeServices() {
       console.log('✅ Tools provider cache primed');
 
       // 3. Register DynamicClientRegistry (depends on OAuthCredentialService, already registered)
-      const dynamicClientRegistry = container.resolve(DynamicClientRegistry);
+      const dynamicClientRegistry = container.resolve<DynamicClientRegistry>(DynamicClientRegistry);
       container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
 
       // Register OAuth provider as singleton (shared across all services)
@@ -525,15 +520,14 @@ async function initializeServices() {
       // StorageInterface already registered above with StorageManager
 
       // Initialize and register UserInformationService
-      const userInformationService = container.resolve(UserInformationService);
+      const userInformationService = container.resolve<UserInformationService>(UserInformationService);
       container.registerInstance('UserInformationService', userInformationService);
       console.log('✅ User information service initialized');
 
       // UserToolsService already initialized before ToolsProviderService.initialize() above
 
       // Initialize SubscriptionProxyService
-      const { SubscriptionService } = await import('@aglit-ai/api');
-      const subscriptionProxyService = container.resolve(SubscriptionService);
+      const subscriptionProxyService = container.resolve<SubscriptionService>(SubscriptionService);
       container.registerInstance('SubscriptionProxyService', subscriptionProxyService);
       console.log('✅ Subscription proxy service initialized');
 
@@ -874,7 +868,7 @@ Disallow: /
 
       // Create and mount the tasks router
       console.log('🔧 Creating tasks router...');
-      const taskService = container.resolve(TaskService);
+      const taskService = container.resolve<TaskService>(TaskService);
       const taskRouter = createTaskRouter({
         taskService
       });
@@ -1213,7 +1207,7 @@ Disallow: /
       // Provide direct cleanup endpoint for bundled CLI expectations
       expressApp.post('/cleanup', async (req: any, res: any) => {
         try {
-          const browserProvider = container.resolve(BrowserProvider);
+      const browserProvider = container.resolve<BrowserProvider>(BrowserProvider);
           if (browserProvider && typeof browserProvider.cleanup === 'function') {
             await browserProvider.cleanup();
           }

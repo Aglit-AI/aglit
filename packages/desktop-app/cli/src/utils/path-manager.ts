@@ -24,9 +24,10 @@ export class PathManager {
 
     // Try different path patterns based on deployment scenario
     const candidatePaths: string[] = [
-      path.join(appPath, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
       path.join(appPath, 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
+      path.join(appPath, 'dist/standalone/mcp-stdio-server.js'),
       path.join(appPath, 'dist-electron/desktop-app/electron/mcp-server/standalone.js'),
+      path.join(appPath, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
       path.join(appPath, 'packages/desktop-app/dist-electron/desktop-app/electron/mcp-server/standalone.js'),
     ];
 
@@ -47,7 +48,7 @@ export class PathManager {
   }
 
   static getMCPStandaloneRelativePath(): string {
-    return 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js';
+    return 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js';
   }
 
   static getNodeExecutablePath(): string {

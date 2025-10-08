@@ -182,7 +182,7 @@ done`;
     const nodeExecutable = this.installationInfo.nodeExecutablePath || 'node';
     const mcpServerPath = this.installationInfo.mcpStandalonePath ||
       this.installationInfo.mcpStandaloneRelativePath ||
-      'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js';
+      'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js';
 
     this.log(`Adding agent server: ${serverName}`);
     this.log(`Using Node.js: ${nodeExecutable}`);
@@ -501,55 +501,30 @@ done`;
       return;
     }
 
-    const nodeExecutable = PathManager.getNodeExecutablePath();
-    const codexCliPath = PathManager.getCodexCliPath();
-    const workingDirectory = process.cwd();
-    const env = this.getCommandEnvironment({
-      AGLIT_SESSION_PATH: sessionPath,
-      AGLIT_SESSION_PATH_OVERRIDE: sessionPath,
-      AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
-      AGLIT_SESSION_ID: sessionId,
-      AGLIT_MCP_USE_LOCAL_SERVICES: '1',
-    });
-
     const conversationPrefill = prefillMessage ?? this.buildConversationHistoryPrefill(sessionPath);
     const combinedPrompt = conversationPrefill
       ? `${conversationPrefill}\n\nNew request: ${userCommand}`
       : userCommand;
 
-    const args = [
-      'exec',
-      '--skip-git-repo-check',
-      '--dangerously-bypass-approvals-and-sandbox',
-      ...this.providerArgs,
-      combinedPrompt
-    ];
-
-    const sandboxWriteDirs = Array.from(new Set([
-      ...this.getSandboxWriteDirectories(sessionPath),
-      path.join(os.homedir(), '.codex')
-    ]));
-    const sandboxReadDirs = this.getSandboxReadOnlyDirectories([path.dirname(codexCliPath)]);
-    const containerAgentId = agentId && agentId !== 'default' ? agentId : null;
-    const { child: codexProcess, cleanup: cleanupSandbox } = await this.launchCodexProcess(
-      containerAgentId,
-      nodeExecutable,
-      [codexCliPath, ...args],
-      {
-        stdio: ['ignore', 'inherit', 'inherit'],
-        cwd: workingDirectory,
-        env
-      },
-      sandboxWriteDirs,
-      sandboxReadDirs,
+    const spec = await this.createProviderInvocationSpec({
+      provider: 'codex',
+      agentId: agentId ?? 'default',
+      sessionId,
       sessionPath,
-      sessionId
-    );
+      prompt: combinedPrompt,
+      providerArgs: this.providerArgs,
+      workingDirectory: process.cwd(),
+      additionalEnv: this.sanitizeEnv(this.commandEnv)
+    });
+
+    const { child: codexProcess, cleanup: cleanupInvocation } = this.spawnProviderInvocation(spec, {
+      stdio: ['ignore', 'inherit', 'inherit']
+    });
 
     await new Promise<void>((resolve) => {
       const complete = () => {
-        cleanupSandbox().catch((error) => {
-          console.warn('⚠️  Failed to cleanup Codex sandbox:', error);
+        cleanupInvocation().catch((error) => {
+          console.warn('⚠️  Failed to cleanup Codex invocation:', error);
         }).finally(() => resolve());
       };
 

@@ -10,6 +10,7 @@ import { AgentManagementService } from '../services/agent/agent-management-servi
 import { EvaluationStorageService } from '../services/agent/evaluation-storage-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
+import { ProviderInvocationService } from '../services/provider/provider-invocation-service';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import {
@@ -44,6 +45,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const remoteAccessService = deps.remoteAccessService || container.resolve<RemoteAccessService>('RemoteAccessService');
   const apiKeyService = deps.apiKeyService || container.resolve<ApiKeyService>('ApiKeyService');
   const storageManager = container.resolve<FileStorageManager>('StorageManager');
+  const providerInvocationService = container.resolve(ProviderInvocationService);
   const evaluationStorageService = container.resolve(EvaluationStorageService);
 
   // Get all agents handler
@@ -1173,7 +1175,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       const systemPromptForSession = agentConfig?.systemPrompt?.trim();
 
       // Execute CLI with streaming output
-      await new Promise<void>((resolve) => {
+      await new Promise<void>(async (resolve) => {
         const { spawn } = require('child_process');
         const nodeExecutable = PathManager.getNodeExecutablePath();
         const fs = require('fs');
@@ -1371,6 +1373,10 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           console.log(`📜 [AgentRouter] Conversation prefill built (${conversationPrefill.length} chars)`);
         }
 
+        if (!['claude', 'codex'].includes(effectiveProvider)) {
+          throw new Error(`Unknown provider: ${effectiveProvider}`);
+        }
+
         // Build the effective query with conversation history and/or system prompt
         let effectiveQuery = query;
         if (conversationPrefill) {
@@ -1378,23 +1384,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         } else if (!hasConversationHistory && systemPromptForSession) {
           effectiveQuery = `System: ${systemPromptForSession}\n\n${query}`;
         }
-
-        const aglitCliPath = PathManager.getAglitCliPath();
-        if (!['claude', 'codex'].includes(effectiveProvider)) {
-          throw new Error(`Unknown provider: ${effectiveProvider}`);
-        }
-
-        const spawnArgs: string[] = [
-          aglitCliPath,
-          '-a',
-          agentId,
-          '-p',
-          effectiveProvider,
-          '--session',
-          actualSessionId,
-          '--one-shot',
-          query
-        ];
 
         const appPath = PathManager.getAppInstallationPath();
 
@@ -1497,6 +1486,20 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2), 'utf-8');
         }
 
+        const invocationSpec = await providerInvocationService.createInvocationSpec({
+          provider: effectiveProvider,
+          agentId,
+          sessionId: actualSessionId,
+          sessionPath,
+          prompt: effectiveQuery,
+          agentConfig,
+          workingDirectory: sessionPath
+        });
+
+        let invocationCleanup: (() => Promise<void>) | undefined = invocationSpec.cleanup;
+        const invocationTerminate = invocationSpec.terminate;
+        let invocationTerminateCalled = false;
+
         const startTime = Date.now();
         let finished = false;
         let assistantOutput = ''; // Accumulate assistant response for logging
@@ -1532,31 +1535,19 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           const previewSource = codexPromptForLogging ?? (typeof originalQuery === 'string' ? originalQuery : '');
           const previewPrompt = previewSource.replace(/\s+/g, ' ').slice(0, 200);
           console.log('🔧 [AgentRouter] Executing Codex command', {
-            command: [nodeExecutable, ...spawnArgs].join(' '),
+            command: invocationSpec.displayCommand,
             aglitSessionId: actualSessionId,
             promptPreview: previewPrompt
           });
         } else {
-          console.log('🔧 [AgentRouter] Executing:', [nodeExecutable, ...spawnArgs].join(' '));
+          console.log('🔧 [AgentRouter] Executing:', invocationSpec.displayCommand);
         }
         console.log('\n========== ONE-SHOT TERMINAL OUTPUT START ==========');
 
         // Send start event
         safeWrite({ type: 'start' });
 
-        const env: Record<string, string | undefined> = {
-          ...process.env,
-          AGLIT_SESSION_PATH: sessionPath,
-          AGLIT_SESSION_ID: actualSessionId,
-          AGLIT_AI_PATH: appPath,
-          AGLIT_SESSION_PATH_OVERRIDE: sessionPath,
-          AGLIT_MCP_USE_LOCAL_SERVICES: '1',
-          AGLIT_CLI_EMBEDDED: '1',
-          IS_AGLIT_DESKTOP_APP_SESSION: 'true', // Flag for MCP server to detect desktop sessions
-          // Disable buffering for real-time output
-          PYTHONUNBUFFERED: '1',
-          NODE_NO_READLINE: '1'
-        };
+        const env: NodeJS.ProcessEnv = invocationSpec.env;
 
         if (effectiveProvider === 'codex') {
           try {
@@ -1709,7 +1700,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           }
         }
 
-        const usePtyForClaude = effectiveProvider === 'claude';
+        const usePtyForClaude = invocationSpec.usePty;
         const { EventEmitter } = require('events');
 
         let childProcess: any;
@@ -1720,8 +1711,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           const pty = require('node-pty');
           const cols = Number(process.stdout?.columns) || Number(process.env.COLUMNS) || 120;
           const rows = Number(process.stdout?.rows) || Number(process.env.LINES) || 30;
-          const ptyProcess = pty.spawn(nodeExecutable, spawnArgs, {
-            cwd: sessionPath,
+          const ptyProcess = pty.spawn(invocationSpec.exec, invocationSpec.args, {
+            cwd: invocationSpec.cwd,
             env,
             cols,
             rows,
@@ -1781,8 +1772,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             }
           };
         } else {
-          childProcess = spawn(nodeExecutable, spawnArgs, {
-            cwd: sessionPath,
+          childProcess = spawn(invocationSpec.exec, invocationSpec.args, {
+            cwd: invocationSpec.cwd,
             env,
             stdio: ['pipe', 'pipe', 'pipe']
           });
@@ -1798,6 +1789,13 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             console.log(`🛑 [AgentRouter] Sent ${signal} to one-shot CLI process`);
           } catch (killError) {
             console.warn('⚠️ [AgentRouter] Failed to terminate CLI process:', killError);
+          }
+
+          if (!invocationTerminateCalled && invocationTerminate) {
+            invocationTerminateCalled = true;
+            invocationTerminate(signal).catch((terminateError: unknown) => {
+              console.warn('⚠️ [AgentRouter] Failed to terminate provider container:', terminateError);
+            });
           }
         };
 
@@ -2249,43 +2247,61 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         let jsonLineBuffer = '';
 
         // Stream stdout chunks in real-time (now parsing JSON events)
-        const shouldEmitCodexOutput = (value: string) => {
+        const CODEx_LEADING_TIMESTAMP = /^\[(\d{4}-\d{2}-\d{2}T[^\]]+)\]\s*(.*)$/;
+        const CODEx_TRAILING_TOOL = /^\[(\d{4}-\d{2}-\d{2}T[^\]]+)\]\s+tool\s+/i;
+
+        const parseCodexMessageLine = (value: string): { text: string; timestamp: Date } | null => {
           const trimmed = value.trim();
           if (!trimmed) {
-            return false;
+            return null;
           }
 
           if (STATUS_LINE_REGEX.test(trimmed)) {
-            return false;
+            return null;
           }
 
-          const ignoredPrefixes = [
-            'OpenAI Codex',
-            'workdir:',
-            'model:',
-            'provider:',
-            'approval:',
-            'sandbox:',
-            'reasoning effort:',
-            'reasoning summaries:',
-          ];
-
-          if (ignoredPrefixes.some(prefix => trimmed.startsWith(prefix))) {
-            return false;
+          if (trimmed.startsWith('OpenAI Codex')) {
+            return null;
           }
 
-          if (
-            trimmed.includes('[FileStorageManager]') ||
-            trimmed.includes('[AgentManagement]')
-          ) {
-            return false;
+          if (trimmed.includes('[FileStorageManager]') || trimmed.includes('[AgentManagement]')) {
+            return null;
           }
 
-          if (!trimmed.includes('[20')) {
-            return false;
+          if (/\btool\s+[A-Za-z0-9_.-]+\(/i.test(trimmed)) {
+            return null;
           }
 
-          return true;
+          if (/\b(success|error)\b/i.test(trimmed) && trimmed.includes(')')) {
+            return null;
+          }
+
+          let candidate = trimmed;
+          const trailingIndex = candidate.indexOf('[20');
+          if (trailingIndex > 0) {
+            const trailingChunk = candidate.slice(trailingIndex);
+            if (CODEx_TRAILING_TOOL.test(trailingChunk)) {
+              candidate = candidate.slice(0, trailingIndex).trimEnd();
+            }
+          }
+
+          let timestamp = new Date();
+          let text = candidate;
+          const leadingMatch = candidate.match(CODEx_LEADING_TIMESTAMP);
+          if (leadingMatch) {
+            const iso = parseCodexTimestamp(leadingMatch[1]);
+            const parsedDate = new Date(iso);
+            if (!Number.isNaN(parsedDate.getTime())) {
+              timestamp = parsedDate;
+            }
+            text = leadingMatch[2]?.trim() ?? '';
+          }
+
+          if (!text) {
+            return null;
+          }
+
+          return { text, timestamp };
         };
 
         const handleStdoutChunk = (rawChunk: string) => {
@@ -2313,20 +2329,23 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             if (!line.startsWith('{')) {
               console.log('📤 [Non-JSON output]', line);
 
-              if (isCodexProvider && shouldEmitCodexOutput(line)) {
+              if (isCodexProvider) {
                 const normalizedLine = line.replace(/\u001b\[[0-9;]*m/g, '');
-                assistantOutput = assistantOutput
-                  ? `${assistantOutput}${assistantOutput.endsWith('\n') ? '' : '\n'}${normalizedLine}`
-                  : normalizedLine;
+                const parsedLine = parseCodexMessageLine(normalizedLine);
+                if (parsedLine) {
+                  assistantOutput = assistantOutput
+                    ? `${assistantOutput}${assistantOutput.endsWith('\n') ? '' : '\n'}${parsedLine.text}`
+                    : parsedLine.text;
 
-                safeWrite({
-                  type: 'message_added',
-                  message: {
-                    role: 'assistant',
-                    content: normalizedLine,
-                    timestamp: new Date(),
-                  },
-                });
+                  safeWrite({
+                    type: 'message_added',
+                    message: {
+                      role: 'assistant',
+                      content: parsedLine.text,
+                      timestamp: parsedLine.timestamp
+                    }
+                  });
+                }
               }
 
               newlineIndex = jsonLineBuffer.indexOf('\n');
@@ -2574,6 +2593,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           }
         };
 
+        let childErrorOutput = '';
+
         if (usePtyForClaude) {
           childProcess.stdout.on('data', (data: string) => handleStdoutChunk(data));
         } else if (childProcess.stdout) {
@@ -2589,6 +2610,9 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             // JSON mode: stderr is only for debug logs, don't send to frontend
             // All important events (tool executions, output) come through stdout as JSON
             console.log('⚠️ [stderr]', chunk.replace(/\n/g, '\\n'));
+            if (chunk.trim()) {
+              childErrorOutput += `${chunk}\n`;
+            }
           });
         }
 
@@ -2634,6 +2658,13 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             } finally {
               watcher = null;
             }
+          }
+
+          if (invocationCleanup) {
+            invocationCleanup().catch((cleanupError: unknown) => {
+              console.warn('⚠️ [AgentRouter] Failed to cleanup provider container:', cleanupError);
+            });
+            invocationCleanup = undefined;
           }
 
           cleanupBypassFlag();
@@ -2696,6 +2727,12 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
           console.log('\n========== ONE-SHOT TERMINAL OUTPUT END ==========');
           console.log(`✅ [AgentRouter] Completed in ${duration}ms with exit code ${effectiveExitCode}`);
+
+          if (effectiveExitCode !== 0 && !clientDisconnected) {
+            const errorMessage = childErrorOutput.trim().split('\n').slice(-5).join('\n') ||
+              `Provider process exited with code ${effectiveExitCode}`;
+            safeWrite({ type: 'error', error: errorMessage });
+          }
 
           let assistantResponse = assistantOutput;
 

@@ -275,16 +275,6 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       return;
     }
 
-    const nodeExecutable = PathManager.getNodeExecutablePath();
-    const claudeCliPath = PathManager.getClaudeCliPath();
-    const env = this.getCommandEnvironment({
-      AGLIT_SESSION_PATH: sessionPath,
-      AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
-      AGLIT_SESSION_ID: sessionId,
-    });
-
-    const workingDirectory = process.cwd();
-
     // Build conversation history prefill for resume
     const conversationPrefill = this.buildConversationHistoryPrefill(sessionPath);
     const combinedPrompt = conversationPrefill
@@ -294,16 +284,16 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     // Log the combined message to conversation history
     await this.logUserMessage(sessionPath, combinedPrompt);
 
-    // Don't pass session-id - we manage conversation history manually via text prefill
-    const args = [
-      claudeCliPath,
-      '--dangerously-skip-permissions',
-      ...this.providerArgs,
-      combinedPrompt
-    ];
-
-    const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
-    const sandboxReadDirs = this.getSandboxReadOnlyDirectories([claudeCliPath]);
+    const spec = await this.createProviderInvocationSpec({
+      provider: 'claude',
+      agentId: 'default',
+      sessionId,
+      sessionPath,
+      prompt: combinedPrompt,
+      providerArgs: this.providerArgs,
+      workingDirectory: process.cwd(),
+      additionalEnv: this.sanitizeEnv(this.commandEnv)
+    });
 
     if (this.headless) {
       const pty = require('node-pty');
@@ -311,9 +301,9 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       const rows = Number(process.stdout?.rows) || Number(process.env.LINES) || 30;
 
       await new Promise<void>((resolve) => {
-        const ptyProcess = pty.spawn(nodeExecutable, args, {
-          cwd: workingDirectory,
-          env,
+        const ptyProcess = pty.spawn(spec.exec, spec.args, {
+          cwd: spec.cwd,
+          env: spec.env,
           cols: columns,
           rows,
           name: 'xterm-256color'
@@ -323,13 +313,28 @@ export class ClaudeCliHandler extends BaseCommandHandler {
           process.stdout.write(chunk);
         });
 
+        let cleaned = false;
+        const cleanup = async () => {
+          if (cleaned) {
+            return;
+          }
+          cleaned = true;
+          if (spec.cleanup) {
+            await spec.cleanup().catch((error: unknown) => {
+              console.warn('⚠️  Failed to cleanup Claude invocation:', error);
+            });
+          }
+        };
+
         ptyProcess.onExit(async () => {
           await this.removeBypassPermissionsFlag(sessionPath);
+          await cleanup();
           resolve();
         });
 
         ptyProcess.on('error', async () => {
           await this.removeBypassPermissionsFlag(sessionPath);
+          await cleanup();
           resolve();
         });
       });
@@ -337,26 +342,20 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       return;
     }
 
-    const { child: claudeProcess } = await this.spawnSandboxedProcess(
-      nodeExecutable,
-      args,
-      {
-        stdio: 'inherit',
-        cwd: workingDirectory,
-        env
-      },
-      sandboxWriteDirs,
-      sandboxReadDirs
-    );
+    const { child: claudeProcess, cleanup } = this.spawnProviderInvocation(spec, {
+      stdio: 'inherit'
+    });
 
     await new Promise<void>((resolve) => {
       claudeProcess.on('close', async () => {
         await this.removeBypassPermissionsFlag(sessionPath);
+        await cleanup();
         resolve();
       });
 
       claudeProcess.on('error', async () => {
         await this.removeBypassPermissionsFlag(sessionPath);
+        await cleanup();
         resolve();
       });
     });

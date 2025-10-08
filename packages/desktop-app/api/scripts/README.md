@@ -57,8 +57,6 @@ Aglit AI tools that require Python dependencies (like Apple Calendar integration
 To pre-install all Python environments (recommended for bundling):
 
 ```bash
-# From project root
-npm run setup-python --workspace=@aglit-ai/api
 
 # Or directly
 node packages/desktop-app/api/scripts/setup-python-deps.js

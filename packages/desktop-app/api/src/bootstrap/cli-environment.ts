@@ -15,6 +15,7 @@ import { DynamicClientRegistry } from '../services/remote/dynamic-client-registr
 import { RSAKeyManagerService } from '../services/remote/rsa-key-manager-service';
 import { TerminalProfileService } from '../services/profile/terminal-profile-service';
 import { TerminalService } from '../services/core/terminal-service';
+import { ProviderInvocationService } from '../services/provider/provider-invocation-service';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { SubscriptionProxyService } from '../services/subscription/subscription-proxy-service';
 import { UserInformationService } from '../services/user/user-information-service';
@@ -50,6 +51,7 @@ export interface CliBootstrapServices {
   terminalProfileService: TerminalProfileService;
   terminalService: TerminalService;
   toolsProviderService: ToolsProviderService;
+  providerInvocationService: ProviderInvocationService;
 }
 
 let initializationPromise: Promise<CliBootstrapServices> | null = null;
@@ -153,6 +155,9 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
       agentManagementService.setToolsProviderService(toolsProviderService);
       await toolsProviderService.refreshToolCache();
 
+      const providerInvocationService = new ProviderInvocationService(agentManagementService, terminalProfileService);
+      registerSingleton('ProviderInvocationService', providerInvocationService);
+
       return {
         storageManager,
         sessionManager,
@@ -160,6 +165,7 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
         terminalProfileService,
         terminalService,
         toolsProviderService,
+        providerInvocationService,
       } satisfies CliBootstrapServices;
     } finally {
       restoreConsole?.();
