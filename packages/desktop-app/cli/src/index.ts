@@ -83,6 +83,7 @@ program
       appInstallationPath: process.env.AGLIT_AI_PATH || resolvedAppPath,
       mcpStandalonePath: PathManager.getMCPStandalonePath(),
       mcpStandaloneRelativePath: PathManager.getMCPStandaloneRelativePath(),
+      mcpBridgeEntryPath: PathManager.getMCPBridgeEntryPath(),
       nodeExecutablePath: PathManager.getNodeExecutablePath(),
     };
 

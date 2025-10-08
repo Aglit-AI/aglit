@@ -208,6 +208,58 @@ export class PathManager {
   }
 
   /**
+   * Get the path to the MCP bridge entry script used for container forwarding
+   */
+  static getMCPBridgeEntryPath(): string {
+    const appPath = this.getAppInstallationPath();
+    const workspaceRoot = this.findWorkspaceRoot();
+    const overridePath = process.env.AGLIT_AI_PATH ? path.resolve(process.env.AGLIT_AI_PATH) : null;
+
+    const baseCandidates = new Set<string>();
+    if (appPath) {
+      baseCandidates.add(appPath);
+    }
+    if (workspaceRoot) {
+      baseCandidates.add(workspaceRoot);
+    }
+    if (overridePath) {
+      baseCandidates.add(overridePath);
+    }
+
+    baseCandidates.add(process.cwd());
+
+    const candidatePaths: string[] = [];
+
+    for (const basePath of baseCandidates) {
+      candidatePaths.push(
+        path.join(basePath, 'packages/desktop-app/api/dist/runtime/mcp-bridge-entry.js'),
+        path.join(basePath, 'dist/runtime/mcp-bridge-entry.js'),
+        path.join(basePath, 'node_modules/@aglit-ai/api/dist/runtime/mcp-bridge-entry.js'),
+        path.join(basePath, 'app.asar/node_modules/@aglit-ai/api/dist/runtime/mcp-bridge-entry.js')
+      );
+    }
+
+    candidatePaths.push(
+      path.resolve('packages/desktop-app/api/dist/runtime/mcp-bridge-entry.js'),
+      path.resolve('dist/runtime/mcp-bridge-entry.js')
+    );
+
+    const uniqueCandidates = candidatePaths.filter((candidate, index) => candidatePaths.indexOf(candidate) === index);
+
+    try {
+      for (const candidatePath of uniqueCandidates) {
+        if (fs.existsSync(candidatePath)) {
+          return path.resolve(candidatePath);
+        }
+      }
+    } catch {
+      // ignore filesystem errors
+    }
+
+    return path.resolve(uniqueCandidates[0] ?? 'packages/desktop-app/api/dist/runtime/mcp-bridge-entry.js');
+  }
+
+  /**
    * Get the path to the appropriate Node.js executable
    * When in Electron context, uses system node for spawning processes
    */

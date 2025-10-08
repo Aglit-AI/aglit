@@ -482,7 +482,8 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
           // Add/update project config for this session
           const serverName = `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
           const nodeExecutablePath = PathManager.getNodeExecutablePath();
-          const mcpServerPath = PathManager.getMCPStandalonePath();
+          const mcpServerPath = PathManager.getMCPBridgeEntryPath();
+          const originalServerPath = PathManager.getMCPStandalonePath();
 
           config.projects[sessionPath] = {
             ...config.projects[sessionPath],
@@ -498,7 +499,10 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
                 ],
                 env: {
                   AGLIT_AI_PATH: appPath,
-                  AGLIT_SESSION_PATH: sessionPath
+                  AGLIT_SESSION_PATH: sessionPath,
+                  AGLIT_MCP_ORIGINAL_PATH: originalServerPath,
+                  AGLIT_MCP_ORIGINAL_NODE: nodeExecutablePath,
+                  AGLIT_MCP_BRIDGE_ENTRY_PATH: mcpServerPath
                 }
               }
             },
@@ -563,7 +567,8 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
           const codexServerName = `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
           const spawnSync = require('child_process').spawnSync;
           const codexCliExecutable = PathManager.getCodexCliPath();
-          const mcpServerPath = PathManager.getMCPStandalonePath();
+          const mcpServerPath = PathManager.getMCPBridgeEntryPath();
+          const originalServerPath = PathManager.getMCPStandalonePath();
           const codexNodeExecutable = invocationHandle.requiresContainer ? 'node' : PathManager.getNodeExecutablePath();
 
             const removeCodexServers = () => {
@@ -665,7 +670,13 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
                       serverName
                     ],
                     {
-                      env: process.env,
+                      env: {
+                        ...process.env,
+                        AGLIT_AI_PATH: appPath,
+                        AGLIT_MCP_ORIGINAL_PATH: originalServerPath,
+                        AGLIT_MCP_ORIGINAL_NODE: codexNodeExecutable,
+                        AGLIT_MCP_BRIDGE_ENTRY_PATH: mcpServerPath
+                      },
                       stdio: 'ignore'
                     }
                   );
@@ -694,7 +705,14 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
                   actualSessionId  // Pass session identifier for MCP session resolution
                 ],
                 {
-                  env: process.env,
+                  env: {
+                    ...process.env,
+                    AGLIT_AI_PATH: appPath,
+                    AGLIT_SESSION_PATH: sessionPath,
+                    AGLIT_MCP_ORIGINAL_PATH: originalServerPath,
+                    AGLIT_MCP_ORIGINAL_NODE: codexNodeExecutable,
+                    AGLIT_MCP_BRIDGE_ENTRY_PATH: mcpServerPath
+                  },
                   stdio: 'ignore'
                 }
               );

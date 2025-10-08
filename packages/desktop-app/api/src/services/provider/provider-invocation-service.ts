@@ -1,6 +1,8 @@
 import { randomUUID } from 'crypto';
 import { spawn } from 'child_process';
+import type { ChildProcess } from 'child_process';
 import { EventEmitter } from 'events';
+import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
@@ -59,6 +61,12 @@ interface ContainerRequirement {
   runtime: 'podman' | 'docker';
   profileId?: string;
   settings?: TerminalSecuritySettings | null;
+}
+
+interface McpBridgeHandle {
+  port: number;
+  token: string;
+  cleanup: () => Promise<void>;
 }
 
 interface ProviderInvocationRegistryEntry {
@@ -197,6 +205,13 @@ export class ProviderInvocationService {
     const baseEnv = this.buildBaseEnv(sessionPath, sessionId, additionalEnv);
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const appPath = PathManager.getAppInstallationPath();
+    const mcpStandalonePath = PathManager.getMCPStandalonePath();
+    const mcpBridgeEntryPath = PathManager.getMCPBridgeEntryPath();
+    const bridgeHostList = process.env.AGLIT_MCP_BRIDGE_HOSTS || 'host.containers.internal,host.docker.internal,127.0.0.1';
+
+    baseEnv.AGLIT_MCP_ORIGINAL_PATH = mcpStandalonePath;
+    baseEnv.AGLIT_MCP_ORIGINAL_NODE = nodeExecutable;
+    baseEnv.AGLIT_MCP_BRIDGE_ENTRY_PATH = mcpBridgeEntryPath;
 
     if (provider === 'claude') {
       const claudeCliHostPath = PathManager.getClaudeCliPath();
@@ -206,44 +221,84 @@ export class ProviderInvocationService {
       }
 
       const commandExecutable = requirement.useContainer ? 'node' : nodeExecutable;
+      let bridgeHandle: McpBridgeHandle | null = null;
+
       if (requirement.useContainer) {
         baseEnv.AGLIT_NODE_PATH = 'node';
-      }
+        baseEnv.AGLIT_MCP_BRIDGE_HOSTS = bridgeHostList;
 
-      if (requirement.useContainer) {
-        const plan = this.buildContainerPlan({
-          runtime: requirement.runtime,
+        bridgeHandle = await this.startMcpBridge({
+          agentId,
           sessionId,
           sessionPath,
-          workingDirectory: cwd,
-          commandExecutable,
-          commandArgs: args,
-          envInside: baseEnv,
-          provider,
-          extraReadOnly: [
-            claudeCliHostPath,
-            path.dirname(claudeCliHostPath),
-            path.join(appPath, 'node_modules', '.bin'),
-            appPath
-          ],
-          binaryPaths: [
-            path.dirname(claudeCliHostPath),
-            path.join(appPath, 'node_modules', '.bin')
-          ]
+          baseEnv: { ...baseEnv },
+          nodeExecutable,
+          mcpServerPath: mcpStandalonePath,
         });
 
-        return this.spawnInvocation({
-          provider,
-          command: plan.exec,
-          args: plan.args,
-          env: process.env,
-          cwd,
-          usePty: false,
-          displayCommand: plan.displayCommand,
-          cleanupFn: plan.cleanup,
-          terminateFn: plan.terminate,
-          requiresContainer: true
-        });
+        baseEnv.AGLIT_MCP_BRIDGE_PORT = String(bridgeHandle.port);
+        baseEnv.AGLIT_MCP_BRIDGE_TOKEN = bridgeHandle.token;
+        baseEnv.AGLIT_MCP_BRIDGE_ENABLED = '1';
+
+        try {
+          const plan = this.buildContainerPlan({
+            runtime: requirement.runtime,
+            sessionId,
+            sessionPath,
+            workingDirectory: cwd,
+            commandExecutable,
+            commandArgs: args,
+            envInside: baseEnv,
+            provider,
+            extraReadOnly: [
+              claudeCliHostPath,
+              path.dirname(claudeCliHostPath),
+              path.join(appPath, 'node_modules', '.bin'),
+              appPath,
+              mcpBridgeEntryPath,
+              path.dirname(mcpBridgeEntryPath)
+            ],
+            binaryPaths: [
+              path.dirname(claudeCliHostPath),
+              path.join(appPath, 'node_modules', '.bin')
+            ]
+          });
+
+          const cleanup = async () => {
+            await plan.cleanup();
+            if (bridgeHandle) {
+              await bridgeHandle.cleanup();
+              bridgeHandle = null;
+            }
+          };
+
+          const terminate = async (signal?: NodeJS.Signals) => {
+            await plan.terminate(signal);
+            if (bridgeHandle) {
+              await bridgeHandle.cleanup();
+              bridgeHandle = null;
+            }
+          };
+
+          return this.spawnInvocation({
+            provider,
+            command: plan.exec,
+            args: plan.args,
+            env: process.env,
+            cwd,
+            usePty: false,
+            displayCommand: plan.displayCommand,
+            cleanupFn: cleanup,
+            terminateFn: terminate,
+            requiresContainer: true
+          });
+        } catch (error) {
+          if (bridgeHandle) {
+            await bridgeHandle.cleanup();
+            bridgeHandle = null;
+          }
+          throw error;
+        }
       }
 
       const displayCommand = `${commandExecutable} ${this.stringifyArgs(args)}`;
@@ -276,44 +331,84 @@ export class ProviderInvocationService {
       }
 
       const commandExecutable = requirement.useContainer ? 'node' : nodeExecutable;
+      let bridgeHandle: McpBridgeHandle | null = null;
+
       if (requirement.useContainer) {
         baseEnv.AGLIT_NODE_PATH = 'node';
-      }
+        baseEnv.AGLIT_MCP_BRIDGE_HOSTS = bridgeHostList;
 
-      if (requirement.useContainer) {
-        const plan = this.buildContainerPlan({
-          runtime: requirement.runtime,
+        bridgeHandle = await this.startMcpBridge({
+          agentId,
           sessionId,
           sessionPath,
-          workingDirectory: cwd,
-          commandExecutable,
-          commandArgs: args,
-          envInside: baseEnv,
-          provider,
-          extraReadOnly: [
-            codexCliHostPath,
-            path.dirname(codexCliHostPath),
-            path.join(appPath, 'node_modules', '.bin'),
-            appPath
-          ],
-          binaryPaths: [
-            path.dirname(codexCliHostPath),
-            path.join(appPath, 'node_modules', '.bin')
-          ]
+          baseEnv: { ...baseEnv },
+          nodeExecutable,
+          mcpServerPath: mcpStandalonePath,
         });
 
-        return this.spawnInvocation({
-          provider,
-          command: plan.exec,
-          args: plan.args,
-          env: process.env,
-          cwd,
-          usePty: false,
-          displayCommand: plan.displayCommand,
-          cleanupFn: plan.cleanup,
-          terminateFn: plan.terminate,
-          requiresContainer: true
-        });
+        baseEnv.AGLIT_MCP_BRIDGE_PORT = String(bridgeHandle.port);
+        baseEnv.AGLIT_MCP_BRIDGE_TOKEN = bridgeHandle.token;
+        baseEnv.AGLIT_MCP_BRIDGE_ENABLED = '1';
+
+        try {
+          const plan = this.buildContainerPlan({
+            runtime: requirement.runtime,
+            sessionId,
+            sessionPath,
+            workingDirectory: cwd,
+            commandExecutable,
+            commandArgs: args,
+            envInside: baseEnv,
+            provider,
+            extraReadOnly: [
+              codexCliHostPath,
+              path.dirname(codexCliHostPath),
+              path.join(appPath, 'node_modules', '.bin'),
+              appPath,
+              mcpBridgeEntryPath,
+              path.dirname(mcpBridgeEntryPath)
+            ],
+            binaryPaths: [
+              path.dirname(codexCliHostPath),
+              path.join(appPath, 'node_modules', '.bin')
+            ]
+          });
+
+          const cleanup = async () => {
+            await plan.cleanup();
+            if (bridgeHandle) {
+              await bridgeHandle.cleanup();
+              bridgeHandle = null;
+            }
+          };
+
+          const terminate = async (signal?: NodeJS.Signals) => {
+            await plan.terminate(signal);
+            if (bridgeHandle) {
+              await bridgeHandle.cleanup();
+              bridgeHandle = null;
+            }
+          };
+
+          return this.spawnInvocation({
+            provider,
+            command: plan.exec,
+            args: plan.args,
+            env: process.env,
+            cwd,
+            usePty: false,
+            displayCommand: plan.displayCommand,
+            cleanupFn: cleanup,
+            terminateFn: terminate,
+            requiresContainer: true
+          });
+        } catch (error) {
+          if (bridgeHandle) {
+            await bridgeHandle.cleanup();
+            bridgeHandle = null;
+          }
+          throw error;
+        }
       }
 
       const displayCommand = `${commandExecutable} ${this.stringifyArgs(args)}`;
@@ -644,6 +739,208 @@ export class ProviderInvocationService {
 
   private normalizeRuntime(runtime?: string | null): 'podman' | 'docker' {
     return runtime === 'docker' ? 'docker' : 'podman';
+  }
+
+  private async startMcpBridge(params: {
+    agentId: string;
+    sessionId: string;
+    sessionPath: string;
+    baseEnv: NodeJS.ProcessEnv;
+    nodeExecutable: string;
+    mcpServerPath: string;
+  }): Promise<McpBridgeHandle> {
+    const { agentId, sessionId, baseEnv, nodeExecutable, mcpServerPath } = params;
+
+    const bridgeToken = randomUUID();
+    const server = net.createServer();
+    const host = '127.0.0.1';
+
+    await new Promise<void>((resolve, reject) => {
+      const onError = (error: Error) => {
+        server.off('listening', onListening);
+        reject(error);
+      };
+
+      const onListening = () => {
+        server.off('error', onError);
+        resolve();
+      };
+
+      server.once('error', onError);
+      server.once('listening', onListening);
+      server.listen(0, host);
+    });
+
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      throw new Error('Failed to determine MCP bridge listening port');
+    }
+
+    const port = address.port;
+    let child: ChildProcess | null = null;
+    let activeSocket: net.Socket | null = null;
+    let connectionHandled = false;
+
+    server.on('connection', socket => {
+      if (connectionHandled) {
+        socket.destroy();
+        return;
+      }
+      connectionHandled = true;
+      activeSocket = socket;
+      socket.setNoDelay(true);
+
+      console.log(`🔌 [MCP Bridge] Connection received for agent ${agentId} (session ${sessionId})`);
+
+      const cleanupChild = () => {
+        if (child && !child.killed) {
+          try {
+            child.kill('SIGTERM');
+          } catch (error) {
+            console.warn('⚠️ [MCP Bridge] Failed to terminate MCP server process gracefully:', error);
+          }
+        }
+        child = null;
+      };
+
+      const cleanupSocket = () => {
+        if (activeSocket && !activeSocket.destroyed) {
+          activeSocket.destroy();
+        }
+        activeSocket = null;
+      };
+
+      socket.on('close', () => {
+        cleanupChild();
+      });
+
+      socket.on('error', error => {
+        console.warn('⚠️ [MCP Bridge] Socket error:', error);
+        cleanupChild();
+      });
+
+      const buffers: Buffer[] = [];
+      const handleHandshake = (chunk: Buffer) => {
+        buffers.push(chunk);
+        const combined = Buffer.concat(buffers);
+        const newlineIndex = combined.indexOf(0x0a);
+        if (newlineIndex === -1) {
+          return;
+        }
+
+        socket.off('data', handleHandshake);
+
+        const headerBuffer = combined.slice(0, newlineIndex);
+        const remainder = combined.slice(newlineIndex + 1);
+
+        let metadata: { token?: string; argv?: unknown } | null = null;
+        try {
+          metadata = JSON.parse(headerBuffer.toString('utf8') || '{}');
+        } catch (error) {
+          console.error('❌ [MCP Bridge] Failed to parse bridge handshake payload:', error);
+          cleanupSocket();
+          return;
+        }
+
+        if (!metadata || metadata.token !== bridgeToken) {
+          console.error('❌ [MCP Bridge] Received bridge handshake with invalid token');
+          cleanupSocket();
+          return;
+        }
+
+        const argv = Array.isArray(metadata.argv)
+          ? metadata.argv.map(value => String(value))
+          : [];
+
+        try {
+          child = spawn(nodeExecutable, [mcpServerPath, ...argv], {
+            env: { ...process.env, ...baseEnv },
+            stdio: ['pipe', 'pipe', 'pipe'],
+          });
+        } catch (error) {
+          console.error('❌ [MCP Bridge] Failed to start MCP server process:', error);
+          cleanupSocket();
+          return;
+        }
+
+        child.on('exit', (code, signal) => {
+          if (signal) {
+            console.log(`ℹ️ [MCP Bridge] MCP server exited due to signal ${signal}`);
+          } else {
+            console.log(`ℹ️ [MCP Bridge] MCP server exited with code ${code}`);
+          }
+          cleanupSocket();
+        });
+
+        child.on('error', error => {
+          console.error('❌ [MCP Bridge] MCP server process error:', error);
+          cleanupSocket();
+        });
+
+        child.stderr?.on('data', data => {
+          const message = data.toString().trim();
+          if (message.length > 0) {
+            console.warn(`⚠️ [MCP Bridge] MCP server stderr: ${message}`);
+          }
+        });
+
+        child.stdin?.on('error', error => {
+          const code = (error as NodeJS.ErrnoException)?.code;
+          if (code !== 'EPIPE' && code !== 'ERR_STREAM_CANNOT_PIPE') {
+            console.warn('⚠️ [MCP Bridge] MCP server stdin error:', error);
+          }
+        });
+
+        if (remainder.length > 0 && child.stdin && !child.stdin.destroyed) {
+          try {
+            child.stdin.write(remainder);
+          } catch (error) {
+            console.warn('⚠️ [MCP Bridge] Failed to forward buffered payload to MCP server:', error);
+          }
+        }
+
+        socket.on('data', data => {
+          if (child?.stdin && !child.stdin.destroyed) {
+            child.stdin.write(data);
+          }
+        });
+
+        child.stdout?.on('data', data => {
+          socket.write(data);
+        });
+      };
+
+      socket.on('data', handleHandshake);
+    });
+
+    const cleanup = async () => {
+      await new Promise<void>(resolve => {
+        try {
+          server.close(() => resolve());
+        } catch {
+          resolve();
+        }
+      });
+
+      if (activeSocket && !activeSocket.destroyed) {
+        activeSocket.destroy();
+      }
+
+      if (child && !child.killed) {
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+
+    return {
+      port,
+      token: bridgeToken,
+      cleanup,
+    };
   }
 
   private buildContainerPlan(params: {

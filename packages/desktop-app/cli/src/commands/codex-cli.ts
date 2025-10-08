@@ -177,21 +177,23 @@ done`;
   private async addAgentServer(agentId: string): Promise<void> {
     const serverName = this.generateServerName(agentId);
     const nodeExecutable = this.installationInfo.nodeExecutablePath || 'node';
+    const mcpBridgeEntryPath = this.installationInfo.mcpBridgeEntryPath || PathManager.getMCPBridgeEntryPath();
     const mcpServerPath = this.installationInfo.mcpStandalonePath ||
       this.installationInfo.mcpStandaloneRelativePath ||
       'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js';
 
     this.log(`Adding agent server: ${serverName}`);
     this.log(`Using Node.js: ${nodeExecutable}`);
-    this.log(`Using MCP server: ${mcpServerPath}`);
+    this.log(`Using MCP bridge entry: ${mcpBridgeEntryPath}`);
+    this.log(`Underlying MCP server: ${mcpServerPath}`);
 
     if (this.additionalArgs.length > 0) {
       this.log(`Additional Codex CLI arguments: ${this.additionalArgs.join(' ')}`);
     }
 
     const codexCommand = this.getCodexCliPath();
-    const baseCommand = `${codexCommand} mcp add ${serverName} "${nodeExecutable}" -- "${mcpServerPath}" --agent-id ${agentId}`;
-    const addCommand = this.appendAdditionalArgs(baseCommand, false);
+    const bridgeCommand = `${codexCommand} mcp add ${serverName} "${nodeExecutable}" -- "${mcpBridgeEntryPath}" --agent-id ${agentId}`;
+    const addCommand = this.appendAdditionalArgs(bridgeCommand, false);
 
     await this.runCommand(addCommand, `Adding agent ${agentId} as ${serverName}`);
     this.log(`Successfully added agent server: ${serverName}`);
