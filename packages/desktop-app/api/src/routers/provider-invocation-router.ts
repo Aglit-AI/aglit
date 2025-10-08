@@ -1,0 +1,1624 @@
+import * as crypto from 'crypto';
+import { Request, Response } from 'express';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { container } from 'tsyringe';
+
+import { AgentConfig, PathManager } from '@aglit-ai/types';
+
+import { AgentManagementService } from '../services/agent/agent-management-service';
+import { FileStorageManager } from '../services/core/file-storage-manager';
+import { ProviderInvocationHandle, ProviderInvocationService } from '../services/provider/provider-invocation-service';
+import {
+  registerProviderInvocation,
+  unregisterProviderInvocation,
+  updateProviderInvocation
+} from './provider-invocation-registry';
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+
+export interface ProviderInvocationRouterDependencies {
+  agentManagementService?: AgentManagementService;
+  providerInvocationService?: ProviderInvocationService;
+  storageManager?: FileStorageManager;
+}
+
+export function createProviderInvocationRouter(
+  deps: ProviderInvocationRouterDependencies,
+  config: BaseRouterConfig
+) {
+  const baseRouter = new BaseRouter(config);
+
+  const agentManagementService = deps.agentManagementService || container.resolve(AgentManagementService);
+  const providerInvocationService = deps.providerInvocationService || container.resolve(ProviderInvocationService);
+  const storageManager = deps.storageManager || container.resolve<FileStorageManager>('StorageManager');
+
+const executeInvocationHandler = async (req: Request, res: Response) => {
+    console.log('🎯 [ProviderInvocationRouter] executeInvocationHandler (streaming) called');
+    console.log('🎯 [ProviderInvocationRouter] Request params:', req.params);
+    console.log('🎯 [ProviderInvocationRouter] Request body:', req.body);
+
+    try {
+      const { agentId } = req.params;
+      const { provider, query, sessionId, model, streamId, suppressUserMessageLog } = req.body;
+
+      if (!provider || !query) {
+        console.log('❌ [ProviderInvocationRouter] Missing provider or query');
+        // Send error as SSE event
+        res.write(`data: ${JSON.stringify({ type: 'error', error: 'Provider and query are required' })}\n\n`);
+        res.end();
+        return;
+      }
+
+      // Log streamId if provided (used for process tracking and cancellation)
+      if (streamId) {
+        console.log('📡 [ProviderInvocationRouter] Stream ID for process tracking:', streamId);
+      }
+
+      if (suppressUserMessageLog) {
+        console.log('🔇 [ProviderInvocationRouter] Suppressing user message logging to conversation.jsonl');
+      }
+
+      if (!['claude', 'codex'].includes(provider)) {
+        console.log('❌ [ProviderInvocationRouter] Invalid provider specified:', provider);
+        res.write(`data: ${JSON.stringify({ type: 'error', error: 'Provider must be "claude" or "codex"' })}\n\n`);
+        res.end();
+        return;
+      }
+
+      // Use provided sessionId or generate one
+      const actualSessionId = sessionId || crypto.randomUUID();
+
+      console.log('🚀 [ProviderInvocationRouter] Executing one-shot for agent:', agentId);
+      console.log('🚀 [ProviderInvocationRouter] Provider (requested):', provider);
+      if (model) {
+        console.log('🚀 [ProviderInvocationRouter] Model (requested):', model);
+      }
+      console.log('🚀 [ProviderInvocationRouter] Session ID:', actualSessionId);
+      console.log('🚀 [ProviderInvocationRouter] Query:', query);
+
+      const originalQuery: string = query;
+
+      let agentConfig: AgentConfig | undefined;
+      try {
+        const fetched = await agentManagementService.getAgent(agentId);
+        agentConfig = fetched ?? undefined;
+      } catch (agentLookupError) {
+        console.warn('⚠️ [ProviderInvocationRouter] Unable to fetch agent config for system prompt:', agentLookupError);
+      }
+      const systemPromptForSession = agentConfig?.systemPrompt?.trim();
+
+      // Execute CLI with streaming output
+      await new Promise<void>(async (resolve) => {
+        const { spawn } = require('child_process');
+        const nodeExecutable = PathManager.getNodeExecutablePath();
+        const fs = require('fs');
+
+        // Use StorageManager to get the correct session path
+        const sessionPath = storageManager.getFullFilePath(['agents', agentId, 'sessions', actualSessionId]);
+        const sessionDirectoryAlreadyExisted = fs.existsSync(sessionPath);
+
+        if (!sessionDirectoryAlreadyExisted) {
+          fs.mkdirSync(sessionPath, { recursive: true });
+        }
+
+        let pendingSystemMessage: string | null = null;
+
+        const sessionConfigPath = path.join(sessionPath, 'session-config.json');
+        type SessionConfig = {
+          provider: 'claude' | 'codex';
+          model?: string | null;
+          createdAt: string;
+          updatedAt: string;
+        };
+
+        const normalizeModel = (value: unknown): string | undefined => {
+          if (typeof value !== 'string') {
+            return undefined;
+          }
+          const trimmed = value.trim();
+          return trimmed.length > 0 ? trimmed : undefined;
+        };
+
+        const requestedModel = normalizeModel(model);
+
+        let effectiveProvider = provider as 'claude' | 'codex';
+        let effectiveModel = requestedModel;
+
+        const persistSessionConfig = (config: SessionConfig) => {
+          const payload: SessionConfig = {
+            ...config,
+            updatedAt: new Date().toISOString()
+          };
+          fs.writeFileSync(sessionConfigPath, JSON.stringify(payload, null, 2), 'utf-8');
+          return payload;
+        };
+
+        let sessionConfig: SessionConfig | null = null;
+
+        if (fs.existsSync(sessionConfigPath)) {
+          try {
+            const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
+            const parsed = JSON.parse(rawConfig) as Partial<SessionConfig>;
+
+            if (parsed.provider && ['claude', 'codex'].includes(parsed.provider)) {
+              if (parsed.provider !== effectiveProvider) {
+                console.log(
+                  `ℹ️ [ProviderInvocationRouter] Enforcing existing session provider ${parsed.provider} (requested ${effectiveProvider})`
+                );
+              }
+              effectiveProvider = parsed.provider as 'claude' | 'codex';
+            }
+
+            if (typeof parsed.model === 'string' && parsed.model.trim().length > 0) {
+              effectiveModel = parsed.model.trim();
+            } else if (effectiveModel) {
+              parsed.model = effectiveModel;
+            }
+
+            const createdAt = typeof parsed.createdAt === 'string' ? parsed.createdAt : new Date().toISOString();
+
+            sessionConfig = persistSessionConfig({
+              provider: effectiveProvider,
+              model: parsed.model ?? null,
+              createdAt,
+              updatedAt: createdAt
+            });
+          } catch (configError) {
+            console.warn('⚠️ [ProviderInvocationRouter] Failed to read session-config.json, regenerating:', configError);
+            const createdAt = new Date().toISOString();
+            sessionConfig = persistSessionConfig({
+              provider: effectiveProvider,
+              model: effectiveModel ?? null,
+              createdAt,
+              updatedAt: createdAt
+            });
+          }
+        } else {
+          const createdAt = new Date().toISOString();
+          sessionConfig = persistSessionConfig({
+            provider: effectiveProvider,
+            model: effectiveModel ?? null,
+            createdAt,
+            updatedAt: createdAt
+          });
+        }
+
+        if (effectiveModel && effectiveModel !== requestedModel) {
+          console.log(
+            `ℹ️ [ProviderInvocationRouter] Enforcing existing session model ${effectiveModel}${requestedModel ? ` (requested ${requestedModel})` : ''}`
+          );
+        }
+
+        console.log('🚀 [ProviderInvocationRouter] Provider (effective):', effectiveProvider);
+        if (effectiveModel) {
+          console.log('🚀 [ProviderInvocationRouter] Model (effective):', effectiveModel);
+        }
+
+        const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+        let hasConversationHistory = false;
+
+        if (sessionDirectoryAlreadyExisted) {
+          try {
+            if (fs.existsSync(conversationLogPath)) {
+              const conversationStat = fs.statSync(conversationLogPath);
+              hasConversationHistory = conversationStat.size > 0;
+            }
+          } catch (conversationStatError) {
+            console.warn('⚠️ [ProviderInvocationRouter] Failed to inspect existing conversation log:', conversationStatError);
+          }
+        }
+
+        // Build conversation history prefill for both Claude and Codex
+        const buildConversationPrefill = (providerName: string): string | null => {
+          try {
+            const fsSync = require('fs');
+
+            if (!fsSync.existsSync(conversationLogPath)) {
+              return null;
+            }
+
+            const raw = fsSync.readFileSync(conversationLogPath, 'utf-8').trim();
+            if (!raw) {
+              return null;
+            }
+
+            const lines = raw.split(/\r?\n/);
+            const transcriptParts: string[] = [];
+
+            for (const line of lines) {
+              if (!line.trim()) {
+                continue;
+              }
+
+              try {
+                const entry = JSON.parse(line);
+                if (!entry || typeof entry !== 'object') {
+                  continue;
+                }
+
+                const role = typeof entry.role === 'string' ? entry.role.toLowerCase() : '';
+                const roleLabel = role === 'assistant' ? 'Assistant' : role === 'user' ? 'User' : 'System';
+
+                let content = '';
+                if (typeof entry.content === 'string') {
+                  content = entry.content;
+                } else if (Array.isArray(entry.content)) {
+                  content = entry.content
+                    .map((chunk: any) => (typeof chunk?.text === 'string' ? chunk.text : ''))
+                    .filter(Boolean)
+                    .join('\n');
+                }
+
+                if (!content.trim()) {
+                  continue;
+                }
+
+                transcriptParts.push(`${roleLabel}: ${content}`);
+              } catch (parseError) {
+                // Skip invalid lines
+              }
+            }
+
+            if (transcriptParts.length === 0) {
+              return null;
+            }
+
+            const transcript = transcriptParts.join('\n');
+            return [
+              `You are resuming an ongoing Aglit ${providerName} session.`,
+              'Use the following conversation transcript to continue seamlessly:',
+              '',
+              transcript,
+              '',
+              'Continue the conversation naturally from this context.'
+            ].join('\n');
+          } catch (error) {
+            console.warn(`⚠️ [ProviderInvocationRouter] Failed to build ${providerName} conversation prefill:`, error);
+            return null;
+          }
+        };
+
+        const conversationPrefill = hasConversationHistory
+          ? buildConversationPrefill(effectiveProvider === 'claude' ? 'Claude' : 'Codex')
+          : null;
+
+        if (conversationPrefill) {
+          console.log(`📜 [ProviderInvocationRouter] Conversation prefill built (${conversationPrefill.length} chars)`);
+        }
+
+        // Build the effective query with conversation history and/or system prompt
+        let effectiveQuery = query;
+        if (conversationPrefill) {
+          effectiveQuery = `${conversationPrefill}\n\nNew request: ${query}`;
+        } else if (!hasConversationHistory && systemPromptForSession) {
+          effectiveQuery = `System: ${systemPromptForSession}\n\n${query}`;
+        }
+
+        if (!['claude', 'codex'].includes(effectiveProvider)) {
+          throw new Error(`Unknown provider: ${effectiveProvider}`);
+        }
+
+        let invocationHandle: ProviderInvocationHandle;
+        try {
+          invocationHandle = await providerInvocationService.startInvocation({
+            provider: effectiveProvider,
+            agentId,
+            sessionId: actualSessionId,
+            sessionPath,
+            prompt: effectiveQuery,
+            agentConfig,
+            workingDirectory: sessionPath
+          });
+        } catch (specError) {
+          console.error('❌ [ProviderInvocationRouter] Failed to create provider invocation spec:', specError);
+          const errorPayload = {
+            type: 'error',
+            error: specError instanceof Error ? specError.message : 'Failed to create invocation spec'
+          };
+
+          if (!res.headersSent && !res.writableEnded) {
+            try {
+              res.write(`data: ${JSON.stringify(errorPayload)}\n\n`);
+            } catch (writeError) {
+              console.warn('⚠️ [ProviderInvocationRouter] Failed to send invocation spec error:', writeError);
+            }
+          }
+
+          if (!res.writableEnded) {
+            res.end();
+          }
+
+          resolve();
+          return;
+        }
+
+        const appPath = PathManager.getAppInstallationPath();
+
+        let codexPromptForLogging: string | null = null;
+
+        if (effectiveProvider === 'codex') {
+          const combinedPrompt = effectiveQuery;
+
+          console.log(`📝 [ProviderInvocationRouter] Codex final prompt (${combinedPrompt.length} chars):`);
+          console.log(`   - Has conversation prefill: ${!!conversationPrefill}`);
+          console.log(`   - Effective query: ${effectiveQuery.substring(0, 100)}...`);
+          console.log(`   - Combined prompt preview: ${combinedPrompt.substring(0, 300)}...`);
+
+          codexPromptForLogging = combinedPrompt;
+        }
+
+        // Log system prompt (only once per conversation) and then the user's message
+        if (!hasConversationHistory && systemPromptForSession) {
+          const systemEntry = {
+            role: 'system' as const,
+            content: systemPromptForSession,
+            timestamp: new Date().toISOString(),
+            metadata: {
+              provider: effectiveProvider,
+              mode: 'one-shot',
+              ...(effectiveModel ? { model: effectiveModel } : {}),
+              agentId,
+              messageType: 'system_prompt'
+            }
+          };
+          fs.appendFileSync(conversationLogPath, JSON.stringify(systemEntry) + '\n', 'utf-8');
+          pendingSystemMessage = systemPromptForSession;
+        }
+
+        // Log the user's message to conversation.jsonl (unless suppressed)
+        if (!suppressUserMessageLog) {
+          const userLogEntry = {
+            role: 'user',
+            content: query,
+            timestamp: new Date().toISOString(),
+            metadata: {
+              provider: effectiveProvider,
+              mode: 'one-shot',
+              ...(effectiveModel ? { model: effectiveModel } : {})
+            }
+          };
+          fs.appendFileSync(conversationLogPath, JSON.stringify(userLogEntry) + '\n', 'utf-8');
+          console.log('📝 [ProviderInvocationRouter] Logged user message to conversation.jsonl');
+        } else {
+          console.log('🔇 [ProviderInvocationRouter] Skipped logging user message to conversation.jsonl (suppressUserMessageLog=true)');
+        }
+
+        // Configure .claude.json for this session (if using Claude)
+        if (effectiveProvider === 'claude') {
+          const claudeConfigPath = path.join(os.homedir(), '.claude.json');
+          let config: any = { projects: {} };
+
+          if (fs.existsSync(claudeConfigPath)) {
+            try {
+              const configContent = fs.readFileSync(claudeConfigPath, 'utf-8');
+              config = JSON.parse(configContent);
+              if (!config.projects) {
+                config.projects = {};
+              }
+            } catch (error) {
+              console.warn('⚠️  Failed to parse existing .claude.json, creating new config');
+              config = { projects: {} };
+            }
+          }
+
+          // Add/update project config for this session
+          const serverName = `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+          const nodeExecutablePath = PathManager.getNodeExecutablePath();
+          const mcpServerPath = PathManager.getMCPStandalonePath();
+
+          config.projects[sessionPath] = {
+            ...config.projects[sessionPath],
+            mcpServers: {
+              ...(config.projects[sessionPath]?.mcpServers || {}),
+              [serverName]: {
+                type: 'stdio',
+                command: nodeExecutablePath,
+                args: [
+                  mcpServerPath,
+                  '--agent-id',
+                  agentId
+                ],
+                env: {
+                  AGLIT_AI_PATH: appPath,
+                  AGLIT_SESSION_PATH: sessionPath
+                }
+              }
+            },
+            allowedTools: config.projects[sessionPath]?.allowedTools || [],
+            hasTrustDialogAccepted: config.projects[sessionPath]?.hasTrustDialogAccepted || false,
+            bypassPermissionsModeAccepted: true  // Enable bypass for one-shot mode
+          };
+
+          // Write back to file
+          fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2), 'utf-8');
+        }
+
+        const startTime = Date.now();
+        let finished = false;
+        let assistantOutput = ''; // Accumulate assistant response for logging
+        let clientDisconnected = false;
+        let terminationTimeout: NodeJS.Timeout | null = null;
+
+        const safeWrite = (event: Record<string, unknown>) => {
+          if (clientDisconnected || res.writableEnded) {
+            return;
+          }
+
+          try {
+            // Only log non-verbose events (skip thinking_full_replace spam)
+            const eventType = typeof event?.type === 'string' ? event.type : 'unknown';
+            const shouldLog = !['thinking_full_replace', 'thinking'].includes(eventType);
+
+            if (shouldLog) {
+              console.log('[One-shot][SSE]', eventType, JSON.stringify(event).slice(0, 200));
+            }
+
+            res.write(`data: ${JSON.stringify(event)}\n\n`);
+          } catch (writeError) {
+            console.warn('⚠️ [ProviderInvocationRouter] Failed to send SSE event:', writeError);
+          }
+        };
+
+        if (pendingSystemMessage) {
+          safeWrite({ type: 'system_message', data: pendingSystemMessage, provider: effectiveProvider });
+          pendingSystemMessage = null;
+        }
+
+        if (effectiveProvider === 'codex') {
+          const previewSource = codexPromptForLogging ?? (typeof originalQuery === 'string' ? originalQuery : '');
+          const previewPrompt = previewSource.replace(/\s+/g, ' ').slice(0, 200);
+          console.log('🔧 [ProviderInvocationRouter] Executing Codex command', {
+            command: invocationHandle.displayCommand,
+            aglitSessionId: actualSessionId,
+            promptPreview: previewPrompt
+          });
+        } else {
+          console.log('🔧 [ProviderInvocationRouter] Executing:', invocationHandle.displayCommand);
+        }
+        console.log('\n========== ONE-SHOT TERMINAL OUTPUT START ==========');
+
+        // Send start event
+        safeWrite({ type: 'start' });
+
+        if (effectiveProvider === 'codex') {
+          try {
+            const codexServerName = `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+            const spawnSync = require('child_process').spawnSync;
+            const codexCliExecutable = PathManager.getCodexCliPath();
+            const mcpServerPath = PathManager.getMCPStandalonePath();
+
+            const removeCodexServers = () => {
+              const serversToRemove = new Set<string>();
+
+              const collectServersFromJson = () => {
+                try {
+                  const listResult = spawnSync(
+                    nodeExecutable,
+                    [
+                      codexCliExecutable,
+                      'mcp',
+                      'list',
+                      '--json'
+                    ],
+                    {
+                      env: process.env,
+                      stdio: ['ignore', 'pipe', 'pipe'],
+                      encoding: 'utf8'
+                    }
+                  );
+
+                  if (!listResult.error && typeof listResult.stdout === 'string' && listResult.stdout.trim()) {
+                    try {
+                      const parsed = JSON.parse(listResult.stdout.trim());
+                      const extract = (value: any): string[] => {
+                        if (Array.isArray(value)) {
+                          return value
+                            .map(entry => typeof entry?.name === 'string' ? entry.name.trim() : null)
+                            .filter((name): name is string => Boolean(name));
+                        }
+                        return [];
+                      };
+
+                      const fromRoot = extract(parsed);
+                      const fromServersArray = extract((parsed as any)?.servers);
+
+                      [...fromRoot, ...fromServersArray].forEach(name => {
+                        if (name) {
+                          serversToRemove.add(name);
+                        }
+                      });
+                    } catch (parseError) {
+                      console.warn('⚠️ [ProviderInvocationRouter] Failed to parse Codex MCP list JSON:', parseError);
+                    }
+                  }
+                } catch (jsonError) {
+                  console.warn('⚠️ [ProviderInvocationRouter] Failed to list Codex MCP servers with --json:', jsonError);
+                }
+              };
+
+              const collectServersFromText = () => {
+                try {
+                  const listResult = spawnSync(
+                    nodeExecutable,
+                    [
+                      codexCliExecutable,
+                      'mcp',
+                      'list'
+                    ],
+                    {
+                      env: process.env,
+                      stdio: ['ignore', 'pipe', 'pipe'],
+                      encoding: 'utf8'
+                    }
+                  );
+
+                  const stdout = typeof listResult.stdout === 'string' ? listResult.stdout : '';
+                  stdout
+                    .split(/\r?\n/)
+                    .map((line: string) => line.trim())
+                    .forEach((line: string) => {
+                      const match = line.match(/^([A-Za-z0-9._-]+):/);
+                      if (match && match[1]) {
+                        serversToRemove.add(match[1]);
+                      }
+                    });
+                } catch (textError) {
+                  console.warn('⚠️ [ProviderInvocationRouter] Failed to list Codex MCP servers (text mode):', textError);
+                }
+              };
+
+              collectServersFromJson();
+              if (serversToRemove.size === 0) {
+                collectServersFromText();
+              }
+
+              // Ensure the target server is removed even if listing returned nothing
+              serversToRemove.add(codexServerName);
+
+              for (const serverName of serversToRemove) {
+                try {
+                  spawnSync(
+                    nodeExecutable,
+                    [
+                      codexCliExecutable,
+                      'mcp',
+                      'remove',
+                      serverName
+                    ],
+                    {
+                      env: process.env,
+                      stdio: 'ignore'
+                    }
+                  );
+                } catch (removeError) {
+                  console.warn(`⚠️ [ProviderInvocationRouter] Failed to remove Codex MCP server ${serverName}:`, removeError);
+                }
+              }
+            };
+
+            removeCodexServers();
+
+            try {
+              const setupResult = spawnSync(
+                nodeExecutable,
+                [
+                  codexCliExecutable,
+                  'mcp',
+                  'add',
+                  codexServerName,
+                  nodeExecutable,
+                  '--',
+                  mcpServerPath,
+                  '--agent-id',
+                  agentId,
+                  '--session-id',
+                  actualSessionId  // Pass session identifier for MCP session resolution
+                ],
+                {
+                  env: process.env,
+                  stdio: 'ignore'
+                }
+              );
+
+              if (setupResult.error) {
+                console.warn('⚠️ [ProviderInvocationRouter] Codex MCP add process error:', setupResult.error);
+              }
+            } catch (setupError) {
+              console.warn('⚠️ [ProviderInvocationRouter] Failed to configure Codex MCP server:', setupError);
+            }
+          } catch (codexEnvError) {
+            console.warn('⚠️ [ProviderInvocationRouter] Failed to prepare Codex environment directories:', codexEnvError);
+          }
+        }
+
+        let childExitCode: number | null = null;
+        let childExitSignal: NodeJS.Signals | null = null;
+
+        const terminateChild = (signal: NodeJS.Signals = 'SIGTERM') => {
+          invocationHandle.kill(signal);
+        };
+
+        if (streamId) {
+          registerProviderInvocation(streamId, {
+            process: { kill: invocationHandle.kill },
+            agentId,
+            startTime: Date.now(),
+            sessionId: actualSessionId,
+            writeEvent: safeWrite,
+            terminate: terminateChild
+          });
+          console.log(`📦 [ProviderInvocationRouter] Stored CLI process for streamId: ${streamId}`);
+        }
+
+        invocationHandle.onExit((code, signal) => {
+          childExitCode = typeof code === 'number' ? code : null;
+          childExitSignal = signal;
+        });
+
+        const handleClientDisconnect = () => {
+          if (clientDisconnected) {
+            return;
+          }
+
+          clientDisconnected = true;
+
+          if (finished) {
+            return;
+          }
+
+          console.log('🛑 [ProviderInvocationRouter] Client disconnected from one-shot stream; terminating CLI process');
+          terminateChild('SIGTERM');
+
+          terminationTimeout = setTimeout(() => {
+            if (childExitCode === null && childExitSignal === null) {
+              console.log('🛑 [ProviderInvocationRouter] Force killing CLI process after disconnect');
+              terminateChild('SIGKILL');
+            }
+          }, 5000);
+        };
+
+        req.on('aborted', handleClientDisconnect);
+        res.on('close', handleClientDisconnect);
+
+        // Watch for tool-use/*.json files to stream MCP tool execution events in real-time
+        // This is needed because Codex CLI doesn't emit MCP tool events in its JSON stream
+        const toolUseDir = path.join(sessionPath, 'tool-use');
+        const processedToolFiles = new Set<string>();
+        let watcher: any = null;
+
+        console.log('🔍 [ProviderInvocationRouter] About to set up file watcher for:', toolUseDir);
+
+        // Ensure tool-use directory exists
+        if (!fs.existsSync(toolUseDir)) {
+          fs.mkdirSync(toolUseDir, { recursive: true });
+          console.log('📁 [ProviderInvocationRouter] Created tool-use directory:', toolUseDir);
+        } else {
+          console.log('📁 [ProviderInvocationRouter] Tool-use directory already exists:', toolUseDir);
+        }
+
+        try {
+          watcher = fs.watch(toolUseDir, (eventType: string, filename: string) => {
+            console.log(`📂 [ProviderInvocationRouter] File watcher triggered: eventType=${eventType}, filename=${filename}`);
+
+            if (!filename || !filename.endsWith('.json')) {
+              console.log(`⏭️ [ProviderInvocationRouter] Skipping non-JSON file: ${filename}`);
+              return;
+            }
+
+            if (processedToolFiles.has(filename)) {
+              console.log(`⏭️ [ProviderInvocationRouter] Skipping already processed file: ${filename}`);
+              return;
+            }
+
+            const toolFilePath = path.join(toolUseDir, filename);
+
+            try {
+              // Check if file exists and is readable
+              if (!fs.existsSync(toolFilePath)) return;
+
+              // Read and parse the tool file
+              const toolFileContent = fs.readFileSync(toolFilePath, 'utf-8');
+              const toolData = JSON.parse(toolFileContent);
+
+              // Mark as processed
+              processedToolFiles.add(filename);
+
+              // Skip emitting tool events for Claude provider - Claude already emits these in its JSON stream
+              // Only emit for Codex since it doesn't emit MCP tool events
+              if (effectiveProvider === 'claude') {
+                console.log('⏭️ [ProviderInvocationRouter] Skipping tool event emission for Claude provider (already in JSON stream)');
+                return;
+              }
+
+              // Extract timestamp from filename (format: 2025-10-01T16-51-58Z_id.json)
+              const timestampMatch = filename.match(/^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)/);
+              const timestamp = timestampMatch
+                ? timestampMatch[1].replace(/-(\d{2})-(\d{2})Z$/, ':$1:$2Z') // Convert back to ISO format
+                : new Date().toISOString();
+
+              // Extract tool execution info
+              const toolExecution = {
+                id: filename.replace('.json', ''),
+                toolName: toolData.request?.toolName || toolData.toolName || 'unknown',
+                arguments: toolData.request?.arguments || toolData.arguments || {},
+                timestamp
+              };
+
+              console.log('🔧 [ProviderInvocationRouter] MCP tool execution detected for Codex:', toolExecution.toolName);
+
+              // Tool-use files are written when complete, so send both start and complete events
+              // Send tool_start event
+              safeWrite({
+                type: 'tool_start',
+                data: toolExecution
+              });
+
+              // Send tool_complete event with full tool data (request + response)
+              const toolComplete = {
+                ...toolExecution,
+                result: toolData.response || toolData.result,
+                isError: toolData.isError || false,
+                // Include full tool data for debugging
+                fullToolData: toolData
+              };
+
+              console.log('✅ [ProviderInvocationRouter] MCP tool execution completed for Codex:', toolExecution.toolName);
+
+              safeWrite({
+                type: 'tool_complete',
+                data: toolComplete
+              });
+            } catch (parseError) {
+              console.warn('⚠️ [ProviderInvocationRouter] Failed to parse tool file:', filename, parseError);
+            }
+          });
+
+          console.log('👀 [ProviderInvocationRouter] Watching for MCP tool files in:', toolUseDir);
+        } catch (watchError) {
+          console.warn('⚠️ [ProviderInvocationRouter] Failed to setup file watcher:', watchError);
+        }
+
+        const isCodexProvider = effectiveProvider === 'codex';
+        const isClaudeProvider = effectiveProvider === 'claude';
+
+        // Track tool executions for persistence to conversation.jsonl
+        const toolExecutions: any[] = [];
+
+        let codexLineBuffer = '';
+        let codexPendingTool: CodexToolExecutionState | null = null;
+        let lastClaudeThinkingSnapshot = '';
+        let claudeLastFlush = Date.now();
+        let pendingClaudeSnapshot: string | null = null;
+        let claudeBuffer = '';
+
+        const safeParseJson = (value: string) => {
+          try {
+            return JSON.parse(value);
+          } catch (_) {
+            return null;
+          }
+        };
+
+        // Helper to log assistant messages immediately to conversation.jsonl
+        const logAssistantMessage = (content: string) => {
+          if (!content.trim()) return;
+
+          try {
+            const assistantLogEntry = {
+              role: 'assistant',
+              content,
+              timestamp: new Date().toISOString(),
+              metadata: {
+                provider: effectiveProvider,
+                mode: 'one-shot'
+              }
+            };
+            fs.appendFileSync(conversationLogPath, JSON.stringify(assistantLogEntry) + '\n', 'utf-8');
+          } catch (error) {
+            console.warn('⚠️ [ProviderInvocationRouter] Failed to log assistant message:', error);
+          }
+        };
+
+        const parseCodexTimestamp = (value: string | undefined) => {
+          if (!value) {
+            return new Date().toISOString();
+          }
+
+          const normalized = value.endsWith('Z') ? value : `${value}Z`;
+          const parsed = new Date(normalized);
+          if (Number.isNaN(parsed.getTime())) {
+            return new Date().toISOString();
+          }
+          return parsed.toISOString();
+        };
+
+        const emitCodexToolStart = (toolState: CodexToolExecutionState) => {
+          const timestampIso = toolState.startedAtIso || new Date().toISOString();
+          const startEvent = {
+            type: 'tool_start',
+            data: {
+              id: toolState.id,
+              toolName: toolState.toolName,
+              arguments: toolState.arguments,
+              timestamp: new Date(timestampIso)
+            }
+          };
+
+          safeWrite({
+            ...startEvent,
+            data: {
+              ...startEvent.data,
+              timestamp: timestampIso
+            }
+          });
+        };
+
+        const normalizeCodexResponse = (rawResult: any, isError: boolean) => {
+          if (rawResult && typeof rawResult === 'object') {
+            const response = rawResult;
+            response.isError = Boolean(isError || response.isError);
+            response._meta = {
+              ...(response._meta || {}),
+              source: 'codex'
+            };
+            return response;
+          }
+
+          const fallbackText = typeof rawResult === 'string'
+            ? rawResult
+            : JSON.stringify(rawResult, null, 2);
+
+          return {
+            content: [
+              { type: 'text', text: fallbackText }
+            ],
+            isError: Boolean(isError),
+            _meta: {
+              source: 'codex'
+            }
+          };
+        };
+
+        const finalizeCodexTool = (toolState: CodexToolExecutionState | null, rawResult: any) => {
+          if (!toolState) return;
+
+          try {
+            const timestampIso = toolState.completedAtIso || toolState.startedAtIso || new Date().toISOString();
+            const safeTimestamp = timestampIso.replace(/:/g, '-').replace(/\./g, '-');
+            const suffix = toolState.id.slice(-8);
+            const fileName = `${safeTimestamp}_${suffix}.json`;
+            const filePath = path.join(toolUseDir, fileName);
+            toolState.fileName = fileName;
+            toolState.filePath = filePath;
+
+            processedToolFiles.add(fileName);
+
+            const normalizedResponse = normalizeCodexResponse(rawResult, Boolean(toolState.isError || rawResult?.isError));
+
+            const responseMetadata = normalizedResponse && typeof normalizedResponse === 'object'
+              ? (normalizedResponse.metadata || normalizedResponse._meta?.metadata)
+              : undefined;
+
+            const associatedSessionId = responseMetadata?.sessionId || toolState.arguments?.sessionId;
+            const associatedAgentId = responseMetadata?.agentId || toolState.arguments?.agentId;
+
+            const toolData = {
+              request: {
+                toolName: toolState.toolName,
+                arguments: toolState.arguments
+              },
+              response: normalizedResponse,
+              isError: Boolean(toolState.isError || normalizedResponse.isError),
+              metadata: {
+                provider: effectiveProvider,
+                callId: toolState.id,
+                startedAt: toolState.startedAtIso,
+                completedAt: toolState.completedAtIso,
+                sessionId: associatedSessionId,
+                agentId: associatedAgentId
+              }
+            };
+
+            fs.writeFileSync(filePath, JSON.stringify(toolData, null, 2), 'utf-8');
+
+            try {
+              const toolLogEntry = {
+                role: 'tool',
+                tool_name: toolState.toolName,
+                tool_use_id: toolState.id,
+                content: normalizedResponse || '',
+                arguments: toolState.arguments,
+                is_error: Boolean(toolState.isError || normalizedResponse.isError),
+                timestamp: timestampIso,
+                metadata: {
+                  provider: effectiveProvider,
+                  mode: 'one-shot',
+                  ...(associatedSessionId ? { sessionId: associatedSessionId } : {}),
+                  ...(associatedAgentId ? { agentId: associatedAgentId } : {})
+                }
+              };
+              fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
+            } catch (logError) {
+              console.warn('⚠️ [ProviderInvocationRouter] Failed to log Codex tool execution:', logError);
+            }
+
+            const completeEvent = {
+              type: 'tool_complete',
+              data: {
+                id: toolState.id,
+                toolName: toolState.toolName,
+                arguments: toolState.arguments,
+                timestamp: timestampIso,
+                result: normalizedResponse,
+                isError: Boolean(toolState.isError || normalizedResponse.isError),
+                filePath,
+                metadata: toolData.metadata,
+                fullToolData: toolData
+              }
+            };
+
+            safeWrite(completeEvent);
+          } catch (error) {
+            console.warn('⚠️ [One-shot] Failed to record Codex tool execution:', error);
+          }
+        };
+
+        const processCodexOutputLine = (rawLine: string) => {
+          if (!isCodexProvider) return;
+
+          const trimmedLine = rawLine.trim();
+          const sanitizedLine = stripAnsi(trimmedLine);
+          if (!trimmedLine) {
+            return;
+          }
+
+          const toolStartMatch = sanitizedLine.match(/^\[(.+?)\]\s+tool\s+([A-Za-z0-9_.-]+)\((.*)\)$/);
+          if (toolStartMatch) {
+            if (codexPendingTool && codexPendingTool.collectingResult && codexPendingTool.resultLines.length > 0) {
+              const pendingResult = safeParseJson(codexPendingTool.resultLines.join('\n'));
+              finalizeCodexTool(codexPendingTool, pendingResult ?? codexPendingTool.resultLines.join('\n'));
+            }
+
+            let parsedArguments: Record<string, any> = {};
+            if (toolStartMatch[3]) {
+              try {
+                parsedArguments = JSON.parse(toolStartMatch[3]);
+              } catch (parseError) {
+                console.warn('⚠️ [One-shot] Failed to parse Codex tool arguments:', parseError);
+              }
+            }
+
+            const startedAtIso = parseCodexTimestamp(toolStartMatch[1]);
+
+            codexPendingTool = {
+              id: crypto.randomUUID(),
+              toolName: toolStartMatch[2],
+              arguments: parsedArguments,
+              startedAtIso,
+              completedAtIso: undefined,
+              waitingForResult: false,
+              collectingResult: false,
+              resultLines: [],
+              isError: false
+            };
+            emitCodexToolStart(codexPendingTool);
+            return;
+          }
+
+          if (codexPendingTool && !codexPendingTool.collectingResult) {
+            const toolResultHeaderMatch = sanitizedLine.match(/^\[(.+?)\]\s+([A-Za-z0-9_.-]+)\((.*)\)\s+(success|error)[^:]*:/i);
+            if (toolResultHeaderMatch && toolResultHeaderMatch[2] === codexPendingTool.toolName) {
+              codexPendingTool.completedAtIso = parseCodexTimestamp(toolResultHeaderMatch[1]);
+              codexPendingTool.isError = toolResultHeaderMatch[4].toLowerCase() !== 'success';
+              codexPendingTool.waitingForResult = true;
+              codexPendingTool.resultLines = [];
+              return;
+            }
+          }
+
+          if (codexPendingTool && codexPendingTool.waitingForResult) {
+            codexPendingTool.waitingForResult = false;
+            codexPendingTool.collectingResult = true;
+            codexPendingTool.resultLines = sanitizedLine ? [sanitizedLine] : [];
+
+            if (sanitizedLine.startsWith('{') || sanitizedLine.startsWith('[')) {
+              const immediateParse = safeParseJson(sanitizedLine);
+              if (immediateParse !== null) {
+                finalizeCodexTool(codexPendingTool, immediateParse);
+                codexPendingTool = null;
+              }
+            } else if (!trimmedLine) {
+              finalizeCodexTool(codexPendingTool, {
+                content: [{ type: 'text', text: '' }],
+                isError: codexPendingTool.isError
+              });
+              codexPendingTool = null;
+            }
+            return;
+          }
+
+          if (codexPendingTool && codexPendingTool.collectingResult) {
+            if (sanitizedLine === '') {
+              const textResult = codexPendingTool.resultLines.join('\n').trim();
+              finalizeCodexTool(codexPendingTool, textResult || {
+                content: [{ type: 'text', text: '' }],
+                isError: codexPendingTool.isError
+              });
+              codexPendingTool = null;
+              return;
+            }
+
+            codexPendingTool.resultLines.push(sanitizedLine);
+            const joined = codexPendingTool.resultLines.join('\n');
+            const parsed = safeParseJson(joined);
+            if (parsed !== null) {
+              finalizeCodexTool(codexPendingTool, parsed);
+              codexPendingTool = null;
+            }
+          }
+        };
+
+        const processCodexChunk = (chunk: string) => {
+          if (!isCodexProvider) return;
+
+          codexLineBuffer += chunk;
+          let newlineIndex = codexLineBuffer.indexOf('\n');
+
+          while (newlineIndex !== -1) {
+            const line = codexLineBuffer.slice(0, newlineIndex);
+            codexLineBuffer = codexLineBuffer.slice(newlineIndex + 1);
+            processCodexOutputLine(line);
+            newlineIndex = codexLineBuffer.indexOf('\n');
+          }
+        };
+
+        // Stream stdout chunks in real-time
+        // JSON line buffer for parsing NDJSON events
+        let jsonLineBuffer = '';
+
+        // Stream stdout chunks in real-time (now parsing JSON events)
+        const shouldEmitCodexOutput = (value: string) => {
+          const trimmed = value.trim();
+          if (!trimmed) {
+            return false;
+          }
+
+          if (STATUS_LINE_REGEX.test(trimmed)) {
+            return false;
+          }
+
+          const ignoredPrefixes = [
+            'OpenAI Codex',
+            'workdir:',
+            'model:',
+            'provider:',
+            'approval:',
+            'sandbox:',
+            'reasoning effort:',
+            'reasoning summaries:',
+          ];
+
+          if (ignoredPrefixes.some(prefix => trimmed.startsWith(prefix))) {
+            return false;
+          }
+
+          if (
+            trimmed.includes('[FileStorageManager]') ||
+            trimmed.includes('[AgentManagement]')
+          ) {
+            return false;
+          }
+
+          if (!trimmed.includes('[20')) {
+            return false;
+          }
+
+          return true;
+        };
+
+        const handleStdoutChunk = (rawChunk: string) => {
+          const strippedChunk = stripAnsi(rawChunk);
+          if (isCodexProvider) {
+            processCodexChunk(strippedChunk);
+          }
+
+          if (!strippedChunk.trim()) {
+            return;
+          }
+
+          // Add to line buffer
+          jsonLineBuffer += strippedChunk;
+
+          // Process complete JSON lines
+          let newlineIndex = jsonLineBuffer.indexOf('\n');
+          while (newlineIndex !== -1) {
+            const rawLine = jsonLineBuffer.slice(0, newlineIndex);
+            jsonLineBuffer = jsonLineBuffer.slice(newlineIndex + 1);
+
+            const line = rawLine.trim();
+
+            // Skip non-JSON lines (stderr debug messages, etc)
+            if (!line.startsWith('{')) {
+              console.log('📤 [Non-JSON output]', line);
+
+              if (isCodexProvider && shouldEmitCodexOutput(line)) {
+                const normalizedLine = line.replace(/\u001b\[[0-9;]*m/g, '');
+                assistantOutput = assistantOutput
+                  ? `${assistantOutput}${assistantOutput.endsWith('\n') ? '' : '\n'}${normalizedLine}`
+                  : normalizedLine;
+
+                safeWrite({
+                  type: 'message_added',
+                  message: {
+                    role: 'assistant',
+                    content: normalizedLine,
+                    timestamp: new Date(),
+                  },
+                });
+              }
+
+              newlineIndex = jsonLineBuffer.indexOf('\n');
+              continue;
+            }
+
+            // Parse JSON event
+            try {
+              const event = JSON.parse(line);
+
+              if (isClaudeProvider) {
+                // Handle Claude JSON events
+                if (event.type === 'system' && event.subtype === 'init') {
+                  // Session initialization (debug only, don't send to frontend)
+                  console.log('✅ [Claude] Session init:', event.session_id);
+                } else if (event.type === 'assistant' && event.message?.content) {
+                  // Process message content array
+                  for (const content of event.message.content) {
+                    if (content.type === 'tool_use') {
+                      // Tool execution start
+                      const toolStartData = {
+                        id: content.id,
+                        toolName: content.name,
+                        arguments: content.input,
+                        timestamp: new Date()
+                      };
+
+                      // Track for persistence (will be merged with result later)
+                      toolExecutions.push(toolStartData);
+
+                      safeWrite({
+                        type: 'tool_start',
+                        data: toolStartData
+                      });
+                    } else if (content.type === 'text' && content.text) {
+                      // Assistant text output - log immediately as separate message
+                      logAssistantMessage(content.text);
+                      assistantOutput += content.text;
+
+                      // Send as message_added event (like Codex) to avoid concatenation
+                      safeWrite({
+                        type: 'message_added',
+                        message: {
+                          role: 'assistant',
+                          content: content.text,
+                          timestamp: new Date()
+                        }
+                      });
+                    }
+                  }
+                } else if (event.type === 'user' && event.message?.content) {
+                  // Handle user messages (which contain tool_result)
+                  for (const content of event.message.content) {
+                    if (content.type === 'tool_result') {
+                      // Tool execution complete - merge with existing tool_use entry
+                      const existingTool = toolExecutions.find(t => t.id === content.tool_use_id);
+                      if (existingTool) {
+                        // Merge result into existing entry
+                        existingTool.result = content.content;
+                        existingTool.isError = content.is_error || false;
+                        existingTool.completedAt = new Date();
+
+                        // Log tool to conversation.jsonl immediately with result
+                        try {
+                          const toolLogEntry = {
+                            role: 'tool',
+                            tool_name: existingTool.toolName,
+                            tool_use_id: existingTool.id,
+                            content: existingTool.result || '',
+                            arguments: existingTool.arguments,
+                            is_error: existingTool.isError || false,
+                            timestamp: existingTool.timestamp.toISOString(),
+                            metadata: {
+                              provider: effectiveProvider,
+                              mode: 'one-shot'
+                            }
+                          };
+                          fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
+                          console.log(`📝 [Claude] Logged tool result for ${existingTool.toolName}`);
+                        } catch (error) {
+                          console.warn('⚠️  [ProviderInvocationRouter] Failed to log tool execution:', error);
+                        }
+
+                        safeWrite({
+                          type: 'tool_complete',
+                          data: {
+                            id: existingTool.id,
+                            toolName: existingTool.toolName,
+                            arguments: existingTool.arguments,
+                            result: existingTool.result,
+                            isError: existingTool.isError,
+                            timestamp: existingTool.timestamp
+                          }
+                        });
+                      } else {
+                        console.warn('⚠️  [Claude] Received tool_result without matching tool_use:', content.tool_use_id);
+                      }
+                    }
+                  }
+                } else if (event.type === 'result') {
+                  // Final result with usage/cost
+                  console.log('💰 [Claude] Cost:', event.total_cost_usd, 'Usage:', event.usage);
+                }
+              } else if (isCodexProvider) {
+                // Handle Codex JSON events
+                if (event.type === 'session.created') {
+                  console.log('✅ [Codex] Session created:', event.session_id);
+                } else if (event.type === 'item.completed' && event.item) {
+                  const item = event.item;
+                  console.log(`🔍 [Codex] item.completed - item_type: ${item.item_type}, keys: ${Object.keys(item).join(', ')}`);
+
+                  if (item.item_type === 'reasoning' && item.text) {
+                    // Reasoning/thinking output - log as assistant message
+                    console.log('💭 [Codex] Reasoning:', item.text);
+                    logAssistantMessage(item.text);
+                    assistantOutput += item.text + '\n\n';
+
+                    // Send SSE event for this reasoning message as a separate message
+                    safeWrite({
+                      type: 'message_added',
+                      message: {
+                        role: 'assistant',
+                        content: item.text,
+                        timestamp: new Date()
+                      }
+                    });
+                  } else if (item.item_type === 'command_execution') {
+                    // Shell command execution
+                    const toolData = {
+                      id: item.id,
+                      toolName: 'Bash',
+                      arguments: { command: item.command },
+                      result: item.aggregated_output,
+                      isError: item.exit_code !== 0,
+                      timestamp: new Date()
+                    };
+
+                    // Track for persistence
+                    toolExecutions.push(toolData);
+
+                    // Log tool to conversation.jsonl immediately
+                    try {
+                      const toolLogEntry = {
+                        role: 'tool',
+                        tool_name: toolData.toolName,
+                        tool_use_id: toolData.id,
+                        content: toolData.result || '',
+                        arguments: toolData.arguments,
+                        is_error: toolData.isError || false,
+                        timestamp: toolData.timestamp.toISOString(),
+                        metadata: {
+                          provider: effectiveProvider,
+                          mode: 'one-shot'
+                        }
+                      };
+                      fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
+                    } catch (error) {
+                      console.warn('⚠️  [ProviderInvocationRouter] Failed to log tool execution:', error);
+                    }
+
+                    safeWrite({
+                      type: 'tool_complete',
+                      data: toolData
+                    });
+                  } else if (item.item_type === 'mcp_tool_execution') {
+                    // MCP tool execution
+                    const toolData = {
+                      id: item.id,
+                      toolName: item.tool_name || 'Unknown',
+                      arguments: item.arguments || {},
+                      result: item.result,
+                      isError: item.is_error || false,
+                      timestamp: new Date()
+                    };
+
+                    // Track for persistence
+                    toolExecutions.push(toolData);
+
+                    // Log tool to conversation.jsonl immediately
+                    try {
+                      const toolLogEntry = {
+                        role: 'tool',
+                        tool_name: toolData.toolName,
+                        tool_use_id: toolData.id,
+                        content: toolData.result || '',
+                        arguments: toolData.arguments,
+                        is_error: toolData.isError || false,
+                        timestamp: toolData.timestamp.toISOString(),
+                        metadata: {
+                          provider: effectiveProvider,
+                          mode: 'one-shot'
+                        }
+                      };
+                      fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
+                    } catch (error) {
+                      console.warn('⚠️  [ProviderInvocationRouter] Failed to log tool execution:', error);
+                    }
+
+                    safeWrite({
+                      type: 'tool_complete',
+                      data: toolData
+                    });
+                  } else if (item.item_type === 'assistant_message' && item.text) {
+                    // Assistant message - log immediately as separate message
+                    logAssistantMessage(item.text);
+                    assistantOutput += item.text;
+
+                    // Send SSE event for final assistant message
+                    safeWrite({
+                      type: 'message_added',
+                      message: {
+                        role: 'assistant',
+                        content: item.text,
+                        timestamp: new Date()
+                      }
+                    });
+                  }
+                } else if (event.type === 'item.started' && event.item) {
+                  // Tool execution started
+                  const item = event.item;
+                  if (item.item_type === 'command_execution' || item.item_type === 'mcp_tool_execution') {
+                    safeWrite({
+                      type: 'tool_start',
+                      data: {
+                        id: item.id,
+                        toolName: item.item_type === 'command_execution' ? 'Bash' : (item.tool_name || 'Unknown'),
+                        arguments: item.item_type === 'command_execution' ? { command: item.command } : (item.arguments || {}),
+                        timestamp: new Date()
+                      }
+                    });
+                  }
+                }
+              }
+            } catch (parseError) {
+              if (parseError instanceof SyntaxError) {
+                // Likely incomplete JSON chunk; restore to buffer and wait for more data
+                jsonLineBuffer = rawLine + '\n' + jsonLineBuffer;
+                break;
+              }
+
+              console.warn('⚠️ [JSON Parse Error]', line, parseError);
+            }
+
+            newlineIndex = jsonLineBuffer.indexOf('\n');
+          }
+        };
+
+        invocationHandle.stdout.on('data', (data: string | Buffer) => {
+          handleStdoutChunk(data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n'));
+        });
+
+        // Stream stderr chunks in real-time
+        invocationHandle.stderr.on('data', (data: string | Buffer) => {
+          if (usePtyForClaude) {
+            return;
+          }
+          const rawErrorChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+          const chunk = stripAnsi(rawErrorChunk);
+
+          // JSON mode: stderr is only for debug logs, don't send to frontend
+          // All important events (tool executions, output) come through stdout as JSON
+          console.log('⚠️ [stderr]', chunk.replace(/\n/g, '\\n'));
+        });
+
+        // Clean up function for bypassPermissionsModeAccepted flag
+        const cleanupBypassFlag = () => {
+          if (effectiveProvider === 'claude') {
+            try {
+              const claudeConfigPath = path.join(os.homedir(), '.claude.json');
+              if (fs.existsSync(claudeConfigPath)) {
+                const configContent = fs.readFileSync(claudeConfigPath, 'utf-8');
+                const config = JSON.parse(configContent);
+
+                if (config.projects?.[sessionPath]?.bypassPermissionsModeAccepted) {
+                  delete config.projects[sessionPath].bypassPermissionsModeAccepted;
+                  fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2), 'utf-8');
+                  console.log('📄 Removed bypassPermissionsModeAccepted flag from ~/.claude.json');
+                }
+              }
+            } catch (error) {
+              console.warn('⚠️  Failed to clean up bypassPermissionsModeAccepted flag:', error);
+            }
+          }
+        };
+
+        let resourcesCleaned = false;
+        const cleanupResources = () => {
+          if (resourcesCleaned) {
+            return;
+          }
+          resourcesCleaned = true;
+
+          if (terminationTimeout) {
+            clearTimeout(terminationTimeout);
+            terminationTimeout = null;
+          }
+
+          invocationHandle.cleanup().catch(error => {
+            console.warn('⚠️ [ProviderInvocationRouter] Failed to run invocation cleanup:', error);
+          });
+
+          if (watcher) {
+            try {
+              watcher.close();
+              console.log('👀 [ProviderInvocationRouter] File watcher closed');
+            } catch (error) {
+              console.warn('⚠️ [ProviderInvocationRouter] Failed to close file watcher:', error);
+            } finally {
+              watcher = null;
+            }
+          }
+
+          cleanupBypassFlag();
+        };
+
+        // Handle completion
+        invocationHandle.onExit((code: number | null, signal: NodeJS.Signals | null) => {
+          if (streamId) {
+            unregisterProviderInvocation(streamId);
+            console.log(`🧹 [ProviderInvocationRouter] Cleaned up CLI process for streamId: ${streamId}`);
+          }
+
+          childExitCode = code;
+          childExitSignal = signal;
+
+          const duration = Date.now() - startTime;
+
+          if (isCodexProvider) {
+            if (codexLineBuffer.trim()) {
+              processCodexOutputLine(codexLineBuffer);
+              codexLineBuffer = '';
+            }
+
+            if (codexPendingTool && codexPendingTool.resultLines.length > 0) {
+              const parsed = safeParseJson(codexPendingTool.resultLines.join('\n'));
+              finalizeCodexTool(codexPendingTool, parsed ?? codexPendingTool.resultLines.join('\n'));
+              codexPendingTool = null;
+            }
+          }
+
+          if (isClaudeProvider) {
+            const snapshot = (pendingClaudeSnapshot || removeStatusLines(claudeBuffer).trim()) ?? '';
+            if (snapshot && snapshot !== lastClaudeThinkingSnapshot) {
+              lastClaudeThinkingSnapshot = snapshot;
+              safeWrite({ type: 'thinking_full_replace', data: snapshot, provider: effectiveProvider });
+            }
+            pendingClaudeSnapshot = null;
+            claudeBuffer = '';
+          }
+
+          cleanupResources();
+
+          if (finished) {
+            return;
+          }
+
+          finished = true;
+
+          if (clientDisconnected) {
+            console.log(`🛑 [ProviderInvocationRouter] One-shot execution cancelled by client (exit code ${code})`);
+            resolve();
+            return;
+          }
+
+          const effectiveExitCode = childExitCode ?? code ?? 0;
+
+          console.log('\n========== ONE-SHOT TERMINAL OUTPUT END ==========');
+          console.log(`✅ [ProviderInvocationRouter] Completed in ${duration}ms with exit code ${effectiveExitCode}`);
+
+          let assistantResponse = assistantOutput;
+
+          if (isCodexProvider) {
+            const finalMessage = extractFinalCodexMessage(assistantOutput);
+            if (finalMessage) {
+              assistantResponse = finalMessage;
+              const finalForEvent = removeStatusLines(finalMessage).replace(/[\s\u00A0]+$/, '');
+              if (finalForEvent.trim()) {
+                safeWrite({ type: 'output', data: `${finalForEvent}\n` });
+              }
+            }
+          }
+
+          if (isClaudeProvider && lastClaudeThinkingSnapshot) {
+            assistantResponse = lastClaudeThinkingSnapshot;
+            safeWrite({ type: 'thinking_full_replace', data: lastClaudeThinkingSnapshot, provider: effectiveProvider });
+          }
+
+          // Assistant messages are now logged immediately as they arrive (see logAssistantMessage)
+          // Tool executions are now logged immediately when tool_result arrives (see tool_result handler)
+          // No need for batch logging here
+
+          safeWrite({
+            type: 'complete',
+            success: effectiveExitCode === 0,
+            exitCode: effectiveExitCode,
+            duration,
+            sessionId: actualSessionId,
+            agentId
+          });
+
+          if (!res.writableEnded) {
+            res.end();
+          }
+
+          resolve();
+        });
+
+        // Handle process errors
+        invocationHandle.onError((error: Error) => {
+          if (finished) {
+            return;
+          }
+
+          finished = true;
+          cleanupResources();
+
+          console.error('❌ [ProviderInvocationRouter] Process error:', error);
+
+          if (!clientDisconnected) {
+            safeWrite({
+              type: 'error',
+              error: error.message
+            });
+
+            if (!res.writableEnded) {
+              res.end();
+            }
+          }
+
+          resolve();
+        });
+      });
+
+    } catch (error) {
+      console.error('❌ [ProviderInvocationRouter] Handler error:', error);
+
+      // Send error as SSE event
+      if (!res.headersSent && !res.writableEnded) {
+        try {
+          res.write(`data: ${JSON.stringify({
+            type: 'error',
+            error: error instanceof Error ? error.message : 'Unknown error'
+          })}\n\n`);
+        } catch (writeError) {
+          console.warn('⚠️ [ProviderInvocationRouter] Failed to send SSE error during exception handling:', writeError);
+        }
+      }
+
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  };
+
+
+  baseRouter.registerRoutes([
+    {
+      path: '/:agentId/stream',
+      method: 'POST',
+      handler: executeInvocationHandler,
+      streaming: true
+    }
+  ]);
+
+  return baseRouter;
+}

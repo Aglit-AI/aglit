@@ -128,117 +128,7 @@ export class ClaudeCliHandler extends BaseCommandHandler {
         console.log('🫙 Starting Claude CLI in sandboxed Podman container...');
       }
 
-    const nodeExecutable = PathManager.getNodeExecutablePath();
-    const claudeCliPath = PathManager.getClaudeCliPath();
-
-    const env = this.getCommandEnvironment({
-      AGLIT_SESSION_PATH: sessionPath,
-      AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
-      AGLIT_SESSION_ID: sessionId,
-    });
-
-    // Build conversation history prefill for resume
-    const conversationPrefill = this.buildConversationHistoryPrefill(sessionPath);
-    const messageParts = [conversationPrefill, this.initial]
-      .filter((value): value is string => Boolean(value && value.trim()));
-    const initialMessage = messageParts.length > 0 ? messageParts.join('\n\n---\n\n') : undefined;
-
-    // Build args - don't pass session-id, we manage conversation history manually
-    const claudeArgs = [...this.providerArgs];
-
-    if (initialMessage) {
-      claudeArgs.push(initialMessage);
-      // Log the initial user message to conversation history
-      await this.logUserMessage(sessionPath, initialMessage, agentId);
-    }
-
-    // Use current working directory for CLI execution, session path only for storage
-    const workingDirectory = process.cwd();
-
-    if (needsContainer) {
-      // Container mode: Use backend terminal profile launch API
-      // This ensures all security settings (read-only dirs, allowed commands, etc.) are enforced
-      console.log(`\n🫙 Launching Claude CLI in sandboxed Podman container...`);
-
-      try {
-        const agentConfig = await this.getAgentConfig(agentId);
-        const terminalProfileId = agentConfig?.securityConfig?.terminalProfileId;
-
-        if (!terminalProfileId) {
-          throw new Error(`Agent ${agentId} requires container but has no terminal profile configured`);
-        }
-
-        // Build the Claude CLI command to run in the terminal
-        const claudeCliCommand = `${nodeExecutable} ${claudeCliPath} ${claudeArgs.join(' ')}`;
-
-        // Use the backend API to launch the terminal with proper security
-        const apiUrl = process.env.AGLIT_API_URL || 'http://localhost:49117';
-        const response = await fetch(`${apiUrl}/terminals/profiles/${terminalProfileId}/launch`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            agentId: agentId,
-            executionMode: 'container',
-            autoRunCommand: claudeCliCommand
-          })
-        });
-
-        if (!response.ok) {
-          const error = await response.json();
-          throw new Error(error.message || 'Failed to launch terminal');
-        }
-
-        const result = await response.json();
-
-        console.log(`✅ Container terminal launched successfully`);
-        console.log(`📁 Session: ${result.session?.sessionId || sessionId}`);
-        console.log(`🛡️  Security enforced:`);
-        if (result.securitySettings?.allowedCommands) {
-          console.log(`   - Allowed commands: ${result.securitySettings.allowedCommands.join(', ')}`);
-        }
-        if (result.securitySettings?.allowedReadDirectories) {
-          console.log(`   - Read directories: ${result.securitySettings.allowedReadDirectories.join(', ')}`);
-        }
-        if (result.securitySettings?.allowedWriteDirectories) {
-          console.log(`   - Write directories: ${result.securitySettings.allowedWriteDirectories.join(', ')}`);
-        }
-
-        // Container launched successfully, return early
-        return;
-      } catch (error) {
-        console.error(`❌ Failed to launch container terminal: ${error}`);
-        console.error(`   Falling back to unrestricted mode...`);
-        // Fall through to unrestricted mode
-      }
-    }
-
-    // Unrestricted mode: Spawn process directly
-    {
-      const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
-      const sandboxReadDirs = this.getSandboxReadOnlyDirectories([claudeCliPath]);
-      const { child: claudeProcess } = await this.spawnSandboxedProcess(
-        nodeExecutable,
-        [claudeCliPath, ...claudeArgs],
-        {
-          stdio: 'inherit',
-          cwd: workingDirectory,
-          env
-        },
-        sandboxWriteDirs,
-        sandboxReadDirs
-      );
-
-      claudeProcess.on('close', (code: number) => {
-        if (code === 0) {
-          if (this.verbose) {
-            console.log('\n✅ Claude CLI session ended successfully');
-          }
-        } else if (code !== null) {
-          console.log(`\n⚠️  Claude CLI session ended with code ${code}`);
-        }
-        process.exit(code || 0);
-      });
-    }
+    await this.startClaudeDirectly(agentId, sessionPath, sessionId, { needsContainer });
   }
 
   async executeDirectly(): Promise<void> {
@@ -262,7 +152,8 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       await this.executeOneShot(this.getClaudeCliPath(), this.oneShot, sessionPath, sessionId);
     } else if (this.autoStart && !this.oneShot) {
       // Start Claude CLI interactively
-      await this.startClaudeDirectly(sessionPath, sessionId);
+      const needsContainer = await this.requiresContainer('default');
+      await this.startClaudeDirectly('default', sessionPath, sessionId, { needsContainer });
     } else {
       console.log('\n💡 Claude CLI is available. To start manually, run: claude');
     }
@@ -284,7 +175,7 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     // Log the combined message to conversation history
     await this.logUserMessage(sessionPath, combinedPrompt);
 
-    const spec = await this.createProviderInvocationSpec({
+    const handle = await this.startProviderInvocation({
       provider: 'claude',
       agentId: 'default',
       sessionId,
@@ -295,67 +186,20 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       additionalEnv: this.sanitizeEnv(this.commandEnv)
     });
 
-    if (this.headless) {
-      const pty = require('node-pty');
-      const columns = Number(process.stdout?.columns) || Number(process.env.COLUMNS) || 120;
-      const rows = Number(process.stdout?.rows) || Number(process.env.LINES) || 30;
+    handle.stdout.on('data', (chunk: string | Buffer) => {
+      process.stdout.write(chunk.toString());
+    });
 
-      await new Promise<void>((resolve) => {
-        const ptyProcess = pty.spawn(spec.exec, spec.args, {
-          cwd: spec.cwd,
-          env: spec.env,
-          cols: columns,
-          rows,
-          name: 'xterm-256color'
-        });
-
-        ptyProcess.onData((chunk: string) => {
-          process.stdout.write(chunk);
-        });
-
-        let cleaned = false;
-        const cleanup = async () => {
-          if (cleaned) {
-            return;
-          }
-          cleaned = true;
-          if (spec.cleanup) {
-            await spec.cleanup().catch((error: unknown) => {
-              console.warn('⚠️  Failed to cleanup Claude invocation:', error);
-            });
-          }
-        };
-
-        ptyProcess.onExit(async () => {
-          await this.removeBypassPermissionsFlag(sessionPath);
-          await cleanup();
-          resolve();
-        });
-
-        ptyProcess.on('error', async () => {
-          await this.removeBypassPermissionsFlag(sessionPath);
-          await cleanup();
-          resolve();
-        });
-      });
-
-      return;
-    }
-
-    const { child: claudeProcess, cleanup } = this.spawnProviderInvocation(spec, {
-      stdio: 'inherit'
+    handle.stderr.on('data', (chunk: string | Buffer) => {
+      process.stderr.write(chunk.toString());
     });
 
     await new Promise<void>((resolve) => {
-      claudeProcess.on('close', async () => {
+      handle.onExit(async () => {
         await this.removeBypassPermissionsFlag(sessionPath);
-        await cleanup();
-        resolve();
-      });
-
-      claudeProcess.on('error', async () => {
-        await this.removeBypassPermissionsFlag(sessionPath);
-        await cleanup();
+        await handle.cleanup().catch(error => {
+          console.warn('⚠️  Failed to cleanup Claude invocation:', error);
+        });
         resolve();
       });
     });
@@ -430,7 +274,13 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     }
   }
 
-  private async startClaudeDirectly(sessionPath: string, sessionId: string): Promise<void> {
+  private async startClaudeDirectly(
+    agentId: string,
+    sessionPath: string,
+    sessionId: string,
+    options: { needsContainer?: boolean } = {}
+  ): Promise<void> {
+    const needsContainer = options.needsContainer ?? await this.requiresContainer(agentId);
     const conversationPrefill = this.buildConversationHistoryPrefill(sessionPath);
     const messageParts = [conversationPrefill, this.initial]
       .filter((value): value is string => Boolean(value && value.trim()));
@@ -439,50 +289,38 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     console.log('\n🚀 Starting Claude CLI directly...');
     if (conversationPrefill) {
       console.log('⚡ Resuming with conversation history.');
+    } else if (this.initial) {
+      console.log('⚡ Sending initial message to kick off the session.');
+    }
+    if (needsContainer) {
+      console.log('🫙 Provider invocation will enforce container isolation.');
     }
     console.log(`📁 Session: ${sessionPath}`);
 
-    const nodeExecutable = PathManager.getNodeExecutablePath();
-    const claudeCliPath = PathManager.getClaudeCliPath();
-    const env = this.getCommandEnvironment({
-      AGLIT_SESSION_PATH: sessionPath,
-      AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
-      AGLIT_SESSION_ID: sessionId,
-    });
-
-    // Use current working directory for CLI execution, session path only for storage
-    const workingDirectory = process.cwd();
-    // Don't pass session-id - we manage conversation history manually via text prefill
-    const claudeArgs = [...this.providerArgs];
-
-    // Add initial message if we have conversation history or initial message
+    const providerArgs = [...this.providerArgs];
     if (initialMessage) {
-      claudeArgs.push(initialMessage);
-      // Log the initial message to conversation history
-      await this.logUserMessage(sessionPath, initialMessage);
+      providerArgs.push(initialMessage);
+      await this.logUserMessage(sessionPath, initialMessage, agentId);
     }
 
-    const sandboxWriteDirs = this.getSandboxWriteDirectories(sessionPath);
-    const sandboxReadDirs = this.getSandboxReadOnlyDirectories([claudeCliPath]);
-    const { child: claudeProcess } = await this.spawnSandboxedProcess(
-      nodeExecutable,
-      [claudeCliPath, ...claudeArgs],
-      {
-        stdio: 'inherit',
-        cwd: workingDirectory,
-        env
-      },
-      sandboxWriteDirs,
-      sandboxReadDirs
-    );
-
-    claudeProcess.on('close', (code: number) => {
-      if (code === 0) {
-        console.log('\n✅ Claude CLI session ended successfully');
-      } else {
-        console.log(`\n⚠️  Claude CLI session ended with code ${code}`);
-      }
+    const { code, signal } = await this.runInteractiveProviderSession({
+      provider: 'claude',
+      agentId,
+      sessionId,
+      sessionPath,
+      providerArgs,
+      workingDirectory: process.cwd(),
+      additionalEnv: this.sanitizeEnv(this.commandEnv)
     });
+
+    if (code === 0) {
+      console.log('\n✅ Claude CLI session ended successfully');
+    } else {
+      const status = code !== null ? `code ${code}` : signal ? `signal ${signal}` : 'unknown status';
+      console.log(`\n⚠️  Claude CLI session ended with ${status}`);
+    }
+
+    process.exit(code ?? 0);
   }
 
   static async restoreBackup(backupFilename: string): Promise<{ success: boolean; message: string; error?: string }> {

@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { spawn } from 'child_process';
+import { EventEmitter } from 'events';
 import * as os from 'os';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
@@ -20,24 +21,27 @@ export interface ProviderInvocationRequest {
   agentId: string;
   sessionId: string;
   sessionPath: string;
-  prompt: string;
+  prompt?: string;
   agentConfig?: AgentConfig | null;
   providerArgs?: string[];
   additionalEnv?: Record<string, string>;
   workingDirectory?: string;
 }
 
-export interface ProviderInvocationSpec {
+export interface ProviderInvocationHandle {
   provider: ProviderIdentifier;
-  exec: string;
-  args: string[];
-  env: NodeJS.ProcessEnv;
-  cwd: string;
+  stdout: EventEmitter;
+  stderr: EventEmitter;
+  onExit: (listener: (code: number | null, signal: NodeJS.Signals | null) => void) => void;
+  onError: (listener: (error: Error) => void) => void;
+  kill: (signal?: NodeJS.Signals) => void;
+  cleanup: () => Promise<void>;
+  pid?: number;
   usePty: boolean;
   displayCommand: string;
-  cleanup?: () => Promise<void>;
-  terminate?: (signal?: NodeJS.Signals) => Promise<void>;
   requiresContainer: boolean;
+  write?: (chunk: string) => void;
+  resize?: (dimensions: { cols: number; rows: number }) => void;
 }
 
 interface ContainerPlan {
@@ -64,7 +68,7 @@ export class ProviderInvocationService {
     @inject('TerminalProfileService') private readonly terminalProfileService: TerminalProfileService
   ) {}
 
-  async createInvocationSpec(request: ProviderInvocationRequest): Promise<ProviderInvocationSpec> {
+  async startInvocation(request: ProviderInvocationRequest): Promise<ProviderInvocationHandle> {
     const {
       provider,
       agentId,
@@ -90,7 +94,10 @@ export class ProviderInvocationService {
 
     if (provider === 'claude') {
       const claudeCliPath = PathManager.getClaudeCliPath();
-      const args = [claudeCliPath, '--dangerously-skip-permissions', ...providerArgs, prompt];
+      const args = [claudeCliPath, '--dangerously-skip-permissions', ...providerArgs];
+      if (prompt !== undefined) {
+        args.push(prompt);
+      }
 
       if (requirement.useContainer) {
         const plan = this.buildContainerPlan({
@@ -105,31 +112,33 @@ export class ProviderInvocationService {
           extraReadOnly: [claudeCliPath, path.dirname(claudeCliPath), appPath]
         });
 
-        return {
+        return this.spawnInvocation({
           provider,
-          exec: plan.exec,
+          command: plan.exec,
           args: plan.args,
           env: process.env,
           cwd,
           usePty: false,
           displayCommand: plan.displayCommand,
-          cleanup: plan.cleanup,
-          terminate: plan.terminate,
+          cleanupFn: plan.cleanup,
+          terminateFn: plan.terminate,
           requiresContainer: true
-        };
+        });
       }
 
       const displayCommand = `${nodeExecutable} ${this.stringifyArgs(args)}`;
-      return {
+      return this.spawnInvocation({
         provider,
-        exec: nodeExecutable,
+        command: nodeExecutable,
         args,
         env: baseEnv,
         cwd,
         usePty: true,
         displayCommand,
+        cleanupFn: async () => {},
+        terminateFn: async () => {},
         requiresContainer: false
-      };
+      });
     }
 
     if (provider === 'codex') {
@@ -139,9 +148,12 @@ export class ProviderInvocationService {
         'exec',
         '--skip-git-repo-check',
         '--dangerously-bypass-approvals-and-sandbox',
+        '--experimental-json',
         ...providerArgs,
-        prompt
       ];
+      if (prompt !== undefined) {
+        args.push(prompt);
+      }
 
       if (requirement.useContainer) {
         const plan = this.buildContainerPlan({
@@ -156,31 +168,33 @@ export class ProviderInvocationService {
           extraReadOnly: [codexCliPath, path.dirname(codexCliPath), appPath]
         });
 
-        return {
+        return this.spawnInvocation({
           provider,
-          exec: plan.exec,
+          command: plan.exec,
           args: plan.args,
           env: process.env,
           cwd,
           usePty: false,
           displayCommand: plan.displayCommand,
-          cleanup: plan.cleanup,
-          terminate: plan.terminate,
+          cleanupFn: plan.cleanup,
+          terminateFn: plan.terminate,
           requiresContainer: true
-        };
+        });
       }
 
       const displayCommand = `${nodeExecutable} ${this.stringifyArgs(args)}`;
-      return {
+      return this.spawnInvocation({
         provider,
-        exec: nodeExecutable,
+        command: nodeExecutable,
         args,
         env: baseEnv,
         cwd,
         usePty: false,
         displayCommand,
+        cleanupFn: async () => {},
+        terminateFn: async () => {},
         requiresContainer: false
-      };
+      });
     }
 
     throw new Error(`Unsupported provider: ${provider}`);
@@ -193,6 +207,197 @@ export class ProviderInvocationService {
       console.warn('⚠️ [ProviderInvocationService] Failed to fetch agent config:', error);
       return null;
     }
+  }
+
+  private spawnInvocation(options: {
+    provider: ProviderIdentifier;
+    command: string;
+    args: string[];
+    env: NodeJS.ProcessEnv;
+    cwd: string;
+    usePty: boolean;
+    displayCommand: string;
+    cleanupFn: () => Promise<void>;
+    terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
+    requiresContainer: boolean;
+  }): ProviderInvocationHandle {
+    const {
+      provider,
+      command,
+      args,
+      env,
+      cwd,
+      usePty,
+      displayCommand,
+      cleanupFn,
+      terminateFn,
+      requiresContainer,
+    } = options;
+
+    const stdoutEmitter = new EventEmitter();
+    const stderrEmitter = new EventEmitter();
+    const exitEmitter = new EventEmitter();
+
+    (stdoutEmitter as any).setEncoding = () => {};
+    (stderrEmitter as any).setEncoding = () => {};
+
+    let cleanedUp = false;
+    const cleanup = async () => {
+      if (cleanedUp) {
+        return;
+      }
+      cleanedUp = true;
+      try {
+        await cleanupFn();
+      } catch (error) {
+        console.warn('⚠️ [ProviderInvocationService] Cleanup error:', error);
+      }
+    };
+
+    const handleExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      exitEmitter.emit('exit', code, signal);
+      stdoutEmitter.emit('close');
+      stderrEmitter.emit('close');
+      void cleanup();
+    };
+
+    let kill: (signal?: NodeJS.Signals) => void;
+    let pid: number | undefined;
+    let write: ((chunk: string) => void) | undefined;
+    let resize: ((dimensions: { cols: number; rows: number }) => void) | undefined;
+
+    if (usePty) {
+      const pty = require('node-pty');
+      const cols = Number(process.stdout?.columns) || Number(process.env.COLUMNS) || 120;
+      const rows = Number(process.stdout?.rows) || Number(process.env.LINES) || 30;
+
+      const ptyProcess = pty.spawn(command, args, {
+        cwd,
+        env,
+        cols,
+        rows,
+        name: 'xterm-256color',
+      });
+
+      ptyProcess.onData((chunk: string) => {
+        stdoutEmitter.emit('data', chunk);
+      });
+
+      ptyProcess.onExit(({ exitCode, signal }: { exitCode: number; signal: number | string }) => {
+        const normalizedSignal = typeof signal === 'string' ? (signal as NodeJS.Signals) : null;
+        handleExit(typeof exitCode === 'number' ? exitCode : null, normalizedSignal);
+      });
+
+      ptyProcess.on('error', (error: Error) => {
+        stderrEmitter.emit('data', error.message);
+        handleExit(null, null);
+        exitEmitter.emit('error', error);
+      });
+
+      kill = (signal?: NodeJS.Signals) => {
+        try {
+          ptyProcess.kill(signal);
+        } catch (error) {
+          console.warn('⚠️ [ProviderInvocationService] Failed to kill PTY process:', error);
+        }
+        void terminateFn(signal);
+      };
+
+      write = (chunk: string) => {
+        try {
+          ptyProcess.write(chunk);
+        } catch (error) {
+          console.warn('⚠️ [ProviderInvocationService] Failed to write to PTY process:', error);
+        }
+      };
+
+      resize = ({ cols: nextCols, rows: nextRows }: { cols: number; rows: number }) => {
+        try {
+          const sanitizedCols = Math.max(1, Math.floor(nextCols));
+          const sanitizedRows = Math.max(1, Math.floor(nextRows));
+          if (typeof ptyProcess.resize === 'function') {
+            ptyProcess.resize(sanitizedCols, sanitizedRows);
+          }
+        } catch (error) {
+          console.warn('⚠️ [ProviderInvocationService] Failed to resize PTY process:', error);
+        }
+      };
+    } else {
+      const child = spawn(command, args, {
+        cwd,
+        env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+
+      pid = child.pid ?? undefined;
+
+      if (child.stdout) {
+        child.stdout.setEncoding('utf8');
+        child.stdout.on('data', (chunk: string | Buffer) => {
+          stdoutEmitter.emit('data', chunk.toString());
+        });
+      }
+
+      if (child.stderr) {
+        child.stderr.setEncoding('utf8');
+        child.stderr.on('data', (chunk: string | Buffer) => {
+          stderrEmitter.emit('data', chunk.toString());
+        });
+      }
+
+      child.on('error', (error: Error) => {
+        stderrEmitter.emit('data', error.message);
+        handleExit(null, null);
+        exitEmitter.emit('error', error);
+      });
+
+      child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
+        handleExit(code, signal);
+      });
+
+      kill = (signal?: NodeJS.Signals) => {
+        try {
+          child.kill(signal);
+        } catch (error) {
+          console.warn('⚠️ [ProviderInvocationService] Failed to kill process:', error);
+        }
+        void terminateFn(signal);
+      };
+
+      if (child.stdin) {
+        child.stdin.setDefaultEncoding?.('utf8');
+        write = (chunk: string) => {
+          if (!child.stdin || child.stdin.destroyed) {
+            return;
+          }
+          try {
+            child.stdin.write(chunk);
+          } catch (error) {
+            console.warn('⚠️ [ProviderInvocationService] Failed to write to process stdin:', error);
+          }
+        };
+      }
+    }
+
+    return {
+      provider,
+      stdout: stdoutEmitter,
+      stderr: stderrEmitter,
+      onExit: (listener: (code: number | null, signal: NodeJS.Signals | null) => void) => {
+        exitEmitter.on('exit', listener);
+      },
+      kill,
+      cleanup,
+      pid,
+      usePty,
+      displayCommand,
+      onError: (listener: (error: Error) => void) => {
+        exitEmitter.on('error', listener);
+      },
+      requiresContainer,
+      write,
+      resize,
+    };
   }
 
   private buildBaseEnv(
