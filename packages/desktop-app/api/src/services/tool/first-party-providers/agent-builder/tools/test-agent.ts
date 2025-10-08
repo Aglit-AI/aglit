@@ -1,7 +1,7 @@
 import { AgentConfig, AgentExamplePhrase, CallToolResult } from '@aglit-ai/types';
 import { randomUUID } from 'crypto';
 import { EventEmitter } from 'events';
-import { createAgentRouter } from '../../../../../routers/agent-router';
+import { createProviderInvocationRouter } from '../../../../../routers/provider-invocation-router';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
@@ -233,19 +233,19 @@ export class TestAgentTool extends BaseAgentBuilderTool {
       return this.cachedExecuteHandler;
     }
 
-    const router = createAgentRouter({
+    const router = createProviderInvocationRouter({
       agentManagementService: this.agentManagementService,
-    }, { prefix: 'agents' });
+    }, { prefix: 'provider-invocations' });
 
     const stack: any[] = (router as any)?.stack || [];
-    const layer = stack.find(entry => entry?.route?.path === '/:agentId/execute-one-shot');
+    const layer = stack.find(entry => entry?.route?.path === '/:agentId/stream');
     if (!layer) {
-      throw new Error('Agent execute-one-shot route is not registered.');
+      throw new Error('Provider invocation route is not registered.');
     }
 
     const handler = layer.route?.stack?.find((mw: any) => typeof mw?.handle === 'function');
     if (!handler) {
-      throw new Error('Agent execute-one-shot handler is missing.');
+      throw new Error('Provider invocation handler is missing.');
     }
 
     this.cachedExecuteHandler = handler.handle;
@@ -420,7 +420,7 @@ export class TestAgentTool extends BaseAgentBuilderTool {
         super();
         this.params = { agentId: agent };
         this.body = payload;
-        this.url = `/agents/${agent}/execute-one-shot`;
+        this.url = `/provider-invocations/${agent}/stream`;
       }
 
       get(name: string) {

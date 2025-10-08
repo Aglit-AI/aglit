@@ -635,22 +635,18 @@ export function AgentsPage() {
 
     const fetchEvaluations = async () => {
       try {
-        const response = await fetch(
-          `http://localhost:49117/agents/${currentAgentId}/evaluations?includeAddressed=true`
-        );
-        if (response.ok) {
-          const data = await response.json();
-          setHasEvaluations(data.evaluations && data.evaluations.length > 0);
-        } else {
-          setHasEvaluations(false);
-        }
+        const data = await api.call<{ evaluations?: unknown[] }>({
+          method: 'GET',
+          path: `/agents/${currentAgentId}/evaluations?includeAddressed=true`,
+        });
+        setHasEvaluations(Boolean(data?.evaluations && data.evaluations.length > 0));
       } catch (error) {
         console.error('[AgentsPage] Failed to fetch evaluations:', error);
         setHasEvaluations(false);
       }
     };
 
-    fetchEvaluations();
+    void fetchEvaluations();
   }, [currentAgentId]);
 
   useEffect(() => {

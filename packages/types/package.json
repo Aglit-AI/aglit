@@ -8,6 +8,7 @@
     "generate:interfaces": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-tool-interface.js && node ../../scripts/sync-task-interface.js",
     "prebuild": "npm run generate:interfaces",
     "build": "tsc",
+    "dev": "tsc",
     "prebuild:watch": "npm run generate:interfaces",
     "build:watch": "tsc --watch",
     "prewatch": "npm run generate:interfaces",

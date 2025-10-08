@@ -136,7 +136,7 @@ const isDev = (() => {
 let mainWindow: any = null;
 const browserViews = new Map<string, any>();
 let autoUpdaterService: AutoUpdaterService | null = null;
-const activeExecuteOneShotStreams = new Map<string, {
+const activeProviderInvocationStreams = new Map<string, {
   abort: () => void;
   cleanup: () => void;
 }>();
@@ -1197,6 +1197,7 @@ Disallow: /
 
       // validateAndMountRouter('/mcp', mcpRouterInstance, 'MCP'); // Direct MCP path for external clients
       validateAndMountRouter('/agents', agentRouter, 'Agents');
+      validateAndMountRouter('/provider-invocations', providerInvocationRouter, 'Provider Invocation');
       validateAndMountRouter('/tasks', taskRouter, 'Tasks');
       validateAndMountRouter('/user', userRouter, 'User');
       validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
@@ -1396,15 +1397,15 @@ Disallow: /
             }
           });
 
-          // Enable execute-one-shot streaming over IPC
-          ipcMain.removeAllListeners('agents:execute-one-shot:cancel');
-          ipcMain.on('agents:execute-one-shot:cancel', (_cancelEvent: any, payload: { streamId?: string }) => {
+          // Enable provider invocation streaming over IPC
+          ipcMain.removeAllListeners('provider-invocations:stream:cancel');
+          ipcMain.on('provider-invocations:stream:cancel', (_cancelEvent: any, payload: { streamId?: string }) => {
             const streamId = payload?.streamId;
             if (!streamId) {
               return;
             }
 
-            console.log(`🛑 [IPC] Cancelling execute-one-shot stream: ${streamId}`);
+            console.log(`🛑 [IPC] Cancelling provider invocation stream: ${streamId}`);
 
             // First, kill the CLI process in the backend
             try {
@@ -1417,18 +1418,18 @@ Disallow: /
             }
 
             // Then abort the stream to clean up frontend
-            const stream = activeExecuteOneShotStreams.get(streamId);
+            const stream = activeProviderInvocationStreams.get(streamId);
             if (stream) {
               try {
                 stream.abort();
               } catch (abortError) {
-                console.warn('⚠️ [IPC] Failed to abort execute-one-shot stream:', abortError);
+                console.warn('⚠️ [IPC] Failed to abort provider invocation stream:', abortError);
               }
             }
           });
 
-          ipcMain.removeHandler('agents:execute-one-shot');
-          ipcMain.handle('agents:execute-one-shot', async (
+          ipcMain.removeHandler('provider-invocations:stream');
+          ipcMain.handle('provider-invocations:stream', async (
             ipcEvent: any,
             args: {
               agentId: string;
@@ -1446,17 +1447,17 @@ Disallow: /
               throw new Error('agentId, provider, and query are required');
             }
 
-            const routePath = `/agents/${agentId}/execute-one-shot`;
+            const routePath = `/provider-invocations/${agentId}/stream`;
             const registry = RouteRegistry.getInstance();
             const routeMatch = registry.getRouteWithParams('POST', routePath);
 
             if (!routeMatch) {
-              throw new Error(`execute-one-shot route not found for ${routePath}`);
+              throw new Error(`provider invocation route not found for ${routePath}`);
             }
 
             const { route } = routeMatch;
             const webContents = ipcEvent.sender;
-            const resolvedStreamId = streamId || `agents:execute-one-shot:${Date.now().toString(16)}`;
+            const resolvedStreamId = streamId || `provider-invocations:stream:${Date.now().toString(16)}`;
 
             const requestEmitter = new EventEmitter();
             const responseEmitter = new EventEmitter();
@@ -1501,26 +1502,26 @@ Disallow: /
                 try {
                   sendToRenderer(JSON.parse(payload));
                 } catch (parseError) {
-                  console.warn('⚠️ [IPC] Failed to parse SSE payload for execute-one-shot stream:', parseError);
+                console.warn('⚠️ [IPC] Failed to parse SSE payload for provider invocation stream:', parseError);
                   sendToRenderer({ type: 'raw', data: payload });
                 }
               }
             };
 
             const destroyHandler = () => {
-              const stream = activeExecuteOneShotStreams.get(resolvedStreamId);
+            const stream = activeProviderInvocationStreams.get(resolvedStreamId);
               if (stream) {
                 stream.abort();
               }
             };
 
             const cleanup = () => {
-              const existing = activeExecuteOneShotStreams.get(resolvedStreamId);
+              const existing = activeProviderInvocationStreams.get(resolvedStreamId);
               if (!existing) {
                 return;
               }
 
-              activeExecuteOneShotStreams.delete(resolvedStreamId);
+              activeProviderInvocationStreams.delete(resolvedStreamId);
               if (webContents && !webContents.isDestroyed?.()) {
                 webContents.removeListener('destroyed', destroyHandler);
               }
@@ -1597,7 +1598,7 @@ Disallow: /
               webContents.once('destroyed', destroyHandler);
             }
 
-            activeExecuteOneShotStreams.set(resolvedStreamId, {
+            activeProviderInvocationStreams.set(resolvedStreamId, {
               abort: () => {
                 try {
                   requestEmitter.emit('aborted');
@@ -1620,7 +1621,7 @@ Disallow: /
 
               return responsePayload ?? { success: true };
             } catch (handlerError) {
-              console.error('❌ [IPC] execute-one-shot handler failed:', handlerError);
+              console.error('❌ [IPC] provider invocation handler failed:', handlerError);
 
               if (route.streaming) {
                 sendToRenderer({

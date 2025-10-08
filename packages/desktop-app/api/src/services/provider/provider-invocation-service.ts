@@ -11,8 +11,8 @@ import {
   TerminalSecuritySettings
 } from '@aglit-ai/types';
 
-import { AgentManagementService } from '../agent/agent-management-service';
-import { TerminalProfile, TerminalProfileService } from '../profile/terminal-profile-service';
+import type { AgentManagementService } from '../agent/agent-management-service';
+import type { TerminalProfile, TerminalProfileService } from '../profile/terminal-profile-service';
 
 export type ProviderIdentifier = 'claude' | 'codex';
 
@@ -59,6 +59,112 @@ interface ContainerRequirement {
   runtime: 'podman' | 'docker';
   profileId?: string;
   settings?: TerminalSecuritySettings | null;
+}
+
+interface ProviderInvocationRegistryEntry {
+  process?: { kill: (signal?: NodeJS.Signals) => void };
+  agentId: string;
+  startTime: number;
+  sessionId?: string;
+  writeEvent?: (event: Record<string, unknown>) => void;
+  terminate?: (signal?: NodeJS.Signals) => void;
+}
+
+const activeProviderInvocations = new Map<string, ProviderInvocationRegistryEntry>();
+
+export function registerProviderInvocation(streamId: string, entry: ProviderInvocationRegistryEntry): void {
+  if (!streamId) {
+    return;
+  }
+  activeProviderInvocations.set(streamId, entry);
+}
+
+export function unregisterProviderInvocation(streamId: string): void {
+  if (!streamId) {
+    return;
+  }
+  activeProviderInvocations.delete(streamId);
+}
+
+export function killProviderInvocation(streamId: string, signal: NodeJS.Signals = 'SIGTERM'): boolean {
+  const entry = activeProviderInvocations.get(streamId);
+  if (!entry) {
+    console.log(`⚠️ [ProviderInvocationRegistry] No active process found for streamId: ${streamId}`);
+    return false;
+  }
+
+  const { process, agentId, terminate } = entry;
+
+  try {
+    console.log(`🛑 [ProviderInvocationRegistry] Killing CLI process for agent ${agentId}, streamId: ${streamId}`);
+
+    if (typeof terminate === 'function') {
+      terminate(signal);
+    }
+
+    if (process && typeof process.kill === 'function') {
+      process.kill(signal);
+      setTimeout(() => {
+        if (activeProviderInvocations.has(streamId)) {
+          console.log(`⚠️ [ProviderInvocationRegistry] Force killing process for streamId: ${streamId}`);
+          try {
+            process.kill('SIGKILL');
+          } catch (killError) {
+            console.warn('⚠️ [ProviderInvocationRegistry] Failed to force kill process:', killError);
+          }
+        }
+      }, 2000);
+    }
+
+    return true;
+  } catch (error) {
+    console.error(`❌ [ProviderInvocationRegistry] Failed to kill process for streamId ${streamId}:`, error);
+    return false;
+  }
+}
+
+export function findInvocationBySessionId(sessionId: string | undefined): { streamId: string; entry: ProviderInvocationRegistryEntry } | undefined {
+  if (!sessionId) {
+    return undefined;
+  }
+
+  for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    if (entry.sessionId === sessionId) {
+      return { streamId, entry };
+    }
+  }
+  return undefined;
+}
+
+export function emitEventToProcess(streamId: string, event: Record<string, unknown>): boolean {
+  const entry = activeProviderInvocations.get(streamId);
+  if (!entry || typeof entry.writeEvent !== 'function') {
+    return false;
+  }
+
+  try {
+    entry.writeEvent(event);
+    return true;
+  } catch (error) {
+    console.warn('⚠️ [ProviderInvocationRegistry] Failed to emit event to process:', error);
+    return false;
+  }
+}
+
+export function emitEventToSession(sessionId: string | undefined, event: Record<string, unknown>): boolean {
+  const result = findInvocationBySessionId(sessionId);
+  if (!result) {
+    return false;
+  }
+  return emitEventToProcess(result.streamId, event);
+}
+
+export function killProcessBySessionId(sessionId: string | undefined, signal: NodeJS.Signals = 'SIGTERM'): boolean {
+  const result = findInvocationBySessionId(sessionId);
+  if (!result) {
+    return false;
+  }
+  return killProviderInvocation(result.streamId, signal);
 }
 
 @injectable()

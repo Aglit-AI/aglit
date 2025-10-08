@@ -85,7 +85,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       sessionId?: string;
       streamId: string;
       model?: string;
-    }) => ipcRenderer.invoke('agents:execute-one-shot', args),
+    }) => ipcRenderer.invoke('provider-invocations:stream', args),
     onExecuteOneShotStream: (streamId: string, callback: (data: any) => void) => {
       const listener = (_event: any, payload: any) => callback(payload);
       ipcRenderer.on(streamId, listener);
@@ -95,7 +95,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.removeAllListeners(streamId);
     },
     cancelExecuteOneShot: (streamId: string) => {
-      ipcRenderer.send('agents:execute-one-shot:cancel', { streamId });
+      ipcRenderer.send('provider-invocations:stream:cancel', { streamId });
     }
   },
 
