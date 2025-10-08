@@ -80,9 +80,6 @@ function bumpVersion(type = 'patch') {
 function buildApp() {
   log('Building application...');
 
-  // Build shared dependencies first
-  run('npm run build:shared', { cwd: path.join(__dirname, '../../..') });
-
   // Build desktop app
   run('npm run build');
 
