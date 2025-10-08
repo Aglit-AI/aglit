@@ -76,6 +76,9 @@ type SessionProvider = 'claude' | 'codex';
 
 const AGENT_BUILDER_AGENT_ID = 'agent-builder';
 
+const normalizeToolNames = (toolIds?: readonly string[]): ToolName[] =>
+  (toolIds ?? []).map(id => id as ToolName);
+
 const DEFAULT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   { phrase: 'Help me analyze this data', safeForAutoLaunch: true },
   { phrase: 'Create a summary of recent changes', safeForAutoLaunch: true },
@@ -481,7 +484,7 @@ export function AgentsPage() {
   // Transform agents to AgentListItem format
   const transformedAgents = useMemo((): AgentListItem[] => {
     return (backendAgents || []).map(agent => {
-      const { tags: _legacyTags, ...rest } = agent;
+      const { tags: _legacyTags, toolIds, ...rest } = agent;
       const categoryTags = (agent.categories || [])
         .filter(category => category !== 'Default') // Don't show Default as a badge
         .map(category => ({
@@ -492,6 +495,7 @@ export function AgentsPage() {
 
       return {
         ...rest,
+        toolIds: normalizeToolNames(toolIds),
         description: agent.shortDescription || agent.systemPrompt || 'No description available',
         createdAt: agent.createdAt || new Date().toISOString(),
         isActive: agent.remoteAccessEnabled ?? false,
@@ -926,7 +930,7 @@ export function AgentsPage() {
     if (!agentConfig || agentLoading || !currentAgentId) return;
 
     // Extract tool names from the agent config
-    const toolIds = agentConfig.toolIds;
+    const toolIds = agentConfig.toolIds ?? [];
 
     // Set selected tools
     const map: Record<string, boolean> = {};
@@ -948,7 +952,7 @@ export function AgentsPage() {
     });
 
     // Update the agent in the store with the loaded data
-    setAgentTools(currentAgentId, toolIds as ToolName[]);
+    setAgentTools(currentAgentId, normalizeToolNames(toolIds));
 
     // Update agent metadata if available from backend
     if (agentConfig.name) {
@@ -1301,8 +1305,14 @@ export function AgentsPage() {
       try {
         setEnhanceSessionAutoLaunch(false);
         // If user provided a custom prompt (from example phrase), prepend it to the enhancement prompt
+        const agentRecord = agents.find(a => a.id === current.id);
+        if (!agentRecord) {
+          toast.error('Agent data is unavailable.');
+          return;
+        }
+
         const basePrompt = buildAgentEnhancementPrompt({
-          agent: current as Agent,
+          agent: agentRecord,
           formData: detailsFormData,
           selectedTools: selected,
           tools: enhancedTools as MCPTool[],

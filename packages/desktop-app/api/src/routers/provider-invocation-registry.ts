@@ -1,7 +1,9 @@
-import type { ChildProcess } from 'child_process';
+interface KillableProcess {
+  kill: (signal?: NodeJS.Signals) => void;
+}
 
-interface ExecuteOneShotEntry {
-  process: ChildProcess;
+interface ProviderInvocationEntry {
+  process?: KillableProcess;
   agentId: string;
   startTime: number;
   sessionId?: string;
@@ -9,32 +11,32 @@ interface ExecuteOneShotEntry {
   terminate?: (signal?: NodeJS.Signals) => void;
 }
 
-const activeCliProcesses = new Map<string, ExecuteOneShotEntry>();
+const activeInvocations = new Map<string, ProviderInvocationEntry>();
 
-export function registerExecuteOneShotProcess(streamId: string, entry: ExecuteOneShotEntry): void {
+export function registerProviderInvocation(streamId: string, entry: ProviderInvocationEntry): void {
   if (!streamId) {
     return;
   }
-  activeCliProcesses.set(streamId, entry);
+  activeInvocations.set(streamId, entry);
 }
 
-export function updateExecuteOneShotProcess(streamId: string, patch: Partial<ExecuteOneShotEntry>): void {
-  const existing = activeCliProcesses.get(streamId);
+export function updateProviderInvocation(streamId: string, patch: Partial<ProviderInvocationEntry>): void {
+  const existing = activeInvocations.get(streamId);
   if (!existing) {
     return;
   }
-  activeCliProcesses.set(streamId, { ...existing, ...patch });
+  activeInvocations.set(streamId, { ...existing, ...patch });
 }
 
-export function unregisterExecuteOneShotProcess(streamId: string): void {
+export function unregisterProviderInvocation(streamId: string): void {
   if (!streamId) {
     return;
   }
-  activeCliProcesses.delete(streamId);
+  activeInvocations.delete(streamId);
 }
 
-export function killExecuteOneShotProcess(streamId: string, signal: NodeJS.Signals = 'SIGTERM'): boolean {
-  const entry = activeCliProcesses.get(streamId);
+export function killProviderInvocation(streamId: string, signal: NodeJS.Signals = 'SIGTERM'): boolean {
+  const entry = activeInvocations.get(streamId);
   if (!entry) {
     console.log(`⚠️ [ExecuteOneShotRegistry] No active process found for streamId: ${streamId}`);
     return false;
@@ -47,10 +49,12 @@ export function killExecuteOneShotProcess(streamId: string, signal: NodeJS.Signa
 
     if (typeof terminate === 'function') {
       terminate(signal);
-    } else if (process && typeof process.kill === 'function') {
+    }
+
+    if (process && typeof process.kill === 'function') {
       process.kill(signal);
       setTimeout(() => {
-        if (activeCliProcesses.has(streamId)) {
+        if (activeInvocations.has(streamId)) {
           console.log(`⚠️ [ExecuteOneShotRegistry] Force killing process for streamId: ${streamId}`);
           try {
             process.kill('SIGKILL');
@@ -68,12 +72,12 @@ export function killExecuteOneShotProcess(streamId: string, signal: NodeJS.Signa
   }
 }
 
-export function findProcessBySessionId(sessionId: string | undefined): { streamId: string; entry: ExecuteOneShotEntry } | undefined {
+export function findInvocationBySessionId(sessionId: string | undefined): { streamId: string; entry: ProviderInvocationEntry } | undefined {
   if (!sessionId) {
     return undefined;
   }
 
-  for (const [streamId, entry] of activeCliProcesses.entries()) {
+  for (const [streamId, entry] of activeInvocations.entries()) {
     if (entry.sessionId === sessionId) {
       return { streamId, entry };
     }
@@ -82,7 +86,7 @@ export function findProcessBySessionId(sessionId: string | undefined): { streamI
 }
 
 export function emitEventToProcess(streamId: string, event: Record<string, unknown>): boolean {
-  const entry = activeCliProcesses.get(streamId);
+  const entry = activeInvocations.get(streamId);
   if (!entry || typeof entry.writeEvent !== 'function') {
     return false;
   }
@@ -97,7 +101,7 @@ export function emitEventToProcess(streamId: string, event: Record<string, unkno
 }
 
 export function emitEventToSession(sessionId: string | undefined, event: Record<string, unknown>): boolean {
-  const result = findProcessBySessionId(sessionId);
+  const result = findInvocationBySessionId(sessionId);
   if (!result) {
     return false;
   }
@@ -105,10 +109,9 @@ export function emitEventToSession(sessionId: string | undefined, event: Record<
 }
 
 export function killProcessBySessionId(sessionId: string | undefined, signal: NodeJS.Signals = 'SIGTERM'): boolean {
-  const result = findProcessBySessionId(sessionId);
+  const result = findInvocationBySessionId(sessionId);
   if (!result) {
     return false;
   }
-  return killExecuteOneShotProcess(result.streamId, signal);
+  return killProviderInvocation(result.streamId, signal);
 }
-

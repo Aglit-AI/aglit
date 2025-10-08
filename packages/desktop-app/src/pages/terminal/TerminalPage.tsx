@@ -294,11 +294,17 @@ export function TerminalPage() {
   }, [loadProfiles, profiles, toast]);
 
   const handleLaunchProfile = async (profileId: string) => {
+    const profileForLaunch = profiles.find(profile => profile.id === profileId) || null;
+    if (!profileForLaunch) {
+      toast.error('Selected profile not found.');
+      return;
+    }
+
+    const requiresContainerForLaunch = profileRequiresContainer(profileForLaunch);
+    const runtimeForLaunch = getProfileRuntime(profileForLaunch);
+
     try {
       console.log('Launching terminal profile:', profileId);
-      const profileForLaunch = profiles.find(profile => profile.id === profileId) || null;
-      const requiresContainerForLaunch = profileRequiresContainer(profileForLaunch);
-      const runtimeForLaunch = getProfileRuntime(profileForLaunch);
 
       // Set loading state for this profile
       setLaunchingProfiles(prev => new Set(prev).add(profileId));

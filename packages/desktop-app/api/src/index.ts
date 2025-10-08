@@ -7,7 +7,8 @@ import 'reflect-metadata';
 // Export main routers
 export { createAgentRouter } from './routers/agent-router';
 export { createBrowserProfileRouter } from './routers/browser-profile-router';
-export { killExecuteOneShotProcess } from './routers/execute-one-shot-registry';
+export { createProviderInvocationRouter } from './routers/provider-invocation-router';
+export { killProviderInvocation } from './routers/provider-invocation-registry';
 export { createGeminiRouter } from './routers/gemini-router';
 export { createMCPHttpRouter } from './routers/mcp-http-router';
 // MCP SDK OAuth integration completed - files removed

@@ -38,6 +38,7 @@ import {
   createAgentRouter,
   createBrowserProfileRouter,
   createGeminiRouter,
+  createProviderInvocationRouter,
   createRemoteAccessRouter,
   createSessionHistoryRouter,
   createSetupRouter,
@@ -55,7 +56,8 @@ import {
   createVMRouter,
   DynamicClientRegistry,
   EvaluationStorageService,
-  killExecuteOneShotProcess,
+  ProviderInvocationService,
+  killProviderInvocation,
   OAuthCredentialService,
   OAuthManager,
   PathManager,
@@ -798,6 +800,17 @@ Disallow: /
       }) as any; // Type as any to access the exposed methods
       console.log('✅ Agent router created');
 
+      console.log('🔧 Creating provider invocation router...');
+      const providerInvocationService = container.resolve(ProviderInvocationService);
+      const providerInvocationRouter = createProviderInvocationRouter({
+        agentManagementService,
+        providerInvocationService,
+        storageManager
+      }, {
+        prefix: 'provider-invocations'
+      });
+      console.log('✅ Provider invocation router created');
+
       console.log('🔧 Creating user router...');
       const userRouter = createUserRouter({
         oauthManager,
@@ -1395,7 +1408,7 @@ Disallow: /
 
             // First, kill the CLI process in the backend
             try {
-              const killed = killExecuteOneShotProcess(streamId);
+              const killed = killProviderInvocation(streamId);
               if (killed) {
                 console.log(`✅ [IPC] Successfully killed CLI process for streamId: ${streamId}`);
               }

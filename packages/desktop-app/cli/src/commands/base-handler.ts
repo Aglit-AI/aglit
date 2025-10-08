@@ -1,4 +1,5 @@
-import { execSync, type ChildProcess, type SpawnOptions, ExecSyncOptionsWithStringEncoding, spawn } from 'child_process';
+import { execSync, type ChildProcess, ExecSyncOptionsWithStringEncoding, spawn } from 'child_process';
+import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -9,8 +10,8 @@ import { Client } from '@modelcontextprotocol/sdk/client';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type {
   ProviderIdentifier,
+  ProviderInvocationHandle,
   ProviderInvocationRequest,
-  ProviderInvocationSpec,
   ProviderInvocationService
 } from '../../../api/dist/services/provider/provider-invocation-service';
 import { getProviderInvocationService, fetchAgentConfig as loadAgentConfig, fetchTerminalProfile as loadTerminalProfile } from '../utils/local-services';
@@ -871,11 +872,6 @@ export abstract class BaseCommandHandler {
     return this.providerInvocationServicePromise;
   }
 
-  protected async createProviderInvocationSpec(request: ProviderInvocationRequest): Promise<ProviderInvocationSpec> {
-    const service = await this.getProviderInvocationServiceInstance();
-    return service.createInvocationSpec(request);
-  }
-
   protected sanitizeEnv(env?: NodeJS.ProcessEnv): Record<string, string> | undefined {
     if (!env) {
       return undefined;
@@ -890,52 +886,182 @@ export abstract class BaseCommandHandler {
     return Object.keys(result).length > 0 ? result : undefined;
   }
 
-  protected spawnProviderInvocation(
-    spec: ProviderInvocationSpec,
-    options: SpawnOptions & {
+  protected async startProviderInvocation(
+    request: ProviderInvocationRequest,
+    options: {
       onStdout?: (chunk: string) => void;
       onStderr?: (chunk: string) => void;
-      input?: string;
     } = {}
-  ): { child: ChildProcess; cleanup: () => Promise<void> } {
-    const spawnOptions: SpawnOptions = {
-      cwd: spec.cwd,
-      env: spec.env,
-      stdio: options.stdio ?? 'inherit'
+  ): Promise<ProviderInvocationHandle> {
+    const service = await this.getProviderInvocationServiceInstance();
+    const handle = await service.startInvocation(request);
+
+    if (options.onStdout) {
+      handle.stdout.on('data', (chunk: string | Buffer) => {
+        options.onStdout!(chunk.toString());
+      });
+    }
+
+    if (options.onStderr) {
+      handle.stderr.on('data', (chunk: string | Buffer) => {
+        options.onStderr!(chunk.toString());
+      });
+    }
+
+    return handle;
+  }
+
+  protected async runInteractiveProviderSession(
+    request: ProviderInvocationRequest,
+    options: {
+      prefillInput?: string | null;
+      forwardStdout?: boolean;
+      forwardStderr?: boolean;
+    } = {}
+  ): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+    const handle = await this.startProviderInvocation(request);
+    const forwardStdout = options.forwardStdout !== false;
+    const forwardStderr = options.forwardStderr !== false;
+
+    const stdoutStream = process.stdout;
+    const stderrStream = process.stderr;
+    const stdinStream = process.stdin as NodeJS.ReadStream & {
+      isRaw?: boolean;
+      setRawMode?: (mode: boolean) => void;
     };
 
-    const child = spawn(spec.exec, spec.args, spawnOptions);
+    const cleanupCallbacks: Array<() => void> = [];
+    let exitCode: number | null = null;
+    let exitSignal: NodeJS.Signals | null = null;
 
-    if (options.onStdout && child.stdout) {
-      child.stdout.setEncoding('utf8');
-      child.stdout.on('data', (data: string | Buffer) => options.onStdout!(data.toString()));
-    }
-
-    if (options.onStderr && child.stderr) {
-      child.stderr.setEncoding('utf8');
-      child.stderr.on('data', (data: string | Buffer) => options.onStderr!(data.toString()));
-    }
-
-    if (options.input && child.stdin) {
-      child.stdin.write(options.input);
-      child.stdin.end();
-    }
-
-    let cleaned = false;
-    const cleanup = async () => {
-      if (cleaned) {
-        return;
+    const removeListener = (emitter: EventEmitter, eventName: string, listener: (...args: any[]) => void) => {
+      if (typeof emitter.off === 'function') {
+        emitter.off(eventName, listener);
       }
-      cleaned = true;
+      emitter.removeListener?.(eventName, listener);
+    };
 
-      if (spec.cleanup) {
-        await spec.cleanup().catch((error: unknown) => {
-          console.warn('⚠️  Failed to cleanup provider invocation:', error);
+    if (forwardStdout) {
+      const stdoutListener = (chunk: string | Buffer) => {
+        stdoutStream.write(typeof chunk === 'string' ? chunk : chunk.toString());
+      };
+      handle.stdout.on('data', stdoutListener);
+      cleanupCallbacks.push(() => removeListener(handle.stdout, 'data', stdoutListener));
+    }
+
+    if (forwardStderr) {
+      const stderrListener = (chunk: string | Buffer) => {
+        stderrStream.write(typeof chunk === 'string' ? chunk : chunk.toString());
+      };
+      handle.stderr.on('data', stderrListener);
+      cleanupCallbacks.push(() => removeListener(handle.stderr, 'data', stderrListener));
+    }
+
+    if (handle.usePty && handle.resize && stdoutStream.isTTY) {
+      const resize = () => {
+        const cols = stdoutStream.columns ?? Number(process.env.COLUMNS) ?? 120;
+        const rows = stdoutStream.rows ?? Number(process.env.LINES) ?? 30;
+        handle.resize!({ cols, rows });
+      };
+      stdoutStream.on('resize', resize);
+      cleanupCallbacks.push(() => {
+        stdoutStream.off?.('resize', resize);
+        stdoutStream.removeListener?.('resize', resize);
+      });
+      resize();
+    }
+
+    let rawModeChanged = false;
+    const supportsRawMode = Boolean(stdinStream.isTTY && stdinStream.setRawMode);
+    const priorRawMode = Boolean(stdinStream.isRaw);
+
+    if (handle.write) {
+      stdinStream.setEncoding?.('utf8');
+      stdinStream.resume?.();
+
+      const stdinListener = (data: Buffer | string) => {
+        const chunk = typeof data === 'string' ? data : data.toString('utf8');
+        handle.write?.(chunk);
+      };
+
+      stdinStream.on('data', stdinListener);
+      cleanupCallbacks.push(() => {
+        stdinStream.off?.('data', stdinListener);
+        stdinStream.removeListener?.('data', stdinListener);
+      });
+
+      if (handle.usePty && supportsRawMode && !priorRawMode) {
+        try {
+          stdinStream.setRawMode!(true);
+          rawModeChanged = true;
+        } catch (error) {
+          console.warn('⚠️  Failed to enable raw mode for interactive session:', error);
+        }
+      }
+    }
+
+    if (options.prefillInput && handle.write) {
+      const message = options.prefillInput.endsWith('\n')
+        ? options.prefillInput
+        : `${options.prefillInput}\n`;
+      handle.write(message);
+    }
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const resolveOnce = () => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          resolve();
+        };
+        const rejectOnce = (error: unknown) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          reject(error);
+        };
+
+        handle.onExit((code, signal) => {
+          exitCode = code;
+          exitSignal = signal;
+          resolveOnce();
         });
-      }
-    };
 
-    return { child, cleanup };
+        handle.onError((error: Error) => {
+          rejectOnce(error);
+        });
+      });
+    } finally {
+      if (rawModeChanged && supportsRawMode) {
+        try {
+          stdinStream.setRawMode!(false);
+        } catch (error) {
+          console.warn('⚠️  Failed to restore terminal raw mode:', error);
+        }
+      }
+
+      stdinStream.pause?.();
+
+      for (const cleanup of cleanupCallbacks.reverse()) {
+        try {
+          cleanup();
+        } catch (error) {
+          console.warn('⚠️  Interactive session cleanup warning:', error);
+        }
+      }
+
+      try {
+        await handle.cleanup();
+      } catch (error) {
+        console.warn('⚠️  Failed to cleanup provider invocation:', error);
+      }
+    }
+
+    return { code: exitCode, signal: exitSignal };
   }
 
   private normalizePath(target: string): string {
