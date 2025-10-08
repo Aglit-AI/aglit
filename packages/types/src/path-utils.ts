@@ -144,6 +144,9 @@ export class PathManager {
     for (const basePath of baseCandidates) {
       candidatePaths.push(
         path.join(basePath, 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
+        path.join(basePath, 'dist/standalone/mcp-stdio-server.js'),
+        path.join(basePath, 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
+        path.join(basePath, 'dist/standalone/mcp-stdio-server.js'),
         path.join(basePath, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
         path.join(basePath, 'app.asar/node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js')
       );
@@ -152,7 +155,7 @@ export class PathManager {
     // Ensure legacy relative paths remain as final fallbacks
     candidatePaths.push(
       path.resolve('packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
-      path.resolve('node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js')
+      path.resolve('dist/standalone/mcp-stdio-server.js')
     );
 
     const uniqueCandidates = candidatePaths.filter((candidate, index) => candidatePaths.indexOf(candidate) === index);
@@ -169,7 +172,7 @@ export class PathManager {
       // Silent fallback
     }
 
-    const fallbackPath = uniqueCandidates[0] ? path.resolve(uniqueCandidates[0]) : path.resolve('node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js');
+    const fallbackPath = uniqueCandidates[0] ? path.resolve(uniqueCandidates[0]) : path.resolve('packages/desktop-app/api/dist/standalone/mcp-stdio-server.js');
 
     console.warn(`⚠️ [PathManager] Unable to locate MCP standalone server. Falling back to default path: ${fallbackPath}`);
 
@@ -199,7 +202,7 @@ export class PathManager {
     }
 
     // For production environments
-    const relativePath = 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js';
+    const relativePath = 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js';
     console.log('🔍 [Path Detection] Using production relative MCP path for Claude Desktop:', relativePath);
     return relativePath;
   }

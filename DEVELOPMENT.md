@@ -26,15 +26,9 @@ The watch system respects package dependencies:
    - **Watch**: TypeScript compiler in watch mode
    - **Dependents**: All other packages
 
-2. **API Package** (`@aglit-ai/api`) - Backend Services
-   - Contains backend services, routers, and business logic
-   - **Dependencies**: `@aglit-ai/types`
-   - **Watch**: TypeScript compiler in watch mode
-   - **Dependents**: Desktop app
-
 3. **Desktop App** (`@aglit-ai/desktop-app`) - Electron Application
    - Contains Electron main process and packaging
-   - **Dependencies**: `@aglit-ai/api`, `@aglit-ai/types`
+   - **Dependencies**:  `@aglit-ai/types`
    - **Watch**: Nodemon with TypeScript compilation and Electron restart
 
 4. **Web App** (`@aglit-ai/web-app`) - React Frontend
@@ -42,10 +36,6 @@ The watch system respects package dependencies:
    - **Dependencies**: `@aglit-ai/types`
    - **Watch**: Vite development server with HMR
 
-5. **CLI Package** (`@aglit-ai/cli`) - Command Line Interface
-   - Contains CLI tools for agent management
-   - **Dependencies**: `@aglit-ai/types`
-   - **Watch**: TypeScript compiler in watch mode
 
 ### Build Sequence
 
@@ -54,14 +44,12 @@ The development watch script (`scripts/dev-watch.js`) follows this sequence:
 1. **Initial Build Phase**:
    ```
    📦 Build @aglit-ai/types (foundation)
-   🔧 Build @aglit-ai/api (depends on types)
    ```
 
 2. **Watch Phase**:
    ```
    🔍 Start @aglit-ai/types watcher
    ⏱️  Wait 2 seconds for stability
-   🔍 Start @aglit-ai/api watcher
    ⏱️  Wait 2 seconds for stability
    🚀 Start @aglit-ai/desktop-app
    🌐 Start @aglit-ai/web-app

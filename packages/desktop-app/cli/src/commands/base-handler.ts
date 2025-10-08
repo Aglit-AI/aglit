@@ -1,4 +1,4 @@
-import { execSync, ExecSyncOptionsWithStringEncoding } from 'child_process';
+import { execSync, type ChildProcess, type SpawnOptions, ExecSyncOptionsWithStringEncoding, spawn } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -7,7 +7,13 @@ import * as path from 'path';
 import type { AgentConfig, AgentToolContext, ToolId } from '@aglit-ai/types';
 import { Client } from '@modelcontextprotocol/sdk/client';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { fetchAgentConfig as loadAgentConfig, fetchTerminalProfile as loadTerminalProfile } from '../utils/local-services';
+import type {
+  ProviderIdentifier,
+  ProviderInvocationRequest,
+  ProviderInvocationSpec,
+  ProviderInvocationService
+} from '../../../api/dist/services/provider/provider-invocation-service';
+import { getProviderInvocationService, fetchAgentConfig as loadAgentConfig, fetchTerminalProfile as loadTerminalProfile } from '../utils/local-services';
 
 export interface InstallationInfo {
   appInstallationPath: string;
@@ -88,6 +94,7 @@ export abstract class BaseCommandHandler {
     codex: false,
     claude: false
   };
+  private providerInvocationServicePromise: Promise<ProviderInvocationService> | null = null;
   constructor(options: HandlerOptions) {
     this.installationInfo = options.installationInfo;
     this.verbose = options.verbose || false;
@@ -857,6 +864,80 @@ export abstract class BaseCommandHandler {
     console.error(`❌ [${this.constructor.name}] ${message}`);
   }
 
+  protected async getProviderInvocationServiceInstance(): Promise<ProviderInvocationService> {
+    if (!this.providerInvocationServicePromise) {
+      this.providerInvocationServicePromise = getProviderInvocationService();
+    }
+    return this.providerInvocationServicePromise;
+  }
+
+  protected async createProviderInvocationSpec(request: ProviderInvocationRequest): Promise<ProviderInvocationSpec> {
+    const service = await this.getProviderInvocationServiceInstance();
+    return service.createInvocationSpec(request);
+  }
+
+  protected sanitizeEnv(env?: NodeJS.ProcessEnv): Record<string, string> | undefined {
+    if (!env) {
+      return undefined;
+    }
+
+    const result: Record<string, string> = {};
+    for (const [key, value] of Object.entries(env)) {
+      if (typeof value === 'string') {
+        result[key] = value;
+      }
+    }
+    return Object.keys(result).length > 0 ? result : undefined;
+  }
+
+  protected spawnProviderInvocation(
+    spec: ProviderInvocationSpec,
+    options: SpawnOptions & {
+      onStdout?: (chunk: string) => void;
+      onStderr?: (chunk: string) => void;
+      input?: string;
+    } = {}
+  ): { child: ChildProcess; cleanup: () => Promise<void> } {
+    const spawnOptions: SpawnOptions = {
+      cwd: spec.cwd,
+      env: spec.env,
+      stdio: options.stdio ?? 'inherit'
+    };
+
+    const child = spawn(spec.exec, spec.args, spawnOptions);
+
+    if (options.onStdout && child.stdout) {
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (data: string | Buffer) => options.onStdout!(data.toString()));
+    }
+
+    if (options.onStderr && child.stderr) {
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (data: string | Buffer) => options.onStderr!(data.toString()));
+    }
+
+    if (options.input && child.stdin) {
+      child.stdin.write(options.input);
+      child.stdin.end();
+    }
+
+    let cleaned = false;
+    const cleanup = async () => {
+      if (cleaned) {
+        return;
+      }
+      cleaned = true;
+
+      if (spec.cleanup) {
+        await spec.cleanup().catch((error: unknown) => {
+          console.warn('⚠️  Failed to cleanup provider invocation:', error);
+        });
+      }
+    };
+
+    return { child, cleanup };
+  }
+
   private normalizePath(target: string): string {
     if (!target) {
       return '';
@@ -1276,7 +1357,7 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
     const nodeExecutable = this.installationInfo.nodeExecutablePath || 'node';
     const mcpServerPath = this.installationInfo.mcpStandalonePath ||
       this.installationInfo.mcpStandaloneRelativePath ||
-      'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js';
+      'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js';
 
     // Use current working directory as the project key in .claude.json
     // This ensures Claude CLI finds the MCP config when running from this directory

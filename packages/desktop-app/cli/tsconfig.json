@@ -1,53 +1,18 @@
 {
   "extends": "../../../tsconfig.base.json",
   "compilerOptions": {
-    "target": "ES2022",
-    "module": "CommonJS",
-    "lib": [
-      "ES2022",
-      "DOM",
-      "DOM.Iterable"
-    ],
-    "outDir": "dist",
+    "target": "ES2020",
+    "module": "commonjs",
     "rootDir": "src",
+    "outDir": "dist",
+    "declaration": true,
+    "sourceMap": true,
+    "incremental": true,
     "strict": true,
     "esModuleInterop": true,
-    "skipLibCheck": true,
-    "forceConsistentCasingInFileNames": true,
-    "declaration": true,
-    "declarationMap": false,
-    "sourceMap": false,
-    "moduleResolution": "Node",
-    "resolveJsonModule": true,
-    "baseUrl": ".",
-    "paths": {
-      "@aglit-ai/api": [
-        "../api/dist/index"
-      ],
-      "@aglit-ai/api/*": [
-        "../api/dist/*"
-      ],
-      "@aglit-ai/types": [
-        "../../types/dist/index"
-      ],
-      "@aglit-ai/types/*": [
-        "../../types/dist/*"
-      ],
-      "@modelcontextprotocol/sdk/client": [
-        "../../../node_modules/@modelcontextprotocol/sdk/dist/cjs/client/index"
-      ],
-      "@modelcontextprotocol/sdk/client/*": [
-        "../../../node_modules/@modelcontextprotocol/sdk/dist/cjs/client/*"
-      ]
-    }
+    "moduleResolution": "node",
+    "types": ["node"]
   },
-  "include": [
-    "src/**/*"
-  ],
-  "exclude": [
-    "dist",
-    "node_modules",
-    "**/*.test.ts",
-    "**/*.spec.ts"
-  ]
+  "include": ["src"],
+  "exclude": ["dist", "tests", "**/*.test.ts", "**/*.spec.ts"]
 }

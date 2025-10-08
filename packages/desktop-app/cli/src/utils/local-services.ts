@@ -1,6 +1,6 @@
 import type { AgentConfig } from '@aglit-ai/types';
-import type { CliBootstrapServices } from '@aglit-ai/api';
-import { initializeCliEnvironment } from '@aglit-ai/api';
+import type { CliBootstrapServices } from '../../../api/dist';
+import { initializeCliEnvironment } from '../../../api/dist';
 
 let bootstrapPromise: Promise<CliBootstrapServices> | null = null;
 
@@ -29,4 +29,9 @@ export async function fetchTerminalProfile(profileId: string) {
     console.warn('⚠️ [Aglit CLI] Failed to load terminal profile from local services:', error);
     return null;
   }
+}
+
+export async function getProviderInvocationService() {
+  const { providerInvocationService } = await getServices();
+  return providerInvocationService;
 }

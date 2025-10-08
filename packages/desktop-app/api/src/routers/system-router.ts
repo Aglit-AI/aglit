@@ -1377,7 +1377,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         const standalonePaths = [
           PathManager.getMCPStandalonePath(),
           PathManager.getMCPStandaloneRelativePath(),
-          'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'
+          'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'
         ].filter(Boolean);
 
         let removed = 0;

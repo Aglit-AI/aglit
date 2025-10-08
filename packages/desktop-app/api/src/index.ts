@@ -1,14 +1,13 @@
 import 'reflect-metadata';
 
 /**
- * @aglit-ai/api
  * Core API services and routers for Aglit AI
  */
 
 // Export main routers
 export { createAgentRouter } from './routers/agent-router';
-export { killExecuteOneShotProcess } from './routers/execute-one-shot-registry';
 export { createBrowserProfileRouter } from './routers/browser-profile-router';
+export { killExecuteOneShotProcess } from './routers/execute-one-shot-registry';
 export { createGeminiRouter } from './routers/gemini-router';
 export { createMCPHttpRouter } from './routers/mcp-http-router';
 // MCP SDK OAuth integration completed - files removed
@@ -38,6 +37,7 @@ export { SessionManager } from './services/core/session-manager';
 export { TerminalService } from './services/core/terminal-service';
 export { BrowserProfileService } from './services/profile/browser-profile-service';
 export { TerminalProfileService } from './services/profile/terminal-profile-service';
+export { ProviderInvocationService } from './services/provider/provider-invocation-service';
 export { OAuthCredentialService } from './services/remote/oauth-credential-service';
 export { SessionsService } from './services/sessions-service';
 export { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';

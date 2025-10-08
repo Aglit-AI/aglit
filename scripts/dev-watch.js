@@ -163,8 +163,6 @@ async function main() {
     log('📦 Building packages...', colors.yellow);
     await runCommand('npm', ['run', 'build', '--workspace=@aglit-ai/types'], ROOT_DIR, 'TYPES-BUILD');
     await runCommand('npm', ['run', 'build', '--workspace=@aglit-ai/crypto'], ROOT_DIR, 'CRYPTO-BUILD');
-    await runCommand('npm', ['run', 'build', '--workspace=@aglit-ai/api'], ROOT_DIR, 'API-BUILD');
-    await runCommand('npm', ['run', 'build', '--workspace=@aglit-ai/cli'], ROOT_DIR, 'CLI-BUILD');
 
     // Start watchers with dependency order
     log('🎯 Starting development watchers...', colors.yellow);
@@ -181,12 +179,12 @@ async function main() {
     watchers.push(runCommandBackground('npm', ['run', 'watch', '--workspace=@aglit-ai/crypto'], ROOT_DIR, 'CRYPTO-WATCH'));
     await new Promise(resolve => setTimeout(resolve, 2000));
 
-    watchers.push(runCommandBackground('npm', ['run', 'build:watch', '--workspace=@aglit-ai/api'], ROOT_DIR, 'API-WATCH'));
+    watchers.push(runCommandBackground('tsc', ['-p', 'packages/desktop-app/api/tsconfig.json', '--watch'], ROOT_DIR, 'API-WATCH'));
     await new Promise(resolve => setTimeout(resolve, 2000));
 
     watchers.push(runCommandBackground('npm', ['run', 'dev:full', '--workspace=@aglit-ai/desktop-app'], ROOT_DIR, 'DESKTOP-DEV'));
     watchers.push(runCommandBackground('npm', ['run', 'dev:vite', '--workspace=@aglit-ai/web-app'], ROOT_DIR, 'WEB-DEV'));
-    watchers.push(runCommandBackground('npm', ['run', 'dev:watch', '--workspace=@aglit-ai/cli'], ROOT_DIR, 'CLI-DEV'));
+    watchers.push(runCommandBackground('tsc', ['-p', 'packages/desktop-app/cli/tsconfig.json', '--watch'], ROOT_DIR, 'CLI-DEV'));
 
     log('✅ Development environment ready!', colors.bright);
     log('💡 Press Ctrl+C to stop all watchers', colors.dim);
