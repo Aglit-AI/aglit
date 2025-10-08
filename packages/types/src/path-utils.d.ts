@@ -26,6 +26,10 @@ export declare class PathManager {
      */
     static getMCPStandaloneRelativePath(): string;
     /**
+     * Get the path to the MCP bridge entry script used for container forwarding
+     */
+    static getMCPBridgeEntryPath(): string;
+    /**
      * Get the path to the appropriate Node.js executable
      * When in Electron context, uses system node for spawning processes
      */
@@ -51,4 +55,3 @@ export declare class PathManager {
      */
     static createEnvironmentWithPath(): Record<string, string>;
 }
-//# sourceMappingURL=path-utils.d.ts.map

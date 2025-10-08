@@ -51,6 +51,30 @@ export class PathManager {
     return 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js';
   }
 
+  static getMCPBridgeEntryPath(): string {
+    const appPath = this.getAppInstallationPath();
+
+    const candidatePaths: string[] = [
+      path.join(appPath, 'packages/desktop-app/api/dist/runtime/mcp-bridge-entry.js'),
+      path.join(appPath, 'dist/runtime/mcp-bridge-entry.js'),
+      path.join(appPath, 'node_modules/@aglit-ai/api/dist/runtime/mcp-bridge-entry.js'),
+      path.join(appPath, 'packages/desktop-app/dist/runtime/mcp-bridge-entry.js'),
+    ];
+
+    try {
+      const fs = require('fs');
+      for (const candidatePath of candidatePaths) {
+        if (fs.existsSync(candidatePath)) {
+          return candidatePath;
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    return candidatePaths[0];
+  }
+
   static getNodeExecutablePath(): string {
     // Check if we're running inside Electron
     if (process.execPath.includes('Electron.app')) {

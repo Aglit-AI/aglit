@@ -20,6 +20,7 @@ export interface InstallationInfo {
   appInstallationPath: string;
   mcpStandalonePath: string;
   mcpStandaloneRelativePath: string;
+  mcpBridgeEntryPath?: string;
   nodeExecutablePath: string;
 }
 
