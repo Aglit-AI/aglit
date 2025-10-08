@@ -25,6 +25,7 @@ interface AgentSecurityProps {
   onRevert: () => void;
   saveStatus: 'idle' | 'saving' | 'saved';
   disabled?: boolean;
+  securityConfigOverride?: AgentSecurityConfig | null;
 }
 
 const DEFAULT_BROWSER_PROFILE_ID = 'browser-profile-no-sandbox';
@@ -36,6 +37,7 @@ export function AgentSecurity({
   onRevert,
   saveStatus,
   disabled = false,
+  securityConfigOverride,
 }: AgentSecurityProps) {
   const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
   const [terminalProfiles, setTerminalProfiles] = useState<TerminalProfile[]>([]);
@@ -56,6 +58,8 @@ export function AgentSecurity({
   useEffect(() => {
     loadProfiles();
   }, []);
+
+  const effectiveSecurityConfig = securityConfigOverride ?? agent.securityConfig ?? undefined;
 
   const loadProfiles = async () => {
     try {
@@ -100,7 +104,7 @@ export function AgentSecurity({
 
   const handleBrowserProfileChange = (profileId: string) => {
     const updatedConfig = {
-      ...(agent.securityConfig || {}),
+      ...(effectiveSecurityConfig || {}),
       browserProfileId: profileId || undefined,
     };
     onSecurityConfigChange(updatedConfig);
@@ -108,7 +112,7 @@ export function AgentSecurity({
 
   const handleTerminalProfileChange = (profileId: string) => {
     const updatedConfig = {
-      ...(agent.securityConfig || {}),
+      ...(effectiveSecurityConfig || {}),
       terminalProfileId: profileId || undefined,
     };
     onSecurityConfigChange(updatedConfig);
@@ -157,7 +161,7 @@ export function AgentSecurity({
         </p>
         <select
           value={
-            agent.securityConfig?.browserProfileId ??
+            effectiveSecurityConfig?.browserProfileId ??
             browserProfiles.find(profile => profile.id === DEFAULT_BROWSER_PROFILE_ID)?.id ??
             browserProfiles[0]?.id ??
             ''
@@ -193,7 +197,7 @@ export function AgentSecurity({
         </p>
         <select
           value={
-            agent.securityConfig?.terminalProfileId ??
+            effectiveSecurityConfig?.terminalProfileId ??
             terminalProfiles.find(profile => profile.id === 'terminal-profile-no-sandbox')?.id ??
             terminalProfiles[0]?.id ??
             ''

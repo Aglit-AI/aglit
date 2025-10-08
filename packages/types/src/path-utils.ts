@@ -371,8 +371,15 @@ export class PathManager {
 
     // Try different path patterns based on deployment scenario
     const candidatePaths = [
-      path.join(appPath, 'node_modules/@anthropic-ai/claude-code/cli.js'),  // Development: monorepo structure
-      path.join(appPath, 'node_modules/.bin/claude'), // Binary symlink
+      // Development / monorepo
+      path.join(appPath, 'node_modules/@anthropic-ai/claude-code/cli.js'),
+      // Packaged: app.asar.unpacked
+      path.join(appPath, 'app.asar.unpacked/node_modules/@anthropic-ai/claude-code/cli.js'),
+      // Packaged: resources/app
+      path.join(appPath, 'app/node_modules/@anthropic-ai/claude-code/cli.js'),
+      // Binary symlink fallback
+      path.join(appPath, 'node_modules/.bin/claude'),
+      path.join(appPath, 'app.asar.unpacked/node_modules/.bin/claude'),
     ];
 
     // Try each candidate path and return the first one that exists
@@ -412,6 +419,10 @@ export class PathManager {
     for (const basePath of basePaths) {
       candidatePaths.push(path.join(basePath, 'node_modules/@openai/codex/bin/codex.js'));
       candidatePaths.push(path.join(basePath, 'node_modules/.bin/codex'));
+      candidatePaths.push(path.join(basePath, 'app.asar.unpacked/node_modules/@openai/codex/bin/codex.js'));
+      candidatePaths.push(path.join(basePath, 'app.asar.unpacked/node_modules/.bin/codex'));
+      candidatePaths.push(path.join(basePath, 'app/node_modules/@openai/codex/bin/codex.js'));
+      candidatePaths.push(path.join(basePath, 'app/node_modules/.bin/codex'));
     }
 
     // Try each candidate path and return the first one that exists
