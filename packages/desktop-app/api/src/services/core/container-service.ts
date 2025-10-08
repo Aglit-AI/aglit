@@ -1,4 +1,5 @@
 import { exec } from 'child_process';
+import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
@@ -12,6 +13,10 @@ type ContainerSecurityOptions = Partial<TerminalSecurityOptions>;
 
 export type ContainerRuntime = 'podman' | 'docker';
 
+// Bump this version whenever the container mount/config layout changes so pooled
+// containers are recycled automatically.
+const TERMINAL_CONTAINER_CONFIG_VERSION = '2025-01-05-codex-mounts-v1';
+
 export interface ContainerSession {
   sessionId: string;
   containerId: string;
@@ -19,6 +24,7 @@ export interface ContainerSession {
   isActive: boolean;
   createdAt: Date;
   runtime: ContainerRuntime;
+  configVersion?: string;
 }
 
 export interface ContainerExecutionResult {
@@ -54,6 +60,14 @@ export class PodmanContainerBackend implements ContainerBackend {
   // Sandbox directory inside container (mounted from ~/.aglit-ai/container-sandboxes)
   private readonly sandboxBinDir = '/root/.aglit-sandbox/bin';
   private startPromise: Promise<void> | null = null;
+  private readonly codexHomeDir = path.join(os.homedir(), '.codex');
+  private ensureCodexHome(): void {
+    try {
+      fs.mkdirSync(this.codexHomeDir, { recursive: true });
+    } catch {
+      // ignore errors ensuring codex dir
+    }
+  }
 
   private getSandboxHostPath(): string {
     return path.join(os.homedir(), '.aglit-ai', 'container-sandboxes');
@@ -162,6 +176,7 @@ export class PodmanContainerBackend implements ContainerBackend {
 
     try {
       const homeDir = os.homedir();
+      this.ensureCodexHome();
 
       // Import PathManager to get Node.js and CLI paths
       const { PathManager } = require('@aglit-ai/types');
@@ -171,6 +186,9 @@ export class PodmanContainerBackend implements ContainerBackend {
       // Get directories containing the executables
       const claudeCliDir = path.dirname(claudeCliPath);
       const codexCliDir = path.dirname(codexCliPath);
+      const codexVendorDir = path.resolve(codexCliDir, '..', 'vendor');
+
+      this.ensureCodexHome();
 
       const podmanCommand = [
         'podman run -d',
@@ -178,14 +196,26 @@ export class PodmanContainerBackend implements ContainerBackend {
         '-v', `${workingDirectory}:/workspace:rw`,
         '-v', `${homeDir}/.claude.json:/root/.claude.json:rw`,
         '-v', `${homeDir}/.anthropic:/root/.anthropic:rw`,
+        '-v', `${this.codexHomeDir}:/root/.codex:rw`,
+        '-v', `${this.codexHomeDir}:/root/.codex:rw`,
         '-v', `${homeDir}/.config/codex:/root/.config/codex:rw`,
         '-v', `${claudeCliDir}:/usr/local/claude-cli:ro`,
         '-v', `${codexCliDir}:/usr/local/codex-cli:ro`,
         '--tmpfs', '/tmp:rw,size=50m',
-        '-w /workspace',
+        '-w /',
         'alpine:latest',
         'sh -c "apk add --no-cache bash coreutils findutils grep util-linux file nodejs npm >/dev/null 2>&1 && exec tail -f /dev/null"'
       ];
+
+      if (fs.existsSync(codexVendorDir)) {
+        const tmpfsIndex = podmanCommand.indexOf('--tmpfs');
+        const vendorMount = `${codexVendorDir}:/usr/local/vendor:ro`;
+        if (tmpfsIndex !== -1) {
+          podmanCommand.splice(tmpfsIndex, 0, '-v', vendorMount);
+        } else {
+          podmanCommand.push('-v', vendorMount);
+        }
+      }
 
       await execAsync(podmanCommand.join(' '));
 
@@ -196,6 +226,7 @@ export class PodmanContainerBackend implements ContainerBackend {
         isActive: false,
         createdAt: new Date(),
         runtime: this.name,
+        configVersion: TERMINAL_CONTAINER_CONFIG_VERSION,
       };
 
       this.containerPool.set(containerId, containerSession);
@@ -225,6 +256,13 @@ export class PodmanContainerBackend implements ContainerBackend {
     const availableContainers = Array.from(this.containerPool.values()).filter(c => !c.isActive);
 
     for (const container of availableContainers) {
+      if (container.configVersion !== TERMINAL_CONTAINER_CONFIG_VERSION) {
+        console.log(`♻️ [PodmanBackend] Discarding pool container ${container.containerId} due to config mismatch`);
+        this.containerPool.delete(container.containerId);
+        this.immediateCleanup(container.containerId).catch(console.error);
+        continue;
+      }
+
       // Verify container is actually running before using it
       const isRunning = await this.isContainerRunning(container.containerId);
 
@@ -263,6 +301,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     const containerId = `terminal-${sessionId}-${Date.now()}`;
 
     const homeDir = os.homedir();
+    this.ensureCodexHome();
 
     // Import PathManager to get Node.js and CLI paths
     const { PathManager } = require('@aglit-ai/types');
@@ -272,6 +311,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     // Get directories containing the executables
     const claudeCliDir = path.dirname(claudeCliPath);
     const codexCliDir = path.dirname(codexCliPath);
+    const codexVendorDir = path.resolve(codexCliDir, '..', 'vendor');
     const claudeCliBasename = path.basename(claudeCliPath);
     const codexCliBasename = path.basename(codexCliPath);
 
@@ -298,14 +338,25 @@ export class PodmanContainerBackend implements ContainerBackend {
       '-v', `${workingDirectory}:/workspace:rw`,
       '-v', `${homeDir}/.claude.json:/root/.claude.json:rw`,
       '-v', `${homeDir}/.anthropic:/root/.anthropic:rw`,
+      '-v', `${this.codexHomeDir}:/root/.codex:rw`,
       '-v', `${homeDir}/.config/codex:/root/.config/codex:rw`,
       '-v', `${claudeCliDir}:/usr/local/claude-cli:ro`,
       '-v', `${codexCliDir}:/usr/local/codex-cli:ro`,
       '--tmpfs', '/tmp:rw,size=50m',
-      '-w /workspace',
+      '-w /',
       'alpine:latest',
       'sh -c "apk add --no-cache bash coreutils findutils grep util-linux file nodejs npm >/dev/null 2>&1 && exec tail -f /dev/null"'
     ];
+
+    if (fs.existsSync(codexVendorDir)) {
+      const tmpfsIndex = podmanCommand.indexOf('--tmpfs');
+      const vendorMount = `${codexVendorDir}:/usr/local/vendor:ro`;
+      if (tmpfsIndex !== -1) {
+        podmanCommand.splice(tmpfsIndex, 0, '-v', vendorMount);
+      } else {
+        podmanCommand.push('-v', vendorMount);
+      }
+    }
 
     await execAsync(podmanCommand.join(' '));
 
@@ -328,6 +379,7 @@ export class PodmanContainerBackend implements ContainerBackend {
       isActive: true,
       createdAt: new Date(),
       runtime: this.name,
+      configVersion: TERMINAL_CONTAINER_CONFIG_VERSION,
     };
 
     this.assignedContainers.set(sessionId, containerId);
@@ -609,6 +661,15 @@ export class DockerContainerBackend implements ContainerBackend {
   private restrictedContainers: Set<string> = new Set();
   private readonly sandboxBinDir = '/root/.aglit-sandbox/bin';
   private startPromise: Promise<void> | null = null;
+  private readonly codexHomeDir = path.join(os.homedir(), '.codex');
+
+  private ensureCodexHome(): void {
+    try {
+      fs.mkdirSync(this.codexHomeDir, { recursive: true });
+    } catch {
+      // ignore errors ensuring codex dir
+    }
+  }
 
   async isAvailable(): Promise<boolean> {
     try {
@@ -686,12 +747,14 @@ export class DockerContainerBackend implements ContainerBackend {
 
     try {
       const homeDir = os.homedir();
+      this.ensureCodexHome();
       const { PathManager } = require('@aglit-ai/types');
       const claudeCliPath = PathManager.getClaudeCliPath();
       const codexCliPath = PathManager.getCodexCliPath();
 
       const claudeCliDir = path.dirname(claudeCliPath);
       const codexCliDir = path.dirname(codexCliPath);
+      const codexVendorDir = path.resolve(codexCliDir, '..', 'vendor');
 
       const dockerCommand = [
         'docker run -d',
@@ -699,14 +762,26 @@ export class DockerContainerBackend implements ContainerBackend {
         '-v', `${workingDirectory}:/workspace:rw`,
         '-v', `${homeDir}/.claude.json:/root/.claude.json:rw`,
         '-v', `${homeDir}/.anthropic:/root/.anthropic:rw`,
+        '-v', `${this.codexHomeDir}:/root/.codex:rw`,
         '-v', `${homeDir}/.config/codex:/root/.config/codex:rw`,
         '-v', `${claudeCliDir}:/usr/local/claude-cli:ro`,
         '-v', `${codexCliDir}:/usr/local/codex-cli:ro`,
         '--tmpfs', '/tmp:rw,size=50m',
-        '-w /workspace',
+        '-w /',
         'alpine:latest',
         'sh -c "apk add --no-cache bash coreutils findutils grep util-linux file nodejs npm >/dev/null 2>&1 && exec tail -f /dev/null"'
       ];
+
+
+      if (fs.existsSync(codexVendorDir)) {
+        const tmpfsIndex = dockerCommand.indexOf('--tmpfs');
+        const vendorMount = `${codexVendorDir}:/usr/local/vendor:ro`;
+        if (tmpfsIndex !== -1) {
+          dockerCommand.splice(tmpfsIndex, 0, '-v', vendorMount);
+        } else {
+          dockerCommand.push('-v', vendorMount);
+        }
+      }
 
       await execAsync(dockerCommand.join(' '));
 
@@ -767,12 +842,14 @@ export class DockerContainerBackend implements ContainerBackend {
   private async createNewContainer(sessionId: string, workingDirectory: string): Promise<ContainerSession> {
     const containerId = `terminal-${sessionId}-${Date.now()}`;
     const homeDir = os.homedir();
+    this.ensureCodexHome();
     const { PathManager } = require('@aglit-ai/types');
     const claudeCliPath = PathManager.getClaudeCliPath();
     const codexCliPath = PathManager.getCodexCliPath();
 
     const claudeCliDir = path.dirname(claudeCliPath);
     const codexCliDir = path.dirname(codexCliPath);
+    const codexVendorDir = path.resolve(codexCliDir, '..', 'vendor');
     const claudeCliBasename = path.basename(claudeCliPath);
     const codexCliBasename = path.basename(codexCliPath);
 
@@ -798,14 +875,25 @@ export class DockerContainerBackend implements ContainerBackend {
       '-v', `${workingDirectory}:/workspace:rw`,
       '-v', `${homeDir}/.claude.json:/root/.claude.json:rw`,
       '-v', `${homeDir}/.anthropic:/root/.anthropic:rw`,
+      '-v', `${this.codexHomeDir}:/root/.codex:rw`,
       '-v', `${homeDir}/.config/codex:/root/.config/codex:rw`,
       '-v', `${claudeCliDir}:/usr/local/claude-cli:ro`,
       '-v', `${codexCliDir}:/usr/local/codex-cli:ro`,
       '--tmpfs', '/tmp:rw,size=50m',
-      '-w /workspace',
+      '-w /',
       'alpine:latest',
       'sh -c "apk add --no-cache bash coreutils findutils grep util-linux file nodejs npm >/dev/null 2>&1 && exec tail -f /dev/null"'
     ];
+
+    if (fs.existsSync(codexVendorDir)) {
+      const tmpfsIndex = dockerCommand.indexOf('--tmpfs');
+      const vendorMount = `${codexVendorDir}:/usr/local/vendor:ro`;
+      if (tmpfsIndex !== -1) {
+        dockerCommand.splice(tmpfsIndex, 0, '-v', vendorMount);
+      } else {
+        dockerCommand.push('-v', vendorMount);
+      }
+    }
 
     await execAsync(dockerCommand.join(' '));
 

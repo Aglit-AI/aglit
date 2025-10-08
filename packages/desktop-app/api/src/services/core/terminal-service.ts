@@ -574,8 +574,17 @@ export class TerminalService {
 
       // Execute with regular bash and restricted PATH environment
       // Security comes from PATH restriction (only whitelisted commands) rather than rbash
+      let shellBinary = path.join(sandboxDir, 'bash');
+      try {
+        await fs.access(shellBinary);
+      } catch {
+        shellBinary = '/bin/bash';
+      }
+
+      const sanitizedCommand = command.replace(/"/g, '\\"');
+
       const result = await this.executeRaw(
-        `bash -c "${command.replace(/"/g, '\\"')}"`,
+        `${shellBinary} -c "${sanitizedCommand}"`,
         timeoutMs,
         {
           cwd: workingDirectory,
@@ -700,7 +709,7 @@ export class TerminalService {
     }
 
     if (!resolvedWorkingDirectory) {
-      resolvedWorkingDirectory = this.normalizePath(process.cwd());
+      resolvedWorkingDirectory = this.normalizePath(os.homedir());
     }
 
     try {
