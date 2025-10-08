@@ -47,7 +47,13 @@ async function main(): Promise<void> {
     .filter(Boolean);
 
   if (candidateHosts.length === 0) {
-    candidateHosts.push('host.containers.internal', 'host.docker.internal', '127.0.0.1');
+    candidateHosts.push(
+      'host.containers.internal',
+      'host.docker.internal',
+      'docker.for.mac.host.internal',
+      'gateway.containers.internal',
+      '127.0.0.1'
+    );
   }
 
   const attemptConnection = (hosts: string[]): void => {
@@ -57,6 +63,7 @@ async function main(): Promise<void> {
     }
 
     const host = hosts.shift()!;
+    console.error(`🔍 [MCP Bridge] Attempting connection to ${host}:${bridgePort}`);
     const socket = net.createConnection({ host, port: Number(bridgePort) });
 
     let connected = false;
@@ -81,7 +88,10 @@ async function main(): Promise<void> {
 
     socket.on('error', error => {
       if (!connected) {
-        console.warn(`⚠️ [MCP Bridge] Failed to connect to bridge at ${host}:${bridgePort}:`, error?.message ?? error);
+        console.error(
+          `⚠️ [MCP Bridge] Failed to connect to bridge at ${host}:${bridgePort}:`,
+          error?.message ?? error
+        );
         attemptConnection(hosts);
         return;
       }
@@ -95,6 +105,7 @@ async function main(): Promise<void> {
     });
   };
 
+  console.error(`🔌 [MCP Bridge] Candidate hosts: ${candidateHosts.join(', ')} (port ${bridgePort})`);
   attemptConnection([...candidateHosts]);
 }
 
