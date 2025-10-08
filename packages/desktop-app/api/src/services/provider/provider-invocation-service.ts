@@ -5,6 +5,7 @@ import { EventEmitter } from 'events';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
+import * as fs from 'fs';
 import { inject, injectable } from 'tsyringe';
 
 import {
@@ -67,6 +68,21 @@ interface McpBridgeHandle {
   port: number;
   token: string;
   cleanup: () => Promise<void>;
+}
+
+interface CodexStateSnapshot {
+  codexHome?: string | null;
+  codexConfig?: string | null;
+}
+
+function fsCopyDir(source: string, destination: string) {
+  try {
+    fs.rmSync(destination, { recursive: true, force: true });
+  } catch {
+    // ignore
+  }
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  fs.cpSync(source, destination, { recursive: true });
 }
 
 interface ProviderInvocationRegistryEntry {
@@ -207,11 +223,9 @@ export class ProviderInvocationService {
     const appPath = PathManager.getAppInstallationPath();
     const mcpStandalonePath = PathManager.getMCPStandalonePath();
     const mcpBridgeEntryPath = PathManager.getMCPBridgeEntryPath();
-    const bridgeHostList = process.env.AGLIT_MCP_BRIDGE_HOSTS || 'host.containers.internal,host.docker.internal,127.0.0.1';
-
-    baseEnv.AGLIT_MCP_ORIGINAL_PATH = mcpStandalonePath;
-    baseEnv.AGLIT_MCP_ORIGINAL_NODE = nodeExecutable;
-    baseEnv.AGLIT_MCP_BRIDGE_ENTRY_PATH = mcpBridgeEntryPath;
+    const bridgeHostList =
+      process.env.AGLIT_MCP_BRIDGE_HOSTS ||
+      'host.containers.internal,host.docker.internal,docker.for.mac.host.internal,gateway.containers.internal,127.0.0.1';
 
     if (provider === 'claude') {
       const claudeCliHostPath = PathManager.getClaudeCliPath();
@@ -226,6 +240,9 @@ export class ProviderInvocationService {
       if (requirement.useContainer) {
         baseEnv.AGLIT_NODE_PATH = 'node';
         baseEnv.AGLIT_MCP_BRIDGE_HOSTS = bridgeHostList;
+        baseEnv.AGLIT_MCP_ORIGINAL_PATH = mcpStandalonePath;
+        baseEnv.AGLIT_MCP_ORIGINAL_NODE = nodeExecutable;
+        baseEnv.AGLIT_MCP_BRIDGE_ENTRY_PATH = mcpBridgeEntryPath;
 
         bridgeHandle = await this.startMcpBridge({
           agentId,
@@ -250,16 +267,17 @@ export class ProviderInvocationService {
             commandArgs: args,
             envInside: baseEnv,
             provider,
-          extraReadOnly: [
-            claudeCliHostPath,
-            path.dirname(claudeCliHostPath),
-            appPath,
-            mcpBridgeEntryPath,
-            path.dirname(mcpBridgeEntryPath)
-          ],
-          binaryPaths: [
-            path.dirname(claudeCliHostPath)
-          ]
+            extraReadOnly: [
+              claudeCliHostPath,
+              path.dirname(claudeCliHostPath),
+              appPath,
+              mcpBridgeEntryPath,
+              path.dirname(mcpBridgeEntryPath)
+            ],
+            binaryPaths: [
+              path.dirname(claudeCliHostPath)
+            ],
+            extraWritable: []
           });
 
           const cleanup = async () => {
@@ -299,6 +317,13 @@ export class ProviderInvocationService {
         }
       }
 
+      delete baseEnv.AGLIT_MCP_BRIDGE_PORT;
+      delete baseEnv.AGLIT_MCP_BRIDGE_TOKEN;
+      delete baseEnv.AGLIT_MCP_BRIDGE_HOSTS;
+      delete baseEnv.AGLIT_MCP_BRIDGE_ENTRY_PATH;
+      delete baseEnv.AGLIT_MCP_ORIGINAL_PATH;
+      delete baseEnv.AGLIT_MCP_ORIGINAL_NODE;
+
       const displayCommand = `${commandExecutable} ${this.stringifyArgs(args)}`;
       return this.spawnInvocation({
         provider,
@@ -330,10 +355,24 @@ export class ProviderInvocationService {
 
       const commandExecutable = requirement.useContainer ? 'node' : nodeExecutable;
       let bridgeHandle: McpBridgeHandle | null = null;
+      const hostHomeDir = os.homedir();
+      let stagedCodexState: CodexStateSnapshot | null = null;
+      const extraWritableVolumes: Array<{ source: string; target: string }> = [];
 
       if (requirement.useContainer) {
         baseEnv.AGLIT_NODE_PATH = 'node';
         baseEnv.AGLIT_MCP_BRIDGE_HOSTS = bridgeHostList;
+        baseEnv.AGLIT_MCP_ORIGINAL_PATH = mcpStandalonePath;
+        baseEnv.AGLIT_MCP_ORIGINAL_NODE = nodeExecutable;
+        baseEnv.AGLIT_MCP_BRIDGE_ENTRY_PATH = mcpBridgeEntryPath;
+
+        stagedCodexState = this.prepareCodexState(sessionPath, hostHomeDir);
+        if (stagedCodexState?.codexHome) {
+          extraWritableVolumes.push({ source: stagedCodexState.codexHome, target: '/root/.codex' });
+        }
+        if (stagedCodexState?.codexConfig) {
+          extraWritableVolumes.push({ source: stagedCodexState.codexConfig, target: '/root/.config/codex' });
+        }
 
         bridgeHandle = await this.startMcpBridge({
           agentId,
@@ -367,7 +406,8 @@ export class ProviderInvocationService {
           ],
           binaryPaths: [
             path.dirname(codexCliHostPath)
-          ]
+          ],
+          extraWritable: extraWritableVolumes
           });
 
           const cleanup = async () => {
@@ -376,6 +416,7 @@ export class ProviderInvocationService {
               await bridgeHandle.cleanup();
               bridgeHandle = null;
             }
+            this.persistCodexState(stagedCodexState, hostHomeDir);
           };
 
           const terminate = async (signal?: NodeJS.Signals) => {
@@ -384,6 +425,7 @@ export class ProviderInvocationService {
               await bridgeHandle.cleanup();
               bridgeHandle = null;
             }
+            this.persistCodexState(stagedCodexState, hostHomeDir);
           };
 
           return this.spawnInvocation({
@@ -406,6 +448,13 @@ export class ProviderInvocationService {
           throw error;
         }
       }
+
+      delete baseEnv.AGLIT_MCP_BRIDGE_PORT;
+      delete baseEnv.AGLIT_MCP_BRIDGE_TOKEN;
+      delete baseEnv.AGLIT_MCP_BRIDGE_HOSTS;
+      delete baseEnv.AGLIT_MCP_BRIDGE_ENTRY_PATH;
+      delete baseEnv.AGLIT_MCP_ORIGINAL_PATH;
+      delete baseEnv.AGLIT_MCP_ORIGINAL_NODE;
 
       const displayCommand = `${commandExecutable} ${this.stringifyArgs(args)}`;
       return this.spawnInvocation({
@@ -737,6 +786,62 @@ export class ProviderInvocationService {
     return runtime === 'docker' ? 'docker' : 'podman';
   }
 
+  private prepareCodexState(sessionPath: string, homeDir: string): CodexStateSnapshot | null {
+    const hostCodexDir = path.join(homeDir, '.codex');
+    const hostCodexConfigDir = path.join(homeDir, '.config', 'codex');
+
+    if (!fsExistsSync(hostCodexDir) && !fsExistsSync(hostCodexConfigDir)) {
+      return null;
+    }
+
+    const stateRoot = path.join(sessionPath, '.codex-state');
+
+    try {
+      fs.rmSync(stateRoot, { recursive: true, force: true });
+      fs.mkdirSync(stateRoot, { recursive: true });
+
+      let codexHome: string | null = null;
+      let codexConfig: string | null = null;
+
+      if (fsExistsSync(hostCodexDir)) {
+        codexHome = path.join(stateRoot, '.codex');
+        fs.mkdirSync(codexHome, { recursive: true });
+        fs.cpSync(hostCodexDir, codexHome, { recursive: true });
+      }
+
+      if (fsExistsSync(hostCodexConfigDir)) {
+        codexConfig = path.join(stateRoot, '.config', 'codex');
+        fs.mkdirSync(path.dirname(codexConfig), { recursive: true });
+        fs.cpSync(hostCodexConfigDir, codexConfig, { recursive: true });
+      }
+
+      return { codexHome, codexConfig };
+    } catch (error) {
+      console.warn('⚠️ [ProviderInvocationService] Failed to prepare Codex CLI state for container:', error);
+      return null;
+    }
+  }
+
+  private persistCodexState(staged: CodexStateSnapshot | null, homeDir: string): void {
+    if (!staged) {
+      return;
+    }
+
+    try {
+      if (staged.codexHome && fsExistsSync(staged.codexHome)) {
+        const hostCodexDir = path.join(homeDir, '.codex');
+        fsCopyDir(staged.codexHome, hostCodexDir);
+      }
+
+      if (staged.codexConfig && fsExistsSync(staged.codexConfig)) {
+        const hostCodexConfigDir = path.join(homeDir, '.config', 'codex');
+        fsCopyDir(staged.codexConfig, hostCodexConfigDir);
+      }
+    } catch (error) {
+      console.warn('⚠️ [ProviderInvocationService] Failed to persist Codex CLI state back to host:', error);
+    }
+  }
+
   private async startMcpBridge(params: {
     agentId: string;
     sessionId: string;
@@ -749,7 +854,6 @@ export class ProviderInvocationService {
 
     const bridgeToken = randomUUID();
     const server = net.createServer();
-    const host = '127.0.0.1';
 
     await new Promise<void>((resolve, reject) => {
       const onError = (error: Error) => {
@@ -764,7 +868,7 @@ export class ProviderInvocationService {
 
       server.once('error', onError);
       server.once('listening', onListening);
-      server.listen(0, host);
+      server.listen(0, '0.0.0.0');
     });
 
     const address = server.address();
@@ -774,6 +878,9 @@ export class ProviderInvocationService {
     }
 
     const port = address.port;
+    console.log(
+      `🔌 [MCP Bridge] Listening on host ${address.address}:${port} for agent ${agentId} (session ${sessionId})`
+    );
     let child: ChildProcess | null = null;
     let activeSocket: net.Socket | null = null;
     let connectionHandled = false;
@@ -784,6 +891,8 @@ export class ProviderInvocationService {
         return;
       }
       connectionHandled = true;
+      const remoteAddress = `${socket.remoteAddress ?? 'unknown'}:${socket.remotePort ?? '??'}`;
+      console.log(`🔗 [MCP Bridge] Connection established from ${remoteAddress} for agent ${agentId}`);
       activeSocket = socket;
       socket.setNoDelay(true);
 
@@ -950,6 +1059,7 @@ export class ProviderInvocationService {
     provider: ProviderIdentifier;
     extraReadOnly?: string[];
     binaryPaths?: string[];
+    extraWritable?: Array<{ source: string; target: string }>;
   }): ContainerPlan {
     const {
       runtime,
@@ -961,7 +1071,8 @@ export class ProviderInvocationService {
       envInside,
       provider,
       extraReadOnly = [],
-      binaryPaths = []
+      binaryPaths = [],
+      extraWritable = []
     } = params;
 
     const containerImage = process.env.AGLIT_CLI_CONTAINER_IMAGE || 'docker.io/library/node:20-bullseye';
@@ -974,6 +1085,9 @@ export class ProviderInvocationService {
 
     const volumeArgs: string[] = [];
     const volumeSet = new Set<string>();
+    const writableTargetSet = new Set(
+      extraWritable.map(entry => path.resolve(entry.target))
+    );
 
     const addVolume = (source: string | null | undefined, target: string, mode: 'ro' | 'rw') => {
       if (!source) {
@@ -1010,13 +1124,23 @@ export class ProviderInvocationService {
 
     const hostCodexDir = path.join(homeDir, '.codex');
     const hostCodexConfigDir = path.join(homeDir, '.config', 'codex');
+    const codexTarget = path.join(containerHome, '.codex');
+    const codexConfigTarget = path.join(containerHome, '.config', 'codex');
 
-    addVolume(hostCodexConfigDir, path.join(containerHome, '.config', 'codex'), 'rw');
+    if (!writableTargetSet.has(path.resolve(codexConfigTarget))) {
+      addVolume(hostCodexConfigDir, codexConfigTarget, 'rw');
+    }
     addVolume(path.join(homeDir, '.claude.json'), path.join(containerHome, '.claude.json'), 'rw');
     addVolume(path.join(homeDir, '.anthropic'), path.join(containerHome, '.anthropic'), 'rw');
+    addVolume(path.join(homeDir, '.claude'), path.join(containerHome, '.claude'), 'rw');
     addVolume(path.join(homeDir, '.aglit-ai'), path.join(containerHome, '.aglit-ai'), 'rw');
-    addVolume(hostCodexDir, path.join(containerHome, '.codex'), 'rw');
-    // No secondary mount into .config/codex; avoid duplicate destinations
+    if (!writableTargetSet.has(path.resolve(codexTarget))) {
+      addVolume(hostCodexDir, codexTarget, 'rw');
+    }
+
+    for (const entry of extraWritable) {
+      addVolume(entry.source, entry.target, 'rw');
+    }
 
     const envForContainer: NodeJS.ProcessEnv = { ...envInside };
 
