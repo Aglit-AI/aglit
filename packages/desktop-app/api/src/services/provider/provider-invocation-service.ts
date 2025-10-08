@@ -200,10 +200,7 @@ export class ProviderInvocationService {
 
     if (provider === 'claude') {
       const claudeCliHostPath = PathManager.getClaudeCliPath();
-      const claudeCliExecPath = requirement.useContainer
-        ? this.mapPathIntoContainer(claudeCliHostPath)
-        : claudeCliHostPath;
-      const args = [claudeCliExecPath, '--dangerously-skip-permissions', ...providerArgs];
+      const args = [claudeCliHostPath, '--dangerously-skip-permissions', ...providerArgs];
       if (prompt !== undefined) {
         args.push(prompt);
       }
@@ -223,7 +220,16 @@ export class ProviderInvocationService {
           commandArgs: args,
           envInside: baseEnv,
           provider,
-          extraReadOnly: [claudeCliHostPath, path.dirname(claudeCliHostPath), appPath]
+          extraReadOnly: [
+            claudeCliHostPath,
+            path.dirname(claudeCliHostPath),
+            path.join(appPath, 'node_modules', '.bin'),
+            appPath
+          ],
+          binaryPaths: [
+            path.dirname(claudeCliHostPath),
+            path.join(appPath, 'node_modules', '.bin')
+          ]
         });
 
         return this.spawnInvocation({
@@ -257,11 +263,8 @@ export class ProviderInvocationService {
 
     if (provider === 'codex') {
       const codexCliHostPath = PathManager.getCodexCliPath();
-      const codexCliExecPath = requirement.useContainer
-        ? this.mapPathIntoContainer(codexCliHostPath)
-        : codexCliHostPath;
       const args = [
-        codexCliExecPath,
+        codexCliHostPath,
         'exec',
         '--skip-git-repo-check',
         '--dangerously-bypass-approvals-and-sandbox',
@@ -287,7 +290,16 @@ export class ProviderInvocationService {
           commandArgs: args,
           envInside: baseEnv,
           provider,
-          extraReadOnly: [codexCliHostPath, path.dirname(codexCliHostPath), appPath]
+          extraReadOnly: [
+            codexCliHostPath,
+            path.dirname(codexCliHostPath),
+            path.join(appPath, 'node_modules', '.bin'),
+            appPath
+          ],
+          binaryPaths: [
+            path.dirname(codexCliHostPath),
+            path.join(appPath, 'node_modules', '.bin')
+          ]
         });
 
         return this.spawnInvocation({
@@ -634,27 +646,6 @@ export class ProviderInvocationService {
     return runtime === 'docker' ? 'docker' : 'podman';
   }
 
-  private mapPathIntoContainer(target: string, containerHome: string = '/root'): string {
-    if (!target) {
-      return target;
-    }
-
-    const homeDir = os.homedir();
-    if (!homeDir) {
-      return target;
-    }
-
-    const normalizedHome = path.resolve(homeDir);
-    const normalizedTarget = path.resolve(target);
-
-    if (normalizedTarget.startsWith(normalizedHome)) {
-      const relative = path.relative(normalizedHome, normalizedTarget);
-      return path.join(containerHome, relative);
-    }
-
-    return target;
-  }
-
   private buildContainerPlan(params: {
     runtime: 'podman' | 'docker';
     sessionId: string;
@@ -665,6 +656,7 @@ export class ProviderInvocationService {
     envInside: NodeJS.ProcessEnv;
     provider: ProviderIdentifier;
     extraReadOnly?: string[];
+    binaryPaths?: string[];
   }): ContainerPlan {
     const {
       runtime,
@@ -675,7 +667,8 @@ export class ProviderInvocationService {
       commandArgs,
       envInside,
       provider,
-      extraReadOnly = []
+      extraReadOnly = [],
+      binaryPaths = []
     } = params;
 
     const containerImage = process.env.AGLIT_CLI_CONTAINER_IMAGE || 'docker.io/library/node:20-bullseye';
@@ -702,8 +695,7 @@ export class ProviderInvocationService {
         return;
       }
       volumeSet.add(key);
-      const containerTarget = this.mapPathIntoContainer(target, containerHome);
-      volumeArgs.push('-v', `${resolvedSource}:${containerTarget}${mode === 'ro' ? ':ro' : ':rw'}`);
+      volumeArgs.push('-v', `${resolvedSource}:${target}${mode === 'ro' ? ':ro' : ':rw'}`);
     };
 
     addVolume(normalizedSessionPath, '/session', 'rw');
@@ -741,7 +733,27 @@ export class ProviderInvocationService {
     envForContainer.XDG_CACHE_HOME = path.join(containerHome, '.cache');
 
     // Provide a sane default PATH for Linux containers if the host PATH contains macOS-specific entries
-    envForContainer.PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+    const defaultPathEntries = [
+      '/usr/local/sbin',
+      '/usr/local/bin',
+      '/usr/sbin',
+      '/usr/bin',
+      '/sbin',
+      '/bin'
+    ];
+
+    const existingPathEntries = (envForContainer.PATH || '')
+      .split(':')
+      .map(entry => entry.trim())
+      .filter(Boolean);
+
+    const combinedPathSet = new Set<string>([...defaultPathEntries, ...existingPathEntries]);
+    for (const entry of binaryPaths) {
+      if (typeof entry === 'string' && entry.trim().length > 0) {
+        combinedPathSet.add(entry);
+      }
+    }
+    envForContainer.PATH = Array.from(combinedPathSet).join(':');
 
     const envArgs: string[] = [];
     for (const [key, value] of Object.entries(envForContainer)) {

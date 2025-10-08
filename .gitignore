@@ -1,3 +1,4 @@
+*tsconfig.tsbuildinfo
 packages/public-api/wrangler.toml
 stripe
 node_modules
