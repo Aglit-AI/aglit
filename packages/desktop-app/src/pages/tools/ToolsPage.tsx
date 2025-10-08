@@ -879,8 +879,22 @@ export function ToolsPage() {
     return undefined;
   }, [saveStatus]);
 
+  const dedupedTools = useMemo(() => {
+    const seen = new Set<string>();
+    const result: ExtendedToolListItem[] = [];
+
+    for (const tool of tools) {
+      const dedupeKey = tool.id ?? `${tool.providerId ?? 'unknown'}::${tool.name ?? ''}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      result.push(tool);
+    }
+
+    return result;
+  }, [tools]);
+
   const filteredTools = useMemo(() => {
-    let filtered = [...tools];
+    let filtered = [...dedupedTools];
 
     // Filter by category if not 'all'
     if (filter !== 'all') {
@@ -913,7 +927,7 @@ export function ToolsPage() {
     }
 
     return filtered;
-  }, [tools, filter, searchQuery]);
+  }, [dedupedTools, filter, searchQuery]);
 
   // Group filtered tools by category
   const groupedTools = useMemo(() => {
