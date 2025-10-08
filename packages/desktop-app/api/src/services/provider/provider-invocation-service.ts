@@ -250,18 +250,16 @@ export class ProviderInvocationService {
             commandArgs: args,
             envInside: baseEnv,
             provider,
-            extraReadOnly: [
-              claudeCliHostPath,
-              path.dirname(claudeCliHostPath),
-              path.join(appPath, 'node_modules', '.bin'),
-              appPath,
-              mcpBridgeEntryPath,
-              path.dirname(mcpBridgeEntryPath)
-            ],
-            binaryPaths: [
-              path.dirname(claudeCliHostPath),
-              path.join(appPath, 'node_modules', '.bin')
-            ]
+          extraReadOnly: [
+            claudeCliHostPath,
+            path.dirname(claudeCliHostPath),
+            appPath,
+            mcpBridgeEntryPath,
+            path.dirname(mcpBridgeEntryPath)
+          ],
+          binaryPaths: [
+            path.dirname(claudeCliHostPath)
+          ]
           });
 
           const cleanup = async () => {
@@ -360,18 +358,16 @@ export class ProviderInvocationService {
             commandArgs: args,
             envInside: baseEnv,
             provider,
-            extraReadOnly: [
-              codexCliHostPath,
-              path.dirname(codexCliHostPath),
-              path.join(appPath, 'node_modules', '.bin'),
-              appPath,
-              mcpBridgeEntryPath,
-              path.dirname(mcpBridgeEntryPath)
-            ],
-            binaryPaths: [
-              path.dirname(codexCliHostPath),
-              path.join(appPath, 'node_modules', '.bin')
-            ]
+          extraReadOnly: [
+            codexCliHostPath,
+            path.dirname(codexCliHostPath),
+            appPath,
+            mcpBridgeEntryPath,
+            path.dirname(mcpBridgeEntryPath)
+          ],
+          binaryPaths: [
+            path.dirname(codexCliHostPath)
+          ]
           });
 
           const cleanup = async () => {
@@ -1012,11 +1008,15 @@ export class ProviderInvocationService {
       addVolume(resolved, resolved, 'ro');
     }
 
-    addVolume(path.join(homeDir, '.config', 'codex'), path.join(homeDir, '.config', 'codex'), 'rw');
-    addVolume(path.join(homeDir, '.claude.json'), path.join(homeDir, '.claude.json'), 'rw');
-    addVolume(path.join(homeDir, '.anthropic'), path.join(homeDir, '.anthropic'), 'rw');
-    addVolume(path.join(homeDir, '.aglit-ai'), path.join(homeDir, '.aglit-ai'), 'rw');
-    addVolume(path.join(homeDir, '.codex'), path.join(homeDir, '.codex'), 'rw');
+    const hostCodexDir = path.join(homeDir, '.codex');
+    const hostCodexConfigDir = path.join(homeDir, '.config', 'codex');
+
+    addVolume(hostCodexConfigDir, path.join(containerHome, '.config', 'codex'), 'rw');
+    addVolume(path.join(homeDir, '.claude.json'), path.join(containerHome, '.claude.json'), 'rw');
+    addVolume(path.join(homeDir, '.anthropic'), path.join(containerHome, '.anthropic'), 'rw');
+    addVolume(path.join(homeDir, '.aglit-ai'), path.join(containerHome, '.aglit-ai'), 'rw');
+    addVolume(hostCodexDir, path.join(containerHome, '.codex'), 'rw');
+    // No secondary mount into .config/codex; avoid duplicate destinations
 
     const envForContainer: NodeJS.ProcessEnv = { ...envInside };
 
