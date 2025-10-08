@@ -715,17 +715,17 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
           invocationHandle.kill(signal);
         };
 
-        if (streamId) {
-          registerProviderInvocation(streamId, {
-            process: { kill: invocationHandle.kill },
-            agentId,
-            startTime: Date.now(),
-            sessionId: actualSessionId,
-            writeEvent: safeWrite,
-            terminate: terminateChild
-          });
-          console.log(`📦 [ProviderInvocationRouter] Stored CLI process for streamId: ${streamId}`);
-        }
+        const registryStreamId = streamId || `provider-invocations:${actualSessionId}`;
+
+        registerProviderInvocation(registryStreamId, {
+          process: { kill: invocationHandle.kill },
+          agentId,
+          startTime: Date.now(),
+          sessionId: actualSessionId,
+          writeEvent: safeWrite,
+          terminate: terminateChild
+        });
+        console.log(`📦 [ProviderInvocationRouter] Stored CLI process for streamId: ${registryStreamId}`);
 
         invocationHandle.onExit((code, signal) => {
           childExitCode = typeof code === 'number' ? code : null;
@@ -1512,10 +1512,8 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
 
         // Handle completion
         invocationHandle.onExit((code: number | null, signal: NodeJS.Signals | null) => {
-          if (streamId) {
-            unregisterProviderInvocation(streamId);
-            console.log(`🧹 [ProviderInvocationRouter] Cleaned up CLI process for streamId: ${streamId}`);
-          }
+          unregisterProviderInvocation(registryStreamId);
+          console.log(`🧹 [ProviderInvocationRouter] Cleaned up CLI process for streamId: ${registryStreamId}`);
 
           childExitCode = code;
           childExitSignal = signal;

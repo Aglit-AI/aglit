@@ -205,13 +205,15 @@ export class ProviderInvocationService {
         args.push(prompt);
       }
 
+      const commandExecutable = requirement.useContainer ? 'node' : nodeExecutable;
+
       if (requirement.useContainer) {
         const plan = this.buildContainerPlan({
           runtime: requirement.runtime,
           sessionId,
           sessionPath,
           workingDirectory: cwd,
-          commandExecutable: nodeExecutable,
+          commandExecutable,
           commandArgs: args,
           envInside: baseEnv,
           provider,
@@ -232,10 +234,10 @@ export class ProviderInvocationService {
         });
       }
 
-      const displayCommand = `${nodeExecutable} ${this.stringifyArgs(args)}`;
+      const displayCommand = `${commandExecutable} ${this.stringifyArgs(args)}`;
       return this.spawnInvocation({
         provider,
-        command: nodeExecutable,
+        command: commandExecutable,
         args,
         env: baseEnv,
         cwd,
@@ -261,13 +263,15 @@ export class ProviderInvocationService {
         args.push(prompt);
       }
 
+      const commandExecutable = requirement.useContainer ? 'node' : nodeExecutable;
+
       if (requirement.useContainer) {
         const plan = this.buildContainerPlan({
           runtime: requirement.runtime,
           sessionId,
           sessionPath,
           workingDirectory: cwd,
-          commandExecutable: nodeExecutable,
+          commandExecutable,
           commandArgs: args,
           envInside: baseEnv,
           provider,
@@ -288,10 +292,10 @@ export class ProviderInvocationService {
         });
       }
 
-      const displayCommand = `${nodeExecutable} ${this.stringifyArgs(args)}`;
+      const displayCommand = `${commandExecutable} ${this.stringifyArgs(args)}`;
       return this.spawnInvocation({
         provider,
-        command: nodeExecutable,
+        command: commandExecutable,
         args,
         env: baseEnv,
         cwd,
@@ -671,8 +675,10 @@ export class ProviderInvocationService {
     addVolume(cwd, '/session/workspace', 'rw');
     addVolume(PathManager.getAppInstallationPath(), PathManager.getAppInstallationPath(), 'ro');
 
-    const nodeDir = path.dirname(commandExecutable);
-    addVolume(nodeDir, nodeDir, 'ro');
+    if (path.isAbsolute(commandExecutable)) {
+      const nodeDir = path.dirname(commandExecutable);
+      addVolume(nodeDir, nodeDir, 'ro');
+    }
 
     for (const entry of extraReadOnly) {
       if (!entry) {
