@@ -17,6 +17,7 @@ interface APIRequest {
   rawResponse?: boolean;
 }
 
+
 /**
  * Unified API service that automatically chooses between IPC (Electron) and REST (web)
  * based on the environment, without the calling code needing to know.
@@ -242,6 +243,7 @@ class UnifiedAPIService {
       throw restError;
     }
   }
+
 
   async openExternal(url: string): Promise<void> {
     if (this.isElectron()) {

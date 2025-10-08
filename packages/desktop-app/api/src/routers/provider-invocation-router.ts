@@ -1,6 +1,5 @@
 import * as crypto from 'crypto';
 import { Request, Response } from 'express';
-import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
@@ -9,13 +8,90 @@ import { AgentConfig, PathManager } from '@aglit-ai/types';
 
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { ProviderInvocationHandle, ProviderInvocationService } from '../services/provider/provider-invocation-service';
 import {
-  registerProviderInvocation,
-  unregisterProviderInvocation,
-  updateProviderInvocation
-} from './provider-invocation-registry';
+  ProviderInvocationHandle, ProviderInvocationService, registerProviderInvocation,
+  unregisterProviderInvocation
+} from '../services/provider/provider-invocation-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+
+interface CodexToolExecutionState {
+  id: string;
+  toolName: string;
+  arguments: Record<string, any>;
+  startedAtIso?: string;
+  completedAtIso?: string;
+  waitingForResult?: boolean;
+  collectingResult?: boolean;
+  resultLines: string[];
+  isError?: boolean;
+  fileName?: string;
+  filePath?: string;
+}
+
+const ansiRegex = /[\u001B\u009B][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
+
+const stripAnsi = (value: string): string => value.replace(ansiRegex, '');
+
+const extractFinalCodexMessage = (rawOutput: string): string => {
+  if (!rawOutput) {
+    return '';
+  }
+
+  const normalized = rawOutput.replace(/\r/g, '');
+  const lines = normalized.split('\n');
+  let lastPromptIndex = -1;
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const sanitized = stripAnsi(lines[index]).trim();
+    if (sanitized.endsWith('codex')) {
+      lastPromptIndex = index;
+    }
+  }
+
+  if (lastPromptIndex === -1) {
+    return stripAnsi(normalized).trim();
+  }
+
+  const collected: string[] = [];
+  let collecting = false;
+
+  for (let cursor = lastPromptIndex + 1; cursor < lines.length; cursor += 1) {
+    const originalLine = lines[cursor];
+    const sanitized = stripAnsi(originalLine);
+    const trimmed = sanitized.trim();
+
+    if (!collecting) {
+      if (!trimmed) {
+        continue;
+      }
+
+      if (/^\[/.test(trimmed)) {
+        break;
+      }
+
+      if (/^-+$/.test(trimmed)) {
+        continue;
+      }
+
+      collected.push(sanitized.trimEnd());
+      collecting = true;
+      continue;
+    }
+
+    if (/^\[/.test(trimmed)) {
+      break;
+    }
+
+    collected.push(sanitized.trimEnd());
+  }
+
+  if (collected.length === 0) {
+    return stripAnsi(normalized).trim();
+  }
+
+  const result = collected.join('\n');
+  return result.replace(/[\s\u00A0]+$/, '');
+};
 
 export interface ProviderInvocationRouterDependencies {
   agentManagementService?: AgentManagementService;
@@ -1078,44 +1154,7 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
         let jsonLineBuffer = '';
 
         // Stream stdout chunks in real-time (now parsing JSON events)
-        const shouldEmitCodexOutput = (value: string) => {
-          const trimmed = value.trim();
-          if (!trimmed) {
-            return false;
-          }
-
-          if (STATUS_LINE_REGEX.test(trimmed)) {
-            return false;
-          }
-
-          const ignoredPrefixes = [
-            'OpenAI Codex',
-            'workdir:',
-            'model:',
-            'provider:',
-            'approval:',
-            'sandbox:',
-            'reasoning effort:',
-            'reasoning summaries:',
-          ];
-
-          if (ignoredPrefixes.some(prefix => trimmed.startsWith(prefix))) {
-            return false;
-          }
-
-          if (
-            trimmed.includes('[FileStorageManager]') ||
-            trimmed.includes('[AgentManagement]')
-          ) {
-            return false;
-          }
-
-          if (!trimmed.includes('[20')) {
-            return false;
-          }
-
-          return true;
-        };
+        const shouldEmitCodexOutput = (value: string) => Boolean(value.trim());
 
         const handleStdoutChunk = (rawChunk: string) => {
           const strippedChunk = stripAnsi(rawChunk);
@@ -1140,25 +1179,25 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
 
             // Skip non-JSON lines (stderr debug messages, etc)
             if (!line.startsWith('{')) {
-              console.log('📤 [Non-JSON output]', line);
+              console.warn('📤 [Skipping Non-JSON output]', line);
 
-              if (isCodexProvider && shouldEmitCodexOutput(line)) {
-                const normalizedLine = line.replace(/\u001b\[[0-9;]*m/g, '');
-                assistantOutput = assistantOutput
-                  ? `${assistantOutput}${assistantOutput.endsWith('\n') ? '' : '\n'}${normalizedLine}`
-                  : normalizedLine;
+              // if (isCodexProvider && shouldEmitCodexOutput(line)) {
+              //   const normalizedLine = line.replace(/\u001b\[[0-9;]*m/g, '');
+              //   assistantOutput = assistantOutput
+              //     ? `${assistantOutput}${assistantOutput.endsWith('\n') ? '' : '\n'}${normalizedLine}`
+              //     : normalizedLine;
 
-                safeWrite({
-                  type: 'message_added',
-                  message: {
-                    role: 'assistant',
-                    content: normalizedLine,
-                    timestamp: new Date(),
-                  },
-                });
-              }
+              //   safeWrite({
+              //     type: 'message_added',
+              //     message: {
+              //       role: 'assistant',
+              //       content: normalizedLine,
+              //       timestamp: new Date(),
+              //     },
+              //   });
+              // }
 
-              newlineIndex = jsonLineBuffer.indexOf('\n');
+              // newlineIndex = jsonLineBuffer.indexOf('\n');
               continue;
             }
 
@@ -1409,7 +1448,7 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
 
         // Stream stderr chunks in real-time
         invocationHandle.stderr.on('data', (data: string | Buffer) => {
-          if (usePtyForClaude) {
+          if (effectiveProvider === 'claude' && invocationHandle.usePty) {
             return;
           }
           const rawErrorChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
@@ -1497,7 +1536,7 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
           }
 
           if (isClaudeProvider) {
-            const snapshot = (pendingClaudeSnapshot || removeStatusLines(claudeBuffer).trim()) ?? '';
+            const snapshot = (pendingClaudeSnapshot || stripAnsi(claudeBuffer).trim()) ?? '';
             if (snapshot && snapshot !== lastClaudeThinkingSnapshot) {
               lastClaudeThinkingSnapshot = snapshot;
               safeWrite({ type: 'thinking_full_replace', data: snapshot, provider: effectiveProvider });
@@ -1531,7 +1570,7 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
             const finalMessage = extractFinalCodexMessage(assistantOutput);
             if (finalMessage) {
               assistantResponse = finalMessage;
-              const finalForEvent = removeStatusLines(finalMessage).replace(/[\s\u00A0]+$/, '');
+              const finalForEvent = stripAnsi(finalMessage).replace(/[\s\u00A0]+$/, '');
               if (finalForEvent.trim()) {
                 safeWrite({ type: 'output', data: `${finalForEvent}\n` });
               }
@@ -1620,5 +1659,5 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
     }
   ]);
 
-  return baseRouter;
+  return baseRouter.getRouter();
 }

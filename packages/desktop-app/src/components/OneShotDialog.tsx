@@ -7,6 +7,7 @@ import { SessionConversation } from '@aglit-ai/types';
 import { Sparkles, X } from 'lucide-react';
 
 import api from '../hooks/api';
+import { streamProviderInvocation } from '../hooks/useProviderInvocationStream';
 import { useToast } from '../hooks/useToast';
 import { useAgentStore } from '../stores/agentStore';
 import { ensureAskPrefix } from '../utils/messagePrefix';
@@ -165,139 +166,129 @@ export function OneShotDialog({
       setCurrentSession(streamingSession);
       setShowSessionViewer(true);
 
-      // Call backend to execute one-shot
-      const url = `http://localhost:49117/agents/${agentId}/execute-one-shot`;
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
+      let completedSessionId: string | null = null;
+      let streamingAccumulator = '';
+      let streamError: Error | null = null;
+
+      const processEvent = (event: any) => {
+        if (!event || typeof event !== 'object') {
+          return;
+        }
+
+        const eventType = typeof event.type === 'string' ? event.type : '';
+
+        if (eventType === 'output' || eventType === 'error_output' || eventType === 'stdout' || eventType === 'stderr') {
+          const chunk =
+            typeof event.data === 'string'
+              ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+              : '';
+          if (chunk) {
+            streamingAccumulator += chunk;
+            setStreamingOutput(streamingAccumulator);
+            setCurrentSession(prev =>
+              prev
+                ? {
+                    ...prev,
+                    lastActivity: new Date(),
+                  }
+                : null
+            );
+          }
+          return;
+        }
+
+        if (eventType === 'tool_start') {
+          console.log('🔧 [OneShotDialog] Tool execution started:', event.data);
+          setCurrentSession(prev =>
+            prev
+              ? {
+                  ...prev,
+                  toolExecutions: [
+                    ...(prev.toolExecutions || []),
+                    {
+                      id: event.data.id,
+                      toolName: event.data.toolName,
+                      arguments: event.data.arguments,
+                      result: null,
+                      isError: false,
+                      timestamp: new Date(event.data.timestamp),
+                      filePath: '',
+                      duration: undefined,
+                    },
+                  ],
+                  lastActivity: new Date(),
+                }
+              : null
+          );
+          return;
+        }
+
+        if (eventType === 'tool_complete') {
+          console.log('✅ [OneShotDialog] Tool execution completed:', event.data);
+          setCurrentSession(prev => {
+            if (!prev) return null;
+            const toolExecutions = [...(prev.toolExecutions || [])];
+            const toolIndex = toolExecutions.findIndex(t => t.id === event.data.id);
+            if (toolIndex !== -1) {
+              toolExecutions[toolIndex] = {
+                ...toolExecutions[toolIndex],
+                result: event.data.result,
+                isError: event.data.isError,
+                fullToolData: event.data.fullToolData,
+              };
+            }
+            return {
+              ...prev,
+              toolExecutions,
+              lastActivity: new Date(),
+            };
+          });
+          return;
+        }
+
+        if (eventType === 'complete') {
+          completedSessionId = typeof event.sessionId === 'string' && event.sessionId
+            ? event.sessionId
+            : initializedSessionId;
+          console.log('✅ [OneShotDialog] One-shot execution completed', event);
+          if (provider === 'codex') {
+            setStreamingOutput('');
+          }
+          return;
+        }
+
+        if (eventType === 'error') {
+          const message = typeof event.error === 'string' ? event.error : 'Unknown provider error';
+          streamError = new Error(message);
+          console.warn('⚠️ [OneShotDialog] Provider invocation error event:', event);
+          return;
+        }
+      };
+
+      const streamController = new AbortController();
+      setAbortController(streamController);
+
+      await streamProviderInvocation({
+        agentId,
+        body: {
           provider,
           query: prefixedQuery,
           sessionId: initializedSessionId,
-        }),
-        signal: controller.signal,
+          ...(initializedModel ? { model: initializedModel } : {}),
+        },
+        signal: streamController.signal,
+        onEvent: payload => {
+          try {
+            const event = typeof payload === 'string' ? JSON.parse(payload) : payload;
+            processEvent(event);
+          } catch (error) {
+            console.warn('⚠️ [OneShotDialog] Provider invocation event error:', error);
+          }
+        },
       });
 
-      if (!response.ok || !response.body) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-      }
-
-      // Stream the response and update session in real-time
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let completedSessionId: string | null = null;
-      let streamingAccumulator = '';
-
-      console.log('📡 [OneShotDialog] Starting to read SSE stream');
-
-      while (true) {
-        const { done, value } = await reader.read();
-
-        if (done) {
-          console.log('📡 [OneShotDialog] Stream ended');
-          break;
-        }
-
-        buffer += decoder.decode(value, { stream: true });
-        const segments = buffer.split('\n\n');
-        buffer = segments.pop() || '';
-
-        for (const segment of segments) {
-          const trimmedSegment = segment.trim();
-          if (!trimmedSegment.startsWith('data: ')) {
-            continue;
-          }
-
-          const payload = trimmedSegment.slice(6);
-
-          if (!payload) {
-            continue;
-          }
-
-          try {
-            const event = JSON.parse(payload);
-
-            if (event.type === 'output' || event.type === 'error_output') {
-              // Append output to streaming display
-              const normalizedChunk =
-                typeof event.data === 'string'
-                  ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-                  : '';
-              streamingAccumulator += normalizedChunk;
-              setStreamingOutput(streamingAccumulator);
-
-              // Don't add assistant message yet - wait for final session load
-              // This prevents timestamp ordering issues with tool executions
-              setCurrentSession(prev =>
-                prev
-                  ? {
-                      ...prev,
-                      lastActivity: new Date(),
-                    }
-                  : null
-              );
-            } else if (event.type === 'tool_start') {
-              // Add tool execution to the session (in progress)
-              console.log('🔧 [OneShotDialog] Tool execution started:', event.data);
-              setCurrentSession(prev =>
-                prev
-                  ? {
-                      ...prev,
-                      toolExecutions: [
-                        ...(prev.toolExecutions || []),
-                        {
-                          id: event.data.id,
-                          toolName: event.data.toolName,
-                          arguments: event.data.arguments,
-                          result: null,
-                          isError: false,
-                          timestamp: new Date(event.data.timestamp),
-                          filePath: '',
-                          duration: undefined,
-                        },
-                      ],
-                      lastActivity: new Date(),
-                    }
-                  : null
-              );
-            } else if (event.type === 'tool_complete') {
-              // Update tool execution with result
-              console.log('✅ [OneShotDialog] Tool execution completed:', event.data);
-              setCurrentSession(prev => {
-                if (!prev) return null;
-                const toolExecutions = [...(prev.toolExecutions || [])];
-                const toolIndex = toolExecutions.findIndex(t => t.id === event.data.id);
-                if (toolIndex !== -1) {
-                  toolExecutions[toolIndex] = {
-                    ...toolExecutions[toolIndex],
-                    result: event.data.result,
-                    isError: event.data.isError,
-                    // Store full tool data (request + response + metadata) for raw JSON view
-                    fullToolData: event.data.fullToolData,
-                  };
-                }
-                return {
-                  ...prev,
-                  toolExecutions,
-                  lastActivity: new Date(),
-                };
-              });
-            } else if (event.type === 'complete') {
-              completedSessionId = event.sessionId;
-              console.log('✅ [OneShotDialog] One-shot execution completed', event);
-              if (provider === 'codex') {
-                setStreamingOutput('');
-              }
-            } else if (event.type === 'error') {
-              throw new Error(event.error);
-            }
-          } catch (e) {
-            console.warn('⚠️ [OneShotDialog] Failed to parse SSE event:', segment, e);
-          }
-        }
+      if (streamError) {
+        throw streamError;
       }
 
       console.log('📡 [OneShotDialog] Stream processing complete. Session ID:', completedSessionId);

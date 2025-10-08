@@ -17,6 +17,7 @@ import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
 import { SessionViewerDialog } from '../../../../components/SessionViewerDialog';
 import { FlexibleTabs } from '../../../../components/layouts/FlexibleTabs';
+import api from '../../../../hooks/api';
 import { Agent } from '../../../../stores/agentStore';
 import { useSessionNavigationStore } from '../../../../stores/sessionNavigationStore';
 
@@ -124,15 +125,11 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
 
   const fetchSessionData = useCallback(async (sessionId: string, agentId: string) => {
     try {
-      const response = await fetch(
-        `http://localhost:49117/sessions/${sessionId}?agentId=${agentId}`
-      );
-      if (!response.ok) {
-        console.warn('[AgentEvaluation] Session fetch failed with status', response.status);
-        return null;
-      }
-      const data = await response.json();
-      return data.conversation as SessionConversation;
+      const data = await api.call<{ conversation?: SessionConversation }>({
+        method: 'GET',
+        path: `/sessions/${sessionId}?agentId=${agentId}`,
+      });
+      return data?.conversation ?? null;
     } catch (error) {
       console.error('[AgentEvaluation] Failed to fetch session:', error);
       return null;
@@ -175,43 +172,43 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
     const fetchEvaluations = async () => {
       try {
         console.log('[AgentEvaluation] Fetching evaluations for agent:', agent.id);
-        const response = await fetch(
-          `http://localhost:49117/agents/${agent.id}/evaluations?includeAddressed=true`
-        );
-        console.log('[AgentEvaluation] Response status:', response.status);
-        if (response.ok) {
-          const data = await response.json();
-          console.log('[AgentEvaluation] Received evaluation data:', data);
-          setEvaluationData(data);
+        const data = await api.call<{
+          evaluations: any[];
+          summary?: { total: number; unaddressed: number; addressed: number };
+        }>({
+          method: 'GET',
+          path: `/agents/${agent.id}/evaluations?includeAddressed=true`,
+        });
+        console.log('[AgentEvaluation] Received evaluation data:', data);
+        setEvaluationData({
+          evaluations: data.evaluations || [],
+          summary: data.summary || { total: 0, unaddressed: 0, addressed: 0 },
+        });
 
-          // Fetch session errors for each evaluation that has a sessionId
-          const errorsMap: Record<string, any> = {};
-          for (const evaluation of data.evaluations) {
-            if (evaluation.metadata?.sessionId && evaluation.metadata?.agentId) {
-              try {
-                const errorResponse = await fetch(
-                  `http://localhost:49117/sessions/${evaluation.metadata.sessionId}/errors?agentId=${evaluation.metadata.agentId}`
-                );
-                if (errorResponse.ok) {
-                  const errorData = await errorResponse.json();
-                  errorsMap[evaluation.id] = errorData;
-                }
-              } catch (error) {
-                console.warn(
-                  `[AgentEvaluation] Failed to fetch errors for session ${evaluation.metadata.sessionId}:`,
-                  error
-                );
-              }
+        const errorsMap: Record<string, any> = {};
+        for (const evaluation of data.evaluations) {
+          if (evaluation.metadata?.sessionId && evaluation.metadata?.agentId) {
+            try {
+              const errorData = await api.call<any>({
+                method: 'GET',
+                path: `/sessions/${evaluation.metadata.sessionId}/errors?agentId=${evaluation.metadata.agentId}`,
+              });
+              errorsMap[evaluation.id] = errorData;
+            } catch (error) {
+              console.warn(
+                `[AgentEvaluation] Failed to fetch errors for session ${evaluation.metadata.sessionId}:`,
+                error
+              );
             }
           }
-          setSessionErrors(errorsMap);
         }
+        setSessionErrors(errorsMap);
       } catch (error) {
         console.error('[AgentEvaluation] Failed to fetch evaluations:', error);
       }
     };
 
-    fetchEvaluations();
+    void fetchEvaluations();
   }, [agent?.id]);
 
   const evaluationEntries = useMemo(() => {

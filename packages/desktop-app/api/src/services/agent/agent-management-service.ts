@@ -15,7 +15,7 @@ import {
 } from '@aglit-ai/types';
 import os from 'os';
 import path from 'path';
-import { emitEventToSession, killProcessBySessionId } from '../../routers/provider-invocation-registry';
+import { emitEventToSession, killProcessBySessionId } from '../provider/provider-invocation-service';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { ProviderTool } from '../tool/tool-provider-types';

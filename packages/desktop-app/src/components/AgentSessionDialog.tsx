@@ -12,6 +12,7 @@ import {
 import { Play } from 'lucide-react';
 
 import api from '../hooks/api';
+import { streamProviderInvocation } from '../hooks/useProviderInvocationStream';
 import { useToast } from '../hooks/useToast';
 import { ToolTestModal } from '../pages/tools/ToolTestModal';
 import { useAgentStore } from '../stores/agentStore';
@@ -271,9 +272,6 @@ function AgentQuickTestModal({
     };
 
     const cleanup = () => {
-      if (activeStreamId && window.electronAPI?.agentSessions) {
-        window.electronAPI.agentSessions.removeExecuteOneShotListeners(activeStreamId);
-      }
       if (abortControllerRef.current) {
         abortControllerRef.current = null;
       }
@@ -281,87 +279,29 @@ function AgentQuickTestModal({
     };
 
     try {
-      const electronAPI = typeof window !== 'undefined' ? window.electronAPI : undefined;
-      const hasIpc = Boolean(electronAPI?.agentSessions?.executeOneShot);
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
-      if (hasIpc) {
-        const streamId = `agents:quick-test:${crypto.randomUUID()}`;
-        setActiveStreamId(streamId);
-
-        const unsubscribe = electronAPI!.agentSessions.onExecuteOneShotStream(streamId, payload => {
+      await streamProviderInvocation({
+        agentId: agent.id,
+        body: {
+          provider,
+          query: trimmed,
+        },
+        signal: controller.signal,
+        onStart: streamId => {
+          setActiveStreamId(streamId);
+        },
+        onEvent: payload => {
           try {
             processEvent(payload);
           } catch (eventError) {
             console.error('❌ [AgentQuickTestModal] Stream event error:', eventError);
             setError(eventError instanceof Error ? eventError.message : 'Unknown stream error');
           }
-        });
+        },
+      });
 
-        try {
-          await electronAPI!.agentSessions.executeOneShot({
-            agentId: agent.id,
-            provider,
-            query: trimmed,
-            streamId,
-          });
-        } finally {
-          electronAPI!.agentSessions.removeExecuteOneShotListeners(streamId);
-          if (typeof unsubscribe === 'function') {
-            unsubscribe();
-          }
-          setActiveStreamId(null);
-        }
-      } else {
-        const controller = new AbortController();
-        abortControllerRef.current = controller;
-        const response = await fetch(`http://localhost:49117/agents/${agent.id}/execute-one-shot`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ provider, query: trimmed }),
-          signal: controller.signal,
-        });
-
-        if (!response.ok || !response.body) {
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-        }
-
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) {
-            break;
-          }
-
-          buffer += decoder.decode(value, { stream: true });
-          const segments = buffer.split('\n\n');
-          buffer = segments.pop() || '';
-
-          for (const segment of segments) {
-            const trimmedSegment = segment.trim();
-            if (!trimmedSegment.startsWith('data: ')) {
-              continue;
-            }
-            const payload = trimmedSegment.slice(6);
-            if (!payload) continue;
-
-            try {
-              const event = JSON.parse(payload);
-              processEvent(event);
-            } catch (parseError) {
-              console.warn(
-                '⚠️ [AgentQuickTestModal] Failed to parse SSE event:',
-                segment,
-                parseError
-              );
-            }
-          }
-        }
-      }
     } catch (err: unknown) {
       console.error('❌ [AgentQuickTestModal] Test execution failed:', err);
       const errMessage = err instanceof Error ? err.message : 'Unexpected error during agent test.';
@@ -1802,7 +1742,7 @@ export function AgentSessionDialog({
           window.electronAPI.agentSessions.cancelExecuteOneShot(streamIdToCancel);
           window.electronAPI.agentSessions.removeExecuteOneShotListeners(streamIdToCancel);
         } catch (error) {
-          console.warn('⚠️ [AgentSessionDialog] Failed to cancel execute-one-shot stream:', error);
+          console.warn('⚠️ [AgentSessionDialog] Failed to cancel provider invocation stream:', error);
         }
       }
 
@@ -3007,134 +2947,51 @@ export function AgentSessionDialog({
           }
         };
 
-        const electronAPI = typeof window !== 'undefined' ? window.electronAPI : undefined;
-        const hasIpcExecuteOneShot = Boolean(electronAPI?.agentSessions?.executeOneShot);
+        const controller = new AbortController();
+        setAbortController(controller);
+        activeStreamingSessionIdRef.current = sessionToUse;
 
-        if (hasIpcExecuteOneShot) {
-          const streamId = `agents:execute-one-shot:${crypto.randomUUID()}`;
-          setActiveStreamId(streamId);
-          activeStreamingSessionIdRef.current = sessionToUse;
-          markSessionActive(sessionToUse, { streamId });
-          console.log('📡 [AgentSessionDialog] markSessionActive stream start', {
+        await streamProviderInvocation({
+          agentId,
+          body: {
+            provider: effectiveProvider,
+            query: messageContent,
             sessionId: sessionToUse,
-            streamId,
-          });
-
-          const unsubscribe = electronAPI!.agentSessions.onExecuteOneShotStream(
-            streamId,
-            (payload: any) => {
-              try {
-                processEvent(payload, { throwOnError: false });
-              } catch (eventError) {
-                console.warn(
-                  '⚠️ [AgentSessionDialog] IPC stream event handling error:',
-                  eventError
-                );
+            ...(effectiveModel ? { model: effectiveModel } : {}),
+            suppressUserMessageLog: !shouldRecordUser,
+          },
+          signal: controller.signal,
+          onStart: streamId => {
+            const effectiveStreamId = streamId || `sse:${sessionToUse}:${Date.now()}`;
+            setActiveStreamId(effectiveStreamId);
+            markSessionActive(sessionToUse, { streamId: effectiveStreamId });
+            streamCleanupRef.current = () => {
+              if (!controller.signal.aborted) {
+                controller.abort();
               }
+              markSessionActive(sessionToUse, { streamId: null });
+            };
+          },
+          onEvent: payload => {
+            try {
+              const event = typeof payload === 'string' ? JSON.parse(payload) : payload;
+              processEvent(event, { throwOnError: false });
+            } catch (eventError) {
+              console.warn('⚠️ [AgentSessionDialog] Provider invocation event error:', eventError);
             }
-          );
+          },
+        });
 
-          streamCleanupRef.current = () => {
-            electronAPI!.agentSessions.removeExecuteOneShotListeners(streamId);
-            if (typeof unsubscribe === 'function') {
-              unsubscribe();
-            }
-          };
+        if (streamCleanupRef.current) {
+          streamCleanupRef.current = null;
+        }
 
-          try {
-            await electronAPI!.agentSessions.executeOneShot({
-              agentId,
-              provider: effectiveProvider,
-              query: messageContent,
-              sessionId: sessionToUse,
-              streamId,
-              suppressUserMessageLog: !shouldRecordUser, // Suppress logging when suppressUserEcho is true
-            });
-            activeStreamingSessionIdRef.current = null;
-            markSessionActive(sessionToUse, { streamId: null, lastActivity: Date.now() });
-          } finally {
-            if (streamCleanupRef.current) {
-              streamCleanupRef.current();
-              streamCleanupRef.current = null;
-            }
-            setActiveStreamId(null);
-          }
+        activeStreamingSessionIdRef.current = null;
+        markSessionActive(sessionToUse, { streamId: null, lastActivity: Date.now() });
+        setActiveStreamId(null);
 
-          if (streamError) {
-            throw streamError;
-          }
-        } else {
-          const controller = new AbortController();
-          setAbortController(controller);
-          activeStreamingSessionIdRef.current = sessionToUse;
-          const sseStreamId = `sse:${sessionToUse}:${Date.now()}`;
-          setActiveStreamId(sseStreamId);
-          markSessionActive(sessionToUse, { streamId: sseStreamId });
-
-          const url = `http://localhost:49117/agents/${agentId}/execute-one-shot`;
-          const response = await fetch(url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              provider: effectiveProvider,
-              query: messageContent,
-              sessionId: sessionToUse,
-              ...(effectiveModel ? { model: effectiveModel } : {}),
-              suppressUserMessageLog: !shouldRecordUser, // Suppress logging when suppressUserEcho is true
-            }),
-            signal: controller.signal,
-          });
-
-          if (!response.ok || !response.body) {
-            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-          }
-
-          const reader = response.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = '';
-
-          console.log('📡 [AgentSessionDialog] Reading SSE stream');
-
-          while (true) {
-            const { done, value } = await reader.read();
-
-            if (done) {
-              console.log('📡 [AgentSessionDialog] Stream ended');
-              activeStreamingSessionIdRef.current = null;
-              markSessionActive(sessionToUse, { streamId: null, lastActivity: Date.now() });
-              setActiveStreamId(null);
-              break;
-            }
-
-            buffer += decoder.decode(value, { stream: true });
-            const segments = buffer.split('\n\n');
-            buffer = segments.pop() || '';
-
-            for (const segment of segments) {
-              const trimmedSegment = segment.trim();
-              if (!trimmedSegment.startsWith('data: ')) {
-                continue;
-              }
-
-              const payload = trimmedSegment.slice(6);
-              if (!payload) {
-                continue;
-              }
-
-              try {
-                const event = JSON.parse(payload);
-                processEvent(event, { throwOnError: true });
-              } catch (parseError) {
-                console.warn(
-                  '⚠️ [AgentSessionDialog] Failed to parse SSE event:',
-                  segment,
-                  parseError
-                );
-              }
-            }
-          }
+        if (streamError) {
+          throw streamError;
         }
 
         if (cancelRequestedRef.current) {
