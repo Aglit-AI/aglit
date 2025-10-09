@@ -44,12 +44,23 @@ function ensureEmbeddedRuntime(): void {
       }
     });
 
-    const exitCode = result.status ?? 0;
-    if (exitCode !== 0) {
-      process.exit(exitCode);
+    const { status, signal, error } = result;
+
+    if (status === 0 && !signal) {
+      process.exit(0);
     }
 
-    process.exit(0);
+    if (typeof status === 'number' && status > 0) {
+      process.exit(status);
+    }
+
+    if (signal) {
+      console.warn(`[Aglit CLI] Embedded runtime re-exec terminated by signal ${signal}; continuing with current Node runtime.`);
+    } else if (error) {
+      console.warn('[Aglit CLI] Embedded runtime re-exec failed:', error);
+    } else {
+      console.warn('[Aglit CLI] Embedded runtime re-exec failed unexpectedly; continuing with current Node runtime.');
+    }
   } catch (error) {
     console.warn('[Aglit CLI] Failed to re-execute with embedded Node runtime:', error);
   }

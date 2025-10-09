@@ -9,10 +9,15 @@
  * 3. Finally starts all watchers with dependency chain management
  */
 
+const fs = require('fs');
 const { spawn } = require('child_process');
 const path = require('path');
 
 const ROOT_DIR = path.join(__dirname, '..');
+const DESKTOP_APP_DIR = path.join(ROOT_DIR, 'packages', 'desktop-app');
+const CLI_DIR = path.join(DESKTOP_APP_DIR, 'cli');
+const CLI_DIST_INDEX = path.join(CLI_DIR, 'dist', 'index.js');
+const CLI_TSBUILDINFO = path.join(CLI_DIR, 'tsconfig.tsbuildinfo');
 
 // Ensure workspace-aware npm commands still work even if global npmrc disables them
 process.env.npm_config_workspaces = 'true';
@@ -151,6 +156,17 @@ function runCommandBackground(command, args, cwd = ROOT_DIR, label = '') {
   return process;
 }
 
+function ensureCliEmitReadiness() {
+  if (!fs.existsSync(CLI_DIST_INDEX) && fs.existsSync(CLI_TSBUILDINFO)) {
+    try {
+      fs.rmSync(CLI_TSBUILDINFO);
+      log('[CLI-BUILD] Removed stale TypeScript build info to force fresh emit', colors.yellow);
+    } catch (error) {
+      log(`[CLI-BUILD] Failed to remove stale tsconfig.tsbuildinfo: ${error.message}`, colors.red);
+    }
+  }
+}
+
 async function main() {
   log('🚀 Starting Development Watch with Dependency Management', colors.bright);
 
@@ -182,14 +198,15 @@ async function main() {
     watchers.push(runCommandBackground('npm', ['run', 'watch', '--workspace=@aglit-ai/crypto'], ROOT_DIR, 'CRYPTO-WATCH'));
     await new Promise(resolve => setTimeout(resolve, 2000));
 
-    await runCommand('npx', ['tsc', '-p', 'packages/desktop-app/cli/tsconfig.json'], ROOT_DIR, 'CLI-BUILD');
+    ensureCliEmitReadiness();
+    await runCommand('npx', ['--yes', 'tsc', '-p', './cli/tsconfig.json'], DESKTOP_APP_DIR, 'CLI-BUILD');
 
     watchers.push(runCommandBackground('tsc', ['-p', 'packages/desktop-app/api/tsconfig.json', '--watch'], ROOT_DIR, 'API-WATCH'));
     await new Promise(resolve => setTimeout(resolve, 2000));
 
     watchers.push(runCommandBackground('npm', ['run', 'dev:full', '--workspace=@aglit-ai/desktop-app'], ROOT_DIR, 'DESKTOP-DEV'));
     watchers.push(runCommandBackground('npm', ['run', 'dev:vite', '--workspace=@aglit-ai/web-app'], ROOT_DIR, 'WEB-DEV'));
-    watchers.push(runCommandBackground('npx', ['tsc', '-p', 'packages/desktop-app/cli/tsconfig.json', '--watch'], ROOT_DIR, 'CLI-DEV'));
+    watchers.push(runCommandBackground('npx', ['--yes', 'tsc', '-p', './cli/tsconfig.json', '--watch'], DESKTOP_APP_DIR, 'CLI-DEV'));
 
     log('✅ Development environment ready!', colors.bright);
     log('💡 Press Ctrl+C to stop all watchers', colors.dim);

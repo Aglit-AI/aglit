@@ -1128,6 +1128,10 @@ export class ProviderInvocationService {
     const stateRoot = path.join(sessionPath, '.codex-state');
 
     try {
+      fs.mkdirSync(hostCodexDir, { recursive: true });
+      fs.mkdirSync(hostCodexConfigDir, { recursive: true });
+      this.ensureCodexConfigFile(hostCodexConfigDir);
+
       fs.rmSync(stateRoot, { recursive: true, force: true });
       fs.mkdirSync(stateRoot, { recursive: true });
 
@@ -1139,6 +1143,7 @@ export class ProviderInvocationService {
 
       copyDirectoryContents(hostCodexDir, codexHome);
       copyDirectoryContents(hostCodexConfigDir, codexConfig);
+      this.ensureCodexConfigFile(codexConfig);
 
       if (process.platform === 'darwin') {
         copyDirectoryContents(hostCodexAppSupportDir, codexConfig);
@@ -1173,6 +1178,19 @@ export class ProviderInvocationService {
     } catch (error) {
       console.warn('⚠️ [ProviderInvocationService] Failed to prepare Codex CLI state for container:', error);
       return null;
+    }
+  }
+
+  private ensureCodexConfigFile(configDir: string): void {
+    try {
+      const configPath = path.join(configDir, 'config.toml');
+      if (!fsExistsSync(configPath)) {
+        const defaultConfig = '# Auto-generated Codex CLI configuration\n';
+        fs.mkdirSync(configDir, { recursive: true });
+        fs.writeFileSync(configPath, defaultConfig, 'utf8');
+      }
+    } catch (error) {
+      console.warn('⚠️ [ProviderInvocationService] Failed to ensure Codex config:', error);
     }
   }
 
@@ -1658,6 +1676,9 @@ export class ProviderInvocationService {
     addVolume(normalizedSessionPath, '/session', 'rw');
     addVolume(cwd, '/session/workspace', 'rw');
     addVolume(PathManager.getAppInstallationPath(), PathManager.getAppInstallationPath(), 'ro');
+    if (!writableTargetSet.has(path.resolve('/session/workspace'))) {
+      addVolume(cwd, '/session/workspace', 'rw');
+    }
 
     if (path.isAbsolute(commandExecutable)) {
       const nodeDir = path.dirname(commandExecutable);
