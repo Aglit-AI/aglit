@@ -11,6 +11,13 @@ import { GeminiCliHandler } from './commands/gemini-cli';
 import { CodexCliHandler } from './commands/codex-cli';
 import { GrokCliHandler } from './commands/grok-cli';
 
+if (!process.env.AGLIT_CLI_EMBEDDED) {
+  process.env.AGLIT_CLI_EMBEDDED = '1';
+}
+if (!process.env.AGLIT_SUPPRESS_STORAGE_LOGS) {
+  process.env.AGLIT_SUPPRESS_STORAGE_LOGS = '1';
+}
+
 function ensureEmbeddedRuntime(): void {
   if (process.env.AGLIT_SKIP_RUNTIME_REEXEC === '1') {
     return;

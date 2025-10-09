@@ -306,6 +306,18 @@ done`;
     env.AGLIT_CLI_SOURCE = 'aglit-cli';
     env.CODEX_SESSION_ID = sessionId;
     env.CODEX_SESSION_PATH = sessionPath;
+    if (!env.AGLIT_DISABLE_PTY) {
+      env.AGLIT_DISABLE_PTY = '1';
+    }
+    if (!env.CODEX_TUI_MODE) {
+      env.CODEX_TUI_MODE = 'plain';
+    }
+    if (!env.TERM) {
+      env.TERM = 'dumb';
+    }
+    if (!env.AGLIT_SUPPRESS_STORAGE_LOGS) {
+      env.AGLIT_SUPPRESS_STORAGE_LOGS = '1';
+    }
 
     if (this.initial && this.initial.trim()) {
       env.CODEX_INITIAL_MESSAGE = this.initial;
