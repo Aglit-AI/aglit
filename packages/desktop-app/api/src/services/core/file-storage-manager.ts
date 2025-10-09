@@ -10,21 +10,25 @@ export class FileStorageManager implements StorageInterface {
   private userDataRoot: string;
   private isElectronContext: boolean;
   private isDevelopment: boolean;
+  private readonly suppressLogs: boolean;
 
   constructor() {
     // Detect environment
     this.isElectronContext = this.detectElectronContext();
     this.isDevelopment = process.env.NODE_ENV !== 'production';
+    this.suppressLogs = process.env.AGLIT_SUPPRESS_STORAGE_LOGS === '1' || process.env.AGLIT_CLI_EMBEDDED === '1';
 
     // Initialize storage root path
     this.userDataRoot = this.initializeUserDataPath();
     this.ensureDirectory(this.userDataRoot);
 
-    console.log('🗄️ [FileStorageManager] Initialized with paths:', {
-      isElectronContext: this.isElectronContext,
-      isDevelopment: this.isDevelopment,
-      userData: this.userDataRoot
-    });
+    if (!this.suppressLogs) {
+      console.log('🗄️ [FileStorageManager] Initialized with paths:', {
+        isElectronContext: this.isElectronContext,
+        isDevelopment: this.isDevelopment,
+        userData: this.userDataRoot
+      });
+    }
   }
 
   private detectElectronContext(): boolean {
@@ -61,7 +65,9 @@ export class FileStorageManager implements StorageInterface {
     try {
       if (!fs.existsSync(targetPath)) {
         fs.mkdirSync(targetPath, { recursive: true });
-        console.log(`🗄️ [FileStorageManager] Created directory: ${targetPath}`);
+        if (!this.suppressLogs) {
+          console.log(`🗄️ [FileStorageManager] Created directory: ${targetPath}`);
+        }
       }
     } catch (error) {
       console.error(`🗄️ [FileStorageManager] Failed to create directory ${targetPath}:`, error);
@@ -119,12 +125,16 @@ export class FileStorageManager implements StorageInterface {
   async put<T>(database: string, key: string, value: T): Promise<void> {
     try {
       const dbPath = path.join(this.userDataRoot, `${database}.json`);
-      console.log(`🗄️ [FileStorageManager] put() called - database: ${database}, key: ${key}`);
-      console.log(`🗄️ [FileStorageManager] Full path: ${dbPath}`);
+      if (!this.suppressLogs) {
+        console.log(`🗄️ [FileStorageManager] put() called - database: ${database}, key: ${key}`);
+        console.log(`🗄️ [FileStorageManager] Full path: ${dbPath}`);
+      }
 
       // Ensure parent directory exists
       await fsPromises.mkdir(path.dirname(dbPath), { recursive: true });
-      console.log(`🗄️ [FileStorageManager] Created directory: ${path.dirname(dbPath)}`);
+      if (!this.suppressLogs) {
+        console.log(`🗄️ [FileStorageManager] Created directory: ${path.dirname(dbPath)}`);
+      }
 
       // Read existing database content or create empty object
       let dbContent: Record<string, any> = {};
@@ -144,7 +154,9 @@ export class FileStorageManager implements StorageInterface {
       // Write directly to target file
       await fsPromises.writeFile(dbPath, JSON.stringify(dbContent, null, 2), 'utf8');
 
-      console.log(`✅ [FileStorageManager] Successfully saved ${database}.${key} to ${dbPath}`);
+      if (!this.suppressLogs) {
+        console.log(`✅ [FileStorageManager] Successfully saved ${database}.${key} to ${dbPath}`);
+      }
     } catch (error) {
       console.error(`❌ [FileStorageManager] Failed to put ${database}.${key}:`, error);
       throw error;
@@ -163,7 +175,9 @@ export class FileStorageManager implements StorageInterface {
 
       // Read existing database content
       if (!(await this.fileExists(dbPath))) {
-        console.log(`🗄️ [FileStorageManager] Database ${database} does not exist, delete is no-op`);
+        if (!this.suppressLogs) {
+          console.log(`🗄️ [FileStorageManager] Database ${database} does not exist, delete is no-op`);
+        }
         return;
       }
 
@@ -182,7 +196,9 @@ export class FileStorageManager implements StorageInterface {
       // Write back to file
       await fsPromises.writeFile(dbPath, JSON.stringify(dbContent, null, 2), 'utf8');
 
-      console.log(`🗄️ [FileStorageManager] Deleted ${database}.${key}`);
+      if (!this.suppressLogs) {
+        console.log(`🗄️ [FileStorageManager] Deleted ${database}.${key}`);
+      }
     } catch (error) {
       console.error(`🗄️ [FileStorageManager] Failed to delete ${database}.${key}:`, error);
       throw error;
