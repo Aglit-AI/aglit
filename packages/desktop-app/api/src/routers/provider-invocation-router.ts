@@ -696,9 +696,7 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
                   '--',
                   mcpStandalonePath,
                   '--agent-id',
-                  agentId,
-                  '--session-id',
-                  actualSessionId  // Pass session identifier for MCP session resolution
+                  agentId
                 ],
                 {
                   env: {

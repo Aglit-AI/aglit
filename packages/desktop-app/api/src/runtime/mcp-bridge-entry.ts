@@ -46,15 +46,39 @@ async function main(): Promise<void> {
     .map(host => host.trim())
     .filter(Boolean);
 
-  if (candidateHosts.length === 0) {
+  const extraHostsEnv = process.env.AGLIT_MCP_BRIDGE_EXTRA_HOSTS || '';
+  if (extraHostsEnv) {
     candidateHosts.push(
-      'host.containers.internal',
-      'host.docker.internal',
-      'docker.for.mac.host.internal',
-      'gateway.containers.internal',
-      '127.0.0.1'
+      ...extraHostsEnv
+        .split(',')
+        .map(entry => entry.trim())
+        .filter(Boolean)
     );
   }
+
+  const runtime = (process.env.AGLIT_CONTAINER_RUNTIME || '').toLowerCase();
+
+  const defaultHosts = [
+    'host.containers.internal',
+    'host.docker.internal',
+    'docker.for.mac.host.internal',
+    'gateway.containers.internal',
+    '127.0.0.1',
+  ];
+
+  if (runtime === 'docker') {
+    defaultHosts.push('172.17.0.1');
+  }
+
+  if (candidateHosts.length === 0) {
+    candidateHosts.push(...defaultHosts);
+  } else {
+    candidateHosts.push(...defaultHosts);
+  }
+
+  const normalizedHosts = Array.from(new Set(candidateHosts));
+  const connectionTimeoutMs =
+    Number.parseInt(process.env.AGLIT_MCP_BRIDGE_TIMEOUT_MS ?? '', 10) || 2000;
 
   const attemptConnection = (hosts: string[]): void => {
     if (hosts.length === 0) {
@@ -67,6 +91,10 @@ async function main(): Promise<void> {
     const socket = net.createConnection({ host, port: Number(bridgePort) });
 
     let connected = false;
+    socket.setTimeout(connectionTimeoutMs);
+    socket.on('timeout', () => {
+      socket.destroy(new Error(`timeout after ${connectionTimeoutMs}ms`));
+    });
 
     socket.once('connect', () => {
       connected = true;
@@ -105,8 +133,8 @@ async function main(): Promise<void> {
     });
   };
 
-  console.error(`🔌 [MCP Bridge] Candidate hosts: ${candidateHosts.join(', ')} (port ${bridgePort})`);
-  attemptConnection([...candidateHosts]);
+  console.error(`🔌 [MCP Bridge] Candidate hosts: ${normalizedHosts.join(', ')} (port ${bridgePort})`);
+  attemptConnection([...normalizedHosts]);
 }
 
 void main();

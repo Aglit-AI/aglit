@@ -320,6 +320,9 @@ export class ProviderInvocationService {
     }
 
     const baseEnv = this.buildBaseEnv(sessionPath, sessionId, additionalEnv);
+    if (!baseEnv.CODEX_TUI_MODE) {
+      baseEnv.CODEX_TUI_MODE = 'plain';
+    }
     if (process.env.AGLIT_DEBUG_CLI === '1') {
       baseEnv.RUST_BACKTRACE = baseEnv.RUST_BACKTRACE || '1';
     }
@@ -334,16 +337,26 @@ export class ProviderInvocationService {
 
     if (provider === 'claude') {
       const sanitizedProviderArgs: string[] = [];
+      const sessionArgumentPrefixes = ['--session', '--session-id'];
       for (let i = 0; i < providerArgs.length; i++) {
-        if (providerArgs[i] === '--session') {
-          i += 1; // skip session id
+        const current = providerArgs[i];
+        const matchedPrefix = sessionArgumentPrefixes.find(prefix =>
+          current === prefix || current.startsWith(`${prefix}=`)
+        );
+        if (matchedPrefix) {
+          if (!current.includes('=')) {
+            i += 1; // skip value token
+          }
           continue;
         }
-        sanitizedProviderArgs.push(providerArgs[i]);
+        sanitizedProviderArgs.push(current);
       }
 
-      if (providerArgs.includes('--session')) {
-        console.warn('[ProviderInvocationService] Stripping --session from Claude provider args:', providerArgs);
+      const strippedArgs = providerArgs.filter(arg =>
+        sessionArgumentPrefixes.some(prefix => arg === prefix || arg.startsWith(`${prefix}=`))
+      );
+      if (strippedArgs.length > 0) {
+        console.warn('[ProviderInvocationService] Stripping session arguments from Claude provider args:', strippedArgs);
       }
 
       const sharedPaths = resolveSharedCliPaths();
@@ -496,18 +509,26 @@ export class ProviderInvocationService {
 
     if (provider === 'codex') {
       const sanitizedProviderArgs: string[] = [];
+      const sessionArgumentPrefixes = ['--session', '--session-id'];
+      const sessionArgMatches = providerArgs.filter(arg =>
+        sessionArgumentPrefixes.some(prefix => arg === prefix || arg.startsWith(`${prefix}=`))
+      );
+      if (sessionArgMatches.length > 0) {
+        console.warn('[ProviderInvocationService] Stripping session arguments from Codex provider args:', sessionArgMatches);
+      }
       for (let i = 0; i < providerArgs.length; i++) {
-        if (providerArgs[i] === '--session') {
-          i += 1;
+        const current = providerArgs[i];
+        const matchedPrefix = sessionArgumentPrefixes.find(prefix =>
+          current === prefix || current.startsWith(`${prefix}=`)
+        );
+        if (matchedPrefix) {
+          if (!current.includes('=')) {
+            i += 1;
+          }
           continue;
         }
-        sanitizedProviderArgs.push(providerArgs[i]);
+        sanitizedProviderArgs.push(current);
       }
-
-      if (providerArgs.includes('--session')) {
-        console.warn('[ProviderInvocationService] Stripping --session from Codex provider args:', providerArgs);
-      }
-
       const sharedPaths = resolveSharedCliPaths();
       const codexCliHostPath = sharedPaths.codexCliPath;
       const codexConfigDirShared = sharedPaths.codexConfigDir;
@@ -527,9 +548,6 @@ export class ProviderInvocationService {
             '--experimental-json'
           ];
       args.push(...sanitizedProviderArgs);
-      if (!isInteractive && !sanitizedProviderArgs.includes('--session')) {
-        args.push('--session', sessionId);
-      }
       if (!isInteractive && prompt !== undefined) {
         args.push(prompt);
       }
@@ -549,6 +567,11 @@ export class ProviderInvocationService {
         baseEnv.AGLIT_MCP_BRIDGE_ENTRY_PATH = mcpBridgeEntryPath;
 
         stagedCodexState = this.prepareCodexState(sessionPath, hostHomeDir);
+        if (process.env.AGLIT_DEBUG_CLI === '1' && stagedCodexState?.codexHome) {
+          console.log(
+            `[ProviderInvocationService] stagedCodexState.codexHome exists: ${fsExistsSync(stagedCodexState.codexHome)} (${stagedCodexState.codexHome})`
+          );
+        }
         this.populateCodexConfig(
           stagedCodexState,
           agentId,
@@ -715,6 +738,38 @@ export class ProviderInvocationService {
       );
     }
 
+    const createCursorResponder = (writer: ((payload: string) => void) | null, context: string) => {
+      if (!writer) {
+        return (_chunk: string | Buffer) => {};
+      }
+
+      let pending = false;
+      const probe = '\u001b[6n';
+
+      return (chunk: string | Buffer) => {
+        const data = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+        if (!data.includes(probe) || pending) {
+          return;
+        }
+
+        pending = true;
+        setImmediate(() => {
+          try {
+            writer('\u001b[1;1R');
+          } catch (error) {
+            if (process.env.AGLIT_DEBUG_CLI === '1') {
+              console.warn(
+                `[ProviderInvocationService] Failed to respond to cursor probe (${context}):`,
+                error
+              );
+            }
+          } finally {
+            pending = false;
+          }
+        });
+      };
+    };
+
     const stdoutEmitter = new EventEmitter();
     const stderrEmitter = new EventEmitter();
     const exitEmitter = new EventEmitter();
@@ -771,32 +826,21 @@ export class ProviderInvocationService {
         name: 'xterm-256color',
       });
 
-      let pendingCursorReply = false;
-
-      const maybeHandleCursorQuery = (data: string) => {
-        if (!data.includes('\u001b[6n')) {
-          return;
-        }
-        if (pendingCursorReply) {
-          return;
-        }
-        pendingCursorReply = true;
-        setTimeout(() => {
+      const respondToCursor = createCursorResponder(
+        (payload: string) => {
           try {
-            ptyProcess.write('\u001b[1;1R');
-          } catch (cursorError) {
-            console.warn(
-              '⚠️ [ProviderInvocationService] Failed to synthesize cursor position response:',
-              cursorError
-            );
-          } finally {
-            pendingCursorReply = false;
+            ptyProcess.write(payload);
+          } catch (error) {
+            if (process.env.AGLIT_DEBUG_CLI === '1') {
+              console.warn('⚠️ [ProviderInvocationService] Failed to write PTY cursor reply:', error);
+            }
           }
-        }, 0);
-      };
+        },
+        'pty'
+      );
 
       ptyProcess.onData((chunk: string) => {
-        maybeHandleCursorQuery(chunk);
+        respondToCursor(chunk);
         stdoutEmitter.emit('data', chunk);
       });
 
@@ -849,10 +893,26 @@ export class ProviderInvocationService {
 
       pid = child.pid ?? undefined;
 
+      const respondToCursor = child.stdin
+        ? createCursorResponder(
+            (payload: string) => {
+              try {
+                child.stdin!.write(payload);
+              } catch (error) {
+                if (process.env.AGLIT_DEBUG_CLI === '1') {
+                  console.warn('⚠️ [ProviderInvocationService] Failed to write stdio cursor reply:', error);
+                }
+              }
+            },
+            'stdio'
+          )
+        : (_chunk: string | Buffer) => {};
+
       if (child.stdout) {
         child.stdout.setEncoding('utf8');
         child.stdout.on('data', (chunk: string | Buffer) => {
-          stdoutEmitter.emit('data', chunk.toString());
+          respondToCursor(chunk);
+          stdoutEmitter.emit('data', typeof chunk === 'string' ? chunk : chunk.toString());
         });
       }
 
@@ -935,6 +995,19 @@ export class ProviderInvocationService {
       PYTHONUNBUFFERED: '1',
       NODE_NO_READLINE: '1'
     };
+
+    if (!base.AGLIT_DISABLE_PTY) {
+      base.AGLIT_DISABLE_PTY = '1';
+    }
+    if (!base.CODEX_TUI_MODE) {
+      base.CODEX_TUI_MODE = 'plain';
+    }
+    if (!base.TERM) {
+      base.TERM = 'dumb';
+    }
+    if (!base.AGLIT_SUPPRESS_STORAGE_LOGS) {
+      base.AGLIT_SUPPRESS_STORAGE_LOGS = '1';
+    }
 
     if (additionalEnv) {
       for (const [key, value] of Object.entries(additionalEnv)) {
@@ -1558,7 +1631,12 @@ export class ProviderInvocationService {
       extraWritable.map(entry => path.resolve(entry.target))
     );
 
-    const addVolume = (source: string | null | undefined, target: string, mode: 'ro' | 'rw') => {
+    const addVolume = (
+      source: string | null | undefined,
+      target: string,
+      mode: 'ro' | 'rw',
+      skipWritableCheck: boolean = false
+    ) => {
       if (!source) {
         return;
       }
@@ -1566,7 +1644,7 @@ export class ProviderInvocationService {
       if (!fsExistsSync(resolvedSource)) {
         return;
       }
-      if (writableTargetSet.has(path.resolve(target))) {
+      if (!skipWritableCheck && writableTargetSet.has(path.resolve(target))) {
         return;
       }
       const key = `${resolvedSource}->${target}`;
@@ -1611,7 +1689,7 @@ export class ProviderInvocationService {
     }
 
     for (const entry of extraWritable) {
-      addVolume(entry.source, entry.target, 'rw');
+      addVolume(entry.source, entry.target, 'rw', true);
     }
 
     const envForContainer: NodeJS.ProcessEnv = { ...envInside };
