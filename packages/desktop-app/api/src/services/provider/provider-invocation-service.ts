@@ -320,9 +320,6 @@ export class ProviderInvocationService {
     }
 
     const baseEnv = this.buildBaseEnv(sessionPath, sessionId, additionalEnv);
-    if (!baseEnv.CODEX_TUI_MODE) {
-      baseEnv.CODEX_TUI_MODE = 'plain';
-    }
     if (process.env.AGLIT_DEBUG_CLI === '1') {
       baseEnv.RUST_BACKTRACE = baseEnv.RUST_BACKTRACE || '1';
     }
@@ -365,7 +362,7 @@ export class ProviderInvocationService {
       const claudeConfigPathShared = sharedPaths.claudeConfigPath;
       const anthropicDirShared = sharedPaths.anthropicDir;
       const isInteractive = typeof prompt === 'undefined';
-      const interactivePreferred = isInteractive;
+      const interactivePreferred = true;
       const args = [claudeCliHostPath, '--dangerously-skip-permissions'];
       args.push(...sanitizedProviderArgs);
       if (prompt !== undefined) {
@@ -558,7 +555,7 @@ export class ProviderInvocationService {
       let stagedCodexState: CodexStateSnapshot | null = null;
       const extraWritableVolumes: Array<{ source: string; target: string }> = [];
 
-      const interactivePreferred = isInteractive;
+      const interactivePreferred = true;
       if (requirement.useContainer) {
         baseEnv.AGLIT_NODE_PATH = 'node';
         baseEnv.AGLIT_MCP_BRIDGE_HOSTS = bridgeHostList;
@@ -732,6 +729,17 @@ export class ProviderInvocationService {
       requiresContainer,
     } = options;
 
+    const effectiveEnv: NodeJS.ProcessEnv = { ...env };
+
+    if (usePty) {
+      delete effectiveEnv.AGLIT_DISABLE_PTY;
+      delete effectiveEnv.CODEX_TUI_MODE;
+      if (effectiveEnv.TERM === 'dumb') {
+        delete effectiveEnv.TERM;
+      }
+      effectiveEnv.TERM ??= process.env.TERM ?? 'xterm-256color';
+    }
+
     if (process.env.AGLIT_DEBUG_CLI === '1') {
       console.log(
         `[ProviderInvocationService] spawnInvocation -> provider=${provider}, usePty=${usePty}, requiresContainer=${requiresContainer}, command=${displayCommand}`
@@ -802,8 +810,7 @@ export class ProviderInvocationService {
     let write: ((chunk: string) => void) | undefined;
     let resize: ((dimensions: { cols: number; rows: number }) => void) | undefined;
 
-    const ptyExplicitlyDisabled = process.env.AGLIT_DISABLE_PTY === '1';
-    let effectiveUsePty = usePty && !ptyExplicitlyDisabled;
+    let effectiveUsePty = usePty;
     let pty: any = null;
     if (effectiveUsePty) {
       try {
@@ -820,7 +827,7 @@ export class ProviderInvocationService {
 
       const ptyProcess = pty.spawn(command, args, {
         cwd,
-        env,
+        env: effectiveEnv,
         cols,
         rows,
         name: 'xterm-256color',
@@ -887,7 +894,7 @@ export class ProviderInvocationService {
     } else {
       const child = spawn(command, args, {
         cwd,
-        env,
+        env: effectiveEnv,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
 
@@ -996,12 +1003,6 @@ export class ProviderInvocationService {
       NODE_NO_READLINE: '1'
     };
 
-    if (!base.AGLIT_DISABLE_PTY) {
-      base.AGLIT_DISABLE_PTY = '1';
-    }
-    if (!base.CODEX_TUI_MODE) {
-      base.CODEX_TUI_MODE = 'plain';
-    }
     if (!base.TERM) {
       base.TERM = 'dumb';
     }
@@ -1015,6 +1016,10 @@ export class ProviderInvocationService {
           base[key] = value;
         }
       }
+    }
+
+    if (!base.TERM || base.TERM === 'dumb') {
+      base.TERM = process.env.TERM && process.env.TERM !== 'dumb' ? process.env.TERM : 'xterm-256color';
     }
 
     return base;
@@ -1559,11 +1564,6 @@ export class ProviderInvocationService {
 
   private shouldAllocateContainerTty(provider: ProviderIdentifier, requested: boolean): boolean {
     const forceTty = process.env.AGLIT_FORCE_CONTAINER_TTY === '1';
-    const disablePty = process.env.AGLIT_DISABLE_PTY === '1';
-
-    if (disablePty) {
-      return false;
-    }
 
     if (!requested && !forceTty) {
       return false;
