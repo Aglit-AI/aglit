@@ -1,6 +1,6 @@
-import { execSync, type ChildProcess, ExecSyncOptionsWithStringEncoding, spawn } from 'child_process';
-import { EventEmitter } from 'events';
+import { execSync, ExecSyncOptionsWithStringEncoding } from 'child_process';
 import { randomUUID } from 'crypto';
+import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -8,13 +8,13 @@ import * as path from 'path';
 import type { AgentConfig, AgentToolContext, ToolId } from '@aglit-ai/types';
 import { Client } from '@modelcontextprotocol/sdk/client';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import type { TerminalService } from '../../../api/dist/services/core/terminal-service';
 import type {
-  ProviderIdentifier,
   ProviderInvocationHandle,
   ProviderInvocationRequest,
   ProviderInvocationService
 } from '../../../api/dist/services/provider/provider-invocation-service';
-import { getProviderInvocationService, fetchAgentConfig as loadAgentConfig, fetchTerminalProfile as loadTerminalProfile, getTerminalService } from '../utils/local-services';
+import { getProviderInvocationService, getTerminalService, fetchAgentConfig as loadAgentConfig, fetchTerminalProfile as loadTerminalProfile } from '../utils/local-services';
 
 export interface InstallationInfo {
   appInstallationPath: string;
@@ -97,7 +97,7 @@ export abstract class BaseCommandHandler {
     claude: false
   };
   private providerInvocationServicePromise: Promise<ProviderInvocationService> | null = null;
-  private terminalServicePromise: Promise<any> | null = null;
+  private terminalServicePromise: Promise<TerminalService> | null = null;
   private resolvedContainerRuntime: 'podman' | 'docker' | null | undefined;
   private containerWarningLogged = false;
   constructor(options: HandlerOptions) {
@@ -967,7 +967,7 @@ export abstract class BaseCommandHandler {
     return this.providerInvocationServicePromise;
   }
 
-  protected async getTerminalServiceInstance(): Promise<any> {
+  protected async getTerminalServiceInstance(): Promise<TerminalService> {
     if (!this.terminalServicePromise) {
       this.terminalServicePromise = getTerminalService();
     }
@@ -1299,7 +1299,7 @@ export abstract class BaseCommandHandler {
         console.log(`📂 Resuming existing session: ${sessionPath}`);
       }
       // Update ~/.claude.json with MCP server configuration for this session
-      await this.updateClaudeConfig(agentId, sessionPath);
+      await this.updateClaudeConfig(agentId, sessionPath, sessionId);
       return;
     }
 
@@ -1327,7 +1327,7 @@ export abstract class BaseCommandHandler {
     }
 
     // Update ~/.claude.json with MCP server configuration for this session
-    await this.updateClaudeConfig(agentId, sessionPath);
+    await this.updateClaudeConfig(agentId, sessionPath, sessionId);
   }
 
   /**
@@ -1582,7 +1582,7 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
   /**
    * Update ~/.claude.json with MCP server configuration for this session
    */
-  private async updateClaudeConfig(agentId: string, sessionPath: string): Promise<void> {
+  private async updateClaudeConfig(agentId: string, sessionPath: string, sessionId: string): Promise<void> {
     if (!this.dryRun) {
       await this.backupExistingServers('claude');
     }
@@ -1649,11 +1649,14 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
           args: [
             mcpServerPath,
             '--agent-id',
-            agentId
+            agentId,
+            '--session-id',
+            sessionId
           ],
           env: {
             AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
-            AGLIT_SESSION_PATH: sessionPath  // Pass session path via env for storage
+            AGLIT_SESSION_PATH: sessionPath,  // Pass session path via env for storage
+            AGLIT_SESSION_ID: sessionId
           }
         }
       },

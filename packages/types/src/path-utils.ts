@@ -145,10 +145,11 @@ export class PathManager {
       candidatePaths.push(
         path.join(basePath, 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
         path.join(basePath, 'dist/standalone/mcp-stdio-server.js'),
-        path.join(basePath, 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
-        path.join(basePath, 'dist/standalone/mcp-stdio-server.js'),
         path.join(basePath, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
-        path.join(basePath, 'app.asar/node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js')
+        path.join(basePath, 'app.asar/node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
+        path.join(basePath, 'app.asar/dist/standalone/mcp-stdio-server.js'),
+        path.join(basePath, 'app.asar.unpacked/dist/standalone/mcp-stdio-server.js'),
+        path.join(basePath, 'app/dist/standalone/mcp-stdio-server.js')
       );
     }
 
