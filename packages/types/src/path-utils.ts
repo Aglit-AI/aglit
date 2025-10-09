@@ -391,19 +391,26 @@ export class PathManager {
    */
   static getClaudeCliPath(): string {
     const appPath = this.getAppInstallationPath();
+    const workspaceRoot = this.findWorkspaceRoot();
 
-    // Try different path patterns based on deployment scenario
-    const candidatePaths = [
-      // Development / monorepo
-      path.join(appPath, 'node_modules/@anthropic-ai/claude-code/cli.js'),
-      // Packaged: app.asar.unpacked
-      path.join(appPath, 'app.asar.unpacked/node_modules/@anthropic-ai/claude-code/cli.js'),
-      // Packaged: resources/app
-      path.join(appPath, 'app/node_modules/@anthropic-ai/claude-code/cli.js'),
-      // Binary symlink fallback
-      path.join(appPath, 'node_modules/.bin/claude'),
-      path.join(appPath, 'app.asar.unpacked/node_modules/.bin/claude'),
-    ];
+    const basePaths = new Set<string>();
+    basePaths.add(appPath);
+    if (workspaceRoot) {
+      basePaths.add(workspaceRoot);
+    }
+    basePaths.add(process.cwd());
+
+    const candidatePaths: string[] = [];
+    for (const basePath of basePaths) {
+      candidatePaths.push(path.join(basePath, 'node_modules/@anthropic-ai/claude-code/cli.js'));
+      candidatePaths.push(path.join(basePath, 'node_modules/.bin/claude'));
+      candidatePaths.push(path.join(basePath, 'app.asar.unpacked/node_modules/@anthropic-ai/claude-code/cli.js'));
+      candidatePaths.push(path.join(basePath, 'app.asar.unpacked/node_modules/.bin/claude'));
+      candidatePaths.push(path.join(basePath, 'app.asar/node_modules/@anthropic-ai/claude-code/cli.js'));
+      candidatePaths.push(path.join(basePath, 'app.asar/node_modules/.bin/claude'));
+      candidatePaths.push(path.join(basePath, 'app/node_modules/@anthropic-ai/claude-code/cli.js'));
+      candidatePaths.push(path.join(basePath, 'app/node_modules/.bin/claude'));
+    }
 
     // Try each candidate path and return the first one that exists
     try {
@@ -417,8 +424,7 @@ export class PathManager {
       // Silent fallback
     }
 
-    // Fallback - return the most likely path as absolute
-    return path.resolve(candidatePaths[0]);
+    throw new Error(`Claude CLI executable not found. Checked:\n${candidatePaths.join('\n')}`);
   }
 
   /**
