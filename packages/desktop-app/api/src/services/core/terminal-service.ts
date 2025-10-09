@@ -82,7 +82,7 @@ export class TerminalService {
   private static readonly DEFAULT_SAFE_COMMANDS = [
     'ls', 'cat', 'grep', 'find', 'mkdir', 'cp', 'mv', 'echo', 'pwd',
     'head', 'tail', 'wc', 'sort', 'uniq', 'touch', 'file', 'du', 'df',
-    'claude', 'codex', 'aglit'
+    'node', 'npm', 'claude', 'codex', 'aglit'
   ];
 
   private static readonly SYSTEM_READONLY_PATHS: string[] = [

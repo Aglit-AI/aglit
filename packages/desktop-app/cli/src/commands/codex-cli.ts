@@ -1,3 +1,4 @@
+import { spawn } from 'child_process';
 import { PathManager } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -289,11 +290,7 @@ done`;
       console.log('  • Your agent tools will be available during the session');
     }
 
-    const needsContainer = await this.shouldUseContainer(agentId);
-    await this.startCodexDirectly(sessionPath, sessionId, agentId, {
-      prefillMessage,
-      needsContainer
-    });
+    await this.startCodexDirectly(sessionPath, sessionId, agentId);
   }
 
   private buildConversationHistoryPrefill(sessionPath: string, maxEntries: number = 20): string | null {
@@ -386,8 +383,7 @@ done`;
       await this.executeOneShot(this.getCodexCliPath(), this.oneShot, sessionPath, sessionId, 'default', prefillMessage);
     } else if (this.autoStart && !this.oneShot) {
       // Start Codex CLI interactively
-      const needsContainer = await this.shouldUseContainer('default');
-      await this.startCodexDirectly(sessionPath, sessionId, 'default', { needsContainer });
+      await this.startCodexDirectly(sessionPath, sessionId, 'default');
     } else {
       console.log('\n💡 Codex CLI is available. To start manually, run: codex');
     }
@@ -402,89 +398,180 @@ done`;
     prefillMessage?: string | null
   ): Promise<void> {
     if (this.dryRun) {
-      console.log(`\n🔍 [Dry Run] Would execute: codex "${userCommand}"`);
+      console.log(`
+🔍 [Dry Run] Would execute: codex "${userCommand}"`);
       return;
     }
 
     const conversationPrefill = prefillMessage ?? this.buildConversationHistoryPrefill(sessionPath);
     const combinedPrompt = conversationPrefill
-      ? `${conversationPrefill}\n\nNew request: ${userCommand}`
+      ? `${conversationPrefill}
+
+New request: ${userCommand}`
       : userCommand;
 
-    const handle = await this.startProviderInvocation({
-      provider: 'codex',
-      agentId: agentId ?? 'default',
+    const result = await this.runCodexCli({
       sessionId,
       sessionPath,
-      prompt: combinedPrompt,
-      providerArgs: this.providerArgs,
-      workingDirectory: process.cwd(),
-      additionalEnv: this.sanitizeEnv(this.commandEnv)
+      agentId: agentId ?? 'default',
+      combinedPrompt,
+      interactive: false
     });
 
-    handle.stdout.on('data', (chunk: string | Buffer) => {
-      process.stdout.write(chunk.toString());
-    });
+    if (!result) {
+      console.log('
+🖥️ Codex CLI is running in a separate terminal window.');
+      return;
+    }
 
-    handle.stderr.on('data', (chunk: string | Buffer) => {
-      process.stderr.write(chunk.toString());
-    });
-
-    await new Promise<void>((resolve) => {
-      handle.onExit((_code, _signal) => {
-        handle.cleanup()
-          .catch(error => {
-            console.warn('⚠️  Failed to cleanup Codex invocation:', error);
-          })
-          .finally(() => resolve());
-      });
-    });
+    const { code, signal } = result;
+    if (code === 0) {
+      console.log('
+✅ Codex CLI session completed successfully');
+    } else {
+      const status = code !== null ? `code ${code}` : signal ? `signal ${signal}` : 'unknown status';
+      console.error(`
+⚠️ Codex CLI session ended with ${status}`);
+      process.exitCode = code ?? 1;
+    }
   }
 
   private async startCodexDirectly(
     sessionPath: string,
     sessionId: string,
-    agentId: string,
-    options: { prefillMessage?: string | null; needsContainer?: boolean } = {}
+    agentId: string
   ): Promise<void> {
     const conversationPrefill = this.buildConversationHistoryPrefill(sessionPath);
     const messageParts = [conversationPrefill, this.initial]
       .filter((value): value is string => Boolean(value && value.trim()));
-    const combinedPrefill = options.prefillMessage ?? (messageParts.length > 0 ? messageParts.join('\n\n---\n\n') : null);
-    const needsContainer = options.needsContainer ?? await this.shouldUseContainer(agentId);
+    const combinedPrefill = messageParts.length > 0 ? messageParts.join('
 
-    console.log('\n🚀 Starting Codex CLI directly...');
+---
+
+') : null;
+
+    console.log('
+🚀 Starting Codex CLI directly...');
     if (combinedPrefill) {
       console.log('⚡ Prefilling Codex CLI with conversation history.');
     }
-    if (needsContainer) {
-      console.log('🫙 Provider invocation will enforce container isolation.');
-    }
-    const commandPreview = ['codex', ...this.providerArgs].join(' ');
-    console.log('🔍 Command to execute:');
-    console.log(`   ${commandPreview}`);
 
-    const providerArgs = [...this.providerArgs];
-    const { code, signal } = await this.runInteractiveProviderSession({
-      provider: 'codex',
-      agentId,
+    const result = await this.runCodexCli({
       sessionId,
       sessionPath,
-      providerArgs,
-      workingDirectory: process.cwd(),
-      additionalEnv: this.sanitizeEnv(this.commandEnv)
-    }, {
-      prefillInput: combinedPrefill ?? undefined
+      agentId,
+      combinedPrompt: null,
+      interactive: true
     });
 
+    if (!result) {
+      console.log('
+🖥️ Codex CLI will continue running in the opened terminal window.');
+      return;
+    }
+
+    const { code, signal } = result;
     if (code === 0) {
-      console.log('\n✅ Codex CLI session ended successfully');
+      console.log('
+✅ Codex CLI session ended successfully');
     } else {
       const status = code !== null ? `code ${code}` : signal ? `signal ${signal}` : 'unknown status';
-      console.log(`\n⚠️  Codex CLI session ended with ${status}`);
+      console.log(`
+⚠️  Codex CLI session ended with ${status}`);
     }
 
     process.exit(code ?? 0);
+  }
+
+
+
+  private async runCodexCli(params: {
+    sessionId: string;
+    sessionPath: string;
+    agentId: string;
+    combinedPrompt: string | null;
+    interactive: boolean;
+  }): Promise<{ code: number | null; signal: NodeJS.Signals | null } | null> {
+    const { sessionId, sessionPath, agentId, combinedPrompt } = params;
+    const containerInfo = await this.prepareContainerExecution(agentId);
+
+    const sourceEnv = this.commandEnv ?? process.env;
+    const env: Record<string, string> = {};
+    for (const [key, value] of Object.entries(sourceEnv)) {
+      if (typeof value === 'string') {
+        env[key] = value;
+      }
+    }
+
+    env.AGLIT_SESSION_ID = sessionId;
+    env.CODEX_SESSION_ID = sessionId;
+    env.AGLIT_SESSION_PATH = sessionPath;
+    env.CODEX_SESSION_PATH = sessionPath;
+    env.AGLIT_AGENT_ID = agentId;
+    env.AGLIT_CLI_SOURCE = 'aglit-cli';
+    if (containerInfo.runtime) {
+      env.AGLIT_CONTAINER_RUNTIME = containerInfo.runtime;
+    } else {
+      delete env.AGLIT_CONTAINER_RUNTIME;
+    }
+
+    if (env.AGLIT_FORCE_NO_CONTAINER === '1') {
+      env.CODEX_SANDBOX = 'disabled';
+    } else if (!containerInfo.requiresContainer) {
+      delete env.CODEX_SANDBOX;
+    }
+
+    this.commandEnv = env;
+
+    const nodeExecutable = this.installationInfo.nodeExecutablePath || PathManager.getNodeExecutablePath();
+    const codexCliPath = PathManager.getCodexCliPath();
+
+    const args: string[] = [...this.providerArgs];
+    if (!args.includes('--session')) {
+      args.push('--session', sessionId);
+    }
+
+    if (typeof combinedPrompt === 'string') {
+      args.unshift('exec');
+      args.push(combinedPrompt);
+    }
+
+    if (this.verbose) {
+      const preview = ['codex', ...args].join(' ');
+      console.log('🔧 [Codex CLI] Launch command:', preview);
+    }
+
+    const commandParts = [nodeExecutable, codexCliPath, ...args];
+
+    if (containerInfo.requiresContainer && containerInfo.runtime) {
+      try {
+        const terminalService = await this.getTerminalServiceInstance();
+        const autoRunCommand = commandParts.map(part => this.shellEscape(part)).join(' ');
+        await terminalService.getOrCreateSession(sessionId, {
+          executionMode: 'container',
+          headless: false,
+          containerRuntime: containerInfo.runtime,
+          workingDirectory: sessionPath,
+          environmentVariables: env,
+          autoRunCommand
+        }, agentId);
+        return null;
+      } catch (error) {
+        console.warn('⚠️ Failed to launch Codex in container terminal, falling back to host execution:', error);
+      }
+    }
+
+    return await new Promise(resolve => {
+      const child = spawn(nodeExecutable, [codexCliPath, ...args], {
+        stdio: 'inherit',
+        cwd: sessionPath,
+        env
+      });
+
+      child.on('close', (code, signal) => {
+        resolve({ code, signal });
+      });
+    });
   }
 
 
