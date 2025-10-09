@@ -1,13 +1,13 @@
-import { randomUUID } from 'crypto';
-import { resolveSharedCliPaths } from '../core/container-paths';
-import { spawn } from 'child_process';
 import type { ChildProcess } from 'child_process';
+import { spawn } from 'child_process';
+import { randomUUID } from 'crypto';
 import { EventEmitter } from 'events';
+import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
-import * as fs from 'fs';
 import { inject, injectable } from 'tsyringe';
+import { resolveSharedCliPaths } from '../core/container-paths';
 
 import {
   AgentConfig,
@@ -292,6 +292,7 @@ export function killProcessBySessionId(sessionId: string | undefined, signal: No
 
 @injectable()
 export class ProviderInvocationService {
+  private containerOverrideLogged = false;
   constructor(
     @inject('AgentManagementService') private readonly agentManagementService: AgentManagementService,
     @inject('TerminalProfileService') private readonly terminalProfileService: TerminalProfileService
@@ -335,6 +336,10 @@ export class ProviderInvocationService {
           continue;
         }
         sanitizedProviderArgs.push(providerArgs[i]);
+      }
+
+      if (providerArgs.includes('--session')) {
+        console.warn('[ProviderInvocationService] Stripping --session from Claude provider args:', providerArgs);
       }
 
       const sharedPaths = resolveSharedCliPaths();
@@ -485,6 +490,10 @@ export class ProviderInvocationService {
           continue;
         }
         sanitizedProviderArgs.push(providerArgs[i]);
+      }
+
+      if (providerArgs.includes('--session')) {
+        console.warn('[ProviderInvocationService] Stripping --session from Codex provider args:', providerArgs);
       }
 
       const sharedPaths = resolveSharedCliPaths();
@@ -871,10 +880,20 @@ export class ProviderInvocationService {
   }
 
   private async resolveContainerRequirement(agentConfig?: AgentConfig | null): Promise<ContainerRequirement> {
+    const runtimeOverride = this.normalizeRuntime(process.env.AGLIT_CONTAINER_RUNTIME as string | undefined);
+
     const fallback: ContainerRequirement = {
       useContainer: false,
-      runtime: 'podman'
+      runtime: runtimeOverride ?? 'podman'
     };
+
+    if (process.env.AGLIT_FORCE_NO_CONTAINER === '1') {
+      if (!this.containerOverrideLogged) {
+        console.warn('⚠️ [ProviderInvocationService] Container enforcement disabled via AGLIT_FORCE_NO_CONTAINER environment variable.');
+        this.containerOverrideLogged = true;
+      }
+      return fallback;
+    }
 
     if (!agentConfig) {
       return fallback;
@@ -889,7 +908,7 @@ export class ProviderInvocationService {
     if (security?.terminalProfileId) {
       const profile = await this.safeGetTerminalProfile(security.terminalProfileId);
       if (profile?.settings?.securitySettings?.executionMode === 'container') {
-        const runtime = this.normalizeRuntime(profile.settings.securitySettings.containerRuntime);
+        const runtime = runtimeOverride ?? this.normalizeRuntime(profile.settings.securitySettings.containerRuntime);
         return {
           useContainer: true,
           runtime,
@@ -900,7 +919,7 @@ export class ProviderInvocationService {
     }
 
     if (settings?.executionMode === 'container') {
-      const runtime = this.normalizeRuntime(settings.containerRuntime);
+      const runtime = runtimeOverride ?? this.normalizeRuntime(settings.containerRuntime);
       return {
         useContainer: true,
         runtime,
@@ -912,7 +931,7 @@ export class ProviderInvocationService {
     if (hasRestrictions) {
       return {
         useContainer: true,
-        runtime: this.normalizeRuntime(settings?.containerRuntime),
+        runtime: runtimeOverride ?? this.normalizeRuntime(settings?.containerRuntime),
         settings
       };
     }

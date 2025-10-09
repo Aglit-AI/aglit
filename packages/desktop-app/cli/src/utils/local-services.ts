@@ -35,3 +35,8 @@ export async function getProviderInvocationService() {
   const { providerInvocationService } = await getServices();
   return providerInvocationService;
 }
+
+export async function getTerminalService() {
+  const { terminalService } = await getServices();
+  return terminalService;
+}
