@@ -421,6 +421,8 @@ export class PathManager {
       candidatePaths.push(path.join(basePath, 'node_modules/.bin/codex'));
       candidatePaths.push(path.join(basePath, 'app.asar.unpacked/node_modules/@openai/codex/bin/codex.js'));
       candidatePaths.push(path.join(basePath, 'app.asar.unpacked/node_modules/.bin/codex'));
+      candidatePaths.push(path.join(basePath, 'app.asar/node_modules/@openai/codex/bin/codex.js'));
+      candidatePaths.push(path.join(basePath, 'app.asar/node_modules/.bin/codex'));
       candidatePaths.push(path.join(basePath, 'app/node_modules/@openai/codex/bin/codex.js'));
       candidatePaths.push(path.join(basePath, 'app/node_modules/.bin/codex'));
     }

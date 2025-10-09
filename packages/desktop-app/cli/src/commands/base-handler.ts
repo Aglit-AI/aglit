@@ -14,7 +14,7 @@ import type {
   ProviderInvocationRequest,
   ProviderInvocationService
 } from '../../../api/dist/services/provider/provider-invocation-service';
-import { getProviderInvocationService, fetchAgentConfig as loadAgentConfig, fetchTerminalProfile as loadTerminalProfile } from '../utils/local-services';
+import { getProviderInvocationService, fetchAgentConfig as loadAgentConfig, fetchTerminalProfile as loadTerminalProfile, getTerminalService } from '../utils/local-services';
 
 export interface InstallationInfo {
   appInstallationPath: string;
@@ -87,7 +87,7 @@ export abstract class BaseCommandHandler {
   protected providerArgs: string[];
   protected provider?: string;
   protected model?: string;
-  private commandEnv: NodeJS.ProcessEnv | undefined;
+  protected commandEnv: NodeJS.ProcessEnv | undefined;
   private static readonly BACKUP_PROVIDER_SOURCE = {
     codex: 'codex-cli-backup',
     claude: 'claude-cli-backup'
@@ -97,6 +97,9 @@ export abstract class BaseCommandHandler {
     claude: false
   };
   private providerInvocationServicePromise: Promise<ProviderInvocationService> | null = null;
+  private terminalServicePromise: Promise<any> | null = null;
+  private resolvedContainerRuntime: 'podman' | 'docker' | null | undefined;
+  private containerWarningLogged = false;
   constructor(options: HandlerOptions) {
     this.installationInfo = options.installationInfo;
     this.verbose = options.verbose || false;
@@ -125,6 +128,7 @@ export abstract class BaseCommandHandler {
     if (this.debug) {
       this.commandEnv.AGLIT_DEBUG = '1';
     }
+    this.resolvedContainerRuntime = undefined;
   }
 
   abstract execute(agentId: string): Promise<void>;
@@ -310,6 +314,96 @@ export abstract class BaseCommandHandler {
 
       throw this.buildCommandError(command, error);
     }
+  }
+
+  private async commandExists(command: string): Promise<boolean> {
+    const lookup = process.platform === 'win32' ? `where ${command}` : `command -v ${command}`;
+    try {
+      await this.runCommand(lookup, undefined, { ignoreDryRun: true });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async detectContainerRuntime(): Promise<'podman' | 'docker' | null> {
+    if (this.resolvedContainerRuntime !== undefined) {
+      return this.resolvedContainerRuntime;
+    }
+
+    const candidates: Array<'podman' | 'docker'> = ['podman', 'docker'];
+
+    for (const runtime of candidates) {
+      if (!(await this.commandExists(runtime))) {
+        continue;
+      }
+
+      const infoCommand = runtime === 'podman'
+        ? 'podman info --format json'
+        : 'docker info --format "{{json .}}"';
+
+      try {
+        await this.runCommand(infoCommand, undefined, { ignoreDryRun: true });
+        this.resolvedContainerRuntime = runtime;
+        return runtime;
+      } catch {
+        // Try next runtime
+      }
+    }
+
+    this.resolvedContainerRuntime = null;
+    return null;
+  }
+
+  protected async prepareContainerExecution(agentId?: string | null): Promise<{
+    requiresContainer: boolean;
+    runtime: 'podman' | 'docker' | null;
+  }> {
+    const ensureCommandEnv = () => {
+      if (!this.commandEnv) {
+        this.commandEnv = { ...process.env };
+      }
+    };
+
+    const requiresContainer = agentId ? await this.requiresContainer(agentId) : false;
+
+    if (!requiresContainer) {
+      delete process.env.AGLIT_FORCE_NO_CONTAINER;
+      delete process.env.AGLIT_CONTAINER_RUNTIME;
+      delete process.env.CODEX_SANDBOX;
+      ensureCommandEnv();
+      delete this.commandEnv!.AGLIT_FORCE_NO_CONTAINER;
+      delete this.commandEnv!.AGLIT_CONTAINER_RUNTIME;
+      delete this.commandEnv!.CODEX_SANDBOX;
+
+      return { requiresContainer: false, runtime: null };
+    }
+
+    const runtime = await this.detectContainerRuntime();
+
+    if (!runtime) {
+      if (!this.containerWarningLogged) {
+        console.warn('⚠️  No container runtime (Podman or Docker) detected. Falling back to host execution.');
+        this.containerWarningLogged = true;
+      }
+      process.env.AGLIT_FORCE_NO_CONTAINER = '1';
+      process.env.CODEX_SANDBOX = 'disabled';
+      delete process.env.AGLIT_CONTAINER_RUNTIME;
+      ensureCommandEnv();
+      this.commandEnv!.AGLIT_FORCE_NO_CONTAINER = '1';
+      this.commandEnv!.CODEX_SANDBOX = 'disabled';
+      delete this.commandEnv!.AGLIT_CONTAINER_RUNTIME;
+      return { requiresContainer: true, runtime: null };
+    }
+
+    process.env.AGLIT_CONTAINER_RUNTIME = runtime;
+    delete process.env.AGLIT_FORCE_NO_CONTAINER;
+    delete process.env.CODEX_SANDBOX;
+    ensureCommandEnv();
+    this.commandEnv!.AGLIT_CONTAINER_RUNTIME = runtime;
+    delete this.commandEnv!.AGLIT_FORCE_NO_CONTAINER;
+    delete this.commandEnv!.CODEX_SANDBOX;
+    return { requiresContainer: true, runtime };
   }
 
   protected generateServerName(agentId: string): string {
@@ -873,6 +967,13 @@ export abstract class BaseCommandHandler {
     return this.providerInvocationServicePromise;
   }
 
+  protected async getTerminalServiceInstance(): Promise<any> {
+    if (!this.terminalServicePromise) {
+      this.terminalServicePromise = getTerminalService();
+    }
+    return this.terminalServicePromise;
+  }
+
   protected sanitizeEnv(env?: NodeJS.ProcessEnv): Record<string, string> | undefined {
     if (!env) {
       return undefined;
@@ -894,6 +995,9 @@ export abstract class BaseCommandHandler {
       onStderr?: (chunk: string) => void;
     } = {}
   ): Promise<ProviderInvocationHandle> {
+    if (request.agentId) {
+      await this.prepareContainerExecution(request.agentId);
+    }
     const service = await this.getProviderInvocationServiceInstance();
     const handle = await service.startInvocation(request);
 
@@ -920,6 +1024,10 @@ export abstract class BaseCommandHandler {
       forwardStderr?: boolean;
     } = {}
   ): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+    if (request.agentId) {
+      await this.prepareContainerExecution(request.agentId);
+    }
+
     const handle = await this.startProviderInvocation(request);
     const forwardStdout = options.forwardStdout !== false;
     const forwardStderr = options.forwardStderr !== false;
@@ -1658,6 +1766,10 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
     } catch (error) {
       throw error instanceof Error ? error : new Error(String(error));
     }
+  }
+
+  protected shellEscape(value: string): string {
+    return "'" + value.replace(/'/g, "'\''") + "'";
   }
 
   /**
