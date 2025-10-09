@@ -161,9 +161,9 @@ export class TerminalProfileService {
               legacyDirectories.length ? legacyDirectories : DEFAULT_ALLOWED_WRITE_DIRECTORIES
             );
             security.allowedReadDirectories = readDirectories;
-          security.allowedWriteDirectories = writeDirectories;
-          delete (security as any).allowedDirectories;
-          security.containerRuntime = security.containerRuntime === 'docker' ? 'docker' : 'podman';
+            security.allowedWriteDirectories = writeDirectories;
+            delete (security as any).allowedDirectories;
+            security.containerRuntime = security.containerRuntime === 'docker' ? 'docker' : 'podman';
 
             storedProfile.settings.sandbox = {
               allowedReadDirectories: [...security.allowedReadDirectories],
@@ -328,8 +328,8 @@ export class TerminalProfileService {
       profile.settings.securitySettings.allowedReadDirectories = readDirectories;
       profile.settings.securitySettings.allowedWriteDirectories = writeDirectories;
       delete (profile.settings.securitySettings as any).allowedDirectories;
-      profile.settings.securitySettings.containerRuntime = profile.settings.securitySettings.containerRuntime === 'docker' ? 'docker' : 'podman';
-      profile.settings.securitySettings.containerRuntime = profile.settings.securitySettings.containerRuntime === 'docker' ? 'docker' : 'podman';
+      profile.settings.securitySettings.containerRuntime = 'docker';
+      profile.settings.securitySettings.containerRuntime = 'docker';
 
       profile.settings.sandbox = {
         allowedReadDirectories: [...profile.settings.securitySettings.allowedReadDirectories],
@@ -442,7 +442,7 @@ export class TerminalProfileService {
       profile.settings.securitySettings.allowedReadDirectories = readDirectories;
       profile.settings.securitySettings.allowedWriteDirectories = writeDirectories;
       delete (profile.settings.securitySettings as any).allowedDirectories;
-      profile.settings.securitySettings.containerRuntime = profile.settings.securitySettings.containerRuntime === 'docker' ? 'docker' : 'podman';
+      profile.settings.securitySettings.containerRuntime = 'docker';
 
       profile.settings.sandbox = {
         allowedReadDirectories: [...profile.settings.securitySettings.allowedReadDirectories],

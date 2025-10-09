@@ -1192,7 +1192,7 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
 
             // Skip non-JSON lines (stderr debug messages, etc)
             if (!line.startsWith('{')) {
-              console.warn('📤 [Skipping Non-JSON output]', line);
+              // console.warn('📤 [Skipping Non-JSON output]', line);
 
               // if (isCodexProvider && shouldEmitCodexOutput(line)) {
               //   const normalizedLine = line.replace(/\u001b\[[0-9;]*m/g, '');
