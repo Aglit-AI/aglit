@@ -60,7 +60,11 @@ export const DEFAULT_TERMINAL_ALLOWED_COMMANDS = [
   'df',
   'claude',
   'codex',
-  'aglit'
+  'aglit',
+  'bash',
+  'node',
+  'npm',
+  'env'
 ];
 
 export const DEFAULT_TERMINAL_ALLOWED_READ_DIRECTORIES = [

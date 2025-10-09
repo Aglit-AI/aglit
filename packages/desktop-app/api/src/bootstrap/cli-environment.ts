@@ -155,7 +155,7 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
       agentManagementService.setToolsProviderService(toolsProviderService);
       await toolsProviderService.refreshToolCache();
 
-      const providerInvocationService = new ProviderInvocationService(agentManagementService, terminalProfileService);
+      const providerInvocationService = new ProviderInvocationService(agentManagementService, terminalProfileService, terminalService);
       registerSingleton('ProviderInvocationService', providerInvocationService);
 
       return {
