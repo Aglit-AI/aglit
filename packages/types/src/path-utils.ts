@@ -1,9 +1,9 @@
 // Path utilities for dynamic path detection and MCP server configuration
-import { execPath } from 'process';
 import { execSync } from 'child_process';
-import * as path from 'path';
-import * as os from 'os';
 import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { execPath } from 'process';
 
 export class PathManager {
   /**
@@ -69,7 +69,7 @@ export class PathManager {
         'missing built MCP standalone server under packages/api or node_modules' :
         'directory not found';
 
-      console.warn(`⚠️ [PathManager] Ignoring AGLIT_AI_PATH override (${resolvedOverride}) – ${reason}. Falling back to auto-detection.`);
+      // console.warn(`⚠️ [PathManager] Ignoring AGLIT_AI_PATH override (${resolvedOverride}) – ${reason}. Falling back to auto-detection.`);
     }
 
     // Check if we're in development mode FIRST - HIGHEST PRIORITY

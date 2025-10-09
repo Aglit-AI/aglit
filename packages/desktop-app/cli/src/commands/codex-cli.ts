@@ -1,7 +1,7 @@
 import { PathManager } from '@aglit-ai/types';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
+import * as os from 'os';
 import { BaseCommandHandler } from './base-handler';
 
 export class CodexCliHandler extends BaseCommandHandler {
@@ -59,6 +59,7 @@ export class CodexCliHandler extends BaseCommandHandler {
 
   private async removeExistingServers(): Promise<void> {
     this.log('Backing up and removing all existing MCP servers for clean setup');
+    this.normalizeCodexConfig();
 
     try {
       if (!this.dryRun) {
@@ -179,7 +180,71 @@ done`;
     const addCommand = this.appendAdditionalArgs(baseCommand, false);
 
     await this.runCommand(addCommand, `Adding agent ${agentId} as ${serverName}`);
+    this.ensureCodexConfigSync({ serverName, agentId, nodeExecutable, mcpServerPath });
     this.log(`Successfully added agent server: ${serverName}`);
+  }
+
+  private ensureCodexConfigSync(params: { serverName: string; agentId: string; nodeExecutable: string; mcpServerPath: string }): void {
+    const { serverName, agentId, nodeExecutable, mcpServerPath } = params;
+    try {
+      const codexDir = path.join(os.homedir(), '.codex');
+      const configPath = path.join(codexDir, 'config.toml');
+      const resolvedNodePath = path.resolve(nodeExecutable);
+      const resolvedServerPath = path.isAbsolute(mcpServerPath)
+        ? mcpServerPath
+        : path.resolve(mcpServerPath);
+
+      if (!fs.existsSync(codexDir)) {
+        fs.mkdirSync(codexDir, { recursive: true });
+      }
+      if (!fs.existsSync(configPath)) {
+        fs.writeFileSync(configPath, '', 'utf8');
+      }
+
+      const original = fs.readFileSync(configPath, 'utf8');
+      const normalizedOriginal = original
+        .replace(/\r\n/g, '\n')
+        .replace(/\\n/g, '\n');
+      const escapedName = serverName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const sectionRegex = new RegExp(`(\\[mcp_servers\\.${escapedName}\\][\\s\\S]*?)(?=\\n\\[|$)`, 'm');
+      const cleaned = normalizedOriginal.replace(sectionRegex, '').replace(/\n{3,}/g, '\n\n');
+
+      const escapedNode = resolvedNodePath.replace(/\\/g, '\\\\');
+      const escapedServer = resolvedServerPath.replace(/\\/g, '\\\\');
+      const canonicalSection = `[mcp_servers.${serverName}]\ncommand = "${escapedNode}"\nargs = ["--", "${escapedServer}", "--agent-id", "${agentId}"]\nstartup_timeout_sec = 45\ntool_timeout_sec = 300\n`;
+
+      const trimmed = cleaned.trimEnd();
+      const separator = trimmed.length === 0 ? '' : (trimmed.endsWith('\n\n') ? '' : '\n\n');
+      const updated = `${trimmed}${separator}${canonicalSection}`.replace(/^\n+/, '');
+
+      fs.writeFileSync(configPath, updated.endsWith('\n') ? updated : `${updated}\n`, 'utf8');
+      if (this.verbose) {
+        this.log(`Synced Codex MCP configuration for ${serverName}`);
+      }
+    } catch (error) {
+      this.warn(`Failed to sync Codex MCP configuration: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+
+  private normalizeCodexConfig(): void {
+    try {
+      const configPath = path.join(os.homedir(), '.codex', 'config.toml');
+      if (!fs.existsSync(configPath)) {
+        return;
+      }
+      const content = fs.readFileSync(configPath, 'utf8');
+      if (!content.includes('\\n')) {
+        return;
+      }
+      const normalized = content.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n');
+      if (normalized !== content) {
+        fs.writeFileSync(configPath, normalized, 'utf8');
+      }
+    } catch (error) {
+      if (this.verbose) {
+        console.warn(`⚠️  [${this.constructor.name}] Failed to normalize Codex config:`, error);
+      }
+    }
   }
 
   private async verifyConfiguration(agentId: string): Promise<void> {
@@ -306,18 +371,15 @@ done`;
     env.AGLIT_CLI_SOURCE = 'aglit-cli';
     env.CODEX_SESSION_ID = sessionId;
     env.CODEX_SESSION_PATH = sessionPath;
-    if (!env.AGLIT_DISABLE_PTY) {
-      env.AGLIT_DISABLE_PTY = '1';
+    if (env.TERM === 'dumb') {
+      delete env.TERM;
     }
-    if (!env.CODEX_TUI_MODE) {
-      env.CODEX_TUI_MODE = 'plain';
-    }
-    if (!env.TERM) {
-      env.TERM = 'dumb';
-    }
+    env.TERM ??= process.env.TERM && process.env.TERM !== 'dumb' ? process.env.TERM : 'xterm-256color';
     if (!env.AGLIT_SUPPRESS_STORAGE_LOGS) {
       env.AGLIT_SUPPRESS_STORAGE_LOGS = '1';
     }
+    delete env.AGLIT_DISABLE_PTY;
+    delete env.CODEX_TUI_MODE;
 
     if (this.initial && this.initial.trim()) {
       env.CODEX_INITIAL_MESSAGE = this.initial;
