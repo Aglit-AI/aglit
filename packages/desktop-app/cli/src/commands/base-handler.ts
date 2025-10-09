@@ -100,6 +100,7 @@ export abstract class BaseCommandHandler {
   private terminalServicePromise: Promise<TerminalService> | null = null;
   private resolvedContainerRuntime: 'podman' | 'docker' | null | undefined;
   private containerWarningLogged = false;
+  private podmanAutoStartAttempted = false;
   constructor(options: HandlerOptions) {
     this.installationInfo = options.installationInfo;
     this.verbose = options.verbose || false;
@@ -137,13 +138,15 @@ export abstract class BaseCommandHandler {
   /**
    * Check if agent requires container isolation based on security settings
    */
-  protected async requiresContainer(agentId: string): Promise<boolean> {
+  protected async requiresContainer(agentId: string): Promise<{ required: boolean; runtime: 'podman' | 'docker' | null }> {
+    const result = { required: false, runtime: null as 'podman' | 'docker' | null };
+
     try {
       // Call backend API to get agent configuration
       const agentConfig = await this.getAgentConfig(agentId);
 
       if (!agentConfig) {
-        return false;
+        return result;
       }
 
       // Check if agent has a terminal profile with executionMode: "container"
@@ -151,16 +154,17 @@ export abstract class BaseCommandHandler {
         const terminalProfile = await this.getTerminalProfile(agentConfig.securityConfig.terminalProfileId);
 
         if (terminalProfile?.settings?.securitySettings?.executionMode === 'container') {
+          const runtime = terminalProfile.settings.securitySettings.containerRuntime === 'docker' ? 'docker' : 'podman';
           if (this.verbose) {
-        console.log(`🫙 [BaseCommandHandler] Agent uses terminal profile "${terminalProfile.name}" with container mode`);
+            console.log(`🫙 [BaseCommandHandler] Agent uses terminal profile "${terminalProfile.name}" with container mode (${runtime})`);
           }
-          return true;
+          return { required: true, runtime };
         }
       }
 
       // Fallback: Check agent's direct security settings
       if (!agentConfig.securitySettings) {
-        return false;
+        return result;
       }
 
       const settings = agentConfig.securitySettings;
@@ -178,12 +182,17 @@ export abstract class BaseCommandHandler {
         settings.allowedWriteDirectories.length > 0 &&
         !settings.allowedWriteDirectories.includes('*');
 
-      return hasCommandRestrictions || hasReadRestrictions || hasWriteRestrictions;
+      if (hasCommandRestrictions || hasReadRestrictions || hasWriteRestrictions) {
+        const runtime = settings.containerRuntime === 'docker' ? 'docker' : 'podman';
+        return { required: true, runtime };
+      }
+
+      return result;
     } catch (error) {
       if (this.verbose) {
         console.warn(`⚠️  [BaseCommandHandler] Failed to check agent security settings: ${error}`);
       }
-      return false;
+      return result;
     }
   }
 
@@ -275,7 +284,15 @@ export abstract class BaseCommandHandler {
     }
   }
 
-  protected async runCommand(command: string, description?: string, options?: { ignoreDryRun?: boolean }): Promise<string> {
+  protected async runCommand(
+    command: string,
+    description?: string,
+    options?: {
+      ignoreDryRun?: boolean;
+      env?: NodeJS.ProcessEnv;
+      useHostEnv?: boolean;
+    }
+  ): Promise<string> {
     if (this.verbose && description) {
       console.log(`📝 [Command] ${description}`);
     }
@@ -291,21 +308,27 @@ export abstract class BaseCommandHandler {
       return '';
     }
 
-    // In one-shot mode, always use 'pipe' to avoid interactive prompts
-    // In verbose mode, use 'inherit' unless one-shot is enabled
     const isOneShotMode = Boolean(this.oneShot);
-    const stdio: 'pipe' | 'inherit' = isOneShotMode ? 'pipe' : (this.verbose ? 'inherit' : 'pipe');
+    const stdio: 'pipe' = 'pipe';
+
+    const resolvedEnv =
+      options?.env ??
+      (options?.useHostEnv ? process.env : this.commandEnv || process.env);
 
     const execOptions: ExecSyncOptionsWithStringEncoding = {
       encoding: 'utf8',
       stdio,
       cwd: this.installationInfo.appInstallationPath,
-      env: this.commandEnv || process.env
+      env: resolvedEnv
     };
 
     try {
       const result = execSync(command, execOptions);
-      return Buffer.isBuffer(result) ? result.toString('utf8').trim() : (result ?? '').toString().trim();
+      const output = Buffer.isBuffer(result) ? result.toString('utf8').trim() : (result ?? '').toString().trim();
+      if (this.verbose && output) {
+        console.log(output);
+      }
+      return output;
     } catch (error: any) {
       const retryResult = this.retryWithFallbackHome(command, execOptions, error);
       if (retryResult !== null) {
@@ -319,7 +342,7 @@ export abstract class BaseCommandHandler {
   private async commandExists(command: string): Promise<boolean> {
     const lookup = process.platform === 'win32' ? `where ${command}` : `command -v ${command}`;
     try {
-      await this.runCommand(lookup, undefined, { ignoreDryRun: true });
+      await this.runCommand(lookup, undefined, { ignoreDryRun: true, useHostEnv: true });
       return true;
     } catch {
       return false;
@@ -331,28 +354,75 @@ export abstract class BaseCommandHandler {
       return this.resolvedContainerRuntime;
     }
 
-    const candidates: Array<'podman' | 'docker'> = ['podman', 'docker'];
+    const runtimePreference = process.env.AGLIT_CONTAINER_RUNTIME_PREFERENCE;
+    const parsedPreference = runtimePreference
+      ? runtimePreference.split(',').map(value => value.trim().toLowerCase()).filter(Boolean)
+      : [];
+
+    const fallbackPreference: Array<'podman' | 'docker'> = ['podman', 'docker'];
+
+    const candidateSet = new Set<'podman' | 'docker'>();
+    for (const entry of parsedPreference) {
+      if (entry === 'podman' || entry === 'docker') {
+        candidateSet.add(entry);
+      }
+    }
+    if (candidateSet.size === 0) {
+      fallbackPreference.forEach(value => candidateSet.add(value));
+    }
+
+    const candidates = Array.from(candidateSet);
 
     for (const runtime of candidates) {
-      if (!(await this.commandExists(runtime))) {
-        continue;
-      }
-
-      const infoCommand = runtime === 'podman'
-        ? 'podman info --format json'
-        : 'docker info --format "{{json .}}"';
-
       try {
-        await this.runCommand(infoCommand, undefined, { ignoreDryRun: true });
+        await this.ensureRuntimeAvailable(runtime);
         this.resolvedContainerRuntime = runtime;
         return runtime;
-      } catch {
-        // Try next runtime
+      } catch (error) {
+        if (this.debug || this.verbose) {
+          console.warn(`[ContainerPrep] ${runtime} unavailable: ${error instanceof Error ? error.message : error}`);
+        }
       }
     }
 
-    this.resolvedContainerRuntime = null;
-    return null;
+    throw new Error('No container runtime (Podman or Docker) detected. Install or start a container runtime.');
+  }
+
+  private async ensureRuntimeAvailable(runtime: 'podman' | 'docker'): Promise<void> {
+    if (!(await this.commandExists(runtime))) {
+      throw new Error(`${runtime} command not found`);
+    }
+
+    const infoCommand = runtime === 'podman'
+      ? 'podman info --format json'
+      : 'docker info --format "{{json .}}"';
+
+    try {
+      const infoOutput = await this.runCommand(infoCommand, undefined, { ignoreDryRun: true, useHostEnv: true });
+      if (runtime === 'docker' && infoOutput) {
+        try {
+          const parsed = JSON.parse(infoOutput);
+          if (parsed && Array.isArray(parsed.ServerErrors) && parsed.ServerErrors.length > 0) {
+            throw new Error(parsed.ServerErrors.join('; '));
+          }
+        } catch (parseError) {
+          if (/Cannot connect to the Docker daemon/i.test(infoOutput)) {
+            throw new Error('Docker daemon unavailable');
+          }
+        }
+      }
+      return;
+    } catch (error) {
+      if (runtime === 'podman') {
+        const started = await this.ensurePodmanMachineRunning();
+        if (!started) {
+          throw error instanceof Error ? error : new Error(String(error));
+        }
+        await this.runCommand(infoCommand, undefined, { ignoreDryRun: true, useHostEnv: true });
+        return;
+      }
+      throw error instanceof Error ? error : new Error(String(error));
+    }
   }
 
   protected async prepareContainerExecution(agentId?: string | null): Promise<{
@@ -365,45 +435,123 @@ export abstract class BaseCommandHandler {
       }
     };
 
-    const requiresContainer = agentId ? await this.requiresContainer(agentId) : false;
+    const requirement = agentId ? await this.requiresContainer(agentId) : { required: false, runtime: null };
 
-    if (!requiresContainer) {
-      delete process.env.AGLIT_FORCE_NO_CONTAINER;
+    if (!requirement.required) {
       delete process.env.AGLIT_CONTAINER_RUNTIME;
-      delete process.env.CODEX_SANDBOX;
       ensureCommandEnv();
-      delete this.commandEnv!.AGLIT_FORCE_NO_CONTAINER;
       delete this.commandEnv!.AGLIT_CONTAINER_RUNTIME;
-      delete this.commandEnv!.CODEX_SANDBOX;
-
       return { requiresContainer: false, runtime: null };
     }
 
-    const runtime = await this.detectContainerRuntime();
+    let runtime = requirement.runtime;
 
-    if (!runtime) {
-      if (!this.containerWarningLogged) {
-        console.warn('⚠️  No container runtime (Podman or Docker) detected. Falling back to host execution.');
-        this.containerWarningLogged = true;
-      }
-      process.env.AGLIT_FORCE_NO_CONTAINER = '1';
-      process.env.CODEX_SANDBOX = 'disabled';
-      delete process.env.AGLIT_CONTAINER_RUNTIME;
-      ensureCommandEnv();
-      this.commandEnv!.AGLIT_FORCE_NO_CONTAINER = '1';
-      this.commandEnv!.CODEX_SANDBOX = 'disabled';
-      delete this.commandEnv!.AGLIT_CONTAINER_RUNTIME;
-      return { requiresContainer: true, runtime: null };
+    if (runtime) {
+      await this.ensureRuntimeAvailable(runtime);
+    } else {
+      runtime = await this.detectContainerRuntime();
     }
 
     process.env.AGLIT_CONTAINER_RUNTIME = runtime;
-    delete process.env.AGLIT_FORCE_NO_CONTAINER;
-    delete process.env.CODEX_SANDBOX;
     ensureCommandEnv();
     this.commandEnv!.AGLIT_CONTAINER_RUNTIME = runtime;
-    delete this.commandEnv!.AGLIT_FORCE_NO_CONTAINER;
-    delete this.commandEnv!.CODEX_SANDBOX;
+    if (this.debug || this.verbose) {
+      console.log(`[ContainerPrep] Using container runtime: ${runtime}`);
+    }
     return { requiresContainer: true, runtime };
+  }
+
+  private async ensurePodmanMachineRunning(): Promise<boolean> {
+    if (this.dryRun) {
+      return false;
+    }
+
+    if (this.podmanAutoStartAttempted) {
+      return false;
+    }
+    this.podmanAutoStartAttempted = true;
+
+    try {
+      const listOutput = await this.runCommand(
+        'podman machine list --format json',
+        undefined,
+        { ignoreDryRun: true, useHostEnv: true }
+      );
+
+      let machines: Array<{ Name?: string; Running?: boolean | string }> = [];
+      try {
+        machines = JSON.parse(listOutput || '[]');
+      } catch (parseError) {
+        this.warn(`Failed to parse Podman machine list: ${parseError instanceof Error ? parseError.message : parseError}`);
+        return false;
+      }
+
+      if (!Array.isArray(machines) || machines.length === 0) {
+        this.log('No Podman machines detected. Attempting to initialize default machine.');
+        try {
+          await this.runCommand('podman machine init', 'Initializing Podman machine', { ignoreDryRun: true, useHostEnv: true });
+        const refreshed = await this.runCommand(
+          'podman machine list --format json',
+          undefined,
+          { ignoreDryRun: true, useHostEnv: true }
+        );
+          machines = JSON.parse(refreshed || '[]');
+          if (this.debug || this.verbose) {
+            console.log('[ContainerPrep] Podman machines after init:', Array.isArray(machines) ? machines.map(m => ({ Name: m?.Name, Running: m?.Running })) : machines);
+          }
+          const machineToStart = machines.find(machine => machine && typeof machine.Name === 'string' && machine.Name.trim().length > 0);
+          if (machineToStart) {
+            const machineName = machineToStart.Name!.trim();
+            this.log(`Attempting to start Podman machine "${machineName}"`);
+            await this.runCommand(`podman machine start "${machineName}"`, `Starting Podman machine ${machineName}`, { ignoreDryRun: true, useHostEnv: true });
+            await new Promise(resolve => setTimeout(resolve, 2000));
+            const startCheck = await this.runCommand(
+              'podman machine list --format json',
+              undefined,
+              { ignoreDryRun: true, useHostEnv: true }
+            );
+            machines = JSON.parse(startCheck || '[]');
+          }
+        } catch (initError) {
+          this.warn(`Failed to initialize Podman machine automatically: ${initError instanceof Error ? initError.message : initError}`);
+          return false;
+        }
+
+        if (!Array.isArray(machines) || machines.length === 0) {
+          this.warn('Podman machine initialization did not produce any machines. Run `podman machine init` manually.');
+          return false;
+        }
+      }
+
+      const needsStart = machines.find(machine => {
+        if (!machine || typeof machine.Name !== 'string' || machine.Name.trim().length === 0) {
+          return false;
+        }
+        const running = typeof machine.Running === 'string'
+          ? machine.Running.toLowerCase() === 'true'
+          : Boolean(machine.Running);
+        return !running;
+      });
+
+      if (!needsStart) {
+        return false;
+      }
+
+      const machineName = needsStart.Name!.trim();
+      this.log(`Attempting to start Podman machine "${machineName}"`);
+      await this.runCommand(
+        `podman machine start "${machineName}"`,
+        `Starting Podman machine ${machineName}`,
+        { ignoreDryRun: true, useHostEnv: true }
+      );
+
+      // Allow the machine a brief moment to boot
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      return true;
+    } catch (error) {
+      this.warn(`Failed to auto-start Podman machine: ${error instanceof Error ? error.message : error}`);
+      return false;
+    }
   }
 
   protected generateServerName(agentId: string): string {
@@ -1024,10 +1172,6 @@ export abstract class BaseCommandHandler {
       forwardStderr?: boolean;
     } = {}
   ): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
-    if (request.agentId) {
-      await this.prepareContainerExecution(request.agentId);
-    }
-
     const handle = await this.startProviderInvocation(request);
     const forwardStdout = options.forwardStdout !== false;
     const forwardStderr = options.forwardStderr !== false;

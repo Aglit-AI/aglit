@@ -1,9 +1,28 @@
 // Path utilities for dynamic path detection and MCP server configuration
-import { execSync } from 'child_process';
+import { execSync, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { execPath } from 'process';
+
+function isUsableNodeBinary(candidatePath: string): boolean {
+  try {
+    const stats = fs.statSync(candidatePath);
+    if (!stats.isFile()) {
+      return false;
+    }
+
+    const { status, signal } = spawnSync(candidatePath, ['--version'], {
+      encoding: 'utf8',
+      timeout: 1500,
+      stdio: 'ignore'
+    });
+
+    return status === 0 && !signal;
+  } catch {
+    return false;
+  }
+}
 
 export class PathManager {
   /**
@@ -266,8 +285,11 @@ export class PathManager {
    */
   static getNodeExecutablePath(): string {
     const override = process.env.AGLIT_NODE_PATH;
-    if (override && fs.existsSync(override)) {
-      return override;
+    if (override) {
+      const resolvedOverride = path.resolve(override);
+      if (fs.existsSync(resolvedOverride) && isUsableNodeBinary(resolvedOverride)) {
+        return resolvedOverride;
+      }
     }
 
     const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
@@ -295,7 +317,7 @@ export class PathManager {
 
     for (const candidate of candidates) {
       try {
-        if (fs.existsSync(candidate)) {
+        if (fs.existsSync(candidate) && isUsableNodeBinary(candidate)) {
           return candidate;
         }
       } catch (error) {

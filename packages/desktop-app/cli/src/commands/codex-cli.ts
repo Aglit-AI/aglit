@@ -2,10 +2,146 @@ import { PathManager } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { BaseCommandHandler } from './base-handler';
+import { BaseCommandHandler, type HandlerOptions } from './base-handler';
+
+interface CodexSessionState {
+  sessionId: string;
+  sessionPath: string;
+  codexHome: string;
+  codexConfigRoot: string;
+  codexConfigPath: string;
+}
 
 export class CodexCliHandler extends BaseCommandHandler {
   protected provider = 'codex';
+  private activeSession: CodexSessionState | null = null;
+
+  constructor(options: HandlerOptions) {
+    super(options);
+    if (this.debug) {
+      this.providerArgs = this.providerArgs.filter(arg => arg !== '--debug' && arg !== '--debug-to-stderr');
+      const env = { ...(this.commandEnv ?? process.env) };
+      env.CODEX_LOG_LEVEL = env.CODEX_LOG_LEVEL || 'debug';
+      env.CODEX_DEBUG = env.CODEX_DEBUG || '1';
+      this.commandEnv = env;
+    }
+  }
+
+  private getCodexHome(createIfMissing: boolean = false): string {
+    const envHome = this.commandEnv?.CODEX_HOME || process.env.CODEX_HOME;
+    const resolved = envHome ? path.resolve(envHome) : path.join(os.homedir(), '.codex');
+    if (createIfMissing && !fs.existsSync(resolved)) {
+      fs.mkdirSync(resolved, { recursive: true });
+    }
+    return resolved;
+  }
+
+  private getCodexConfigPath(createIfMissing: boolean = false): string {
+    const codexHome = this.getCodexHome(createIfMissing);
+    const configPath = path.join(codexHome, 'config.toml');
+    if (createIfMissing && !fs.existsSync(configPath)) {
+      fs.writeFileSync(configPath, '', 'utf-8');
+    }
+    return configPath;
+  }
+
+  private copyFileIfExists(source: string, destination: string): void {
+    try {
+      if (fs.existsSync(source)) {
+        fs.mkdirSync(path.dirname(destination), { recursive: true });
+        fs.copyFileSync(source, destination);
+      }
+    } catch (error) {
+      this.warn(`Failed to copy ${source} → ${destination}: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+
+  private copyDirectoryIfExists(source: string, destination: string): void {
+    try {
+      if (fs.existsSync(source)) {
+        fs.mkdirSync(destination, { recursive: true });
+        fs.cpSync(source, destination, { recursive: true });
+      }
+    } catch (error) {
+      this.warn(`Failed to copy directory ${source} → ${destination}: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+
+  private sanitizeCodexConfig(raw: string, serverName?: string): string {
+    if (!raw) {
+      return '';
+    }
+
+    let sanitized = raw.replace(/\r\n/g, '\n').replace(/\\n/g, '\n');
+
+    if (serverName) {
+      const escapedName = serverName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const sectionRegex = new RegExp(`\\[mcp_servers\\.${escapedName}\\][\\s\\S]*?(?=\\n\\[|$)`, 'g');
+      sanitized = sanitized.replace(sectionRegex, '');
+    }
+
+    sanitized = sanitized.replace(/\n?command\s*=\s*".*?"\nargs\s*=\s*\[[^\]]*]\n?/g, '\n');
+
+    sanitized = sanitized.replace(/\n?\[mcp_servers\.[^\]]+\][\s\S]*?(?=\n\[|$)/g, (block) => {
+      const trimmedBlock = block.trim();
+      if (!trimmedBlock) {
+        return '\n';
+      }
+      return trimmedBlock.includes('command =') && trimmedBlock.includes('args =') ? `\n${trimmedBlock}\n` : '\n';
+    });
+
+    sanitized = sanitized.replace(/\n{3,}/g, '\n\n');
+
+    return sanitized.trimEnd();
+  }
+
+  private prepareSessionCodexState(agentId: string): CodexSessionState {
+    if (this.activeSession) {
+      return this.activeSession;
+    }
+
+    const sessionId = this.sessionId ?? (this.sessionId = this.generateSessionId());
+    const sessionPath = this.getSessionPath(agentId, sessionId, true);
+    const stateRoot = path.join(sessionPath, '.codex-state');
+    const codexHome = path.join(stateRoot, '.codex');
+    const codexConfigRoot = path.join(stateRoot, '.config');
+    const codexConfigDir = path.join(codexConfigRoot, 'codex');
+
+    fs.mkdirSync(codexHome, { recursive: true });
+    fs.mkdirSync(codexConfigDir, { recursive: true });
+
+    const hostHome = os.homedir();
+    const hostCodexHome = path.join(hostHome, '.codex');
+    const hostCodexConfigDir = path.join(hostHome, '.config', 'codex');
+
+    this.copyFileIfExists(path.join(hostCodexHome, 'auth.json'), path.join(codexHome, 'auth.json'));
+    this.copyFileIfExists(path.join(hostCodexHome, 'history.jsonl'), path.join(codexHome, 'history.jsonl'));
+    this.copyDirectoryIfExists(path.join(hostCodexHome, 'sessions'), path.join(codexHome, 'sessions'));
+    this.copyDirectoryIfExists(hostCodexConfigDir, codexConfigDir);
+
+    const serverName = this.generateServerName(agentId);
+    const hostConfigPath = path.join(hostCodexHome, 'config.toml');
+    const configPath = path.join(codexHome, 'config.toml');
+    const hostConfig = fs.existsSync(hostConfigPath) ? fs.readFileSync(hostConfigPath, 'utf-8') : '';
+    const sanitizedConfig = this.sanitizeCodexConfig(hostConfig, serverName);
+    fs.writeFileSync(configPath, sanitizedConfig ? `${sanitizedConfig}\n` : '', 'utf-8');
+
+    const env = { ...(this.commandEnv ?? process.env) };
+    env.CODEX_HOME = codexHome;
+    env.XDG_CONFIG_HOME = codexConfigRoot;
+    env.CODEX_CONFIG_DIR = codexConfigDir;
+    this.commandEnv = env;
+
+    this.activeSession = {
+      sessionId,
+      sessionPath,
+      codexHome,
+      codexConfigRoot,
+      codexConfigPath: configPath
+    };
+
+    return this.activeSession;
+  }
 
   private getCodexCliPath(): string {
     // Use bundled Codex CLI with node executable
@@ -23,9 +159,10 @@ export class CodexCliHandler extends BaseCommandHandler {
 
     // Step 1: Check if Codex CLI is available
     await this.checkCodexCli();
+    this.prepareSessionCodexState(agentId);
 
     // Step 2: Remove all existing MCP servers (more robust than just aglit- prefixed)
-    await this.removeExistingServers();
+    await this.removeExistingServers(agentId);
 
     // Step 3: Add this agent with bundled Node.js
     await this.addAgentServer(agentId);
@@ -57,106 +194,20 @@ export class CodexCliHandler extends BaseCommandHandler {
     }
   }
 
-  private async removeExistingServers(): Promise<void> {
-    this.log('Backing up and removing all existing MCP servers for clean setup');
-    this.normalizeCodexConfig();
+  private async removeExistingServers(agentId: string): Promise<void> {
+    const serverName = this.generateServerName(agentId);
+    const configPath = this.getCodexConfigPath(true);
+    const existing = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf-8') : '';
+    const sanitized = this.sanitizeCodexConfig(existing, serverName);
+    fs.writeFileSync(configPath, sanitized ? `${sanitized}\n` : '', 'utf-8');
 
+    const codexCommand = this.getCodexCliPath();
     try {
-      if (!this.dryRun) {
-        await this.backupExistingServers('codex');
+      await this.runCommand(`${codexCommand} mcp remove "${serverName}"`, `Removing existing MCP server ${serverName}`);
+    } catch (error: any) {
+      if (this.verbose) {
+        this.log(`No existing Codex MCP server named ${serverName} to remove (${error?.message ?? 'none'})`);
       }
-
-      const fs = require('fs');
-      const path = require('path');
-      const os = require('os');
-
-      // Backup the current config to ~/.aglit-ai/backups/codex-cli
-      const configPath = path.join(os.homedir(), '.config', 'codex', 'config.json');
-      const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', 'codex-cli');
-      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const backupPath = path.join(backupDir, `config.backup.${timestamp}.json`);
-
-      if (fs.existsSync(configPath)) {
-        // Ensure backup directory exists
-        fs.mkdirSync(backupDir, { recursive: true });
-
-        // Copy config to backup location
-        fs.copyFileSync(configPath, backupPath);
-        this.log(`✅ Backed up config to: ${backupPath}`);
-
-        try {
-          const configRaw = fs.readFileSync(configPath, 'utf-8');
-          const parsed = JSON.parse(configRaw || '{}');
-          if (parsed && typeof parsed === 'object') {
-            const servers = parsed.mcpServers && typeof parsed.mcpServers === 'object'
-              ? parsed.mcpServers
-              : {};
-            const entries = Object.entries(servers as Record<string, any>);
-            if (entries.length > 0) {
-              const cleaned: Record<string, any> = {};
-              let removedCount = 0;
-              for (const [name, definition] of entries) {
-                const commandPath = definition?.command;
-                const shouldDrop = typeof commandPath !== 'string'
-                  || !fs.existsSync(commandPath);
-                if (shouldDrop) {
-                  removedCount++;
-                  continue;
-                }
-                cleaned[name] = definition;
-              }
-              if (removedCount > 0) {
-                parsed.mcpServers = cleaned;
-                fs.writeFileSync(configPath, JSON.stringify(parsed, null, 2), 'utf-8');
-                this.log(`🧹 Cleared ${removedCount} stale Codex MCP entries from config.json`);
-              }
-            }
-          }
-        } catch (configError) {
-          this.warn(`Failed to sanitize Codex config automatically: ${configError instanceof Error ? configError.message : configError}`);
-        }
-      } else {
-        this.log('No existing Codex CLI config found to backup');
-      }
-
-      // Get list of ALL MCP servers and remove them
-      const codexCommand = this.getCodexCliPath();
-      let removedViaJson = false;
-
-      try {
-        const listJson = await this.runCommand(`${codexCommand} mcp list --json`, 'Listing existing MCP servers (JSON)');
-        const parsed = JSON.parse(listJson || '[]');
-        const servers: string[] = Array.isArray(parsed)
-          ? parsed.map((entry: any) => entry?.name).filter(Boolean)
-          : Array.isArray(parsed?.servers)
-            ? parsed.servers.map((entry: any) => entry?.name).filter(Boolean)
-            : [];
-
-        for (const serverName of servers) {
-          await this.runCommand(`${codexCommand} mcp remove "${serverName}"`, `Removing MCP server ${serverName}`);
-        }
-
-        if (servers.length > 0) {
-          this.log(`Removed ${servers.length} MCP servers via JSON list`);
-        } else {
-          this.log('No MCP servers found via JSON list');
-        }
-
-        removedViaJson = true;
-      } catch (jsonError) {
-        this.warn(`Falling back to legacy MCP removal: ${jsonError instanceof Error ? jsonError.message : jsonError}`);
-      }
-
-      if (!removedViaJson) {
-        const listCommand = `${codexCommand} mcp list | awk 'NR>1 && $1 ~ /:$/ {gsub(/:$/, "", $1); print $1}' | while read -r server; do
-  ${codexCommand} mcp remove "$server"
-done`;
-
-        await this.runCommand(listCommand, 'Removing all existing MCP servers');
-        this.log('Successfully removed all existing MCP servers (legacy mode)');
-      }
-    } catch (error) {
-      this.warn('Failed to remove existing servers (this may be normal if no servers exist)');
     }
   }
 
@@ -187,27 +238,14 @@ done`;
   private ensureCodexConfigSync(params: { serverName: string; agentId: string; nodeExecutable: string; mcpServerPath: string }): void {
     const { serverName, agentId, nodeExecutable, mcpServerPath } = params;
     try {
-      const codexDir = path.join(os.homedir(), '.codex');
-      const configPath = path.join(codexDir, 'config.toml');
+      const configPath = this.getCodexConfigPath(true);
       const resolvedNodePath = path.resolve(nodeExecutable);
       const resolvedServerPath = path.isAbsolute(mcpServerPath)
         ? mcpServerPath
         : path.resolve(mcpServerPath);
 
-      if (!fs.existsSync(codexDir)) {
-        fs.mkdirSync(codexDir, { recursive: true });
-      }
-      if (!fs.existsSync(configPath)) {
-        fs.writeFileSync(configPath, '', 'utf8');
-      }
-
-      const original = fs.readFileSync(configPath, 'utf8');
-      const normalizedOriginal = original
-        .replace(/\r\n/g, '\n')
-        .replace(/\\n/g, '\n');
-      const escapedName = serverName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const sectionRegex = new RegExp(`(\\[mcp_servers\\.${escapedName}\\][\\s\\S]*?)(?=\\n\\[|$)`, 'm');
-      const cleaned = normalizedOriginal.replace(sectionRegex, '').replace(/\n{3,}/g, '\n\n');
+      const existing = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf-8') : '';
+      const cleaned = this.sanitizeCodexConfig(existing, serverName);
 
       const escapedNode = resolvedNodePath.replace(/\\/g, '\\\\');
       const escapedServer = resolvedServerPath.replace(/\\/g, '\\\\');
@@ -217,33 +255,12 @@ done`;
       const separator = trimmed.length === 0 ? '' : (trimmed.endsWith('\n\n') ? '' : '\n\n');
       const updated = `${trimmed}${separator}${canonicalSection}`.replace(/^\n+/, '');
 
-      fs.writeFileSync(configPath, updated.endsWith('\n') ? updated : `${updated}\n`, 'utf8');
+      fs.writeFileSync(configPath, updated.endsWith('\n') ? updated : `${updated}\n`, 'utf-8');
       if (this.verbose) {
         this.log(`Synced Codex MCP configuration for ${serverName}`);
       }
     } catch (error) {
       this.warn(`Failed to sync Codex MCP configuration: ${error instanceof Error ? error.message : error}`);
-    }
-  }
-
-  private normalizeCodexConfig(): void {
-    try {
-      const configPath = path.join(os.homedir(), '.codex', 'config.toml');
-      if (!fs.existsSync(configPath)) {
-        return;
-      }
-      const content = fs.readFileSync(configPath, 'utf8');
-      if (!content.includes('\\n')) {
-        return;
-      }
-      const normalized = content.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n');
-      if (normalized !== content) {
-        fs.writeFileSync(configPath, normalized, 'utf8');
-      }
-    } catch (error) {
-      if (this.verbose) {
-        console.warn(`⚠️  [${this.constructor.name}] Failed to normalize Codex config:`, error);
-      }
     }
   }
 
@@ -280,9 +297,10 @@ done`;
   }
 
   private async startCodexCli(agentId: string): Promise<void> {
-    const sessionId = this.generateSessionId();
+    const sessionState = this.prepareSessionCodexState(agentId);
+    const sessionId = sessionState.sessionId;
     await this.initializeSessionFolder(agentId, sessionId);
-    const sessionPath = this.getSessionPath(agentId, sessionId);
+    const sessionPath = sessionState.sessionPath;
 
     const conversationPrefill = this.buildConversationHistoryPrefill(sessionPath);
 
@@ -380,6 +398,13 @@ done`;
     }
     delete env.AGLIT_DISABLE_PTY;
     delete env.CODEX_TUI_MODE;
+
+    if (this.activeSession) {
+      env.CODEX_HOME ??= this.activeSession.codexHome;
+      env.XDG_CONFIG_HOME ??= this.activeSession.codexConfigRoot;
+      const inferredConfigDir = path.join(this.activeSession.codexConfigRoot, 'codex');
+      env.CODEX_CONFIG_DIR ??= inferredConfigDir;
+    }
 
     if (this.initial && this.initial.trim()) {
       env.CODEX_INITIAL_MESSAGE = this.initial;
