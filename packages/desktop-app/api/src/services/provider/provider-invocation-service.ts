@@ -293,7 +293,6 @@ export function killProcessBySessionId(sessionId: string | undefined, signal: No
 @injectable()
 export class ProviderInvocationService {
   private containerOverrideLogged = false;
-  private warnedAboutMissingContainerTty = false;
   private warnedAboutMissingNodePty = false;
   constructor(
     @inject('AgentManagementService') private readonly agentManagementService: AgentManagementService,
@@ -321,6 +320,9 @@ export class ProviderInvocationService {
     }
 
     const baseEnv = this.buildBaseEnv(sessionPath, sessionId, additionalEnv);
+    if (process.env.AGLIT_DEBUG_CLI === '1') {
+      baseEnv.RUST_BACKTRACE = baseEnv.RUST_BACKTRACE || '1';
+    }
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const appPath = PathManager.getAppInstallationPath();
     const mcpStandalonePath = PathManager.getMCPStandalonePath();
@@ -350,9 +352,7 @@ export class ProviderInvocationService {
       const claudeConfigPathShared = sharedPaths.claudeConfigPath;
       const anthropicDirShared = sharedPaths.anthropicDir;
       const isInteractive = typeof prompt === 'undefined';
-      const stdinIsTty = Boolean((process.stdin as NodeJS.ReadStream | undefined)?.isTTY);
-      const stdoutIsTty = Boolean(process.stdout?.isTTY);
-      const interactivePreferred = isInteractive && stdinIsTty && stdoutIsTty;
+      const interactivePreferred = isInteractive;
       const args = [claudeCliHostPath, '--dangerously-skip-permissions'];
       args.push(...sanitizedProviderArgs);
       if (prompt !== undefined) {
@@ -429,6 +429,9 @@ export class ProviderInvocationService {
             ],
             extraWritable: extraWritableVolumes
           });
+          if (process.env.AGLIT_DEBUG_CLI === '1') {
+            console.log(`[ProviderInvocationService] Claimed container command: ${plan.displayCommand}`);
+          }
 
         const cleanup = async () => {
           await plan.cleanup();
@@ -537,9 +540,7 @@ export class ProviderInvocationService {
       let stagedCodexState: CodexStateSnapshot | null = null;
       const extraWritableVolumes: Array<{ source: string; target: string }> = [];
 
-      const stdinIsTty = Boolean((process.stdin as NodeJS.ReadStream | undefined)?.isTTY);
-      const stdoutIsTty = Boolean(process.stdout?.isTTY);
-      const interactivePreferred = isInteractive && stdinIsTty && stdoutIsTty;
+      const interactivePreferred = isInteractive;
       if (requirement.useContainer) {
         baseEnv.AGLIT_NODE_PATH = 'node';
         baseEnv.AGLIT_MCP_BRIDGE_HOSTS = bridgeHostList;
@@ -606,6 +607,9 @@ export class ProviderInvocationService {
             ],
             extraWritable: extraWritableVolumes
           });
+          if (process.env.AGLIT_DEBUG_CLI === '1') {
+            console.log(`[ProviderInvocationService] Claimed container command: ${plan.displayCommand}`);
+          }
 
           const cleanup = async () => {
             await plan.cleanup();
@@ -705,6 +709,12 @@ export class ProviderInvocationService {
       requiresContainer,
     } = options;
 
+    if (process.env.AGLIT_DEBUG_CLI === '1') {
+      console.log(
+        `[ProviderInvocationService] spawnInvocation -> provider=${provider}, usePty=${usePty}, requiresContainer=${requiresContainer}, command=${displayCommand}`
+      );
+    }
+
     const stdoutEmitter = new EventEmitter();
     const stderrEmitter = new EventEmitter();
     const exitEmitter = new EventEmitter();
@@ -737,8 +747,8 @@ export class ProviderInvocationService {
     let write: ((chunk: string) => void) | undefined;
     let resize: ((dimensions: { cols: number; rows: number }) => void) | undefined;
 
-    const ptyExplicitlyEnabled = process.env.AGLIT_ENABLE_PTY === '1';
-    let effectiveUsePty = usePty && ptyExplicitlyEnabled;
+    const ptyExplicitlyDisabled = process.env.AGLIT_DISABLE_PTY === '1';
+    let effectiveUsePty = usePty && !ptyExplicitlyDisabled;
     let pty: any = null;
     if (effectiveUsePty) {
       try {
@@ -761,7 +771,32 @@ export class ProviderInvocationService {
         name: 'xterm-256color',
       });
 
+      let pendingCursorReply = false;
+
+      const maybeHandleCursorQuery = (data: string) => {
+        if (!data.includes('\u001b[6n')) {
+          return;
+        }
+        if (pendingCursorReply) {
+          return;
+        }
+        pendingCursorReply = true;
+        setTimeout(() => {
+          try {
+            ptyProcess.write('\u001b[1;1R');
+          } catch (cursorError) {
+            console.warn(
+              '⚠️ [ProviderInvocationService] Failed to synthesize cursor position response:',
+              cursorError
+            );
+          } finally {
+            pendingCursorReply = false;
+          }
+        }, 0);
+      };
+
       ptyProcess.onData((chunk: string) => {
+        maybeHandleCursorQuery(chunk);
         stdoutEmitter.emit('data', chunk);
       });
 
@@ -1451,12 +1486,13 @@ export class ProviderInvocationService {
 
   private shouldAllocateContainerTty(provider: ProviderIdentifier, requested: boolean): boolean {
     const forceTty = process.env.AGLIT_FORCE_CONTAINER_TTY === '1';
-    if (!requested && !forceTty) {
+    const disablePty = process.env.AGLIT_DISABLE_PTY === '1';
+
+    if (disablePty) {
       return false;
     }
 
-    const ptyExplicitlyEnabled = process.env.AGLIT_ENABLE_PTY === '1' || forceTty;
-    if (!ptyExplicitlyEnabled) {
+    if (!requested && !forceTty) {
       return false;
     }
 
@@ -1472,16 +1508,6 @@ export class ProviderInvocationService {
 
     if (forceTty) {
       return true;
-    }
-
-    const stdinIsTty = Boolean((process.stdin as NodeJS.ReadStream | undefined)?.isTTY);
-    const stdoutIsTty = Boolean(process.stdout?.isTTY);
-    if (!stdinIsTty || !stdoutIsTty) {
-      if (!this.warnedAboutMissingContainerTty) {
-        console.warn(`[ProviderInvocationService] PTY requested for ${provider} but host TTY is unavailable; continuing without interactive TTY.`);
-        this.warnedAboutMissingContainerTty = true;
-      }
-      return false;
     }
 
     return true;
