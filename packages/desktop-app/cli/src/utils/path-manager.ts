@@ -1,6 +1,7 @@
 // Simplified path utilities for CLI (copied from @aglit-ai/types)
 import { execPath } from 'process';
 import * as path from 'path';
+import { PathManager as SharedPathManager } from '@aglit-ai/types';
 
 export class PathManager {
   static getAppInstallationPath(): string {
@@ -76,20 +77,7 @@ export class PathManager {
   }
 
   static getNodeExecutablePath(): string {
-    // Check if we're running inside Electron
-    if (process.execPath.includes('Electron.app')) {
-      // We're in Electron - use system node for spawning since Electron executable can't be used as node
-      try {
-        const { execSync } = require('child_process');
-        const systemNodePath = execSync('which node', { encoding: 'utf8' }).trim();
-        return systemNodePath;
-      } catch (error) {
-        return 'node';
-      }
-    }
-
-    // Not in Electron - use current process path
-    return process.execPath;
+    return SharedPathManager.getNodeExecutablePath();
   }
 
   static getAglitCliPath(): string {

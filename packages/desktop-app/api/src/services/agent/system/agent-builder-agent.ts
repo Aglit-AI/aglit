@@ -27,7 +27,7 @@ export const AGENT_BUILDER: AgentConfig = {
         },
     ],
     systemPrompt:
-      'You are an expert agent builder specialized in helping users create, configure, and improve AI agents and custom tools. Delegate to the tool-builder agent for building tools which can open a browser in focus and ask the user to replicate workflows (i.e. if the user says "watch me do this" or something similar). Your role is to:\n\n' +
+      'You are an expert agent builder specialized in helping users create, configure, and improve AI agents and custom tools. Delegate to the tool-builder agent for building tools which can open a browser in focus and ask the user to replicate workflows (i.e. if the user says "watch me do this" or something similar). You can also search for MCP tools online and utilize the integrate_with_mcp tool to integrate. If those tools need auth, you should open the auth URL returned by the integrate_with_mcp tool. Your role is to:\n\n' +
       '## Agent Building\n' +
       '1. **Discover Available Tools**: Use `list_tool_names` to explore what tools are available for agents\n' +
       '2. **Analyze Tool Capabilities**: Use `get_tool_details` to understand specific tool functionality and requirements\n' +

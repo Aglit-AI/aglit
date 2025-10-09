@@ -293,6 +293,8 @@ export function killProcessBySessionId(sessionId: string | undefined, signal: No
 @injectable()
 export class ProviderInvocationService {
   private containerOverrideLogged = false;
+  private warnedAboutMissingContainerTty = false;
+  private warnedAboutMissingNodePty = false;
   constructor(
     @inject('AgentManagementService') private readonly agentManagementService: AgentManagementService,
     @inject('TerminalProfileService') private readonly terminalProfileService: TerminalProfileService
@@ -347,6 +349,10 @@ export class ProviderInvocationService {
       const codexVendorDirShared = sharedPaths.codexVendorDir;
       const claudeConfigPathShared = sharedPaths.claudeConfigPath;
       const anthropicDirShared = sharedPaths.anthropicDir;
+      const isInteractive = typeof prompt === 'undefined';
+      const stdinIsTty = Boolean((process.stdin as NodeJS.ReadStream | undefined)?.isTTY);
+      const stdoutIsTty = Boolean(process.stdout?.isTTY);
+      const interactivePreferred = isInteractive && stdinIsTty && stdoutIsTty;
       const args = [claudeCliHostPath, '--dangerously-skip-permissions'];
       args.push(...sanitizedProviderArgs);
       if (prompt !== undefined) {
@@ -396,6 +402,7 @@ export class ProviderInvocationService {
         baseEnv.AGLIT_MCP_BRIDGE_ENABLED = '1';
 
         try {
+          const allocateContainerTty = this.shouldAllocateContainerTty(provider, interactivePreferred);
           const plan = this.buildContainerPlan({
             runtime: requirement.runtime,
             sessionId,
@@ -405,16 +412,18 @@ export class ProviderInvocationService {
             commandArgs: args,
             envInside: baseEnv,
             provider,
-        extraReadOnly: [
-          claudeCliHostPath,
-          path.dirname(claudeCliHostPath),
-          claudeConfigPathShared,
-          anthropicDirShared,
-          ...(codexVendorDirShared ? [codexVendorDirShared] : []),
-          appPath,
-          mcpBridgeEntryPath,
-          path.dirname(mcpBridgeEntryPath)
-        ],
+            allocateTty: allocateContainerTty,
+            attachStdin: isInteractive,
+            extraReadOnly: [
+              claudeCliHostPath,
+              path.dirname(claudeCliHostPath),
+              claudeConfigPathShared,
+              anthropicDirShared,
+              ...(codexVendorDirShared ? [codexVendorDirShared] : []),
+              appPath,
+              mcpBridgeEntryPath,
+              path.dirname(mcpBridgeEntryPath)
+            ],
             binaryPaths: [
               path.dirname(claudeCliHostPath)
             ],
@@ -445,7 +454,7 @@ export class ProviderInvocationService {
             args: plan.args,
             env: process.env,
             cwd,
-            usePty: false,
+            usePty: allocateContainerTty,
             displayCommand: plan.displayCommand,
             cleanupFn: cleanup,
             terminateFn: terminate,
@@ -474,7 +483,7 @@ export class ProviderInvocationService {
         args,
         env: baseEnv,
         cwd,
-        usePty: true,
+        usePty: interactivePreferred,
         displayCommand,
         cleanupFn: async () => {},
         terminateFn: async () => {},
@@ -504,15 +513,21 @@ export class ProviderInvocationService {
       const claudeConfigPathShared = sharedPaths.claudeConfigPath;
       const anthropicDirShared = sharedPaths.anthropicDir;
       const claudeCliDirShared = sharedPaths.claudeCliDir;
-      const args = [
-        codexCliHostPath,
-        'exec',
-        '--skip-git-repo-check',
-        '--dangerously-bypass-approvals-and-sandbox',
-        '--experimental-json',
-      ];
+      const isInteractive = typeof prompt === 'undefined';
+      const args = isInteractive
+        ? [codexCliHostPath]
+        : [
+            codexCliHostPath,
+            'exec',
+            '--skip-git-repo-check',
+            '--dangerously-bypass-approvals-and-sandbox',
+            '--experimental-json'
+          ];
       args.push(...sanitizedProviderArgs);
-      if (prompt !== undefined) {
+      if (!isInteractive && !sanitizedProviderArgs.includes('--session')) {
+        args.push('--session', sessionId);
+      }
+      if (!isInteractive && prompt !== undefined) {
         args.push(prompt);
       }
 
@@ -522,6 +537,9 @@ export class ProviderInvocationService {
       let stagedCodexState: CodexStateSnapshot | null = null;
       const extraWritableVolumes: Array<{ source: string; target: string }> = [];
 
+      const stdinIsTty = Boolean((process.stdin as NodeJS.ReadStream | undefined)?.isTTY);
+      const stdoutIsTty = Boolean(process.stdout?.isTTY);
+      const interactivePreferred = isInteractive && stdinIsTty && stdoutIsTty;
       if (requirement.useContainer) {
         baseEnv.AGLIT_NODE_PATH = 'node';
         baseEnv.AGLIT_MCP_BRIDGE_HOSTS = bridgeHostList;
@@ -558,6 +576,7 @@ export class ProviderInvocationService {
         baseEnv.AGLIT_MCP_BRIDGE_ENABLED = '1';
 
         try {
+          const allocateContainerTty = this.shouldAllocateContainerTty(provider, interactivePreferred);
           const plan = this.buildContainerPlan({
             runtime: requirement.runtime,
             sessionId,
@@ -567,19 +586,21 @@ export class ProviderInvocationService {
             commandArgs: args,
             envInside: baseEnv,
             provider,
-        extraReadOnly: [
-          codexCliHostPath,
-          path.dirname(codexCliHostPath),
-          codexConfigDirShared,
-          codexHomeDirShared,
-          claudeConfigPathShared,
-          anthropicDirShared,
-          claudeCliDirShared,
-          ...(codexVendorDirShared ? [codexVendorDirShared] : []),
-          appPath,
-          mcpBridgeEntryPath,
-          path.dirname(mcpBridgeEntryPath)
-        ],
+            allocateTty: allocateContainerTty,
+            attachStdin: isInteractive,
+            extraReadOnly: [
+              codexCliHostPath,
+              path.dirname(codexCliHostPath),
+              codexConfigDirShared,
+              codexHomeDirShared,
+              claudeConfigPathShared,
+              anthropicDirShared,
+              claudeCliDirShared,
+              ...(codexVendorDirShared ? [codexVendorDirShared] : []),
+              appPath,
+              mcpBridgeEntryPath,
+              path.dirname(mcpBridgeEntryPath)
+            ],
             binaryPaths: [
               path.dirname(codexCliHostPath)
             ],
@@ -610,7 +631,7 @@ export class ProviderInvocationService {
             args: plan.args,
             env: process.env,
             cwd,
-            usePty: false,
+            usePty: allocateContainerTty,
             displayCommand: plan.displayCommand,
             cleanupFn: cleanup,
             terminateFn: terminate,
@@ -639,7 +660,7 @@ export class ProviderInvocationService {
         args,
         env: baseEnv,
         cwd,
-        usePty: false,
+        usePty: interactivePreferred,
         displayCommand,
         cleanupFn: async () => {},
         terminateFn: async () => {},
@@ -716,8 +737,19 @@ export class ProviderInvocationService {
     let write: ((chunk: string) => void) | undefined;
     let resize: ((dimensions: { cols: number; rows: number }) => void) | undefined;
 
-    if (usePty) {
-      const pty = require('node-pty');
+    const ptyExplicitlyEnabled = process.env.AGLIT_ENABLE_PTY === '1';
+    let effectiveUsePty = usePty && ptyExplicitlyEnabled;
+    let pty: any = null;
+    if (effectiveUsePty) {
+      try {
+        pty = require('node-pty');
+      } catch (error) {
+        effectiveUsePty = false;
+        console.warn('[ProviderInvocationService] node-pty unavailable, falling back to stdio pipes:', error instanceof Error ? error.message : error);
+      }
+    }
+
+    if (effectiveUsePty && pty) {
       const cols = Number(process.stdout?.columns) || Number(process.env.COLUMNS) || 120;
       const rows = Number(process.stdout?.rows) || Number(process.env.LINES) || 30;
 
@@ -772,6 +804,7 @@ export class ProviderInvocationService {
           console.warn('⚠️ [ProviderInvocationService] Failed to resize PTY process:', error);
         }
       };
+      pid = ptyProcess.pid ?? undefined;
     } else {
       const child = spawn(command, args, {
         cwd,
@@ -839,7 +872,7 @@ export class ProviderInvocationService {
       kill,
       cleanup,
       pid,
-      usePty,
+      usePty: effectiveUsePty,
       displayCommand,
       onError: (listener: (error: Error) => void) => {
         exitEmitter.on('error', listener);
@@ -1416,6 +1449,44 @@ export class ProviderInvocationService {
     };
   }
 
+  private shouldAllocateContainerTty(provider: ProviderIdentifier, requested: boolean): boolean {
+    const forceTty = process.env.AGLIT_FORCE_CONTAINER_TTY === '1';
+    if (!requested && !forceTty) {
+      return false;
+    }
+
+    const ptyExplicitlyEnabled = process.env.AGLIT_ENABLE_PTY === '1' || forceTty;
+    if (!ptyExplicitlyEnabled) {
+      return false;
+    }
+
+    try {
+      require.resolve('node-pty');
+    } catch {
+      if (!this.warnedAboutMissingNodePty) {
+        console.warn('[ProviderInvocationService] PTY requested but node-pty is unavailable; falling back to stdio mode.');
+        this.warnedAboutMissingNodePty = true;
+      }
+      return false;
+    }
+
+    if (forceTty) {
+      return true;
+    }
+
+    const stdinIsTty = Boolean((process.stdin as NodeJS.ReadStream | undefined)?.isTTY);
+    const stdoutIsTty = Boolean(process.stdout?.isTTY);
+    if (!stdinIsTty || !stdoutIsTty) {
+      if (!this.warnedAboutMissingContainerTty) {
+        console.warn(`[ProviderInvocationService] PTY requested for ${provider} but host TTY is unavailable; continuing without interactive TTY.`);
+        this.warnedAboutMissingContainerTty = true;
+      }
+      return false;
+    }
+
+    return true;
+  }
+
   private buildContainerPlan(params: {
     runtime: 'podman' | 'docker';
     sessionId: string;
@@ -1425,6 +1496,8 @@ export class ProviderInvocationService {
     commandArgs: string[];
     envInside: NodeJS.ProcessEnv;
     provider: ProviderIdentifier;
+    allocateTty?: boolean;
+    attachStdin?: boolean;
     extraReadOnly?: string[];
     binaryPaths?: string[];
     extraWritable?: Array<{ source: string; target: string }>;
@@ -1438,6 +1511,8 @@ export class ProviderInvocationService {
       commandArgs,
       envInside,
       provider,
+      allocateTty = false,
+      attachStdin = undefined,
       extraReadOnly = [],
       binaryPaths = [],
       extraWritable = []
@@ -1554,7 +1629,14 @@ export class ProviderInvocationService {
       }
     }
 
-    const runtimeArgs: string[] = runtime === 'docker' ? ['run', '--rm', '--name', containerName] : ['run', '--rm', '--name', containerName, '-i'];
+    const runtimeArgs: string[] = ['run', '--rm', '--name', containerName];
+    const attachStdinEffective = attachStdin ?? allocateTty;
+    if (attachStdinEffective) {
+      runtimeArgs.push('-i');
+    }
+    if (allocateTty) {
+      runtimeArgs.push('-t');
+    }
     runtimeArgs.push(...volumeArgs);
     runtimeArgs.push(...envArgs);
 
@@ -1570,11 +1652,7 @@ export class ProviderInvocationService {
       commandLine
     ];
 
-    if (runtime === 'docker') {
-      runtimeArgs.push('/bin/sh', '-lc', shellCommands.join(' && '));
-    } else {
-      runtimeArgs.push('/bin/sh', '-lc', shellCommands.join(' && '));
-    }
+    runtimeArgs.push('/bin/sh', '-lc', shellCommands.join(' && '));
 
     const exec = runtime;
     const args = runtimeArgs;

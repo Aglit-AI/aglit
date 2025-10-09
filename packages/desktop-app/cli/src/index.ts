@@ -1,13 +1,56 @@
 #!/usr/bin/env node
 
-import './utils/ensure-reflect';
+import path from 'path';
+import { spawnSync } from 'child_process';
+import { PathManager as SharedPathManager } from '@aglit-ai/types';
 
 import { Command } from 'commander';
-import { PathManager } from './utils/path-manager';
+import { PathManager as CliPathManager } from './utils/path-manager';
 import { ClaudeCliHandler } from './commands/claude-cli';
 import { GeminiCliHandler } from './commands/gemini-cli';
 import { CodexCliHandler } from './commands/codex-cli';
 import { GrokCliHandler } from './commands/grok-cli';
+
+function ensureEmbeddedRuntime(): void {
+  if (process.env.AGLIT_SKIP_RUNTIME_REEXEC === '1') {
+    return;
+  }
+
+  try {
+    const embeddedNode = SharedPathManager.getNodeExecutablePath();
+    if (!embeddedNode) {
+      return;
+    }
+
+    const currentExec = path.resolve(process.execPath);
+    const expectedExec = path.resolve(embeddedNode);
+
+    if (currentExec === expectedExec) {
+      return;
+    }
+
+    const result = spawnSync(expectedExec, [__filename, ...process.argv.slice(2)], {
+      stdio: 'inherit',
+      env: {
+        ...process.env,
+        AGLIT_SKIP_RUNTIME_REEXEC: '1'
+      }
+    });
+
+    const exitCode = result.status ?? 0;
+    if (exitCode !== 0) {
+      process.exit(exitCode);
+    }
+
+    process.exit(0);
+  } catch (error) {
+    console.warn('[Aglit CLI] Failed to re-execute with embedded Node runtime:', error);
+  }
+}
+
+ensureEmbeddedRuntime();
+// Load reflect metadata after runtime is established
+require('./utils/ensure-reflect');
 
 const program = new Command();
 const isEmbedded = process.env.AGLIT_CLI_EMBEDDED === '1';
@@ -64,7 +107,7 @@ program
     }
 
     // Get installation info - set AGLIT_AI_PATH first to ensure consistent path resolution
-    const resolvedAppPath = PathManager.getAppInstallationPath();
+    const resolvedAppPath = CliPathManager.getAppInstallationPath();
     const existingAppPath = process.env.AGLIT_AI_PATH;
     const shouldOverrideAppPath = !existingAppPath
       || existingAppPath !== resolvedAppPath
@@ -81,10 +124,10 @@ program
 
     const installationInfo = {
       appInstallationPath: process.env.AGLIT_AI_PATH || resolvedAppPath,
-      mcpStandalonePath: PathManager.getMCPStandalonePath(),
-      mcpStandaloneRelativePath: PathManager.getMCPStandaloneRelativePath(),
-      mcpBridgeEntryPath: PathManager.getMCPBridgeEntryPath(),
-      nodeExecutablePath: PathManager.getNodeExecutablePath(),
+      mcpStandalonePath: CliPathManager.getMCPStandalonePath(),
+      mcpStandaloneRelativePath: CliPathManager.getMCPStandaloneRelativePath(),
+      mcpBridgeEntryPath: CliPathManager.getMCPBridgeEntryPath(),
+      nodeExecutablePath: CliPathManager.getNodeExecutablePath(),
     };
 
     if (verbose) {
