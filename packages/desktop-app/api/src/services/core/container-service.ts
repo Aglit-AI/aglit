@@ -185,10 +185,36 @@ export class PodmanContainerBackend implements ContainerBackend {
         codexCliDir,
         codexVendorDir,
         claudeConfigPath,
-      anthropicDir,
-      claudeCliPath,
-      codexCliPath,
-    } = shared;
+        anthropicDir,
+        claudeCliPath,
+        codexCliPath,
+      } = shared;
+
+      if (!fs.existsSync(claudeCliPath)) {
+        throw new Error(`Claude CLI not found at ${claudeCliPath}`);
+      }
+      if (!fs.existsSync(codexCliPath)) {
+        throw new Error(`Codex CLI not found at ${codexCliPath}`);
+      }
+      if (!fs.existsSync(claudeCliDir)) {
+        throw new Error(`Claude CLI directory not found at ${claudeCliDir}`);
+      }
+      if (!fs.existsSync(codexCliDir)) {
+        throw new Error(`Codex CLI directory not found at ${codexCliDir}`);
+      }
+
+      if (!fs.existsSync(claudeCliPath)) {
+        throw new Error(`Claude CLI not found at ${claudeCliPath}`);
+      }
+      if (!fs.existsSync(codexCliPath)) {
+        throw new Error(`Codex CLI not found at ${codexCliPath}`);
+      }
+      if (!fs.existsSync(claudeCliDir)) {
+        throw new Error(`Claude CLI directory not found at ${claudeCliDir}`);
+      }
+      if (!fs.existsSync(codexCliDir)) {
+        throw new Error(`Codex CLI directory not found at ${codexCliDir}`);
+      }
 
       this.ensureCodexHome();
 
@@ -512,7 +538,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     await this.configureCommandAllowlist(containerId, securityOptions);
 
     const pathExport = this.restrictedContainers.has(containerId)
-      ? `export PATH=${this.sandboxBinDir}`
+      ? `export PATH=${this.sandboxBinDir}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`
       : '';
 
     // If autoRunCommand is provided, translate host paths to container paths
@@ -763,7 +789,22 @@ export class DockerContainerBackend implements ContainerBackend {
         codexVendorDir,
         claudeConfigPath,
         anthropicDir,
+        claudeCliPath,
+        codexCliPath,
       } = shared;
+
+      if (!fs.existsSync(claudeCliPath)) {
+        throw new Error(`Claude CLI not found at ${claudeCliPath}`);
+      }
+      if (!fs.existsSync(codexCliPath)) {
+        throw new Error(`Codex CLI not found at ${codexCliPath}`);
+      }
+      if (!fs.existsSync(claudeCliDir)) {
+        throw new Error(`Claude CLI directory not found at ${claudeCliDir}`);
+      }
+      if (!fs.existsSync(codexCliDir)) {
+        throw new Error(`Codex CLI directory not found at ${codexCliDir}`);
+      }
       this.ensureCodexHome();
 
       const dockerCommand = [
@@ -872,6 +913,20 @@ export class DockerContainerBackend implements ContainerBackend {
       claudeCliPath,
       codexCliPath,
     } = shared;
+
+    if (!fs.existsSync(claudeCliPath)) {
+      throw new Error(`Claude CLI not found at ${claudeCliPath}`);
+    }
+    if (!fs.existsSync(codexCliPath)) {
+      throw new Error(`Codex CLI not found at ${codexCliPath}`);
+    }
+    if (!fs.existsSync(claudeCliDir)) {
+      throw new Error(`Claude CLI directory not found at ${claudeCliDir}`);
+    }
+    if (!fs.existsSync(codexCliDir)) {
+      throw new Error(`Codex CLI directory not found at ${codexCliDir}`);
+    }
+
     this.ensureCodexHome();
 
     const claudeCliBasename = path.basename(claudeCliPath);
@@ -1042,7 +1097,7 @@ export class DockerContainerBackend implements ContainerBackend {
     await this.configureCommandAllowlist(containerId, securityOptions);
 
     const pathExport = this.restrictedContainers.has(containerId)
-      ? `export PATH=${this.sandboxBinDir}`
+      ? `export PATH=${this.sandboxBinDir}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`
       : '';
 
     let shellCommand = autoRunCommand || 'exec bash';

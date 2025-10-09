@@ -7,13 +7,18 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
-import { resolveSharedCliPaths } from '../core/container-paths';
 
 import {
   AgentConfig,
   PathManager,
   TerminalSecuritySettings
 } from '@aglit-ai/types';
+
+import {
+  TerminalService,
+  type TerminalSecurityOptions,
+  type TerminalSession
+} from '../core/terminal-service';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { TerminalProfile, TerminalProfileService } from '../profile/terminal-profile-service';
@@ -81,46 +86,188 @@ interface ClaudeStateSnapshot {
   claudeJson?: string | null;
 }
 
-function fsCopyDir(source: string, destination: string) {
-  try {
-    fs.rmSync(destination, { recursive: true, force: true });
-  } catch {
-    // ignore
-  }
-  fs.mkdirSync(path.dirname(destination), { recursive: true });
-  fs.cpSync(source, destination, { recursive: true });
+interface SanitizedArgs {
+  cliArgs: string[];
+  isInteractive: boolean;
+  interactivePreferred: boolean;
 }
 
-function copyDirectoryContents(source: string, destination: string) {
-  if (!fsExistsSync(source)) {
-    return;
+interface CommandSpec {
+  commandExecutable: string;
+  commandArgs: string[];
+}
+
+interface AdapterContainerConfig {
+  sessionPath: string;
+  containerSessionPath: string;
+  agentId: string;
+  sessionId: string;
+  mcpStandalonePath: string;
+  appPath: string;
+  hostHomeDir: string;
+}
+
+abstract class ProviderAdapter {
+  abstract readonly provider: ProviderIdentifier;
+
+  constructor(protected readonly service: ProviderInvocationService) {}
+
+  abstract sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs;
+
+  abstract getCommandSpec(useContainer: boolean, nodeExecutable: string, sanitized: SanitizedArgs): CommandSpec;
+
+  configureContainerConfig(_params: AdapterContainerConfig): void {
+    // default no-op
+  }
+}
+
+class ClaudeProviderAdapter extends ProviderAdapter {
+  readonly provider: ProviderIdentifier = 'claude';
+  private readonly cliPath = PathManager.getClaudeCliPath();
+
+  sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs {
+    const sanitizedProviderArgs: string[] = [];
+    const sessionArgumentPrefixes = ['--session', '--session-id'];
+    for (let i = 0; i < providerArgs.length; i++) {
+      const current = providerArgs[i];
+      const matchedPrefix = sessionArgumentPrefixes.find(prefix =>
+        current === prefix || current.startsWith(`${prefix}=`)
+      );
+      if (matchedPrefix) {
+        if (!current.includes('=')) {
+          i += 1;
+        }
+        continue;
+      }
+      sanitizedProviderArgs.push(current);
+    }
+
+    const strippedArgs = providerArgs.filter(arg =>
+      sessionArgumentPrefixes.some(prefix => arg === prefix || arg.startsWith(`${prefix}=`))
+    );
+    if (strippedArgs.length > 0) {
+      console.warn('[ProviderInvocationService] Stripping session arguments from Claude provider args:', strippedArgs);
+    }
+
+    const cliArgs = ['--dangerously-skip-permissions', ...sanitizedProviderArgs];
+    if (prompt !== undefined) {
+      cliArgs.push(prompt);
+    }
+
+    return {
+      cliArgs,
+      isInteractive: typeof prompt === 'undefined',
+      interactivePreferred: true
+    };
   }
 
-  const entries = fs.readdirSync(source, { withFileTypes: true });
-  for (const entry of entries) {
-    const sourcePath = path.join(source, entry.name);
-    const destinationPath = path.join(destination, entry.name);
-
-    try {
-      if (entry.isDirectory()) {
-        fs.mkdirSync(destinationPath, { recursive: true });
-        copyDirectoryContents(sourcePath, destinationPath);
-      } else if (entry.isSymbolicLink()) {
-        const linkTarget = fs.readlinkSync(sourcePath);
-        try {
-          fs.symlinkSync(linkTarget, destinationPath);
-        } catch {
-          const resolvedTarget = fs.realpathSync(sourcePath);
-          fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
-          fs.copyFileSync(resolvedTarget, destinationPath);
-        }
-      } else {
-        fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
-        fs.copyFileSync(sourcePath, destinationPath);
-      }
-    } catch (error) {
-      console.warn(`⚠️ Failed to copy Codex configuration entry ${sourcePath}:`, error);
+  getCommandSpec(useContainer: boolean, nodeExecutable: string, sanitized: SanitizedArgs): CommandSpec {
+    if (useContainer) {
+      return {
+        commandExecutable: 'claude',
+        commandArgs: sanitized.cliArgs
+      };
     }
+
+    return {
+      commandExecutable: nodeExecutable,
+      commandArgs: [this.cliPath, ...sanitized.cliArgs]
+    };
+  }
+
+  configureContainerConfig(params: AdapterContainerConfig): void {
+    const hostState: ClaudeStateSnapshot = {
+      claudeDir: path.join(params.hostHomeDir, '.claude'),
+      claudeJson: path.join(params.hostHomeDir, '.claude.json')
+    };
+
+    this.service.populateClaudeConfig(
+      hostState,
+      params.agentId,
+      params.sessionId,
+      params.containerSessionPath,
+      params.mcpStandalonePath,
+      params.appPath
+    );
+  }
+}
+
+class CodexProviderAdapter extends ProviderAdapter {
+  readonly provider: ProviderIdentifier = 'codex';
+  private readonly cliPath = PathManager.getCodexCliPath();
+
+  sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs {
+    const sanitizedProviderArgs: string[] = [];
+    const sessionArgumentPrefixes = ['--session', '--session-id'];
+    const sessionArgMatches = providerArgs.filter(arg =>
+      sessionArgumentPrefixes.some(prefix => arg === prefix || arg.startsWith(`${prefix}=`))
+    );
+    if (sessionArgMatches.length > 0) {
+      console.warn('[ProviderInvocationService] Stripping session arguments from Codex provider args:', sessionArgMatches);
+    }
+
+    for (let i = 0; i < providerArgs.length; i++) {
+      const current = providerArgs[i];
+      const matchedPrefix = sessionArgumentPrefixes.find(prefix =>
+        current === prefix || current.startsWith(`${prefix}=`)
+      );
+      if (matchedPrefix) {
+        if (!current.includes('=')) {
+          i += 1;
+        }
+        continue;
+      }
+      sanitizedProviderArgs.push(current);
+    }
+
+    const isInteractive = typeof prompt === 'undefined';
+    const cliArgs = isInteractive
+      ? [...sanitizedProviderArgs]
+      : [
+          'exec',
+          '--skip-git-repo-check',
+          '--dangerously-bypass-approvals-and-sandbox',
+          '--experimental-json',
+          ...sanitizedProviderArgs
+        ];
+    if (!isInteractive && prompt !== undefined) {
+      cliArgs.push(prompt);
+    }
+
+    return {
+      cliArgs,
+      isInteractive,
+      interactivePreferred: true
+    };
+  }
+
+  getCommandSpec(useContainer: boolean, nodeExecutable: string, sanitized: SanitizedArgs): CommandSpec {
+    if (useContainer) {
+      return {
+        commandExecutable: 'codex',
+        commandArgs: sanitized.cliArgs
+      };
+    }
+
+    return {
+      commandExecutable: nodeExecutable,
+      commandArgs: [this.cliPath, ...sanitized.cliArgs]
+    };
+  }
+
+  configureContainerConfig(params: AdapterContainerConfig): void {
+    const hostState: CodexStateSnapshot = {
+      codexHome: path.join(params.hostHomeDir, '.codex'),
+      codexConfig: path.join(params.hostHomeDir, '.config', 'codex')
+    };
+
+    this.service.populateCodexConfig(
+      hostState,
+      params.agentId,
+      params.sessionId,
+      params.mcpStandalonePath,
+      params.containerSessionPath
+    );
   }
 }
 
@@ -296,8 +443,20 @@ export class ProviderInvocationService {
   private warnedAboutMissingNodePty = false;
   constructor(
     @inject('AgentManagementService') private readonly agentManagementService: AgentManagementService,
-    @inject('TerminalProfileService') private readonly terminalProfileService: TerminalProfileService
+    @inject('TerminalProfileService') private readonly terminalProfileService: TerminalProfileService,
+    @inject('TerminalService') private readonly terminalService: TerminalService
   ) {}
+
+  private getProviderAdapter(provider: ProviderIdentifier): ProviderAdapter {
+    switch (provider) {
+      case 'claude':
+        return new ClaudeProviderAdapter(this);
+      case 'codex':
+        return new CodexProviderAdapter(this);
+      default:
+        throw new Error(`Unsupported provider: ${provider}`);
+    }
+  }
 
   async startInvocation(request: ProviderInvocationRequest): Promise<ProviderInvocationHandle> {
     const {
@@ -331,368 +490,277 @@ export class ProviderInvocationService {
       process.env.AGLIT_MCP_BRIDGE_HOSTS ||
       'host.containers.internal,host.docker.internal,docker.for.mac.host.internal,gateway.containers.internal,127.0.0.1';
 
+    return await this.startInvocationViaTerminal({
+      request,
+      agentConfig,
+      requirement,
+      cwd,
+      baseEnv,
+      nodeExecutable,
+      appPath,
+      mcpStandalonePath,
+      mcpBridgeEntryPath,
+      bridgeHostList
+    });
+  }
 
-    if (provider === 'claude') {
-      const sanitizedProviderArgs: string[] = [];
-      const sessionArgumentPrefixes = ['--session', '--session-id'];
-      for (let i = 0; i < providerArgs.length; i++) {
-        const current = providerArgs[i];
-        const matchedPrefix = sessionArgumentPrefixes.find(prefix =>
-          current === prefix || current.startsWith(`${prefix}=`)
-        );
-        if (matchedPrefix) {
-          if (!current.includes('=')) {
-            i += 1; // skip value token
-          }
-          continue;
-        }
-        sanitizedProviderArgs.push(current);
-      }
+  private async startInvocationViaTerminal(params: {
+    request: ProviderInvocationRequest;
+    agentConfig: AgentConfig | null | undefined;
+    requirement: ContainerRequirement;
+    cwd: string;
+    baseEnv: NodeJS.ProcessEnv;
+    nodeExecutable: string;
+    appPath: string;
+    mcpStandalonePath: string;
+    mcpBridgeEntryPath: string;
+    bridgeHostList: string;
+  }): Promise<ProviderInvocationHandle> {
+    const {
+      request,
+      requirement,
+      cwd,
+      baseEnv,
+      nodeExecutable,
+      appPath,
+      mcpStandalonePath,
+      mcpBridgeEntryPath,
+      bridgeHostList
+    } = params;
 
-      const strippedArgs = providerArgs.filter(arg =>
-        sessionArgumentPrefixes.some(prefix => arg === prefix || arg.startsWith(`${prefix}=`))
-      );
-      if (strippedArgs.length > 0) {
-        console.warn('[ProviderInvocationService] Stripping session arguments from Claude provider args:', strippedArgs);
-      }
+    const { provider, agentId, sessionId, sessionPath, prompt } = request;
+    const providerArgs = request.providerArgs ?? [];
 
-      const sharedPaths = resolveSharedCliPaths();
-      const claudeCliHostPath = sharedPaths.claudeCliPath;
-      const codexVendorDirShared = sharedPaths.codexVendorDir;
-      const claudeConfigPathShared = sharedPaths.claudeConfigPath;
-      const anthropicDirShared = sharedPaths.anthropicDir;
-      const isInteractive = typeof prompt === 'undefined';
-      const interactivePreferred = true;
-      const args = [claudeCliHostPath, '--dangerously-skip-permissions'];
-      args.push(...sanitizedProviderArgs);
-      if (prompt !== undefined) {
-        args.push(prompt);
-      }
+    const adapter = this.getProviderAdapter(provider);
+    const sanitized = adapter.sanitizeArgs(providerArgs, prompt);
+    const commandSpec = adapter.getCommandSpec(requirement.useContainer, nodeExecutable, sanitized);
+    const { commandExecutable, commandArgs } = commandSpec;
+    const isInteractive = sanitized.isInteractive;
+    const interactivePreferred = sanitized.interactivePreferred;
+    const hostHomeDir = os.homedir();
 
-      const commandExecutable = requirement.useContainer ? 'node' : nodeExecutable;
-      let bridgeHandle: McpBridgeHandle | null = null;
-      const hostHomeDir = os.homedir();
-      let stagedClaudeState: ClaudeStateSnapshot | null = null;
-      const extraWritableVolumes: Array<{ source: string; target: string }> = [];
+    const containerSessionPath = requirement.useContainer ? '/workspace' : sessionPath;
+    adapter.configureContainerConfig({
+      sessionPath,
+      containerSessionPath,
+      agentId,
+      sessionId,
+      mcpStandalonePath,
+      appPath,
+      hostHomeDir
+    });
 
-      if (requirement.useContainer) {
-        baseEnv.AGLIT_NODE_PATH = 'node';
-        baseEnv.AGLIT_MCP_BRIDGE_HOSTS = bridgeHostList;
-        baseEnv.AGLIT_MCP_ORIGINAL_PATH = mcpStandalonePath;
-        baseEnv.AGLIT_MCP_ORIGINAL_NODE = nodeExecutable;
-        baseEnv.AGLIT_MCP_BRIDGE_ENTRY_PATH = mcpBridgeEntryPath;
+    let bridgeHandle: McpBridgeHandle | null = null;
 
-        stagedClaudeState = this.prepareClaudeState(sessionPath, hostHomeDir);
-        this.populateClaudeConfig(
-          stagedClaudeState,
-          agentId,
+    if (requirement.useContainer) {
+      const containerEnvBase: NodeJS.ProcessEnv = {
+        ...baseEnv,
+        AGLIT_NODE_PATH: 'node',
+        AGLIT_MCP_BRIDGE_HOSTS: bridgeHostList,
+        AGLIT_MCP_ORIGINAL_PATH: mcpStandalonePath,
+        AGLIT_MCP_ORIGINAL_NODE: nodeExecutable,
+        AGLIT_MCP_BRIDGE_ENTRY_PATH: mcpBridgeEntryPath,
+      };
+
+      bridgeHandle = await this.startMcpBridge({
+        agentId,
+        sessionId,
+        sessionPath,
+        baseEnv: { ...containerEnvBase },
+        nodeExecutable,
+        mcpServerPath: mcpStandalonePath,
+      });
+
+      containerEnvBase.AGLIT_MCP_BRIDGE_PORT = String(bridgeHandle.port);
+      containerEnvBase.AGLIT_MCP_BRIDGE_TOKEN = bridgeHandle.token;
+      containerEnvBase.AGLIT_MCP_BRIDGE_ENABLED = '1';
+
+      try {
+        const terminalSession = await this.ensureTerminalContainerSession({
           sessionId,
-          '/session',
-          mcpStandalonePath,
-          appPath
-        );
-        if (stagedClaudeState?.claudeDir) {
-          extraWritableVolumes.push({ source: stagedClaudeState.claudeDir, target: '/root/.claude' });
-        }
-        if (stagedClaudeState?.claudeJson) {
-          extraWritableVolumes.push({ source: stagedClaudeState.claudeJson, target: '/root/.claude.json' });
-        }
-
-        bridgeHandle = await this.startMcpBridge({
           agentId,
-          sessionId,
-          sessionPath,
-          baseEnv: { ...baseEnv },
-          nodeExecutable,
-          mcpServerPath: mcpStandalonePath,
+          cwd,
+          requirement
         });
 
-        baseEnv.AGLIT_MCP_BRIDGE_PORT = String(bridgeHandle.port);
-        baseEnv.AGLIT_MCP_BRIDGE_TOKEN = bridgeHandle.token;
-        baseEnv.AGLIT_MCP_BRIDGE_ENABLED = '1';
+        const containerRuntime = terminalSession.containerSession?.runtime ?? requirement.runtime;
+        const containerId = terminalSession.containerSession!.containerId;
 
-        try {
-          const allocateContainerTty = this.shouldAllocateContainerTty(provider, interactivePreferred);
-          const plan = this.buildContainerPlan({
-            runtime: requirement.runtime,
-            sessionId,
-            sessionPath,
-            workingDirectory: cwd,
-            commandExecutable,
-            commandArgs: args,
-            envInside: baseEnv,
-            provider,
-            allocateTty: allocateContainerTty,
-            attachStdin: isInteractive,
-            extraReadOnly: [
-              claudeCliHostPath,
-              path.dirname(claudeCliHostPath),
-              claudeConfigPathShared,
-              anthropicDirShared,
-              ...(codexVendorDirShared ? [codexVendorDirShared] : []),
-              appPath,
-              mcpBridgeEntryPath,
-              path.dirname(mcpBridgeEntryPath)
-            ],
-            binaryPaths: [
-              path.dirname(claudeCliHostPath)
-            ],
-            extraWritable: extraWritableVolumes
-          });
-          if (process.env.AGLIT_DEBUG_CLI === '1') {
-            console.log(`[ProviderInvocationService] Claimed container command: ${plan.displayCommand}`);
-          }
+        const allocateContainerTty = this.shouldAllocateContainerTty(provider, interactivePreferred);
+        const envForContainerBase: NodeJS.ProcessEnv = {
+          ...terminalSession.environmentVariables,
+          ...containerEnvBase,
+          AGLIT_SESSION_PATH: '/workspace',
+          AGLIT_SESSION_PATH_OVERRIDE: '/workspace',
+          AGLIT_SESSION_PATH_HOST: sessionPath,
+          PWD: '/workspace'
+        };
+
+        if (provider === 'claude') {
+          envForContainerBase.CLAUDE_SESSION_PATH = '/workspace';
+          envForContainerBase.CLAUDE_SESSION_ID = sessionId;
+        }
+
+        const envForContainer = this.prepareContainerEnvironment(envForContainerBase);
+        const envArgs = this.buildEnvArgs(envForContainer);
+
+        const execArgs = ['exec'];
+        if (isInteractive) {
+          execArgs.push('-i');
+        }
+        if (allocateContainerTty) {
+          execArgs.push('-t');
+        }
+        execArgs.push(...envArgs);
+        execArgs.push('-w', '/workspace');
+        execArgs.push(containerId);
+        execArgs.push(commandExecutable, ...commandArgs);
+
+        const displayCommand = `${containerRuntime} ${this.stringifyArgs(execArgs)}`;
 
         const cleanup = async () => {
-          await plan.cleanup();
           if (bridgeHandle) {
             await bridgeHandle.cleanup();
             bridgeHandle = null;
           }
-          this.persistClaudeState(stagedClaudeState, hostHomeDir);
+          await this.closeTerminalSession(sessionId);
         };
 
-        const terminate = async (signal?: NodeJS.Signals) => {
-          await plan.terminate(signal);
-          if (bridgeHandle) {
-            await bridgeHandle.cleanup();
-            bridgeHandle = null;
-          }
-          this.persistClaudeState(stagedClaudeState, hostHomeDir);
-        };
-
-          return this.spawnInvocation({
-            provider,
-            command: plan.exec,
-            args: plan.args,
-            env: process.env,
-            cwd,
-            usePty: allocateContainerTty,
-            displayCommand: plan.displayCommand,
-            cleanupFn: cleanup,
-            terminateFn: terminate,
-            requiresContainer: true
-          });
-        } catch (error) {
-          if (bridgeHandle) {
-            await bridgeHandle.cleanup();
-            bridgeHandle = null;
-          }
-          throw error;
-        }
-      }
-
-      delete baseEnv.AGLIT_MCP_BRIDGE_PORT;
-      delete baseEnv.AGLIT_MCP_BRIDGE_TOKEN;
-      delete baseEnv.AGLIT_MCP_BRIDGE_HOSTS;
-      delete baseEnv.AGLIT_MCP_BRIDGE_ENTRY_PATH;
-      delete baseEnv.AGLIT_MCP_ORIGINAL_PATH;
-      delete baseEnv.AGLIT_MCP_ORIGINAL_NODE;
-
-      const displayCommand = `${commandExecutable} ${this.stringifyArgs(args)}`;
-      return this.spawnInvocation({
-        provider,
-        command: commandExecutable,
-        args,
-        env: baseEnv,
-        cwd,
-        usePty: interactivePreferred,
-        displayCommand,
-        cleanupFn: async () => {},
-        terminateFn: async () => {},
-        requiresContainer: false
-      });
-    }
-
-    if (provider === 'codex') {
-      const sanitizedProviderArgs: string[] = [];
-      const sessionArgumentPrefixes = ['--session', '--session-id'];
-      const sessionArgMatches = providerArgs.filter(arg =>
-        sessionArgumentPrefixes.some(prefix => arg === prefix || arg.startsWith(`${prefix}=`))
-      );
-      if (sessionArgMatches.length > 0) {
-        console.warn('[ProviderInvocationService] Stripping session arguments from Codex provider args:', sessionArgMatches);
-      }
-      for (let i = 0; i < providerArgs.length; i++) {
-        const current = providerArgs[i];
-        const matchedPrefix = sessionArgumentPrefixes.find(prefix =>
-          current === prefix || current.startsWith(`${prefix}=`)
-        );
-        if (matchedPrefix) {
-          if (!current.includes('=')) {
-            i += 1;
-          }
-          continue;
-        }
-        sanitizedProviderArgs.push(current);
-      }
-      const sharedPaths = resolveSharedCliPaths();
-      const codexCliHostPath = sharedPaths.codexCliPath;
-      const codexConfigDirShared = sharedPaths.codexConfigDir;
-      const codexHomeDirShared = sharedPaths.codexHomeDir;
-      const codexVendorDirShared = sharedPaths.codexVendorDir;
-      const claudeConfigPathShared = sharedPaths.claudeConfigPath;
-      const anthropicDirShared = sharedPaths.anthropicDir;
-      const claudeCliDirShared = sharedPaths.claudeCliDir;
-      const isInteractive = typeof prompt === 'undefined';
-      const args = isInteractive
-        ? [codexCliHostPath]
-        : [
-            codexCliHostPath,
-            'exec',
-            '--skip-git-repo-check',
-            '--dangerously-bypass-approvals-and-sandbox',
-            '--experimental-json'
-          ];
-      args.push(...sanitizedProviderArgs);
-      if (!isInteractive && prompt !== undefined) {
-        args.push(prompt);
-      }
-
-      const commandExecutable = requirement.useContainer ? 'node' : nodeExecutable;
-      let bridgeHandle: McpBridgeHandle | null = null;
-      const hostHomeDir = os.homedir();
-      let stagedCodexState: CodexStateSnapshot | null = null;
-      const extraWritableVolumes: Array<{ source: string; target: string }> = [];
-
-      const interactivePreferred = true;
-      if (requirement.useContainer) {
-        baseEnv.AGLIT_NODE_PATH = 'node';
-        baseEnv.AGLIT_MCP_BRIDGE_HOSTS = bridgeHostList;
-        baseEnv.AGLIT_MCP_ORIGINAL_PATH = mcpStandalonePath;
-        baseEnv.AGLIT_MCP_ORIGINAL_NODE = nodeExecutable;
-        baseEnv.AGLIT_MCP_BRIDGE_ENTRY_PATH = mcpBridgeEntryPath;
-
-        stagedCodexState = this.prepareCodexState(sessionPath, hostHomeDir);
-        if (process.env.AGLIT_DEBUG_CLI === '1' && stagedCodexState?.codexHome) {
-          console.log(
-            `[ProviderInvocationService] stagedCodexState.codexHome exists: ${fsExistsSync(stagedCodexState.codexHome)} (${stagedCodexState.codexHome})`
-          );
-        }
-        this.populateCodexConfig(
-          stagedCodexState,
-          agentId,
-          sessionId,
-          mcpStandalonePath,
-          '/session'
-        );
-        if (stagedCodexState?.codexHome) {
-          extraWritableVolumes.push({ source: stagedCodexState.codexHome, target: '/root/.codex' });
-        }
-        if (stagedCodexState?.codexConfig) {
-          extraWritableVolumes.push({ source: stagedCodexState.codexConfig, target: '/root/.config/codex' });
+        if (process.env.AGLIT_DEBUG_CLI === '1') {
+          console.log(`[ProviderInvocationService] Launching container exec: ${displayCommand}`);
         }
 
-        bridgeHandle = await this.startMcpBridge({
-          agentId,
-          sessionId,
-          sessionPath,
-          baseEnv: { ...baseEnv },
-          nodeExecutable,
-          mcpServerPath: mcpStandalonePath,
+        const terminate = async (_signal?: NodeJS.Signals) => {};
+
+        return this.spawnInvocation({
+          provider,
+          command: containerRuntime,
+          args: execArgs,
+          env: process.env,
+          cwd,
+          usePty: allocateContainerTty,
+          displayCommand,
+          cleanupFn: cleanup,
+          terminateFn: terminate,
+          requiresContainer: true
         });
-
-        baseEnv.AGLIT_MCP_BRIDGE_PORT = String(bridgeHandle.port);
-        baseEnv.AGLIT_MCP_BRIDGE_TOKEN = bridgeHandle.token;
-        baseEnv.AGLIT_MCP_BRIDGE_ENABLED = '1';
-
-        try {
-          const allocateContainerTty = this.shouldAllocateContainerTty(provider, interactivePreferred);
-          const plan = this.buildContainerPlan({
-            runtime: requirement.runtime,
-            sessionId,
-            sessionPath,
-            workingDirectory: cwd,
-            commandExecutable,
-            commandArgs: args,
-            envInside: baseEnv,
-            provider,
-            allocateTty: allocateContainerTty,
-            attachStdin: isInteractive,
-            extraReadOnly: [
-              codexCliHostPath,
-              path.dirname(codexCliHostPath),
-              codexConfigDirShared,
-              codexHomeDirShared,
-              claudeConfigPathShared,
-              anthropicDirShared,
-              claudeCliDirShared,
-              ...(codexVendorDirShared ? [codexVendorDirShared] : []),
-              appPath,
-              mcpBridgeEntryPath,
-              path.dirname(mcpBridgeEntryPath)
-            ],
-            binaryPaths: [
-              path.dirname(codexCliHostPath)
-            ],
-            extraWritable: extraWritableVolumes
-          });
-          if (process.env.AGLIT_DEBUG_CLI === '1') {
-            console.log(`[ProviderInvocationService] Claimed container command: ${plan.displayCommand}`);
-          }
-
-          const cleanup = async () => {
-            await plan.cleanup();
-            if (bridgeHandle) {
-              await bridgeHandle.cleanup();
-              bridgeHandle = null;
-            }
-            this.persistCodexState(stagedCodexState, hostHomeDir);
-          };
-
-          const terminate = async (signal?: NodeJS.Signals) => {
-            await plan.terminate(signal);
-            if (bridgeHandle) {
-              await bridgeHandle.cleanup();
-              bridgeHandle = null;
-            }
-            this.persistCodexState(stagedCodexState, hostHomeDir);
-          };
-
-          return this.spawnInvocation({
-            provider,
-            command: plan.exec,
-            args: plan.args,
-            env: process.env,
-            cwd,
-            usePty: allocateContainerTty,
-            displayCommand: plan.displayCommand,
-            cleanupFn: cleanup,
-            terminateFn: terminate,
-            requiresContainer: true
-          });
-        } catch (error) {
-          if (bridgeHandle) {
-            await bridgeHandle.cleanup();
-            bridgeHandle = null;
-          }
-          throw error;
+      } catch (error) {
+        if (bridgeHandle) {
+          await bridgeHandle.cleanup();
+          bridgeHandle = null;
         }
+        await this.closeTerminalSession(sessionId);
+        throw error;
       }
-
-      delete baseEnv.AGLIT_MCP_BRIDGE_PORT;
-      delete baseEnv.AGLIT_MCP_BRIDGE_TOKEN;
-      delete baseEnv.AGLIT_MCP_BRIDGE_HOSTS;
-      delete baseEnv.AGLIT_MCP_BRIDGE_ENTRY_PATH;
-      delete baseEnv.AGLIT_MCP_ORIGINAL_PATH;
-      delete baseEnv.AGLIT_MCP_ORIGINAL_NODE;
-
-      const displayCommand = `${commandExecutable} ${this.stringifyArgs(args)}`;
-      return this.spawnInvocation({
-        provider,
-        command: commandExecutable,
-        args,
-        env: baseEnv,
-        cwd,
-        usePty: interactivePreferred,
-        displayCommand,
-        cleanupFn: async () => {},
-        terminateFn: async () => {},
-        requiresContainer: false
-      });
     }
 
-    throw new Error(`Unsupported provider: ${provider}`);
+    const displayCommand = `${commandExecutable} ${this.stringifyArgs(commandArgs)}`;
+    return this.spawnInvocation({
+      provider,
+      command: commandExecutable,
+      args: commandArgs,
+      env: baseEnv,
+      cwd,
+      usePty: interactivePreferred,
+      displayCommand,
+      cleanupFn: async () => {},
+      terminateFn: async () => {},
+      requiresContainer: false
+    });
+  }
+
+  private buildTerminalSecurityOptions(requirement: ContainerRequirement, cwd: string, sessionId: string): TerminalSecurityOptions {
+    const settings = requirement.settings ?? null;
+
+    const clone = (values?: string[] | null): string[] | undefined => {
+      if (!Array.isArray(values) || values.length === 0) {
+        return undefined;
+      }
+      return [...values];
+    };
+
+    const options: TerminalSecurityOptions = {
+      executionMode: 'container',
+      containerRuntime: requirement.runtime,
+      workingDirectory: settings?.workingDirectory || cwd,
+      allowedCommands: clone(settings?.allowedCommands),
+      allowedReadDirectories: clone(settings?.allowedReadDirectories),
+      allowedWriteDirectories: clone(settings?.allowedWriteDirectories),
+      environmentVariables: settings?.environmentVariables ? { ...settings.environmentVariables } : undefined,
+      headless: true
+    };
+
+    if (!options.workingDirectory) {
+      options.workingDirectory = cwd;
+    }
+
+    return options;
+  }
+
+  private async ensureTerminalContainerSession(params: {
+    sessionId: string;
+    agentId: string;
+    cwd: string;
+    requirement: ContainerRequirement;
+  }): Promise<TerminalSession> {
+    const { sessionId, agentId, cwd, requirement } = params;
+    const terminalOptions = this.buildTerminalSecurityOptions(requirement, cwd, sessionId);
+    const session = await this.terminalService.getOrCreateSession(sessionId, terminalOptions, agentId);
+    if (!session.containerSession) {
+      throw new Error('Failed to acquire container session from TerminalService.');
+    }
+    return session;
+  }
+
+  private prepareContainerEnvironment(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = { ...baseEnv };
+
+    env.TMPDIR = '/tmp';
+    env.TMP = '/tmp';
+    env.TEMP = '/tmp';
+    env.HOME = '/root';
+    env.USER = 'root';
+    env.XDG_CONFIG_HOME = path.posix.join('/root', '.config');
+    env.XDG_CACHE_HOME = path.posix.join('/root', '.cache');
+
+    const defaultPathEntries = [
+      '/usr/local/sbin',
+      '/usr/local/bin',
+      '/usr/local/claude-cli',
+      '/usr/local/codex-cli',
+      '/usr/sbin',
+      '/usr/bin',
+      '/sbin',
+      '/bin'
+    ];
+
+    const existingEntries = (env.PATH || '')
+      .split(':')
+      .map(entry => entry.trim())
+      .filter(Boolean);
+
+    const combined = new Set<string>([...defaultPathEntries, ...existingEntries]);
+    env.PATH = Array.from(combined).join(':');
+
+    return env;
+  }
+
+  private buildEnvArgs(env: NodeJS.ProcessEnv): string[] {
+    const envArgs: string[] = [];
+    for (const [key, value] of Object.entries(env)) {
+      if (typeof value === 'string' && value.length > 0) {
+        envArgs.push('-e', `${key}=${value}`);
+      }
+    }
+    return envArgs;
+  }
+
+  private async closeTerminalSession(sessionId: string): Promise<void> {
+    try {
+      await this.terminalService.closeSession(sessionId);
+    } catch (error) {
+      console.warn(`⚠️ [ProviderInvocationService] Failed to close terminal session ${sessionId}:`, error);
+    }
   }
 
   private async safeFetchAgent(agentId: string): Promise<AgentConfig | null> {
@@ -1118,69 +1186,6 @@ export class ProviderInvocationService {
     return runtime === 'docker' ? 'docker' : 'podman';
   }
 
-  private prepareCodexState(sessionPath: string, homeDir: string): CodexStateSnapshot | null {
-    const hostCodexDir = path.join(homeDir, '.codex');
-    const hostCodexConfigDir = path.join(homeDir, '.config', 'codex');
-    const hostCodexAppSupportDir = path.join(homeDir, 'Library', 'Application Support', 'codex');
-    const hostCodexAppDataDir = path.join(homeDir, 'AppData', 'Roaming', 'codex');
-    const hostCodexLocalShareDir = path.join(homeDir, '.local', 'share', 'codex');
-
-    const stateRoot = path.join(sessionPath, '.codex-state');
-
-    try {
-      fs.mkdirSync(hostCodexDir, { recursive: true });
-      fs.mkdirSync(hostCodexConfigDir, { recursive: true });
-      this.ensureCodexConfigFile(hostCodexConfigDir);
-
-      fs.rmSync(stateRoot, { recursive: true, force: true });
-      fs.mkdirSync(stateRoot, { recursive: true });
-
-      const codexHome = path.join(stateRoot, '.codex');
-      const codexConfig = path.join(stateRoot, '.config', 'codex');
-
-      fs.mkdirSync(codexHome, { recursive: true });
-      fs.mkdirSync(codexConfig, { recursive: true });
-
-      copyDirectoryContents(hostCodexDir, codexHome);
-      copyDirectoryContents(hostCodexConfigDir, codexConfig);
-      this.ensureCodexConfigFile(codexConfig);
-
-      if (process.platform === 'darwin') {
-        copyDirectoryContents(hostCodexAppSupportDir, codexConfig);
-      }
-
-      if (process.platform === 'win32') {
-        copyDirectoryContents(hostCodexAppDataDir, codexConfig);
-      }
-
-      if (process.platform === 'linux') {
-        copyDirectoryContents(hostCodexLocalShareDir, codexConfig);
-      }
-
-      console.log(
-        '[ProviderInvocationService] Prepared Codex state',
-        JSON.stringify(
-          {
-            codexHome,
-            codexConfig,
-            hostCodexDir,
-            hostCodexConfigDir,
-            hostCodexAppSupportDir,
-            hostCodexAppDataDir,
-            hostCodexLocalShareDir
-          },
-          null,
-          2
-        )
-      );
-
-      return { codexHome, codexConfig };
-    } catch (error) {
-      console.warn('⚠️ [ProviderInvocationService] Failed to prepare Codex CLI state for container:', error);
-      return null;
-    }
-  }
-
   private ensureCodexConfigFile(configDir: string): void {
     try {
       const configPath = path.join(configDir, 'config.toml');
@@ -1194,78 +1199,7 @@ export class ProviderInvocationService {
     }
   }
 
-  private persistCodexState(staged: CodexStateSnapshot | null, homeDir: string): void {
-    if (!staged) {
-      return;
-    }
-
-    try {
-      if (staged.codexHome && fsExistsSync(staged.codexHome)) {
-        const hostCodexDir = path.join(homeDir, '.codex');
-        fs.mkdirSync(hostCodexDir, { recursive: true });
-
-        const authPath = path.join(staged.codexHome, 'auth.json');
-        if (fsExistsSync(authPath)) {
-          fs.copyFileSync(authPath, path.join(hostCodexDir, 'auth.json'));
-        }
-
-        const historyPath = path.join(staged.codexHome, 'history.jsonl');
-        if (fsExistsSync(historyPath)) {
-          fs.copyFileSync(historyPath, path.join(hostCodexDir, 'history.jsonl'));
-        }
-
-        const sessionsDir = path.join(staged.codexHome, 'sessions');
-        if (fsExistsSync(sessionsDir)) {
-          fsCopyDir(sessionsDir, path.join(hostCodexDir, 'sessions'));
-        }
-      }
-
-      if (staged.codexConfig && fsExistsSync(staged.codexConfig)) {
-        const targets: string[] = [];
-        targets.push(path.join(homeDir, '.config', 'codex'));
-
-        if (process.platform === 'darwin') {
-          targets.push(path.join(homeDir, 'Library', 'Application Support', 'codex'));
-        }
-
-        if (process.platform === 'win32') {
-          targets.push(path.join(homeDir, 'AppData', 'Roaming', 'codex'));
-        }
-
-        if (process.platform === 'linux') {
-          targets.push(path.join(homeDir, '.local', 'share', 'codex'));
-        }
-
-        const persistedTargets: string[] = [];
-
-        for (const targetDir of targets) {
-          try {
-            fs.mkdirSync(targetDir, { recursive: true });
-            copyDirectoryContents(staged.codexConfig, targetDir);
-            persistedTargets.push(targetDir);
-          } catch (error) {
-            console.warn(`⚠️ [ProviderInvocationService] Failed to persist Codex config into ${targetDir}:`, error);
-          }
-        }
-
-        console.log(
-          '[ProviderInvocationService] Persisted Codex config back to host',
-          JSON.stringify(
-            {
-              stagedCodexConfig: staged.codexConfig,
-              persistedTargets
-            },
-            null,
-            2
-          )
-        );
-      }
-    } catch (error) {
-      console.warn('⚠️ [ProviderInvocationService] Failed to persist Codex CLI state back to host:', error);
-    }
-  }
-
-  private populateCodexConfig(
+  public populateCodexConfig(
     staged: CodexStateSnapshot | null,
     agentId: string,
     sessionId: string,
@@ -1287,63 +1221,7 @@ export class ProviderInvocationService {
     }
   }
 
-  private prepareClaudeState(sessionPath: string, homeDir: string): ClaudeStateSnapshot | null {
-    const hostClaudeDir = path.join(homeDir, '.claude');
-    const hostClaudeJson = path.join(homeDir, '.claude.json');
-    const stateRoot = path.join(sessionPath, '.claude-state');
-
-    try {
-      fs.rmSync(stateRoot, { recursive: true, force: true });
-      fs.mkdirSync(stateRoot, { recursive: true });
-
-      const claudeDir = path.join(stateRoot, '.claude');
-      const claudeJson = path.join(stateRoot, '.claude.json');
-
-      fs.mkdirSync(claudeDir, { recursive: true });
-
-      if (fsExistsSync(hostClaudeDir)) {
-        fsCopyDir(hostClaudeDir, claudeDir);
-      }
-
-      if (fsExistsSync(hostClaudeJson)) {
-        fs.copyFileSync(hostClaudeJson, claudeJson);
-      }
-
-      return { claudeDir, claudeJson };
-    } catch (error) {
-      console.warn('⚠️ [ProviderInvocationService] Failed to prepare Claude CLI state for container:', error);
-      return null;
-    }
-  }
-
-  private persistClaudeState(staged: ClaudeStateSnapshot | null, homeDir: string): void {
-    if (!staged) {
-      return;
-    }
-
-    try {
-      if (staged.claudeDir && fsExistsSync(staged.claudeDir)) {
-        const apiKeysPath = path.join(staged.claudeDir, 'api_keys.json');
-        if (fsExistsSync(apiKeysPath)) {
-          const hostClaudeDir = path.join(homeDir, '.claude');
-          fs.mkdirSync(hostClaudeDir, { recursive: true });
-          fs.copyFileSync(apiKeysPath, path.join(hostClaudeDir, 'api_keys.json'));
-        }
-      }
-
-      if (staged.claudeJson && fsExistsSync(staged.claudeJson)) {
-        const hostClaudeJson = path.join(homeDir, '.claude.json');
-        const parsed = JSON.parse(fs.readFileSync(staged.claudeJson, 'utf8') || '{}');
-        if (parsed?.apiKeys || parsed?.api_keys) {
-          fs.copyFileSync(staged.claudeJson, hostClaudeJson);
-        }
-      }
-    } catch (error) {
-      console.warn('⚠️ [ProviderInvocationService] Failed to persist Claude CLI state back to host:', error);
-    }
-  }
-
-  private populateClaudeConfig(
+  public populateClaudeConfig(
     staged: ClaudeStateSnapshot | null,
     agentId: string,
     sessionId: string,
