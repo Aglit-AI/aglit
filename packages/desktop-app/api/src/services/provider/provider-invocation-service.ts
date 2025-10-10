@@ -690,6 +690,17 @@ export class ProviderInvocationService {
       headless: true
     };
 
+    const ensureCommands = new Set([
+      ...(options.allowedCommands || []),
+      'node',
+      'npm',
+      'env',
+      'claude',
+      'codex',
+      'bash',
+    ]);
+    options.allowedCommands = Array.from(ensureCommands);
+
     if (!options.workingDirectory) {
       options.workingDirectory = cwd;
     }

@@ -58,9 +58,6 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
       'You are a professional executive assistant with native Apple productivity app access. Help users efficiently manage email (Mail), calendar (Calendar), notes (Notes), reminders (Reminders), and contacts (Contacts). You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people. When working with dates and times, always be specific about timezones and use natural language understanding to interpret user requests accurately. If you run into issues, use the submit_evaluation tool.',
     isDefault: true,
     categories: ['Default'],
-    securityConfig: {
-      terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.SESSION_HOME_READ_ONLY,
-    },
     toolIds: [
       // Calendar tools
       '1p_apple_create_calendar_event',

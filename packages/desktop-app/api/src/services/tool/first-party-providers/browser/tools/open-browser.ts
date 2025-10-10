@@ -1,8 +1,8 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+import { BrowserSecurityOptions, BrowserService } from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
-import { BrowserSecurityOptions, BrowserService } from '../../../../core/browser-service';
 
 /**
  * Open browser tool - creates a new browser session
@@ -51,7 +51,7 @@ export class OpenBrowserTool extends BaseBrowserTool {
         // },
         url: {
           type: 'string',
-          description: 'URL to navigate to immediately after opening browser'
+          description: 'URL to navigate to immediately after opening browser. This field is required.'
         },
         startInFocus: {
           type: 'boolean',
