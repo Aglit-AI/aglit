@@ -120,6 +120,11 @@ export class AgentManagementService {
     try {
       const agentsArray = await this.storageManager.get<AgentConfig[]>('agents', 'list') || [];
 
+      console.log(`📂 [AgentManagement] Loading ${agentsArray.length} agents from storage...`);
+      if (agentsArray.length > 0) {
+        console.log(`📂 [AgentManagement] Agent IDs in storage:`, agentsArray.map(a => a.id).join(', '));
+      }
+
       // Clear existing and load from storage
       this.userCreatedAgents.clear();
       agentsArray.forEach(agent => {
@@ -131,6 +136,7 @@ export class AgentManagementService {
       });
 
       console.log(`✅ [AgentManagement] Loaded ${agentsArray.length} user-created agents from storage`);
+      console.log(`✅ [AgentManagement] userCreatedAgents Map size: ${this.userCreatedAgents.size}`);
     } catch (error) {
       console.error('⚠️ [AgentManagement] Failed to load agents from storage:', error);
     }
