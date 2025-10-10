@@ -53,7 +53,7 @@ export const BROWSER_EXPLORER: AgentConfig = {
         },
     ],
     securityConfig: {
-      terminalProfileId: "terminal-profile-no-sandbox",
+      terminalProfileId: "terminal-profile-session-sandboxed",
     },
     systemPrompt:
       'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently. ***IMPORTANT***: You must try to use as few tools as possible. You must ensure that the user request is completed and fulfilled in as few steps as possible. You can run scripts to help you navigate through sites faster.',
