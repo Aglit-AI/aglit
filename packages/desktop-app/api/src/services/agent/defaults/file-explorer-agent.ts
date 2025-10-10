@@ -19,7 +19,7 @@ export const FILE_EXPLORER: AgentConfig = {
     },
   ],
   securityConfig: {
-    terminalProfileId: "terminal-profile-no-sandbox",
+    terminalProfileId: "terminal-profile-session-sandboxed",
   },
   systemPrompt:
     'You are a terminal and file system expert. You help users navigate their file system, execute terminal commands, and interact with files and directories. You have access to terminal tools for command execution and file operations. When users ask you to explore directories or find files, use the terminal tools to navigate and inspect the file system. When users ask you to say things, use the terminal tools to execute text-to-speech commands. When users ask you to open files, use the appropriate commands to open them in their default applications.',

@@ -105,6 +105,9 @@ export class PodmanContainerBackend implements ContainerBackend {
     const delayMs = 500;
     const fallbackPaths = ['/usr/local/bin', '/usr/bin', '/bin'].map(dir => `${dir}/${bin}`);
 
+    let lastError: unknown = null;
+    let lastCandidates: string[] = [];
+
     for (let attempt = 1; attempt <= attempts; attempt++) {
       const candidatePaths = new Set<string>();
 
@@ -121,27 +124,39 @@ export class PodmanContainerBackend implements ContainerBackend {
       }
 
       fallbackPaths.forEach(pathCandidate => candidatePaths.add(pathCandidate));
+      lastCandidates = Array.from(candidatePaths);
 
       for (const candidate of candidatePaths) {
-        const script = [
-          `if [ -x "${candidate}" ]; then`,
-          `  mkdir -p ${this.sandboxBinDir}`,
-          `  ln -sf "${candidate}" ${this.sandboxBinDir}/${bin}`,
-          '  exit 0',
-          'fi',
-          'exit 1'
-        ].join('\n');
+        // Use a single-line script to avoid newline escaping issues when passing through JSON.stringify.
+        const script =
+          `if [ -x "${candidate}" ]; then ` +
+          `mkdir -p "${this.sandboxBinDir}" && ` +
+          `ln -sf "${candidate}" "${this.sandboxBinDir}/${bin}" && ` +
+          `exit 0; ` +
+          `fi; ` +
+          `exit 1`;
 
         try {
           await execAsync(`podman exec ${containerId} /bin/sh -lc ${JSON.stringify(script)}`);
-          await execAsync(`podman exec ${containerId} /bin/sh -lc 'test -x ${this.sandboxBinDir}/${bin}'`);
+          await execAsync(
+            `podman exec ${containerId} /bin/sh -lc ${JSON.stringify(`test -x "${this.sandboxBinDir}/${bin}"`)}`
+          );
           return;
-        } catch {
+        } catch (error) {
+          lastError = error;
           // Try next candidate path
         }
       }
 
       await sleep(delayMs);
+    }
+
+    if (lastError) {
+      console.warn(
+        `⚠️ [PodmanBackend] Failed to create ${bin} symlink in ${containerId} after ${attempts * delayMs}ms. ` +
+        `Candidates: ${lastCandidates.join(', ') || 'none'}. ` +
+        `Last error: ${lastError instanceof Error ? lastError.message : String(lastError)}`
+      );
     }
 
     throw new Error(`Timed out creating ${bin} symlink inside container sandbox`);
@@ -876,6 +891,9 @@ export class DockerContainerBackend implements ContainerBackend {
     const delayMs = 500;
     const fallbackPaths = ['/usr/local/bin', '/usr/bin', '/bin'].map(dir => `${dir}/${bin}`);
 
+    let lastError: unknown = null;
+    let lastCandidates: string[] = [];
+
     for (let attempt = 1; attempt <= attempts; attempt++) {
       const candidatePaths = new Set<string>();
 
@@ -892,27 +910,39 @@ export class DockerContainerBackend implements ContainerBackend {
       }
 
       fallbackPaths.forEach(pathCandidate => candidatePaths.add(pathCandidate));
+      lastCandidates = Array.from(candidatePaths);
 
       for (const candidate of candidatePaths) {
-        const script = [
-          `if [ -x "${candidate}" ]; then`,
-          `  mkdir -p ${this.sandboxBinDir}`,
-          `  ln -sf "${candidate}" ${this.sandboxBinDir}/${bin}`,
-          '  exit 0',
-          'fi',
-          'exit 1'
-        ].join('\n');
+        // Use a single-line script to avoid newline escaping issues when passing through JSON.stringify.
+        const script =
+          `if [ -x "${candidate}" ]; then ` +
+          `mkdir -p "${this.sandboxBinDir}" && ` +
+          `ln -sf "${candidate}" "${this.sandboxBinDir}/${bin}" && ` +
+          `exit 0; ` +
+          `fi; ` +
+          `exit 1`;
 
         try {
           await execAsync(`docker exec ${containerId} /bin/sh -lc ${JSON.stringify(script)}`);
-          await execAsync(`docker exec ${containerId} /bin/sh -lc 'test -x ${this.sandboxBinDir}/${bin}'`);
+          await execAsync(
+            `docker exec ${containerId} /bin/sh -lc ${JSON.stringify(`test -x "${this.sandboxBinDir}/${bin}"`)}`
+          );
           return;
-        } catch {
+        } catch (error) {
+          lastError = error;
           // Try next candidate path
         }
       }
 
       await sleep(delayMs);
+    }
+
+    if (lastError) {
+      console.warn(
+        `⚠️ [DockerBackend] Failed to create ${bin} symlink in ${containerId} after ${attempts * delayMs}ms. ` +
+        `Candidates: ${lastCandidates.join(', ') || 'none'}. ` +
+        `Last error: ${lastError instanceof Error ? lastError.message : String(lastError)}`
+      );
     }
 
     throw new Error(`Timed out creating ${bin} symlink inside container sandbox`);

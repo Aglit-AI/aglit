@@ -1,36 +1,37 @@
 // Simplified path utilities for CLI (copied from @aglit-ai/types)
-import { execPath } from 'process';
-import * as path from 'path';
 import { PathManager as SharedPathManager } from '@aglit-ai/types';
+import * as path from 'path';
 
 export class PathManager {
   static getAppInstallationPath(): string {
-    // 1. Environment variable (highest priority)
-    if (process.env.AGLIT_AI_PATH) {
-      return process.env.AGLIT_AI_PATH;
-    }
-
-    // 2. App bundle detection for macOS
-    if (execPath.includes('.app/Contents/')) {
-      const appBundlePath = execPath.split('.app/Contents/')[0] + '.app';
-      return path.join(appBundlePath, 'Contents/Resources/app.asar.unpacked');
-    }
-
-    // 3. Development fallback
-    return process.cwd();
+    return SharedPathManager.getAppInstallationPath();
   }
 
   static getMCPStandalonePath(): string {
     const appPath = this.getAppInstallationPath();
+    const workspaceRoot = typeof (SharedPathManager as any).findWorkspaceRoot === 'function'
+      ? (SharedPathManager as any).findWorkspaceRoot()
+      : undefined;
+    const baseCandidates = new Set<string>([
+      appPath,
+      process.cwd(),
+      path.resolve(appPath, '..'),
+    ]);
+    if (workspaceRoot) {
+      baseCandidates.add(workspaceRoot);
+    }
 
     // Try different path patterns based on deployment scenario
-    const candidatePaths: string[] = [
-      path.join(appPath, 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
-      path.join(appPath, 'dist/standalone/mcp-stdio-server.js'),
-      path.join(appPath, 'dist-electron/desktop-app/electron/mcp-server/standalone.js'),
-      path.join(appPath, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
-      path.join(appPath, 'packages/desktop-app/dist-electron/desktop-app/electron/mcp-server/standalone.js'),
-    ];
+    const candidatePaths: string[] = [];
+    for (const base of baseCandidates) {
+      candidatePaths.push(
+        path.join(base, 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
+        path.join(base, 'dist/standalone/mcp-stdio-server.js'),
+        path.join(base, 'dist-electron/desktop-app/electron/mcp-server/standalone.js'),
+        path.join(base, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
+        path.join(base, 'packages/desktop-app/dist-electron/desktop-app/electron/mcp-server/standalone.js')
+      );
+    }
 
     // Try each candidate path and return the first one that exists
     try {
@@ -54,13 +55,27 @@ export class PathManager {
 
   static getMCPBridgeEntryPath(): string {
     const appPath = this.getAppInstallationPath();
+    const workspaceRoot = typeof (SharedPathManager as any).findWorkspaceRoot === 'function'
+      ? (SharedPathManager as any).findWorkspaceRoot()
+      : undefined;
+    const baseCandidates = new Set<string>([
+      appPath,
+      process.cwd(),
+      path.resolve(appPath, '..')
+    ]);
+    if (workspaceRoot) {
+      baseCandidates.add(workspaceRoot);
+    }
 
-    const candidatePaths: string[] = [
-      path.join(appPath, 'packages/desktop-app/api/dist/runtime/mcp-bridge-entry.js'),
-      path.join(appPath, 'dist/runtime/mcp-bridge-entry.js'),
-      path.join(appPath, 'node_modules/@aglit-ai/api/dist/runtime/mcp-bridge-entry.js'),
-      path.join(appPath, 'packages/desktop-app/dist/runtime/mcp-bridge-entry.js'),
-    ];
+    const candidatePaths: string[] = [];
+    for (const base of baseCandidates) {
+      candidatePaths.push(
+        path.join(base, 'packages/desktop-app/api/dist/runtime/mcp-bridge-entry.js'),
+        path.join(base, 'dist/runtime/mcp-bridge-entry.js'),
+        path.join(base, 'node_modules/@aglit-ai/api/dist/runtime/mcp-bridge-entry.js'),
+        path.join(base, 'packages/desktop-app/dist/runtime/mcp-bridge-entry.js')
+      );
+    }
 
     try {
       const fs = require('fs');
@@ -82,13 +97,27 @@ export class PathManager {
 
   static getAglitCliPath(): string {
     const appPath = this.getAppInstallationPath();
+    const workspaceRoot = typeof (SharedPathManager as any).findWorkspaceRoot === 'function'
+      ? (SharedPathManager as any).findWorkspaceRoot()
+      : undefined;
+    const baseCandidates = new Set<string>([
+      appPath,
+      process.cwd(),
+      path.resolve(appPath, '..')
+    ]);
+    if (workspaceRoot) {
+      baseCandidates.add(workspaceRoot);
+    }
 
     // Try different path patterns based on deployment scenario
-    const candidatePaths: string[] = [
-      path.join(appPath, 'node_modules/@aglit-ai/cli/dist/index.js'),
-      path.join(appPath, 'packages/desktop-app/cli/dist/index.js'),
-      path.join(appPath, 'dist-electron/cli/index.js'),
-    ];
+    const candidatePaths: string[] = [];
+    for (const base of baseCandidates) {
+      candidatePaths.push(
+        path.join(base, 'node_modules/@aglit-ai/cli/dist/index.js'),
+        path.join(base, 'packages/desktop-app/cli/dist/index.js'),
+        path.join(base, 'dist-electron/cli/index.js')
+      );
+    }
 
     // Try each candidate path and return the first one that exists
     try {
