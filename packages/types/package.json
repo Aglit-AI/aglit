@@ -47,6 +47,7 @@
     "src"
   ],
   "dependencies": {
-    "commitlint": "^20.1.0"
+    "commitlint": "^20.1.0",
+    "node-pty": "^1.0.0"
   }
 }

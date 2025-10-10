@@ -1608,6 +1608,12 @@ export function AgentSessionDialog({
 
       (async () => {
         try {
+          // In public chat mode, agent ID is derived from subdomain
+          const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
+          const sessionInitPath = isPublicChatMode
+            ? '/sessions/init'
+            : `/agents/${agentId}/sessions/init`;
+
           const init = await api.call<{
             success: boolean;
             sessionId?: string;
@@ -1615,7 +1621,7 @@ export function AgentSessionDialog({
             model?: string | null;
           }>({
             method: 'POST',
-            path: `/agents/${agentId}/sessions/init`,
+            path: sessionInitPath,
             body: {
               provider,
             },
@@ -1843,6 +1849,12 @@ export function AgentSessionDialog({
 
       if (!sessionToUse) {
         try {
+          // In public chat mode, agent ID is derived from subdomain
+          const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
+          const sessionInitPath = isPublicChatMode
+            ? '/sessions/init'
+            : `/agents/${agentId}/sessions/init`;
+
           const init = await api.call<{
             success: boolean;
             sessionId?: string;
@@ -1850,7 +1862,7 @@ export function AgentSessionDialog({
             model?: string | null;
           }>({
             method: 'POST',
-            path: `/agents/${agentId}/sessions/init`,
+            path: sessionInitPath,
             body: {
               provider: providerForRequest,
               ...(modelForRequest ? { model: modelForRequest } : {}),
@@ -3461,6 +3473,8 @@ export function AgentSessionDialog({
 
   // Always render SessionViewerDialog when dialog is open
   if (displayedSession) {
+    const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
+
     return (
       <SessionViewerDialog
         isOpen={isOpen}
@@ -3493,6 +3507,7 @@ export function AgentSessionDialog({
         }
         defaultImproveStartDirectory={viewerDefaultStartDirectory}
         showImproveAgentButton={showImproveAgentButton && agentId !== 'agent-builder'}
+        hideActionButtons={isPublicChatMode}
         onApproveTool={async (toolExecutionId: string) => {
           if (!pendingToolApproval) return;
 

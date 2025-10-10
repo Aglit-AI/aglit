@@ -71,12 +71,18 @@ class UnifiedAPIService {
         }
       }
 
+      // Include API key if available (for published chat pages)
+      // Read from sessionStorage (set by login page)
+      const apiKey = typeof window !== 'undefined' ? sessionStorage.getItem('apiKey') || undefined : undefined;
+
       const headers: Record<string, string> = request.body
         ? {
             'Content-Type': 'application/json',
+            ...(apiKey ? { 'x-api-key': apiKey } : {}),
             ...request.headers,
           }
         : {
+            ...(apiKey ? { 'x-api-key': apiKey } : {}),
             ...(request.headers || {}),
           };
 

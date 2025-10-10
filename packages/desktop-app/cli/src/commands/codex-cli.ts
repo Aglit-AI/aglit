@@ -228,8 +228,11 @@ export class CodexCliHandler extends BaseCommandHandler {
     const hostConfig = fs.existsSync(hostConfigPath) ? fs.readFileSync(hostConfigPath, 'utf-8') : '';
     const sanitizedConfig = this.sanitizeCodexConfig(hostConfig, serverName);
     const normalizedConfig = sanitizedConfig ? `${sanitizedConfig}\n` : '';
-    fs.writeFileSync(configPath, normalizedConfig, 'utf-8');
+
+    // Only write to config paths when NOT using containers
+    // Containers get their config written via writeCodexConfigToContainer in provider-invocation-service
     if (!usingContainer) {
+      fs.writeFileSync(configPath, normalizedConfig, 'utf-8');
       const configDirPath = path.join(codexConfigDir, 'config.toml');
       fs.writeFileSync(configDirPath, normalizedConfig, 'utf-8');
     }
@@ -278,10 +281,19 @@ export class CodexCliHandler extends BaseCommandHandler {
     await this.removeExistingServers(agentId);
 
     // Step 3: Add this agent with bundled Node.js
-    await this.addAgentServer(agentId);
+    // Skip adding to host Codex config when using containers
+    // Container configs are managed by writeCodexConfigToContainer in provider-invocation-service
+    if (!usingContainer) {
+      await this.addAgentServer(agentId);
+    } else if (this.verbose) {
+      this.log(`Skipping Codex MCP server registration (using container)`);
+    }
 
     // Step 4: Verify configuration
-    await this.verifyConfiguration(agentId);
+    // Skip verification when using containers since host Codex won't have the server
+    if (!usingContainer) {
+      await this.verifyConfiguration(agentId);
+    }
 
     // Step 5: Start Codex CLI with the configured agent (if auto-start is enabled)
     if (this.autoStart) {
@@ -308,6 +320,16 @@ export class CodexCliHandler extends BaseCommandHandler {
   }
 
   private async removeExistingServers(agentId: string): Promise<void> {
+    // Skip removing servers from host Codex config when using containers
+    // Container configs are managed separately by provider-invocation-service
+    const usingContainer = this.containerRequirement?.requiresContainer ?? false;
+    if (usingContainer) {
+      if (this.verbose) {
+        this.log(`Skipping host Codex server removal (using container)`);
+      }
+      return;
+    }
+
     const serverName = this.generateServerName(agentId);
     const configPath = this.getCodexConfigPath(true);
     const existing = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf-8') : '';
@@ -369,6 +391,17 @@ export class CodexCliHandler extends BaseCommandHandler {
     containerOverride?: string;
   }): void {
     const { serverName, agentId, nodeExecutable, mcpServerPath, containerOverride } = params;
+
+    // Skip writing to host config when using containers
+    // Container configs are managed by writeCodexConfigToContainer in provider-invocation-service
+    const usingContainer = this.containerRequirement?.requiresContainer ?? false;
+    if (usingContainer) {
+      if (this.verbose) {
+        this.log(`Skipping host Codex config sync (using container)`);
+      }
+      return;
+    }
+
     try {
       const configPath = this.getCodexConfigPath(true);
       const resolvedServerPath = path.isAbsolute(mcpServerPath)

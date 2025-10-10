@@ -121,6 +121,13 @@ const normalizeExamplePhrases = (
 
 // Load agents from backend unified API with fallback
 const loadAgentsFromBackend = async (): Promise<Agent[]> => {
+  // Skip loading in public chat mode - agent config is injected
+  const isPublicChatMode = (window as any).__PUBLIC_CHAT_MODE__;
+  if (isPublicChatMode) {
+    console.log('[AgentStore] Public chat mode detected, skipping agent list load');
+    return [];
+  }
+
   try {
     const data = await api.call({ method: 'GET', path: '/agents' });
     const agents: Agent[] = (data.agents || []).map((agent: Agent) => ({

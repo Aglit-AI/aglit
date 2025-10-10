@@ -910,8 +910,19 @@ export class AgentManagementService {
       }
 
       const { name: toolName, arguments: args = {} } = params;
-      const { _meta = {} } = req.body as any;
+      const { _meta = {}, profiles } = req.body as any;
       const stream = _meta.stream === true;
+
+      // Extract browser and terminal profile IDs from request body
+      // These are sent when testing tools via the UI to override agent defaults
+      if (profiles && typeof profiles === 'object') {
+        if (profiles.browser && typeof profiles.browser === 'string') {
+          args.browserProfileId = profiles.browser;
+        }
+        if (profiles.terminal && typeof profiles.terminal === 'string') {
+          args.terminalProfileId = profiles.terminal;
+        }
+      }
       const progressToken = _meta.progressToken; // MCP progress token for notifications
       const requestToolContext = this.extractToolContext(_meta) || {};
       const sessionIdFromConversationMeta = typeof _meta.conversationSessionId === 'string'
