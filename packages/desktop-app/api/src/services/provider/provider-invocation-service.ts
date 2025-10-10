@@ -76,6 +76,13 @@ interface McpBridgeHandle {
   cleanup: () => Promise<void>;
 }
 
+interface McpBridgePaths {
+  hostBridgeEntryPath: string;
+  hostStandalonePath: string;
+  containerBridgeEntryPath: string;
+  containerStandalonePath: string;
+}
+
 interface CodexStateSnapshot {
   codexHome?: string | null;
   codexConfig?: string | null;
@@ -103,6 +110,8 @@ interface AdapterContainerConfig {
   agentId: string;
   sessionId: string;
   mcpStandalonePath: string;
+  mcpBridgeEntryPath: string;
+  bridgePaths?: McpBridgePaths | null;
   appPath: string;
   hostHomeDir: string;
 }
@@ -265,7 +274,7 @@ class CodexProviderAdapter extends ProviderAdapter {
       hostState,
       params.agentId,
       params.sessionId,
-      params.mcpStandalonePath,
+      params.bridgePaths?.containerBridgeEntryPath ?? params.mcpStandalonePath,
       params.containerSessionPath
     );
   }
@@ -279,7 +288,7 @@ function ensureFileWithContent(target: string, content: string) {
 function buildCodexConfig(
   agentId: string,
   sessionId: string,
-  standalonePath: string,
+  commandPath: string,
   projectPath: string
 ): string {
   const serverName = `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
@@ -288,7 +297,7 @@ return `trust_level = "trusted"
 
 [mcp_servers."${serverName}"]
 command = "node"
-args = ["${standalonePath}", "--agent-id", "${agentId}", "--session-id", "${sessionId}"]
+args = ["${commandPath}", "--agent-id", "${agentId}", "--session-id", "${sessionId}"]
 
 [projects."${escapedProject}"]
 trust_level = "trusted"
@@ -539,6 +548,20 @@ export class ProviderInvocationService {
     const interactivePreferred = sanitized.interactivePreferred;
     const hostHomeDir = os.homedir();
 
+    const requiresBridge = provider === 'claude' || provider === 'codex';
+    let stagedBridgePaths: McpBridgePaths | null = null;
+
+    if (requiresBridge) {
+      stagedBridgePaths = this.ensureMcpBridgeAssets({
+        hostHomeDir,
+        mcpStandalonePath,
+        mcpBridgeEntryPath
+      });
+      if (process.env.AGLIT_DEBUG_CLI === '1') {
+        console.log('[ProviderInvocationService] Staged MCP assets:', stagedBridgePaths);
+      }
+    }
+
     const containerSessionPath = requirement.useContainer ? '/workspace' : sessionPath;
     adapter.configureContainerConfig({
       sessionPath,
@@ -546,20 +569,42 @@ export class ProviderInvocationService {
       agentId,
       sessionId,
       mcpStandalonePath,
+      mcpBridgeEntryPath,
+      bridgePaths: stagedBridgePaths,
       appPath,
       hostHomeDir
     });
 
     const invocationEnv: NodeJS.ProcessEnv = { ...baseEnv };
-    const requiresBridge = provider === 'claude' || provider === 'codex';
     let bridgeHandle: McpBridgeHandle | null = null;
 
     if (requiresBridge) {
       invocationEnv.AGLIT_NODE_PATH = 'node';
       invocationEnv.AGLIT_MCP_BRIDGE_HOSTS = bridgeHostList;
-      invocationEnv.AGLIT_MCP_ORIGINAL_PATH = mcpStandalonePath;
+      const hostStandalonePath = stagedBridgePaths?.hostStandalonePath ?? mcpStandalonePath;
+      const hostBridgeEntryPath = stagedBridgePaths?.hostBridgeEntryPath ?? mcpBridgeEntryPath;
+      const containerStandalonePath = requirement.useContainer
+        ? stagedBridgePaths?.containerStandalonePath ?? hostStandalonePath
+        : hostStandalonePath;
+      const containerBridgeEntryPath = requirement.useContainer
+        ? stagedBridgePaths?.containerBridgeEntryPath ?? hostBridgeEntryPath
+        : hostBridgeEntryPath;
+
+      invocationEnv.AGLIT_MCP_ORIGINAL_PATH = hostStandalonePath;
+      invocationEnv.AGLIT_MCP_ORIGINAL_CONTAINER_PATH = containerStandalonePath;
       invocationEnv.AGLIT_MCP_ORIGINAL_NODE = nodeExecutable;
-      invocationEnv.AGLIT_MCP_BRIDGE_ENTRY_PATH = mcpBridgeEntryPath;
+      invocationEnv.AGLIT_MCP_BRIDGE_ENTRY_PATH = hostBridgeEntryPath;
+      invocationEnv.AGLIT_MCP_BRIDGE_ENTRY_CONTAINER_PATH = containerBridgeEntryPath;
+
+      if (stagedBridgePaths) {
+        const codexHome = path.join(hostHomeDir, '.codex');
+        const stageRoot = path.resolve(stagedBridgePaths.hostBridgeEntryPath, '..', '..');
+        const hostBridgeLogPath = path.join(stageRoot, 'bridge-debug.log');
+        const relativeLogPath = path.relative(codexHome, hostBridgeLogPath).split(path.sep).join(path.posix.sep);
+        const containerBridgeLogPath = path.posix.join('/root/.codex', relativeLogPath);
+        invocationEnv.AGLIT_MCP_BRIDGE_DEBUG_LOG = hostBridgeLogPath;
+        invocationEnv.AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER = containerBridgeLogPath;
+      }
 
       bridgeHandle = await this.startMcpBridge({
         agentId,
@@ -567,7 +612,7 @@ export class ProviderInvocationService {
         sessionPath,
         baseEnv: { ...invocationEnv },
         nodeExecutable,
-        mcpServerPath: mcpStandalonePath,
+        mcpServerPath: hostStandalonePath,
       });
 
       invocationEnv.AGLIT_MCP_BRIDGE_PORT = String(bridgeHandle.port);
@@ -581,12 +626,16 @@ export class ProviderInvocationService {
       };
 
       try {
+        const bridgeEnvForContainer = requiresBridge
+          ? this.pickBridgeEnvironment(invocationEnv)
+          : undefined;
+
         const terminalSession = await this.ensureTerminalContainerSession({
           sessionId,
           agentId,
           cwd,
           requirement
-        });
+        }, bridgeEnvForContainer);
 
         const containerRuntime = terminalSession.containerSession?.runtime ?? requirement.runtime;
         const containerId = terminalSession.containerSession!.containerId;
@@ -604,6 +653,25 @@ export class ProviderInvocationService {
         if (provider === 'claude') {
           envForContainerBase.CLAUDE_SESSION_PATH = '/workspace';
           envForContainerBase.CLAUDE_SESSION_ID = sessionId;
+        }
+
+        if (requiresBridge) {
+          if (invocationEnv.AGLIT_MCP_BRIDGE_ENTRY_CONTAINER_PATH) {
+            envForContainerBase.AGLIT_MCP_BRIDGE_ENTRY_PATH = invocationEnv.AGLIT_MCP_BRIDGE_ENTRY_CONTAINER_PATH;
+          }
+          if (invocationEnv.AGLIT_MCP_ORIGINAL_CONTAINER_PATH) {
+            envForContainerBase.AGLIT_MCP_ORIGINAL_PATH = invocationEnv.AGLIT_MCP_ORIGINAL_CONTAINER_PATH;
+          }
+          if (invocationEnv.AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER) {
+            envForContainerBase.AGLIT_MCP_BRIDGE_DEBUG_LOG = invocationEnv.AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER;
+          }
+          if (process.env.AGLIT_DEBUG_CLI === '1') {
+            console.log('[ProviderInvocationService] Container bridge env:', {
+              entry: envForContainerBase.AGLIT_MCP_BRIDGE_ENTRY_PATH,
+              original: envForContainerBase.AGLIT_MCP_ORIGINAL_PATH,
+              debugLog: envForContainerBase.AGLIT_MCP_BRIDGE_DEBUG_LOG
+            });
+          }
         }
 
         const envForContainer = this.prepareContainerEnvironment(envForContainerBase);
@@ -692,7 +760,39 @@ export class ProviderInvocationService {
     });
   }
 
-  private buildTerminalSecurityOptions(requirement: ContainerRequirement, cwd: string, sessionId: string): TerminalSecurityOptions {
+  private pickBridgeEnvironment(sourceEnv: NodeJS.ProcessEnv): Record<string, string> {
+    const keys = [
+      'AGLIT_MCP_BRIDGE_ENABLED',
+      'AGLIT_MCP_BRIDGE_PORT',
+      'AGLIT_MCP_BRIDGE_TOKEN',
+      'AGLIT_MCP_BRIDGE_HOSTS',
+      'AGLIT_MCP_BRIDGE_EXTRA_HOSTS',
+      'AGLIT_MCP_BRIDGE_ENTRY_PATH',
+      'AGLIT_MCP_BRIDGE_ENTRY_CONTAINER_PATH',
+      'AGLIT_MCP_ORIGINAL_PATH',
+      'AGLIT_MCP_ORIGINAL_CONTAINER_PATH',
+      'AGLIT_MCP_ORIGINAL_NODE',
+      'AGLIT_MCP_BRIDGE_DEBUG_LOG',
+      'AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER',
+      'AGLIT_NODE_PATH'
+    ];
+
+    const result: Record<string, string> = {};
+    for (const key of keys) {
+      const value = sourceEnv[key];
+      if (typeof value === 'string' && value.length > 0) {
+        result[key] = value;
+      }
+    }
+    return result;
+  }
+
+  private buildTerminalSecurityOptions(
+    requirement: ContainerRequirement,
+    cwd: string,
+    sessionId: string,
+    extraEnv?: Record<string, string>
+  ): TerminalSecurityOptions {
     const settings = requirement.settings ?? null;
 
     const clone = (values?: string[] | null): string[] | undefined => {
@@ -709,9 +809,22 @@ export class ProviderInvocationService {
       allowedCommands: clone(settings?.allowedCommands),
       allowedReadDirectories: clone(settings?.allowedReadDirectories),
       allowedWriteDirectories: clone(settings?.allowedWriteDirectories),
-      environmentVariables: settings?.environmentVariables ? { ...settings.environmentVariables } : undefined,
+      environmentVariables: undefined,
       headless: true
     };
+
+    const envVars: Record<string, string> = settings?.environmentVariables ? { ...settings.environmentVariables } : {};
+    if (extraEnv) {
+      for (const [key, value] of Object.entries(extraEnv)) {
+        if (typeof value === 'string' && value.length > 0) {
+          envVars[key] = value;
+        }
+      }
+    }
+
+    if (Object.keys(envVars).length > 0) {
+      options.environmentVariables = envVars;
+    }
 
     const ensureCommands = new Set([
       ...(options.allowedCommands || []),
@@ -736,9 +849,9 @@ export class ProviderInvocationService {
     agentId: string;
     cwd: string;
     requirement: ContainerRequirement;
-  }): Promise<TerminalSession> {
+  }, extraEnv?: Record<string, string>): Promise<TerminalSession> {
     const { sessionId, agentId, cwd, requirement } = params;
-    const terminalOptions = this.buildTerminalSecurityOptions(requirement, cwd, sessionId);
+    const terminalOptions = this.buildTerminalSecurityOptions(requirement, cwd, sessionId, extraEnv);
     const session = await this.terminalService.getOrCreateSession(sessionId, terminalOptions, agentId);
     if (!session.containerSession) {
       throw new Error('Failed to acquire container session from TerminalService.');
@@ -1208,14 +1321,14 @@ export class ProviderInvocationService {
     staged: CodexStateSnapshot | null,
     agentId: string,
     sessionId: string,
-    standalonePath: string,
+    commandPath: string,
     projectPath: string
   ): void {
     if (!staged) {
       return;
     }
 
-    const configContent = buildCodexConfig(agentId, sessionId, standalonePath, projectPath);
+    const configContent = buildCodexConfig(agentId, sessionId, commandPath, projectPath);
 
     if (staged.codexHome) {
       ensureFileWithContent(path.join(staged.codexHome, 'config.toml'), configContent);
@@ -1254,6 +1367,61 @@ export class ProviderInvocationService {
 
     if (staged.claudeDir) {
       ensureFileWithContent(path.join(staged.claudeDir, 'mcp_servers.json'), serialized);
+    }
+  }
+
+  private ensureFileCopied(source: string, target: string): void {
+    if (path.resolve(source) === path.resolve(target)) {
+      return;
+    }
+
+    const sourceExists = fsExistsSync(source);
+    if (!sourceExists) {
+      throw new Error(`Source file not found: ${source}`);
+    }
+
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(source, target);
+  }
+
+  private ensureMcpBridgeAssets(params: {
+    hostHomeDir: string;
+    mcpStandalonePath: string;
+    mcpBridgeEntryPath: string;
+  }): McpBridgePaths | null {
+    const { hostHomeDir, mcpStandalonePath, mcpBridgeEntryPath } = params;
+    try {
+      const codexHome = path.join(hostHomeDir, '.codex');
+      const stageRoot = path.join(codexHome, 'aglit-mcp');
+      const runtimeDir = path.join(stageRoot, 'runtime');
+      const standaloneDir = path.join(stageRoot, 'standalone');
+
+      fs.mkdirSync(runtimeDir, { recursive: true });
+      fs.mkdirSync(standaloneDir, { recursive: true });
+
+      const stagedBridgeEntryPath = path.join(runtimeDir, path.basename(mcpBridgeEntryPath));
+      const stagedStandalonePath = path.join(standaloneDir, path.basename(mcpStandalonePath));
+
+      this.ensureFileCopied(mcpBridgeEntryPath, stagedBridgeEntryPath);
+      this.ensureFileCopied(mcpStandalonePath, stagedStandalonePath);
+
+      const toPosix = (value: string) => value.split(path.sep).join(path.posix.sep);
+
+      const relativeBridge = toPosix(path.relative(codexHome, stagedBridgeEntryPath));
+      const relativeStandalone = toPosix(path.relative(codexHome, stagedStandalonePath));
+
+      const containerBridgeEntryPath = path.posix.join('/root/.codex', relativeBridge);
+      const containerStandalonePath = path.posix.join('/root/.codex', relativeStandalone);
+
+      return {
+        hostBridgeEntryPath: stagedBridgeEntryPath,
+        hostStandalonePath: stagedStandalonePath,
+        containerBridgeEntryPath,
+        containerStandalonePath
+      };
+    } catch (error) {
+      console.warn('⚠️ [ProviderInvocationService] Failed to stage MCP bridge assets:', error);
+      return null;
     }
   }
 

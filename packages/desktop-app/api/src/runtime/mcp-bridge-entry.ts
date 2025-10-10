@@ -3,10 +3,59 @@
 import net from 'net';
 import { spawn } from 'child_process';
 import path from 'path';
+import fs from 'fs';
+
+const debugLogPath = process.env.AGLIT_MCP_BRIDGE_DEBUG_LOG ?? process.env.AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER ?? null;
+let appendLog: ((args: unknown[]) => void) | null = null;
+
+if (debugLogPath) {
+  appendLog = (args: unknown[]) => {
+    try {
+      const line = args
+        .map(arg => {
+          if (typeof arg === 'string') {
+            return arg;
+          }
+          try {
+            return JSON.stringify(arg);
+          } catch {
+            return String(arg);
+          }
+        })
+        .join(' ');
+      fs.mkdirSync(path.dirname(debugLogPath), { recursive: true });
+      fs.appendFileSync(debugLogPath, `${new Date().toISOString()} ${line}\n`, { encoding: 'utf8' });
+    } catch {
+      // Ignore logging failures
+    }
+  };
+
+  const originalError = console.error.bind(console);
+  const originalWarn = console.warn.bind(console);
+
+  console.error = (...args: unknown[]) => {
+    originalError(...args);
+    appendLog?.(args);
+  };
+
+  console.warn = (...args: unknown[]) => {
+    originalWarn(...args);
+    appendLog?.(args);
+  };
+}
+
+const logDebug = (...args: unknown[]) => {
+  appendLog?.(args);
+};
 
 const FALLBACK_SCRIPT = path.resolve(path.join(__dirname, '..', 'standalone', 'mcp-stdio-server.js'));
 
 async function main(): Promise<void> {
+  logDebug('🔰 [MCP Bridge] Entry start', {
+    pid: process.pid,
+    nodeVersion: process.version,
+  });
+
   const originalNodeExecutable = process.env.AGLIT_MCP_ORIGINAL_NODE || process.execPath;
   const originalServerPath = process.env.AGLIT_MCP_ORIGINAL_PATH || FALLBACK_SCRIPT;
 
@@ -82,6 +131,7 @@ async function main(): Promise<void> {
 
   const attemptConnection = (hosts: string[]): void => {
     if (hosts.length === 0) {
+      logDebug('🛜 [MCP Bridge] Exhausted host list, falling back to standalone server');
       startFallbackServer();
       return;
     }
@@ -98,6 +148,7 @@ async function main(): Promise<void> {
 
     socket.once('connect', () => {
       connected = true;
+      logDebug('✅ [MCP Bridge] Connected to host', { host, bridgePort });
       const payload = JSON.stringify({
         token: bridgeToken,
         argv,
@@ -116,6 +167,7 @@ async function main(): Promise<void> {
 
     socket.on('error', error => {
       if (!connected) {
+        logDebug('⚠️ [MCP Bridge] Pre-connect error', { host, message: error?.message ?? String(error) });
         console.error(
           `⚠️ [MCP Bridge] Failed to connect to bridge at ${host}:${bridgePort}:`,
           error?.message ?? error
@@ -124,6 +176,7 @@ async function main(): Promise<void> {
         return;
       }
 
+      logDebug('❌ [MCP Bridge] Post-connect error', { host, message: error?.message ?? String(error) });
       console.error('❌ [MCP Bridge] Connection error:', error);
       process.exit(1);
     });
@@ -134,6 +187,7 @@ async function main(): Promise<void> {
   };
 
   console.error(`🔌 [MCP Bridge] Candidate hosts: ${normalizedHosts.join(', ')} (port ${bridgePort})`);
+  logDebug('🔌 [MCP Bridge] Candidate hosts', { hosts: normalizedHosts, bridgePort });
   attemptConnection([...normalizedHosts]);
 }
 
