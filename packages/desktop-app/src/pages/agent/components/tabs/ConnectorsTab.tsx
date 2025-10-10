@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
 import { getAssetPath } from '@/utils/assets';
+import { useCallback, useEffect, useState } from 'react';
 
 import { AgentConfig } from '@aglit-ai/types';
 import { Sparkles } from 'lucide-react';
@@ -18,12 +18,12 @@ import { McpConfigManager } from '../shared/McpConfigManager';
 
 type Provider = 'claude-code' | 'claude-desktop' | 'claude-web' | 'chatgpt' | 'codex';
 
-interface IntegrationsTabProps {
+interface ConnectorsTabProps {
   item: AgentConfig;
   onLaunchAgent: (agentId: string, message?: string) => void;
 }
 
-export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabProps) {
+export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps) {
   // Provider state
   const [activeProvider, setActiveProvider] = useState<Provider>('claude-code');
 
@@ -370,8 +370,8 @@ export function IntegrationsTab({ item: agent, onLaunchAgent }: IntegrationsTabP
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
-        title="Integration Channels"
-        description="Publish this agent to other surfaces and generate setup instructions for each deployment target."
+        title="Connectors"
+        description="Use these tools in other areas such as ChatGPT Web/Mobile, Claude Desktop, Codex, and Claude Web/Mobile."
       >
         <div className="space-y-6">
           <div className="overflow-x-auto">

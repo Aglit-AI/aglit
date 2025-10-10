@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { Database, Loader2, RefreshCcw, RotateCcw, ShieldOff } from 'lucide-react';
+import { Loader2, ShieldOff } from 'lucide-react';
 
 import api from '../../../../hooks/api';
 import { useToast } from '../../../../hooks/useToast';
-import { BackupRestoreButton } from './BackupRestoreButton';
 
 interface McpBackupEntry {
   filename: string;
@@ -167,7 +166,7 @@ export function McpConfigManager({
     <div
       className={`p-4 rounded-lg border border-blue-400/30 bg-slate-900/30 space-y-4 ${className}`}
     >
-      <div className="flex items-start justify-between gap-4">
+      {/* <div className="flex items-start justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
             <Database className="w-4 h-4 text-sky-400" />
@@ -191,7 +190,6 @@ export function McpConfigManager({
       </div>
 
       {showRestoreUpload && <BackupRestoreButton provider={provider} />}
-
       <div className="space-y-3">
         <div className="flex items-center justify-between text-xs text-blue-200/70">
           <span>Stored versions</span>
@@ -241,7 +239,7 @@ export function McpConfigManager({
             ))}
           </div>
         )}
-      </div>
+      </div> */}
 
       <div className="flex items-center justify-between gap-3 pt-2 border-t border-blue-400/20">
         <p className="text-[11px] text-blue-200/60">

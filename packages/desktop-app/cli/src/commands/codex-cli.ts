@@ -15,6 +15,7 @@ interface CodexSessionState {
 export class CodexCliHandler extends BaseCommandHandler {
   protected provider = 'codex';
   private activeSession: CodexSessionState | null = null;
+  private lastContainerRequirement: { requiresContainer: boolean; runtime: 'podman' | 'docker' | null } | null = null;
 
   constructor(options: HandlerOptions) {
     super(options);
@@ -64,6 +65,52 @@ export class CodexCliHandler extends BaseCommandHandler {
       }
     } catch (error) {
       this.warn(`Failed to copy directory ${source} → ${destination}: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+
+  private ensureBridgeAssets(codexHome: string): {
+    hostEntryPath: string;
+    hostStandalonePath: string;
+    containerEntryPath: string;
+    containerStandalonePath: string;
+  } | null {
+    const bridgeEntrySource = this.installationInfo.mcpBridgeEntryPath;
+    const standaloneSource = this.installationInfo.mcpStandalonePath;
+
+    if (!bridgeEntrySource || !standaloneSource) {
+      return null;
+    }
+
+    try {
+      const stageRoot = path.join(codexHome, 'aglit-mcp');
+      const runtimeDir = path.join(stageRoot, 'runtime');
+      const standaloneDir = path.join(stageRoot, 'standalone');
+
+      fs.mkdirSync(runtimeDir, { recursive: true });
+      fs.mkdirSync(standaloneDir, { recursive: true });
+
+      const stagedBridgeEntry = path.join(runtimeDir, path.basename(bridgeEntrySource));
+      const stagedStandalone = path.join(standaloneDir, path.basename(standaloneSource));
+
+      this.copyFileIfExists(bridgeEntrySource, stagedBridgeEntry);
+      this.copyFileIfExists(standaloneSource, stagedStandalone);
+
+      const normalize = (value: string) => value.split(path.sep).join(path.posix.sep);
+      const relativeBridge = normalize(path.relative(codexHome, stagedBridgeEntry));
+      const relativeStandalone = normalize(path.relative(codexHome, stagedStandalone));
+
+      const containerEntryPath = path.posix.join('/root/.codex', relativeBridge);
+      const containerStandalonePath = path.posix.join('/root/.codex', relativeStandalone);
+
+      return {
+        hostEntryPath: stagedBridgeEntry,
+        hostStandalonePath: stagedStandalone,
+        containerEntryPath,
+        containerStandalonePath
+      };
+    } catch (error) {
+      this.warn(`Failed to prepare MCP bridge assets: ${error instanceof Error ? error.message : error}`);
+      return null;
     }
   }
 
@@ -125,6 +172,27 @@ export class CodexCliHandler extends BaseCommandHandler {
       fs.mkdirSync(codexHome, { recursive: true });
       fs.mkdirSync(codexConfigDir, { recursive: true });
       configPath = path.join(codexHome, 'config.toml');
+
+      const stagedAssets = this.ensureBridgeAssets(hostCodexHome);
+      if (stagedAssets) {
+        const updatedEnv: Record<string, string> = {
+          ...(this.commandEnv ? Object.fromEntries(Object.entries(this.commandEnv).filter(([, value]) => typeof value === 'string')) : {}),
+          AGLIT_MCP_SERVER_HOST_PATH: stagedAssets.hostEntryPath,
+          AGLIT_MCP_SERVER_CONTAINER_PATH: stagedAssets.containerEntryPath,
+          AGLIT_MCP_ORIGINAL_HOST_PATH: stagedAssets.hostStandalonePath,
+          AGLIT_MCP_ORIGINAL_CONTAINER_PATH: stagedAssets.containerStandalonePath,
+          AGLIT_MCP_BRIDGE_ENTRY_PATH: stagedAssets.hostEntryPath,
+          AGLIT_MCP_BRIDGE_ENTRY_CONTAINER_PATH: stagedAssets.containerEntryPath,
+          AGLIT_MCP_ORIGINAL_PATH: stagedAssets.hostStandalonePath
+        };
+
+        this.commandEnv = {
+          ...process.env,
+          ...updatedEnv
+        };
+
+        Object.assign(process.env, updatedEnv);
+      }
     } else {
       const sessionCodexHome = path.join(stateRoot, '.codex');
       const sessionCodexConfigRoot = path.join(stateRoot, '.config');
@@ -188,7 +256,9 @@ export class CodexCliHandler extends BaseCommandHandler {
 
     // Step 1: Check if Codex CLI is available
     await this.checkCodexCli();
-    await this.prepareContainerExecution(agentId);
+    const containerRequirement = await this.prepareContainerExecution(agentId);
+    this.lastContainerRequirement = containerRequirement;
+    const usingContainer = containerRequirement.requiresContainer;
     this.prepareSessionCodexState(agentId);
 
     // Step 2: Remove all existing MCP servers (more robust than just aglit- prefixed)
@@ -202,7 +272,7 @@ export class CodexCliHandler extends BaseCommandHandler {
 
     // Step 5: Start Codex CLI with the configured agent (if auto-start is enabled)
     if (this.autoStart) {
-      await this.startCodexCli(agentId);
+      await this.startCodexCli(agentId, usingContainer);
     } else {
       console.log('\n💡 Codex CLI configured but not started (--no-start flag used)');
       console.log(`   To start Codex CLI manually, run: codex`);
@@ -244,13 +314,20 @@ export class CodexCliHandler extends BaseCommandHandler {
   private async addAgentServer(agentId: string): Promise<void> {
     const serverName = this.generateServerName(agentId);
     const nodeExecutable = this.installationInfo.nodeExecutablePath || 'node';
-    const mcpServerPath = this.installationInfo.mcpStandalonePath ||
+    const envSource = this.commandEnv ?? process.env;
+    const hostOverride = envSource?.AGLIT_MCP_SERVER_HOST_PATH || process.env.AGLIT_MCP_SERVER_HOST_PATH;
+    const containerOverride = envSource?.AGLIT_MCP_SERVER_CONTAINER_PATH || process.env.AGLIT_MCP_SERVER_CONTAINER_PATH;
+    const mcpServerPath = hostOverride ||
+      this.installationInfo.mcpStandalonePath ||
       this.installationInfo.mcpStandaloneRelativePath ||
       'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js';
 
     this.log(`Adding agent server: ${serverName}`);
     this.log(`Using Node.js: ${nodeExecutable}`);
     this.log(`Using MCP server: ${mcpServerPath}`);
+    if (hostOverride && containerOverride && this.verbose) {
+      this.log(`Container MCP server path: ${containerOverride}`);
+    }
 
     if (this.additionalArgs.length > 0) {
       this.log(`Additional Codex CLI arguments: ${this.additionalArgs.join(' ')}`);
@@ -261,12 +338,24 @@ export class CodexCliHandler extends BaseCommandHandler {
     const addCommand = this.appendAdditionalArgs(baseCommand, false);
 
     await this.runCommand(addCommand, `Adding agent ${agentId} as ${serverName}`);
-    this.ensureCodexConfigSync({ serverName, agentId, nodeExecutable, mcpServerPath });
+    this.ensureCodexConfigSync({
+      serverName,
+      agentId,
+      nodeExecutable,
+      mcpServerPath,
+      containerOverride: containerOverride || undefined
+    });
     this.log(`Successfully added agent server: ${serverName}`);
   }
 
-  private ensureCodexConfigSync(params: { serverName: string; agentId: string; nodeExecutable: string; mcpServerPath: string }): void {
-    const { serverName, agentId, nodeExecutable, mcpServerPath } = params;
+  private ensureCodexConfigSync(params: {
+    serverName: string;
+    agentId: string;
+    nodeExecutable: string;
+    mcpServerPath: string;
+    containerOverride?: string;
+  }): void {
+    const { serverName, agentId, nodeExecutable, mcpServerPath, containerOverride } = params;
     try {
       const configPath = this.getCodexConfigPath(true);
       const resolvedServerPath = path.isAbsolute(mcpServerPath)
@@ -278,12 +367,21 @@ export class CodexCliHandler extends BaseCommandHandler {
 
       const sessionId = this.activeSession?.sessionId ?? this.sessionId ?? '';
       const escapedNode = 'node';
+      const envSource = this.commandEnv ?? process.env;
+      const containerPathOverride = containerOverride ||
+        envSource?.AGLIT_MCP_SERVER_CONTAINER_PATH ||
+        process.env.AGLIT_MCP_SERVER_CONTAINER_PATH;
+
       let targetServerPath = resolvedServerPath;
-      const cwd = process.cwd();
-      const relativeFromCwd = path.relative(cwd, resolvedServerPath);
-      if (relativeFromCwd && !relativeFromCwd.startsWith('..')) {
-        const normalizedRelative = relativeFromCwd.split(path.sep).join(path.posix.sep);
-        targetServerPath = path.posix.join('/workspace', normalizedRelative);
+      if (containerPathOverride && containerPathOverride.trim().length > 0) {
+        targetServerPath = containerPathOverride.trim();
+      } else {
+        const cwd = process.cwd();
+        const relativeFromCwd = path.relative(cwd, resolvedServerPath);
+        if (relativeFromCwd && !relativeFromCwd.startsWith('..')) {
+          const normalizedRelative = relativeFromCwd.split(path.sep).join(path.posix.sep);
+          targetServerPath = path.posix.join('/workspace', normalizedRelative);
+        }
       }
       const escapedServer = targetServerPath.replace(/\\/g, '\\\\');
       const canonicalSection =
@@ -365,7 +463,10 @@ export class CodexCliHandler extends BaseCommandHandler {
     }
   }
 
-  private async startCodexCli(agentId: string): Promise<void> {
+  private async startCodexCli(agentId: string, usingContainer?: boolean): Promise<void> {
+    const containerMode = typeof usingContainer === 'boolean'
+      ? usingContainer
+      : this.lastContainerRequirement?.requiresContainer ?? false;
     const sessionState = this.prepareSessionCodexState(agentId);
     const sessionId = sessionState.sessionId;
     await this.initializeSessionFolder(agentId, sessionId);
@@ -388,7 +489,7 @@ export class CodexCliHandler extends BaseCommandHandler {
 
     if (this.oneShot) {
       if (typeof this.oneShot === 'string') {
-        await this.executeOneShot(this.oneShot, sessionPath, sessionId, agentId, conversationPrefill);
+        await this.executeOneShot(this.oneShot, sessionPath, sessionId, agentId, containerMode, conversationPrefill);
       } else {
         console.log('\n⚡ One-shot mode enabled but no prompt provided.');
         console.log('   Supply --one-shot "<prompt>" to execute without launching the interactive CLI.');
@@ -396,7 +497,7 @@ export class CodexCliHandler extends BaseCommandHandler {
       return;
     }
 
-    const env = this.prepareProviderEnv(agentId, sessionId, sessionPath);
+    const env = this.prepareProviderEnv(agentId, sessionId, sessionPath, containerMode);
 
     if (this.initial && this.initial.trim()) {
       await this.logUserMessage(sessionPath, this.initial, agentId);
@@ -442,13 +543,37 @@ export class CodexCliHandler extends BaseCommandHandler {
     process.exit(code ?? 0);
   }
 
-  private prepareProviderEnv(agentId: string, sessionId: string, sessionPath: string): Record<string, string> {
+  private prepareProviderEnv(agentId: string, sessionId: string, sessionPath: string, usingContainer: boolean): Record<string, string> {
     const sourceEnv = this.commandEnv ?? process.env;
     const env: Record<string, string> = {};
     for (const [key, value] of Object.entries(sourceEnv)) {
       if (typeof value === 'string') {
         env[key] = value;
       }
+    }
+
+    if (env.AGLIT_MCP_SERVER_HOST_PATH) {
+      env.AGLIT_MCP_BRIDGE_ENTRY_PATH = env.AGLIT_MCP_SERVER_HOST_PATH;
+    }
+    if (env.AGLIT_MCP_ORIGINAL_HOST_PATH) {
+      env.AGLIT_MCP_ORIGINAL_PATH = env.AGLIT_MCP_ORIGINAL_HOST_PATH;
+    }
+
+    if (usingContainer) {
+      const containerBridgeEntry = env.AGLIT_MCP_SERVER_CONTAINER_PATH || env.AGLIT_MCP_BRIDGE_ENTRY_CONTAINER_PATH;
+      if (containerBridgeEntry) {
+        env.AGLIT_MCP_BRIDGE_ENTRY_PATH = containerBridgeEntry;
+      }
+      if (env.AGLIT_MCP_ORIGINAL_CONTAINER_PATH) {
+        env.AGLIT_MCP_ORIGINAL_PATH = env.AGLIT_MCP_ORIGINAL_CONTAINER_PATH;
+      }
+    }
+
+    if (this.debug) {
+      this.log(`[CodexEnv] host bridge entry: ${env.AGLIT_MCP_SERVER_HOST_PATH ?? 'unset'}`);
+      this.log(`[CodexEnv] container bridge entry: ${env.AGLIT_MCP_SERVER_CONTAINER_PATH ?? 'unset'}`);
+      this.log(`[CodexEnv] effective bridge entry: ${env.AGLIT_MCP_BRIDGE_ENTRY_PATH ?? 'unset'}`);
+      this.log(`[CodexEnv] effective original path: ${env.AGLIT_MCP_ORIGINAL_PATH ?? 'unset'}`);
     }
 
     env.AGLIT_SESSION_ID = sessionId;
@@ -468,7 +593,6 @@ export class CodexCliHandler extends BaseCommandHandler {
     delete env.AGLIT_DISABLE_PTY;
     delete env.CODEX_TUI_MODE;
 
-    const usingContainer = this.containerRequirement?.requiresContainer ?? false;
     if (usingContainer) {
       env.CODEX_HOME = '/root/.codex';
       env.XDG_CONFIG_HOME = '/root/.config';
@@ -581,6 +705,7 @@ export class CodexCliHandler extends BaseCommandHandler {
     sessionPath: string,
     sessionId: string,
     agentId: string,
+    usingContainer: boolean,
     prefillMessage?: string | null
   ): Promise<void> {
     if (this.dryRun) {
@@ -595,7 +720,7 @@ export class CodexCliHandler extends BaseCommandHandler {
 
     await this.logUserMessage(sessionPath, combinedPrompt, agentId);
 
-    const env = this.prepareProviderEnv(agentId, sessionId, sessionPath);
+    const env = this.prepareProviderEnv(agentId, sessionId, sessionPath, usingContainer);
     const handle = await this.startProviderInvocation(
       {
         provider: 'codex',

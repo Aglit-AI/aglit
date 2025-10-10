@@ -57,8 +57,8 @@ import { generateDefaultAgentName } from '../../utils/agentName';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
 import { AgentEvaluation } from './components/tabs/AgentEvaluation';
+import { ConnectorsTab } from './components/tabs/ConnectorsTab';
 import { DetailsTab } from './components/tabs/DetailsTab';
-import { IntegrationsTab } from './components/tabs/IntegrationsTab';
 import { SecurityTab } from './components/tabs/SecurityTab';
 import { ToolsTab } from './components/tabs/ToolsTab';
 import { VersionsTab } from './components/tabs/VersionsTab';
@@ -374,6 +374,7 @@ interface SecurityTabContentProps {
   onSave: () => void;
   onRevert: () => void;
   saveStatus: 'idle' | 'saving' | 'saved';
+  securityConfigOverride?: AgentSecurityConfig | null;
 }
 
 const SecurityTabContent = ({
@@ -382,6 +383,7 @@ const SecurityTabContent = ({
   onSave,
   onRevert,
   saveStatus,
+  securityConfigOverride,
 }: SecurityTabContentProps) => (
   <SecurityTab
     item={item}
@@ -389,6 +391,7 @@ const SecurityTabContent = ({
     onSave={onSave}
     onRevert={onRevert}
     saveStatus={saveStatus}
+    securityConfigOverride={securityConfigOverride}
   />
 );
 
@@ -396,13 +399,13 @@ const VersionsTabContent = ({ item }: { item: Agent }) => <VersionsTab item={ite
 
 const EvaluationTabContent = ({ item }: { item: Agent }) => <AgentEvaluation agent={item} />;
 
-interface IntegrationsTabContentProps {
+interface ConnectorsTabContentProps {
   item: Agent;
   onLaunchAgent: (agentId: string, message?: string) => void;
 }
 
-const IntegrationsTabContent = ({ item, onLaunchAgent }: IntegrationsTabContentProps) => (
-  <IntegrationsTab item={item as any} onLaunchAgent={onLaunchAgent} />
+const ConnectorsTabContent = ({ item, onLaunchAgent }: ConnectorsTabContentProps) => (
+  <ConnectorsTab item={item as any} onLaunchAgent={onLaunchAgent} />
 );
 
 // For the frontend, we'll use a different approach - let the shell handle path expansion
@@ -1616,10 +1619,10 @@ const handleCombinedRevert = async () => {
         },
       },
       {
-        id: 'integrations',
-        label: 'Integrations',
+        id: 'connectors',
+        label: 'Connectors',
         icon: <Globe size={16} />,
-        component: IntegrationsTabContent,
+        component: ConnectorsTabContent,
         additionalProps: {
           onLaunchAgent: handleLaunchAgent,
         },
