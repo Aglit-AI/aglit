@@ -59,7 +59,7 @@ export function useDomainSetup(agentId?: string) {
     setState(INITIAL_STATE);
   }, []);
 
-  const setupRemoteAccess = useCallback(async (): Promise<RemoteAccessResult | null> => {
+  const setupRemoteAccess = useCallback(async (type: 'mcp' | 'chat' = 'mcp'): Promise<RemoteAccessResult | null> => {
     if (!agentId) {
       const message = 'Agent ID is required to enable remote access.';
       setState({
@@ -74,7 +74,7 @@ export function useDomainSetup(agentId?: string) {
     setState({
       status: 'running',
       progress: 0,
-      statusMessage: 'Initializing secure remote access...',
+      statusMessage: `Initializing secure remote ${type === 'chat' ? 'chat' : 'MCP'}...`,
       error: null,
     });
 
@@ -82,14 +82,14 @@ export function useDomainSetup(agentId?: string) {
       setState(prev => ({
         ...prev,
         progress: 25,
-        statusMessage: 'Configuring agent for remote access...',
+        statusMessage: `Configuring agent for remote ${type === 'chat' ? 'chat' : 'MCP'}...`,
       }));
 
-      // Use the new remote access API endpoint
+      // Use the new remote access API endpoint with type parameter
       const data = await api.call({
         method: 'POST',
         path: '/remote-access/configure',
-        body: { agentId },
+        body: { agentId, type },
       });
 
       const { success, publicKey, subdomain, domain, tunnel } = data as {
@@ -107,7 +107,7 @@ export function useDomainSetup(agentId?: string) {
       setState({
         status: 'success',
         progress: 100,
-        statusMessage: 'Remote access enabled successfully.',
+        statusMessage: `Remote ${type === 'chat' ? 'chat' : 'MCP'} enabled successfully.`,
         error: null,
       });
 

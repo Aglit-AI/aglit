@@ -1,17 +1,27 @@
 #!/usr/bin/env node
 
-import net from 'net';
-import { spawn } from 'child_process';
-import path from 'path';
-import fs from 'fs';
+/**
+ * Minimal MCP bridge for container execution.
+ * Connects stdin/stdout to a host-launched MCP server over TCP.
+ */
 
-const debugLogPath = process.env.AGLIT_MCP_BRIDGE_DEBUG_LOG ?? process.env.AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER ?? null;
-let appendLog: ((args: unknown[]) => void) | null = null;
+import net from 'net';
+import fs from 'fs';
+import path from 'path';
+
+type LogFn = (args: unknown[]) => void;
+
+const debugLogPath =
+  process.env.AGLIT_MCP_BRIDGE_DEBUG_LOG ??
+  process.env.AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER ??
+  null;
+
+let appendLog: LogFn | null = null;
 
 if (debugLogPath) {
-  appendLog = (args: unknown[]) => {
+  appendLog = (args: unknown[]): void => {
     try {
-      const line = args
+      const serialized = args
         .map(arg => {
           if (typeof arg === 'string') {
             return arg;
@@ -24,9 +34,13 @@ if (debugLogPath) {
         })
         .join(' ');
       fs.mkdirSync(path.dirname(debugLogPath), { recursive: true });
-      fs.appendFileSync(debugLogPath, `${new Date().toISOString()} ${line}\n`, { encoding: 'utf8' });
+      fs.appendFileSync(
+        debugLogPath,
+        `${new Date().toISOString()} ${serialized}\n`,
+        { encoding: 'utf8' }
+      );
     } catch {
-      // Ignore logging failures
+      /* ignore logging errors */
     }
   };
 
@@ -44,151 +58,116 @@ if (debugLogPath) {
   };
 }
 
-const logDebug = (...args: unknown[]) => {
+const logDebug = (...args: unknown[]): void => {
   appendLog?.(args);
 };
 
-const FALLBACK_SCRIPT = path.resolve(path.join(__dirname, '..', 'standalone', 'mcp-stdio-server.js'));
+const parseHosts = (): string[] => {
+  const hostEnv =
+    process.env.AGLIT_MCP_BRIDGE_HOSTS || process.env.AGLIT_MCP_BRIDGE_HOST || '';
+  const extraEnv = process.env.AGLIT_MCP_BRIDGE_EXTRA_HOSTS || '';
 
-async function main(): Promise<void> {
-  logDebug('🔰 [MCP Bridge] Entry start', {
-    pid: process.pid,
-    nodeVersion: process.version,
-  });
+  const normalized = new Set<string>();
 
-  const originalNodeExecutable = process.env.AGLIT_MCP_ORIGINAL_NODE || process.execPath;
-  const originalServerPath = process.env.AGLIT_MCP_ORIGINAL_PATH || FALLBACK_SCRIPT;
+  const addHosts = (value: string): void => {
+    value
+      .split(',')
+      .map(entry => entry.trim())
+      .filter(Boolean)
+      .forEach(entry => normalized.add(entry));
+  };
 
-  const bridgePort = process.env.AGLIT_MCP_BRIDGE_PORT;
-  const bridgeHostsEnv = process.env.AGLIT_MCP_BRIDGE_HOSTS || process.env.AGLIT_MCP_BRIDGE_HOST || '';
-  const bridgeToken = process.env.AGLIT_MCP_BRIDGE_TOKEN || null;
-
-  const argv = process.argv.slice(2);
-
-  function startFallbackServer(): void {
-    const child = spawn(originalNodeExecutable, [originalServerPath, ...argv], {
-      stdio: 'inherit',
-      env: process.env,
-    });
-
-    child.on('exit', (code, signal) => {
-      if (signal) {
-        process.kill(process.pid, signal);
-      } else {
-        process.exit(code ?? 0);
-      }
-    });
-
-    child.on('error', error => {
-      console.error('❌ [MCP Bridge] Failed to start fallback MCP server:', error);
-      process.exit(1);
-    });
-  }
-
-  if (!bridgePort) {
-    startFallbackServer();
-    return;
-  }
-
-  const candidateHosts = bridgeHostsEnv
-    .split(',')
-    .map(host => host.trim())
-    .filter(Boolean);
-
-  const extraHostsEnv = process.env.AGLIT_MCP_BRIDGE_EXTRA_HOSTS || '';
-  if (extraHostsEnv) {
-    candidateHosts.push(
-      ...extraHostsEnv
-        .split(',')
-        .map(entry => entry.trim())
-        .filter(Boolean)
-    );
-  }
+  addHosts(hostEnv);
+  addHosts(extraEnv);
 
   const runtime = (process.env.AGLIT_CONTAINER_RUNTIME || '').toLowerCase();
 
-  const defaultHosts = [
+  const defaults = [
     'host.containers.internal',
     'host.docker.internal',
     'docker.for.mac.host.internal',
     'gateway.containers.internal',
-    '127.0.0.1',
+    '127.0.0.1'
   ];
 
   if (runtime === 'docker') {
-    defaultHosts.push('172.17.0.1');
+    defaults.push('172.17.0.1');
   }
 
-  if (candidateHosts.length === 0) {
-    candidateHosts.push(...defaultHosts);
-  } else {
-    candidateHosts.push(...defaultHosts);
+  defaults.forEach(entry => normalized.add(entry));
+
+  return Array.from(normalized);
+};
+
+const bridgePort = process.env.AGLIT_MCP_BRIDGE_PORT;
+const bridgeToken = process.env.AGLIT_MCP_BRIDGE_TOKEN ?? null;
+const connectionTimeoutMs =
+  Number.parseInt(process.env.AGLIT_MCP_BRIDGE_TIMEOUT_MS ?? '', 10) || 2000;
+
+if (!bridgePort) {
+  console.error('❌ [MCP Bridge] Missing AGLIT_MCP_BRIDGE_PORT environment variable.');
+  process.exit(1);
+}
+
+const hosts = parseHosts();
+logDebug('🔌 [MCP Bridge] Candidate hosts', { hosts, bridgePort });
+
+const argv = process.argv.slice(2);
+
+const attemptConnection = (hostList: string[]): void => {
+  if (hostList.length === 0) {
+    console.error('❌ [MCP Bridge] Unable to connect to any bridge host.');
+    process.exit(1);
   }
 
-  const normalizedHosts = Array.from(new Set(candidateHosts));
-  const connectionTimeoutMs =
-    Number.parseInt(process.env.AGLIT_MCP_BRIDGE_TIMEOUT_MS ?? '', 10) || 2000;
+  const host = hostList.shift()!;
+  console.error(`🔍 [MCP Bridge] Attempting connection to ${host}:${bridgePort}`);
 
-  const attemptConnection = (hosts: string[]): void => {
-    if (hosts.length === 0) {
-      logDebug('🛜 [MCP Bridge] Exhausted host list, falling back to standalone server');
-      startFallbackServer();
+  const socket = net.createConnection({ host, port: Number(bridgePort) });
+  let connected = false;
+
+  socket.setTimeout(connectionTimeoutMs);
+
+  socket.once('connect', () => {
+    connected = true;
+    logDebug('✅ [MCP Bridge] Connected to host', { host, bridgePort });
+    const payload = JSON.stringify({
+      token: bridgeToken,
+      argv
+    });
+    socket.write(`${payload}\n`);
+    process.stdin.pipe(socket);
+  });
+
+  socket.on('data', chunk => {
+    process.stdout.write(chunk);
+  });
+
+  socket.on('end', () => {
+    process.exit(0);
+  });
+
+  socket.on('timeout', () => {
+    socket.destroy(new Error(`timeout after ${connectionTimeoutMs}ms`));
+  });
+
+  socket.on('error', error => {
+    if (!connected) {
+      logDebug('⚠️ [MCP Bridge] Pre-connect error', {
+        host,
+        message: (error as Error)?.message ?? String(error)
+      });
+      attemptConnection(hostList);
       return;
     }
 
-    const host = hosts.shift()!;
-    console.error(`🔍 [MCP Bridge] Attempting connection to ${host}:${bridgePort}`);
-    const socket = net.createConnection({ host, port: Number(bridgePort) });
+    console.error('❌ [MCP Bridge] Connection error:', error);
+    process.exit(1);
+  });
 
-    let connected = false;
-    socket.setTimeout(connectionTimeoutMs);
-    socket.on('timeout', () => {
-      socket.destroy(new Error(`timeout after ${connectionTimeoutMs}ms`));
-    });
+  process.stdin.on('end', () => {
+    socket.end();
+  });
+};
 
-    socket.once('connect', () => {
-      connected = true;
-      logDebug('✅ [MCP Bridge] Connected to host', { host, bridgePort });
-      const payload = JSON.stringify({
-        token: bridgeToken,
-        argv,
-      });
-      socket.write(`${payload}\n`);
-      process.stdin.pipe(socket);
-    });
-
-    socket.on('data', chunk => {
-      process.stdout.write(chunk);
-    });
-
-    socket.on('end', () => {
-      process.exit(0);
-    });
-
-    socket.on('error', error => {
-      if (!connected) {
-        logDebug('⚠️ [MCP Bridge] Pre-connect error', { host, message: error?.message ?? String(error) });
-        console.error(
-          `⚠️ [MCP Bridge] Failed to connect to bridge at ${host}:${bridgePort}:`,
-          error?.message ?? error
-        );
-        attemptConnection(hosts);
-        return;
-      }
-
-      logDebug('❌ [MCP Bridge] Post-connect error', { host, message: error?.message ?? String(error) });
-      console.error('❌ [MCP Bridge] Connection error:', error);
-      process.exit(1);
-    });
-
-    process.stdin.on('end', () => {
-      socket.end();
-    });
-  };
-
-  console.error(`🔌 [MCP Bridge] Candidate hosts: ${normalizedHosts.join(', ')} (port ${bridgePort})`);
-  logDebug('🔌 [MCP Bridge] Candidate hosts', { hosts: normalizedHosts, bridgePort });
-  attemptConnection([...normalizedHosts]);
-}
-
-void main();
+attemptConnection([...hosts]);

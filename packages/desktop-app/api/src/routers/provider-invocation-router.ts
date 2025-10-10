@@ -7,6 +7,7 @@ import { container } from 'tsyringe';
 import { AgentConfig, PathManager } from '@aglit-ai/types';
 
 import { AgentManagementService } from '../services/agent/agent-management-service';
+import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import {
   ProviderInvocationHandle, ProviderInvocationService, registerProviderInvocation,
@@ -108,6 +109,7 @@ export function createProviderInvocationRouter(
   const agentManagementService = deps.agentManagementService || container.resolve(AgentManagementService);
   const providerInvocationService = deps.providerInvocationService || container.resolve(ProviderInvocationService);
   const storageManager = deps.storageManager || container.resolve<FileStorageManager>('StorageManager');
+  const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
 
 const executeInvocationHandler = async (req: Request, res: Response) => {
     console.log('🎯 [ProviderInvocationRouter] executeInvocationHandler (streaming) called');
@@ -118,6 +120,20 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
       const providerDebug = process.env.AGLIT_PROVIDER_DEBUG === '1';
       const { agentId } = req.params;
       const { provider, query, sessionId, model, streamId, suppressUserMessageLog } = req.body;
+
+      // Check for API key if x-api-key header is present (for remote access)
+      const apiKey = req.headers['x-api-key'] as string;
+      if (apiKey) {
+        console.log('🔐 [ProviderInvocationRouter] API key provided, validating...');
+        const isValid = await apiKeyService.validateApiKey(apiKey, agentId);
+        if (!isValid) {
+          console.log('❌ [ProviderInvocationRouter] Invalid API key');
+          res.write(`data: ${JSON.stringify({ type: 'error', error: 'Invalid API key' })}\n\n`);
+          res.end();
+          return;
+        }
+        console.log('✅ [ProviderInvocationRouter] API key validated');
+      }
 
       if (!provider || !query) {
         console.log('❌ [ProviderInvocationRouter] Missing provider or query');

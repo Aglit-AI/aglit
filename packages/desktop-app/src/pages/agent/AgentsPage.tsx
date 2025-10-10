@@ -12,6 +12,7 @@ import {
   Clock,
   Copy,
   Globe,
+  MessageCircle,
   MessageSquare,
   Plus,
   Search,
@@ -19,7 +20,7 @@ import {
   Shield,
   Sparkles,
   Trash2,
-  Wrench,
+  Wrench
 } from 'lucide-react';
 
 import { AgentSessionDialog } from '../../components/AgentSessionDialog';
@@ -57,6 +58,7 @@ import { generateDefaultAgentName } from '../../utils/agentName';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
 import { AgentEvaluation } from './components/tabs/AgentEvaluation';
+import { ChatTab } from './components/tabs/ChatTab';
 import { ConnectorsTab } from './components/tabs/ConnectorsTab';
 import { DetailsTab } from './components/tabs/DetailsTab';
 import { SecurityTab } from './components/tabs/SecurityTab';
@@ -406,6 +408,10 @@ interface ConnectorsTabContentProps {
 
 const ConnectorsTabContent = ({ item, onLaunchAgent }: ConnectorsTabContentProps) => (
   <ConnectorsTab item={item as any} onLaunchAgent={onLaunchAgent} />
+);
+
+const ChatTabContent = ({ item }: { item: Agent }) => (
+  <ChatTab item={item as any} />
 );
 
 // For the frontend, we'll use a different approach - let the shell handle path expansion
@@ -1626,6 +1632,12 @@ const handleCombinedRevert = async () => {
         additionalProps: {
           onLaunchAgent: handleLaunchAgent,
         },
+      },
+      {
+        id: 'chat',
+        label: 'Chat',
+        icon: <MessageCircle size={16} />,
+        component: ChatTabContent,
       },
       {
         id: 'security',

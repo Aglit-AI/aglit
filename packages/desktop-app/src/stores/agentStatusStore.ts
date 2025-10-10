@@ -5,7 +5,8 @@ import api from '../hooks/api';
 export interface AgentStatus {
   isOnline: boolean;
   lastHeartbeat?: string;
-  remoteAccessEnabled: boolean;
+  remoteMcpEnabled: boolean;
+  remoteChatEnabled: boolean;
   remoteAccessDomain: string | null;
   tunnelUrl: string | null;
   isActive: boolean;
@@ -39,7 +40,7 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
   hasAnyPublishedAgents: () => {
     const { statuses } = get();
     const statusList = Object.values(statuses);
-    return statusList.some(status => status.remoteAccessEnabled === true);
+    return statusList.some(status => status.remoteMcpEnabled === true || status.remoteChatEnabled === true);
   },
 
   // Refresh single agent status

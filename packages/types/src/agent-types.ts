@@ -187,9 +187,11 @@ export interface AgentConfig
   /** Optional allowlist restrictions for agent access. */
   accessControl?: AgentAccessControl;
 
-  /** Whether remote desktop access is enabled for this agent. */
-  remoteAccessEnabled?: boolean;
-  /** Domain associated with remote access sessions. */
+  /** Whether remote MCP connector access is enabled for this agent (for Claude Web/Mobile, ChatGPT, etc.). */
+  remoteMcpEnabled?: boolean;
+  /** Whether remote public chat interface is enabled for this agent. */
+  remoteChatEnabled?: boolean;
+  /** Domain associated with remote access sessions (shared by both MCP and chat). */
   remoteAccessDomain?: string;
   /** Public key used to secure remote access. */
   remoteAccessPublicKey?: string;

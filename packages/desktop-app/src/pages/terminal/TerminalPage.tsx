@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { SessionConversation, TerminalSecuritySettings } from '@aglit-ai/types';
-import { HelpCircle, History, Info, RotateCcw, Shield, Sparkles, Terminal, Trash2 } from 'lucide-react';
+import { History, Info, RotateCcw, Shield, Sparkles, Terminal, Trash2 } from 'lucide-react';
 
 import { AgentSessionDialog } from '../../components/AgentSessionDialog';
 import {
@@ -893,7 +893,7 @@ export function TerminalPage() {
           activeFilter="all"
           onFilterChange={() => {}}
           onCreateAction={handleQuickCreateProfile}
-          createButtonText="New profile"
+          createButtonText="Create"
           renderItem={renderListItem}
           emptyStateTitle="No terminal profiles yet"
           emptyStateDescription="Create your first terminal profile"
@@ -931,7 +931,7 @@ export function TerminalPage() {
         initialSession={enhanceSessionInitialSession}
       />
 
-      
+
     </div>
   );
 }

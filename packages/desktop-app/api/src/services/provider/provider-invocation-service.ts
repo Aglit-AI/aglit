@@ -81,6 +81,7 @@ interface McpBridgePaths {
   hostStandalonePath: string;
   containerBridgeEntryPath: string;
   containerStandalonePath: string;
+  containerNodePath?: string;
 }
 
 interface CodexStateSnapshot {
@@ -555,7 +556,8 @@ export class ProviderInvocationService {
       stagedBridgePaths = this.ensureMcpBridgeAssets({
         hostHomeDir,
         mcpStandalonePath,
-        mcpBridgeEntryPath
+        mcpBridgeEntryPath,
+        cwd
       });
       if (process.env.AGLIT_DEBUG_CLI === '1') {
         console.log('[ProviderInvocationService] Staged MCP assets:', stagedBridgePaths);
@@ -576,13 +578,19 @@ export class ProviderInvocationService {
     });
 
     const invocationEnv: NodeJS.ProcessEnv = { ...baseEnv };
+    if (requiresBridge) {
+      delete invocationEnv.AGLIT_MCP_USE_LOCAL_SERVICES;
+    } else {
+      invocationEnv.AGLIT_MCP_USE_LOCAL_SERVICES = '1';
+    }
     let bridgeHandle: McpBridgeHandle | null = null;
 
     if (requiresBridge) {
       invocationEnv.AGLIT_NODE_PATH = 'node';
       invocationEnv.AGLIT_MCP_BRIDGE_HOSTS = bridgeHostList;
-      const hostStandalonePath = stagedBridgePaths?.hostStandalonePath ?? mcpStandalonePath;
-      const hostBridgeEntryPath = stagedBridgePaths?.hostBridgeEntryPath ?? mcpBridgeEntryPath;
+
+      const hostStandalonePath = mcpStandalonePath;
+      const hostBridgeEntryPath = mcpBridgeEntryPath;
       const containerStandalonePath = requirement.useContainer
         ? stagedBridgePaths?.containerStandalonePath ?? hostStandalonePath
         : hostStandalonePath;
@@ -596,15 +604,12 @@ export class ProviderInvocationService {
       invocationEnv.AGLIT_MCP_BRIDGE_ENTRY_PATH = hostBridgeEntryPath;
       invocationEnv.AGLIT_MCP_BRIDGE_ENTRY_CONTAINER_PATH = containerBridgeEntryPath;
 
-      if (stagedBridgePaths) {
-        const codexHome = path.join(hostHomeDir, '.codex');
-        const stageRoot = path.resolve(stagedBridgePaths.hostBridgeEntryPath, '..', '..');
-        const hostBridgeLogPath = path.join(stageRoot, 'bridge-debug.log');
-        const relativeLogPath = path.relative(codexHome, hostBridgeLogPath).split(path.sep).join(path.posix.sep);
-        const containerBridgeLogPath = path.posix.join('/root/.codex', relativeLogPath);
-        invocationEnv.AGLIT_MCP_BRIDGE_DEBUG_LOG = hostBridgeLogPath;
-        invocationEnv.AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER = containerBridgeLogPath;
+      const hostNodePath = path.join(cwd, 'node_modules');
+      if (fsExistsSync(hostNodePath)) {
+        invocationEnv.NODE_PATH = hostNodePath;
       }
+
+      invocationEnv.SERVER_HOST = 'host.containers.internal';
 
       bridgeHandle = await this.startMcpBridge({
         agentId,
@@ -662,14 +667,12 @@ export class ProviderInvocationService {
           if (invocationEnv.AGLIT_MCP_ORIGINAL_CONTAINER_PATH) {
             envForContainerBase.AGLIT_MCP_ORIGINAL_PATH = invocationEnv.AGLIT_MCP_ORIGINAL_CONTAINER_PATH;
           }
-          if (invocationEnv.AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER) {
-            envForContainerBase.AGLIT_MCP_BRIDGE_DEBUG_LOG = invocationEnv.AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER;
-          }
+          envForContainerBase.NODE_PATH = stagedBridgePaths?.containerNodePath ?? '/workspace/node_modules';
+          envForContainerBase.SERVER_HOST = 'host.containers.internal';
           if (process.env.AGLIT_DEBUG_CLI === '1') {
             console.log('[ProviderInvocationService] Container bridge env:', {
               entry: envForContainerBase.AGLIT_MCP_BRIDGE_ENTRY_PATH,
-              original: envForContainerBase.AGLIT_MCP_ORIGINAL_PATH,
-              debugLog: envForContainerBase.AGLIT_MCP_BRIDGE_DEBUG_LOG
+              original: envForContainerBase.AGLIT_MCP_ORIGINAL_PATH
             });
           }
         }
@@ -772,8 +775,7 @@ export class ProviderInvocationService {
       'AGLIT_MCP_ORIGINAL_PATH',
       'AGLIT_MCP_ORIGINAL_CONTAINER_PATH',
       'AGLIT_MCP_ORIGINAL_NODE',
-      'AGLIT_MCP_BRIDGE_DEBUG_LOG',
-      'AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER',
+      'SERVER_HOST',
       'AGLIT_NODE_PATH'
     ];
 
@@ -812,6 +814,26 @@ export class ProviderInvocationService {
       environmentVariables: undefined,
       headless: true
     };
+
+    const userDataDir = PathManager.getUserDataPath();
+    const codexHomeDir = path.join(os.homedir(), '.codex');
+    const ensureAllowedPath = (key: 'allowedReadDirectories' | 'allowedWriteDirectories', targetPath: string) => {
+      if (!targetPath) {
+        return;
+      }
+      const list = options[key] ?? [];
+      if (!list.includes(targetPath)) {
+        list.push(targetPath);
+        options[key] = list;
+      }
+    };
+
+    ensureAllowedPath('allowedReadDirectories', userDataDir);
+    ensureAllowedPath('allowedWriteDirectories', userDataDir);
+    ensureAllowedPath('allowedReadDirectories', codexHomeDir);
+    ensureAllowedPath('allowedWriteDirectories', codexHomeDir);
+    ensureAllowedPath('allowedReadDirectories', cwd);
+    ensureAllowedPath('allowedWriteDirectories', cwd);
 
     const envVars: Record<string, string> = settings?.environmentVariables ? { ...settings.environmentVariables } : {};
     if (extraEnv) {
@@ -1211,7 +1233,6 @@ export class ProviderInvocationService {
       AGLIT_SESSION_PATH_OVERRIDE: sessionPath,
       AGLIT_SESSION_ID: sessionId,
       AGLIT_AI_PATH: PathManager.getAppInstallationPath(),
-      AGLIT_MCP_USE_LOCAL_SERVICES: '1',
       AGLIT_CLI_EMBEDDED: '1',
       IS_AGLIT_DESKTOP_APP_SESSION: 'true',
       PYTHONUNBUFFERED: '1',
@@ -1388,41 +1409,105 @@ export class ProviderInvocationService {
     hostHomeDir: string;
     mcpStandalonePath: string;
     mcpBridgeEntryPath: string;
+    cwd: string;
   }): McpBridgePaths | null {
-    const { hostHomeDir, mcpStandalonePath, mcpBridgeEntryPath } = params;
+    const { hostHomeDir, mcpStandalonePath, mcpBridgeEntryPath, cwd } = params;
+
     try {
+      const hostBridgeEntryPath = path.resolve(mcpBridgeEntryPath);
+      const hostStandalonePath = path.resolve(mcpStandalonePath);
+
+      const mappedBridgeEntry = this.mapHostPathToWorkspace(hostBridgeEntryPath, cwd);
+      const mappedStandalone = this.mapHostPathToWorkspace(hostStandalonePath, cwd);
+
+      if (mappedBridgeEntry && mappedStandalone) {
+        if (process.env.AGLIT_DEBUG_CLI === '1') {
+          console.log('[ProviderInvocationService] Using workspace paths for MCP bridge');
+        }
+        return {
+          hostBridgeEntryPath,
+          hostStandalonePath,
+          containerBridgeEntryPath: mappedBridgeEntry,
+          containerStandalonePath: mappedStandalone,
+          containerNodePath: '/workspace/node_modules'
+        };
+      }
+
       const codexHome = path.join(hostHomeDir, '.codex');
       const stageRoot = path.join(codexHome, 'aglit-mcp');
       const runtimeDir = path.join(stageRoot, 'runtime');
       const standaloneDir = path.join(stageRoot, 'standalone');
-
       fs.mkdirSync(runtimeDir, { recursive: true });
       fs.mkdirSync(standaloneDir, { recursive: true });
 
-      const stagedBridgeEntryPath = path.join(runtimeDir, path.basename(mcpBridgeEntryPath));
-      const stagedStandalonePath = path.join(standaloneDir, path.basename(mcpStandalonePath));
+      const stagedBridgeEntryPath = path.join(runtimeDir, path.basename(hostBridgeEntryPath));
+      const stagedStandalonePath = path.join(standaloneDir, path.basename(hostStandalonePath));
 
-      this.ensureFileCopied(mcpBridgeEntryPath, stagedBridgeEntryPath);
-      this.ensureFileCopied(mcpStandalonePath, stagedStandalonePath);
+      this.ensureFileCopied(hostBridgeEntryPath, stagedBridgeEntryPath);
+      this.ensureFileCopied(hostStandalonePath, stagedStandalonePath);
 
       const toPosix = (value: string) => value.split(path.sep).join(path.posix.sep);
-
       const relativeBridge = toPosix(path.relative(codexHome, stagedBridgeEntryPath));
       const relativeStandalone = toPosix(path.relative(codexHome, stagedStandalonePath));
 
       const containerBridgeEntryPath = path.posix.join('/root/.codex', relativeBridge);
       const containerStandalonePath = path.posix.join('/root/.codex', relativeStandalone);
+      const containerNodePath = '/workspace/node_modules';
+
+      if (process.env.AGLIT_DEBUG_CLI === '1') {
+        console.log('[ProviderInvocationService] Using staged paths for MCP bridge');
+      }
 
       return {
-        hostBridgeEntryPath: stagedBridgeEntryPath,
-        hostStandalonePath: stagedStandalonePath,
+        hostBridgeEntryPath,
+        hostStandalonePath,
         containerBridgeEntryPath,
-        containerStandalonePath
+        containerStandalonePath,
+        containerNodePath
       };
     } catch (error) {
-      console.warn('⚠️ [ProviderInvocationService] Failed to stage MCP bridge assets:', error);
+      console.warn('⚠️ [ProviderInvocationService] Failed to prepare MCP bridge assets:', error);
       return null;
     }
+  }
+
+  private mapHostPathToWorkspace(hostPath: string, cwd: string): string | null {
+    try {
+      const resolvedHost = path.resolve(hostPath);
+      const resolvedCwd = path.resolve(cwd);
+
+      if (!resolvedHost.startsWith(resolvedCwd)) {
+        return null;
+      }
+
+      const relative = path.relative(resolvedCwd, resolvedHost);
+      const normalized = relative.split(path.sep).filter(segment => segment.length > 0);
+      return path.posix.join('/workspace', ...normalized);
+    } catch {
+      return null;
+    }
+  }
+
+  private locateModelContextSdkDir(): string | null {
+    const candidates = new Set<string>();
+
+    const workspaceRoot = PathManager.findWorkspaceRoot?.();
+    if (workspaceRoot) {
+      candidates.add(path.join(workspaceRoot, 'node_modules', '@modelcontextprotocol'));
+    }
+
+    const appPath = PathManager.getAppInstallationPath();
+    candidates.add(path.join(appPath, 'node_modules', '@modelcontextprotocol'));
+
+    candidates.add(path.join(process.cwd(), 'node_modules', '@modelcontextprotocol'));
+
+    for (const candidate of candidates) {
+      if (fsExistsSync(candidate)) {
+        return candidate;
+      }
+    }
+
+    return null;
   }
 
   private async startMcpBridge(params: {
