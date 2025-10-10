@@ -82,6 +82,9 @@ export class CodexCliHandler extends BaseCommandHandler {
 
     sanitized = sanitized.replace(/\n?command\s*=\s*".*?"\nargs\s*=\s*\[[^\]]*]\n?/g, '\n');
 
+    // Repair entries that accidentally inserted a standalone "--" argument before the executable
+    sanitized = sanitized.replace(/(args\s*=\s*\[\s*)"--"\s*,\s*/g, '$1');
+
     sanitized = sanitized.replace(/\n?\[mcp_servers\.[^\]]+\][\s\S]*?(?=\n\[|$)/g, (block) => {
       const trimmedBlock = block.trim();
       if (!trimmedBlock) {
@@ -249,7 +252,7 @@ export class CodexCliHandler extends BaseCommandHandler {
 
       const escapedNode = resolvedNodePath.replace(/\\/g, '\\\\');
       const escapedServer = resolvedServerPath.replace(/\\/g, '\\\\');
-      const canonicalSection = `[mcp_servers.${serverName}]\ncommand = "${escapedNode}"\nargs = ["--", "${escapedServer}", "--agent-id", "${agentId}"]\nstartup_timeout_sec = 45\ntool_timeout_sec = 300\n`;
+      const canonicalSection = `[mcp_servers.${serverName}]\ncommand = "${escapedNode}"\nargs = ["${escapedServer}", "--agent-id", "${agentId}"]\nstartup_timeout_sec = 45\ntool_timeout_sec = 300\n`;
 
       const trimmed = cleaned.trimEnd();
       const separator = trimmed.length === 0 ? '' : (trimmed.endsWith('\n\n') ? '' : '\n\n');
