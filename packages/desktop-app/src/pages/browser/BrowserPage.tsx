@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SessionConversation } from '@aglit-ai/types';
 import { Edit3, Globe, History, Info, RotateCcw, Settings, Shield, Sparkles, Trash2 } from 'lucide-react';
 
+import { AgentSessionDialog } from '../../components/AgentSessionDialog';
 import {
   ActionConfig,
   BaseListItem,
@@ -13,7 +14,6 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
-import { AgentSessionDialog } from '../../components/AgentSessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
@@ -821,7 +821,7 @@ export function BrowserPage() {
           activeFilter="all"
           onFilterChange={() => {}}
           onCreateAction={handleQuickCreateBrowserProfile}
-          createButtonText="New profile"
+          createButtonText="Create"
           renderItem={renderListItem}
           emptyStateTitle="No browser profiles yet"
           emptyStateDescription="Create your first browser profile"
@@ -859,7 +859,7 @@ export function BrowserPage() {
       </TwoPaneLayout>
 
       {/* Create Profile Modal */}
-      
+
 
       {/* Edit Profile Modal */}
       {showEditModal && editingProfile && (

@@ -588,6 +588,62 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
+   * Enable remote MCP connector access for an agent
+   * Sets up infrastructure and enables remoteMcpEnabled flag
+   */
+  async enableRemoteMCP(agentId: string, accessToken?: string): Promise<RemoteAccessMapping> {
+    try {
+      console.log(`🔌 [RemoteAccess] Enabling remote MCP for agent: ${agentId}`);
+
+      // Set up remote access infrastructure
+      const mapping = await this.enableRemoteAccess(agentId, accessToken);
+
+      // Update agent config to enable MCP
+      const { container } = await import('tsyringe');
+      const agentManagementService = container.resolve('AgentManagementService') as any;
+      await agentManagementService.updateAgent(agentId, {
+        remoteMcpEnabled: true,
+        remoteAccessDomain: mapping.domain,
+        remoteAccessPublicKey: await this.getAppPublicKey()
+      });
+
+      console.log(`✅ [RemoteAccess] Remote MCP enabled for agent: ${agentId}`);
+      return mapping;
+    } catch (error) {
+      console.error(`❌ [RemoteAccess] Failed to enable remote MCP for agent ${agentId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Enable remote public chat interface for an agent
+   * Sets up infrastructure and enables remoteChatEnabled flag
+   */
+  async enableRemoteChat(agentId: string, accessToken?: string): Promise<RemoteAccessMapping> {
+    try {
+      console.log(`💬 [RemoteAccess] Enabling remote chat for agent: ${agentId}`);
+
+      // Set up remote access infrastructure
+      const mapping = await this.enableRemoteAccess(agentId, accessToken);
+
+      // Update agent config to enable chat
+      const { container } = await import('tsyringe');
+      const agentManagementService = container.resolve('AgentManagementService') as any;
+      await agentManagementService.updateAgent(agentId, {
+        remoteChatEnabled: true,
+        remoteAccessDomain: mapping.domain,
+        remoteAccessPublicKey: await this.getAppPublicKey()
+      });
+
+      console.log(`✅ [RemoteAccess] Remote chat enabled for agent: ${agentId}`);
+      return mapping;
+    } catch (error) {
+      console.error(`❌ [RemoteAccess] Failed to enable remote chat for agent ${agentId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
    * Unregister agent DNS record from Cloudflare Worker (public method)
    */
   async unregisterAgentDNS(agentId: string, subdomainHash: string, accessToken?: string): Promise<RegistrationResult> {
@@ -848,9 +904,7 @@ export class RemoteAccessService extends EventEmitter {
       });
 
       // Create agent-specific MCP router
-      const chatService = container.resolve('ChatService') as any;
       const mcpRouter = await import('../../routers/mcp-http-router').then(m => m.createMCPHttpRouter({
-        chatService,
         enableToolExecution: true
       }));
 

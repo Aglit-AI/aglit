@@ -15,6 +15,7 @@ export interface SharedCliPaths {
   claudeCliDir: string;
   claudeConfigPath: string;
   anthropicDir: string;
+  userDataDir: string;
 }
 
 export function resolveSharedCliPaths(): SharedCliPaths {
@@ -33,6 +34,7 @@ export function resolveSharedCliPaths(): SharedCliPaths {
   const codexConfigDir = path.join(homeDir, '.config', 'codex');
   const claudeConfigPath = path.join(homeDir, '.claude.json');
   const anthropicDir = path.join(homeDir, '.anthropic');
+  const userDataDir = PathManager.getUserDataPath();
 
   try {
     fs.mkdirSync(codexHomeDir, { recursive: true });
@@ -51,5 +53,6 @@ export function resolveSharedCliPaths(): SharedCliPaths {
     claudeCliDir,
     claudeConfigPath,
     anthropicDir,
+    userDataDir,
   };
 }

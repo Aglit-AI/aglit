@@ -690,7 +690,7 @@ export class AgentManagementService {
     // Prevent editing of default agents, except for remote access configuration
     if (existingAgent.isDefault) {
       // Allow only remote access and publication-related updates for default agents
-      const allowedFields = ['remoteAccessEnabled', 'remoteAccessDomain', 'remoteAccessPublicKey', 'publicationStatus'];
+      const allowedFields = ['remoteMcpEnabled', 'remoteChatEnabled', 'remoteAccessDomain', 'remoteAccessPublicKey', 'publicationStatus'];
       const updateKeys = Object.keys(updates);
       const hasDisallowedUpdates = updateKeys.some(key => !allowedFields.includes(key));
 
@@ -728,7 +728,7 @@ export class AgentManagementService {
 
     // Skip validation for remote access only updates on default agents
     const isRemoteAccessOnlyUpdate = existingAgent.isDefault &&
-      Object.keys(updates).every(key => ['remoteAccessEnabled', 'remoteAccessDomain', 'remoteAccessPublicKey', 'publicationStatus'].includes(key));
+      Object.keys(updates).every(key => ['remoteMcpEnabled', 'remoteChatEnabled', 'remoteAccessDomain', 'remoteAccessPublicKey', 'publicationStatus'].includes(key));
 
     if (!isRemoteAccessOnlyUpdate) {
       // Validate the updated configuration
