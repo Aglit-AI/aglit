@@ -873,7 +873,7 @@ Disallow: /
       const systemRouter = createSystemRouter();
 
       // Create and mount the remote access router
-      const remoteAccessRouter = createRemoteAccessRouter();
+      const { router: remoteAccessRouter, chatHandler } = createRemoteAccessRouter();
 
       // Create and mount the setup router
       const setupRouter = createSetupRouter({
@@ -1230,6 +1230,14 @@ Disallow: /
       validateAndMountRouter('/subscriptions', subscriptionRouter, 'Subscription');
       validateAndMountRouter('/system', systemRouter, 'System');
       validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
+
+      // Mount public chat interface at root /chat (not under /remote-access prefix)
+      console.log('🔧 [STARTUP] Mounting /chat route...');
+      console.log(`🔧 [STARTUP] chatHandler type: ${typeof chatHandler}`);
+      console.log(`🔧 [STARTUP] chatHandler is function: ${typeof chatHandler === 'function'}`);
+      expressApp.get('/chat', chatHandler);
+      console.log('✅ [STARTUP] /chat route mounted successfully');
+
       validateAndMountRouter('/setup', setupRouter, 'Setup');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');

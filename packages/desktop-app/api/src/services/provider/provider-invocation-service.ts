@@ -609,7 +609,7 @@ export class ProviderInvocationService {
         invocationEnv.NODE_PATH = hostNodePath;
       }
 
-      invocationEnv.SERVER_HOST = 'host.containers.internal';
+      invocationEnv.SERVER_HOST = 'localhost';
 
       bridgeHandle = await this.startMcpBridge({
         agentId,
@@ -661,6 +661,9 @@ export class ProviderInvocationService {
         }
 
         if (requiresBridge) {
+          if (envForContainerBase.AGLIT_MCP_BRIDGE_DEBUG_LOG) {
+            delete envForContainerBase.AGLIT_MCP_BRIDGE_DEBUG_LOG;
+          }
           if (invocationEnv.AGLIT_MCP_BRIDGE_ENTRY_CONTAINER_PATH) {
             envForContainerBase.AGLIT_MCP_BRIDGE_ENTRY_PATH = invocationEnv.AGLIT_MCP_BRIDGE_ENTRY_CONTAINER_PATH;
           }
@@ -775,6 +778,7 @@ export class ProviderInvocationService {
       'AGLIT_MCP_ORIGINAL_PATH',
       'AGLIT_MCP_ORIGINAL_CONTAINER_PATH',
       'AGLIT_MCP_ORIGINAL_NODE',
+      'AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER',
       'SERVER_HOST',
       'AGLIT_NODE_PATH'
     ];
@@ -851,6 +855,8 @@ export class ProviderInvocationService {
     const ensureCommands = new Set([
       ...(options.allowedCommands || []),
       'node',
+      '/usr/bin/node',
+      '/usr/local/bin/node',
       'npm',
       'env',
       'claude',
@@ -1474,15 +1480,39 @@ export class ProviderInvocationService {
   private mapHostPathToWorkspace(hostPath: string, cwd: string): string | null {
     try {
       const resolvedHost = path.resolve(hostPath);
-      const resolvedCwd = path.resolve(cwd);
+      const workspaceRoot = PathManager.findWorkspaceRoot?.() ?? null;
+      const installationRoot =
+        typeof PathManager.getAppInstallationPath === 'function'
+          ? path.resolve(PathManager.getAppInstallationPath())
+          : null;
 
-      if (!resolvedHost.startsWith(resolvedCwd)) {
-        return null;
-      }
+      const toWorkspacePath = (basePath: string | null): string | null => {
+        if (!basePath) {
+          return null;
+        }
 
-      const relative = path.relative(resolvedCwd, resolvedHost);
-      const normalized = relative.split(path.sep).filter(segment => segment.length > 0);
-      return path.posix.join('/workspace', ...normalized);
+        const normalizedBase = path.resolve(basePath);
+        if (!resolvedHost.startsWith(normalizedBase)) {
+          return null;
+        }
+
+        const relative = path.relative(normalizedBase, resolvedHost);
+        const segments = relative.split(path.sep).filter(segment => segment.length > 0);
+        if (segments.some(segment => segment === '..')) {
+          return null;
+        }
+
+        return segments.length > 0
+          ? path.posix.join('/workspace', ...segments)
+          : '/workspace';
+      };
+
+      return (
+        toWorkspacePath(workspaceRoot) ??
+        toWorkspacePath(installationRoot) ??
+        toWorkspacePath(path.resolve(cwd)) ??
+        null
+      );
     } catch {
       return null;
     }
@@ -1519,6 +1549,44 @@ export class ProviderInvocationService {
     mcpServerPath: string;
   }): Promise<McpBridgeHandle> {
     const { agentId, sessionId, baseEnv, nodeExecutable, mcpServerPath } = params;
+    const hostBridgeLogPath = process.env.AGLIT_MCP_BRIDGE_DEBUG_LOG ?? null;
+    let appendHostBridgeLog: ((args: unknown[]) => void) | null = null;
+    if (hostBridgeLogPath) {
+      appendHostBridgeLog = (args: unknown[]) => {
+        try {
+          const serialized = args
+            .map(arg => {
+              if (typeof arg === 'string') {
+                return arg;
+              }
+              try {
+                return JSON.stringify(arg);
+              } catch {
+                return String(arg);
+              }
+            })
+            .join(' ');
+          fs.mkdirSync(path.dirname(hostBridgeLogPath), { recursive: true });
+          fs.appendFileSync(
+            hostBridgeLogPath,
+            `${new Date().toISOString()} ${serialized}\n`,
+            { encoding: 'utf8' }
+          );
+        } catch {
+          /* ignore logging errors */
+        }
+      };
+    }
+    const logHostBridge = (...args: unknown[]): void => {
+      appendHostBridgeLog?.(args);
+    };
+    logHostBridge('🔰 [MCP Bridge] Host bridge start', {
+      pid: process.pid,
+      agentId,
+      sessionId,
+      nodeExecutable,
+      mcpServerPath
+    });
 
     const bridgeToken = randomUUID();
     const server = net.createServer();
@@ -1549,6 +1617,12 @@ export class ProviderInvocationService {
     console.log(
       `🔌 [MCP Bridge] Listening on host ${address.address}:${port} for agent ${agentId} (session ${sessionId})`
     );
+    logHostBridge('🔌 [MCP Bridge] Host listening', {
+      address: address.address,
+      port,
+      agentId,
+      sessionId
+    });
     let child: ChildProcess | null = null;
     let activeSocket: net.Socket | null = null;
     let connectionHandled = false;
@@ -1561,10 +1635,19 @@ export class ProviderInvocationService {
       connectionHandled = true;
       const remoteAddress = `${socket.remoteAddress ?? 'unknown'}:${socket.remotePort ?? '??'}`;
       console.log(`🔗 [MCP Bridge] Connection established from ${remoteAddress} for agent ${agentId}`);
+       logHostBridge('🔗 [MCP Bridge] Host connection established', {
+        remoteAddress,
+        agentId,
+        sessionId
+      });
       activeSocket = socket;
       socket.setNoDelay(true);
 
       console.log(`🔌 [MCP Bridge] Connection received for agent ${agentId} (session ${sessionId})`);
+      logHostBridge('🔌 [MCP Bridge] Host connection received', {
+        agentId,
+        sessionId
+      });
 
       const cleanupChild = () => {
         if (child && !child.killed) {
@@ -1618,9 +1701,21 @@ export class ProviderInvocationService {
 
         if (!metadata || metadata.token !== bridgeToken) {
           console.error('❌ [MCP Bridge] Received bridge handshake with invalid token');
+          logHostBridge('❌ [MCP Bridge] Received bridge handshake with invalid token', {
+            agentId,
+            sessionId,
+            receivedToken: metadata?.token ?? null
+          });
           cleanupSocket();
           return;
         }
+
+        console.log(`[MCP Bridge] Handshake accepted for agent ${agentId} with argv: ${JSON.stringify(metadata.argv)}`);
+        logHostBridge('[MCP Bridge] Handshake accepted', {
+          agentId,
+          sessionId,
+          argv
+        });
 
         const argv = Array.isArray(metadata.argv)
           ? metadata.argv.map(value => String(value))
@@ -1631,8 +1726,20 @@ export class ProviderInvocationService {
             env: { ...process.env, ...baseEnv },
             stdio: ['pipe', 'pipe', 'pipe'],
           });
+          console.log(`🔄 [MCP Bridge] Spawned MCP server process (pid ${child.pid ?? 'unknown'}) for agent ${agentId}`);
+          logHostBridge('🔄 [MCP Bridge] Spawned MCP server process', {
+            pid: child.pid ?? 'unknown',
+            agentId,
+            sessionId,
+            argv
+          });
         } catch (error) {
           console.error('❌ [MCP Bridge] Failed to start MCP server process:', error);
+          logHostBridge('❌ [MCP Bridge] Failed to start MCP server process', {
+            agentId,
+            sessionId,
+            error: (error as Error)?.message ?? String(error)
+          });
           cleanupSocket();
           return;
         }
@@ -1648,6 +1755,11 @@ export class ProviderInvocationService {
 
         child.on('error', error => {
           console.error('❌ [MCP Bridge] MCP server process error:', error);
+          logHostBridge('❌ [MCP Bridge] MCP server process error', {
+            agentId,
+            sessionId,
+            error: (error as Error)?.message ?? String(error)
+          });
           cleanupSocket();
         });
 
@@ -1655,6 +1767,11 @@ export class ProviderInvocationService {
           const message = data.toString().trim();
           if (message.length > 0) {
             console.warn(`⚠️ [MCP Bridge] MCP server stderr: ${message}`);
+            logHostBridge('⚠️ [MCP Bridge] MCP server stderr', {
+              agentId,
+              sessionId,
+              message
+            });
           }
         });
 
@@ -1662,6 +1779,11 @@ export class ProviderInvocationService {
           const code = (error as NodeJS.ErrnoException)?.code;
           if (code !== 'EPIPE' && code !== 'ERR_STREAM_CANNOT_PIPE') {
             console.warn('⚠️ [MCP Bridge] MCP server stdin error:', error);
+            logHostBridge('⚠️ [MCP Bridge] MCP server stdin error', {
+              agentId,
+              sessionId,
+              error: (error as Error)?.message ?? String(error)
+            });
           }
         });
 
@@ -1670,6 +1792,11 @@ export class ProviderInvocationService {
             child.stdin.write(remainder);
           } catch (error) {
             console.warn('⚠️ [MCP Bridge] Failed to forward buffered payload to MCP server:', error);
+            logHostBridge('⚠️ [MCP Bridge] Failed to forward buffered payload to MCP server', {
+              agentId,
+              sessionId,
+              error: (error as Error)?.message ?? String(error)
+            });
           }
         }
 
@@ -1707,6 +1834,10 @@ export class ProviderInvocationService {
           /* ignore */
         }
       }
+      logHostBridge('🧹 [MCP Bridge] Host bridge cleanup complete', {
+        agentId,
+        sessionId
+      });
     };
 
     return {
