@@ -6,6 +6,7 @@ import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 
 import App from './App';
 import './index.css';
+import { PublicChatPage } from './pages/PublicChatPage';
 import { useThemeStore } from './stores/themeStore';
 
 // Create a client
@@ -25,9 +26,12 @@ const queryClient = new QueryClient({
 // Ensure theme preference applied on startup
 useThemeStore.getState();
 
+// Check if we're in public chat mode
+const isPublicChatMode = (window as any).__PUBLIC_CHAT_MODE__;
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={queryClient}>
-    <App />
+    {isPublicChatMode ? <PublicChatPage /> : <App />}
     {/* Temporarily disabled ReactQueryDevtools to prevent forced display */}
     {/* {import.meta.env.DEV && <ReactQueryDevtools initialIsOpen={false} buttonPosition="bottom-right" />} */}
   </QueryClientProvider>

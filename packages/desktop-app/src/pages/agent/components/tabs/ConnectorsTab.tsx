@@ -63,11 +63,11 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   const agentStatus = useAgentStatusStore(state =>
     agent?.id ? state.getAgentStatus(agent.id) : null
   );
-  const { isOnline, lastHeartbeat, remoteAccessEnabled, remoteAccessDomain, tunnelUrl } =
+  const { isOnline, lastHeartbeat, remoteMcpEnabled, remoteAccessDomain, tunnelUrl } =
     agentStatus || {
       isOnline: false,
       lastHeartbeat: null,
-      remoteAccessEnabled: false,
+      remoteMcpEnabled: false,
       remoteAccessDomain: null,
       tunnelUrl: null,
     };
@@ -266,29 +266,39 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   ]);
 
   const handleEnableRemote = useCallback(async () => {
-    if (domainStatus === 'running') return;
-    const result = await setupRemoteAccess();
-    if (result) {
-      setRemoteAccessResult(result);
+    if (!agent?.id || domainStatus === 'running') return;
+
+    try {
+      // Set up remote MCP (domain + enables remoteMcpEnabled)
+      const result = await setupRemoteAccess('mcp');
+      if (result) {
+        setRemoteAccessResult(result);
+      }
+
+      await refreshAgents();
+      await useAgentStatusStore.getState().refreshAgent(agent.id);
+    } catch (error) {
+      console.error('Failed to enable MCP:', error);
     }
-  }, [domainStatus, setupRemoteAccess]);
+  }, [agent?.id, domainStatus, setupRemoteAccess, refreshAgents]);
 
   const handleDisable = useCallback(async () => {
     if (!agent?.id) return;
 
     try {
-      const success = await unpublishRemoteAccess();
+      // Just disable MCP - keep the domain if chat is still enabled
+      await api.call({
+        method: 'PUT',
+        path: `/agents/${agent.id}`,
+        body: { remoteMcpEnabled: false },
+      });
 
-      if (success) {
-        setAgentRemoteAccess(agent.id, false);
-        await refreshAgents();
-        // Refresh agent status to sync the remoteAccessEnabled state
-        await useAgentStatusStore.getState().refreshAgent(agent.id);
-      }
+      await refreshAgents();
+      await useAgentStatusStore.getState().refreshAgent(agent.id);
     } catch (error) {
-      console.error('Failed to disable remote access:', error);
+      console.error('Failed to disable MCP:', error);
     }
-  }, [agent?.id, unpublishRemoteAccess, setAgentRemoteAccess, refreshAgents]);
+  }, [agent?.id, refreshAgents]);
 
   const getProviderIcon = (provider: Provider) => {
     switch (provider) {
@@ -396,7 +406,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
           <div className="space-y-4">
             {activeProvider === 'claude-web' && (
               <div>
-            {remoteAccessEnabled ? (
+            {remoteMcpEnabled ? (
               <div className="space-y-3">
                 <MCPEndpointSection
                   displayUrl={

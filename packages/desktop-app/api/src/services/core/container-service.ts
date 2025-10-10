@@ -16,7 +16,7 @@ export type ContainerRuntime = 'podman' | 'docker';
 
 // Bump this version whenever the container mount/config layout changes so pooled
 // containers are recycled automatically.
-const TERMINAL_CONTAINER_CONFIG_VERSION = '2025-01-05-aglit-mount';
+const TERMINAL_CONTAINER_CONFIG_VERSION = '2025-01-10-aglit-writable-cli';
 
 export interface ContainerSession {
   sessionId: string;
@@ -317,8 +317,8 @@ export class PodmanContainerBackend implements ContainerBackend {
         '-v', `${anthropicDir}:/root/.anthropic:rw`,
         '-v', `${codexHomeDir}:/root/.codex:rw`,
         '-v', `${codexConfigDir}:/root/.config/codex:rw`,
-        '-v', `${claudeCliDir}:/usr/local/claude-cli:ro`,
-        '-v', `${codexCliDir}:/usr/local/codex-cli:ro`,
+        '-v', `${claudeCliDir}:/usr/local/claude-cli:rw`,
+        '-v', `${codexCliDir}:/usr/local/codex-cli:rw`,
         '--tmpfs', '/tmp:rw,size=50m',
         '-w /',
         'alpine:latest',
@@ -430,6 +430,7 @@ export class PodmanContainerBackend implements ContainerBackend {
       anthropicDir,
       claudeCliPath,
       codexCliPath,
+      userDataDir,
     } = shared;
     this.ensureCodexHome();
 
@@ -461,8 +462,9 @@ export class PodmanContainerBackend implements ContainerBackend {
       '-v', `${anthropicDir}:/root/.anthropic:rw`,
       '-v', `${codexHomeDir}:/root/.codex:rw`,
       '-v', `${codexConfigDir}:/root/.config/codex:rw`,
-      '-v', `${claudeCliDir}:/usr/local/claude-cli:ro`,
-      '-v', `${codexCliDir}:/usr/local/codex-cli:ro`,
+      '-v', `${userDataDir}:/root/.aglit-ai:rw`,
+      '-v', `${claudeCliDir}:/usr/local/claude-cli:rw`,
+      '-v', `${codexCliDir}:/usr/local/codex-cli:rw`,
       '--tmpfs', '/tmp:rw,size=50m',
       '-w /',
       'alpine:latest',

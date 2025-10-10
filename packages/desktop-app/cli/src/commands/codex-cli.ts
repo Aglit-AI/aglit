@@ -68,48 +68,44 @@ export class CodexCliHandler extends BaseCommandHandler {
     }
   }
 
-  private ensureBridgeAssets(codexHome: string): {
-    hostEntryPath: string;
-    hostStandalonePath: string;
-    containerEntryPath: string;
-    containerStandalonePath: string;
-  } | null {
-    const bridgeEntrySource = this.installationInfo.mcpBridgeEntryPath;
-    const standaloneSource = this.installationInfo.mcpStandalonePath;
-
-    if (!bridgeEntrySource || !standaloneSource) {
-      return null;
-    }
-
+  private mapHostPathToContainer(hostPath: string): string | null {
     try {
-      const stageRoot = path.join(codexHome, 'aglit-mcp');
-      const runtimeDir = path.join(stageRoot, 'runtime');
-      const standaloneDir = path.join(stageRoot, 'standalone');
+      const resolvedHost = path.resolve(hostPath);
+      const workspaceRoot = PathManager.findWorkspaceRoot?.() ?? null;
+      const candidateBases = new Set<string>();
 
-      fs.mkdirSync(runtimeDir, { recursive: true });
-      fs.mkdirSync(standaloneDir, { recursive: true });
+      if (workspaceRoot) {
+        candidateBases.add(path.resolve(workspaceRoot));
+      }
+      candidateBases.add(path.resolve(process.cwd()));
 
-      const stagedBridgeEntry = path.join(runtimeDir, path.basename(bridgeEntrySource));
-      const stagedStandalone = path.join(standaloneDir, path.basename(standaloneSource));
+      for (const base of candidateBases) {
+        const normalizedBase = path.resolve(base);
+        const relative = path.relative(normalizedBase, resolvedHost);
 
-      this.copyFileIfExists(bridgeEntrySource, stagedBridgeEntry);
-      this.copyFileIfExists(standaloneSource, stagedStandalone);
+        if (relative === '' || relative === '.') {
+          return '/workspace';
+        }
 
-      const normalize = (value: string) => value.split(path.sep).join(path.posix.sep);
-      const relativeBridge = normalize(path.relative(codexHome, stagedBridgeEntry));
-      const relativeStandalone = normalize(path.relative(codexHome, stagedStandalone));
+        if (path.isAbsolute(relative)) {
+          continue;
+        }
 
-      const containerEntryPath = path.posix.join('/root/.codex', relativeBridge);
-      const containerStandalonePath = path.posix.join('/root/.codex', relativeStandalone);
+        const segments = relative.split(path.sep);
+        if (segments.some(segment => segment === '..')) {
+          continue;
+        }
 
-      return {
-        hostEntryPath: stagedBridgeEntry,
-        hostStandalonePath: stagedStandalone,
-        containerEntryPath,
-        containerStandalonePath
-      };
-    } catch (error) {
-      this.warn(`Failed to prepare MCP bridge assets: ${error instanceof Error ? error.message : error}`);
+        const normalized = segments.filter(Boolean).join(path.posix.sep);
+        if (normalized === '') {
+          continue;
+        }
+
+        return `/workspace/${normalized}`;
+      }
+
+      return null;
+    } catch {
       return null;
     }
   }
@@ -172,18 +168,27 @@ export class CodexCliHandler extends BaseCommandHandler {
       fs.mkdirSync(codexHome, { recursive: true });
       fs.mkdirSync(codexConfigDir, { recursive: true });
       configPath = path.join(codexHome, 'config.toml');
+      const hostBridgeEntry = this.installationInfo.mcpBridgeEntryPath;
+      const hostStandalone = this.installationInfo.mcpStandalonePath;
+      const containerBridgeEntry = hostBridgeEntry ? this.mapHostPathToContainer(hostBridgeEntry) : null;
+      const containerStandalone = hostStandalone ? this.mapHostPathToContainer(hostStandalone) : null;
 
-      const stagedAssets = this.ensureBridgeAssets(hostCodexHome);
-      if (stagedAssets) {
+      if (hostBridgeEntry && hostStandalone && containerBridgeEntry && containerStandalone) {
+        if (this.debug) {
+          this.log(`[CodexPath] host bridge: ${hostBridgeEntry}`);
+          this.log(`[CodexPath] container bridge: ${containerBridgeEntry}`);
+          this.log(`[CodexPath] host standalone: ${hostStandalone}`);
+          this.log(`[CodexPath] container standalone: ${containerStandalone}`);
+        }
         const updatedEnv: Record<string, string> = {
           ...(this.commandEnv ? Object.fromEntries(Object.entries(this.commandEnv).filter(([, value]) => typeof value === 'string')) : {}),
-          AGLIT_MCP_SERVER_HOST_PATH: stagedAssets.hostEntryPath,
-          AGLIT_MCP_SERVER_CONTAINER_PATH: stagedAssets.containerEntryPath,
-          AGLIT_MCP_ORIGINAL_HOST_PATH: stagedAssets.hostStandalonePath,
-          AGLIT_MCP_ORIGINAL_CONTAINER_PATH: stagedAssets.containerStandalonePath,
-          AGLIT_MCP_BRIDGE_ENTRY_PATH: stagedAssets.hostEntryPath,
-          AGLIT_MCP_BRIDGE_ENTRY_CONTAINER_PATH: stagedAssets.containerEntryPath,
-          AGLIT_MCP_ORIGINAL_PATH: stagedAssets.hostStandalonePath
+          AGLIT_MCP_SERVER_HOST_PATH: hostBridgeEntry,
+          AGLIT_MCP_SERVER_CONTAINER_PATH: containerBridgeEntry,
+          AGLIT_MCP_ORIGINAL_HOST_PATH: hostStandalone,
+          AGLIT_MCP_ORIGINAL_CONTAINER_PATH: containerStandalone,
+          AGLIT_MCP_BRIDGE_ENTRY_PATH: hostBridgeEntry,
+          AGLIT_MCP_BRIDGE_ENTRY_CONTAINER_PATH: containerBridgeEntry,
+          AGLIT_MCP_ORIGINAL_PATH: hostStandalone
         };
 
         this.commandEnv = {
@@ -192,6 +197,8 @@ export class CodexCliHandler extends BaseCommandHandler {
         };
 
         Object.assign(process.env, updatedEnv);
+      } else {
+        this.warn('Failed to resolve MCP bridge paths for container execution; falling back to host paths.');
       }
     } else {
       const sessionCodexHome = path.join(stateRoot, '.codex');
@@ -361,6 +368,7 @@ export class CodexCliHandler extends BaseCommandHandler {
       const resolvedServerPath = path.isAbsolute(mcpServerPath)
         ? mcpServerPath
         : path.resolve(mcpServerPath);
+      const workspaceContainerPath = this.mapHostPathToContainer(resolvedServerPath);
 
       const existing = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf-8') : '';
       const cleaned = this.sanitizeCodexConfig(existing, serverName);
@@ -375,6 +383,8 @@ export class CodexCliHandler extends BaseCommandHandler {
       let targetServerPath = resolvedServerPath;
       if (containerPathOverride && containerPathOverride.trim().length > 0) {
         targetServerPath = containerPathOverride.trim();
+      } else if (workspaceContainerPath) {
+        targetServerPath = workspaceContainerPath;
       } else {
         const cwd = process.cwd();
         const relativeFromCwd = path.relative(cwd, resolvedServerPath);
@@ -394,6 +404,14 @@ export class CodexCliHandler extends BaseCommandHandler {
       const projectPaths = new Set<string>();
       if (this.activeSession?.sessionPath) {
         projectPaths.add(this.activeSession.sessionPath);
+        if (this.containerRequirement?.requiresContainer) {
+          const sessionPath = this.activeSession.sessionPath;
+          const hostUserData = path.join(os.homedir(), '.aglit-ai');
+          if (sessionPath.startsWith(hostUserData)) {
+            const relativeSession = path.relative(hostUserData, sessionPath).split(path.sep).join(path.posix.sep);
+            projectPaths.add(`/root/.aglit-ai/${relativeSession}`);
+          }
+        }
       }
       projectPaths.add('/workspace');
 

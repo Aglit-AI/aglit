@@ -1,5 +1,7 @@
 import { Request, Response } from 'express';
 import { container } from 'tsyringe';
+import { AgentManagementService } from '../services/agent/agent-management-service';
+import { ApiKeyService } from '../services/auth/api-key-service';
 import { RateLimitError, RegistrationError, RemoteAccessService, TunnelError } from '../services/remote/remote-access-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
@@ -16,9 +18,10 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
   // Configure agent for remote access (unified endpoint) - moved from system router
   const configureAgentRemoteHandler = async (req: Request, res: Response) => {
     try {
-      const { agentId, accessToken } = req.body as {
+      const { agentId, accessToken, type } = req.body as {
         agentId: string;
         accessToken?: string;
+        type?: 'mcp' | 'chat';
       };
 
       if (!agentId) {
@@ -28,12 +31,26 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
         });
       }
 
-      console.log(`🔐 [RemoteAccess] Configure agent remote access requested for: ${agentId}`);
+      if (!type || !['mcp', 'chat'].includes(type)) {
+        return res.status(400).json({
+          success: false,
+          error: 'type is required and must be either "mcp" or "chat"'
+        });
+      }
+
+      console.log(`🔐 [RemoteAccess] Configure agent remote access requested for: ${agentId} (type: ${type})`);
 
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-      const remoteAccessConfig = await remoteAccessService.enableRemoteAccess(agentId, accessToken);
 
-      console.log(`✅ [RemoteAccess] Remote access configured for agent: ${agentId}`);
+      // Call the appropriate enable method based on type
+      let remoteAccessConfig;
+      if (type === 'mcp') {
+        remoteAccessConfig = await remoteAccessService.enableRemoteMCP(agentId, accessToken);
+      } else {
+        remoteAccessConfig = await remoteAccessService.enableRemoteChat(agentId, accessToken);
+      }
+
+      console.log(`✅ [RemoteAccess] Remote ${type} configured for agent: ${agentId}`);
       console.log(`🔗 [RemoteAccess] Subdomain verified: ${remoteAccessConfig.domain}`);
       console.log(`🔄 [RemoteAccess] Tunnel health monitoring will verify tunnel status automatically`);
 
@@ -44,11 +61,14 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
         subdomain: remoteAccessConfig.subdomainHash,
         publicKey: appPublicKey,
         domain: remoteAccessConfig.domain,
-        message: 'Agent published successfully. Tunnel health monitoring active.'
+        message: `Agent ${type} published successfully. Tunnel health monitoring active.`
       });
 
     } catch (error) {
       console.error('❌ [RemoteAccess] Configure agent remote failed:', error);
+      console.error('❌ [RemoteAccess] Error type:', error?.constructor?.name);
+      console.error('❌ [RemoteAccess] Error message:', error instanceof Error ? error.message : String(error));
+      console.error('❌ [RemoteAccess] Error stack:', error instanceof Error ? error.stack : 'No stack trace');
 
       // Provide specific error handling for different failure types
       if (error instanceof RateLimitError) {
@@ -78,11 +98,12 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
           userMessage: 'Tunnel setup failed. The agent may still be published but not accessible externally.'
         });
       } else {
+        const errorMessage = error instanceof Error ? error.message : String(error);
         res.status(500).json({
           success: false,
           error: 'unknown',
-          message: error instanceof Error ? error.message : 'Failed to configure remote access',
-          userMessage: 'An unexpected error occurred. Please try again.'
+          message: errorMessage,
+          userMessage: `An unexpected error occurred: ${errorMessage}`
         });
       }
     }
@@ -260,6 +281,193 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
     path: '/agent/:agentId/temp-url',
     method: 'GET',
     handler: getTempCloudflareUrlHandler
+  });
+
+  // Public chat interface route
+  const getChatPageHandler = async (req: Request, res: Response) => {
+    try {
+      // Get agent ID from query parameter or use default
+      const agentId = (req.query.agent as string) || 'default';
+
+      // Get services
+      const agentManagementService = container.resolve(AgentManagementService);
+      const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
+
+      // Verify the agent exists
+      const agent = await agentManagementService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).send(`
+          <!DOCTYPE html>
+          <html lang="en">
+            <head>
+              <meta charset="UTF-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+              <title>Agent Not Found</title>
+              <style>
+                body {
+                  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                  height: 100vh;
+                  margin: 0;
+                  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+                  color: white;
+                }
+                .container { text-align: center; padding: 2rem; }
+                h1 { font-size: 2rem; margin-bottom: 1rem; }
+                p { font-size: 1rem; opacity: 0.9; }
+              </style>
+            </head>
+            <body>
+              <div class="container">
+                <h1>⚠️ Agent Not Found</h1>
+                <p>The requested agent could not be found.</p>
+              </div>
+            </body>
+          </html>
+        `);
+      }
+
+      // Check if remoteChatEnabled is true
+      if (!agent.remoteChatEnabled) {
+        return res.status(403).send(`
+          <!DOCTYPE html>
+          <html lang="en">
+            <head>
+              <meta charset="UTF-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+              <title>Chat Not Enabled</title>
+              <style>
+                body {
+                  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                  height: 100vh;
+                  margin: 0;
+                  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+                  color: white;
+                }
+                .container { text-align: center; padding: 2rem; }
+                h1 { font-size: 2rem; margin-bottom: 1rem; }
+                p { font-size: 1rem; opacity: 0.9; }
+              </style>
+            </head>
+            <body>
+              <div class="container">
+                <h1>🔒 Chat Not Enabled</h1>
+                <p>Public chat is not enabled for this agent.</p>
+              </div>
+            </body>
+          </html>
+        `);
+      }
+
+      // Verify API key if provided (will be required by the frontend for API calls)
+      const apiKey = req.headers['x-api-key'] as string;
+      if (apiKey) {
+        const isValid = await apiKeyService.validateApiKey(apiKey, agentId);
+        if (!isValid) {
+          return res.status(401).send(`
+            <!DOCTYPE html>
+            <html lang="en">
+              <head>
+                <meta charset="UTF-8" />
+                <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+                <title>Unauthorized</title>
+                <style>
+                  body {
+                    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    height: 100vh;
+                    margin: 0;
+                    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+                    color: white;
+                  }
+                  .container { text-align: center; padding: 2rem; }
+                  h1 { font-size: 2rem; margin-bottom: 1rem; }
+                  p { font-size: 1rem; opacity: 0.9; }
+                </style>
+              </head>
+              <body>
+                <div class="container">
+                  <h1>🔒 Unauthorized</h1>
+                  <p>Invalid API key.</p>
+                </div>
+              </body>
+            </html>
+          `);
+        }
+      }
+
+      // Serve the HTML that loads the React app in public chat mode
+      const html = `
+        <!DOCTYPE html>
+        <html lang="en">
+          <head>
+            <meta charset="UTF-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+            <meta name="description" content="Chat with ${agent.name}" />
+            <title>${agent.name || 'AI Chat'}</title>
+            <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+          </head>
+          <body>
+            <div id="root"></div>
+            <script>
+              // Set flags so the React app knows to render in public chat mode
+              window.__PUBLIC_CHAT_MODE__ = true;
+              window.__AGENT_ID__ = '${agentId}';
+            </script>
+            <script type="module" src="/src/main.tsx"></script>
+          </body>
+        </html>
+      `;
+
+      res.setHeader('Content-Type', 'text/html');
+      res.send(html);
+    } catch (error) {
+      console.error('Error serving chat page:', error);
+      res.status(500).send(`
+        <!DOCTYPE html>
+        <html lang="en">
+          <head>
+            <meta charset="UTF-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+            <title>Error</title>
+            <style>
+              body {
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                height: 100vh;
+                margin: 0;
+                background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+                color: white;
+              }
+              .container { text-align: center; padding: 2rem; }
+              h1 { font-size: 2rem; margin-bottom: 1rem; }
+              p { font-size: 1rem; opacity: 0.9; }
+            </style>
+          </head>
+          <body>
+            <div class="container">
+              <h1>⚠️ Error</h1>
+              <p>Failed to load the chat interface.</p>
+            </div>
+          </body>
+        </html>
+      `);
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/chat',
+    method: 'GET',
+    handler: getChatPageHandler
   });
 
   return baseRouter.getRouter();

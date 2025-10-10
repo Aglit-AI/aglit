@@ -989,13 +989,15 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
     try {
       const { agentId } = req.params;
 
+      // Get agent config to check remoteMcpEnabled and remoteChatEnabled
+      const agent = await agentManagementService.getAgent(agentId);
+
       // Get remote access status from RemoteAccessService
       const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
       const agentStatus = await remoteAccessService.ensureAgentStatus(agentId);
 
-      // Determine if agent is published based on mapping state
-      // Published means: enabled=true AND (has domain OR has tunnelUrl for free users)
-      const isPublished = remoteAccessMapping?.enabled === true && (
+      // Determine if agent has a domain/tunnel (needed for both MCP and chat)
+      const hasRemoteAccess = remoteAccessMapping?.enabled === true && (
         (remoteAccessMapping.domain && remoteAccessMapping.domain.length > 0) || // Paid users with domain
         (remoteAccessMapping.tunnelUrl && remoteAccessMapping.tunnelUrl.length > 0) // Free users with tunnel URL
       );
@@ -1003,7 +1005,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       const status = {
         isOnline: agentStatus?.isOnline ?? false,
         lastHeartbeat: agentStatus?.lastHeartbeat ? agentStatus.lastHeartbeat.toISOString() : null,
-        remoteAccessEnabled: isPublished,
+        remoteMcpEnabled: hasRemoteAccess && (agent?.remoteMcpEnabled ?? false),
+        remoteChatEnabled: hasRemoteAccess && (agent?.remoteChatEnabled ?? false),
         remoteAccessDomain: remoteAccessMapping?.domain || null,
         tunnelStatus: remoteAccessMapping?.tunnelStatus || null,
         isActive: remoteAccessMapping?.isActive || false,
