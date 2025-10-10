@@ -26,6 +26,8 @@ export const WEB_DEVELOPMENT_AGENT: AgentConfig = {
     categories: ['Default'],
     securityConfig: {
       browserProfileId: LOCALHOST_BROWSER_PROFILE_ID,
+      terminalProfileId: "terminal-profile-no-sandbox",
+
     },
     toolIds: [
       // Core system tools
