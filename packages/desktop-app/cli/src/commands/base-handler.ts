@@ -88,6 +88,7 @@ export abstract class BaseCommandHandler {
   protected provider?: string;
   protected model?: string;
   protected commandEnv: NodeJS.ProcessEnv | undefined;
+  protected containerRequirement: { requiresContainer: boolean; runtime: 'podman' | 'docker' | null } | undefined;
   private static readonly BACKUP_PROVIDER_SOURCE = {
     codex: 'codex-cli-backup',
     claude: 'claude-cli-backup'
@@ -441,6 +442,7 @@ export abstract class BaseCommandHandler {
       delete process.env.AGLIT_CONTAINER_RUNTIME;
       ensureCommandEnv();
       delete this.commandEnv!.AGLIT_CONTAINER_RUNTIME;
+      this.containerRequirement = { requiresContainer: false, runtime: null };
       return { requiresContainer: false, runtime: null };
     }
 
@@ -452,9 +454,17 @@ export abstract class BaseCommandHandler {
       runtime = await this.detectContainerRuntime();
     }
 
+    if (!runtime) {
+      delete process.env.AGLIT_CONTAINER_RUNTIME;
+      ensureCommandEnv();
+      delete this.commandEnv!.AGLIT_CONTAINER_RUNTIME;
+      throw new Error('No container runtime available. Install Podman or Docker to continue.');
+    }
+
     process.env.AGLIT_CONTAINER_RUNTIME = runtime;
     ensureCommandEnv();
     this.commandEnv!.AGLIT_CONTAINER_RUNTIME = runtime;
+    this.containerRequirement = { requiresContainer: true, runtime };
     if (this.debug || this.verbose) {
       console.log(`[ContainerPrep] Using container runtime: ${runtime}`);
     }

@@ -106,34 +106,52 @@ export class CodexCliHandler extends BaseCommandHandler {
     const sessionId = this.sessionId ?? (this.sessionId = this.generateSessionId());
     const sessionPath = this.getSessionPath(agentId, sessionId, true);
     const stateRoot = path.join(sessionPath, '.codex-state');
-    const codexHome = path.join(stateRoot, '.codex');
-    const codexConfigRoot = path.join(stateRoot, '.config');
-    const codexConfigDir = path.join(codexConfigRoot, 'codex');
-
-    fs.mkdirSync(codexHome, { recursive: true });
-    fs.mkdirSync(codexConfigDir, { recursive: true });
-
     const hostHome = os.homedir();
     const hostCodexHome = path.join(hostHome, '.codex');
     const hostCodexConfigDir = path.join(hostHome, '.config', 'codex');
+    const hostCodexConfigRoot = path.join(hostHome, '.config');
 
-    this.copyFileIfExists(path.join(hostCodexHome, 'auth.json'), path.join(codexHome, 'auth.json'));
-    this.copyFileIfExists(path.join(hostCodexHome, 'history.jsonl'), path.join(codexHome, 'history.jsonl'));
-    this.copyDirectoryIfExists(path.join(hostCodexHome, 'sessions'), path.join(codexHome, 'sessions'));
-    this.copyDirectoryIfExists(hostCodexConfigDir, codexConfigDir);
+    const usingContainer = this.containerRequirement?.requiresContainer ?? false;
+
+    let codexHome: string;
+    let codexConfigRoot: string;
+    let codexConfigDir: string;
+    let configPath: string;
+
+    if (usingContainer) {
+      codexHome = hostCodexHome;
+      codexConfigRoot = hostCodexConfigRoot;
+      codexConfigDir = hostCodexConfigDir;
+      fs.mkdirSync(codexHome, { recursive: true });
+      fs.mkdirSync(codexConfigDir, { recursive: true });
+      configPath = path.join(codexHome, 'config.toml');
+    } else {
+      const sessionCodexHome = path.join(stateRoot, '.codex');
+      const sessionCodexConfigRoot = path.join(stateRoot, '.config');
+      const sessionCodexConfigDir = path.join(sessionCodexConfigRoot, 'codex');
+
+      fs.mkdirSync(sessionCodexHome, { recursive: true });
+      fs.mkdirSync(sessionCodexConfigDir, { recursive: true });
+
+      this.copyDirectoryIfExists(hostCodexHome, sessionCodexHome);
+      this.copyDirectoryIfExists(hostCodexConfigDir, sessionCodexConfigDir);
+
+      codexHome = sessionCodexHome;
+      codexConfigRoot = sessionCodexConfigRoot;
+      codexConfigDir = sessionCodexConfigDir;
+      configPath = path.join(codexHome, 'config.toml');
+    }
 
     const serverName = this.generateServerName(agentId);
     const hostConfigPath = path.join(hostCodexHome, 'config.toml');
-    const configPath = path.join(codexHome, 'config.toml');
     const hostConfig = fs.existsSync(hostConfigPath) ? fs.readFileSync(hostConfigPath, 'utf-8') : '';
     const sanitizedConfig = this.sanitizeCodexConfig(hostConfig, serverName);
-    fs.writeFileSync(configPath, sanitizedConfig ? `${sanitizedConfig}\n` : '', 'utf-8');
-
-    const env = { ...(this.commandEnv ?? process.env) };
-    env.CODEX_HOME = codexHome;
-    env.XDG_CONFIG_HOME = codexConfigRoot;
-    env.CODEX_CONFIG_DIR = codexConfigDir;
-    this.commandEnv = env;
+    const normalizedConfig = sanitizedConfig ? `${sanitizedConfig}\n` : '';
+    fs.writeFileSync(configPath, normalizedConfig, 'utf-8');
+    if (!usingContainer) {
+      const configDirPath = path.join(codexConfigDir, 'config.toml');
+      fs.writeFileSync(configDirPath, normalizedConfig, 'utf-8');
+    }
 
     this.activeSession = {
       sessionId,
@@ -142,6 +160,14 @@ export class CodexCliHandler extends BaseCommandHandler {
       codexConfigRoot,
       codexConfigPath: configPath
     };
+
+    if (!usingContainer) {
+      const env = { ...(this.commandEnv ?? process.env) };
+      env.CODEX_HOME = codexHome;
+      env.XDG_CONFIG_HOME = codexConfigRoot;
+      env.CODEX_CONFIG_DIR = path.join(codexConfigRoot, 'codex');
+      this.commandEnv = env;
+    }
 
     return this.activeSession;
   }
@@ -162,6 +188,7 @@ export class CodexCliHandler extends BaseCommandHandler {
 
     // Step 1: Check if Codex CLI is available
     await this.checkCodexCli();
+    await this.prepareContainerExecution(agentId);
     this.prepareSessionCodexState(agentId);
 
     // Step 2: Remove all existing MCP servers (more robust than just aglit- prefixed)
@@ -242,7 +269,6 @@ export class CodexCliHandler extends BaseCommandHandler {
     const { serverName, agentId, nodeExecutable, mcpServerPath } = params;
     try {
       const configPath = this.getCodexConfigPath(true);
-      const resolvedNodePath = path.resolve(nodeExecutable);
       const resolvedServerPath = path.isAbsolute(mcpServerPath)
         ? mcpServerPath
         : path.resolve(mcpServerPath);
@@ -250,15 +276,55 @@ export class CodexCliHandler extends BaseCommandHandler {
       const existing = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf-8') : '';
       const cleaned = this.sanitizeCodexConfig(existing, serverName);
 
-      const escapedNode = resolvedNodePath.replace(/\\/g, '\\\\');
-      const escapedServer = resolvedServerPath.replace(/\\/g, '\\\\');
-      const canonicalSection = `[mcp_servers.${serverName}]\ncommand = "${escapedNode}"\nargs = ["${escapedServer}", "--agent-id", "${agentId}"]\nstartup_timeout_sec = 45\ntool_timeout_sec = 300\n`;
+      const sessionId = this.activeSession?.sessionId ?? this.sessionId ?? '';
+      const escapedNode = 'node';
+      let targetServerPath = resolvedServerPath;
+      const cwd = process.cwd();
+      const relativeFromCwd = path.relative(cwd, resolvedServerPath);
+      if (relativeFromCwd && !relativeFromCwd.startsWith('..')) {
+        const normalizedRelative = relativeFromCwd.split(path.sep).join(path.posix.sep);
+        targetServerPath = path.posix.join('/workspace', normalizedRelative);
+      }
+      const escapedServer = targetServerPath.replace(/\\/g, '\\\\');
+      const canonicalSection =
+        `[mcp_servers.${serverName}]\n` +
+        `command = "${escapedNode}"\n` +
+        `args = ["${escapedServer}", "--agent-id", "${agentId}", "--session-id", "${sessionId}"]\n` +
+        `startup_timeout_sec = 45\n` +
+        `tool_timeout_sec = 300\n`;
 
-      const trimmed = cleaned.trimEnd();
+      const projectPaths = new Set<string>();
+      if (this.activeSession?.sessionPath) {
+        projectPaths.add(this.activeSession.sessionPath);
+      }
+      projectPaths.add('/workspace');
+
+      let updatedConfig = cleaned;
+      for (const projectPath of projectPaths) {
+        const escapedProject = projectPath.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        const projectRegex = new RegExp(
+          `\\n?\\[projects\\."${escapedProject}"\\][\\s\\S]*?(?=\\n\\[|$)`,
+          'g'
+        );
+        updatedConfig = updatedConfig.replace(projectRegex, '\n');
+      }
+
+      const projectSections = Array.from(projectPaths).map(projectPath => {
+        const escapedProject = projectPath.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        return `[projects."${escapedProject}"]\ntrust_level = "trusted"\n`;
+      }).join('\n');
+
+      const trimmed = updatedConfig.trimEnd();
       const separator = trimmed.length === 0 ? '' : (trimmed.endsWith('\n\n') ? '' : '\n\n');
-      const updated = `${trimmed}${separator}${canonicalSection}`.replace(/^\n+/, '');
+      const combinedSections = `${canonicalSection}\n${projectSections.trimEnd()}\n`;
+      const updated = `${trimmed}${separator}${combinedSections}`.replace(/^\n+/, '');
 
       fs.writeFileSync(configPath, updated.endsWith('\n') ? updated : `${updated}\n`, 'utf-8');
+      if (this.activeSession) {
+        const configDirPath = path.join(this.activeSession.codexConfigRoot, 'codex', 'config.toml');
+        fs.mkdirSync(path.dirname(configDirPath), { recursive: true });
+        fs.writeFileSync(configDirPath, updated.endsWith('\n') ? updated : `${updated}\n`, 'utf-8');
+      }
       if (this.verbose) {
         this.log(`Synced Codex MCP configuration for ${serverName}`);
       }
@@ -402,7 +468,12 @@ export class CodexCliHandler extends BaseCommandHandler {
     delete env.AGLIT_DISABLE_PTY;
     delete env.CODEX_TUI_MODE;
 
-    if (this.activeSession) {
+    const usingContainer = this.containerRequirement?.requiresContainer ?? false;
+    if (usingContainer) {
+      env.CODEX_HOME = '/root/.codex';
+      env.XDG_CONFIG_HOME = '/root/.config';
+      env.CODEX_CONFIG_DIR = '/root/.config/codex';
+    } else if (this.activeSession) {
       env.CODEX_HOME ??= this.activeSession.codexHome;
       env.XDG_CONFIG_HOME ??= this.activeSession.codexConfigRoot;
       const inferredConfigDir = path.join(this.activeSession.codexConfigRoot, 'codex');

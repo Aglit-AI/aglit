@@ -18,6 +18,9 @@ const DESKTOP_APP_DIR = path.join(ROOT_DIR, 'packages', 'desktop-app');
 const CLI_DIR = path.join(DESKTOP_APP_DIR, 'cli');
 const CLI_DIST_INDEX = path.join(CLI_DIR, 'dist', 'index.js');
 const CLI_TSBUILDINFO = path.join(CLI_DIR, 'tsconfig.tsbuildinfo');
+const API_DIR = path.join(DESKTOP_APP_DIR, 'api');
+const API_DIST_INDEX = path.join(API_DIR, 'dist', 'index.js');
+const API_TSBUILDINFO = path.join(API_DIR, 'tsconfig.tsbuildinfo');
 
 // Ensure workspace-aware npm commands still work even if global npmrc disables them
 process.env.npm_config_workspaces = 'true';
@@ -104,16 +107,18 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
   });
 }
 
-function runCommandBackground(command, args, cwd = ROOT_DIR, label = '') {
+function runCommandBackground(command, args, cwd = ROOT_DIR, label = '', options = {}) {
+  const { failOnExit = true } = options;
+
   log(`${colors.blue}[${label}]${colors.reset} Starting background: ${command} ${args.join(' ')}`, colors.dim);
 
-  const process = spawn(command, args, {
+  const childProcess = spawn(command, args, {
     cwd,
     stdio: ['pipe', 'pipe', 'pipe'],
     shell: true
   });
 
-  process.stdout.on('data', (data) => {
+  childProcess.stdout.on('data', (data) => {
     const lines = data.toString().split(/\r?\n/);
     lines.forEach(line => {
       const trimmed = line.trimEnd();
@@ -136,7 +141,7 @@ function runCommandBackground(command, args, cwd = ROOT_DIR, label = '') {
     });
   });
 
-  process.stderr.on('data', (data) => {
+  childProcess.stderr.on('data', (data) => {
     const lines = data.toString().split(/\r?\n/);
     lines.forEach(line => {
       const trimmed = line.trimEnd();
@@ -146,14 +151,31 @@ function runCommandBackground(command, args, cwd = ROOT_DIR, label = '') {
     });
   });
 
-  process.on('close', (code) => {
+  childProcess.on('close', (code) => {
     // Only log non-zero exit codes to reduce noise
     if (code !== 0 && code !== null) {
       log(`[${label}] Process exited with code ${code}`, colors.red, 'warn');
+      if (failOnExit) {
+        log(`[${label}] Exiting dev watcher due to failure`, colors.red, 'error');
+        processExitOnce(code ?? 1);
+      }
     }
   });
 
-  return process;
+  return childProcess;
+}
+
+let exiting = false;
+function processExitOnce(code) {
+  if (exiting) {
+    return;
+  }
+  exiting = true;
+  try {
+    process.exit(code);
+  } catch {
+    // ignore
+  }
 }
 
 function ensureCliEmitReadiness() {
@@ -163,6 +185,17 @@ function ensureCliEmitReadiness() {
       log('[CLI-BUILD] Removed stale TypeScript build info to force fresh emit', colors.yellow);
     } catch (error) {
       log(`[CLI-BUILD] Failed to remove stale tsconfig.tsbuildinfo: ${error.message}`, colors.red);
+    }
+  }
+}
+
+function ensureApiEmitReadiness() {
+  if (!fs.existsSync(API_DIST_INDEX) && fs.existsSync(API_TSBUILDINFO)) {
+    try {
+      fs.rmSync(API_TSBUILDINFO);
+      log('[API-BUILD] Removed stale TypeScript build info to force fresh emit', colors.yellow);
+    } catch (error) {
+      log(`[API-BUILD] Failed to remove stale tsconfig.tsbuildinfo: ${error.message}`, colors.red);
     }
   }
 }
@@ -199,15 +232,32 @@ async function main() {
     await new Promise(resolve => setTimeout(resolve, 2000));
 
     ensureCliEmitReadiness();
+    ensureApiEmitReadiness();
     await runCommand('npx', ['--yes', 'tsc', '-p', './cli/tsconfig.json'], DESKTOP_APP_DIR, 'CLI-BUILD');
     await runCommand('npx', ['--yes', 'tsc', '-p', 'packages/desktop-app/api/tsconfig.json'], ROOT_DIR, 'API-BUILD');
 
-    watchers.push(runCommandBackground('tsc', ['-p', 'packages/desktop-app/api/tsconfig.json', '--watch'], ROOT_DIR, 'API-WATCH'));
+    watchers.push(
+      runCommandBackground(
+        'npx',
+        ['--yes', 'tsc', '-p', 'packages/desktop-app/api/tsconfig.json', '--watch'],
+        ROOT_DIR,
+        'API-WATCH',
+        { failOnExit: true }
+      )
+    );
     await new Promise(resolve => setTimeout(resolve, 2000));
 
     watchers.push(runCommandBackground('npm', ['run', 'dev:full', '--workspace=@aglit-ai/desktop-app'], ROOT_DIR, 'DESKTOP-DEV'));
     watchers.push(runCommandBackground('npm', ['run', 'dev:vite', '--workspace=@aglit-ai/web-app'], ROOT_DIR, 'WEB-DEV'));
-    watchers.push(runCommandBackground('npx', ['--yes', 'tsc', '-p', './cli/tsconfig.json', '--watch'], DESKTOP_APP_DIR, 'CLI-DEV'));
+    watchers.push(
+      runCommandBackground(
+        'npx',
+        ['--yes', 'tsc', '-p', './cli/tsconfig.json', '--watch'],
+        DESKTOP_APP_DIR,
+        'CLI-DEV',
+        { failOnExit: true }
+      )
+    );
 
     log('✅ Development environment ready!', colors.bright);
     log('💡 Press Ctrl+C to stop all watchers', colors.dim);
