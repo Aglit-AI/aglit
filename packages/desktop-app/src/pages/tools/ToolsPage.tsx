@@ -1835,6 +1835,7 @@ export function ToolsPage() {
                 displayName: selectedTool.displayName,
                 description: selectedTool.description || '',
                 category: selectedTool.categories?.[0] || 'custom',
+                categories: selectedTool.categories,
                 providerId: selectedTool.providerId || '',
                 inputSchema: selectedTool.inputSchema,
               }

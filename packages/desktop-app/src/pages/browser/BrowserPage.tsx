@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
-import { Edit3, Globe, History, Info, RotateCcw, Settings, Shield, Sparkles, Trash2 } from 'lucide-react';
+import { Globe, History, Info, RotateCcw, Settings, Shield, Sparkles, Trash2 } from 'lucide-react';
 
 import { AgentSessionDialog } from '../../components/AgentSessionDialog';
 import {
@@ -148,11 +148,6 @@ export function BrowserPage() {
   const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [isClosingAllBrowsers, setIsClosingAllBrowsers] = useState(false);
-  const [editingProfile, setEditingProfile] = useState<BrowserProfile | null>(null);
-  const [showEditModal, setShowEditModal] = useState(false);
-  const [editProfileName, setEditProfileName] = useState('');
-  const [editProfileDescription, setEditProfileDescription] = useState('');
-  const [editProfileCategory, setEditProfileCategory] = useState('');
   const [profileInfoDirty, setProfileInfoDirty] = useState(false);
   const [securityDirty, setSecurityDirty] = useState(false);
   const [profileInfoSaving, setProfileInfoSaving] = useState(false);
@@ -439,75 +434,6 @@ export function BrowserPage() {
         newSet.delete(profileId);
         return newSet;
       });
-    }
-  };
-
-  const handleEditProfile = () => {
-    if (selectedProfile) {
-      setEditingProfile(selectedProfile);
-      setEditProfileName(selectedProfile.name);
-      setEditProfileDescription(selectedProfile.description || '');
-      setEditProfileCategory((selectedProfile.categories || []).join(', '));
-      setShowEditModal(true);
-    }
-  };
-
-  const handleSaveProfile = async () => {
-    if (!editingProfile || !editProfileName.trim()) return;
-
-    try {
-      const trimmedCategory = editProfileCategory.trim();
-      const categories = trimmedCategory
-        ? Array.from(
-            new Set(
-              editProfileCategory
-                .split(',')
-                .map(token => token.trim())
-                .filter(Boolean)
-            )
-          )
-        : [];
-      const existingMetadata = editingProfile.settings?.metadata ?? {};
-      const nextMetadata = {
-        ...existingMetadata,
-        categories,
-      };
-
-      const response = await api.call<{ profile: BrowserProfile }>({
-        method: 'PUT',
-        path: '/browser-profiles/:profileId',
-        params: { profileId: editingProfile.id },
-        body: {
-          name: editProfileName.trim(),
-          description: editProfileDescription.trim(),
-          categories,
-          settings: {
-            metadata: nextMetadata,
-          },
-        },
-      });
-
-      if (response.profile) {
-        // Update profile in local state
-        setProfiles(prev =>
-          prev
-            .map(p => (p.id === editingProfile.id ? normalizeProfile(response.profile) : p))
-            .sort((a, b) => a.name.localeCompare(b.name))
-        );
-
-        // Close modal and reset form
-        setShowEditModal(false);
-        setEditingProfile(null);
-        setEditProfileName('');
-        setEditProfileDescription('');
-        setEditProfileCategory('');
-
-        toast.success('Browser profile saved successfully');
-        console.log('✅ Browser profile updated successfully:', response.profile.name);
-      }
-    } catch (error) {
-      console.error('Failed to update browser profile:', error);
-      // TODO: Show error notification to user
     }
   };
 
@@ -834,18 +760,6 @@ export function BrowserPage() {
           tabs={tabs}
           actions={actions}
           title={selectedProfile?.name || 'Details'}
-          quickActions={
-            selectedProfile && !isDefaultProfile(selectedProfile)
-              ? [
-                  {
-                    id: 'edit-profile',
-                    icon: <Edit3 size={14} />,
-                    onClick: handleEditProfile,
-                    title: 'Edit profile',
-                  },
-                ]
-              : []
-          }
           subtitle={
             selectedProfile
               ? selectedProfile.description || 'Add context so teammates know when to use this profile.'
@@ -857,84 +771,6 @@ export function BrowserPage() {
           footerRightActions={rightFooterActions}
         />
       </TwoPaneLayout>
-
-      {/* Create Profile Modal */}
-
-
-      {/* Edit Profile Modal */}
-      {showEditModal && editingProfile && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-neutral-800 rounded-lg p-6 w-96 max-w-md mx-4">
-            <h3 className="text-lg font-semibold mb-4 text-neutral-900 dark:text-neutral-100">
-              Edit Browser Profile
-            </h3>
-
-            <div className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium mb-1 text-neutral-900 dark:text-neutral-100">
-                  Profile Name
-                </label>
-                <input
-                  type="text"
-                  value={editProfileName}
-                  onChange={e => setEditProfileName(e.target.value)}
-                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100"
-                  placeholder="Enter profile name"
-                  autoFocus
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium mb-1 text-neutral-900 dark:text-neutral-100">
-                  Description (Optional)
-                </label>
-                <textarea
-                  value={editProfileDescription}
-                  onChange={e => setEditProfileDescription(e.target.value)}
-                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100"
-                  placeholder="Brief description of this profile"
-                  rows={3}
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium mb-1 text-neutral-900 dark:text-neutral-100">
-                  Category (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={editProfileCategory}
-                  onChange={e => setEditProfileCategory(e.target.value)}
-                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100"
-                  placeholder="e.g., Web Dev"
-                />
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-3 mt-6">
-              <button
-                onClick={() => {
-                  setShowEditModal(false);
-                  setEditingProfile(null);
-                  setEditProfileName('');
-                  setEditProfileDescription('');
-                  setEditProfileCategory('');
-                }}
-                className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-lg transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleSaveProfile}
-                disabled={!editProfileName.trim()}
-                className="px-4 py-2 text-sm font-medium text-white bg-sky-600 hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
-              >
-                Save Changes
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       <AgentSessionDialog
         isOpen={showEnhanceSessionDialog}

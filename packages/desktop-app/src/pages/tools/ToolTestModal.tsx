@@ -199,18 +199,51 @@ export function ToolTestModal({
 
   function isToolBrowserRelated(target: MCPTool): boolean {
     const providerId = (target.providerId || '').toLowerCase();
-    return providerId.includes('browser');
-  }
-
-  function isToolTerminalRelated(target: MCPTool): boolean {
     const categories = (target.categories || []).map(category => category.toLowerCase());
-    const providerId = (target.providerId || '').toLowerCase();
 
-    if (providerId.includes('terminal')) {
+    // Check provider ID
+    if (providerId.includes('browser')) {
       return true;
     }
 
-    if (categories.some(category => category.includes('terminal') || category.includes('shell'))) {
+    // Check categories
+    if (categories.some(category => category.includes('browser'))) {
+      return true;
+    }
+
+    // Custom/MCP tools support browser profiles
+    if (isCustomTool(target)) {
+      return true;
+    }
+
+    return false;
+  }
+
+  function isToolTerminalRelated(target: MCPTool): boolean {
+    const providerId = (target.providerId || '').toLowerCase();
+
+    // Only match tools from the actual terminal provider
+    // Don't match terminal-builder or other providers that just have "terminal" in the name
+    if (providerId === 'terminal') {
+      return true;
+    }
+
+    // Custom/MCP tools support terminal profiles
+    if (isCustomTool(target)) {
+      return true;
+    }
+
+    return false;
+  }
+
+  function isCustomTool(target: MCPTool): boolean {
+    const providerId = (target.providerId || '').toLowerCase();
+
+    // First-party providers (these are not custom)
+    const firstPartyProviders = ['terminal', 'browser', '1p-tools', 'terminalbrowser'];
+
+    // If it's not a first-party provider, it's a custom/MCP tool
+    if (!firstPartyProviders.includes(providerId)) {
       return true;
     }
 

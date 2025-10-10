@@ -414,76 +414,95 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
         `);
       }
 
-      // Verify API key if provided (will be required by the frontend for API calls)
+      // API key validation strategy:
+      // 1. If no API key provided → serve React app (will show login dialog)
+      // 2. If API key provided but invalid → return 401 JSON error
+      // 3. If API key provided and valid → serve React app with config
       const apiKey = req.headers['x-api-key'] as string;
+
+      // If API key is provided, validate it
       if (apiKey) {
-        const isValid = await apiKeyService.validateApiKey(apiKey, agentId);
+        const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
         if (!isValid) {
-          return res.status(401).send(`
-            <!DOCTYPE html>
-            <html lang="en">
-              <head>
-                <meta charset="UTF-8" />
-                <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-                <title>Unauthorized</title>
-                <style>
-                  * { margin: 0; padding: 0; box-sizing: border-box; }
-                  body {
-                    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;
-                    -webkit-font-smoothing: antialiased;
-                    -moz-osx-font-smoothing: grayscale;
-                    background: linear-gradient(135deg, #f5f7fa 0%, #e3f2fd 100%);
-                    height: 100vh;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                  }
-                  .container {
-                    text-align: center;
-                    padding: 3rem;
-                    background: white;
-                    border-radius: 12px;
-                    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
-                    max-width: 500px;
-                  }
-                  h1 { font-size: 2.5rem; margin-bottom: 1rem; color: #1e293b; }
-                  p { font-size: 1.125rem; color: #64748b; line-height: 1.75; }
-                </style>
-              </head>
-              <body>
-                <div class="container">
-                  <h1>🔒</h1>
-                  <h1 style="font-size: 1.875rem; margin-top: 0.5rem;">Unauthorized</h1>
-                  <p>Invalid API key.</p>
-                </div>
-              </body>
-            </html>
-          `);
+          return res.status(401).json({
+            error: 'Unauthorized',
+            message: 'Invalid API key'
+          });
         }
+        // Valid API key - continue to serve app
       }
+      // If no API key provided, serve app anyway (React will show login dialog)
 
       // Serve the HTML that loads the React app in public chat mode
-      const html = `
-        <!DOCTYPE html>
-        <html lang="en">
-          <head>
-            <meta charset="UTF-8" />
-            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-            <meta name="description" content="Chat with ${agent.name}" />
-            <title>${agent.name || 'AI Chat'}</title>
-            <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-          </head>
-          <body>
-            <div id="root"></div>
-            <script>
-              // Set flags so the React app knows to render in public chat mode
-              window.__PUBLIC_CHAT_MODE__ = true;
-              window.__AGENT_ID__ = '${agentId}';
-            </script>
-            <script type="module" src="/src/main.tsx"></script>
-          </body>
-        </html>
-      `;
+      // Read the built index.html and inject agent-specific data
+      const fs = await import('fs');
+      const path = await import('path');
+
+      // Find the dist directory (relative to the API package)
+      // __dirname is typically: /path/to/packages/desktop-app/api/dist/routers
+      // We want: /path/to/packages/desktop-app/dist
+      const distPath = path.join(__dirname, '../../../dist/index.html');
+
+      let html: string;
+      try {
+        html = fs.readFileSync(distPath, 'utf-8');
+
+        // Inject agent-specific data before the closing body tag
+        const injectedScript = `
+    <script>
+      // Set flags so the React app knows to render in public chat mode
+      window.__PUBLIC_CHAT_MODE__ = true;
+      window.__AGENT_ID__ = '${agentId}';
+      // Override API config to use relative URLs (same origin as chat page)
+      window.__API_BASE_URL__ = '';
+      // API key is stored in sessionStorage by the login page
+      // Provide standalone agent config to avoid /agents API calls
+      window.__AGENT_CONFIG__ = {
+        id: '${agentId}',
+        name: '${agent.name?.replace(/'/g, "\\'")}',
+        isPublicChat: true
+      };
+    </script>
+  </body>`;
+
+        html = html.replace('</body>', injectedScript);
+
+        // Update the title and description
+        html = html.replace(/<title>.*?<\/title>/, `<title>${agent.name || 'AI Chat'}</title>`);
+        if (html.includes('<meta name="description"')) {
+          html = html.replace(/<meta name="description" content=".*?"/, `<meta name="description" content="Chat with ${agent.name}"`);
+        } else {
+          html = html.replace('</head>', `    <meta name="description" content="Chat with ${agent.name}" />\n  </head>`);
+        }
+
+      } catch (readError) {
+        console.error('❌ [ChatPage] Failed to read dist/index.html:', readError);
+        console.error('❌ [ChatPage] Attempted path:', distPath);
+        console.error('❌ [ChatPage] Falling back to inline HTML');
+
+        // Fallback to inline HTML (though this won't work in production)
+        html = `
+          <!DOCTYPE html>
+          <html lang="en">
+            <head>
+              <meta charset="UTF-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+              <meta name="description" content="Chat with ${agent.name}" />
+              <title>${agent.name || 'AI Chat'}</title>
+              <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+            </head>
+            <body>
+              <div id="root"></div>
+              <script>
+                // Set flags so the React app knows to render in public chat mode
+                window.__PUBLIC_CHAT_MODE__ = true;
+                window.__AGENT_ID__ = '${agentId}';
+              </script>
+              <script type="module" src="/src/main.tsx"></script>
+            </body>
+          </html>
+        `;
+      }
 
       res.setHeader('Content-Type', 'text/html');
       res.send(html);

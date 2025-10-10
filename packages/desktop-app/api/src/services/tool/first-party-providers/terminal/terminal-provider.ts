@@ -94,6 +94,46 @@ export class TerminalProvider {
     }
   }
 
+  /**
+   * Get terminal profile from agent security configuration or user override
+   */
+  private async getTerminalProfileFromAgent(context?: ToolExecutionContext, userSpecifiedProfile?: string): Promise<string | undefined> {
+    // If user explicitly specified a profile, use that
+    if (userSpecifiedProfile) {
+      return userSpecifiedProfile;
+    }
+
+    let profileId: string | undefined;
+
+    if (context?.agentId) {
+      try {
+        // Lazily resolve AgentManagementService from the container
+        const AgentManagementService = container.resolve('AgentManagementService') as any;
+        const agent = await AgentManagementService.getAgent(context.agentId);
+        profileId = agent?.securityConfig?.terminalProfileId;
+      } catch (error) {
+        console.warn(`⚠️ [TerminalProvider] Failed to get agent security config for ${context?.agentId}:`, error);
+      }
+    }
+
+    if (!profileId) {
+      try {
+        // Find the active profile or use the first available profile
+        const profiles = await this.terminalProfileService.listProfiles();
+        const activeProfile = profiles.find(p => p.isActive);
+        profileId = activeProfile?.id || profiles[0]?.id;
+
+        if (profileId) {
+          console.log(`🖥️ [TerminalProvider] Using fallback terminal profile ${profileId} for agent ${context?.agentId ?? 'unknown'}`);
+        }
+      } catch (fallbackError) {
+        console.warn('⚠️ [TerminalProvider] Failed to determine fallback terminal profile:', fallbackError);
+      }
+    }
+
+    return profileId;
+  }
+
   async callTool(toolName: string, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       // Extract execution options from args
@@ -116,6 +156,27 @@ export class TerminalProvider {
       if (!tool) {
         throw new Error(`Unknown terminal tool: ${toolName}`);
       }
+
+      // Get terminal profile from agent configuration or user override
+      const terminalProfileId = await this.getTerminalProfileFromAgent(context, toolArgs.terminalProfileId);
+
+      // Load terminal profile settings if profile ID is provided
+      if (terminalProfileId) {
+        try {
+          const profile = await this.terminalProfileService.getProfile(terminalProfileId);
+          if (profile?.settings) {
+            console.log(`🔒 [TerminalProvider] Applying terminal profile ${terminalProfileId} settings`);
+            // Add profile settings to context for terminal service to use
+            // We use type assertion here as the context is extensible via toolContext
+            (context as any).terminalProfileSettings = profile.settings;
+          }
+        } catch (profileError) {
+          console.warn(`⚠️ [TerminalProvider] Failed to load terminal profile ${terminalProfileId}:`, profileError);
+        }
+      }
+
+      // Add terminal profile ID to args for tools to access
+      toolArgs.terminalProfileId = terminalProfileId;
 
       // Validate arguments using tool's validation method
       tool.validateArgs?.(toolArgs);

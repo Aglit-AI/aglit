@@ -13,6 +13,7 @@ export { createGeminiRouter } from './routers/gemini-router';
 export { createMCPHttpRouter } from './routers/mcp-http-router';
 // MCP SDK OAuth integration completed - files removed
 export { createRemoteAccessRouter } from './routers/remote-access-router';
+export { createRemoteAccessServer, startRemoteAccessServer } from './remote-access-server';
 export { createSessionHistoryRouter } from './routers/sessions-router';
 export { createSetupRouter } from './routers/setup-router';
 export { createSubscriptionRouter } from './routers/subscription-router';

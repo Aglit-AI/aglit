@@ -167,8 +167,9 @@ export class RemoteAccessService extends EventEmitter {
     // Use storage manager for remote access configs
 
     // Initialize tunnel configuration
+    // Use REMOTE_ACCESS_PORT for tunnel (separate server for published agents)
     this.tunnelConfig = {
-      localPort: parseInt(process.env.SERVER_PORT || '49117', 10),
+      localPort: parseInt(process.env.REMOTE_ACCESS_PORT || '49118', 10),
       debug: process.env.NODE_ENV === 'development'
     };
 
@@ -785,7 +786,7 @@ export class RemoteAccessService extends EventEmitter {
 
       // If no direct agentId, try to extract from URL path
       if (!agentId && req.path) {
-        const pathMatch = req.path.match(/\/([^\/]+)/);
+        const pathMatch = req.path.match(/\/([^/]+)/);
         if (pathMatch) {
           agentId = pathMatch[1];
         }
@@ -1007,6 +1008,23 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
+   * Internal: Find agent by stable subdomain hash (used by subdomain resolver)
+   */
+  async subdomainHashToAgent(subdomainHash: string): Promise<{ id: string; publicKey: string } | null> {
+    const mappings = await this.readMappings();
+
+    for (const mapping of mappings) {
+      if (mapping.enabled && mapping.subdomainHash === subdomainHash) {
+        const appPublicKey = await this.getAppPublicKey();
+        return { id: mapping.agentId, publicKey: appPublicKey };
+      }
+    }
+
+    console.log(`❌ [RemoteAccess] No agent found for subdomain hash: ${subdomainHash}`);
+    return null;
+  }
+
+  /**
    * Internal: Update last used timestamp for an agent (used by middleware)
    */
   async updateLastUsed(agentId: string): Promise<void> {
@@ -1145,7 +1163,7 @@ export class RemoteAccessService extends EventEmitter {
         timestamp,
         agentId, // Include agentId for subdomain hash calculation on worker side
         mcpServerInfo: {
-          localPort: parseInt(process.env.SERVER_PORT || '49117', 10),
+          localPort: parseInt(process.env.REMOTE_ACCESS_PORT || '49118', 10),
           tunnelUrl: tunnelUrl,
           tunnelStartedAt: new Date().toISOString(),
           tunnelStatus: 'active' as const
@@ -1842,15 +1860,15 @@ export class RemoteAccessService extends EventEmitter {
 
     this.log(`🌐 Starting TryCloudflare tunnel for agent ${agentId}...`);
 
-    return new Promise(async (resolve, reject) => {
+    // Get the agent's Express app port from the mapping (before creating Promise)
+    const mapping = await this.getRemoteAccessMapping(agentId);
+    const agentPort = mapping?.expressPort || this.tunnelConfig.localPort;
+
+    return new Promise((resolve, reject) => {
       const timeoutId = setTimeout(() => {
         void this.cleanupAgentTunnel(agentId);
         reject(new Error(`Tunnel startup timeout (30 seconds) for agent ${agentId}`));
       }, 30000);
-
-      // Get the agent's Express app port from the mapping
-      const mapping = await this.getRemoteAccessMapping(agentId);
-      const agentPort = mapping?.expressPort || this.tunnelConfig.localPort;
 
       console.log(`🌐 [Tunnel] Creating tunnel for agent ${agentId} pointing to localhost:${agentPort}`);
 

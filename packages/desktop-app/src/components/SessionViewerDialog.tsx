@@ -81,6 +81,7 @@ interface SessionViewerDialogProps {
   }) => Promise<void> | void;
   defaultImproveStartDirectory?: string | null;
   showImproveAgentButton?: boolean;
+  hideActionButtons?: boolean;
 }
 
 export function SessionViewerDialog({
@@ -116,6 +117,7 @@ export function SessionViewerDialog({
   onRequestAgentImprovement,
   defaultImproveStartDirectory,
   showImproveAgentButton = true,
+  hideActionButtons = false,
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
@@ -956,7 +958,7 @@ export function SessionViewerDialog({
                 </div>
                 <div className="flex w-full flex-col gap-3 lg:w-72 lg:flex-shrink-0 lg:items-end">
                   <div className="flex justify-end gap-2">
-                    {showImproveAgentButton && onRequestAgentImprovement ? (
+                    {!hideActionButtons && showImproveAgentButton && onRequestAgentImprovement ? (
                       <GradientButton
                         onClick={() => {
                           void Promise.resolve(
@@ -976,19 +978,21 @@ export function SessionViewerDialog({
                         </span>
                       </GradientButton>
                     ) : null}
-                    <button
-                      type="button"
-                      onClick={() => setIsExportDialogOpen(true)}
-                      disabled={!exportJson}
-                      className={`inline-flex items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-800/40 px-3 py-2 text-xs font-semibold text-slate-200 transition-colors ${
-                        exportJson
-                          ? 'hover:bg-slate-800/70 focus:outline-none focus:ring-2 focus:ring-blue-500/40'
-                          : 'opacity-40 cursor-not-allowed'
-                      }`}
-                    >
-                      <Download size={16} />
-                      <span className="hidden sm:inline">Export</span>
-                    </button>
+                    {!hideActionButtons && (
+                      <button
+                        type="button"
+                        onClick={() => setIsExportDialogOpen(true)}
+                        disabled={!exportJson}
+                        className={`inline-flex items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-800/40 px-3 py-2 text-xs font-semibold text-slate-200 transition-colors ${
+                          exportJson
+                            ? 'hover:bg-slate-800/70 focus:outline-none focus:ring-2 focus:ring-blue-500/40'
+                            : 'opacity-40 cursor-not-allowed'
+                        }`}
+                      >
+                        <Download size={16} />
+                        <span className="hidden sm:inline">Export</span>
+                      </button>
+                    )}
                     <button
                       onClick={onClose}
                       className="p-2 rounded-lg hover:bg-slate-800 transition-colors"
