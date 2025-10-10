@@ -550,30 +550,35 @@ export class ProviderInvocationService {
       hostHomeDir
     });
 
+    const invocationEnv: NodeJS.ProcessEnv = { ...baseEnv };
+    const requiresBridge = provider === 'claude' || provider === 'codex';
     let bridgeHandle: McpBridgeHandle | null = null;
 
-    if (requirement.useContainer) {
-      const containerEnvBase: NodeJS.ProcessEnv = {
-        ...baseEnv,
-        AGLIT_NODE_PATH: 'node',
-        AGLIT_MCP_BRIDGE_HOSTS: bridgeHostList,
-        AGLIT_MCP_ORIGINAL_PATH: mcpStandalonePath,
-        AGLIT_MCP_ORIGINAL_NODE: nodeExecutable,
-        AGLIT_MCP_BRIDGE_ENTRY_PATH: mcpBridgeEntryPath,
-      };
+    if (requiresBridge) {
+      invocationEnv.AGLIT_NODE_PATH = 'node';
+      invocationEnv.AGLIT_MCP_BRIDGE_HOSTS = bridgeHostList;
+      invocationEnv.AGLIT_MCP_ORIGINAL_PATH = mcpStandalonePath;
+      invocationEnv.AGLIT_MCP_ORIGINAL_NODE = nodeExecutable;
+      invocationEnv.AGLIT_MCP_BRIDGE_ENTRY_PATH = mcpBridgeEntryPath;
 
       bridgeHandle = await this.startMcpBridge({
         agentId,
         sessionId,
         sessionPath,
-        baseEnv: { ...containerEnvBase },
+        baseEnv: { ...invocationEnv },
         nodeExecutable,
         mcpServerPath: mcpStandalonePath,
       });
 
-      containerEnvBase.AGLIT_MCP_BRIDGE_PORT = String(bridgeHandle.port);
-      containerEnvBase.AGLIT_MCP_BRIDGE_TOKEN = bridgeHandle.token;
-      containerEnvBase.AGLIT_MCP_BRIDGE_ENABLED = '1';
+      invocationEnv.AGLIT_MCP_BRIDGE_PORT = String(bridgeHandle.port);
+      invocationEnv.AGLIT_MCP_BRIDGE_TOKEN = bridgeHandle.token;
+      invocationEnv.AGLIT_MCP_BRIDGE_ENABLED = '1';
+    }
+
+    if (requirement.useContainer) {
+      const containerEnvBase: NodeJS.ProcessEnv = {
+        ...invocationEnv,
+      };
 
       try {
         const terminalSession = await this.ensureTerminalContainerSession({
@@ -655,15 +660,33 @@ export class ProviderInvocationService {
     }
 
     const displayCommand = `${commandExecutable} ${this.stringifyArgs(commandArgs)}`;
+    const hostEnv: NodeJS.ProcessEnv = {
+      ...invocationEnv,
+      AGLIT_SESSION_PATH: sessionPath,
+      AGLIT_SESSION_PATH_OVERRIDE: sessionPath,
+      AGLIT_SESSION_PATH_HOST: sessionPath,
+      PWD: cwd
+    };
+
+    if (provider === 'claude') {
+      hostEnv.CLAUDE_SESSION_PATH = sessionPath;
+      hostEnv.CLAUDE_SESSION_ID = sessionId;
+    }
+
     return this.spawnInvocation({
       provider,
       command: commandExecutable,
       args: commandArgs,
-      env: baseEnv,
+      env: hostEnv,
       cwd,
       usePty: interactivePreferred,
       displayCommand,
-      cleanupFn: async () => {},
+      cleanupFn: async () => {
+        if (bridgeHandle) {
+          await bridgeHandle.cleanup();
+          bridgeHandle = null;
+        }
+      },
       terminateFn: async () => {},
       requiresContainer: false
     });
@@ -1152,36 +1175,7 @@ export class ProviderInvocationService {
       };
     }
 
-    const hasRestrictions = this.hasSandboxRestrictions(settings);
-    if (hasRestrictions) {
-      return {
-        useContainer: true,
-        runtime: runtimeOverride ?? this.normalizeRuntime(settings?.containerRuntime),
-        settings
-      };
-    }
-
     return fallback;
-  }
-
-  private hasSandboxRestrictions(settings?: TerminalSecuritySettings | null): boolean {
-    if (!settings) {
-      return false;
-    }
-
-    const hasRestrictedCommands = Array.isArray(settings.allowedCommands)
-      && settings.allowedCommands.length > 0
-      && !settings.allowedCommands.includes('*');
-
-    const hasReadRestrictions = Array.isArray(settings.allowedReadDirectories)
-      && settings.allowedReadDirectories.length > 0
-      && !settings.allowedReadDirectories.includes('*');
-
-    const hasWriteRestrictions = Array.isArray(settings.allowedWriteDirectories)
-      && settings.allowedWriteDirectories.length > 0
-      && !settings.allowedWriteDirectories.includes('*');
-
-    return Boolean(settings.executionMode === 'container' || hasRestrictedCommands || hasReadRestrictions || hasWriteRestrictions);
   }
 
   private async safeGetTerminalProfile(profileId: string): Promise<TerminalProfile | null> {
