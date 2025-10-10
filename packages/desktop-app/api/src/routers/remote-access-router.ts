@@ -285,16 +285,41 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
 
   // Public chat interface route
   const getChatPageHandler = async (req: Request, res: Response) => {
+    const host = req.get('Host');
+    console.log('\n\n========================================');
+    console.log('🚨🚨🚨 CHAT PAGE HANDLER CALLED 🚨🚨🚨');
+    console.log(`Host: ${host}`);
+    console.log('========================================\n');
+
     try {
-      // Get agent ID from query parameter or use default
-      const agentId = (req.query.agent as string) || 'default';
+      // Get agent ID from subdomain resolution (same as MCP endpoint)
+      const { getResolvedAgentId } = await import('../middleware/subdomain-resolver.js');
+      console.log(`🔍 [ChatPage] Resolved agent from middleware: ${(req as any).resolvedAgent?.agentId || 'none'}`);
+
+      let agentId: string;
+      try {
+        agentId = await getResolvedAgentId(req as any);
+        console.log(`✅ [ChatPage] Agent ID resolved: ${agentId}`);
+      } catch (resolveError) {
+        console.error(`❌ [ChatPage] Failed to resolve agent ID:`, resolveError);
+        throw resolveError;
+      }
 
       // Get services
       const agentManagementService = container.resolve(AgentManagementService);
       const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
 
       // Verify the agent exists
+      console.log(`🔍 [ChatPage] Looking up agent: ${agentId}`);
+
+      // Debug: List all available agents
+      const allAgents = await agentManagementService.getAllAgents(true);
+      console.log(`🔍 [ChatPage] Available agents (${allAgents.length}):`, allAgents.map(a => a.id).join(', '));
+
       const agent = await agentManagementService.getAgent(agentId);
+      console.log(`🔍 [ChatPage] Agent lookup result:`, agent ? `Found: ${agent.name}` : 'NOT FOUND');
+      console.log(`🔍 [ChatPage] Agent remoteChatEnabled:`, agent?.remoteChatEnabled);
+
       if (!agent) {
         return res.status(404).send(`
           <!DOCTYPE html>
@@ -304,25 +329,41 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
               <meta name="viewport" content="width=device-width, initial-scale=1.0" />
               <title>Agent Not Found</title>
               <style>
+                * { margin: 0; padding: 0; box-sizing: border-box; }
                 body {
-                  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;
+                  -webkit-font-smoothing: antialiased;
+                  -moz-osx-font-smoothing: grayscale;
+                  background: linear-gradient(135deg, #f5f7fa 0%, #e3f2fd 100%);
+                  height: 100vh;
                   display: flex;
                   align-items: center;
                   justify-content: center;
-                  height: 100vh;
-                  margin: 0;
-                  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-                  color: white;
                 }
-                .container { text-align: center; padding: 2rem; }
-                h1 { font-size: 2rem; margin-bottom: 1rem; }
-                p { font-size: 1rem; opacity: 0.9; }
+                .container {
+                  text-align: center;
+                  padding: 3rem;
+                  background: white;
+                  border-radius: 12px;
+                  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+                  max-width: 600px;
+                }
+                h1 { font-size: 2.5rem; margin-bottom: 1rem; color: #1e293b; }
+                p { font-size: 1.125rem; color: #64748b; line-height: 1.75; margin-bottom: 0.5rem; }
+                .debug { font-size: 0.875rem; color: #94a3b8; font-family: monospace; margin-top: 1rem; padding: 1rem; background: #f8fafc; border-radius: 8px; text-align: left; }
               </style>
             </head>
             <body>
               <div class="container">
-                <h1>⚠️ Agent Not Found</h1>
+                <h1>⚠️</h1>
+                <h1 style="font-size: 1.875rem; margin-top: 0.5rem;">Agent Not Found</h1>
                 <p>The requested agent could not be found.</p>
+                <div class="debug">
+                  <strong>Debug Info:</strong><br/>
+                  Host: ${host}<br/>
+                  Resolved Agent ID: ${agentId}<br/>
+                  Middleware Agent: ${(req as any).resolvedAgent?.agentId || 'none'}
+                </div>
               </div>
             </body>
           </html>
@@ -339,24 +380,33 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
               <meta name="viewport" content="width=device-width, initial-scale=1.0" />
               <title>Chat Not Enabled</title>
               <style>
+                * { margin: 0; padding: 0; box-sizing: border-box; }
                 body {
-                  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;
+                  -webkit-font-smoothing: antialiased;
+                  -moz-osx-font-smoothing: grayscale;
+                  background: linear-gradient(135deg, #f5f7fa 0%, #e3f2fd 100%);
+                  height: 100vh;
                   display: flex;
                   align-items: center;
                   justify-content: center;
-                  height: 100vh;
-                  margin: 0;
-                  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-                  color: white;
                 }
-                .container { text-align: center; padding: 2rem; }
-                h1 { font-size: 2rem; margin-bottom: 1rem; }
-                p { font-size: 1rem; opacity: 0.9; }
+                .container {
+                  text-align: center;
+                  padding: 3rem;
+                  background: white;
+                  border-radius: 12px;
+                  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+                  max-width: 500px;
+                }
+                h1 { font-size: 2.5rem; margin-bottom: 1rem; color: #1e293b; }
+                p { font-size: 1.125rem; color: #64748b; line-height: 1.75; }
               </style>
             </head>
             <body>
               <div class="container">
-                <h1>🔒 Chat Not Enabled</h1>
+                <h1>🔒</h1>
+                <h1 style="font-size: 1.875rem; margin-top: 0.5rem;">Chat Not Enabled</h1>
                 <p>Public chat is not enabled for this agent.</p>
               </div>
             </body>
@@ -377,24 +427,33 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
                 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
                 <title>Unauthorized</title>
                 <style>
+                  * { margin: 0; padding: 0; box-sizing: border-box; }
                   body {
-                    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;
+                    -webkit-font-smoothing: antialiased;
+                    -moz-osx-font-smoothing: grayscale;
+                    background: linear-gradient(135deg, #f5f7fa 0%, #e3f2fd 100%);
+                    height: 100vh;
                     display: flex;
                     align-items: center;
                     justify-content: center;
-                    height: 100vh;
-                    margin: 0;
-                    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-                    color: white;
                   }
-                  .container { text-align: center; padding: 2rem; }
-                  h1 { font-size: 2rem; margin-bottom: 1rem; }
-                  p { font-size: 1rem; opacity: 0.9; }
+                  .container {
+                    text-align: center;
+                    padding: 3rem;
+                    background: white;
+                    border-radius: 12px;
+                    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+                    max-width: 500px;
+                  }
+                  h1 { font-size: 2.5rem; margin-bottom: 1rem; color: #1e293b; }
+                  p { font-size: 1.125rem; color: #64748b; line-height: 1.75; }
                 </style>
               </head>
               <body>
                 <div class="container">
-                  <h1>🔒 Unauthorized</h1>
+                  <h1>🔒</h1>
+                  <h1 style="font-size: 1.875rem; margin-top: 0.5rem;">Unauthorized</h1>
                   <p>Invalid API key.</p>
                 </div>
               </body>
@@ -429,7 +488,9 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
       res.setHeader('Content-Type', 'text/html');
       res.send(html);
     } catch (error) {
-      console.error('Error serving chat page:', error);
+      console.error('❌ [ChatPage] Error serving chat page:', error);
+      console.error('❌ [ChatPage] Error details:', error instanceof Error ? error.message : String(error));
+      console.error('❌ [ChatPage] Stack:', error instanceof Error ? error.stack : 'No stack');
       res.status(500).send(`
         <!DOCTYPE html>
         <html lang="en">
@@ -438,24 +499,33 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
             <meta name="viewport" content="width=device-width, initial-scale=1.0" />
             <title>Error</title>
             <style>
+              * { margin: 0; padding: 0; box-sizing: border-box; }
               body {
-                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;
+                -webkit-font-smoothing: antialiased;
+                -moz-osx-font-smoothing: grayscale;
+                background: linear-gradient(135deg, #f5f7fa 0%, #e3f2fd 100%);
+                height: 100vh;
                 display: flex;
                 align-items: center;
                 justify-content: center;
-                height: 100vh;
-                margin: 0;
-                background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-                color: white;
               }
-              .container { text-align: center; padding: 2rem; }
-              h1 { font-size: 2rem; margin-bottom: 1rem; }
-              p { font-size: 1rem; opacity: 0.9; }
+              .container {
+                text-align: center;
+                padding: 3rem;
+                background: white;
+                border-radius: 12px;
+                box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+                max-width: 500px;
+              }
+              h1 { font-size: 2.5rem; margin-bottom: 1rem; color: #1e293b; }
+              p { font-size: 1.125rem; color: #64748b; line-height: 1.75; }
             </style>
           </head>
           <body>
             <div class="container">
-              <h1>⚠️ Error</h1>
+              <h1>⚠️</h1>
+              <h1 style="font-size: 1.875rem; margin-top: 0.5rem;">Error</h1>
               <p>Failed to load the chat interface.</p>
             </div>
           </body>
@@ -464,11 +534,11 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
     }
   };
 
-  baseRouter.registerRoute({
-    path: '/chat',
-    method: 'GET',
-    handler: getChatPageHandler
-  });
+  // Don't register /chat here - it's registered at root level
+  // to be accessible at /chat instead of /remote-access/chat
 
-  return baseRouter.getRouter();
+  return {
+    router: baseRouter.getRouter(),
+    chatHandler: getChatPageHandler
+  };
 }

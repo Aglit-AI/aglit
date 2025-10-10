@@ -1,7 +1,7 @@
 import { PathManager } from '@aglit-ai/types';
 import * as fs from 'fs';
-import * as path from 'path';
 import * as os from 'os';
+import * as path from 'path';
 import { BaseCommandHandler, type HandlerOptions } from './base-handler';
 
 interface CodexSessionState {
@@ -72,15 +72,16 @@ export class CodexCliHandler extends BaseCommandHandler {
     try {
       const resolvedHost = path.resolve(hostPath);
       const workspaceRoot = PathManager.findWorkspaceRoot?.() ?? null;
-      const candidateBases = new Set<string>();
+      const installationRoot = this.installationInfo?.appInstallationPath
+        ? path.resolve(this.installationInfo.appInstallationPath)
+        : null;
 
-      if (workspaceRoot) {
-        candidateBases.add(path.resolve(workspaceRoot));
-      }
-      candidateBases.add(path.resolve(process.cwd()));
+      const toContainerPath = (basePath: string | null): string | null => {
+        if (!basePath) {
+          return null;
+        }
 
-      for (const base of candidateBases) {
-        const normalizedBase = path.resolve(base);
+        const normalizedBase = path.resolve(basePath);
         const relative = path.relative(normalizedBase, resolvedHost);
 
         if (relative === '' || relative === '.') {
@@ -88,23 +89,28 @@ export class CodexCliHandler extends BaseCommandHandler {
         }
 
         if (path.isAbsolute(relative)) {
-          continue;
+          return null;
         }
 
         const segments = relative.split(path.sep);
         if (segments.some(segment => segment === '..')) {
-          continue;
+          return null;
         }
 
         const normalized = segments.filter(Boolean).join(path.posix.sep);
-        if (normalized === '') {
-          continue;
+        if (!normalized) {
+          return '/workspace';
         }
 
         return `/workspace/${normalized}`;
-      }
+      };
 
-      return null;
+      return (
+        toContainerPath(workspaceRoot) ??
+        toContainerPath(installationRoot) ??
+        toContainerPath(process.cwd()) ??
+        null
+      );
     } catch {
       return null;
     }
@@ -397,9 +403,7 @@ export class CodexCliHandler extends BaseCommandHandler {
       const canonicalSection =
         `[mcp_servers.${serverName}]\n` +
         `command = "${escapedNode}"\n` +
-        `args = ["${escapedServer}", "--agent-id", "${agentId}", "--session-id", "${sessionId}"]\n` +
-        `startup_timeout_sec = 45\n` +
-        `tool_timeout_sec = 300\n`;
+        `args = ["${escapedServer}", "--agent-id", "${agentId}", "--session-id", "${sessionId}"]\n`;
 
       const projectPaths = new Set<string>();
       if (this.activeSession?.sessionPath) {

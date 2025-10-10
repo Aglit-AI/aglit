@@ -12,8 +12,8 @@ import path from 'path';
 type LogFn = (args: unknown[]) => void;
 
 const debugLogPath =
-  process.env.AGLIT_MCP_BRIDGE_DEBUG_LOG ??
   process.env.AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER ??
+  process.env.AGLIT_MCP_BRIDGE_DEBUG_LOG ??
   null;
 
 let appendLog: LogFn | null = null;
@@ -61,6 +61,11 @@ if (debugLogPath) {
 const logDebug = (...args: unknown[]): void => {
   appendLog?.(args);
 };
+
+logDebug('🔰 [MCP Bridge] Entry start', {
+  pid: process.pid,
+  nodeVersion: process.version
+});
 
 const parseHosts = (): string[] => {
   const hostEnv =
@@ -130,24 +135,42 @@ const attemptConnection = (hostList: string[]): void => {
 
   socket.once('connect', () => {
     connected = true;
-    logDebug('✅ [MCP Bridge] Connected to host', { host, bridgePort });
+    socket.setTimeout(0);
     const payload = JSON.stringify({
       token: bridgeToken,
       argv
     });
-    socket.write(`${payload}\n`);
-    process.stdin.pipe(socket);
+    logDebug('✅ [MCP Bridge] Connected to host, sending handshake', {
+      host,
+      bridgePort,
+      argv
+    });
+    socket.write(`${payload}\n`, error => {
+      if (error) {
+        console.error('❌ [MCP Bridge] Failed to send handshake payload:', error);
+        socket.destroy(error);
+        return;
+      }
+      if (!process.stdin.destroyed) {
+        process.stdin.pipe(socket);
+      }
+    });
   });
 
   socket.on('data', chunk => {
+    if (!connected) {
+      logDebug('📥 [MCP Bridge] Received data before connect', { host, length: chunk.length });
+    }
     process.stdout.write(chunk);
   });
 
   socket.on('end', () => {
+    logDebug('ℹ️ [MCP Bridge] Remote closed connection');
     process.exit(0);
   });
 
   socket.on('timeout', () => {
+    console.error(`⏱️ [MCP Bridge] Connection attempt to ${host}:${bridgePort} timed out after ${connectionTimeoutMs}ms`);
     socket.destroy(new Error(`timeout after ${connectionTimeoutMs}ms`));
   });
 
@@ -167,6 +190,11 @@ const attemptConnection = (hostList: string[]): void => {
 
   process.stdin.on('end', () => {
     socket.end();
+  });
+
+  process.stdin.on('error', error => {
+    console.error('⚠️ [MCP Bridge] stdin error:', error);
+    socket.destroy(error);
   });
 };
 
