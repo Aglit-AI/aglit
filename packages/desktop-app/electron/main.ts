@@ -70,6 +70,7 @@ import {
   createSetupRouter,
   createSubdomainResolver,
   createSubscriptionRouter,
+  startRemoteAccessServer,
   createSystemRouter,
   createTaskRouter,
   createTerminalProfileRouter,
@@ -492,6 +493,7 @@ async function initializeServices() {
       const agentManagementService = new AgentManagementService(null as any, storageManager);
       await agentManagementService.initializeAsync();
       container.registerInstance('AgentManagementService', agentManagementService);
+      container.registerInstance(AgentManagementService, agentManagementService);
       console.log('✅ Agent management service initialized and agents loaded from disk');
 
       // Initialize EvaluationStorageService
@@ -739,81 +741,9 @@ async function initializeServices() {
       setupCSRFMiddleware(expressApp);
       console.log('✅ CSRF middleware setup for external REST access');
 
-      // Mount subdomain resolver middleware at app level BEFORE all routes
-      console.log('🔧 Mounting subdomain resolver middleware...');
-      const subdomainResolver = createSubdomainResolver({
-        allowLocalhost: true
-      });
-      expressApp.use(subdomainResolver);
-      console.log('✅ Subdomain resolver middleware mounted at app level');
-
-      // Mount dynamic OAuth routing at root FIRST (as required by MCP SDK)
-      // This middleware will skip MCP paths and let them pass through to MCP handler below
-      expressApp.use('/', (req: any, res: any, next: any) => {
-        const agentId = req.resolvedAgent?.agentId;
-        if (!agentId) {
-          return next(); // Continue to other routes if no agent resolved
-        }
-
-        const handled = remoteAccessSvc.handleOAuthRequest(agentId, req, res, next);
-        if (!handled) {
-          console.log(`❌ [Dynamic OAuth] OAuth router could not handle: ${req.method} ${req.path} for agent: ${agentId}`);
-          next(); // Continue to other routes if OAuth not configured
-        }
-      });
-
-      // Mount dynamic MCP routing at root AFTER OAuth (but OAuth skips MCP paths)
-      expressApp.use('/', (req: any, res: any, next: any) => {
-        const agentId = req.resolvedAgent?.agentId;
-
-        // Only handle MCP protocol requests and OAuth discovery endpoints for agent-resolved requests
-        const mcpRoutes = ['/', '/.well-known/oauth-protected-resource', '/.well-known/oauth-authorization-server'];
-        const isMCPRoute = mcpRoutes.includes(req.path);
-
-        if (!agentId && !isMCPRoute) {
-          return next(); // Continue to system routes if no agent resolved and not MCP
-        }
-
-        if (!agentId) {
-          return next(); // Continue to system routes if no agent resolved
-        }
-
-        // Only handle MCP protocol and OAuth discovery requests
-        if (!isMCPRoute) {
-          return next(); // Let other routes pass through to system routers
-        }
-
-        const handled = remoteAccessSvc.handleMCPRequest(agentId, req, res, next);
-        if (handled) {
-          return; // Request was handled by MCP router
-        }
-
-        res.status(404).json({ error: 'MCP endpoint not found' });
-      });
-
-
-      // Add robots.txt endpoint for subdomain privacy
-      expressApp.get('/robots.txt', (req: any, res: any) => {
-        const host = req.get('Host') || '';
-        const hostWithoutPort = host.split(':')[0];
-
-        // Only allow indexing on aglit.ai domain
-        if (hostWithoutPort.endsWith('.aglit.ai') || hostWithoutPort === 'aglit.ai') {
-          res.type('text/plain');
-          res.send(`User-agent: *
-Allow: /
-
-Sitemap: https://${hostWithoutPort}/sitemap.xml`);
-        } else {
-          // Block all crawlers on non-aglit.ai domains
-          res.type('text/plain');
-          res.send(`User-agent: *
-Disallow: /
-
-# This subdomain is private and should not be indexed`);
-        }
-      });
-      console.log('✅ Robots.txt endpoint added for subdomain privacy');
+      // Remote access routing (subdomain, MCP, OAuth, chat) is now handled by
+      // the separate Remote Access Server on port 49118
+      // This main server only handles local UI and internal API routes
 
       // Create agent and user routers first (needed by chat router)
       console.log('🔧 Creating agent router...');
@@ -873,7 +803,8 @@ Disallow: /
       const systemRouter = createSystemRouter();
 
       // Create and mount the remote access router
-      const { router: remoteAccessRouter, chatHandler } = createRemoteAccessRouter();
+      // Note: chat handler is now in the separate Remote Access Server
+      const { router: remoteAccessRouter } = createRemoteAccessRouter();
 
       // Create and mount the setup router
       const setupRouter = createSetupRouter({
@@ -1231,12 +1162,7 @@ Disallow: /
       validateAndMountRouter('/system', systemRouter, 'System');
       validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
 
-      // Mount public chat interface at root /chat (not under /remote-access prefix)
-      console.log('🔧 [STARTUP] Mounting /chat route...');
-      console.log(`🔧 [STARTUP] chatHandler type: ${typeof chatHandler}`);
-      console.log(`🔧 [STARTUP] chatHandler is function: ${typeof chatHandler === 'function'}`);
-      expressApp.get('/chat', chatHandler);
-      console.log('✅ [STARTUP] /chat route mounted successfully');
+      // Note: /chat route is now handled by the separate Remote Access Server on port 49118
 
       validateAndMountRouter('/setup', setupRouter, 'Setup');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
@@ -1335,19 +1261,18 @@ Disallow: /
         }
       }));
 
-      // Serve built frontend assets statically (images, CSS, JS) in production
-      if (!isDev) {
-        const distDir = path.join(__dirname, '../../../dist');
-        console.log(`📁 [STATIC] Serving static assets from: ${distDir}`);
-        expressApp.use('/', express.static(distDir, {
-          maxAge: '1h', // Cache for 1 hour
-          setHeaders: (res: any) => {
-            res.set('Access-Control-Allow-Origin', '*');
-            res.set('Access-Control-Allow-Methods', 'GET');
-            res.set('Access-Control-Allow-Headers', 'Content-Type');
-          }
-        }));
-      }
+      // Serve built frontend assets statically (images, CSS, JS)
+      // Always serve static files - needed for published chat pages even in dev mode
+      const distDir = path.join(__dirname, '../../../dist');
+      console.log(`📁 [STATIC] Serving static assets from: ${distDir}`);
+      expressApp.use('/', express.static(distDir, {
+        maxAge: '1h', // Cache for 1 hour
+        setHeaders: (res: any) => {
+          res.set('Access-Control-Allow-Origin', '*');
+          res.set('Access-Control-Allow-Methods', 'GET');
+          res.set('Access-Control-Allow-Headers', 'Content-Type');
+        }
+      }));
 
       // Start the Express server
       const port = parseInt(process.env.SERVER_PORT || '49117');
@@ -1355,9 +1280,8 @@ Disallow: /
 
       await new Promise<void>((resolve, reject) => {
         httpServer = expressApp.listen(port, host, () => {
-          console.log(`🚀 Express Server running on http://${host}:${port}`);
+          console.log(`🚀 Main Server (Local UI) running on http://${host}:${port}`);
           console.log(`📊 Health check: http://${host}:${port}/health`);
-          // console.log(`🔧 MCP endpoints: http://${host}:${port}/mcp/*`); // Direct MCP path no longer exposed
           console.log(`🤖 Agent endpoints: http://${host}:${port}/agents/*`);
           console.log(`👤 User endpoints: http://${host}:${port}/users/*`);
           console.log(`💬 Chat endpoints: http://${host}:${port}/chats/*`);
@@ -1366,6 +1290,7 @@ Disallow: /
           console.log(`⚙️  System endpoints: http://${host}:${port}/system/*`);
           console.log(`🔑 Domain verification: http://${host}:${port}/domains/*`);
           console.log(`📊 Agent status: http://${host}:${port}/api/agent-status/:agentId`);
+          console.log(`⚠️  This server is for LOCAL UI only - not exposed to internet`);
 
           // Production startup validation
           if (!isDev) {
@@ -1738,6 +1663,17 @@ Disallow: /
       });
 
       console.log('✅ MCP Service and Express Server started successfully');
+
+      // Start the Remote Access Server (separate server for published agents)
+      console.log('\n🔧 Starting Remote Access Server...');
+      try {
+        await startRemoteAccessServer();
+        console.log('✅ Remote Access Server started successfully');
+      } catch (remoteServerError) {
+        console.error('❌ Failed to start Remote Access Server:', remoteServerError);
+        console.error('⚠️  Published agents (MCP/Chat) will not be accessible');
+        // Don't fail startup if remote access server fails
+      }
 
       console.log('Available integrations:');
 

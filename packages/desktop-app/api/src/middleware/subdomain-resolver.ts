@@ -102,7 +102,7 @@ async function resolveAgentFromSubdomain(
         }
 
         // Check if the agent is actually published for external access
-        const isRemoteAccessEnabled = remoteAccessService.isRemoteAccessEnabled(agent.id);
+        const isRemoteAccessEnabled = await remoteAccessService.isRemoteAccessEnabled(agent.id);
         if (!isRemoteAccessEnabled) {
           return null; // Return null to indicate no valid resolution
         }
@@ -114,6 +114,37 @@ async function resolveAgentFromSubdomain(
           subdomainHash: subdomain, // Use Cloudflare URL as identifier
           publicKey: agent.publicKey,
           isVerified: true // Cloudflare URL resolution is verified through mapping service
+        };
+      }
+    }
+
+    // Handle stable subdomain hashes (*.aglit.ai)
+    if (!subdomain.includes('.')) {
+      const agent = await remoteAccessService.subdomainHashToAgent(subdomain);
+
+      if (agent) {
+        try {
+          const agentManagementService = container.resolve('AgentManagementService') as any;
+          const existingAgent = await agentManagementService.getAgent(agent.id);
+          if (!existingAgent) {
+            return null;
+          }
+        } catch (agentError) {
+          return null;
+        }
+
+        const isRemoteAccessEnabled = await remoteAccessService.isRemoteAccessEnabled(agent.id);
+        if (!isRemoteAccessEnabled) {
+          return null;
+        }
+
+        await remoteAccessService.updateLastUsed(agent.id);
+
+        return {
+          agentId: agent.id,
+          subdomainHash: subdomain,
+          publicKey: agent.publicKey,
+          isVerified: true // Stable domains require registration, treat as verified
         };
       }
     }
@@ -209,9 +240,33 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
     // Extract hostname from host (only support full domain Cloudflare URLs)
     const hostWithoutPort = host.split(':')[0];
 
-    // Only handle Cloudflare tunnel URLs (*.trycloudflare.com)
-    if (!hostWithoutPort.endsWith('.trycloudflare.com')) {
-      throw new Error('Only Cloudflare tunnel URLs are supported. Subdomain resolution is required for external requests.');
+    // Handle Cloudflare tunnel URLs (*.trycloudflare.com)
+    if (hostWithoutPort.endsWith('.trycloudflare.com')) {
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+      const agent = await remoteAccessService.cloudflareURLToAgent(hostWithoutPort);
+
+      if (!agent) {
+        throw new Error('No agent resolved from Cloudflare URL. Subdomain resolution is required for external requests.');
+      }
+
+      return agent.id;
+    }
+
+    // Handle stable subdomains (*.aglit.ai)
+    if (hostWithoutPort.endsWith('.aglit.ai')) {
+      const subdomain = hostWithoutPort.split('.aglit.ai')[0];
+      if (!subdomain) {
+        throw new Error('Invalid aglit.ai domain format.');
+      }
+
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+      const agent = await remoteAccessService.subdomainHashToAgent(subdomain);
+
+      if (!agent) {
+        throw new Error('No agent resolved from aglit.ai domain. Subdomain resolution is required for external requests.');
+      }
+
+      return agent.id;
     }
 
     // Look up agent in RemoteAccessService using Cloudflare URL method
@@ -219,7 +274,7 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
     const agent = await remoteAccessService.cloudflareURLToAgent(hostWithoutPort);
 
     if (!agent) {
-      throw new Error('No agent resolved from Cloudflare URL. Subdomain resolution is required for external requests.');
+      throw new Error('No agent resolved from subdomain. Subdomain resolution is required for external requests.');
     }
 
     return agent.id;
@@ -235,6 +290,85 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
  */
 export function hasVerifiedAgent(req: SubdomainRequest): boolean {
   return Boolean(req.resolvedAgent?.isVerified);
+}
+
+/**
+ * Route restriction middleware for published chat pages
+ * Only allows access to chat-related endpoints, blocks all other routes
+ */
+export function createPublicChatRouteRestriction() {
+  const allowedRoutes = [
+    '/chat',
+    '/health',
+    '/assets/',
+    '/anthropic.png',
+    '/chat-gpt.png',
+    '/claude.png',
+    '/gemini.png',
+    '/google.png',
+    '/grok.png',
+    '/logo.png',
+    '/xai.png',
+    '/favicon.ico',
+    '/vite.svg',
+  ];
+
+  const allowedPrefixes = [
+    '/assets/',
+    '/screenshots/',
+  ];
+
+  // MCP-related paths that should be allowed for MCP published agents
+  const mcpPaths = [
+    '/',
+    '/.well-known/oauth-protected-resource',
+    '/.well-known/oauth-authorization-server',
+  ];
+
+  return async (req: SubdomainRequest, res: Response, next: NextFunction) => {
+    // Only apply restrictions if this is a resolved subdomain (published agent)
+    if (!req.resolvedAgent?.agentId) {
+      return next();
+    }
+
+    const path = req.path;
+
+    // Check if this is an MCP-related path - always allow for MCP published agents
+    if (mcpPaths.includes(path)) {
+      return next();
+    }
+
+    // Check if agent is published as chat - only restrict if remoteChatEnabled
+    try {
+      const agentManagementService = container.resolve('AgentManagementService') as any;
+      const agent = await agentManagementService.getAgent(req.resolvedAgent.agentId);
+
+      // Only apply restrictions if this is a CHAT-published agent
+      if (!agent?.remoteChatEnabled) {
+        return next(); // Not chat-published, allow all routes (likely MCP)
+      }
+    } catch (error) {
+      console.error('❌ [RouteRestriction] Error checking agent type:', error);
+      return next(); // On error, don't block
+    }
+
+    // Check if path is in allowed routes
+    if (allowedRoutes.includes(path)) {
+      return next();
+    }
+
+    // Check if path starts with allowed prefix
+    if (allowedPrefixes.some(prefix => path.startsWith(prefix))) {
+      return next();
+    }
+
+    // Block all other routes for chat-published agents
+    console.log(`🚫 [RouteRestriction] Blocked access to ${path} from published chat subdomain`);
+    res.status(404).json({
+      error: 'Not Found',
+      message: 'This endpoint is not available on published chat pages'
+    });
+  };
 }
 
 /**

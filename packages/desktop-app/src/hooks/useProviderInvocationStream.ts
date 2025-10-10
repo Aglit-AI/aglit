@@ -99,7 +99,11 @@ export async function streamProviderInvocation(options: ProviderInvocationStream
   }
 
   // REST fallback using SSE
-  const url = getApiUrl(`/provider-invocations/${agentId}/stream`);
+  // In public chat mode, agent ID is derived from subdomain, so we don't include it in URL
+  const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
+  const url = isPublicChatMode
+    ? getApiUrl('/provider-invocations/stream')
+    : getApiUrl(`/provider-invocations/${agentId}/stream`);
   const controller = new AbortController();
 
   const abortHandler = () => controller.abort();
@@ -114,10 +118,15 @@ export async function streamProviderInvocation(options: ProviderInvocationStream
   notifyStart(generateStreamId('http'));
 
   try {
+    // Include API key if available (for published chat pages)
+    // Read from sessionStorage (set by login page)
+    const apiKey = typeof window !== 'undefined' ? sessionStorage.getItem('apiKey') || undefined : undefined;
+
     const response = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        ...(apiKey ? { 'x-api-key': apiKey } : {}),
       },
       body: JSON.stringify(body),
       signal: controller.signal,

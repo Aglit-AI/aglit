@@ -315,8 +315,10 @@ export class PodmanContainerBackend implements ContainerBackend {
         '-v', `${workingDirectory}:/workspace:rw`,
         '-v', `${claudeConfigPath}:/root/.claude.json:rw`,
         '-v', `${anthropicDir}:/root/.anthropic:rw`,
-        '-v', `${codexHomeDir}:/root/.codex:rw`,
-        '-v', `${codexConfigDir}:/root/.config/codex:rw`,
+        // Don't mount Codex config dirs - containers should have isolated Codex configs
+        // The MCP bridge writes container-specific config via writeCodexConfigToContainer
+        // '-v', `${codexHomeDir}:/root/.codex:rw`,
+        // '-v', `${codexConfigDir}:/root/.config/codex:rw`,
         '-v', `${claudeCliDir}:/usr/local/claude-cli:rw`,
         '-v', `${codexCliDir}:/usr/local/codex-cli:rw`,
         '--tmpfs', '/tmp:rw,size=50m',
@@ -460,8 +462,10 @@ export class PodmanContainerBackend implements ContainerBackend {
       '-v', `${workingDirectory}:/workspace:rw`,
       '-v', `${claudeConfigPath}:/root/.claude.json:rw`,
       '-v', `${anthropicDir}:/root/.anthropic:rw`,
-      '-v', `${codexHomeDir}:/root/.codex:rw`,
-      '-v', `${codexConfigDir}:/root/.config/codex:rw`,
+      // Don't mount Codex config dirs - containers should have isolated Codex configs
+      // The MCP bridge writes container-specific config via writeCodexConfigToContainer
+      // '-v', `${codexHomeDir}:/root/.codex:rw`,
+      // '-v', `${codexConfigDir}:/root/.config/codex:rw`,
       '-v', `${userDataDir}:/root/.aglit-ai:rw`,
       '-v', `${claudeCliDir}:/usr/local/claude-cli:rw`,
       '-v', `${codexCliDir}:/usr/local/codex-cli:rw`,
@@ -775,7 +779,7 @@ export class PodmanContainerBackend implements ContainerBackend {
 
       await execAsync(`podman stop ${containerId}`);
       await execAsync(`podman rm ${containerId}`);
-      console.log(`🗑️ [PodmanBackend] Destroyed container: ${containerId}`);
+      console.error(`🗑️ [PodmanBackend] Destroyed container: ${containerId}`);
     } catch (error) {
       console.warn(`⚠️ [PodmanBackend] Failed to cleanup container ${containerId}:`, error);
     } finally {
@@ -808,7 +812,7 @@ export class PodmanContainerBackend implements ContainerBackend {
       const toRemove = removable.slice(0, excess);
       for (const containerName of toRemove) {
         await this.immediateCleanup(containerName);
-        console.log(`♻️ [PodmanBackend] Evicted container ${containerName} to maintain retention limit (${limit})`);
+        console.error(`♻️ [PodmanBackend] Evicted container ${containerName} to maintain retention limit (${limit})`);
       }
     } catch (error) {
       console.warn(`⚠️ [PodmanBackend] Failed to enforce container retention limit:`, error);
@@ -1059,8 +1063,10 @@ export class DockerContainerBackend implements ContainerBackend {
         '-v', `${workingDirectory}:/workspace:rw`,
         '-v', `${claudeConfigPath}:/root/.claude.json:rw`,
         '-v', `${anthropicDir}:/root/.anthropic:rw`,
-        '-v', `${codexHomeDir}:/root/.codex:rw`,
-        '-v', `${codexConfigDir}:/root/.config/codex:rw`,
+        // Don't mount Codex config dirs - containers should have isolated Codex configs
+        // The MCP bridge writes container-specific config via writeCodexConfigToContainer
+        // '-v', `${codexHomeDir}:/root/.codex:rw`,
+        // '-v', `${codexConfigDir}:/root/.config/codex:rw`,
         '-v', `${claudeCliDir}:/usr/local/claude-cli:ro`,
         '-v', `${codexCliDir}:/usr/local/codex-cli:ro`,
         '--tmpfs', '/tmp:rw,size=50m',
@@ -1200,8 +1206,10 @@ export class DockerContainerBackend implements ContainerBackend {
       '-v', `${workingDirectory}:/workspace:rw`,
       '-v', `${claudeConfigPath}:/root/.claude.json:rw`,
       '-v', `${anthropicDir}:/root/.anthropic:rw`,
-      '-v', `${codexHomeDir}:/root/.codex:rw`,
-      '-v', `${codexConfigDir}:/root/.config/codex:rw`,
+      // Don't mount Codex config dirs - containers should have isolated Codex configs
+      // The MCP bridge writes container-specific config via writeCodexConfigToContainer
+      // '-v', `${codexHomeDir}:/root/.codex:rw`,
+      // '-v', `${codexConfigDir}:/root/.config/codex:rw`,
       '-v', `${claudeCliDir}:/usr/local/claude-cli:ro`,
       '-v', `${codexCliDir}:/usr/local/codex-cli:ro`,
       '--tmpfs', '/tmp:rw,size=50m',
