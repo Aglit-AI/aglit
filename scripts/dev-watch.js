@@ -200,6 +200,7 @@ async function main() {
 
     ensureCliEmitReadiness();
     await runCommand('npx', ['--yes', 'tsc', '-p', './cli/tsconfig.json'], DESKTOP_APP_DIR, 'CLI-BUILD');
+    await runCommand('npx', ['--yes', 'tsc', '-p', 'packages/desktop-app/api/tsconfig.json'], ROOT_DIR, 'API-BUILD');
 
     watchers.push(runCommandBackground('tsc', ['-p', 'packages/desktop-app/api/tsconfig.json', '--watch'], ROOT_DIR, 'API-WATCH'));
     await new Promise(resolve => setTimeout(resolve, 2000));
