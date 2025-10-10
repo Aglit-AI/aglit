@@ -1,9 +1,9 @@
 import { exec } from 'child_process';
 import * as fs from 'fs';
-import { resolveSharedCliPaths } from './container-paths';
 import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
+import { resolveSharedCliPaths } from './container-paths';
 
 import { TerminalSecurityOptions } from './terminal-service';
 
@@ -16,7 +16,7 @@ export type ContainerRuntime = 'podman' | 'docker';
 
 // Bump this version whenever the container mount/config layout changes so pooled
 // containers are recycled automatically.
-const TERMINAL_CONTAINER_CONFIG_VERSION = '2025-01-05-codex-mounts-v1';
+const TERMINAL_CONTAINER_CONFIG_VERSION = '2025-01-05-aglit-mount';
 
 export interface ContainerSession {
   sessionId: string;
@@ -56,6 +56,7 @@ export class PodmanContainerBackend implements ContainerBackend {
   private assignedContainers: Map<string, string> = new Map(); // sessionId -> containerId
   private poolSize = 3; // Number of pre-warmed containers
   private cleanupTimeout = 300000; // 5 minutes
+  private retentionLimit = 5; // Maximum number of inactive containers to keep around
   private cleanupTimers: Map<string, NodeJS.Timeout> = new Map();
   private restrictedContainers: Set<string> = new Set();
   // Sandbox directory inside container (mounted from ~/.aglit-ai/container-sandboxes)
@@ -72,6 +73,78 @@ export class PodmanContainerBackend implements ContainerBackend {
 
   private getSandboxHostPath(): string {
     return path.join(os.homedir(), '.aglit-ai', 'container-sandboxes');
+  }
+
+  private async waitForBinaries(containerId: string, binaries: string[]): Promise<void> {
+    const maxAttempts = 60;
+    const delayMs = 1000;
+    const missing = new Set(binaries);
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      for (const bin of Array.from(missing)) {
+        try {
+          await execAsync(`podman exec ${containerId} /bin/sh -lc 'command -v ${bin} >/dev/null 2>&1'`);
+          missing.delete(bin);
+        } catch {
+          // Keep in missing set and retry.
+        }
+      }
+
+      if (missing.size === 0) {
+        return;
+      }
+
+      await sleep(delayMs);
+    }
+
+    console.warn(`⚠️ [PodmanBackend] Timed out waiting for binaries in ${containerId}: ${Array.from(missing).join(', ')}`);
+  }
+
+  private async ensureSandboxSymlink(containerId: string, bin: string): Promise<void> {
+    const attempts = 20;
+    const delayMs = 500;
+    const fallbackPaths = ['/usr/local/bin', '/usr/bin', '/bin'].map(dir => `${dir}/${bin}`);
+
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      const candidatePaths = new Set<string>();
+
+      try {
+        const { stdout } = await execAsync(
+          `podman exec ${containerId} /bin/sh -lc ${JSON.stringify(`command -v ${bin} 2>/dev/null || true`)}`
+        );
+        const resolved = stdout.trim();
+        if (resolved) {
+          candidatePaths.add(resolved);
+        }
+      } catch {
+        // ignore lookup errors, will fall back to default paths
+      }
+
+      fallbackPaths.forEach(pathCandidate => candidatePaths.add(pathCandidate));
+
+      for (const candidate of candidatePaths) {
+        const script = [
+          `if [ -x "${candidate}" ]; then`,
+          `  mkdir -p ${this.sandboxBinDir}`,
+          `  ln -sf "${candidate}" ${this.sandboxBinDir}/${bin}`,
+          '  exit 0',
+          'fi',
+          'exit 1'
+        ].join('\n');
+
+        try {
+          await execAsync(`podman exec ${containerId} /bin/sh -lc ${JSON.stringify(script)}`);
+          await execAsync(`podman exec ${containerId} /bin/sh -lc 'test -x ${this.sandboxBinDir}/${bin}'`);
+          return;
+        } catch {
+          // Try next candidate path
+        }
+      }
+
+      await sleep(delayMs);
+    }
+
+    throw new Error(`Timed out creating ${bin} symlink inside container sandbox`);
   }
 
   async isAvailable(): Promise<boolean> {
@@ -445,6 +518,9 @@ export class PodmanContainerBackend implements ContainerBackend {
       return;
     }
 
+    const criticalBins = ['node', 'npm', 'bash'];
+    await this.waitForBinaries(containerId, criticalBins);
+
     const commands = Array.from(
       new Set(
         (securityOptions?.allowedCommands || [])
@@ -458,13 +534,28 @@ export class PodmanContainerBackend implements ContainerBackend {
     // Build script - use single quotes to preserve shell variables like $cmd and $path
     // We need to escape single quotes in the path if any exist
     const safeSandboxPath = this.sandboxBinDir.replace(/'/g, "'\\''");
-    const script = `mkdir -p '${safeSandboxPath}' && rm -f '${safeSandboxPath}'/* && for cmd in ${commandList}; do path=$(command -v "$cmd" 2>/dev/null) || continue; ln -sf "$path" '${safeSandboxPath}'/"$cmd"; done && chmod -R 755 '${safeSandboxPath}'`;
+    const script =
+      `mkdir -p '${safeSandboxPath}' && rm -f '${safeSandboxPath}'/* && ` +
+      `for cmd in ${commandList}; do ` +
+      `path=$(command -v "$cmd" 2>/dev/null); ` +
+      `if [ -z "$path" ]; then continue; fi; ` +
+      `ln -sf "$path" '${safeSandboxPath}'/"$cmd"; ` +
+      `done && chmod -R 755 '${safeSandboxPath}'`;
 
     try {
       // Use single quotes for the script to prevent host shell from expanding variables
       await execAsync(`podman exec ${containerId} /bin/sh -c '${script.replace(/'/g, "'\\''")}'`);
       this.restrictedContainers.add(containerId);
       console.log(`🛡️ [PodmanBackend] Applied command allowlist to ${containerId}: ${commands.join(', ')}`);
+
+      for (const bin of criticalBins) {
+        try {
+          await this.ensureSandboxSymlink(containerId, bin);
+        } catch (binError) {
+          console.error(`❌ [PodmanBackend] Failed to ensure ${bin} symlink for ${containerId}:`, binError);
+          throw new Error(`Failed to prepare ${bin} command inside container sandbox`);
+        }
+      }
     } catch (error) {
       console.error(`❌ [PodmanBackend] Failed to configure command allowlist for ${containerId}: ${error}`);
       throw new Error('Failed to configure container command allowlist');
@@ -486,6 +577,7 @@ export class PodmanContainerBackend implements ContainerBackend {
 
       const duration = Date.now() - startTime;
       console.log(`⚡ [PodmanBackend] Session created in ${duration}ms using container: ${containerSession.containerId}`);
+      this.enforceContainerRetentionLimit().catch(() => {});
 
       return containerSession;
     } catch (error) {
@@ -618,11 +710,14 @@ export class PodmanContainerBackend implements ContainerBackend {
       const [sessionId] = sessionEntry;
       this.assignedContainers.delete(sessionId);
       this.restrictedContainers.delete(containerId);
+       this.containerPool.delete(containerId);
 
       this.scheduleContainerCleanup(containerId);
       console.log(`⏰ [PodmanBackend] Scheduled cleanup for container ${containerId} in ${this.cleanupTimeout / 1000}s`);
+      void this.enforceContainerRetentionLimit();
     } else {
       await this.immediateCleanup(containerId);
+      void this.enforceContainerRetentionLimit();
     }
   }
 
@@ -648,12 +743,58 @@ export class PodmanContainerBackend implements ContainerBackend {
    */
   private async immediateCleanup(containerId: string): Promise<void> {
     try {
+      const timer = this.cleanupTimers.get(containerId);
+      if (timer) {
+        clearTimeout(timer);
+        this.cleanupTimers.delete(containerId);
+      }
+
+      this.containerPool.delete(containerId);
+      for (const [sessionId, assignedId] of Array.from(this.assignedContainers.entries())) {
+        if (assignedId === containerId) {
+          this.assignedContainers.delete(sessionId);
+        }
+      }
+
       await execAsync(`podman stop ${containerId}`);
       await execAsync(`podman rm ${containerId}`);
-      this.restrictedContainers.delete(containerId);
       console.log(`🗑️ [PodmanBackend] Destroyed container: ${containerId}`);
     } catch (error) {
       console.warn(`⚠️ [PodmanBackend] Failed to cleanup container ${containerId}:`, error);
+    } finally {
+      this.restrictedContainers.delete(containerId);
+    }
+  }
+
+  private async enforceContainerRetentionLimit(): Promise<void> {
+    const limit = Math.max(this.poolSize, this.retentionLimit);
+    if (limit <= 0) {
+      return;
+    }
+
+    try {
+      const { stdout } = await execAsync('podman ps -a --filter "name=terminal-" --sort created --format "{{.Names}}"');
+      const containerNames = stdout.trim().split('\n').filter(Boolean);
+
+      if (containerNames.length === 0) {
+        return;
+      }
+
+      const activeContainers = new Set(this.assignedContainers.values());
+      const removable = containerNames.filter(name => !activeContainers.has(name));
+      const excess = removable.length - limit;
+
+      if (excess <= 0) {
+        return;
+      }
+
+      const toRemove = removable.slice(0, excess);
+      for (const containerName of toRemove) {
+        await this.immediateCleanup(containerName);
+        console.log(`♻️ [PodmanBackend] Evicted container ${containerName} to maintain retention limit (${limit})`);
+      }
+    } catch (error) {
+      console.warn(`⚠️ [PodmanBackend] Failed to enforce container retention limit:`, error);
     }
   }
 
@@ -690,6 +831,7 @@ export class DockerContainerBackend implements ContainerBackend {
   private assignedContainers: Map<string, string> = new Map();
   private poolSize = 3;
   private cleanupTimeout = 300000; // 5 minutes
+  private retentionLimit = 5;
   private cleanupTimers: Map<string, NodeJS.Timeout> = new Map();
   private restrictedContainers: Set<string> = new Set();
   private readonly sandboxBinDir = '/root/.aglit-sandbox/bin';
@@ -702,6 +844,78 @@ export class DockerContainerBackend implements ContainerBackend {
     } catch {
       // ignore errors ensuring codex dir
     }
+  }
+
+  private async waitForBinaries(containerId: string, binaries: string[]): Promise<void> {
+    const maxAttempts = 60;
+    const delayMs = 1000;
+    const missing = new Set(binaries);
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      for (const bin of Array.from(missing)) {
+        try {
+          await execAsync(`docker exec ${containerId} /bin/sh -lc 'command -v ${bin} >/dev/null 2>&1'`);
+          missing.delete(bin);
+        } catch {
+          // Keep missing for next attempt
+        }
+      }
+
+      if (missing.size === 0) {
+        return;
+      }
+
+      await sleep(delayMs);
+    }
+
+    console.warn(`⚠️ [DockerBackend] Timed out waiting for binaries in ${containerId}: ${Array.from(missing).join(', ')}`);
+  }
+
+  private async ensureSandboxSymlink(containerId: string, bin: string): Promise<void> {
+    const attempts = 20;
+    const delayMs = 500;
+    const fallbackPaths = ['/usr/local/bin', '/usr/bin', '/bin'].map(dir => `${dir}/${bin}`);
+
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      const candidatePaths = new Set<string>();
+
+      try {
+        const { stdout } = await execAsync(
+          `docker exec ${containerId} /bin/sh -lc ${JSON.stringify(`command -v ${bin} 2>/dev/null || true`)}`
+        );
+        const resolved = stdout.trim();
+        if (resolved) {
+          candidatePaths.add(resolved);
+        }
+      } catch {
+        // ignore lookup errors, will fall back to default paths
+      }
+
+      fallbackPaths.forEach(pathCandidate => candidatePaths.add(pathCandidate));
+
+      for (const candidate of candidatePaths) {
+        const script = [
+          `if [ -x "${candidate}" ]; then`,
+          `  mkdir -p ${this.sandboxBinDir}`,
+          `  ln -sf "${candidate}" ${this.sandboxBinDir}/${bin}`,
+          '  exit 0',
+          'fi',
+          'exit 1'
+        ].join('\n');
+
+        try {
+          await execAsync(`docker exec ${containerId} /bin/sh -lc ${JSON.stringify(script)}`);
+          await execAsync(`docker exec ${containerId} /bin/sh -lc 'test -x ${this.sandboxBinDir}/${bin}'`);
+          return;
+        } catch {
+          // Try next candidate path
+        }
+      }
+
+      await sleep(delayMs);
+    }
+
+    throw new Error(`Timed out creating ${bin} symlink inside container sandbox`);
   }
 
   async isAvailable(): Promise<boolean> {
@@ -1024,6 +1238,9 @@ export class DockerContainerBackend implements ContainerBackend {
       return;
     }
 
+    const criticalBins = ['node', 'npm', 'bash'];
+    await this.waitForBinaries(containerId, criticalBins);
+
     const commands = Array.from(new Set((securityOptions?.allowedCommands || []).map(cmd => cmd.trim()).filter(Boolean).concat(['bash', 'node', 'npm', 'claude', 'codex', 'aglit'])));
     const commandList = commands.join(' ');
     const safeSandboxPath = this.sandboxBinDir.replace(/'/g, "'\\''");
@@ -1033,6 +1250,15 @@ export class DockerContainerBackend implements ContainerBackend {
       await execAsync(`docker exec ${containerId} /bin/sh -c '${script.replace(/'/g, "'\\''")}'`);
       this.restrictedContainers.add(containerId);
       console.log(`🛡️ [DockerBackend] Applied command allowlist to ${containerId}: ${commands.join(', ')}`);
+
+      for (const bin of criticalBins) {
+        try {
+          await this.ensureSandboxSymlink(containerId, bin);
+        } catch (binError) {
+          console.error(`❌ [DockerBackend] Failed to ensure ${bin} symlink for ${containerId}:`, binError);
+          throw new Error(`Failed to prepare ${bin} command inside container sandbox`);
+        }
+      }
     } catch (error) {
       console.error(`❌ [DockerBackend] Failed to configure command allowlist for ${containerId}: ${error}`);
       throw new Error('Failed to configure container command allowlist');
@@ -1049,6 +1275,7 @@ export class DockerContainerBackend implements ContainerBackend {
 
       const duration = Date.now() - startTime;
       console.log(`⚡ [DockerBackend] Session created in ${duration}ms using container: ${containerSession.containerId}`);
+      this.enforceContainerRetentionLimit().catch(() => {});
 
       return containerSession;
     } catch (error) {
@@ -1164,10 +1391,13 @@ export class DockerContainerBackend implements ContainerBackend {
       const [sessionId] = sessionEntry;
       this.assignedContainers.delete(sessionId);
       this.restrictedContainers.delete(containerId);
+      this.containerPool.delete(containerId);
       this.scheduleContainerCleanup(containerId);
       console.log(`⏰ [DockerBackend] Scheduled cleanup for container ${containerId} in ${this.cleanupTimeout / 1000}s`);
+      void this.enforceContainerRetentionLimit();
     } else {
       await this.immediateCleanup(containerId);
+      void this.enforceContainerRetentionLimit();
     }
   }
 
@@ -1187,12 +1417,58 @@ export class DockerContainerBackend implements ContainerBackend {
 
   private async immediateCleanup(containerId: string): Promise<void> {
     try {
+      const timer = this.cleanupTimers.get(containerId);
+      if (timer) {
+        clearTimeout(timer);
+        this.cleanupTimers.delete(containerId);
+      }
+
+      this.containerPool.delete(containerId);
+      for (const [sessionId, assignedId] of Array.from(this.assignedContainers.entries())) {
+        if (assignedId === containerId) {
+          this.assignedContainers.delete(sessionId);
+        }
+      }
+
       await execAsync(`docker stop ${containerId}`);
       await execAsync(`docker rm ${containerId}`);
-      this.restrictedContainers.delete(containerId);
       console.log(`🗑️ [DockerBackend] Destroyed container: ${containerId}`);
     } catch (error) {
       console.warn(`⚠️ [DockerBackend] Failed to cleanup container ${containerId}:`, error);
+    } finally {
+      this.restrictedContainers.delete(containerId);
+    }
+  }
+
+  private async enforceContainerRetentionLimit(): Promise<void> {
+    const limit = Math.max(this.poolSize, this.retentionLimit);
+    if (limit <= 0) {
+      return;
+    }
+
+    try {
+      const { stdout } = await execAsync('docker ps -a --filter "name=terminal-" --sort created --format "{{.Names}}"');
+      const containerNames = stdout.trim().split('\n').filter(Boolean);
+
+      if (containerNames.length === 0) {
+        return;
+      }
+
+      const activeContainers = new Set(this.assignedContainers.values());
+      const removable = containerNames.filter(name => !activeContainers.has(name));
+      const excess = removable.length - limit;
+
+      if (excess <= 0) {
+        return;
+      }
+
+      const toRemove = removable.slice(0, excess);
+      for (const containerName of toRemove) {
+        await this.immediateCleanup(containerName);
+        console.log(`♻️ [DockerBackend] Evicted container ${containerName} to maintain retention limit (${limit})`);
+      }
+    } catch (error) {
+      console.warn(`⚠️ [DockerBackend] Failed to enforce container retention limit:`, error);
     }
   }
 
