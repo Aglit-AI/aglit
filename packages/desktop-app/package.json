@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.108",
+  "version": "0.4.109",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -80,7 +80,7 @@
   "dependencies": {
     "@aglit-ai/crypto": "*",
     "@aglit-ai/types": "*",
-    "@anthropic-ai/claude-code": "^1.0.127",
+    "@anthropic-ai/claude-code": "^2.0.14",
     "@modelcontextprotocol/sdk": "^1.17.4",
     "@modelcontextprotocol/server-filesystem": "^2025.8.21",
     "@openai/codex": "^0.46.0",
@@ -88,6 +88,7 @@
     "@tanstack/react-query-devtools": "^5.85.6",
     "@tanstack/react-virtual": "^3.13.12",
     "@types/jsonwebtoken": "^9.0.10",
+    "@types/multer": "^2.0.0",
     "@types/react-router-dom": "^5.3.3",
     "axios": "^1.11.0",
     "better-sqlite3": "^12.4.1",
@@ -102,6 +103,7 @@
     "jsonic": "^2.16.0",
     "jsonwebtoken": "^9.0.2",
     "lucide-react": "^0.454.0",
+    "multer": "^2.0.2",
     "node-fetch": "^2.7.0",
     "node-pty": "^1.0.0",
     "open": "^10.2.0",
