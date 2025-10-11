@@ -6,18 +6,55 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const { execSync, spawn } = require('child_process');
 
 // Architecture Note: Node.js Version Consistency
 // ==============================================
 // The CLI automatically uses the bundled Electron node (located at dist-electron/runtime/node)
-// via SharedPathManager.getNodeExecutablePath() when spawning provider processes.
+// to ensure compatibility with native modules built for Electron.
 //
 // This ensures:
 // - CLI and Electron app use the same Node version (v22.18.0, MODULE_VERSION 127)
 // - node-pty native addon (built by electron-rebuild) works for both
 // - No version mismatches between CLI and packaged app
-//
-// No re-exec wrapper is needed here - the bundled node is discovered automatically.
+
+// Re-exec with Electron's Node.js if not already using it
+function getElectronNodePath() {
+  const workspaceRoot = resolveWorkspaceRoot(path.resolve(__dirname, '..', '..'));
+  if (workspaceRoot) {
+    const electronNodePath = path.join(
+      workspaceRoot,
+      'packages',
+      'desktop-app',
+      'dist-electron',
+      'runtime',
+      'node'
+    );
+    if (fs.existsSync(electronNodePath)) {
+      return electronNodePath;
+    }
+  }
+  return null;
+}
+
+// Check if we need to re-exec with Electron's Node.js
+(function () {
+  const electronNodePath = getElectronNodePath();
+  if (
+    electronNodePath &&
+    process.execPath !== electronNodePath &&
+    !process.env.AGLIT_USING_ELECTRON_NODE
+  ) {
+    // Re-exec with Electron's Node.js
+    process.env.AGLIT_USING_ELECTRON_NODE = '1';
+    const child = spawn(electronNodePath, [__filename, ...process.argv.slice(2)], {
+      stdio: 'inherit',
+      env: process.env,
+    });
+    child.on('exit', code => process.exit(code || 0));
+    return;
+  }
+})();
 
 function resolveWorkspaceRoot(startDir) {
   let currentDir = startDir;
@@ -45,7 +82,11 @@ let configuredWorkspacePath = null;
 if (fs.existsSync(configPath)) {
   try {
     const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    if (config && typeof config.workspacePath === 'string' && config.workspacePath.trim().length > 0) {
+    if (
+      config &&
+      typeof config.workspacePath === 'string' &&
+      config.workspacePath.trim().length > 0
+    ) {
       configuredWorkspacePath = config.workspacePath.trim();
     }
   } catch (error) {
@@ -122,7 +163,9 @@ const nodeVersion = process.version;
 const requiredVersion = 'v22.18.0';
 
 if (nodeVersion !== requiredVersion) {
-  console.warn(`⚠️  Warning: Running with Node.js ${nodeVersion}, but project requires ${requiredVersion}`);
+  console.warn(
+    `⚠️  Warning: Running with Node.js ${nodeVersion}, but project requires ${requiredVersion}`
+  );
   console.warn('   Consider using the bundled Node.js or updating your system Node.js version');
 }
 
