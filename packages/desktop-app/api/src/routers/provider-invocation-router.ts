@@ -399,7 +399,7 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
           // This ensures MCP bridge paths map correctly to container mounts
           const workingDir = PathManager.getAppInstallationPath?.() || process.cwd();
 
-          invocationHandle = providerInvocationService.startInvocation({
+          invocationHandle = await providerInvocationService.startInvocation({
             provider: effectiveProvider,
             agentId,
             sessionId: actualSessionId,
