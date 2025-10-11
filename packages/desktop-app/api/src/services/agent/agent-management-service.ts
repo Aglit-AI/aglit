@@ -852,6 +852,22 @@ export class AgentManagementService {
         errors.push('startDirectory must be a string');
       } else if (agentConfig.startDirectory.trim() === '') {
         warnings.push('startDirectory is empty and will be ignored');
+      } else {
+        const startDir = agentConfig.startDirectory.trim();
+        const homeDir = require('os').homedir();
+        
+        // Security validation: warn about sensitive directory usage
+        if (startDir === homeDir) {
+          warnings.push('startDirectory set to home directory - this may expose personal files. Consider using a project-specific directory instead.');
+        } else if (startDir.startsWith(homeDir + '/') && !startDir.includes('/.aglit-ai/') && !startDir.includes('/Projects/')) {
+          warnings.push('startDirectory points to a subdirectory of home directory - ensure this is intentional and necessary.');
+        }
+        
+        // Check for root or system directories
+        const systemPaths = ['/', '/bin', '/usr', '/System', '/Library', '/Applications'];
+        if (systemPaths.some(sysPath => startDir === sysPath || startDir.startsWith(sysPath + '/'))) {
+          warnings.push('startDirectory points to a system directory - this may have security implications.');
+        }
       }
     }
 

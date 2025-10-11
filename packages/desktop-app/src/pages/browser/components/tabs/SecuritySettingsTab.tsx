@@ -46,12 +46,6 @@ export function SecuritySettingsTab({
   const securitySettings = item.settings?.securitySettings;
   const networkAccessControls = item.settings?.networkAccessControls;
 
-  const [isEditing, setIsEditing] = useState(false);
-  const [editingOrigins, setEditingOrigins] = useState<string[]>([]);
-  const [pendingInput, setPendingInput] = useState('');
-  const [isSaving, setIsSaving] = useState(false);
-  const pendingInputRef = useRef<HTMLTextAreaElement | null>(null);
-
   const allowedOrigins = useMemo(() => {
     let origins: string[] = [];
 
@@ -73,6 +67,11 @@ export function SecuritySettingsTab({
 
     return origins.map(origin => origin.trim()).filter(Boolean);
   }, [networkAccessControls, securitySettings?.allowedOrigins]);
+
+  const [editingOrigins, setEditingOrigins] = useState<string[]>(allowedOrigins);
+  const [pendingInput, setPendingInput] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const pendingInputRef = useRef<HTMLInputElement | null>(null);
 
   const originErrors = useMemo(() => {
     const counts = new Map<string, number>();
@@ -96,19 +95,6 @@ export function SecuritySettingsTab({
   }, [editingOrigins]);
 
   const hasValidationErrors = originErrors.some(Boolean);
-
-  const startEditing = () => {
-    if (disabled) return;
-    setEditingOrigins([...allowedOrigins]);
-    setPendingInput('');
-    setIsEditing(true);
-  };
-
-  const cancelEditing = useCallback(() => {
-    setIsEditing(false);
-    setEditingOrigins([]);
-    setPendingInput('');
-  }, []);
 
   const removeOrigin = (index: number) => {
     setEditingOrigins(prev => prev.filter((_, i) => i !== index));
@@ -172,8 +158,6 @@ export function SecuritySettingsTab({
         body: payload,
       });
 
-      setIsEditing(false);
-      setEditingOrigins([]);
       setPendingInput('');
       onUpdate?.();
     } catch (error) {
@@ -186,19 +170,28 @@ export function SecuritySettingsTab({
 
   useEffect(() => {
     if (resetSignal === undefined) return;
-    setIsEditing(false);
-    setEditingOrigins([]);
+    setEditingOrigins([...allowedOrigins]);
     setPendingInput('');
-  }, [resetSignal]);
+  }, [resetSignal, allowedOrigins]);
 
   useEffect(() => {
     if (saveSignal === undefined || disabled) return;
     saveChanges().catch(console.error);
   }, [disabled, saveSignal]);
 
+  const isDirty = useMemo(() => {
+    const current = editingOrigins.map(o => o.trim()).filter(Boolean).sort();
+    const original = allowedOrigins.map(o => o.trim()).filter(Boolean).sort();
+    return JSON.stringify(current) !== JSON.stringify(original);
+  }, [editingOrigins, allowedOrigins]);
+
   useEffect(() => {
-    onDirtyChange?.(isEditing);
-  }, [isEditing, onDirtyChange]);
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    setEditingOrigins([...allowedOrigins]);
+  }, [item.id]);
 
   return (
     <div className="space-y-6 py-8">
@@ -206,127 +199,84 @@ export function SecuritySettingsTab({
         title="Security"
         description="Control the origins this browser profile can access."
       >
-        {!isEditing ? (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-sm text-neutral-600 dark:text-neutral-300">
-                <Shield size={16} />
-                <span>
-                  {allowedOrigins.length
-                    ? `Restricted to ${allowedOrigins.length} origins`
-                    : 'No restrictions (full internet access)'}
-                </span>
-              </div>
-              {!disabled && (
-                <button
-                  onClick={startEditing}
-                  className="inline-flex items-center gap-2 rounded-xl border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-sm font-medium text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700"
-                >
-                  Edit Restrictions
-                </button>
-              )}
+        <div className="space-y-4">
+          <div className="flex items-center gap-2 text-sm text-neutral-600 dark:text-neutral-300">
+            <Shield size={16} />
+            <span>
+              {editingOrigins.length
+                ? `Restricted to ${editingOrigins.length} origin${editingOrigins.length === 1 ? '' : 's'}`
+                : 'No restrictions (full internet access)'}
+            </span>
+          </div>
+
+          <div className="space-y-2">
+            {editingOrigins.length === 0 && (
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                No origins defined. Add one or more origins to restrict access.
+              </p>
+            )}
+
+            <div className="space-y-2">
+              {editingOrigins.map((origin, index) => (
+                <div key={`${origin}-${index}`} className="flex items-center gap-2">
+                  <input
+                    value={origin}
+                    onChange={event => updateOrigin(index, event.target.value)}
+                    className="flex-1 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 px-3 py-2 text-sm"
+                    placeholder="https://example.com/*"
+                    disabled={disabled}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeOrigin(index)}
+                    disabled={disabled}
+                    className="inline-flex items-center justify-center rounded-lg border border-neutral-300 dark:border-neutral-600 px-2 py-2 text-neutral-500 hover:text-red-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              ))}
             </div>
 
-            {allowedOrigins.length > 0 ? (
-              <ul className="space-y-2 text-sm text-neutral-600 dark:text-neutral-300">
-                {allowedOrigins.map(origin => (
-                  <li
-                    key={origin}
-                    className="rounded-lg border border-neutral-200/60 dark:border-neutral-700/60 bg-white/80 dark:bg-neutral-900/80 px-3 py-2"
-                  >
-                    {origin}
-                  </li>
-                ))}
+            {originErrors.some(Boolean) && (
+              <ul className="space-y-1 text-xs text-red-500">
+                {originErrors.map((error, index) =>
+                  error ? <li key={index}>{error}</li> : null
+                )}
               </ul>
-            ) : (
-              <div className="rounded-lg border border-dashed border-neutral-300 dark:border-neutral-600 bg-neutral-50 dark:bg-neutral-800/60 px-4 py-5 text-sm text-neutral-500 dark:text-neutral-400">
-                All origins are currently allowed. Add restrictions to limit browser access.
-              </div>
             )}
           </div>
-        ) : (
-          <div className="space-y-4">
-            <div className="flex items-center gap-2 text-sm text-neutral-600 dark:text-neutral-300">
-              <Shield size={16} />
-              <span>Edit allowed origins</span>
-            </div>
 
-            <div className="space-y-2">
-              {editingOrigins.length === 0 && (
-                <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                  No origins defined. Add one or more origins to restrict access.
-                </p>
-              )}
-
-              <div className="space-y-2">
-                {editingOrigins.map((origin, index) => (
-                  <div key={`${origin}-${index}`} className="flex items-center gap-2">
-                    <input
-                      value={origin}
-                      onChange={event => updateOrigin(index, event.target.value)}
-                      className="flex-1 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 px-3 py-2 text-sm"
-                      placeholder="https://example.com/*"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => removeOrigin(index)}
-                      className="inline-flex items-center justify-center rounded-lg border border-neutral-300 dark:border-neutral-600 px-2 py-2 text-neutral-500 hover:text-red-500"
-                    >
-                      <X size={14} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-
-              {originErrors.some(Boolean) && (
-                <ul className="space-y-1 text-xs text-red-500">
-                  {originErrors.map((error, index) =>
-                    error ? <li key={index}>{error}</li> : null
-                  )}
-                </ul>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                Add origins (comma or newline separated)
-              </label>
-              <textarea
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <input
                 ref={pendingInputRef}
                 value={pendingInput}
                 onChange={event => setPendingInput(event.target.value)}
-                rows={3}
-                className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 px-3 py-2 text-sm"
-                placeholder="https://app.company.com/*\nhttps://*.trusted.com/*"
+                onKeyDown={event => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    addPendingOrigins();
+                  }
+                }}
+                className="flex-1 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 px-3 py-2 text-sm"
+                placeholder="https://app.company.com/*"
+                disabled={disabled}
               />
-              <button
-                type="button"
-                onClick={addPendingOrigins}
-                className="inline-flex items-center gap-2 rounded-xl border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-sm text-neutral-600 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700"
-              >
-                <Plus size={14} /> Add Origins
-              </button>
-            </div>
-
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={cancelEditing}
-                className="inline-flex items-center gap-2 rounded-xl border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-sm text-neutral-600 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={saveChanges}
-                disabled={isSaving || hasValidationErrors}
-                className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:bg-sky-400"
-              >
-                {isSaving ? 'Saving…' : 'Save Changes'}
-              </button>
             </div>
           </div>
-        )}
+
+          <div className="flex items-center justify-end">
+            <button
+              type="button"
+              onClick={addPendingOrigins}
+              disabled={!pendingInput.trim() || disabled}
+              className="inline-flex items-center gap-2 rounded-xl border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-sm text-neutral-600 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Plus size={14} /> Add another origin
+            </button>
+          </div>
+        </div>
       </DetailSectionCard>
     </div>
   );

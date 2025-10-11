@@ -24,17 +24,107 @@ export interface InstallationInfo {
   nodeExecutablePath: string;
 }
 
-export interface HandlerOptions {
+/**
+ * Attachment configuration for provider invocations
+ * Attachments are copied to session/attachments/ folder
+ */
+export interface AttachmentOptions {
+  /** Paths to files to attach to the session */
+  paths: string[];
+}
+
+/**
+ * One-shot execution mode options
+ * For non-interactive, single-prompt execution
+ */
+export interface OneShotOptions {
+  /** The prompt to execute */
+  prompt: string;
+  /** Optional attachments to include with the prompt */
+  attachments?: AttachmentOptions;
+}
+
+/**
+ * Interactive execution mode options
+ * For ongoing interactive sessions
+ */
+export interface InteractiveOptions {
+  /** Initial message to send when starting the session */
+  initialMessage?: string;
+  /** Optional attachments to include with the initial message */
+  attachments?: AttachmentOptions;
+}
+
+/**
+ * Context for building provider CLI arguments
+ */
+export interface ProviderAdapterContext {
+  sessionPath: string;
+  sessionId: string;
+  agentId: string;
+  workingDirectory: string;
+}
+
+/**
+ * Provider adapter interface for translating standardized options
+ * into provider-specific CLI arguments and environment variables
+ */
+export interface ProviderAdapter {
+  /**
+   * Build CLI arguments for one-shot execution
+   */
+  buildOneShotArgs(options: OneShotOptions, context: ProviderAdapterContext): string[];
+
+  /**
+   * Build CLI arguments for interactive execution
+   */
+  buildInteractiveArgs(options: InteractiveOptions, context: ProviderAdapterContext): string[];
+
+  /**
+   * Build CLI arguments for attachment handling
+   * Returns arguments to prepend to the prompt or initial message
+   */
+  buildAttachmentArgs(attachments: AttachmentOptions, context: ProviderAdapterContext): string[];
+
+  /**
+   * Build environment variables for the provider
+   */
+  buildEnvironment(context: ProviderAdapterContext, baseEnv?: Record<string, string>): Record<string, string>;
+
+  /**
+   * Get default provider arguments
+   */
+  getDefaultArgs(): string[];
+}
+
+/**
+ * Base handler options applicable to all execution modes
+ */
+export interface BaseHandlerOptions {
   installationInfo: InstallationInfo;
   verbose?: boolean;
   dryRun?: boolean;
   additionalArgs?: string[];
-  autoStart?: boolean;
-  oneShot?: boolean | string;
-  initial?: string;
   debug?: boolean;
   sessionId?: string;
   headless?: boolean;
+}
+
+/**
+ * Handler options combining base options with execution mode
+ * Use oneShot for single-prompt execution, or interactive for ongoing sessions
+ */
+export interface HandlerOptions extends BaseHandlerOptions {
+  /** Start the provider automatically (default: true) */
+  autoStart?: boolean;
+  /** One-shot execution mode (legacy: boolean for flag-only, string for prompt) */
+  oneShot?: boolean | string | OneShotOptions;
+  /** Interactive mode options */
+  interactive?: InteractiveOptions;
+  /** Legacy: initial message (use interactive.initialMessage instead) */
+  initial?: string;
+  /** Legacy: attachments array (use oneShot.attachments or interactive.attachments instead) */
+  attachments?: string[];
 }
 
 type CliBackupServerInfo = {
@@ -79,7 +169,7 @@ export abstract class BaseCommandHandler {
   protected dryRun: boolean;
   protected additionalArgs: string[];
   protected autoStart: boolean;
-  protected oneShot: boolean | string;
+  protected oneShot: boolean | string | OneShotOptions;
   protected initial: string | undefined;
   protected debug: boolean;
   protected sessionId: string | undefined;
@@ -89,6 +179,7 @@ export abstract class BaseCommandHandler {
   protected model?: string;
   protected commandEnv: NodeJS.ProcessEnv | undefined;
   protected containerRequirement: { requiresContainer: boolean; runtime: 'podman' | 'docker' | null } | undefined;
+  protected attachments: string[];
   private static readonly BACKUP_PROVIDER_SOURCE = {
     codex: 'codex-cli-backup',
     claude: 'claude-cli-backup'
@@ -109,10 +200,16 @@ export abstract class BaseCommandHandler {
     this.additionalArgs = options.additionalArgs || [];
     this.autoStart = options.autoStart !== false; // Default to true unless explicitly false
     this.oneShot = options.oneShot || false;
-    this.initial = options.initial;
     this.debug = Boolean(options.debug);
     this.sessionId = options.sessionId;
     this.headless = Boolean(options.headless);
+
+    // Normalize attachments from various sources
+    this.attachments = this.normalizeAttachments(options);
+
+    // Normalize initial message from various sources
+    this.initial = this.normalizeInitialMessage(options);
+
     if (this.debug && !this.verbose) {
       this.verbose = true;
     }
@@ -131,6 +228,51 @@ export abstract class BaseCommandHandler {
       this.commandEnv.AGLIT_DEBUG = '1';
     }
     this.resolvedContainerRuntime = undefined;
+  }
+
+  /**
+   * Normalize attachments from various option formats
+   */
+  private normalizeAttachments(options: HandlerOptions): string[] {
+    // Priority: oneShot.attachments > interactive.attachments > legacy attachments array
+    if (typeof options.oneShot === 'object' && options.oneShot.attachments) {
+      return options.oneShot.attachments.paths || [];
+    }
+    if (options.interactive?.attachments) {
+      return options.interactive.attachments.paths || [];
+    }
+    return options.attachments || [];
+  }
+
+  /**
+   * Normalize initial message from various option formats
+   */
+  private normalizeInitialMessage(options: HandlerOptions): string | undefined {
+    // Priority: interactive.initialMessage > legacy initial
+    if (options.interactive?.initialMessage) {
+      return options.interactive.initialMessage;
+    }
+    return options.initial;
+  }
+
+  /**
+   * Get the one-shot prompt if in one-shot mode
+   */
+  protected getOneShotPrompt(): string | null {
+    if (typeof this.oneShot === 'string') {
+      return this.oneShot;
+    }
+    if (typeof this.oneShot === 'object' && this.oneShot !== null && 'prompt' in this.oneShot) {
+      return this.oneShot.prompt;
+    }
+    return null;
+  }
+
+  /**
+   * Check if in one-shot mode
+   */
+  protected isOneShotMode(): boolean {
+    return Boolean(this.oneShot);
   }
 
   abstract execute(agentId: string): Promise<void>;
@@ -1222,8 +1364,8 @@ export abstract class BaseCommandHandler {
 
     if (handle.usePty && handle.resize && stdoutStream.isTTY) {
       const resize = () => {
-        const cols = stdoutStream.columns ?? Number(process.env.COLUMNS) ?? 120;
-        const rows = stdoutStream.rows ?? Number(process.env.LINES) ?? 30;
+        const cols = stdoutStream.columns || Number(process.env.COLUMNS) || 120;
+        const rows = stdoutStream.rows || Number(process.env.LINES) || 30;
         handle.resize!({ cols, rows });
       };
       stdoutStream.on('resize', resize);
@@ -1244,6 +1386,9 @@ export abstract class BaseCommandHandler {
 
       const stdinListener = (data: Buffer | string) => {
         const chunk = typeof data === 'string' ? data : data.toString('utf8');
+        if (process.env.AGLIT_DEBUG_CLI === '1') {
+          console.error(`[DEBUG] stdin received ${chunk.length} bytes: ${JSON.stringify(chunk.slice(0, 50))}`);
+        }
         handle.write?.(chunk);
       };
 
@@ -1255,11 +1400,16 @@ export abstract class BaseCommandHandler {
 
       if (handle.usePty && supportsRawMode && !priorRawMode) {
         try {
+          if (process.env.AGLIT_DEBUG_CLI === '1') {
+            console.error('[DEBUG] Setting stdin to raw mode');
+          }
           stdinStream.setRawMode!(true);
           rawModeChanged = true;
         } catch (error) {
           console.warn('⚠️  Failed to enable raw mode for interactive session:', error);
         }
+      } else if (process.env.AGLIT_DEBUG_CLI === '1') {
+        console.error(`[DEBUG] NOT setting raw mode: usePty=${handle.usePty}, supportsRawMode=${supportsRawMode}, priorRawMode=${priorRawMode}`);
       }
     }
 
@@ -1435,6 +1585,60 @@ export abstract class BaseCommandHandler {
     }
 
     return basePath;
+  }
+
+  /**
+   * Process attachments for a session
+   * Copies attachments to the session/attachments folder and returns their paths
+   */
+  protected async processAttachments(sessionPath: string): Promise<{ paths: string[]; message: string }> {
+    const result = { paths: [] as string[], message: '' };
+
+    if (!this.attachments || this.attachments.length === 0) {
+      return result;
+    }
+
+    const attachmentsDir = path.join(sessionPath, 'attachments');
+
+    if (!fs.existsSync(attachmentsDir)) {
+      fs.mkdirSync(attachmentsDir, { recursive: true });
+    }
+
+    const processedPaths: string[] = [];
+    const attachmentMessages: string[] = [];
+
+    for (const attachment of this.attachments) {
+      try {
+        const resolvedPath = path.resolve(attachment);
+
+        if (!fs.existsSync(resolvedPath)) {
+          this.warn(`Attachment file not found: ${attachment}`);
+          continue;
+        }
+
+        const fileName = path.basename(resolvedPath);
+        const destPath = path.join(attachmentsDir, fileName);
+
+        // Copy the attachment to the session folder
+        fs.copyFileSync(resolvedPath, destPath);
+
+        processedPaths.push(destPath);
+        attachmentMessages.push(`attachment: ${destPath}`);
+
+        if (this.verbose) {
+          this.log(`Copied attachment: ${fileName} to ${destPath}`);
+        }
+      } catch (error) {
+        this.warn(`Failed to process attachment ${attachment}: ${error instanceof Error ? error.message : error}`);
+      }
+    }
+
+    result.paths = processedPaths;
+    result.message = attachmentMessages.length > 0
+      ? attachmentMessages.join('\n') + '\n\n'
+      : '';
+
+    return result;
   }
 
   /**
@@ -1926,7 +2130,7 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
   }
 
   protected shellEscape(value: string): string {
-    return "'" + value.replace(/'/g, "'\''") + "'";
+    return "'" + value.replace(/'/g, "'\\''") + "'";
   }
 
   /**

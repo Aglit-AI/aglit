@@ -2,6 +2,11 @@ import { SessionHistoryQuery } from '@aglit-ai/types';
 import { Request, Response } from 'express';
 import { SessionsService } from '../services/sessions-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { transcribeAudio, isWhisperAvailable } from '../services/whisper-bridge';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as os from 'os';
+import multer from 'multer';
 
 export interface SessionHistoryRouterDependencies {
   sessionHistoryService: SessionsService;
@@ -11,6 +16,33 @@ export interface SessionHistoryRouterDependencies {
  * Router for session history endpoints
  * Provides access to conversation history reconstructed from filesystem sessions
  */
+// Configure multer for file uploads (audio files)
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (_req: Request, _file: Express.Multer.File, cb: (error: Error | null, destination: string) => void) => {
+      const tempDir = path.join(os.tmpdir(), 'aglit-audio-uploads');
+      fs.mkdirSync(tempDir, { recursive: true });
+      cb(null, tempDir);
+    },
+    filename: (_req: Request, file: Express.Multer.File, cb: (error: Error | null, filename: string) => void) => {
+      const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+      cb(null, `audio-${uniqueSuffix}${path.extname(file.originalname)}`);
+    }
+  }),
+  limits: {
+    fileSize: 25 * 1024 * 1024 // 25MB limit
+  },
+  fileFilter: (_req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
+    // Only accept webm audio files
+    const allowedMimes = ['audio/webm', 'audio/wav', 'audio/mp3', 'audio/mpeg'];
+    if (allowedMimes.includes(file.mimetype) || file.originalname.endsWith('.webm')) {
+      cb(null, true);
+    } else {
+      cb(new Error('Only webm, wav, and mp3 audio files are supported'));
+    }
+  }
+});
+
 export function createSessionHistoryRouter(
   deps: SessionHistoryRouterDependencies,
   config?: BaseRouterConfig
@@ -282,6 +314,127 @@ export function createSessionHistoryRouter(
     }
   };
 
+  /**
+   * POST /sessions/speech-to-text
+   * Transcribe audio to text using Whisper
+   */
+  const speechToTextHandler = async (req: Request, res: Response) => {
+    let audioFile: Express.Multer.File | undefined;
+    let tempFilePath: string | undefined;
+
+    try {
+      // Check if file is already on req (from IPC with buffer)
+      if ((req as any).file && (req as any).file.buffer) {
+        audioFile = (req as any).file;
+        console.log('🎤 [SessionHistoryRouter] Received audio file from IPC (buffer)');
+      } else {
+        // Handle file upload from HTTP multipart
+        await new Promise<void>((resolve, reject) => {
+          upload.single('audio')(req, res, (err: any) => {
+            if (err) {
+              reject(err);
+            } else {
+              audioFile = (req as any).file as Express.Multer.File | undefined;
+              resolve();
+            }
+          });
+        });
+        console.log('🎤 [SessionHistoryRouter] Received audio file from HTTP multipart');
+      }
+
+      if (!audioFile) {
+        res.status(400).json({
+          success: false,
+          error: 'No audio file provided'
+        });
+        return;
+      }
+
+      console.log('🎤 [SessionHistoryRouter] Audio file details:', {
+        filename: audioFile.originalname,
+        size: audioFile.size,
+        mimetype: audioFile.mimetype,
+        hasBuffer: !!audioFile.buffer,
+        hasPath: !!audioFile.path,
+      });
+
+      // Get optional parameters
+      const model = (req.body.model as any) || 'base';
+      const language = req.body.language as string | undefined;
+
+      // Write buffer to temp file if needed (for IPC uploads)
+      let audioPath = audioFile.path;
+      if (audioFile.buffer && !audioFile.path) {
+        const tempDir = path.join(os.tmpdir(), 'aglit-audio-uploads');
+        fs.mkdirSync(tempDir, { recursive: true });
+        tempFilePath = path.join(tempDir, `ipc-${Date.now()}-${audioFile.originalname}`);
+        fs.writeFileSync(tempFilePath, audioFile.buffer);
+        audioPath = tempFilePath;
+        console.log('🎤 [SessionHistoryRouter] Wrote buffer to temp file:', tempFilePath);
+      }
+
+      // Transcribe using Whisper
+      const result = await transcribeAudio(audioPath, { model, language });
+
+      if (result.error) {
+        res.status(500).json({
+          success: false,
+          error: result.error
+        });
+        return;
+      }
+
+      res.json({
+        success: true,
+        transcription: result.data
+      });
+    } catch (error: any) {
+      console.error('❌ [SessionHistoryRouter] Speech-to-text failed:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Speech-to-text transcription failed'
+      });
+    } finally {
+      // Clean up uploaded file from HTTP multipart
+      if (audioFile && audioFile.path && fs.existsSync(audioFile.path)) {
+        try {
+          fs.unlinkSync(audioFile.path);
+        } catch (cleanupError) {
+          console.warn('⚠️  [SessionHistoryRouter] Failed to clean up audio file:', cleanupError);
+        }
+      }
+      // Clean up temp file from IPC upload
+      if (tempFilePath && fs.existsSync(tempFilePath)) {
+        try {
+          fs.unlinkSync(tempFilePath);
+        } catch (cleanupError) {
+          console.warn('⚠️  [SessionHistoryRouter] Failed to clean up temp audio file:', cleanupError);
+        }
+      }
+    }
+  };
+
+  /**
+   * GET /sessions/speech-to-text/status
+   * Check if speech-to-text is available
+   */
+  const speechToTextStatusHandler = async (req: Request, res: Response) => {
+    try {
+      const available = await isWhisperAvailable();
+      res.json({
+        success: true,
+        available,
+        supportedFormats: ['webm', 'wav', 'mp3']
+      });
+    } catch (error: any) {
+      console.error('❌ [SessionHistoryRouter] Failed to check speech-to-text status:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Failed to check speech-to-text status'
+      });
+    }
+  };
+
   // Register routes
   baseRouter.registerRoutes([
     {
@@ -318,6 +471,16 @@ export function createSessionHistoryRouter(
       path: '/all',
       method: 'DELETE',
       handler: deleteAllSessionsHandler
+    },
+    {
+      path: '/speech-to-text',
+      method: 'POST',
+      handler: speechToTextHandler
+    },
+    {
+      path: '/speech-to-text/status',
+      method: 'GET',
+      handler: speechToTextStatusHandler
     }
   ]);
 

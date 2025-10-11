@@ -8,6 +8,7 @@ import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './c
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
+import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 
 const execAsync = promisify(exec);
 
@@ -22,6 +23,7 @@ export interface TerminalSecurityOptions {
   containerRuntime?: ContainerRuntime;
   headless?: boolean; // Whether to open a visible terminal window
   autoRunCommand?: string; // Command to run automatically when terminal opens
+  profileId?: string; // Terminal profile identifier for security enforcement
 }
 
 export interface TerminalSession {
@@ -490,7 +492,20 @@ export class TerminalService {
 
       if (!session.containerSession) {
         const backend = await this.containerManager.getBackend(runtimePreference);
-        session.containerSession = await backend.createSession(sessionId, session.workingDirectory, options);
+        // Get profile version for container compatibility
+        let profileVersion: number | undefined;
+        if (options.profileId) {
+          try {
+            const { DEFAULT_TERMINAL_PROFILE_IDS } = require('@aglit-ai/types');
+            const { MANAGED_TERMINAL_PROFILE_DEFINITIONS } = require('../profile/defaults/terminal-profile-defaults');
+            const profileDef = MANAGED_TERMINAL_PROFILE_DEFINITIONS.find((p: any) => p.id === options.profileId);
+            profileVersion = profileDef?.version;
+          } catch (error) {
+            console.warn(`⚠️ [TerminalService] Failed to get profile version for ${options.profileId}:`, error);
+          }
+        }
+        
+        session.containerSession = await backend.createSession(sessionId, session.workingDirectory, options, options.profileId, profileVersion);
         session.containerSession.runtime = backend.name;
         console.log(`${this.runtimeEmoji(backend.name)} [TerminalService] Created container session: ${session.containerSession.containerId}`);
       }
@@ -656,6 +671,7 @@ export class TerminalService {
     return true;
   }
 
+
   /**
    * Create or get existing terminal session
    */
@@ -676,40 +692,65 @@ export class TerminalService {
     const {
       environmentVariables = {},
       executionMode = 'unrestricted',
-      headless = true
+      headless = true,
+      profileId
     } = options;
 
-    // Determine working directory with agent-aware fallbacks
-    let resolvedWorkingDirectory = options.workingDirectory
-      ? this.normalizePath(options.workingDirectory)
-      : undefined;
-    let agentSessionDir: string | undefined;
+    console.log(`🔍 [TerminalService] Session options - profileId: ${profileId}, executionMode: ${executionMode}`);
+    console.log(`🔍 [TerminalService] Expected Session Sandbox ID: ${DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX}`);
 
-    if (agentId) {
-      agentSessionDir = this.sessionManager.getSessionPath(agentId, sessionId);
+    // Security override: Force isolation for Session Sandbox profile
+    let resolvedWorkingDirectory: string | undefined;
+    let agentSessionDir: string | undefined;
+    
+    if (profileId === DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX) {
+      const sessionWorkspace = this.storageManager.getFullFilePath(['tmp', `session-workspace-${sessionId}`], { ensureDirectory: true });
+      resolvedWorkingDirectory = this.normalizePath(sessionWorkspace);
+      console.log(`🔒 [TerminalService] Session Sandbox security override - using isolated workspace: ${resolvedWorkingDirectory}`);
+    } else {
+      // Normal working directory resolution for non-Session Sandbox profiles
+      resolvedWorkingDirectory = options.workingDirectory
+        ? this.normalizePath(options.workingDirectory)
+        : undefined;
+
+      if (agentId) {
+        agentSessionDir = this.sessionManager.getSessionPath(agentId, sessionId);
+
+        if (!resolvedWorkingDirectory) {
+          try {
+            const agentManagementService = container.resolve<AgentManagementService>('AgentManagementService');
+            const agentConfig = await agentManagementService.getAgent(agentId);
+            const startDirectory = agentConfig?.startDirectory;
+            if (startDirectory) {
+              resolvedWorkingDirectory = this.normalizePath(startDirectory, process.cwd());
+              console.log(`📁 [TerminalService] Using agent start directory for ${agentId}: ${resolvedWorkingDirectory}`);
+            }
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            console.warn(`⚠️ [TerminalService] Unable to resolve start directory for ${agentId}: ${message}`);
+          }
+        }
+      }
+
+      if (!resolvedWorkingDirectory && agentSessionDir) {
+        resolvedWorkingDirectory = this.normalizePath(agentSessionDir);
+      }
 
       if (!resolvedWorkingDirectory) {
-        try {
-          const agentManagementService = container.resolve<AgentManagementService>('AgentManagementService');
-          const agentConfig = await agentManagementService.getAgent(agentId);
-          const startDirectory = agentConfig?.startDirectory;
-          if (startDirectory) {
-            resolvedWorkingDirectory = this.normalizePath(startDirectory, process.cwd());
-            console.log(`📁 [TerminalService] Using agent start directory for ${agentId}: ${resolvedWorkingDirectory}`);
-          }
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          console.warn(`⚠️ [TerminalService] Unable to resolve start directory for ${agentId}: ${message}`);
+        // For container execution mode, create an isolated session directory instead of using home
+        if (executionMode === 'container') {
+          const sessionWorkspace = this.storageManager.getFullFilePath(['tmp', `session-workspace-${sessionId}`], { ensureDirectory: true });
+          resolvedWorkingDirectory = this.normalizePath(sessionWorkspace);
+          console.log(`📁 [TerminalService] Created isolated session workspace for container: ${resolvedWorkingDirectory}`);
+        } else {
+          resolvedWorkingDirectory = this.normalizePath(os.homedir());
         }
       }
     }
 
-    if (!resolvedWorkingDirectory && agentSessionDir) {
-      resolvedWorkingDirectory = this.normalizePath(agentSessionDir);
-    }
-
+    // At this point resolvedWorkingDirectory should always be defined
     if (!resolvedWorkingDirectory) {
-      resolvedWorkingDirectory = this.normalizePath(os.homedir());
+      throw new Error('Failed to resolve working directory for terminal session');
     }
 
     try {
@@ -788,7 +829,20 @@ export class TerminalService {
       if (executionMode === 'container') {
         try {
           const backend = await this.containerManager.getBackend(runtimePreference);
-          session.containerSession = await backend.createSession(sessionId, session.workingDirectory, options);
+          // Get profile version for container compatibility
+        let profileVersion: number | undefined;
+        if (options.profileId) {
+          try {
+            const { DEFAULT_TERMINAL_PROFILE_IDS } = require('@aglit-ai/types');
+            const { MANAGED_TERMINAL_PROFILE_DEFINITIONS } = require('../profile/defaults/terminal-profile-defaults');
+            const profileDef = MANAGED_TERMINAL_PROFILE_DEFINITIONS.find((p: any) => p.id === options.profileId);
+            profileVersion = profileDef?.version;
+          } catch (error) {
+            console.warn(`⚠️ [TerminalService] Failed to get profile version for ${options.profileId}:`, error);
+          }
+        }
+        
+        session.containerSession = await backend.createSession(sessionId, session.workingDirectory, options, options.profileId, profileVersion);
           session.containerSession.runtime = backend.name;
           options.containerRuntime = backend.name;
           console.log(`${this.runtimeEmoji(backend.name)} [TerminalService] Created container session: ${session.containerSession.containerId}`);
@@ -883,13 +937,8 @@ export class TerminalService {
 
       // For container mode with visible terminal, wait for terminal to open or fail
       if (executionMode === 'container' && !headless) {
-        try {
-          await Promise.all(asyncOperations);
-          console.log(`✅ [TerminalService] Container session fully initialized: ${sessionId}`);
-        } catch (error) {
-          // Terminal opening failed, session already cleaned up in the catch block above
-          throw error;
-        }
+        await Promise.all(asyncOperations);
+        console.log(`✅ [TerminalService] Container session fully initialized: ${sessionId}`);
       } else {
         // Fire and forget all async operations for other modes
         Promise.allSettled(asyncOperations).then(() => {

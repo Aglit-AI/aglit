@@ -30,7 +30,7 @@ const sessionTransports = new Map<string, MCPSessionTransport>();
 /**
  * Clean MCP HTTP Router with OAuth 2.1 authentication using MCP SDK
  */
-export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
+export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = {}) {
   console.log('🚀 [MCP Router] Creating MCP router with OAuth 2.1 authentication using MCP SDK');
 
   // Resolve services from DI container

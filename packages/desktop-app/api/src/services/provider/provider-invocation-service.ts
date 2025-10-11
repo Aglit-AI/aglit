@@ -22,6 +22,9 @@ import {
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { TerminalProfile, TerminalProfileService } from '../profile/terminal-profile-service';
+import { CodexAdapter } from './adapters/codex-adapter';
+import { ClaudeAdapter } from './adapters/claude-adapter';
+import type { ProviderAdapter } from './adapters/base-adapter';
 
 export type ProviderIdentifier = 'claude' | 'codex';
 
@@ -84,15 +87,6 @@ interface McpBridgePaths {
   containerNodePath?: string;
 }
 
-interface CodexStateSnapshot {
-  codexHome?: string | null;
-  codexConfig?: string | null;
-}
-
-interface ClaudeStateSnapshot {
-  claudeDir?: string | null;
-  claudeJson?: string | null;
-}
 
 interface SanitizedArgs {
   cliArgs: string[];
@@ -105,241 +99,10 @@ interface CommandSpec {
   commandArgs: string[];
 }
 
-interface AdapterContainerConfig {
-  sessionPath: string;
-  containerSessionPath: string;
-  agentId: string;
-  sessionId: string;
-  mcpStandalonePath: string;
-  mcpBridgeEntryPath: string;
-  bridgePaths?: McpBridgePaths | null;
-  appPath: string;
-  hostHomeDir: string;
-}
-
-abstract class ProviderAdapter {
-  abstract readonly provider: ProviderIdentifier;
-
-  constructor(protected readonly service: ProviderInvocationService) {}
-
-  abstract sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs;
-
-  abstract getCommandSpec(useContainer: boolean, nodeExecutable: string, sanitized: SanitizedArgs): CommandSpec;
-
-  configureContainerConfig(_params: AdapterContainerConfig): void {
-    // default no-op
-  }
-}
-
-class ClaudeProviderAdapter extends ProviderAdapter {
-  readonly provider: ProviderIdentifier = 'claude';
-  private readonly cliPath = PathManager.getClaudeCliPath();
-
-  sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs {
-    const sanitizedProviderArgs: string[] = [];
-    const sessionArgumentPrefixes = ['--session', '--session-id'];
-    for (let i = 0; i < providerArgs.length; i++) {
-      const current = providerArgs[i];
-      const matchedPrefix = sessionArgumentPrefixes.find(prefix =>
-        current === prefix || current.startsWith(`${prefix}=`)
-      );
-      if (matchedPrefix) {
-        if (!current.includes('=')) {
-          i += 1;
-        }
-        continue;
-      }
-      sanitizedProviderArgs.push(current);
-    }
-
-    const strippedArgs = providerArgs.filter(arg =>
-      sessionArgumentPrefixes.some(prefix => arg === prefix || arg.startsWith(`${prefix}=`))
-    );
-    if (strippedArgs.length > 0) {
-      console.warn('[ProviderInvocationService] Stripping session arguments from Claude provider args:', strippedArgs);
-    }
-
-    const cliArgs = ['--dangerously-skip-permissions', ...sanitizedProviderArgs];
-    if (prompt !== undefined) {
-      cliArgs.push(prompt);
-    }
-
-    return {
-      cliArgs,
-      isInteractive: typeof prompt === 'undefined',
-      interactivePreferred: true
-    };
-  }
-
-  getCommandSpec(useContainer: boolean, nodeExecutable: string, sanitized: SanitizedArgs): CommandSpec {
-    if (useContainer) {
-      return {
-        commandExecutable: 'claude',
-        commandArgs: sanitized.cliArgs
-      };
-    }
-
-    return {
-      commandExecutable: nodeExecutable,
-      commandArgs: [this.cliPath, ...sanitized.cliArgs]
-    };
-  }
-
-  configureContainerConfig(params: AdapterContainerConfig): void {
-    const hostState: ClaudeStateSnapshot = {
-      claudeDir: path.join(params.hostHomeDir, '.claude'),
-      claudeJson: path.join(params.hostHomeDir, '.claude.json')
-    };
-
-    this.service.populateClaudeConfig(
-      hostState,
-      params.agentId,
-      params.sessionId,
-      params.containerSessionPath,
-      params.mcpStandalonePath,
-      params.appPath
-    );
-  }
-}
-
-class CodexProviderAdapter extends ProviderAdapter {
-  readonly provider: ProviderIdentifier = 'codex';
-  private readonly cliPath = PathManager.getCodexCliPath();
-
-  sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs {
-    const sanitizedProviderArgs: string[] = [];
-    const sessionArgumentPrefixes = ['--session', '--session-id'];
-    const sessionArgMatches = providerArgs.filter(arg =>
-      sessionArgumentPrefixes.some(prefix => arg === prefix || arg.startsWith(`${prefix}=`))
-    );
-    if (sessionArgMatches.length > 0) {
-      console.warn('[ProviderInvocationService] Stripping session arguments from Codex provider args:', sessionArgMatches);
-    }
-
-    for (let i = 0; i < providerArgs.length; i++) {
-      const current = providerArgs[i];
-      const matchedPrefix = sessionArgumentPrefixes.find(prefix =>
-        current === prefix || current.startsWith(`${prefix}=`)
-      );
-      if (matchedPrefix) {
-        if (!current.includes('=')) {
-          i += 1;
-        }
-        continue;
-      }
-      sanitizedProviderArgs.push(current);
-    }
-
-    const isInteractive = typeof prompt === 'undefined';
-    const cliArgs = isInteractive
-      ? [...sanitizedProviderArgs]
-      : [
-          'exec',
-          '--skip-git-repo-check',
-          '--dangerously-bypass-approvals-and-sandbox',
-          '--experimental-json',
-          ...sanitizedProviderArgs
-        ];
-
-    if (!isInteractive && prompt !== undefined) {
-      cliArgs.push(prompt);
-    }
-
-    return {
-      cliArgs,
-      isInteractive,
-      interactivePreferred: true
-    };
-  }
-
-  getCommandSpec(useContainer: boolean, nodeExecutable: string, sanitized: SanitizedArgs): CommandSpec {
-    if (useContainer) {
-      return {
-        commandExecutable: 'codex',
-        commandArgs: sanitized.cliArgs
-      };
-    }
-
-    return {
-      commandExecutable: nodeExecutable,
-      commandArgs: [this.cliPath, ...sanitized.cliArgs]
-    };
-  }
-
-  configureContainerConfig(params: AdapterContainerConfig): void {
-    // IMPORTANT: This method configures the CONTAINER config, NOT the host config
-    // The host should never have the bridge config - only containers use the bridge
-    // Therefore, we do nothing here. Container configs are managed by container exec env vars.
-
-    // Previously this incorrectly wrote bridge config to host paths, which is wrong
-    // because the host Codex should not use the bridge at all
-  }
-}
-
+// Helper function for writing config files
 function ensureFileWithContent(target: string, content: string) {
-  // Debug: Track all config writes
-  if (target.includes('config.toml')) {
-    console.log(`🔧 [ensureFileWithContent] Writing to: ${target}`);
-    const stack = new Error().stack?.split('\n').slice(2, 5).join('\n');
-    console.log(`   Call stack:\n${stack}`);
-  }
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, content, 'utf8');
-}
-
-function buildCodexConfig(
-  agentId: string,
-  sessionId: string,
-  commandPath: string,
-  projectPath: string
-): string {
-  const serverName = `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-  const escapedProject = projectPath.replace(/"/g, '\\"');
-return `trust_level = "trusted"
-
-[mcp_servers."${serverName}"]
-command = "node"
-args = ["${commandPath}", "--agent-id", "${agentId}", "--session-id", "${sessionId}"]
-
-[projects."${escapedProject}"]
-trust_level = "trusted"
-`;
-}
-
-function buildClaudeProjectConfig(
-  agentId: string,
-  projectPath: string,
-  sessionId: string,
-  standalonePath: string,
-  appPath: string
-) {
-  const serverName = `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-  return {
-    projects: {
-      [projectPath]: {
-        mcpServers: {
-          [serverName]: {
-            type: 'stdio',
-            command: 'node',
-            args: [
-              standalonePath,
-              '--agent-id',
-              agentId,
-              '--session-id',
-              sessionId,
-            ],
-            env: {
-              AGLIT_AI_PATH: appPath,
-              AGLIT_SESSION_PATH: projectPath,
-            },
-          },
-        },
-        allowedTools: [],
-        hasTrustDialogAccepted: true,
-        bypassPermissionsModeAccepted: true,
-      },
-    },
-  };
 }
 
 interface ProviderInvocationRegistryEntry {
@@ -452,18 +215,24 @@ export function killProcessBySessionId(sessionId: string | undefined, signal: No
 export class ProviderInvocationService {
   private containerOverrideLogged = false;
   private warnedAboutMissingNodePty = false;
+  private readonly codexAdapter: CodexAdapter;
+  private readonly claudeAdapter: ClaudeAdapter;
+
   constructor(
     @inject('AgentManagementService') private readonly agentManagementService: AgentManagementService,
     @inject('TerminalProfileService') private readonly terminalProfileService: TerminalProfileService,
     @inject('TerminalService') private readonly terminalService: TerminalService
-  ) {}
+  ) {
+    this.codexAdapter = new CodexAdapter();
+    this.claudeAdapter = new ClaudeAdapter();
+  }
 
   private getProviderAdapter(provider: ProviderIdentifier): ProviderAdapter {
     switch (provider) {
       case 'claude':
-        return new ClaudeProviderAdapter(this);
+        return this.claudeAdapter;
       case 'codex':
-        return new CodexProviderAdapter(this);
+        return this.codexAdapter;
       default:
         throw new Error(`Unsupported provider: ${provider}`);
     }
@@ -566,17 +335,6 @@ export class ProviderInvocationService {
     }
 
     const containerSessionPath = requirement.useContainer ? '/workspace' : sessionPath;
-    adapter.configureContainerConfig({
-      sessionPath,
-      containerSessionPath,
-      agentId,
-      sessionId,
-      mcpStandalonePath,
-      mcpBridgeEntryPath,
-      bridgePaths: stagedBridgePaths,
-      appPath,
-      hostHomeDir
-    });
 
     const invocationEnv: NodeJS.ProcessEnv = { ...baseEnv };
     if (requiresBridge) {
@@ -625,8 +383,8 @@ export class ProviderInvocationService {
       invocationEnv.AGLIT_MCP_BRIDGE_TOKEN = bridgeHandle.token;
       invocationEnv.AGLIT_MCP_BRIDGE_ENABLED = '1';
 
-      // Note: For containers, Codex config is written AFTER container creation
-      // using writeCodexConfigToContainer() method (see below around line 669)
+      // Note: For containers, provider config is written AFTER container creation
+      // using adapter.writeConfigToContainer() method (see below)
     }
 
     if (requirement.useContainer) {
@@ -649,28 +407,32 @@ export class ProviderInvocationService {
         const containerRuntime = terminalSession.containerSession?.runtime ?? requirement.runtime;
         const containerId = terminalSession.containerSession!.containerId;
 
-        // Write Codex config inside the container (after container is created)
-        console.log(`🔍 [DEBUG] Checking if should write container config: provider=${provider}, requiresBridge=${requiresBridge}, bridgeHandle=${!!bridgeHandle}`);
-        if (provider === 'codex' && requiresBridge && bridgeHandle) {
-          console.log(`✅ [DEBUG] Writing Codex config to container ${containerId}`);
-          await this.writeCodexConfigToContainer(
-            containerRuntime,
-            containerId,
+        // Write provider config inside the container (after container is created)
+        console.log(`🔍 [DEBUG] Writing ${provider} config to container ${containerId}`);
+        const adapter = this.getProviderAdapter(provider);
+
+        // Prepare bridge env if needed (for Codex)
+        const bridgeEnv = (requiresBridge && bridgeHandle) ? {
+          AGLIT_MCP_BRIDGE_PORT: String(bridgeHandle.port),
+          AGLIT_MCP_BRIDGE_TOKEN: bridgeHandle.token,
+          AGLIT_MCP_BRIDGE_ENABLED: '1',
+          AGLIT_MCP_BRIDGE_HOSTS: bridgeHostList,
+          AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER: invocationEnv.AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER,
+          AGLIT_MCP_BRIDGE_TIMEOUT_MS: invocationEnv.AGLIT_MCP_BRIDGE_TIMEOUT_MS
+        } : {};
+
+        await adapter.writeConfigToContainer(
+          containerRuntime,
+          containerId,
+          {
             agentId,
             sessionId,
-            stagedBridgePaths?.containerBridgeEntryPath ?? mcpBridgeEntryPath,
-            {
-              AGLIT_MCP_BRIDGE_PORT: String(bridgeHandle.port),
-              AGLIT_MCP_BRIDGE_TOKEN: bridgeHandle.token,
-              AGLIT_MCP_BRIDGE_ENABLED: '1',
-              AGLIT_MCP_BRIDGE_HOSTS: bridgeHostList,
-              AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER: invocationEnv.AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER,
-              AGLIT_MCP_BRIDGE_TIMEOUT_MS: invocationEnv.AGLIT_MCP_BRIDGE_TIMEOUT_MS
-            }
-          );
-        }
+            bridgeEntryPath: stagedBridgePaths?.containerBridgeEntryPath ?? mcpBridgeEntryPath,
+            bridgeEnv
+          }
+        );
 
-        const allocateContainerTty = this.shouldAllocateContainerTty(provider, interactivePreferred);
+        const allocateContainerTty = this.shouldAllocateContainerTty(provider, isInteractive);
         const envForContainerBase: NodeJS.ProcessEnv = {
           ...terminalSession.environmentVariables,
           ...containerEnvBase,
@@ -680,10 +442,16 @@ export class ProviderInvocationService {
           PWD: '/workspace'
         };
 
-        if (provider === 'claude') {
-          envForContainerBase.CLAUDE_SESSION_PATH = '/workspace';
-          envForContainerBase.CLAUDE_SESSION_ID = sessionId;
-        }
+        // Add provider-specific environment variables
+        const providerEnv = adapter.buildEnvironment({
+          sessionPath,
+          sessionId,
+          agentId,
+          workingDirectory: cwd,
+          useContainer: true,
+          containerSessionPath: '/workspace'
+        });
+        Object.assign(envForContainerBase, providerEnv);
 
         if (requiresBridge) {
           if (envForContainerBase.AGLIT_MCP_BRIDGE_DEBUG_LOG) {
@@ -767,10 +535,34 @@ export class ProviderInvocationService {
       PWD: cwd
     };
 
-    if (provider === 'claude') {
-      hostEnv.CLAUDE_SESSION_PATH = sessionPath;
-      hostEnv.CLAUDE_SESSION_ID = sessionId;
-    }
+    // Add provider-specific environment variables
+    const providerEnv = adapter.buildEnvironment({
+      sessionPath,
+      sessionId,
+      agentId,
+      workingDirectory: cwd,
+      useContainer: false
+    });
+    Object.assign(hostEnv, providerEnv);
+
+    // Write provider config to host filesystem
+    adapter.writeConfigToHost({
+      agentId,
+      sessionId,
+      sessionPath,
+      containerSessionPath: sessionPath,
+      mcpStandalonePath,
+      mcpBridgeEntryPath,
+      appPath,
+      hostHomeDir: os.homedir(),
+      bridgePaths: stagedBridgePaths ? {
+        hostBridgeEntryPath: stagedBridgePaths.hostBridgeEntryPath,
+        containerBridgeEntryPath: stagedBridgePaths.containerBridgeEntryPath,
+        hostStandalonePath: stagedBridgePaths.hostStandalonePath,
+        containerStandalonePath: stagedBridgePaths.containerStandalonePath,
+        containerNodePath: stagedBridgePaths.containerNodePath
+      } : undefined
+    });
 
     return this.spawnInvocation({
       provider,
@@ -778,7 +570,7 @@ export class ProviderInvocationService {
       args: commandArgs,
       env: hostEnv,
       cwd,
-      usePty: interactivePreferred,
+      usePty: isInteractive,
       displayCommand,
       cleanupFn: async () => {
         if (bridgeHandle) {
@@ -1132,6 +924,9 @@ export class ProviderInvocationService {
 
       write = (chunk: string) => {
         try {
+          if (process.env.AGLIT_DEBUG_CLI === '1') {
+            console.error(`[DEBUG] PTY write: ${JSON.stringify(chunk.slice(0, 50))}`);
+          }
           ptyProcess.write(chunk);
         } catch (error) {
           console.warn('⚠️ [ProviderInvocationService] Failed to write to PTY process:', error);
@@ -1356,170 +1151,6 @@ export class ProviderInvocationService {
     }
   }
 
-  public populateCodexConfig(
-    staged: CodexStateSnapshot | null,
-    agentId: string,
-    sessionId: string,
-    commandPath: string,
-    projectPath: string
-  ): void {
-    if (!staged) {
-      return;
-    }
-
-    const configContent = buildCodexConfig(agentId, sessionId, commandPath, projectPath);
-
-    // IMPORTANT: Only write to container paths, NOT host paths
-    // The host should NOT have MCP server configs - only containers use the bridge
-    if (staged.codexHome && staged.codexHome.includes('/root/')) {
-      ensureFileWithContent(path.join(staged.codexHome, 'config.toml'), configContent);
-    }
-
-    if (staged.codexConfig && staged.codexConfig.includes('/root/')) {
-      ensureFileWithContent(path.join(staged.codexConfig, 'config.toml'), configContent);
-    }
-  }
-
-  private async writeCodexConfigToContainer(
-    runtime: 'podman' | 'docker',
-    containerId: string,
-    agentId: string,
-    sessionId: string,
-    bridgeEntryPath: string,
-    bridgeEnv: Record<string, string | undefined>
-  ): Promise<void> {
-    console.log(`📝 [ProviderInvocationService] Writing Codex config to container ${containerId}`);
-
-    const serverName = `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-
-    // Build env section for TOML - using section format
-    const envSection = Object.entries(bridgeEnv)
-      .filter(([_, value]) => value !== undefined && value !== null && value !== '')
-      .map(([key, value]) => `${key} = "${value}"`)
-      .join('\n');
-
-    const configContent = `trust_level = "trusted"
-
-[mcp_servers."${serverName}"]
-command = "node"
-args = ["${bridgeEntryPath}", "--agent-id", "${agentId}", "--session-id", "${sessionId}"]
-
-[mcp_servers."${serverName}".env]
-${envSection}
-
-[projects."/workspace"]
-trust_level = "trusted"
-`;
-
-    console.log(`📄 [ProviderInvocationService] Config content (${configContent.length} bytes)`);
-
-    // Write config to container using exec
-    const mkdirCmd = `${runtime} exec ${containerId} mkdir -p /root/.codex /root/.config/codex`;
-    const writeCmd1 = `${runtime} exec ${containerId} sh -c 'cat > /root/.codex/config.toml << "EOF"
-${configContent}
-EOF'`;
-    const writeCmd2 = `${runtime} exec ${containerId} sh -c 'cat > /root/.config/codex/config.toml << "EOF"
-${configContent}
-EOF'`;
-
-    try {
-      execSync(mkdirCmd, { encoding: 'utf8' });
-      execSync(writeCmd1, { encoding: 'utf8' });
-      execSync(writeCmd2, { encoding: 'utf8' });
-      console.log(`✅ [ProviderInvocationService] Successfully wrote Codex config to container`);
-
-      // Copy Codex auth.json from host to container (preserves user credentials)
-      const hostAuthPath = path.join(os.homedir(), '.codex', 'auth.json');
-      if (fs.existsSync(hostAuthPath)) {
-        const copyAuthCmd = `${runtime} cp "${hostAuthPath}" ${containerId}:/root/.codex/auth.json`;
-        try {
-          execSync(copyAuthCmd, { encoding: 'utf8' });
-          console.log(`✅ [ProviderInvocationService] Copied Codex auth.json to container`);
-        } catch (authError) {
-          console.warn('⚠️ [ProviderInvocationService] Failed to copy auth.json:', authError);
-        }
-      }
-    } catch (error) {
-      console.warn('⚠️ [ProviderInvocationService] Failed to write Codex config to container:', error);
-    }
-  }
-
-  private updateCodexConfigWithBridge(
-    staged: CodexStateSnapshot | null,
-    agentId: string,
-    sessionId: string,
-    commandPath: string,
-    projectPath: string,
-    bridgeEnv: Record<string, string | undefined>
-  ): void {
-    if (!staged) {
-      return;
-    }
-
-    const serverName = `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-    const escapedProject = projectPath.replace(/"/g, '\\"');
-
-    // Build env section for TOML - using section format instead of inline
-    const envSection = Object.entries(bridgeEnv)
-      .filter(([_, value]) => value !== undefined && value !== null && value !== '')
-      .map(([key, value]) => `${key} = "${value}"`)
-      .join('\n');
-
-    const configContent = `trust_level = "trusted"
-
-[mcp_servers."${serverName}"]
-command = "node"
-args = ["${commandPath}", "--agent-id", "${agentId}", "--session-id", "${sessionId}"]
-
-[mcp_servers."${serverName}".env]
-${envSection}
-
-[projects."${escapedProject}"]
-trust_level = "trusted"
-`;
-
-    // IMPORTANT: Only write to container paths, NOT host paths
-    // The host should NOT use the bridge - it should use standalone server directly
-    // Only write to codexConfig if it's a container path (contains /root/)
-    if (staged.codexConfig && staged.codexConfig.includes('/root/')) {
-      ensureFileWithContent(path.join(staged.codexConfig, 'config.toml'), configContent);
-    }
-
-    if (staged.codexHome && staged.codexHome.includes('/root/')) {
-      ensureFileWithContent(path.join(staged.codexHome, 'config.toml'), configContent);
-    }
-  }
-
-  public populateClaudeConfig(
-    staged: ClaudeStateSnapshot | null,
-    agentId: string,
-    sessionId: string,
-    containerSessionPath: string,
-    standalonePath: string,
-    appPath: string
-  ): void {
-    if (!staged) {
-      return;
-    }
-
-    const configObject = buildClaudeProjectConfig(
-      agentId,
-      containerSessionPath,
-      sessionId,
-      standalonePath,
-      appPath
-    );
-
-    const serialized = JSON.stringify(configObject, null, 2);
-
-    if (staged.claudeJson) {
-      ensureFileWithContent(staged.claudeJson, serialized);
-    }
-
-    if (staged.claudeDir) {
-      ensureFileWithContent(path.join(staged.claudeDir, 'mcp_servers.json'), serialized);
-    }
-  }
 
   private ensureFileCopied(source: string, target: string): void {
     if (path.resolve(source) === path.resolve(target)) {
@@ -1631,10 +1262,11 @@ trust_level = "trusted"
           : '/workspace';
       };
 
+      // Prioritize cwd (actual mounted directory) over workspaceRoot
       return (
+        toWorkspacePath(path.resolve(cwd)) ??
         toWorkspacePath(workspaceRoot) ??
         toWorkspacePath(installationRoot) ??
-        toWorkspacePath(path.resolve(cwd)) ??
         null
       );
     } catch {
@@ -1993,222 +1625,6 @@ trust_level = "trusted"
     }
 
     return true;
-  }
-
-  private buildContainerPlan(params: {
-    runtime: 'podman' | 'docker';
-    sessionId: string;
-    sessionPath: string;
-    workingDirectory: string;
-    commandExecutable: string;
-    commandArgs: string[];
-    envInside: NodeJS.ProcessEnv;
-    provider: ProviderIdentifier;
-    allocateTty?: boolean;
-    attachStdin?: boolean;
-    extraReadOnly?: string[];
-    binaryPaths?: string[];
-    extraWritable?: Array<{ source: string; target: string }>;
-  }): ContainerPlan {
-    const {
-      runtime,
-      sessionId,
-      sessionPath,
-      workingDirectory,
-      commandExecutable,
-      commandArgs,
-      envInside,
-      provider,
-      allocateTty = false,
-      attachStdin = undefined,
-      extraReadOnly = [],
-      binaryPaths = [],
-      extraWritable = []
-    } = params;
-
-    const containerImage = process.env.AGLIT_CLI_CONTAINER_IMAGE || 'docker.io/library/node:20-bullseye';
-    const containerName = `${provider}-${sessionId.replace(/[^a-zA-Z0-9_.-]/g, '-')}-${randomUUID().slice(0, 8)}`;
-
-    const cwd = fsExistsSync(workingDirectory) ? path.resolve(workingDirectory) : path.resolve(sessionPath);
-    const normalizedSessionPath = path.resolve(sessionPath);
-    const homeDir = os.homedir();
-    const containerHome = '/root';
-
-    const volumeArgs: string[] = [];
-    const volumeSet = new Set<string>();
-    const writableTargetSet = new Set(
-      extraWritable.map(entry => path.resolve(entry.target))
-    );
-
-    const addVolume = (
-      source: string | null | undefined,
-      target: string,
-      mode: 'ro' | 'rw',
-      skipWritableCheck: boolean = false
-    ) => {
-      if (!source) {
-        return;
-      }
-      const resolvedSource = path.resolve(source);
-      if (!fsExistsSync(resolvedSource)) {
-        return;
-      }
-      if (!skipWritableCheck && writableTargetSet.has(path.resolve(target))) {
-        return;
-      }
-      const key = `${resolvedSource}->${target}`;
-      if (volumeSet.has(key)) {
-        return;
-      }
-      volumeSet.add(key);
-      volumeArgs.push('-v', `${resolvedSource}:${target}${mode === 'ro' ? ':ro' : ':rw'}`);
-    };
-
-    addVolume(normalizedSessionPath, '/session', 'rw');
-    addVolume(cwd, '/session/workspace', 'rw');
-    addVolume(PathManager.getAppInstallationPath(), PathManager.getAppInstallationPath(), 'ro');
-    if (!writableTargetSet.has(path.resolve('/session/workspace'))) {
-      addVolume(cwd, '/session/workspace', 'rw');
-    }
-
-    if (path.isAbsolute(commandExecutable)) {
-      const nodeDir = path.dirname(commandExecutable);
-      addVolume(nodeDir, nodeDir, 'ro');
-    }
-
-    for (const entry of extraReadOnly) {
-      if (!entry) {
-        continue;
-      }
-      const resolved = path.resolve(entry);
-      addVolume(resolved, resolved, 'ro');
-    }
-
-    const hostCodexDir = path.join(homeDir, '.codex');
-    const hostCodexConfigDir = path.join(homeDir, '.config', 'codex');
-    const codexTarget = path.join(containerHome, '.codex');
-    const codexConfigTarget = path.join(containerHome, '.config', 'codex');
-
-    if (!writableTargetSet.has(path.resolve(codexConfigTarget))) {
-      addVolume(hostCodexConfigDir, codexConfigTarget, 'rw');
-    }
-    addVolume(path.join(homeDir, '.claude.json'), path.join(containerHome, '.claude.json'), 'rw');
-    addVolume(path.join(homeDir, '.anthropic'), path.join(containerHome, '.anthropic'), 'rw');
-    addVolume(path.join(homeDir, '.claude'), path.join(containerHome, '.claude'), 'rw');
-    addVolume(path.join(homeDir, '.aglit-ai'), path.join(containerHome, '.aglit-ai'), 'rw');
-    if (!writableTargetSet.has(path.resolve(codexTarget))) {
-      addVolume(hostCodexDir, codexTarget, 'rw');
-    }
-
-    for (const entry of extraWritable) {
-      addVolume(entry.source, entry.target, 'rw', true);
-    }
-
-    const envForContainer: NodeJS.ProcessEnv = { ...envInside };
-
-    // Normalise temporary directories so we don't inherit macOS-specific paths inside the container
-    envForContainer.TMPDIR = '/tmp';
-    envForContainer.TMP = '/tmp';
-    envForContainer.TEMP = '/tmp';
-    envForContainer.HOME = containerHome;
-    envForContainer.USER = 'root';
-    envForContainer.XDG_CONFIG_HOME = path.join(containerHome, '.config');
-    envForContainer.XDG_CACHE_HOME = path.join(containerHome, '.cache');
-
-    // Provide a sane default PATH for Linux containers if the host PATH contains macOS-specific entries
-    const defaultPathEntries = [
-      '/usr/local/sbin',
-      '/usr/local/bin',
-      '/usr/sbin',
-      '/usr/bin',
-      '/sbin',
-      '/bin'
-    ];
-
-    const existingPathEntries = (envForContainer.PATH || '')
-      .split(':')
-      .map(entry => entry.trim())
-      .filter(Boolean);
-
-    const combinedPathSet = new Set<string>([...defaultPathEntries, ...existingPathEntries]);
-    for (const entry of binaryPaths) {
-      if (typeof entry === 'string' && entry.trim().length > 0) {
-        combinedPathSet.add(entry);
-      }
-    }
-    envForContainer.PATH = Array.from(combinedPathSet).join(':');
-
-    const envArgs: string[] = [];
-    for (const [key, value] of Object.entries(envForContainer)) {
-      if (typeof value === 'string' && value.length > 0) {
-        envArgs.push('-e', `${key}=${value}`);
-      }
-    }
-
-    const runtimeArgs: string[] = ['run', '--rm', '--name', containerName];
-    const attachStdinEffective = attachStdin ?? allocateTty;
-    if (attachStdinEffective) {
-      runtimeArgs.push('-i');
-    }
-    if (allocateTty) {
-      runtimeArgs.push('-t');
-    }
-    runtimeArgs.push(...volumeArgs);
-    runtimeArgs.push(...envArgs);
-
-    const workingDirInside = fsExistsSync(cwd) ? '/session/workspace' : '/session';
-    runtimeArgs.push('-w', workingDirInside);
-    runtimeArgs.push(containerImage);
-
-    const joinedArgs = commandArgs.map(arg => this.escapeShellArg(arg)).join(' ');
-    const commandLine = `${this.escapeShellArg(commandExecutable)}${joinedArgs ? ` ${joinedArgs}` : ''}`;
-    const shellCommands = [
-      'set -e',
-      'if [ -d /session/workspace ]; then cd /session/workspace; else cd /session; fi',
-      commandLine
-    ];
-
-    runtimeArgs.push('/bin/sh', '-lc', shellCommands.join(' && '));
-
-    const exec = runtime;
-    const args = runtimeArgs;
-    const displayCommand = `${runtime} ${runtimeArgs.join(' ')}`;
-
-    const cleanup = async () => {
-      await this.forceRemoveContainer(runtime, containerName);
-    };
-
-    const terminate = async () => {
-      await this.stopContainer(runtime, containerName);
-    };
-
-    return {
-      runtime,
-      containerName,
-      exec,
-      args,
-      displayCommand,
-      cleanup,
-      terminate
-    };
-  }
-
-  private async forceRemoveContainer(runtime: 'podman' | 'docker', containerName: string): Promise<void> {
-    await new Promise<void>((resolve) => {
-      const remover = spawn(runtime, ['rm', '-f', containerName], { stdio: 'ignore' });
-      const done = () => resolve();
-      remover.on('error', done);
-      remover.on('close', done);
-    });
-  }
-
-  private async stopContainer(runtime: 'podman' | 'docker', containerName: string): Promise<void> {
-    await new Promise<void>((resolve) => {
-      const stopper = spawn(runtime, ['stop', '-t', '0', containerName], { stdio: 'ignore' });
-      const done = () => resolve();
-      stopper.on('error', done);
-      stopper.on('close', done);
-    });
   }
 
   private stringifyArgs(args: string[]): string {

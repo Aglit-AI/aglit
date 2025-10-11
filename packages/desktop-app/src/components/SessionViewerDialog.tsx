@@ -10,8 +10,11 @@ import {
   Copy,
   Download,
   MessageCircle,
+  Mic,
+  Paperclip,
   Send,
   Sparkles,
+  Square,
   Wrench,
   X,
 } from 'lucide-react';
@@ -25,6 +28,8 @@ import { EnhancementSummaryCard } from './EnhancementSummaryCard';
 import { GradientButton } from './GradientButton';
 import { BuilderHighlight, LiveTestPanel } from './LiveTestPanel';
 import MarkdownRenderer from './MarkdownRenderer';
+import { useAudioRecorder } from '../hooks/useAudioRecorder';
+import api from '../hooks/api';
 
 const BUILDER_ACTION_KEYWORDS = ['create_tool', 'update_tool', 'create_agent', 'update_agent'];
 
@@ -82,6 +87,7 @@ interface SessionViewerDialogProps {
   defaultImproveStartDirectory?: string | null;
   showImproveAgentButton?: boolean;
   hideActionButtons?: boolean;
+  showUnsafeMessageWarning?: boolean;
 }
 
 export function SessionViewerDialog({
@@ -118,6 +124,7 @@ export function SessionViewerDialog({
   defaultImproveStartDirectory,
   showImproveAgentButton = true,
   hideActionButtons = false,
+  showUnsafeMessageWarning = false,
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
@@ -125,6 +132,10 @@ export function SessionViewerDialog({
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
+
+  // Audio recording
+  const { recordingState, startRecording, stopRecording, cancelRecording } = useAudioRecorder();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const wasAtBottomRef = useRef(true);
 
@@ -360,6 +371,96 @@ export function SessionViewerDialog({
     }
     onSendFollowUp();
   }, [followUpDisabled, onSendFollowUp]);
+
+  // Handle microphone button click
+  const handleMicrophoneClick = useCallback(async () => {
+    console.log('🎤 Microphone clicked, current state:', recordingState);
+
+    if (recordingState === 'idle') {
+      // Start recording
+      try {
+        console.log('🎤 Starting recording...');
+        await startRecording();
+        console.log('🎤 Recording started successfully');
+      } catch (error) {
+        console.error('❌ Failed to start recording:', error);
+        alert(`Failed to start recording: ${error}`);
+      }
+    } else if (recordingState === 'recording') {
+      // Stop recording and transcribe
+      try {
+        console.log('🎤 Stopping recording...');
+        const audioBlob = await stopRecording();
+        console.log('🎤 Recording stopped, blob size:', audioBlob?.size);
+
+        if (!audioBlob) {
+          console.error('❌ No audio blob received');
+          alert('No audio recorded');
+          return;
+        }
+
+        console.log('🎤 Uploading to speech-to-text API...');
+
+        // Upload to speech-to-text API
+        const formData = new FormData();
+        formData.append('audio', audioBlob, 'recording.webm');
+
+        const result = await api.call<{
+          success: boolean;
+          transcription?: { text: string; language?: string };
+          error?: string;
+        }>({
+          method: 'POST',
+          path: '/sessions/speech-to-text',
+          body: formData,
+          isFormData: true,
+        });
+
+        console.log('🎤 API response:', result);
+
+        if (result.success && result.transcription) {
+          // Insert transcribed text into textarea
+          const transcribedText = result.transcription.text;
+          console.log('✅ Transcription successful:', transcribedText);
+          if (onFollowUpMessageChange) {
+            const currentText = followUpMessage.trim();
+            const newText = currentText
+              ? `${currentText} ${transcribedText}`
+              : transcribedText;
+            onFollowUpMessageChange(newText);
+          }
+        } else {
+          console.error('❌ Transcription failed:', result.error || result);
+          alert(`Transcription failed: ${result.error || 'Unknown error'}`);
+        }
+      } catch (error) {
+        console.error('❌ Failed to process recording:', error);
+        alert(`Failed to process recording: ${error}`);
+        cancelRecording();
+      }
+    }
+  }, [recordingState, startRecording, stopRecording, cancelRecording, followUpMessage, onFollowUpMessageChange]);
+
+  // Handle attachment button click
+  const handleAttachmentClick = useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
+
+  const handleFileSelect = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files;
+    if (!files || files.length === 0) return;
+
+    const file = files[0];
+    console.log('📎 File selected:', file.name, file.type, file.size);
+
+    // TODO: Implement file attachment handling
+    // For now, just log the file info
+
+    // Reset input
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  }, []);
 
   // Cycle through example phrases with slower transitions
   const [currentPhraseIndex, setCurrentPhraseIndex] = useState(0);
@@ -1178,13 +1279,40 @@ export function SessionViewerDialog({
                 )}
 
                 <div className="space-y-2">
+                  {showUnsafeMessageWarning && (
+                    <div className="px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-lg">
+                      <p className="text-xs text-amber-200/90">
+                        Please confirm that you are okay with sending this data to{' '}
+                        {followUpProvider === 'claude' ? 'Anthropic' : 'OpenAI'} before sending.
+                      </p>
+                    </div>
+                  )}
                   <div className="relative">
                     <textarea
                       value={followUpMessage}
                       onChange={event => onFollowUpMessageChange(event.target.value)}
                       placeholder={placeholderText}
-                      className="w-full h-20 sm:h-28 pr-12 pl-4 py-3 bg-slate-800/60 border border-slate-600/50 rounded-lg text-slate-200 placeholder-slate-400/60 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
+                      className="w-full h-20 sm:h-28 pr-24 pl-4 py-3 bg-slate-800/60 border border-slate-600/50 rounded-lg text-slate-200 placeholder-slate-400/60 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
                     />
+                    {/* Hidden file input for attachments */}
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      onChange={handleFileSelect}
+                      className="hidden"
+                      accept="*/*"
+                    />
+                    {/* Attachment button (bottom left) */}
+                    <button
+                      onClick={handleAttachmentClick}
+                      disabled={isSendingFollowUp || isStreaming}
+                      className="absolute bottom-4 left-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-700/60 text-slate-300 hover:bg-slate-600/80 hover:text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                      type="button"
+                      aria-label="Attach file"
+                      title="Attach file"
+                    >
+                      <Paperclip size={16} />
+                    </button>
                     {onAbort ? (
                       <button
                         onClick={onAbort}
@@ -1195,19 +1323,37 @@ export function SessionViewerDialog({
                         <span className="h-3 w-3 rounded-sm bg-white" />
                       </button>
                     ) : (
-                      <button
-                        onClick={handleSendClick}
-                        disabled={followUpDisabled}
-                        className={`absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
-                          followUpDisabled
-                            ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
-                            : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-900 ring-sky-300/60'
-                        }`}
-                        type="button"
-                        aria-label="Send follow-up"
-                      >
-                        <Send size={16} />
-                      </button>
+                      <>
+                        {/* Microphone button (to the left of send button) */}
+                        <button
+                          onClick={handleMicrophoneClick}
+                          disabled={isSendingFollowUp || isStreaming || recordingState === 'processing'}
+                          className={`absolute bottom-4 right-14 inline-flex h-9 w-9 items-center justify-center rounded-full transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+                            recordingState === 'recording'
+                              ? 'bg-red-600 text-white animate-pulse shadow-[0_0_20px_rgba(220,38,38,0.5)]'
+                              : 'bg-slate-700/60 text-slate-300 hover:bg-slate-600/80 hover:text-white'
+                          }`}
+                          type="button"
+                          aria-label={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
+                          title={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
+                        >
+                          {recordingState === 'recording' ? <Square size={16} /> : <Mic size={16} />}
+                        </button>
+                        {/* Send button */}
+                        <button
+                          onClick={handleSendClick}
+                          disabled={followUpDisabled}
+                          className={`absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
+                            followUpDisabled
+                              ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
+                              : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-900 ring-sky-300/60 animate-pulse-glow'
+                          }`}
+                          type="button"
+                          aria-label="Send follow-up"
+                        >
+                          <Send size={16} />
+                        </button>
+                      </>
                     )}
                   </div>
                   {followUpHelperText && (

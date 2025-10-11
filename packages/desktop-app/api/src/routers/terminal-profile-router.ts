@@ -495,8 +495,12 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         executionMode: selectedExecutionMode,
         containerRuntime: selectedRuntime,
         headless: false, // Open visible terminal window
-        autoRunCommand: launchCommand // Pass the command to run in the terminal
+        autoRunCommand: launchCommand, // Pass the command to run in the terminal
+        profileId: profileId // Pass profile ID for security enforcement
       };
+
+      console.log(`🔍 [TerminalProfileRouter] Launching profile: ${profile.name} (ID: ${profileId})`);
+      console.log(`🔍 [TerminalProfileRouter] Working directory in options: ${options.workingDirectory}`);
 
       if (!options.allowedReadDirectories || options.allowedReadDirectories.length === 0) {
         options.allowedReadDirectories = [options.workingDirectory || process.cwd()];
