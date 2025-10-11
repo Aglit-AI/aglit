@@ -3,8 +3,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
-import { resolveSharedCliPaths } from './container-paths';
 
+import { resolveSharedCliPaths } from './container-paths';
 import { TerminalSecurityOptions } from './terminal-service';
 
 const execAsync = promisify(exec);
@@ -38,9 +38,21 @@ export interface ContainerExecutionResult {
 export interface ContainerBackend {
   name: ContainerRuntime;
   isAvailable(): Promise<boolean>;
-  createSession(sessionId: string, workingDirectory: string, securityOptions?: ContainerSecurityOptions, profileId?: string, profileVersion?: number): Promise<ContainerSession>;
+  createSession(
+    sessionId: string,
+    workingDirectory: string,
+    securityOptions?: ContainerSecurityOptions,
+    profileId?: string,
+    profileVersion?: number
+  ): Promise<ContainerSession>;
   executeCommand(containerId: string, command: string): Promise<ContainerExecutionResult>;
-  openTerminalWindow(containerId: string, profileName: string, sessionId: string, securityOptions?: ContainerSecurityOptions, autoRunCommand?: string): Promise<void>;
+  openTerminalWindow(
+    containerId: string,
+    profileName: string,
+    sessionId: string,
+    securityOptions?: ContainerSecurityOptions,
+    autoRunCommand?: string
+  ): Promise<void>;
   destroySession(containerId: string): Promise<void>;
   cleanupAllSessions(): Promise<void>;
   primeContainers(workingDirectory: string): Promise<void>;
@@ -55,7 +67,7 @@ export class PodmanContainerBackend implements ContainerBackend {
   public readonly name: ContainerRuntime = 'podman';
   private containerPool: Map<string, ContainerSession> = new Map(); // Available containers
   private assignedContainers: Map<string, string> = new Map(); // sessionId -> containerId
-  private poolSize = 3; // Number of pre-warmed containers
+  private poolSize = 0; // Disabled container pooling for security
   private cleanupTimeout = 300000; // 5 minutes
   private retentionLimit = 5; // Maximum number of inactive containers to keep around
   private cleanupTimers: Map<string, NodeJS.Timeout> = new Map();
@@ -110,7 +122,9 @@ export class PodmanContainerBackend implements ContainerBackend {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       for (const bin of Array.from(missing)) {
         try {
-          await execAsync(`podman exec ${containerId} /bin/sh -lc 'command -v ${bin} >/dev/null 2>&1'`);
+          await execAsync(
+            `podman exec ${containerId} /bin/sh -lc 'command -v ${bin} >/dev/null 2>&1'`
+          );
           missing.delete(bin);
         } catch {
           // Keep in missing set and retry.
@@ -124,7 +138,9 @@ export class PodmanContainerBackend implements ContainerBackend {
       await sleep(delayMs);
     }
 
-    console.warn(`⚠️ [PodmanBackend] Timed out waiting for binaries in ${containerId}: ${Array.from(missing).join(', ')}`);
+    console.warn(
+      `⚠️ [PodmanBackend] Timed out waiting for binaries in ${containerId}: ${Array.from(missing).join(', ')}`
+    );
   }
 
   private async ensureSandboxSymlink(containerId: string, bin: string): Promise<void> {
@@ -181,8 +197,8 @@ export class PodmanContainerBackend implements ContainerBackend {
     if (lastError) {
       console.warn(
         `⚠️ [PodmanBackend] Failed to create ${bin} symlink in ${containerId} after ${attempts * delayMs}ms. ` +
-        `Candidates: ${lastCandidates.join(', ') || 'none'}. ` +
-        `Last error: ${lastError instanceof Error ? lastError.message : String(lastError)}`
+          `Candidates: ${lastCandidates.join(', ') || 'none'}. ` +
+          `Last error: ${lastError instanceof Error ? lastError.message : String(lastError)}`
       );
     }
 
@@ -203,9 +219,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     try {
       if (platform === 'darwin' || platform === 'win32') {
         console.log('🫙 [PodmanBackend] Ensuring Podman machine is running…');
-        const commands = [
-          'podman machine start'
-        ];
+        const commands = ['podman machine start'];
 
         let started = false;
         for (const command of commands) {
@@ -219,14 +233,16 @@ export class PodmanContainerBackend implements ContainerBackend {
         }
 
         if (!started) {
-          console.warn('⚠️ [PodmanBackend] Unable to auto-start Podman machine—run `podman machine start` manually.');
+          console.warn(
+            '⚠️ [PodmanBackend] Unable to auto-start Podman machine—run `podman machine start` manually.'
+          );
         }
       } else {
         console.log('🫙 [PodmanBackend] Ensuring Podman socket is active…');
         const commands = [
           'systemctl --user start podman.socket',
           'systemctl start podman',
-          'service podman start'
+          'service podman start',
         ];
 
         let started = false;
@@ -241,7 +257,9 @@ export class PodmanContainerBackend implements ContainerBackend {
         }
 
         if (!started) {
-          console.warn('⚠️ [PodmanBackend] Unable to auto-start Podman service—manual start may be required.');
+          console.warn(
+            '⚠️ [PodmanBackend] Unable to auto-start Podman service—manual start may be required.'
+          );
         }
       }
 
@@ -345,20 +363,28 @@ export class PodmanContainerBackend implements ContainerBackend {
 
       const podmanCommand = [
         'podman run -d',
-        '--name', containerId,
-        '-v', `${workingDirectory}:/workspace:rw`,
-        '-v', `${claudeConfigPath}:/root/.claude.json:rw`,
-        '-v', `${anthropicDir}:/root/.anthropic:rw`,
+        '--name',
+        containerId,
+        '-v',
+        `${workingDirectory}:/workspace:rw`,
+        '-v',
+        `${claudeConfigPath}:/root/.claude.json:rw`,
+        '-v',
+        `${anthropicDir}:/root/.anthropic:rw`,
         // Don't mount Codex config dirs - containers should have isolated Codex configs
         // The MCP bridge writes container-specific config via writeCodexConfigToContainer
         // '-v', `${codexHomeDir}:/root/.codex:rw`,
         // '-v', `${codexConfigDir}:/root/.config/codex:rw`,
-        '-v', `${userDataDir}:/root/.aglit-ai:rw`,
-        '-v', `${claudeCliDir}:/usr/local/claude-cli:rw`,
-        '-v', `${codexCliDir}:/usr/local/codex-cli:rw`,
-        '--tmpfs', '/tmp:rw,size=50m',
+        '-v',
+        `${userDataDir}:/root/.aglit-ai:rw`,
+        '-v',
+        `${claudeCliDir}:/usr/local/claude-cli:rw`,
+        '-v',
+        `${codexCliDir}:/usr/local/codex-cli:rw`,
+        '--tmpfs',
+        '/tmp:rw,size=50m',
         '-w /',
-        this.customImage
+        this.customImage,
       ];
 
       if (codexVendorDir && fs.existsSync(codexVendorDir)) {
@@ -376,14 +402,19 @@ export class PodmanContainerBackend implements ContainerBackend {
       // Create CLI symlinks in pool container
       const symlinkCommands = [
         `[ -f /usr/local/claude-cli/${claudeCliBasename} ] && ln -sf /usr/local/claude-cli/${claudeCliBasename} /usr/local/bin/claude`,
-        `[ -f /usr/local/codex-cli/${codexCliBasename} ] && ln -sf /usr/local/codex-cli/${codexCliBasename} /usr/local/bin/codex`
+        `[ -f /usr/local/codex-cli/${codexCliBasename} ] && ln -sf /usr/local/codex-cli/${codexCliBasename} /usr/local/bin/codex`,
       ].join(' && ');
 
       try {
-        await execAsync(`podman exec ${containerId} /bin/sh -lc ${JSON.stringify(symlinkCommands)}`);
+        await execAsync(
+          `podman exec ${containerId} /bin/sh -lc ${JSON.stringify(symlinkCommands)}`
+        );
         console.log(`🔗 [PodmanBackend] Created CLI symlinks in pool container ${containerId}`);
       } catch (error) {
-        console.warn(`⚠️ [PodmanBackend] Failed to create CLI symlinks for pool container ${containerId}:`, error);
+        console.warn(
+          `⚠️ [PodmanBackend] Failed to create CLI symlinks for pool container ${containerId}:`,
+          error
+        );
       }
 
       const containerSession: ContainerSession = {
@@ -418,13 +449,19 @@ export class PodmanContainerBackend implements ContainerBackend {
   /**
    * Get a container from the pool or create a new one
    */
-  private async getPoolContainer(sessionId: string, workingDirectory: string, requireIsolatedWorkspace: boolean = false): Promise<ContainerSession> {
+  private async getPoolContainer(
+    sessionId: string,
+    workingDirectory: string,
+    requireIsolatedWorkspace: boolean = false
+  ): Promise<ContainerSession> {
     // Try to get from pool first, but verify containers are actually running
     const availableContainers = Array.from(this.containerPool.values()).filter(c => !c.isActive);
 
     for (const container of availableContainers) {
       if (container.configVersion !== TERMINAL_CONTAINER_CONFIG_VERSION) {
-        console.log(`♻️ [PodmanBackend] Discarding pool container ${container.containerId} due to config mismatch`);
+        console.log(
+          `♻️ [PodmanBackend] Discarding pool container ${container.containerId} due to config mismatch`
+        );
         this.containerPool.delete(container.containerId);
         this.immediateCleanup(container.containerId).catch(console.error);
         continue;
@@ -434,7 +471,9 @@ export class PodmanContainerBackend implements ContainerBackend {
       const isRunning = await this.isContainerRunning(container.containerId);
 
       if (!isRunning) {
-        console.warn(`⚠️ [PodmanBackend] Pool container ${container.containerId} is not running, removing from pool`);
+        console.warn(
+          `⚠️ [PodmanBackend] Pool container ${container.containerId} is not running, removing from pool`
+        );
         this.containerPool.delete(container.containerId);
         // Try to clean up the dead container
         this.immediateCleanup(container.containerId).catch(console.error);
@@ -448,7 +487,9 @@ export class PodmanContainerBackend implements ContainerBackend {
       this.assignedContainers.set(sessionId, container.containerId);
       this.containerPool.delete(container.containerId);
 
-      console.log(`♻️ [PodmanBackend] Reused pool container ${container.containerId} for session ${sessionId}`);
+      console.log(
+        `♻️ [PodmanBackend] Reused pool container ${container.containerId} for session ${sessionId}`
+      );
 
       // Start pre-warming replacement containers
       this.primeContainers(workingDirectory).catch(console.error);
@@ -457,14 +498,19 @@ export class PodmanContainerBackend implements ContainerBackend {
     }
 
     // Pool is empty or all containers were dead, create new container immediately
-    console.log(`🚀 [PodmanBackend] Pool empty or unhealthy, creating new container for session ${sessionId}`);
+    console.log(
+      `🚀 [PodmanBackend] Pool empty or unhealthy, creating new container for session ${sessionId}`
+    );
     return await this.createNewContainer(sessionId, workingDirectory);
   }
 
   /**
    * Create a new container (fallback when pool is empty)
    */
-  private async createNewContainer(sessionId: string, workingDirectory: string): Promise<ContainerSession> {
+  private async createNewContainer(
+    sessionId: string,
+    workingDirectory: string
+  ): Promise<ContainerSession> {
     const containerId = `terminal-${sessionId}-${Date.now()}`;
 
     const shared = resolveSharedCliPaths();
@@ -504,21 +550,30 @@ export class PodmanContainerBackend implements ContainerBackend {
 
     const podmanCommand = [
       'podman run -d',
-      '--name', containerId,
-      '-e', `AGLIT_API_URL=${resolvedApiUrl}`,
-      '-v', `${workingDirectory}:/workspace:rw`,
-      '-v', `${claudeConfigPath}:/root/.claude.json:rw`,
-      '-v', `${anthropicDir}:/root/.anthropic:rw`,
+      '--name',
+      containerId,
+      '-e',
+      `AGLIT_API_URL=${resolvedApiUrl}`,
+      '-v',
+      `${workingDirectory}:/workspace:rw`,
+      '-v',
+      `${claudeConfigPath}:/root/.claude.json:rw`,
+      '-v',
+      `${anthropicDir}:/root/.anthropic:rw`,
       // Don't mount Codex config dirs - containers should have isolated Codex configs
       // The MCP bridge writes container-specific config via writeCodexConfigToContainer
       // '-v', `${codexHomeDir}:/root/.codex:rw`,
       // '-v', `${codexConfigDir}:/root/.config/codex:rw`,
-      '-v', `${userDataDir}:/root/.aglit-ai:rw`,
-      '-v', `${claudeCliDir}:/usr/local/claude-cli:rw`,
-      '-v', `${codexCliDir}:/usr/local/codex-cli:rw`,
-      '--tmpfs', '/tmp:rw,size=50m',
+      '-v',
+      `${userDataDir}:/root/.aglit-ai:rw`,
+      '-v',
+      `${claudeCliDir}:/usr/local/claude-cli:rw`,
+      '-v',
+      `${codexCliDir}:/usr/local/codex-cli:rw`,
+      '--tmpfs',
+      '/tmp:rw,size=50m',
       '-w /',
-      this.customImage
+      this.customImage,
     ];
 
     if (codexVendorDir && fs.existsSync(codexVendorDir)) {
@@ -535,7 +590,7 @@ export class PodmanContainerBackend implements ContainerBackend {
 
     const symlinkCommands = [
       `[ -f /usr/local/claude-cli/${claudeCliBasename} ] && ln -sf /usr/local/claude-cli/${claudeCliBasename} /usr/local/bin/claude`,
-      `[ -f /usr/local/codex-cli/${codexCliBasename} ] && ln -sf /usr/local/codex-cli/${codexCliBasename} /usr/local/bin/codex`
+      `[ -f /usr/local/codex-cli/${codexCliBasename} ] && ln -sf /usr/local/codex-cli/${codexCliBasename} /usr/local/bin/codex`,
     ].join(' && ');
 
     try {
@@ -579,7 +634,9 @@ export class PodmanContainerBackend implements ContainerBackend {
       try {
         await execAsync(`podman exec ${containerId} /bin/sh -c 'rm -rf ${this.sandboxBinDir}'`);
       } catch (error) {
-        console.warn(`⚠️ [PodmanBackend] Failed to reset sandbox PATH for ${containerId}: ${error}`);
+        console.warn(
+          `⚠️ [PodmanBackend] Failed to reset sandbox PATH for ${containerId}: ${error}`
+        );
       }
       this.restrictedContainers.delete(containerId);
       return;
@@ -593,7 +650,7 @@ export class PodmanContainerBackend implements ContainerBackend {
         (securityOptions?.allowedCommands || [])
           .map(cmd => cmd.trim())
           .filter(Boolean)
-          .concat('bash', 'node', 'npm')  // Only include system binaries, CLIs are in /usr/local/bin
+          .concat('bash', 'node', 'npm') // Only include system binaries, CLIs are in /usr/local/bin
       )
     );
 
@@ -613,57 +670,57 @@ export class PodmanContainerBackend implements ContainerBackend {
       // Use single quotes for the script to prevent host shell from expanding variables
       await execAsync(`podman exec ${containerId} /bin/sh -c '${script.replace(/'/g, "'\\''")}'`);
       this.restrictedContainers.add(containerId);
-      console.log(`🛡️ [PodmanBackend] Applied command allowlist to ${containerId}: ${commands.join(', ')}`);
+      console.log(
+        `🛡️ [PodmanBackend] Applied command allowlist to ${containerId}: ${commands.join(', ')}`
+      );
 
       for (const bin of criticalBins) {
         try {
           await this.ensureSandboxSymlink(containerId, bin);
         } catch (binError) {
-          console.error(`❌ [PodmanBackend] Failed to ensure ${bin} symlink for ${containerId}:`, binError);
+          console.error(
+            `❌ [PodmanBackend] Failed to ensure ${bin} symlink for ${containerId}:`,
+            binError
+          );
           throw new Error(`Failed to prepare ${bin} command inside container sandbox`);
         }
       }
     } catch (error) {
-      console.error(`❌ [PodmanBackend] Failed to configure command allowlist for ${containerId}: ${error}`);
+      console.error(
+        `❌ [PodmanBackend] Failed to configure command allowlist for ${containerId}: ${error}`
+      );
       throw new Error('Failed to configure container command allowlist');
     }
   }
 
-  async createSession(sessionId: string, workingDirectory: string, securityOptions?: ContainerSecurityOptions, profileId?: string, profileVersion?: number): Promise<ContainerSession> {
+  async createSession(
+    sessionId: string,
+    workingDirectory: string,
+    securityOptions?: ContainerSecurityOptions,
+    profileId?: string,
+    profileVersion?: number
+  ): Promise<ContainerSession> {
     const startTime = Date.now();
 
     try {
-      // Session Sandbox v2+ requires isolated workspace - bypass pool to avoid home directory mount
-      const forceNewContainer = profileId === 'terminal-profile-session-sandboxed' && (profileVersion || 1) >= 2;
-      
-      if (forceNewContainer) {
-        console.log(`🔒 [PodmanBackend] Creating new container for Session Sandbox v${profileVersion} to ensure isolation`);
-        const containerSession = await this.createNewContainer(sessionId, workingDirectory);
-        await this.configureCommandAllowlist(containerSession.containerId, securityOptions);
-        
-        const duration = Date.now() - startTime;
-        console.log(`⚡ [PodmanBackend] Session created in ${duration}ms using new container: ${containerSession.containerId}`);
-        this.enforceContainerRetentionLimit().catch(() => {});
-        return containerSession;
-      }
-
-      // Start pre-warming containers; don't await to keep creation fast
-      this.primeContainers(workingDirectory).catch(console.error);
-
-      // Get container from pool or create a new one immediately
-      const containerSession = await this.getPoolContainer(sessionId, workingDirectory);
-
-      // Apply allowlist if needed (noop for unrestricted sessions)
+      // Always create new containers for security (no pooling/caching)
+      console.log(
+        `🔒 [PodmanBackend] Creating fresh container for session ${sessionId} to ensure isolation`
+      );
+      const containerSession = await this.createNewContainer(sessionId, workingDirectory);
       await this.configureCommandAllowlist(containerSession.containerId, securityOptions);
 
       const duration = Date.now() - startTime;
-      console.log(`⚡ [PodmanBackend] Session created in ${duration}ms using container: ${containerSession.containerId}`);
+      console.log(
+        `⚡ [PodmanBackend] Session created in ${duration}ms using new container: ${containerSession.containerId}`
+      );
       this.enforceContainerRetentionLimit().catch(() => {});
-
       return containerSession;
     } catch (error) {
       console.error(`❌ [PodmanBackend] Failed to create session: ${error}`);
-      throw new Error(`Failed to create Podman container: ${error instanceof Error ? error.message : String(error)}`);
+      throw new Error(
+        `Failed to create Podman container: ${error instanceof Error ? error.message : String(error)}`
+      );
     }
   }
 
@@ -684,7 +741,7 @@ export class PodmanContainerBackend implements ContainerBackend {
         output: result.stdout || '',
         error: result.stderr,
         exitCode: 0,
-        duration
+        duration,
       };
     } catch (error: any) {
       const duration = Date.now() - startTime;
@@ -695,7 +752,7 @@ export class PodmanContainerBackend implements ContainerBackend {
         output: error?.stdout || '',
         error: stderr,
         exitCode: code,
-        duration
+        duration,
       };
     }
   }
@@ -748,7 +805,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     const banner = [
       `echo "🌐 Terminal Profile: ${profileName} (Container)"`,
       `echo "⚡ Session: ${sessionId}"`,
-      `echo "🫙 Container: ${containerId}"`
+      `echo "🫙 Container: ${containerId}"`,
     ].join(' && ');
 
     const hostCommand = `${banner} && ${attachCommand}`;
@@ -785,21 +842,21 @@ export class PodmanContainerBackend implements ContainerBackend {
 
   async destroySession(containerId: string): Promise<void> {
     // Find session mapping for reference
-    const sessionEntry = Array.from(this.assignedContainers.entries()).find(([, id]) => id === containerId);
+    const sessionEntry = Array.from(this.assignedContainers.entries()).find(
+      ([, id]) => id === containerId
+    );
 
     if (sessionEntry) {
       const [sessionId] = sessionEntry;
       this.assignedContainers.delete(sessionId);
       this.restrictedContainers.delete(containerId);
-       this.containerPool.delete(containerId);
-
-      this.scheduleContainerCleanup(containerId);
-      console.log(`⏰ [PodmanBackend] Scheduled cleanup for container ${containerId} in ${this.cleanupTimeout / 1000}s`);
-      void this.enforceContainerRetentionLimit();
-    } else {
-      await this.immediateCleanup(containerId);
-      void this.enforceContainerRetentionLimit();
+      this.containerPool.delete(containerId);
     }
+
+    // Always immediately cleanup containers for security (no delayed cleanup)
+    console.log(`🗑️ [PodmanBackend] Immediately cleaning up container ${containerId} for security`);
+    await this.immediateCleanup(containerId);
+    void this.enforceContainerRetentionLimit();
   }
 
   /**
@@ -854,7 +911,9 @@ export class PodmanContainerBackend implements ContainerBackend {
     }
 
     try {
-      const { stdout } = await execAsync('podman ps -a --filter "name=terminal-" --sort created --format "{{.Names}}"');
+      const { stdout } = await execAsync(
+        'podman ps -a --filter "name=terminal-" --sort created --format "{{.Names}}"'
+      );
       const containerNames = stdout.trim().split('\n').filter(Boolean);
 
       if (containerNames.length === 0) {
@@ -872,7 +931,9 @@ export class PodmanContainerBackend implements ContainerBackend {
       const toRemove = removable.slice(0, excess);
       for (const containerName of toRemove) {
         await this.immediateCleanup(containerName);
-        console.error(`♻️ [PodmanBackend] Evicted container ${containerName} to maintain retention limit (${limit})`);
+        console.error(
+          `♻️ [PodmanBackend] Evicted container ${containerName} to maintain retention limit (${limit})`
+        );
       }
     } catch (error) {
       console.warn(`⚠️ [PodmanBackend] Failed to enforce container retention limit:`, error);
@@ -886,7 +947,9 @@ export class PodmanContainerBackend implements ContainerBackend {
       }
       this.cleanupTimers.clear();
 
-      const { stdout } = await execAsync('podman ps -a --filter "name=terminal-" --format "{{.Names}}"');
+      const { stdout } = await execAsync(
+        'podman ps -a --filter "name=terminal-" --format "{{.Names}}"'
+      );
       const containerNames = stdout.trim().split('\n').filter(Boolean);
 
       await Promise.all(containerNames.map(name => this.immediateCleanup(name)));
@@ -895,7 +958,9 @@ export class PodmanContainerBackend implements ContainerBackend {
       this.assignedContainers.clear();
       this.restrictedContainers.clear();
 
-      console.log(`🫙 [PodmanBackend] Cleaned up ${containerNames.length} containers and cleared pool`);
+      console.log(
+        `🫙 [PodmanBackend] Cleaned up ${containerNames.length} containers and cleared pool`
+      );
     } catch (error) {
       console.warn(`⚠️ [PodmanBackend] Failed to cleanup all sessions:`, error);
     }
@@ -910,7 +975,7 @@ export class DockerContainerBackend implements ContainerBackend {
   public readonly name: ContainerRuntime = 'docker';
   private containerPool: Map<string, ContainerSession> = new Map();
   private assignedContainers: Map<string, string> = new Map();
-  private poolSize = 3;
+  private poolSize = 0; // Disabled container pooling for security
   private cleanupTimeout = 300000; // 5 minutes
   private retentionLimit = 5;
   private cleanupTimers: Map<string, NodeJS.Timeout> = new Map();
@@ -953,7 +1018,9 @@ export class DockerContainerBackend implements ContainerBackend {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       for (const bin of Array.from(missing)) {
         try {
-          await execAsync(`docker exec ${containerId} /bin/sh -lc 'command -v ${bin} >/dev/null 2>&1'`);
+          await execAsync(
+            `docker exec ${containerId} /bin/sh -lc 'command -v ${bin} >/dev/null 2>&1'`
+          );
           missing.delete(bin);
         } catch {
           // Keep missing for next attempt
@@ -967,7 +1034,9 @@ export class DockerContainerBackend implements ContainerBackend {
       await sleep(delayMs);
     }
 
-    console.warn(`⚠️ [DockerBackend] Timed out waiting for binaries in ${containerId}: ${Array.from(missing).join(', ')}`);
+    console.warn(
+      `⚠️ [DockerBackend] Timed out waiting for binaries in ${containerId}: ${Array.from(missing).join(', ')}`
+    );
   }
 
   private async ensureSandboxSymlink(containerId: string, bin: string): Promise<void> {
@@ -1024,8 +1093,8 @@ export class DockerContainerBackend implements ContainerBackend {
     if (lastError) {
       console.warn(
         `⚠️ [DockerBackend] Failed to create ${bin} symlink in ${containerId} after ${attempts * delayMs}ms. ` +
-        `Candidates: ${lastCandidates.join(', ') || 'none'}. ` +
-        `Last error: ${lastError instanceof Error ? lastError.message : String(lastError)}`
+          `Candidates: ${lastCandidates.join(', ') || 'none'}. ` +
+          `Last error: ${lastError instanceof Error ? lastError.message : String(lastError)}`
       );
     }
 
@@ -1051,7 +1120,7 @@ export class DockerContainerBackend implements ContainerBackend {
         console.log('🐋 [DockerBackend] Attempting to launch Docker Desktop on Windows…');
         const commands = [
           'powershell -Command "Start-Process -FilePath \'Docker Desktop\'"',
-          'powershell -Command "Start-Process -FilePath \'C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe\'"'
+          'powershell -Command "Start-Process -FilePath \'C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe\'"',
         ];
         for (const command of commands) {
           try {
@@ -1104,7 +1173,9 @@ export class DockerContainerBackend implements ContainerBackend {
     if (containersToCreate === 0) return;
 
     console.log(`🔥 [DockerBackend] Priming ${containersToCreate} containers for pool`);
-    await Promise.all(new Array(containersToCreate).fill(0).map(() => this.createPoolContainer(workingDirectory)));
+    await Promise.all(
+      new Array(containersToCreate).fill(0).map(() => this.createPoolContainer(workingDirectory))
+    );
     console.log(`✅ [DockerBackend] Pool now has ${this.containerPool.size} ready containers`);
   }
 
@@ -1144,22 +1215,29 @@ export class DockerContainerBackend implements ContainerBackend {
 
       const dockerCommand = [
         'docker run -d',
-        '--name', containerId,
-        '-v', `${workingDirectory}:/workspace:rw`,
-        '-v', `${claudeConfigPath}:/root/.claude.json:ro`,
-        '-v', `${anthropicDir}:/root/.anthropic:rw`,
+        '--name',
+        containerId,
+        '-v',
+        `${workingDirectory}:/workspace:rw`,
+        '-v',
+        `${claudeConfigPath}:/root/.claude.json:ro`,
+        '-v',
+        `${anthropicDir}:/root/.anthropic:rw`,
         // Don't mount Codex config dirs - containers should have isolated Codex configs
         // The MCP bridge writes container-specific config via writeCodexConfigToContainer
         // '-v', `${codexHomeDir}:/root/.codex:rw`,
         // '-v', `${codexConfigDir}:/root/.config/codex:rw`,
-        '-v', `${userDataDir}:/root/.aglit-ai:rw`,
-        '-v', `${claudeCliDir}:/usr/local/claude-cli:ro`,
-        '-v', `${codexCliDir}:/usr/local/codex-cli:ro`,
-        '--tmpfs', '/tmp:rw,size=50m',
+        '-v',
+        `${userDataDir}:/root/.aglit-ai:rw`,
+        '-v',
+        `${claudeCliDir}:/usr/local/claude-cli:ro`,
+        '-v',
+        `${codexCliDir}:/usr/local/codex-cli:ro`,
+        '--tmpfs',
+        '/tmp:rw,size=50m',
         '-w /',
-        this.customImage
+        this.customImage,
       ];
-
 
       if (codexVendorDir && fs.existsSync(codexVendorDir)) {
         const tmpfsIndex = dockerCommand.indexOf('--tmpfs');
@@ -1178,14 +1256,19 @@ export class DockerContainerBackend implements ContainerBackend {
       const codexCliBasename = path.basename(codexCliPath);
       const symlinkCommands = [
         `[ -f /usr/local/claude-cli/${claudeCliBasename} ] && ln -sf /usr/local/claude-cli/${claudeCliBasename} /usr/local/bin/claude`,
-        `[ -f /usr/local/codex-cli/${codexCliBasename} ] && ln -sf /usr/local/codex-cli/${codexCliBasename} /usr/local/bin/codex`
+        `[ -f /usr/local/codex-cli/${codexCliBasename} ] && ln -sf /usr/local/codex-cli/${codexCliBasename} /usr/local/bin/codex`,
       ].join(' && ');
 
       try {
-        await execAsync(`docker exec ${containerId} /bin/sh -lc ${JSON.stringify(symlinkCommands)}`);
+        await execAsync(
+          `docker exec ${containerId} /bin/sh -lc ${JSON.stringify(symlinkCommands)}`
+        );
         console.log(`🔗 [DockerBackend] Created CLI symlinks in pool container ${containerId}`);
       } catch (error) {
-        console.warn(`⚠️ [DockerBackend] Failed to create CLI symlinks for pool container ${containerId}:`, error);
+        console.warn(
+          `⚠️ [DockerBackend] Failed to create CLI symlinks for pool container ${containerId}:`,
+          error
+        );
       }
 
       const containerSession: ContainerSession = {
@@ -1214,12 +1297,19 @@ export class DockerContainerBackend implements ContainerBackend {
     }
   }
 
-  private async getPoolContainer(sessionId: string, workingDirectory: string): Promise<ContainerSession> {
-    const availableContainers = Array.from(this.containerPool.values()).filter(container => !container.isActive);
+  private async getPoolContainer(
+    sessionId: string,
+    workingDirectory: string
+  ): Promise<ContainerSession> {
+    const availableContainers = Array.from(this.containerPool.values()).filter(
+      container => !container.isActive
+    );
 
     for (const container of availableContainers) {
       if (container.configVersion !== TERMINAL_CONTAINER_CONFIG_VERSION) {
-        console.log(`♻️ [DockerBackend] Discarding pool container ${container.containerId} due to config mismatch`);
+        console.log(
+          `♻️ [DockerBackend] Discarding pool container ${container.containerId} due to config mismatch`
+        );
         this.containerPool.delete(container.containerId);
         this.immediateCleanup(container.containerId).catch(console.error);
         continue;
@@ -1228,7 +1318,9 @@ export class DockerContainerBackend implements ContainerBackend {
       const isRunning = await this.isContainerRunning(container.containerId);
 
       if (!isRunning) {
-        console.warn(`⚠️ [DockerBackend] Pool container ${container.containerId} is not running, removing from pool`);
+        console.warn(
+          `⚠️ [DockerBackend] Pool container ${container.containerId} is not running, removing from pool`
+        );
         this.containerPool.delete(container.containerId);
         this.immediateCleanup(container.containerId).catch(console.error);
         continue;
@@ -1240,17 +1332,24 @@ export class DockerContainerBackend implements ContainerBackend {
       this.assignedContainers.set(sessionId, container.containerId);
       this.containerPool.delete(container.containerId);
 
-      console.log(`♻️ [DockerBackend] Reused pool container ${container.containerId} for session ${sessionId}`);
+      console.log(
+        `♻️ [DockerBackend] Reused pool container ${container.containerId} for session ${sessionId}`
+      );
       this.primeContainers(workingDirectory).catch(console.error);
 
       return container;
     }
 
-    console.log(`🚀 [DockerBackend] Pool empty or unhealthy, creating new container for session ${sessionId}`);
+    console.log(
+      `🚀 [DockerBackend] Pool empty or unhealthy, creating new container for session ${sessionId}`
+    );
     return this.createNewContainer(sessionId, workingDirectory);
   }
 
-  private async createNewContainer(sessionId: string, workingDirectory: string): Promise<ContainerSession> {
+  private async createNewContainer(
+    sessionId: string,
+    workingDirectory: string
+  ): Promise<ContainerSession> {
     const containerId = `terminal-${sessionId}-${Date.now()}`;
     const shared = resolveSharedCliPaths();
     const {
@@ -1300,21 +1399,30 @@ export class DockerContainerBackend implements ContainerBackend {
 
     const dockerCommand = [
       'docker run -d',
-      '--name', containerId,
-      '--add-host', 'host.docker.internal:host-gateway',
-      '-e', `AGLIT_API_URL=${resolveApiUrlForContainer()}`,
-      '-v', `${workingDirectory}:/workspace:rw`,
-      '-v', `${claudeConfigPath}:/root/.claude.json:rw`,
-      '-v', `${anthropicDir}:/root/.anthropic:rw`,
+      '--name',
+      containerId,
+      '--add-host',
+      'host.docker.internal:host-gateway',
+      '-e',
+      `AGLIT_API_URL=${resolveApiUrlForContainer()}`,
+      '-v',
+      `${workingDirectory}:/workspace:rw`,
+      '-v',
+      `${claudeConfigPath}:/root/.claude.json:rw`,
+      '-v',
+      `${anthropicDir}:/root/.anthropic:rw`,
       // Don't mount Codex config dirs - containers should have isolated Codex configs
       // The MCP bridge writes container-specific config via writeCodexConfigToContainer
       // '-v', `${codexHomeDir}:/root/.codex:rw`,
       // '-v', `${codexConfigDir}:/root/.config/codex:rw`,
-      '-v', `${claudeCliDir}:/usr/local/claude-cli:ro`,
-      '-v', `${codexCliDir}:/usr/local/codex-cli:ro`,
-      '--tmpfs', '/tmp:rw,size=50m',
+      '-v',
+      `${claudeCliDir}:/usr/local/claude-cli:ro`,
+      '-v',
+      `${codexCliDir}:/usr/local/codex-cli:ro`,
+      '--tmpfs',
+      '/tmp:rw,size=50m',
       '-w /',
-      this.customImage
+      this.customImage,
     ];
 
     if (codexVendorDir && fs.existsSync(codexVendorDir)) {
@@ -1331,7 +1439,7 @@ export class DockerContainerBackend implements ContainerBackend {
 
     const symlinkCommands = [
       `[ -f /usr/local/claude-cli/${claudeCliBasename} ] && ln -sf /usr/local/claude-cli/${claudeCliBasename} /usr/local/bin/claude`,
-      `[ -f /usr/local/codex-cli/${codexCliBasename} ] && ln -sf /usr/local/codex-cli/${codexCliBasename} /usr/local/bin/codex`
+      `[ -f /usr/local/codex-cli/${codexCliBasename} ] && ln -sf /usr/local/codex-cli/${codexCliBasename} /usr/local/bin/codex`,
     ].join(' && ');
 
     try {
@@ -1364,14 +1472,19 @@ export class DockerContainerBackend implements ContainerBackend {
     return !securityOptions.allowedCommands.includes('*');
   }
 
-  private async configureCommandAllowlist(containerId: string, securityOptions?: ContainerSecurityOptions): Promise<void> {
+  private async configureCommandAllowlist(
+    containerId: string,
+    securityOptions?: ContainerSecurityOptions
+  ): Promise<void> {
     const restricted = this.isRestricted(securityOptions);
 
     if (!restricted) {
       try {
         await execAsync(`docker exec ${containerId} /bin/sh -c 'rm -rf ${this.sandboxBinDir}'`);
       } catch (error) {
-        console.warn(`⚠️ [DockerBackend] Failed to reset sandbox PATH for ${containerId}: ${error}`);
+        console.warn(
+          `⚠️ [DockerBackend] Failed to reset sandbox PATH for ${containerId}: ${error}`
+        );
       }
       this.restrictedContainers.delete(containerId);
       return;
@@ -1380,7 +1493,14 @@ export class DockerContainerBackend implements ContainerBackend {
     const criticalBins = ['node', 'npm', 'bash'];
     await this.waitForBinaries(containerId, criticalBins);
 
-    const commands = Array.from(new Set((securityOptions?.allowedCommands || []).map(cmd => cmd.trim()).filter(Boolean).concat(['bash', 'node', 'npm'])));
+    const commands = Array.from(
+      new Set(
+        (securityOptions?.allowedCommands || [])
+          .map(cmd => cmd.trim())
+          .filter(Boolean)
+          .concat(['bash', 'node', 'npm'])
+      )
+    );
     const commandList = commands.join(' ');
     const safeSandboxPath = this.sandboxBinDir.replace(/'/g, "'\\''");
     const script = `mkdir -p '${safeSandboxPath}' && rm -f '${safeSandboxPath}'/* && for cmd in ${commandList}; do path=$(command -v "$cmd" 2>/dev/null) || continue; ln -sf "$path" '${safeSandboxPath}'/"$cmd"; done && chmod -R 755 '${safeSandboxPath}'`;
@@ -1388,38 +1508,58 @@ export class DockerContainerBackend implements ContainerBackend {
     try {
       await execAsync(`docker exec ${containerId} /bin/sh -c '${script.replace(/'/g, "'\\''")}'`);
       this.restrictedContainers.add(containerId);
-      console.log(`🛡️ [DockerBackend] Applied command allowlist to ${containerId}: ${commands.join(', ')}`);
+      console.log(
+        `🛡️ [DockerBackend] Applied command allowlist to ${containerId}: ${commands.join(', ')}`
+      );
 
       for (const bin of criticalBins) {
         try {
           await this.ensureSandboxSymlink(containerId, bin);
         } catch (binError) {
-          console.error(`❌ [DockerBackend] Failed to ensure ${bin} symlink for ${containerId}:`, binError);
+          console.error(
+            `❌ [DockerBackend] Failed to ensure ${bin} symlink for ${containerId}:`,
+            binError
+          );
           throw new Error(`Failed to prepare ${bin} command inside container sandbox`);
         }
       }
     } catch (error) {
-      console.error(`❌ [DockerBackend] Failed to configure command allowlist for ${containerId}: ${error}`);
+      console.error(
+        `❌ [DockerBackend] Failed to configure command allowlist for ${containerId}: ${error}`
+      );
       throw new Error('Failed to configure container command allowlist');
     }
   }
 
-  async createSession(sessionId: string, workingDirectory: string, securityOptions?: ContainerSecurityOptions, profileId?: string, profileVersion?: number): Promise<ContainerSession> {
+  async createSession(
+    sessionId: string,
+    workingDirectory: string,
+    securityOptions?: ContainerSecurityOptions,
+    profileId?: string,
+    profileVersion?: number
+  ): Promise<ContainerSession> {
     const startTime = Date.now();
 
     try {
-      this.primeContainers(workingDirectory).catch(console.error);
-      const containerSession = await this.getPoolContainer(sessionId, workingDirectory);
+      // Always create new containers for security (no pooling/caching)
+      console.log(
+        `🔒 [DockerBackend] Creating fresh container for session ${sessionId} to ensure isolation`
+      );
+      const containerSession = await this.createNewContainer(sessionId, workingDirectory);
       await this.configureCommandAllowlist(containerSession.containerId, securityOptions);
 
       const duration = Date.now() - startTime;
-      console.log(`⚡ [DockerBackend] Session created in ${duration}ms using container: ${containerSession.containerId}`);
+      console.log(
+        `⚡ [DockerBackend] Session created in ${duration}ms using new container: ${containerSession.containerId}`
+      );
       this.enforceContainerRetentionLimit().catch(() => {});
 
       return containerSession;
     } catch (error) {
       console.error(`❌ [DockerBackend] Failed to create session: ${error}`);
-      throw new Error(`Failed to create Docker container: ${error instanceof Error ? error.message : String(error)}`);
+      throw new Error(
+        `Failed to create Docker container: ${error instanceof Error ? error.message : String(error)}`
+      );
     }
   }
 
@@ -1492,7 +1632,7 @@ export class DockerContainerBackend implements ContainerBackend {
     const banner = [
       `echo "🌐 Terminal Profile: ${profileName} (Container)"`,
       `echo "⚡ Session: ${sessionId}"`,
-      `echo "🐋 Container: ${containerId}"`
+      `echo "🐋 Container: ${containerId}"`,
     ].join(' && ');
 
     const hostCommand = `${banner} && ${attachCommand}`;
@@ -1524,20 +1664,21 @@ export class DockerContainerBackend implements ContainerBackend {
   }
 
   async destroySession(containerId: string): Promise<void> {
-    const sessionEntry = Array.from(this.assignedContainers.entries()).find(([, id]) => id === containerId);
+    const sessionEntry = Array.from(this.assignedContainers.entries()).find(
+      ([, id]) => id === containerId
+    );
 
     if (sessionEntry) {
       const [sessionId] = sessionEntry;
       this.assignedContainers.delete(sessionId);
       this.restrictedContainers.delete(containerId);
       this.containerPool.delete(containerId);
-      this.scheduleContainerCleanup(containerId);
-      console.log(`⏰ [DockerBackend] Scheduled cleanup for container ${containerId} in ${this.cleanupTimeout / 1000}s`);
-      void this.enforceContainerRetentionLimit();
-    } else {
-      await this.immediateCleanup(containerId);
-      void this.enforceContainerRetentionLimit();
     }
+
+    // Always immediately cleanup containers for security (no delayed cleanup)
+    console.log(`🗑️ [DockerBackend] Immediately cleaning up container ${containerId} for security`);
+    await this.immediateCleanup(containerId);
+    void this.enforceContainerRetentionLimit();
   }
 
   private scheduleContainerCleanup(containerId: string): void {
@@ -1586,7 +1727,9 @@ export class DockerContainerBackend implements ContainerBackend {
     }
 
     try {
-      const { stdout } = await execAsync('docker ps -a --filter "name=terminal-" --sort created --format "{{.Names}}"');
+      const { stdout } = await execAsync(
+        'docker ps -a --filter "name=terminal-" --sort created --format "{{.Names}}"'
+      );
       const containerNames = stdout.trim().split('\n').filter(Boolean);
 
       if (containerNames.length === 0) {
@@ -1604,7 +1747,9 @@ export class DockerContainerBackend implements ContainerBackend {
       const toRemove = removable.slice(0, excess);
       for (const containerName of toRemove) {
         await this.immediateCleanup(containerName);
-        console.log(`♻️ [DockerBackend] Evicted container ${containerName} to maintain retention limit (${limit})`);
+        console.log(
+          `♻️ [DockerBackend] Evicted container ${containerName} to maintain retention limit (${limit})`
+        );
       }
     } catch (error) {
       console.warn(`⚠️ [DockerBackend] Failed to enforce container retention limit:`, error);
@@ -1618,7 +1763,9 @@ export class DockerContainerBackend implements ContainerBackend {
       }
       this.cleanupTimers.clear();
 
-      const { stdout } = await execAsync('docker ps -a --filter "name=terminal-" --format "{{.Names}}"');
+      const { stdout } = await execAsync(
+        'docker ps -a --filter "name=terminal-" --format "{{.Names}}"'
+      );
       const containerNames = stdout.trim().split('\n').filter(Boolean);
 
       await Promise.all(containerNames.map(name => this.immediateCleanup(name)));
@@ -1627,7 +1774,9 @@ export class DockerContainerBackend implements ContainerBackend {
       this.assignedContainers.clear();
       this.restrictedContainers.clear();
 
-      console.log(`🐋 [DockerBackend] Cleaned up ${containerNames.length} containers and cleared pool`);
+      console.log(
+        `🐋 [DockerBackend] Cleaned up ${containerNames.length} containers and cleared pool`
+      );
     } catch (error) {
       console.warn(`⚠️ [DockerBackend] Failed to cleanup all sessions:`, error);
     }
@@ -1706,7 +1855,7 @@ export class ContainerBackendManager {
 
   private async ensureBackend(runtime: ContainerRuntime): Promise<ContainerBackend> {
     const existing = this.readyBackends.get(runtime);
-    if (existing && await existing.isAvailable()) {
+    if (existing && (await existing.isAvailable())) {
       return existing;
     }
 
@@ -1752,7 +1901,10 @@ export class ContainerBackendManager {
         try {
           await backend.cleanupAllSessions();
         } catch (error) {
-          console.warn(`${this.emojiFor(backend.name)} [ContainerBackendManager] Cleanup failed for ${backend.name}:`, error);
+          console.warn(
+            `${this.emojiFor(backend.name)} [ContainerBackendManager] Cleanup failed for ${backend.name}:`,
+            error
+          );
         }
       })
     );
