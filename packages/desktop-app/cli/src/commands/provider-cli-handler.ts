@@ -1,0 +1,189 @@
+import type { ProviderIdentifier } from '../../../api/dist/services/provider/provider-invocation-service';
+import { BaseCommandHandler, type HandlerOptions } from './base-handler';
+
+/**
+ * Generic provider CLI handler
+ * Works with any provider (Codex, Claude) by delegating to ProviderInvocationService
+ * Provider-specific logic is handled by adapters in the service layer
+ */
+export class ProviderCliHandler extends BaseCommandHandler {
+  protected provider: ProviderIdentifier;
+
+  constructor(provider: ProviderIdentifier, options: HandlerOptions) {
+    super(options);
+    this.provider = provider;
+  }
+
+  async execute(agentId: string): Promise<void> {
+    if (!this.autoStart) {
+      if (this.verbose) {
+        console.log(`💡 ${this.provider} CLI configured but not started (--no-start flag used)`);
+      }
+      return;
+    }
+
+    // Prepare container execution if needed
+    const containerRequirement = await this.prepareContainerExecution(agentId);
+    const usingContainer = containerRequirement.requiresContainer;
+
+    // Generate or use provided session ID
+    const sessionId = this.generateSessionId();
+    const sessionPath = this.getSessionPath(agentId, sessionId, true);
+
+    // Initialize session folder with claude.md and agents.md
+    await this.initializeSessionFolder(agentId, sessionId);
+
+    // Process attachments (generic - works for all providers)
+    const attachmentResult = await this.processAttachments(sessionPath);
+
+    if (this.dryRun) {
+      console.log(`\n🔍 [Dry Run] Would start ${this.provider} CLI`);
+      console.log(`   Agent: ${agentId}`);
+      console.log(`   Session ID: ${sessionId}`);
+      console.log(`   Session Path: ${sessionPath}`);
+      return;
+    }
+
+    // Check if one-shot mode
+    const oneShotPrompt = this.getOneShotPrompt();
+    if (oneShotPrompt) {
+      await this.executeOneShot(oneShotPrompt, attachmentResult.message, sessionPath, sessionId, agentId, usingContainer);
+    } else {
+      await this.executeInteractive(attachmentResult.message, sessionPath, sessionId, agentId, usingContainer);
+    }
+  }
+
+  async executeDirectly(): Promise<void> {
+    this.log(`Executing ${this.provider} CLI directly without agent configuration`);
+
+    const oneShotPrompt = this.getOneShotPrompt();
+    if (oneShotPrompt || this.autoStart) {
+      await this.execute('default');
+    } else {
+      console.log(`\n💡 ${this.provider} CLI is available. To start manually, run: ${this.provider}`);
+    }
+  }
+
+  private async executeOneShot(
+    userPrompt: string,
+    attachmentMessage: string,
+    sessionPath: string,
+    sessionId: string,
+    agentId: string,
+    usingContainer: boolean
+  ): Promise<void> {
+    // Combine attachment message with user prompt
+    const combinedPrompt = attachmentMessage ? `${attachmentMessage}${userPrompt}` : userPrompt;
+
+    // Log the user message to conversation history
+    await this.logUserMessage(sessionPath, combinedPrompt, agentId);
+
+    // Build environment
+    const env = this.buildProviderEnvironment(sessionId, sessionPath, usingContainer);
+
+    // Start provider invocation (one-shot mode)
+    const handle = await this.startProviderInvocation(
+      {
+        provider: this.provider,
+        agentId,
+        sessionId,
+        sessionPath,
+        prompt: combinedPrompt,
+        providerArgs: this.providerArgs,
+        workingDirectory: process.cwd(),
+        additionalEnv: this.sanitizeEnv(env)
+      },
+      {
+        onStdout: chunk => process.stdout.write(chunk),
+        onStderr: chunk => process.stderr.write(chunk)
+      }
+    );
+
+    // Wait for completion
+    await new Promise<void>((resolve) => {
+      handle.onExit(async () => {
+        await handle.cleanup().catch(error => {
+          console.warn(`⚠️  Failed to cleanup ${this.provider} invocation:`, error);
+        });
+        resolve();
+      });
+    });
+  }
+
+  private async executeInteractive(
+    attachmentMessage: string,
+    sessionPath: string,
+    sessionId: string,
+    agentId: string,
+    usingContainer: boolean
+  ): Promise<void> {
+    // Prepare initial message (attachment message + initial message if provided)
+    let initialMessage = this.initial && this.initial.trim() ? this.initial : '';
+    if (attachmentMessage) {
+      initialMessage = attachmentMessage + initialMessage;
+    }
+
+    if (initialMessage) {
+      await this.logUserMessage(sessionPath, initialMessage, agentId);
+    }
+
+    // Build environment
+    const env = this.buildProviderEnvironment(sessionId, sessionPath, usingContainer);
+
+    if (this.verbose) {
+      console.log(`\n🚀 Starting ${this.provider} CLI through provider invocation service...`);
+      console.log(`  • Agent: ${agentId}`);
+      console.log(`  • Session ID: ${sessionId}`);
+      console.log(`  • Session Path: ${sessionPath}`);
+      if (initialMessage) {
+        console.log('  • Initial message captured');
+      }
+      if (this.providerArgs.length > 0) {
+        console.log(`  • Additional ${this.provider} CLI args: ${this.providerArgs.join(' ')}`);
+      }
+    } else {
+      console.log(`Starting ${this.provider} CLI…`);
+    }
+
+    // Run interactive session
+    const { code, signal } = await this.runInteractiveProviderSession({
+      provider: this.provider,
+      agentId,
+      sessionId,
+      sessionPath,
+      providerArgs: this.providerArgs,
+      workingDirectory: process.cwd(),
+      additionalEnv: this.sanitizeEnv(env)
+    });
+
+    if (code === 0) {
+      if (this.verbose) {
+        console.log(`\n✅ ${this.provider} CLI session finished successfully`);
+      }
+    } else {
+      const status = code !== null ? `code ${code}` : signal ? `signal ${signal}` : 'unknown status';
+      console.log(`\n⚠️  ${this.provider} CLI session ended with ${status}`);
+    }
+
+    process.exit(code ?? 0);
+  }
+
+  /**
+   * Build provider-specific environment variables
+   * This is now minimal - most env building is in the adapters
+   */
+  private buildProviderEnvironment(sessionId: string, sessionPath: string, usingContainer: boolean): Record<string, string> {
+    const env: Record<string, string> = {
+      ...(this.commandEnv ?? {}),
+      AGLIT_SESSION_ID: sessionId,
+      AGLIT_SESSION_PATH: sessionPath,
+      AGLIT_SESSION_PATH_OVERRIDE: sessionPath,
+      AGLIT_CLI_SOURCE: 'aglit-cli'
+    };
+
+    // Provider-specific environment is now built by adapters in the service layer
+    // We just provide the base Aglit environment here
+
+    return env;
+  }
+}

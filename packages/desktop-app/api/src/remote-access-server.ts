@@ -15,13 +15,13 @@
  * Does NOT expose any internal routes like /agents, /tasks, /system, etc.
  */
 
-import express, { Application, Request, Response, NextFunction } from 'express';
-import * as path from 'path';
+import express, { NextFunction, Response } from 'express';
 import * as os from 'os';
+import * as path from 'path';
 import { container } from 'tsyringe';
 import { createSubdomainResolver } from './middleware/subdomain-resolver.js';
-import { RemoteAccessService } from './services/remote/remote-access-service.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
+import { RemoteAccessService } from './services/remote/remote-access-service.js';
 
 export interface RemoteAccessServerConfig {
   port?: number;
@@ -109,49 +109,16 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     }
   };
 
-  // Mount dynamic OAuth routing at root FIRST (as required by MCP SDK)
-  // This middleware will skip MCP paths and let them pass through to MCP handler below
-  app.use('/', (req: any, res: any, next: any) => {
-    const agentId = req.resolvedAgent?.agentId;
-    if (!agentId) {
-      return next(); // Continue to other routes if no agent resolved
-    }
-
-    const handled = remoteAccessSvc.handleOAuthRequest(agentId, req, res, next);
-    if (!handled) {
-      console.log(`❌ [RemoteAccess] OAuth router could not handle: ${req.method} ${req.path} for agent: ${agentId}`);
-      next(); // Continue to other routes if OAuth not configured
-    }
+  // Mount unified remote access router (handles MCP, OAuth, and Chat)
+  // This consolidates all remote access routing with consistent security enforcement
+  console.log('🔧 [RemoteAccess] Mounting unified remote access router...');
+  const { createRemoteAccessRouter } = require('./routers/remote-access-router.js');
+  const remoteAccessRouter = createRemoteAccessRouter({
+    enableMCP: true,
+    enableChat: true
   });
-
-  // Mount dynamic MCP routing at root AFTER OAuth (but OAuth skips MCP paths)
-  app.use('/', (req: any, res: any, next: any) => {
-    const agentId = req.resolvedAgent?.agentId;
-
-    // Only handle MCP protocol requests and OAuth discovery endpoints for agent-resolved requests
-    const mcpRoutes = ['/', '/.well-known/oauth-protected-resource', '/.well-known/oauth-authorization-server'];
-    const isMCPRoute = mcpRoutes.includes(req.path);
-
-    if (!agentId && !isMCPRoute) {
-      return next(); // Continue to system routes if no agent resolved and not MCP
-    }
-
-    if (!agentId) {
-      return next(); // Continue to system routes if no agent resolved
-    }
-
-    // Only handle MCP protocol and OAuth discovery requests
-    if (!isMCPRoute) {
-      return next(); // Let other routes pass through to system routers
-    }
-
-    const handled = remoteAccessSvc.handleMCPRequest(agentId, req, res, next);
-    if (handled) {
-      return; // Request was handled by MCP router
-    }
-
-    res.status(404).json({ error: 'MCP endpoint not found' });
-  });
+  app.use('/', remoteAccessRouter);
+  console.log('✅ [RemoteAccess] Unified remote access router mounted');
 
   // Add robots.txt endpoint for subdomain privacy
   app.get('/robots.txt', (req: any, res: any) => {
@@ -177,12 +144,8 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     });
   });
 
-  // Mount public chat interface handler
-  // Import the chat handler from remote-access-router
-  const { chatHandler } = require('./routers/remote-access-router.js').createRemoteAccessRouter();
-  console.log('🔧 [RemoteAccess] Mounting /chat route...');
-  app.get('/chat', chatHandler);
-  console.log('✅ [RemoteAccess] /chat route mounted successfully');
+  // Chat endpoint is now handled by the unified remote access router above
+  // (no separate mounting needed)
 
   // Proxy agent session and provider invocation endpoints to main server for published chat agents
   // These endpoints are needed for the chat to function

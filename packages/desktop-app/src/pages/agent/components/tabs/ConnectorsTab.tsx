@@ -567,10 +567,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
             <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
               <div className="flex items-center justify-between">
                 <code className="text-sm font-mono text-neutral-800 dark:text-neutral-200">
-                  aglit -p claude -a {agent.id} --args "--dangerously-skip-permissions"
+                  aglit -p claude -a {agent.id}
                 </code>
                 <button
-                  onClick={() => copyToClipboard(`aglit -p claude -a ${agent.id} --args "--dangerously-skip-permissions"`)}
+                  onClick={() => copyToClipboard(`aglit -p claude -a ${agent.id}`)}
                   className="ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
                   title="Copy command"
                 >
@@ -671,10 +671,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
             <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
               <div className="flex items-center justify-between">
                 <code className="text-sm font-mono text-neutral-800 dark:text-neutral-200">
-                  aglit -p codex -a {agent.id} --args "--dangerously-bypass-approvals-and-sandbox"
+                  aglit -p codex -a {agent.id}
                 </code>
                 <button
-                  onClick={() => copyToClipboard(`aglit -p codex -a ${agent.id} --args "--dangerously-bypass-approvals-and-sandbox"`)}
+                  onClick={() => copyToClipboard(`aglit -p codex -a ${agent.id}`)}
                   className="ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
                   title="Copy command"
                 >

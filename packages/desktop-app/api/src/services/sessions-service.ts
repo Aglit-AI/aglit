@@ -257,9 +257,6 @@ export class SessionsService {
 
     // Skip storage-only folders that only contain captured browser artifacts
     if (!hasConversationLog && !hasToolUseData && !hasTerminalData) {
-      console.log(
-        `ℹ️  [SessionHistoryService] Skipping session ${sessionId} - no conversation, tool executions, or terminal data present`
-      );
       return null;
     }
 
@@ -268,9 +265,6 @@ export class SessionsService {
 
     // Guard against empty conversation logs that were created but never populated
     if (allMessages.length === 0 && !hasToolUseData && !hasTerminalData) {
-      console.log(
-        `ℹ️  [SessionHistoryService] Skipping session ${sessionId} - conversation log is empty and no supporting tool or terminal data found`
-      );
       return null;
     }
 

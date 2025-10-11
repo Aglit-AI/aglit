@@ -87,7 +87,7 @@ export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfi
     slug: 'session-sandbox',
     name: 'Session Sandbox',
     description: 'Restricts execution to the current session directory with limited commands.',
-    version: 1,
+    version: 2, // Updated for isolated workspace support
     securitySettings: {
       shell: 'bash',
       executionMode: 'container',

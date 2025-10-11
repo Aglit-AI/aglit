@@ -1,22 +1,164 @@
-import { Request, Response } from 'express';
-import { container } from 'tsyringe';
-import { AgentManagementService } from '../services/agent/agent-management-service';
-import { ApiKeyService } from '../services/auth/api-key-service';
-import { RateLimitError, RegistrationError, RemoteAccessService, TunnelError } from '../services/remote/remote-access-service';
-import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+/**
+ * Unified Remote Access Router
+ *
+ * Consolidates MCP and Chat remote access with consistent security enforcement.
+ *
+ * Security guarantees:
+ * - Runtime flag validation on every request (remoteMcpEnabled/remoteChatEnabled)
+ * - Unified API key authentication
+ * - Per-agent MCP router lifecycle management
+ * - Defense in depth architecture
+ */
 
-export interface RemoteAccessRouterDependencies {
-  // Future remote access dependencies can be added here
+import { Request, Response, Router } from 'express';
+import { container } from 'tsyringe';
+import {
+  chatSecurity,
+  clearAgentConfigCache,
+  createRemoteAccessSecurityMiddleware,
+  RemoteAccessRequest
+} from '../middleware/remote-access-security.js';
+import { getResolvedAgentId } from '../middleware/subdomain-resolver.js';
+import { AgentManagementService } from '../services/agent/agent-management-service.js';
+import { ApiKeyService } from '../services/auth/api-key-service.js';
+import {
+  RateLimitError,
+  RegistrationError,
+  RemoteAccessService,
+  TunnelError
+} from '../services/remote/remote-access-service.js';
+
+export interface RemoteAccessRouterConfig {
+  enableMCP?: boolean;
+  enableChat?: boolean;
 }
 
-export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, config?: BaseRouterConfig) {
-  const baseRouter = new BaseRouter({
-    ...config,
-    prefix: 'remote-access'
-  });
+/**
+ * MCP Router Manager
+ *
+ * Manages per-agent MCP router instances with proper lifecycle:
+ * - Lazy creation on first request
+ * - Automatic cleanup on agent disable
+ * - Security validation before routing
+ */
+class MCPRouterManager {
+  private mcpRouters = new Map<string, Router>();
+  private remoteAccessService?: RemoteAccessService;
 
-  // Configure agent for remote access (unified endpoint) - moved from system router
-  const configureAgentRemoteHandler = async (req: Request, res: Response) => {
+  constructor() {
+    // Lazy-load RemoteAccessService to avoid DI errors when remote access is not initialized
+    try {
+      this.remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+    } catch {
+      // Remote access not initialized - this is normal for CLI usage
+    }
+  }
+
+  /**
+   * Get or create MCP router for an agent
+   * Security: Re-validates remoteMcpEnabled flag before returning
+   */
+  async getOrCreateMCPRouter(agentId: string): Promise<Router | null> {
+    // Critical security check: verify agent still has MCP enabled
+    const agentService = container.resolve<AgentManagementService>('AgentManagementService');
+    const agent = await agentService.getAgent(agentId);
+
+    if (!agent || !agent.remoteMcpEnabled) {
+      console.warn(`🚫 [MCPRouterMgr] Agent ${agentId} does not have MCP enabled`);
+      // Destroy router if it exists
+      await this.destroyMCPRouter(agentId);
+      return null;
+    }
+
+    // Return existing router if available
+    if (this.mcpRouters.has(agentId)) {
+      console.log(`♻️ [MCPRouterMgr] Reusing existing MCP router for agent: ${agentId}`);
+      return this.mcpRouters.get(agentId)!;
+    }
+
+    // Create new MCP router instance
+    console.log(`🔧 [MCPRouterMgr] Creating new MCP router for agent: ${agentId}`);
+    const router = await this.createMCPRouterInstance(agentId);
+
+    if (!router) {
+      console.error(`❌ [MCPRouterMgr] Failed to create MCP router for agent: ${agentId}`);
+      return null;
+    }
+
+    this.mcpRouters.set(agentId, router);
+    console.log(`✅ [MCPRouterMgr] MCP router created for agent: ${agentId}`);
+
+    return router;
+  }
+
+  /**
+   * Create a new MCP router instance for an agent
+   */
+  private async createMCPRouterInstance(agentId: string): Promise<Router | null> {
+    try {
+      // Use the existing remote-access-mcp-http-router factory
+      const { createRemoteAccessMCPHttpRouter } = await import('./remote-access-mcp-http-router.js');
+      const router = await createRemoteAccessMCPHttpRouter({
+        enableToolExecution: true
+      });
+
+      return router;
+    } catch (error) {
+      console.error(`❌ [MCPRouterMgr] Error creating MCP router for ${agentId}:`, error);
+      return null;
+    }
+  }
+
+  /**
+   * Destroy MCP router for an agent
+   */
+  async destroyMCPRouter(agentId: string): Promise<void> {
+    if (this.mcpRouters.has(agentId)) {
+      console.log(`🗑️ [MCPRouterMgr] Destroying MCP router for agent: ${agentId}`);
+      this.mcpRouters.delete(agentId);
+      console.log(`✅ [MCPRouterMgr] MCP router destroyed for agent: ${agentId}`);
+    }
+  }
+
+  /**
+   * Get all active MCP router agent IDs
+   */
+  getActiveMCPRouters(): string[] {
+    return Array.from(this.mcpRouters.keys());
+  }
+
+  /**
+   * Destroy all MCP routers
+   */
+  async destroyAllMCPRouters(): Promise<void> {
+    console.log(`🗑️ [MCPRouterMgr] Destroying all MCP routers (${this.mcpRouters.size} active)`);
+    this.mcpRouters.clear();
+    console.log(`✅ [MCPRouterMgr] All MCP routers destroyed`);
+  }
+}
+
+// Singleton MCP router manager
+const mcpRouterManager = new MCPRouterManager();
+
+/**
+ * Create unified remote access router
+ */
+export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) {
+  const router = Router({ mergeParams: true });
+  const enableMCP = config.enableMCP !== false;
+  const enableChat = config.enableChat !== false;
+
+  console.log(`🔧 [RemoteAccessRouter] Creating unified router (MCP: ${enableMCP}, Chat: ${enableChat})`);
+
+  // ============================================================================
+  // ADMIN/CONFIGURATION ENDPOINTS
+  // ============================================================================
+
+  /**
+   * Configure remote access for an agent (MCP or Chat)
+   * POST /remote-access/configure
+   */
+  router.post('/configure', async (req: Request, res: Response) => {
     try {
       const { agentId, accessToken, type } = req.body as {
         agentId: string;
@@ -50,9 +192,11 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
         remoteAccessConfig = await remoteAccessService.enableRemoteChat(agentId, accessToken);
       }
 
+      // Clear agent config cache to ensure fresh security checks
+      clearAgentConfigCache(agentId);
+
       console.log(`✅ [RemoteAccess] Remote ${type} configured for agent: ${agentId}`);
       console.log(`🔗 [RemoteAccess] Subdomain verified: ${remoteAccessConfig.domain}`);
-      console.log(`🔄 [RemoteAccess] Tunnel health monitoring will verify tunnel status automatically`);
 
       const appPublicKey = await remoteAccessService.getAppPublicKey();
 
@@ -61,14 +205,11 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
         subdomain: remoteAccessConfig.subdomainHash,
         publicKey: appPublicKey,
         domain: remoteAccessConfig.domain,
-        message: `Agent ${type} published successfully. Tunnel health monitoring active.`
+        message: `Agent ${type} published successfully.`
       });
 
     } catch (error) {
       console.error('❌ [RemoteAccess] Configure agent remote failed:', error);
-      console.error('❌ [RemoteAccess] Error type:', error?.constructor?.name);
-      console.error('❌ [RemoteAccess] Error message:', error instanceof Error ? error.message : String(error));
-      console.error('❌ [RemoteAccess] Error stack:', error instanceof Error ? error.stack : 'No stack trace');
 
       // Provide specific error handling for different failure types
       if (error instanceof RateLimitError) {
@@ -107,16 +248,13 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
         });
       }
     }
-  };
-
-  baseRouter.registerRoute({
-    path: '/configure',
-    method: 'POST',
-    handler: configureAgentRemoteHandler
   });
 
-  // Unpublish agent and clean up tunnel - moved from system router
-  const unpublishAgentHandler = async (req: Request, res: Response) => {
+  /**
+   * Unpublish agent and clean up resources
+   * POST /remote-access/unpublish
+   */
+  router.post('/unpublish', async (req: Request, res: Response) => {
     try {
       const { agentId, accessToken } = req.body as {
         agentId: string;
@@ -134,15 +272,22 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
 
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
 
-      // Step 1: Get current subdomain hash for the agent
+      // Get current subdomain hash for the agent
       const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
       const subdomainHash = remoteAccessMapping?.subdomainHash;
 
-      // Step 2: Disable remote access using the dedicated service (preserve mapping for republish)
+      // Disable remote access using the dedicated service
       await remoteAccessService.disableRemoteAccess(agentId, false, accessToken);
+
+      // Destroy MCP router if it exists
+      await mcpRouterManager.destroyMCPRouter(agentId);
+
+      // Clear agent config cache
+      clearAgentConfigCache(agentId);
+
       console.log(`✅ [RemoteAccess] Agent ${agentId} remote access disabled and mapping preserved`);
 
-      // Step 3: Revoke subdomain from production API
+      // Revoke subdomain from production API
       if (subdomainHash) {
         try {
           const managementServiceUrl = process.env.AGLIT_DOMAIN_URL || 'https://subdomain-manager.aglit-ai.workers.dev';
@@ -152,40 +297,21 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
 
           const response = await fetch(revokeUrl, {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-              subdomainHash: subdomainHash
-            })
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ subdomainHash })
           });
 
           if (response.ok) {
             const responseData = await response.json();
             console.log(`✅ [RemoteAccess] Subdomain ${subdomainHash} successfully revoked from Cloudflare`);
-            console.log(`📊 [RemoteAccess] Revocation response:`, responseData);
-
-            // Domain fields already cleared by disableRemoteAccess() call above
-            console.log(`🧹 [RemoteAccess] Subdomain successfully revoked and mapping updated`);
           } else {
             const errorText = await response.text();
             console.error(`❌ [RemoteAccess] Subdomain revocation failed: ${response.status} ${response.statusText}`);
-            console.error(`❌ [RemoteAccess] Error details: ${errorText}`);
-
-            // Don't fail the entire unpublish process, but log the issue
             console.warn(`⚠️ [RemoteAccess] Continuing with unpublish despite revocation failure`);
           }
         } catch (revokeError) {
           console.error(`❌ [RemoteAccess] Subdomain revocation network error:`, revokeError);
           console.warn(`⚠️ [RemoteAccess] Continuing with unpublish despite revocation error`);
-        }
-
-        // Step 5: Local subdomain mapping preserved for republish
-        try {
-          // Mapping is disabled but preserved by remoteAccessService.disableRemoteAccess() call above
-          console.log(`✅ [RemoteAccess] Local subdomain mapping preserved for republish: ${agentId}`);
-        } catch (mappingError) {
-          console.warn(`⚠️ [RemoteAccess] Mapping cleanup failed:`, mappingError);
         }
       }
 
@@ -204,20 +330,16 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
         error: error instanceof Error ? error.message : 'Failed to unpublish agent'
       });
     }
-  };
-
-  baseRouter.registerRoute({
-    path: '/unpublish',
-    method: 'POST',
-    handler: unpublishAgentHandler
   });
 
-  // Rate limiting for cloudflare URL requests (prevent spam)
+  /**
+   * Get temporary Cloudflare URL for an agent
+   * GET /remote-access/agent/:agentId/temp-url
+   */
   const lastCloudflareRequest = new Map<string, number>();
   const CLOUDFLARE_REQUEST_COOLDOWN = 2000; // 2 seconds
 
-  // Get temporary cloudflare URL for an agent
-  const getTempCloudflareUrlHandler = async (req: Request, res: Response) => {
+  router.get('/agent/:agentId/temp-url', async (req: Request, res: Response) => {
     try {
       const { agentId } = req.params;
 
@@ -275,187 +397,114 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
         error: error instanceof Error ? error.message : 'Failed to get temporary cloudflare URL'
       });
     }
-  };
-
-  baseRouter.registerRoute({
-    path: '/agent/:agentId/temp-url',
-    method: 'GET',
-    handler: getTempCloudflareUrlHandler
   });
 
-  // Public chat interface route
-  const getChatPageHandler = async (req: Request, res: Response) => {
-    const host = req.get('Host');
-    console.log('\n\n========================================');
-    console.log('🚨🚨🚨 CHAT PAGE HANDLER CALLED 🚨🚨🚨');
-    console.log(`Host: ${host}`);
-    console.log('========================================\n');
+  // ============================================================================
+  // MCP ENDPOINTS (at root level with subdomain routing)
+  // ============================================================================
 
-    try {
-      // Get agent ID from subdomain resolution (same as MCP endpoint)
-      const { getResolvedAgentId } = await import('../middleware/subdomain-resolver.js');
-      console.log(`🔍 [ChatPage] Resolved agent from middleware: ${(req as any).resolvedAgent?.agentId || 'none'}`);
+  if (enableMCP) {
+    // MCP security middleware
+    const mcpSecurityMiddleware = createRemoteAccessSecurityMiddleware({
+      requiredType: 'mcp',
+      requireApiKey: true
+    });
 
-      let agentId: string;
+    // OAuth endpoints first (they need to pass through before MCP)
+    router.use('/', async (req: any, res: any, next: any) => {
+      const agentId = req.resolvedAgent?.agentId;
+      if (!agentId) {
+        return next(); // Continue to other routes if no agent resolved
+      }
+
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+      const handled = remoteAccessService.handleOAuthRequest(agentId, req, res, next);
+      if (!handled) {
+        next(); // Continue to other routes if OAuth not configured
+      }
+    });
+
+    // MCP protocol endpoints
+    const mcpRoutes = ['/', '/.well-known/oauth-protected-resource', '/.well-known/oauth-authorization-server'];
+
+    router.use('/', mcpSecurityMiddleware, async (req: RemoteAccessRequest, res: any, next: any) => {
+      // Only handle MCP protocol requests
+      if (!mcpRoutes.includes(req.path)) {
+        return next(); // Let other routes pass through
+      }
+
+      const agentId = req.agentId;
+      if (!agentId) {
+        return res.status(400).json({ error: 'Agent ID not resolved' });
+      }
+
+      // Get or create MCP router for this agent
+      const mcpRouter = await mcpRouterManager.getOrCreateMCPRouter(agentId);
+      if (!mcpRouter) {
+        return res.status(500).json({
+          error: 'MCP router unavailable',
+          message: 'Failed to initialize MCP router for this agent'
+        });
+      }
+
+      // Route to agent-specific MCP router
+      mcpRouter(req, res, next);
+    });
+  }
+
+  // ============================================================================
+  // CHAT ENDPOINTS
+  // ============================================================================
+
+  if (enableChat) {
+    /**
+     * Public chat interface
+     * GET /chat
+     */
+    router.get('/chat', chatSecurity, async (req: RemoteAccessRequest, res: Response) => {
+      const host = req.get('Host');
+      console.log(`💬 [ChatPage] Chat page request from: ${host}`);
+
       try {
-        agentId = await getResolvedAgentId(req as any);
-        console.log(`✅ [ChatPage] Agent ID resolved: ${agentId}`);
-      } catch (resolveError) {
-        console.error(`❌ [ChatPage] Failed to resolve agent ID:`, resolveError);
-        throw resolveError;
-      }
+        const agentId = req.agentId!; // Set by chatSecurity middleware
+        const agent = req.agent!;     // Set by chatSecurity middleware
 
-      // Get services
-      const agentManagementService = container.resolve(AgentManagementService);
-      const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
+        // API key validation strategy:
+        // 1. If no API key provided → serve React app (will show login dialog)
+        // 2. If API key provided but invalid → return 401 JSON error
+        // 3. If API key provided and valid → serve React app with config
+        const apiKey = req.headers['x-api-key'] as string;
 
-      // Verify the agent exists
-      console.log(`🔍 [ChatPage] Looking up agent: ${agentId}`);
-
-      // Debug: List all available agents
-      const allAgents = await agentManagementService.getAllAgents(true);
-      console.log(`🔍 [ChatPage] Available agents (${allAgents.length}):`, allAgents.map(a => a.id).join(', '));
-
-      const agent = await agentManagementService.getAgent(agentId);
-      console.log(`🔍 [ChatPage] Agent lookup result:`, agent ? `Found: ${agent.name}` : 'NOT FOUND');
-      console.log(`🔍 [ChatPage] Agent remoteChatEnabled:`, agent?.remoteChatEnabled);
-
-      if (!agent) {
-        return res.status(404).send(`
-          <!DOCTYPE html>
-          <html lang="en">
-            <head>
-              <meta charset="UTF-8" />
-              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-              <title>Agent Not Found</title>
-              <style>
-                * { margin: 0; padding: 0; box-sizing: border-box; }
-                body {
-                  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;
-                  -webkit-font-smoothing: antialiased;
-                  -moz-osx-font-smoothing: grayscale;
-                  background: linear-gradient(135deg, #f5f7fa 0%, #e3f2fd 100%);
-                  height: 100vh;
-                  display: flex;
-                  align-items: center;
-                  justify-content: center;
-                }
-                .container {
-                  text-align: center;
-                  padding: 3rem;
-                  background: white;
-                  border-radius: 12px;
-                  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
-                  max-width: 600px;
-                }
-                h1 { font-size: 2.5rem; margin-bottom: 1rem; color: #1e293b; }
-                p { font-size: 1.125rem; color: #64748b; line-height: 1.75; margin-bottom: 0.5rem; }
-                .debug { font-size: 0.875rem; color: #94a3b8; font-family: monospace; margin-top: 1rem; padding: 1rem; background: #f8fafc; border-radius: 8px; text-align: left; }
-              </style>
-            </head>
-            <body>
-              <div class="container">
-                <h1>⚠️</h1>
-                <h1 style="font-size: 1.875rem; margin-top: 0.5rem;">Agent Not Found</h1>
-                <p>The requested agent could not be found.</p>
-                <div class="debug">
-                  <strong>Debug Info:</strong><br/>
-                  Host: ${host}<br/>
-                  Resolved Agent ID: ${agentId}<br/>
-                  Middleware Agent: ${(req as any).resolvedAgent?.agentId || 'none'}
-                </div>
-              </div>
-            </body>
-          </html>
-        `);
-      }
-
-      // Check if remoteChatEnabled is true
-      if (!agent.remoteChatEnabled) {
-        return res.status(403).send(`
-          <!DOCTYPE html>
-          <html lang="en">
-            <head>
-              <meta charset="UTF-8" />
-              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-              <title>Chat Not Enabled</title>
-              <style>
-                * { margin: 0; padding: 0; box-sizing: border-box; }
-                body {
-                  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;
-                  -webkit-font-smoothing: antialiased;
-                  -moz-osx-font-smoothing: grayscale;
-                  background: linear-gradient(135deg, #f5f7fa 0%, #e3f2fd 100%);
-                  height: 100vh;
-                  display: flex;
-                  align-items: center;
-                  justify-content: center;
-                }
-                .container {
-                  text-align: center;
-                  padding: 3rem;
-                  background: white;
-                  border-radius: 12px;
-                  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
-                  max-width: 500px;
-                }
-                h1 { font-size: 2.5rem; margin-bottom: 1rem; color: #1e293b; }
-                p { font-size: 1.125rem; color: #64748b; line-height: 1.75; }
-              </style>
-            </head>
-            <body>
-              <div class="container">
-                <h1>🔒</h1>
-                <h1 style="font-size: 1.875rem; margin-top: 0.5rem;">Chat Not Enabled</h1>
-                <p>Public chat is not enabled for this agent.</p>
-              </div>
-            </body>
-          </html>
-        `);
-      }
-
-      // API key validation strategy:
-      // 1. If no API key provided → serve React app (will show login dialog)
-      // 2. If API key provided but invalid → return 401 JSON error
-      // 3. If API key provided and valid → serve React app with config
-      const apiKey = req.headers['x-api-key'] as string;
-
-      // If API key is provided, validate it
-      if (apiKey) {
-        const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
-        if (!isValid) {
-          return res.status(401).json({
-            error: 'Unauthorized',
-            message: 'Invalid API key'
-          });
+        if (apiKey) {
+          const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
+          const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
+          if (!isValid) {
+            return res.status(401).json({
+              error: 'Unauthorized',
+              message: 'Invalid API key'
+            });
+          }
         }
-        // Valid API key - continue to serve app
-      }
-      // If no API key provided, serve app anyway (React will show login dialog)
 
-      // Serve the HTML that loads the React app in public chat mode
-      // Read the built index.html and inject agent-specific data
-      const fs = await import('fs');
-      const path = await import('path');
+        // Serve the HTML that loads the React app in public chat mode
+        const fs = await import('fs');
+        const path = await import('path');
 
-      // Find the dist directory (relative to the API package)
-      // __dirname is typically: /path/to/packages/desktop-app/api/dist/routers
-      // We want: /path/to/packages/desktop-app/dist
-      const distPath = path.join(__dirname, '../../../dist/index.html');
+        // Find the dist directory (relative to the API package)
+        const distPath = path.join(__dirname, '../../../dist/index.html');
 
-      let html: string;
-      try {
-        html = fs.readFileSync(distPath, 'utf-8');
+        let html: string;
+        try {
+          html = fs.readFileSync(distPath, 'utf-8');
 
-        // Inject agent-specific data before the closing body tag
-        const injectedScript = `
+          // Inject agent-specific data before the closing body tag
+          const injectedScript = `
     <script>
       // Set flags so the React app knows to render in public chat mode
       window.__PUBLIC_CHAT_MODE__ = true;
       window.__AGENT_ID__ = '${agentId}';
       // Override API config to use relative URLs (same origin as chat page)
       window.__API_BASE_URL__ = '';
-      // API key is stored in sessionStorage by the login page
       // Provide standalone agent config to avoid /agents API calls
       window.__AGENT_CONFIG__ = {
         id: '${agentId}',
@@ -465,99 +514,36 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
     </script>
   </body>`;
 
-        html = html.replace('</body>', injectedScript);
+          html = html.replace('</body>', injectedScript);
 
-        // Update the title and description
-        html = html.replace(/<title>.*?<\/title>/, `<title>${agent.name || 'AI Chat'}</title>`);
-        if (html.includes('<meta name="description"')) {
-          html = html.replace(/<meta name="description" content=".*?"/, `<meta name="description" content="Chat with ${agent.name}"`);
-        } else {
-          html = html.replace('</head>', `    <meta name="description" content="Chat with ${agent.name}" />\n  </head>`);
+          // Update the title and description
+          html = html.replace(/<title>.*?<\/title>/, `<title>${agent.name || 'AI Chat'}</title>`);
+          if (html.includes('<meta name="description"')) {
+            html = html.replace(/<meta name="description" content=".*?"/, `<meta name="description" content="Chat with ${agent.name}"`);
+          } else {
+            html = html.replace('</head>', `    <meta name="description" content="Chat with ${agent.name}" />\n  </head>`);
+          }
+
+        } catch (readError) {
+          console.error('❌ [ChatPage] Failed to read dist/index.html:', readError);
+          return res.status(500).send('Failed to load chat interface');
         }
 
-      } catch (readError) {
-        console.error('❌ [ChatPage] Failed to read dist/index.html:', readError);
-        console.error('❌ [ChatPage] Attempted path:', distPath);
-        console.error('❌ [ChatPage] Falling back to inline HTML');
-
-        // Fallback to inline HTML (though this won't work in production)
-        html = `
-          <!DOCTYPE html>
-          <html lang="en">
-            <head>
-              <meta charset="UTF-8" />
-              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-              <meta name="description" content="Chat with ${agent.name}" />
-              <title>${agent.name || 'AI Chat'}</title>
-              <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-            </head>
-            <body>
-              <div id="root"></div>
-              <script>
-                // Set flags so the React app knows to render in public chat mode
-                window.__PUBLIC_CHAT_MODE__ = true;
-                window.__AGENT_ID__ = '${agentId}';
-              </script>
-              <script type="module" src="/src/main.tsx"></script>
-            </body>
-          </html>
-        `;
+        res.setHeader('Content-Type', 'text/html');
+        res.send(html);
+      } catch (error) {
+        console.error('❌ [ChatPage] Error serving chat page:', error);
+        res.status(500).send('Failed to load chat interface');
       }
+    });
+  }
 
-      res.setHeader('Content-Type', 'text/html');
-      res.send(html);
-    } catch (error) {
-      console.error('❌ [ChatPage] Error serving chat page:', error);
-      console.error('❌ [ChatPage] Error details:', error instanceof Error ? error.message : String(error));
-      console.error('❌ [ChatPage] Stack:', error instanceof Error ? error.stack : 'No stack');
-      res.status(500).send(`
-        <!DOCTYPE html>
-        <html lang="en">
-          <head>
-            <meta charset="UTF-8" />
-            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-            <title>Error</title>
-            <style>
-              * { margin: 0; padding: 0; box-sizing: border-box; }
-              body {
-                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;
-                -webkit-font-smoothing: antialiased;
-                -moz-osx-font-smoothing: grayscale;
-                background: linear-gradient(135deg, #f5f7fa 0%, #e3f2fd 100%);
-                height: 100vh;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-              }
-              .container {
-                text-align: center;
-                padding: 3rem;
-                background: white;
-                border-radius: 12px;
-                box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
-                max-width: 500px;
-              }
-              h1 { font-size: 2.5rem; margin-bottom: 1rem; color: #1e293b; }
-              p { font-size: 1.125rem; color: #64748b; line-height: 1.75; }
-            </style>
-          </head>
-          <body>
-            <div class="container">
-              <h1>⚠️</h1>
-              <h1 style="font-size: 1.875rem; margin-top: 0.5rem;">Error</h1>
-              <p>Failed to load the chat interface.</p>
-            </div>
-          </body>
-        </html>
-      `);
-    }
-  };
+  return router;
+}
 
-  // Don't register /chat here - it's registered at root level
-  // to be accessible at /chat instead of /remote-access/chat
-
-  return {
-    router: baseRouter.getRouter(),
-    chatHandler: getChatPageHandler
-  };
+/**
+ * Get the MCP router manager instance (for external access)
+ */
+export function getMCPRouterManager(): MCPRouterManager {
+  return mcpRouterManager;
 }

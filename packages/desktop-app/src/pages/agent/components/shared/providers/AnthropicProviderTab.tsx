@@ -46,11 +46,13 @@ export function AnthropicProviderTab({
   const agentStatus = useAgentStatusStore(state =>
     agent?.id ? state.getAgentStatus(agent.id) : null
   );
-  const { remoteAccessEnabled, remoteAccessDomain, tunnelUrl } = agentStatus || {
-    remoteAccessEnabled: false,
+  const { remoteMcpEnabled, remoteChatEnabled, remoteAccessDomain, tunnelUrl } = agentStatus || {
+    remoteMcpEnabled: false,
+    remoteChatEnabled: false,
     remoteAccessDomain: null,
     tunnelUrl: null,
   };
+  const remoteAccessEnabled = remoteMcpEnabled || remoteChatEnabled;
 
   const {
     setupRemoteAccess,

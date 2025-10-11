@@ -115,36 +115,53 @@ export function DetailsTab({
         title="Example Phrases"
         description="Provide ready-made prompts so teammates can launch the agent quickly."
       >
-        <div className="space-y-3">
+        <div className="space-y-4">
           {(formData.examplePhrases || []).length === 0 && (
-            <div className="text-sm text-neutral-500 dark:text-neutral-400 italic">
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">
               {item?.isDefault
                 ? 'No example phrases defined for this agent.'
-                : 'No example phrases yet. Click "Add Example Phrase" to add some.'}
-            </div>
+                : 'No example phrases yet. Add one to help teammates launch this agent quickly.'}
+            </p>
           )}
-          {(formData.examplePhrases || []).map((phraseEntry, index) => {
-            const phrase = phraseEntry?.phrase || '';
-            const safeForAutoLaunch = Boolean(phraseEntry?.safeForAutoLaunch);
-            return (
-              <div key={index} className="flex flex-col gap-2 rounded-xl border border-neutral-200 bg-white shadow-sm dark:border-neutral-700 dark:bg-neutral-900 sm:flex-row sm:items-center">
-                <input
-                  type="text"
-                  className="flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 shadow-inner focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
-                  value={phrase}
-                  onChange={e => {
-                    const newPhrases = [...(formData.examplePhrases || [])];
-                    newPhrases[index] = {
-                      ...newPhrases[index],
-                      phrase: e.target.value,
-                    };
-                    onFormChange('examplePhrases', newPhrases);
-                  }}
-                  placeholder="Enter an example prompt..."
-                  disabled={item?.isDefault || false}
-                />
-                <div className="flex items-center gap-3 text-xs text-neutral-600 dark:text-neutral-400">
-                  <label className="inline-flex items-center gap-2" title="Mark safe example phrases to auto-run on click.">
+
+          <div className="space-y-2">
+            {(formData.examplePhrases || []).map((phraseEntry, index) => {
+              const phrase = phraseEntry?.phrase || '';
+              const safeForAutoLaunch = Boolean(phraseEntry?.safeForAutoLaunch);
+              return (
+                <div key={index} className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      className="flex-1 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 px-3 py-2 text-sm"
+                      value={phrase}
+                      onChange={e => {
+                        const newPhrases = [...(formData.examplePhrases || [])];
+                        newPhrases[index] = {
+                          ...newPhrases[index],
+                          phrase: e.target.value,
+                        };
+                        onFormChange('examplePhrases', newPhrases);
+                      }}
+                      placeholder="Enter an example prompt..."
+                      disabled={item?.isDefault || false}
+                    />
+                    {!item?.isDefault && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const newPhrases = (formData.examplePhrases || []).filter((_, i) => i !== index);
+                          onFormChange('examplePhrases', newPhrases);
+                        }}
+                        disabled={item?.isDefault || false}
+                        className="inline-flex items-center justify-center rounded-lg border border-neutral-300 dark:border-neutral-600 px-2 py-2 text-neutral-500 hover:text-red-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                        title="Remove phrase"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs text-neutral-600 dark:text-neutral-400 ml-1" title="Mark safe example phrases to auto-run on click.">
                     <input
                       type="checkbox"
                       className="h-4 w-4 rounded border-neutral-300 text-sky-500 focus:ring-sky-500"
@@ -162,38 +179,28 @@ export function DetailsTab({
                     />
                     <span>Enable 1-click launch</span>
                   </label>
-                  {!item?.isDefault && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const newPhrases = (formData.examplePhrases || []).filter((_, i) => i !== index);
-                        onFormChange('examplePhrases', newPhrases);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-red-600 dark:text-neutral-400 dark:hover:bg-neutral-700 dark:hover:text-red-400"
-                      title="Remove phrase"
-                    >
-                      <X size={14} /> Remove
-                    </button>
-                  )}
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
+
           {!item?.isDefault && (
-            <button
-              type="button"
-              onClick={() => {
-                const newPhrases = [
-                  ...(formData.examplePhrases || []),
-                  { phrase: '', safeForAutoLaunch: false },
-                ];
-                onFormChange('examplePhrases', newPhrases);
-              }}
-              className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-700"
-              disabled={item?.isDefault || false}
-            >
-              <Plus size={16} /> Add Example Phrase
-            </button>
+            <div className="flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  const newPhrases = [
+                    ...(formData.examplePhrases || []),
+                    { phrase: '', safeForAutoLaunch: false },
+                  ];
+                  onFormChange('examplePhrases', newPhrases);
+                }}
+                className="inline-flex items-center gap-2 rounded-xl border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-sm text-neutral-600 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700"
+                disabled={item?.isDefault || false}
+              >
+                <Plus size={14} /> Add example phrase
+              </button>
+            </div>
           )}
         </div>
       </DetailSectionCard>
