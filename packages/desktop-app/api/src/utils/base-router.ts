@@ -338,14 +338,44 @@ export class BaseRouter {
    */
   static createStaticMockRequest(request: any, resolvedPath: string, queryParams: Record<string, any> = {}): Request {
     const params: Record<string, string> = request.params || {};
+    let body = request.body || {};
+    let file: any = undefined;
+
+    // Handle FormData conversion from IPC
+    if (body._formData) {
+      const formData: any = {};
+      for (const [key, entry] of Object.entries(body._formData)) {
+        const field = entry as any;
+        if (field.type === 'file') {
+          // Convert base64 back to Buffer
+          const buffer = Buffer.from(field.data, 'base64');
+          const fileObj = {
+            buffer,
+            originalname: field.filename,
+            mimetype: field.mimetype,
+            size: buffer.length,
+          };
+
+          // Set as file property for multer compatibility
+          if (key === 'audio') {
+            file = fileObj;
+          }
+          formData[key] = fileObj;
+        } else {
+          formData[key] = field.data;
+        }
+      }
+      body = formData;
+    }
 
     return {
       params,
-      body: request.body || {},
+      body,
       query: queryParams,
       headers: {},
       method: request.method,
       path: resolvedPath,
+      file, // Add file property for multer
     } as Request;
   }
 

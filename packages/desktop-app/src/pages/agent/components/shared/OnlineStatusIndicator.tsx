@@ -107,7 +107,8 @@ export function AgentStatusIndicator({
   }, [agentId]);
 
   // Always show indicator for published agents, but only for published agents
-  if (!status?.remoteAccessEnabled) {
+  const isPublished = status?.remoteMcpEnabled || status?.remoteChatEnabled;
+  if (!isPublished) {
     return null;
   }
 
@@ -117,7 +118,7 @@ export function AgentStatusIndicator({
       size={size}
       showLabel={showLabel}
       lastSeen={status.lastHeartbeat ? new Date(status.lastHeartbeat) : undefined}
-      isPublished={status.remoteAccessEnabled}
+      isPublished={isPublished}
     />
   );
 }

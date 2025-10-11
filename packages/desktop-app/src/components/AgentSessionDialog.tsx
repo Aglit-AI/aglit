@@ -106,7 +106,8 @@ const buildAgentImprovementPrompt = ({
     systemPrompt: agentConfig.systemPrompt,
     categories: agentConfig.categories,
     startDirectory: chosenStartDir,
-    remoteAccessEnabled: agentConfig.remoteAccessEnabled ?? false,
+    remoteMcpEnabled: agentConfig.remoteMcpEnabled ?? false,
+    remoteChatEnabled: agentConfig.remoteChatEnabled ?? false,
     remoteAccessDomain: agentConfig.remoteAccessDomain ?? null,
     securityConfig: agentConfig.securityConfig ?? null,
     toolIds: agentConfig.toolIds,
@@ -442,6 +443,9 @@ export function AgentSessionDialog({
   );
   const [selectedProvider, setSelectedProvider] = useState<Provider>(provider);
   const [loading, setLoading] = useState(false);
+  const [showUnsafeMessageWarning, setShowUnsafeMessageWarning] = useState(
+    !autoLaunch && !!initialMessage && shouldPrefillInitialMessage
+  );
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
   const persistedSessionRef = useRef<SessionConversation | null>(null);
@@ -3484,10 +3488,17 @@ export function AgentSessionDialog({
         streamingOutput={streamingOutput}
         onAbort={loading ? handleCancel : undefined}
         followUpMessage={message}
-        onFollowUpMessageChange={setMessage}
-        onSendFollowUp={executeMessage}
+        onFollowUpMessageChange={(value) => {
+          setMessage(value);
+          setShowUnsafeMessageWarning(false);
+        }}
+        onSendFollowUp={() => {
+          setShowUnsafeMessageWarning(false);
+          executeMessage();
+        }}
         isSendingFollowUp={loading}
         followUpProvider={selectedProvider}
+        showUnsafeMessageWarning={showUnsafeMessageWarning}
         examplePhrases={agent?.examplePhrases?.map(p => p.phrase) || []}
         enhancementSummary={enhancementSummaryData}
         delegationState={delegateSessionState}

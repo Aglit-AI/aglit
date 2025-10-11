@@ -97,9 +97,10 @@ program
   .option('--no-start', 'Configure the CLI but do not start it automatically')
   .option('-i, --initial <message>', 'Start with an initial message (interactive mode)')
   .option('--one-shot <command>', 'Execute a specific command non-interactively (e.g. "Summarize the files in this folder")')
+  .option('--attach <files...>', 'Attach files to the session (can specify multiple files)')
   .option('--args <args>', 'Additional arguments to pass through to the underlying CLI provider')
   .action(async (options) => {
-    const { agent, provider, session, verbose, dryRun, args, start, oneShot, initial, debug } = options;
+    const { agent, provider, session, verbose, dryRun, args, start, oneShot, initial, debug, attach } = options;
 
     const normalizedSessionOption = typeof session === 'string' && session.trim().length > 0
       ? session.trim()
@@ -165,7 +166,18 @@ program
 
     try {
       const Handler = handlers[provider];
-      const handler = new Handler({ installationInfo, verbose, dryRun, additionalArgs, autoStart: start, oneShot, initial, debug, sessionId: effectiveSessionId });
+      const handler = new Handler({
+        installationInfo,
+        verbose,
+        dryRun,
+        additionalArgs,
+        autoStart: start,
+        oneShot,
+        initial,
+        debug,
+        sessionId: effectiveSessionId,
+        attachments: attach || []
+      });
 
       if (agent) {
         if (verbose) {
@@ -209,6 +221,12 @@ Examples:
   $ aglit -a agent-builder -p claude -i "I want to build a weather agent"
   $ aglit -a tool-builder -p claude -i "Create a tool that analyzes CSV files"
   $ aglit -p claude -i "Help me understand this codebase"
+
+  # Attach files to the session
+  $ aglit -p claude --attach README.md package.json --one-shot "Review these files"
+  $ aglit -a my-agent -p codex --attach src/index.ts --one-shot "Explain this code"
+  $ aglit -p claude --attach screenshot.png --one-shot "What does this UI show?"
+  $ aglit -a my-agent -p claude --attach file1.txt file2.txt -i "Analyze these documents"
 
   # Continue existing session
   $ aglit -a agent-builder -p claude --session session-1234567890-abc123

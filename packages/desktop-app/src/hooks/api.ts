@@ -15,6 +15,7 @@ interface APIRequest {
   params?: Record<string, string>;
   headers?: Record<string, string>;
   rawResponse?: boolean;
+  isFormData?: boolean; // Flag to indicate FormData body
 }
 
 
@@ -38,7 +39,7 @@ class UnifiedAPIService {
    * Respects environment mode - no fallback behavior for security
    */
   async call<T = any>(request: APIRequest): Promise<T> {
-    // Use IPC in Electron environment
+    // Use IPC in Electron environment (handle FormData conversion)
     if (this.isElectron() && !request.rawResponse) {
       const electronAPI = window.electronAPI as any;
       if (!electronAPI?.invoke) {
@@ -46,7 +47,41 @@ class UnifiedAPIService {
       }
 
       try {
-        const result = await electronAPI.invoke('api', request);
+        let ipcRequest = request;
+
+        // Convert FormData to base64 for IPC transmission
+        if (request.isFormData && request.body instanceof FormData) {
+          const formData = request.body;
+          const entries: any = {};
+
+          // Extract files and convert to base64
+          for (const [key, value] of formData.entries()) {
+            if (value instanceof Blob) {
+              const arrayBuffer = await value.arrayBuffer();
+              const base64 = btoa(
+                new Uint8Array(arrayBuffer).reduce(
+                  (data, byte) => data + String.fromCharCode(byte),
+                  ''
+                )
+              );
+              entries[key] = {
+                type: 'file',
+                data: base64,
+                filename: (value as File).name || 'recording.webm',
+                mimetype: value.type || 'audio/webm',
+              };
+            } else {
+              entries[key] = { type: 'string', data: String(value) };
+            }
+          }
+
+          ipcRequest = {
+            ...request,
+            body: { _formData: entries },
+          };
+        }
+
+        const result = await electronAPI.invoke('api', ipcRequest);
         return result;
       } catch (ipcError) {
         const isOptionalFeature = this.isOptionalFeature(request.path);
@@ -61,7 +96,7 @@ class UnifiedAPIService {
       }
     }
 
-    // Use REST in web environment
+    // Use REST in web environment or for FormData uploads
     try {
       // Substitute parameters in path for REST
       let resolvedPath = request.path;
@@ -75,21 +110,38 @@ class UnifiedAPIService {
       // Read from sessionStorage (set by login page)
       const apiKey = typeof window !== 'undefined' ? sessionStorage.getItem('apiKey') || undefined : undefined;
 
-      const headers: Record<string, string> = request.body
-        ? {
-            'Content-Type': 'application/json',
-            ...(apiKey ? { 'x-api-key': apiKey } : {}),
-            ...request.headers,
-          }
-        : {
-            ...(apiKey ? { 'x-api-key': apiKey } : {}),
-            ...(request.headers || {}),
-          };
+      // Handle headers based on body type
+      let headers: Record<string, string>;
+      let body: any;
+
+      if (request.isFormData) {
+        // For FormData, don't set Content-Type (browser will set it with boundary)
+        headers = {
+          ...(apiKey ? { 'x-api-key': apiKey } : {}),
+          ...request.headers,
+        };
+        body = request.body; // FormData object
+      } else if (request.body) {
+        // For JSON, set Content-Type and stringify
+        headers = {
+          'Content-Type': 'application/json',
+          ...(apiKey ? { 'x-api-key': apiKey } : {}),
+          ...request.headers,
+        };
+        body = JSON.stringify(request.body);
+      } else {
+        // No body
+        headers = {
+          ...(apiKey ? { 'x-api-key': apiKey } : {}),
+          ...(request.headers || {}),
+        };
+        body = undefined;
+      }
 
       const response = await fetch(this.getApiUrl(resolvedPath), {
         method: request.method,
         headers,
-        body: request.body ? JSON.stringify(request.body) : undefined,
+        body,
       });
 
       if (!response.ok) {

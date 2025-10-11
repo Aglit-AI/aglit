@@ -281,7 +281,14 @@ export class PathManager {
 
   /**
    * Get the path to the appropriate Node.js executable
-   * When in Electron context, uses system node for spawning processes
+   *
+   * This method ensures version consistency between Electron app and CLI by:
+   * 1. Looking for bundled Node.js (dist-electron/runtime/node) first
+   * 2. This bundled node matches Electron's Node version (v22, MODULE_VERSION 127)
+   * 3. Native addons (node-pty) are built for this version via electron-rebuild
+   * 4. Both Electron and CLI use the same node-pty build, avoiding version mismatches
+   *
+   * When in Electron context and bundled node not found, falls back to system node
    */
   static getNodeExecutablePath(): string {
     const override = process.env.AGLIT_NODE_PATH;

@@ -29,6 +29,7 @@ interface CodexToolExecutionState {
   filePath?: string;
 }
 
+// eslint-disable-next-line no-control-regex
 const ansiRegex = /[\u001B\u009B][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
 
 const stripAnsi = (value: string): string => value.replace(ansiRegex, '');
@@ -182,7 +183,7 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
       const systemPromptForSession = agentConfig?.systemPrompt?.trim();
 
       // Execute CLI with streaming output
-      await new Promise<void>(async (resolve) => {
+      await new Promise<void>((resolve) => {
         const { spawn } = require('child_process');
         const nodeExecutable = PathManager.getNodeExecutablePath();
         const fs = require('fs');
@@ -394,14 +395,18 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
 
         let invocationHandle: ProviderInvocationHandle;
         try {
-          invocationHandle = await providerInvocationService.startInvocation({
+          // Use actual project directory for working directory, not sessionPath
+          // This ensures MCP bridge paths map correctly to container mounts
+          const workingDir = PathManager.getAppInstallationPath?.() || process.cwd();
+
+          invocationHandle = providerInvocationService.startInvocation({
             provider: effectiveProvider,
             agentId,
             sessionId: actualSessionId,
             sessionPath,
             prompt: effectiveQuery,
             agentConfig,
-            workingDirectory: sessionPath
+            workingDirectory: workingDir
           });
         } catch (specError) {
           console.error('❌ [ProviderInvocationRouter] Failed to create provider invocation spec:', specError);

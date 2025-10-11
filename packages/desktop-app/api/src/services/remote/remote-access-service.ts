@@ -52,9 +52,10 @@ export interface RemoteAccessMapping {
 
 export interface AgentRouterInfo {
   agentId: string;
-  mcpRouter: any;
-  oauthRouter: any;
+  oauthRouter: any;  // OAuth router for MCP authentication
   mounted: boolean;
+  // Note: MCP router is now managed by the unified remote-access-router
+  // and created on-demand with proper security validation
 }
 
 export interface TunnelInfo {
@@ -202,10 +203,11 @@ export class RemoteAccessService extends EventEmitter {
 
   /**
    * Get MCP router for a specific agent (used by dynamic routing)
+   * @deprecated MCP routers are now managed by the unified remote-access-router
    */
   private getAgentMCPRouter(agentId: string): any {
-    const routerInfo = this.agentExpressApps.get(agentId);
-    return routerInfo?.mcpRouter || null;
+    console.warn(`⚠️ [RemoteAccessService] getAgentMCPRouter is deprecated - MCP routers are now managed by remote-access-router`);
+    return null;
   }
 
   /**
@@ -254,14 +256,11 @@ export class RemoteAccessService extends EventEmitter {
 
   /**
    * Handle MCP request for resolved agent (public method for main.ts)
+   * @deprecated MCP requests are now handled by the unified remote-access-router
    */
   public handleMCPRequest(agentId: string, req: any, res: any, next: any): boolean {
-    const mcpRouter = this.getAgentMCPRouter(agentId);
-    if (!mcpRouter) {
-      return false;
-    }
-    mcpRouter(req, res, next);
-    return true;
+    console.warn(`⚠️ [RemoteAccessService] handleMCPRequest is deprecated - MCP routing is now handled by remote-access-router`);
+    return false;
   }
 
   /**
@@ -904,16 +903,13 @@ export class RemoteAccessService extends EventEmitter {
         clientRegistrationOptions: { rateLimit: false }
       });
 
-      // Create agent-specific MCP router
-      const mcpRouter = await import('../../routers/mcp-http-router').then(m => m.createMCPHttpRouter({
-        enableToolExecution: true
-      }));
+      // Note: MCP router is now created on-demand by the unified remote-access-router
+      // with proper security validation on every request
 
-      // Store the router configurations for dynamic routing
+      // Store the OAuth router configuration for dynamic routing
       const routerInfo: AgentRouterInfo = {
         agentId: agentId,
-        mcpRouter: mcpRouter,
-        oauthRouter: authHandler, // Use the simple auth handler
+        oauthRouter: authHandler, // OAuth router for MCP authentication
         mounted: true
       };
       this.agentExpressApps.set(agentId, routerInfo);

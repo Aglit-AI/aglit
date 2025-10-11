@@ -7,6 +7,18 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 
+// Architecture Note: Node.js Version Consistency
+// ==============================================
+// The CLI automatically uses the bundled Electron node (located at dist-electron/runtime/node)
+// via SharedPathManager.getNodeExecutablePath() when spawning provider processes.
+//
+// This ensures:
+// - CLI and Electron app use the same Node version (v22.18.0, MODULE_VERSION 127)
+// - node-pty native addon (built by electron-rebuild) works for both
+// - No version mismatches between CLI and packaged app
+//
+// No re-exec wrapper is needed here - the bundled node is discovered automatically.
+
 function resolveWorkspaceRoot(startDir) {
   let currentDir = startDir;
   while (currentDir && currentDir !== path.dirname(currentDir)) {

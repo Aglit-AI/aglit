@@ -38,11 +38,12 @@ export interface ContainerExecutionResult {
 export interface ContainerBackend {
   name: ContainerRuntime;
   isAvailable(): Promise<boolean>;
-  createSession(sessionId: string, workingDirectory: string, securityOptions?: ContainerSecurityOptions): Promise<ContainerSession>;
+  createSession(sessionId: string, workingDirectory: string, securityOptions?: ContainerSecurityOptions, profileId?: string, profileVersion?: number): Promise<ContainerSession>;
   executeCommand(containerId: string, command: string): Promise<ContainerExecutionResult>;
   openTerminalWindow(containerId: string, profileName: string, sessionId: string, securityOptions?: ContainerSecurityOptions, autoRunCommand?: string): Promise<void>;
   destroySession(containerId: string): Promise<void>;
   cleanupAllSessions(): Promise<void>;
+  primeContainers(workingDirectory: string): Promise<void>;
   start?(): Promise<void>;
 }
 
@@ -63,11 +64,37 @@ export class PodmanContainerBackend implements ContainerBackend {
   private readonly sandboxBinDir = '/root/.aglit-sandbox/bin';
   private startPromise: Promise<void> | null = null;
   private readonly codexHomeDir = path.join(os.homedir(), '.codex');
+  private readonly customImage = 'aglit-alpine:latest';
+
+  /**
+   * Generate pool key for profile-specific container pools
+   */
+  private generatePoolKey(profileId: string, version: number): string {
+    return `${profileId}-v${version}`;
+  }
+
   private ensureCodexHome(): void {
     try {
       fs.mkdirSync(this.codexHomeDir, { recursive: true });
     } catch {
       // ignore errors ensuring codex dir
+    }
+  }
+
+  private async ensureCustomImage(): Promise<void> {
+    try {
+      // Check if image already exists
+      await execAsync(`podman image exists ${this.customImage}`);
+      return; // Image exists, nothing to do
+    } catch {
+      // Image doesn't exist, build it
+      console.log(`🏗️  [PodmanBackend] Building custom image ${this.customImage}...`);
+      const buildStart = Date.now();
+
+      // Build image using inline Dockerfile
+      const buildCmd = `printf 'FROM alpine:latest\\nRUN apk add --no-cache bash coreutils findutils grep util-linux file nodejs npm\\nCMD ["tail", "-f", "/dev/null"]' | podman build -t ${this.customImage} -`;
+      await execAsync(buildCmd);
+      console.log(`✅ [PodmanBackend] Built custom image in ${Date.now() - buildStart}ms`);
     }
   }
 
@@ -217,6 +244,9 @@ export class PodmanContainerBackend implements ContainerBackend {
           console.warn('⚠️ [PodmanBackend] Unable to auto-start Podman service—manual start may be required.');
         }
       }
+
+      // Ensure custom image exists
+      await this.ensureCustomImage();
     } catch (error) {
       console.warn('⚠️ [PodmanBackend] Failed to initiate Podman startup:', error);
     }
@@ -237,15 +267,18 @@ export class PodmanContainerBackend implements ContainerBackend {
   }
 
   /**
-   * Pre-warm containers for the pool
+   * Prime containers for the pool
    */
-  private async prewarmContainers(workingDirectory: string): Promise<void> {
+  public async primeContainers(workingDirectory: string): Promise<void> {
+    // Ensure backend is started and custom image is built
+    await this.start();
+
     const currentPoolSize = this.containerPool.size;
     const containersToCreate = Math.max(0, this.poolSize - currentPoolSize);
 
     if (containersToCreate === 0) return;
 
-    console.log(`🔥 [PodmanBackend] Pre-warming ${containersToCreate} containers for pool`);
+    console.log(`🔥 [PodmanBackend] Priming ${containersToCreate} containers for pool`);
 
     const createPromises = [];
     for (let i = 0; i < containersToCreate; i++) {
@@ -276,6 +309,7 @@ export class PodmanContainerBackend implements ContainerBackend {
         anthropicDir,
         claudeCliPath,
         codexCliPath,
+        userDataDir,
       } = shared;
 
       if (!fs.existsSync(claudeCliPath)) {
@@ -319,12 +353,12 @@ export class PodmanContainerBackend implements ContainerBackend {
         // The MCP bridge writes container-specific config via writeCodexConfigToContainer
         // '-v', `${codexHomeDir}:/root/.codex:rw`,
         // '-v', `${codexConfigDir}:/root/.config/codex:rw`,
+        '-v', `${userDataDir}:/root/.aglit-ai:rw`,
         '-v', `${claudeCliDir}:/usr/local/claude-cli:rw`,
         '-v', `${codexCliDir}:/usr/local/codex-cli:rw`,
         '--tmpfs', '/tmp:rw,size=50m',
         '-w /',
-        'alpine:latest',
-        'sh -c "apk add --no-cache bash coreutils findutils grep util-linux file nodejs npm >/dev/null 2>&1 && exec tail -f /dev/null"'
+        this.customImage
       ];
 
       if (codexVendorDir && fs.existsSync(codexVendorDir)) {
@@ -338,6 +372,19 @@ export class PodmanContainerBackend implements ContainerBackend {
       }
 
       await execAsync(podmanCommand.join(' '));
+
+      // Create CLI symlinks in pool container
+      const symlinkCommands = [
+        `[ -f /usr/local/claude-cli/${claudeCliBasename} ] && ln -sf /usr/local/claude-cli/${claudeCliBasename} /usr/local/bin/claude`,
+        `[ -f /usr/local/codex-cli/${codexCliBasename} ] && ln -sf /usr/local/codex-cli/${codexCliBasename} /usr/local/bin/codex`
+      ].join(' && ');
+
+      try {
+        await execAsync(`podman exec ${containerId} /bin/sh -lc ${JSON.stringify(symlinkCommands)}`);
+        console.log(`🔗 [PodmanBackend] Created CLI symlinks in pool container ${containerId}`);
+      } catch (error) {
+        console.warn(`⚠️ [PodmanBackend] Failed to create CLI symlinks for pool container ${containerId}:`, error);
+      }
 
       const containerSession: ContainerSession = {
         sessionId: '', // Will be assigned when used
@@ -371,7 +418,7 @@ export class PodmanContainerBackend implements ContainerBackend {
   /**
    * Get a container from the pool or create a new one
    */
-  private async getPoolContainer(sessionId: string, workingDirectory: string): Promise<ContainerSession> {
+  private async getPoolContainer(sessionId: string, workingDirectory: string, requireIsolatedWorkspace: boolean = false): Promise<ContainerSession> {
     // Try to get from pool first, but verify containers are actually running
     const availableContainers = Array.from(this.containerPool.values()).filter(c => !c.isActive);
 
@@ -404,7 +451,7 @@ export class PodmanContainerBackend implements ContainerBackend {
       console.log(`♻️ [PodmanBackend] Reused pool container ${container.containerId} for session ${sessionId}`);
 
       // Start pre-warming replacement containers
-      this.prewarmContainers(workingDirectory).catch(console.error);
+      this.primeContainers(workingDirectory).catch(console.error);
 
       return container;
     }
@@ -471,8 +518,7 @@ export class PodmanContainerBackend implements ContainerBackend {
       '-v', `${codexCliDir}:/usr/local/codex-cli:rw`,
       '--tmpfs', '/tmp:rw,size=50m',
       '-w /',
-      'alpine:latest',
-      'sh -c "apk add --no-cache bash coreutils findutils grep util-linux file nodejs npm >/dev/null 2>&1 && exec tail -f /dev/null"'
+      this.customImage
     ];
 
     if (codexVendorDir && fs.existsSync(codexVendorDir)) {
@@ -547,7 +593,7 @@ export class PodmanContainerBackend implements ContainerBackend {
         (securityOptions?.allowedCommands || [])
           .map(cmd => cmd.trim())
           .filter(Boolean)
-          .concat('bash', 'node', 'npm', 'claude', 'codex', 'aglit')  // Ensure core CLI entrypoints are always available
+          .concat('bash', 'node', 'npm')  // Only include system binaries, CLIs are in /usr/local/bin
       )
     );
 
@@ -583,12 +629,26 @@ export class PodmanContainerBackend implements ContainerBackend {
     }
   }
 
-  async createSession(sessionId: string, workingDirectory: string, securityOptions?: ContainerSecurityOptions): Promise<ContainerSession> {
+  async createSession(sessionId: string, workingDirectory: string, securityOptions?: ContainerSecurityOptions, profileId?: string, profileVersion?: number): Promise<ContainerSession> {
     const startTime = Date.now();
 
     try {
+      // Session Sandbox v2+ requires isolated workspace - bypass pool to avoid home directory mount
+      const forceNewContainer = profileId === 'terminal-profile-session-sandboxed' && (profileVersion || 1) >= 2;
+      
+      if (forceNewContainer) {
+        console.log(`🔒 [PodmanBackend] Creating new container for Session Sandbox v${profileVersion} to ensure isolation`);
+        const containerSession = await this.createNewContainer(sessionId, workingDirectory);
+        await this.configureCommandAllowlist(containerSession.containerId, securityOptions);
+        
+        const duration = Date.now() - startTime;
+        console.log(`⚡ [PodmanBackend] Session created in ${duration}ms using new container: ${containerSession.containerId}`);
+        this.enforceContainerRetentionLimit().catch(() => {});
+        return containerSession;
+      }
+
       // Start pre-warming containers; don't await to keep creation fast
-      this.prewarmContainers(workingDirectory).catch(console.error);
+      this.primeContainers(workingDirectory).catch(console.error);
 
       // Get container from pool or create a new one immediately
       const containerSession = await this.getPoolContainer(sessionId, workingDirectory);
@@ -858,12 +918,30 @@ export class DockerContainerBackend implements ContainerBackend {
   private readonly sandboxBinDir = '/root/.aglit-sandbox/bin';
   private startPromise: Promise<void> | null = null;
   private readonly codexHomeDir = path.join(os.homedir(), '.codex');
+  private readonly customImage = 'aglit-alpine:latest';
 
   private ensureCodexHome(): void {
     try {
       fs.mkdirSync(this.codexHomeDir, { recursive: true });
     } catch {
       // ignore errors ensuring codex dir
+    }
+  }
+
+  private async ensureCustomImage(): Promise<void> {
+    try {
+      // Check if image already exists
+      await execAsync(`docker image inspect ${this.customImage}`);
+      return; // Image exists, nothing to do
+    } catch {
+      // Image doesn't exist, build it
+      console.log(`🏗️  [DockerBackend] Building custom image ${this.customImage}...`);
+      const buildStart = Date.now();
+
+      // Build image using inline Dockerfile
+      const buildCmd = `printf 'FROM alpine:latest\\nRUN apk add --no-cache bash coreutils findutils grep util-linux file nodejs npm\\nCMD ["tail", "-f", "/dev/null"]' | docker build -t ${this.customImage} -`;
+      await execAsync(buildCmd);
+      console.log(`✅ [DockerBackend] Built custom image in ${Date.now() - buildStart}ms`);
     }
   }
 
@@ -995,6 +1073,9 @@ export class DockerContainerBackend implements ContainerBackend {
           }
         }
       }
+
+      // Ensure custom image exists
+      await this.ensureCustomImage();
     } catch (error) {
       console.warn('⚠️ [DockerBackend] Failed to initiate Docker startup:', error);
     }
@@ -1014,12 +1095,15 @@ export class DockerContainerBackend implements ContainerBackend {
     }
   }
 
-  private async prewarmContainers(workingDirectory: string): Promise<void> {
+  public async primeContainers(workingDirectory: string): Promise<void> {
+    // Ensure backend is started and custom image is built
+    await this.start();
+
     const currentPoolSize = this.containerPool.size;
     const containersToCreate = Math.max(0, this.poolSize - currentPoolSize);
     if (containersToCreate === 0) return;
 
-    console.log(`🔥 [DockerBackend] Pre-warming ${containersToCreate} containers for pool`);
+    console.log(`🔥 [DockerBackend] Priming ${containersToCreate} containers for pool`);
     await Promise.all(new Array(containersToCreate).fill(0).map(() => this.createPoolContainer(workingDirectory)));
     console.log(`✅ [DockerBackend] Pool now has ${this.containerPool.size} ready containers`);
   }
@@ -1041,6 +1125,7 @@ export class DockerContainerBackend implements ContainerBackend {
         anthropicDir,
         claudeCliPath,
         codexCliPath,
+        userDataDir,
       } = shared;
 
       if (!fs.existsSync(claudeCliPath)) {
@@ -1061,18 +1146,18 @@ export class DockerContainerBackend implements ContainerBackend {
         'docker run -d',
         '--name', containerId,
         '-v', `${workingDirectory}:/workspace:rw`,
-        '-v', `${claudeConfigPath}:/root/.claude.json:rw`,
+        '-v', `${claudeConfigPath}:/root/.claude.json:ro`,
         '-v', `${anthropicDir}:/root/.anthropic:rw`,
         // Don't mount Codex config dirs - containers should have isolated Codex configs
         // The MCP bridge writes container-specific config via writeCodexConfigToContainer
         // '-v', `${codexHomeDir}:/root/.codex:rw`,
         // '-v', `${codexConfigDir}:/root/.config/codex:rw`,
+        '-v', `${userDataDir}:/root/.aglit-ai:rw`,
         '-v', `${claudeCliDir}:/usr/local/claude-cli:ro`,
         '-v', `${codexCliDir}:/usr/local/codex-cli:ro`,
         '--tmpfs', '/tmp:rw,size=50m',
         '-w /',
-        'alpine:latest',
-        'sh -c "apk add --no-cache bash coreutils findutils grep util-linux file nodejs npm >/dev/null 2>&1 && exec tail -f /dev/null"'
+        this.customImage
       ];
 
 
@@ -1087,6 +1172,21 @@ export class DockerContainerBackend implements ContainerBackend {
       }
 
       await execAsync(dockerCommand.join(' '));
+
+      // Create CLI symlinks in pool container
+      const claudeCliBasename = path.basename(claudeCliPath);
+      const codexCliBasename = path.basename(codexCliPath);
+      const symlinkCommands = [
+        `[ -f /usr/local/claude-cli/${claudeCliBasename} ] && ln -sf /usr/local/claude-cli/${claudeCliBasename} /usr/local/bin/claude`,
+        `[ -f /usr/local/codex-cli/${codexCliBasename} ] && ln -sf /usr/local/codex-cli/${codexCliBasename} /usr/local/bin/codex`
+      ].join(' && ');
+
+      try {
+        await execAsync(`docker exec ${containerId} /bin/sh -lc ${JSON.stringify(symlinkCommands)}`);
+        console.log(`🔗 [DockerBackend] Created CLI symlinks in pool container ${containerId}`);
+      } catch (error) {
+        console.warn(`⚠️ [DockerBackend] Failed to create CLI symlinks for pool container ${containerId}:`, error);
+      }
 
       const containerSession: ContainerSession = {
         sessionId: '',
@@ -1141,7 +1241,7 @@ export class DockerContainerBackend implements ContainerBackend {
       this.containerPool.delete(container.containerId);
 
       console.log(`♻️ [DockerBackend] Reused pool container ${container.containerId} for session ${sessionId}`);
-      this.prewarmContainers(workingDirectory).catch(console.error);
+      this.primeContainers(workingDirectory).catch(console.error);
 
       return container;
     }
@@ -1214,8 +1314,7 @@ export class DockerContainerBackend implements ContainerBackend {
       '-v', `${codexCliDir}:/usr/local/codex-cli:ro`,
       '--tmpfs', '/tmp:rw,size=50m',
       '-w /',
-      'alpine:latest',
-      'sh -c "apk add --no-cache bash coreutils findutils grep util-linux file nodejs npm >/dev/null 2>&1 && exec tail -f /dev/null"'
+      this.customImage
     ];
 
     if (codexVendorDir && fs.existsSync(codexVendorDir)) {
@@ -1281,7 +1380,7 @@ export class DockerContainerBackend implements ContainerBackend {
     const criticalBins = ['node', 'npm', 'bash'];
     await this.waitForBinaries(containerId, criticalBins);
 
-    const commands = Array.from(new Set((securityOptions?.allowedCommands || []).map(cmd => cmd.trim()).filter(Boolean).concat(['bash', 'node', 'npm', 'claude', 'codex', 'aglit'])));
+    const commands = Array.from(new Set((securityOptions?.allowedCommands || []).map(cmd => cmd.trim()).filter(Boolean).concat(['bash', 'node', 'npm'])));
     const commandList = commands.join(' ');
     const safeSandboxPath = this.sandboxBinDir.replace(/'/g, "'\\''");
     const script = `mkdir -p '${safeSandboxPath}' && rm -f '${safeSandboxPath}'/* && for cmd in ${commandList}; do path=$(command -v "$cmd" 2>/dev/null) || continue; ln -sf "$path" '${safeSandboxPath}'/"$cmd"; done && chmod -R 755 '${safeSandboxPath}'`;
@@ -1305,11 +1404,11 @@ export class DockerContainerBackend implements ContainerBackend {
     }
   }
 
-  async createSession(sessionId: string, workingDirectory: string, securityOptions?: ContainerSecurityOptions): Promise<ContainerSession> {
+  async createSession(sessionId: string, workingDirectory: string, securityOptions?: ContainerSecurityOptions, profileId?: string, profileVersion?: number): Promise<ContainerSession> {
     const startTime = Date.now();
 
     try {
-      this.prewarmContainers(workingDirectory).catch(console.error);
+      this.primeContainers(workingDirectory).catch(console.error);
       const containerSession = await this.getPoolContainer(sessionId, workingDirectory);
       await this.configureCommandAllowlist(containerSession.containerId, securityOptions);
 
@@ -1640,6 +1739,11 @@ export class ContainerBackendManager {
       return backend;
     }
     return null;
+  }
+
+  async primeContainers(workingDirectory: string, runtime?: ContainerRuntime): Promise<void> {
+    const backend = await this.getBackend(runtime);
+    await backend.primeContainers(workingDirectory);
   }
 
   async cleanup(): Promise<void> {

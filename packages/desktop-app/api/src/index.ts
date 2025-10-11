@@ -7,13 +7,15 @@ import 'reflect-metadata';
 // Export main routers
 export { createAgentRouter } from './routers/agent-router';
 export { createBrowserProfileRouter } from './routers/browser-profile-router';
-export { createProviderInvocationRouter } from './routers/provider-invocation-router';
-export { killProviderInvocation } from './services/provider/provider-invocation-service';
 export { createGeminiRouter } from './routers/gemini-router';
-export { createMCPHttpRouter } from './routers/mcp-http-router';
+export { createProviderInvocationRouter } from './routers/provider-invocation-router';
+export { createRemoteAccessMCPHttpRouter as createMCPHttpRouter } from './routers/remote-access-mcp-http-router';
+export { killProviderInvocation } from './services/provider/provider-invocation-service';
 // MCP SDK OAuth integration completed - files removed
-export { createRemoteAccessRouter } from './routers/remote-access-router';
 export { createRemoteAccessServer, startRemoteAccessServer } from './remote-access-server';
+export { createRemoteAccessRouter, getMCPRouterManager } from './routers/remote-access-router';
+// Deprecated - kept for rollback capability
+export { createRemoteAccessChatRouter } from './routers/remote-access-chat-router';
 export { createSessionHistoryRouter } from './routers/sessions-router';
 export { createSetupRouter } from './routers/setup-router';
 export { createSubscriptionRouter } from './routers/subscription-router';

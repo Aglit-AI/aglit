@@ -242,7 +242,8 @@ const buildAgentEnhancementPrompt = ({
     },
     securityConfig: securityConfig ?? agent.securityConfig,
     remoteAccess: {
-      enabled: agent.remoteAccessEnabled,
+      mcpEnabled: agent.remoteMcpEnabled,
+      chatEnabled: agent.remoteChatEnabled,
       domain: agent.remoteAccessDomain,
     },
     enabledTools,
@@ -544,7 +545,7 @@ export function AgentsPage() {
         toolIds: normalizeToolNames(toolIds),
         description: agent.shortDescription || agent.systemPrompt || 'No description available',
         createdAt: agent.createdAt || new Date().toISOString(),
-        isActive: agent.remoteAccessEnabled ?? false,
+        isActive: (agent.remoteMcpEnabled || agent.remoteChatEnabled) ?? false,
         tags: categoryTags,
       } as AgentListItem;
     });
@@ -663,7 +664,7 @@ export function AgentsPage() {
   const currentAgentStatus = useAgentStatusStore(state =>
     currentAgentId ? state.getAgentStatus(currentAgentId) : null
   );
-  const remoteAccessEnabled = currentAgentStatus?.remoteAccessEnabled || false;
+  const remoteAccessEnabled = (currentAgentStatus?.remoteMcpEnabled || currentAgentStatus?.remoteChatEnabled) || false;
 
   // Refresh status when current agent changes
   useEffect(() => {

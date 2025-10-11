@@ -272,10 +272,12 @@ h6 {
 @keyframes pulse-glow {
   0%,
   100% {
-    box-shadow: 0 0 24px rgba(37, 99, 235, 0.35);
+    box-shadow: 0 0 28px rgba(59, 130, 246, 0.55);
+    transform: scale(1);
   }
   50% {
-    box-shadow: 0 0 48px rgba(56, 189, 248, 0.45);
+    box-shadow: 0 0 52px rgba(56, 189, 248, 0.75), 0 0 80px rgba(59, 130, 246, 0.4);
+    transform: scale(1.05);
   }
 }
 
@@ -372,7 +374,7 @@ h6 {
 }
 
 .animate-pulse-glow {
-  animation: pulse-glow 2s ease-in-out infinite;
+  animation: pulse-glow 1.5s ease-in-out infinite;
 }
 
 .animate-gradient {
