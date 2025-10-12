@@ -26,8 +26,7 @@
     "@anthropic-ai/claude-code": "^2.0.14",
     "@types/multer": "^2.0.0",
     "commitlint": "^20.1.0",
-    "multer": "^2.0.2",
-    "node-pty": "^1.0.0"
+    "multer": "^2.0.2"
   },
   "devDependencies": {
     "@commitlint/cli": "^20.1.0",

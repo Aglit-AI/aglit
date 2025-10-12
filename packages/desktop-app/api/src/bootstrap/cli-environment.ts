@@ -59,9 +59,8 @@ let initializationPromise: Promise<CliBootstrapServices> | null = null;
 function registerSingleton<T>(token: string, instance: T): void {
   if (!container.isRegistered(token)) {
     container.registerInstance(token, instance);
-  } else {
-    container.registerInstance(token, instance);
   }
+  // If already registered, don't re-register to avoid conflicts
 }
 
 async function ensureRemoteAccessStub(): Promise<void> {
