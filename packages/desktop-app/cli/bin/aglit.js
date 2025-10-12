@@ -15,7 +15,6 @@ const { execSync, spawn } = require('child_process');
 //
 // This ensures:
 // - CLI and Electron app use the same Node version (v22.18.0, MODULE_VERSION 127)
-// - node-pty native addon (built by electron-rebuild) works for both
 // - No version mismatches between CLI and packaged app
 
 // Re-exec with Electron's Node.js if not already using it
@@ -45,7 +44,7 @@ function getElectronNodePath() {
     process.execPath !== electronNodePath &&
     !process.env.AGLIT_USING_ELECTRON_NODE
   ) {
-    // Re-exec with Electron's Node.js
+    // Re-exec with Electron's Node.js - don't print version warning from original process
     process.env.AGLIT_USING_ELECTRON_NODE = '1';
     const child = spawn(electronNodePath, [__filename, ...process.argv.slice(2)], {
       stdio: 'inherit',
@@ -53,6 +52,17 @@ function getElectronNodePath() {
     });
     child.on('exit', code => process.exit(code || 0));
     return;
+  }
+  
+  // Only run version check if we're NOT re-execing (i.e., we're the final process)
+  const nodeVersion = process.version;
+  const requiredVersion = 'v22.18.0';
+  
+  if (nodeVersion !== requiredVersion) {
+    console.warn(
+      `⚠️  Warning: Running with Node.js ${nodeVersion}, but project requires ${requiredVersion}`
+    );
+    console.warn('   Consider using the bundled Node.js or updating your system Node.js version');
   }
 })();
 
@@ -110,9 +120,15 @@ const extraModulePaths = [];
 const workspaceRoot = process.env.AGLIT_AI_PATH;
 
 if (workspaceRoot) {
-  // Add CLI package node_modules first (highest priority for commander v12)
+  // FORCE: Add Electron app node_modules FIRST to use properly compiled native modules
+  const electronAppNodeModules = path.join(workspaceRoot, 'packages', 'desktop-app', 'node_modules');
+  if (fs.existsSync(electronAppNodeModules)) {
+    extraModulePaths.push(electronAppNodeModules);
+  }
+  
+  // Add CLI package node_modules
   extraModulePaths.push(path.join(workspaceRoot, 'packages', 'cli', 'node_modules'));
-  // Then workspace root node_modules
+  // Then workspace root node_modules (lower priority now)
   extraModulePaths.push(path.join(workspaceRoot, 'node_modules'));
   const workspaceParent = path.dirname(workspaceRoot);
   extraModulePaths.push(path.join(workspaceRoot, 'packages'));
@@ -158,16 +174,6 @@ function getNodeExecutablePath() {
   return process.execPath;
 }
 
-// Ensure we're using the correct Node.js version
-const nodeVersion = process.version;
-const requiredVersion = 'v22.18.0';
-
-if (nodeVersion !== requiredVersion) {
-  console.warn(
-    `⚠️  Warning: Running with Node.js ${nodeVersion}, but project requires ${requiredVersion}`
-  );
-  console.warn('   Consider using the bundled Node.js or updating your system Node.js version');
-}
 
 // Load and execute the main CLI logic
 try {

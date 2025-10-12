@@ -37,7 +37,6 @@
     "commitlint": "^20.1.0",
     "hono": "^4.9.8",
     "multer": "^2.0.2",
-    "node-pty": "^1.0.0",
     "stripe": "^17.5.0"
   },
   "devDependencies": {

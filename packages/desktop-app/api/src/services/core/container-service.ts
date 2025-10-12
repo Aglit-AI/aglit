@@ -905,6 +905,12 @@ export class PodmanContainerBackend implements ContainerBackend {
   }
 
   private async enforceContainerRetentionLimit(): Promise<void> {
+    // Skip retention limit enforcement when pooling is disabled for security
+    if (this.poolSize === 0) {
+      console.log('🔒 [Backend] Skipping retention limit enforcement - pooling disabled for security');
+      return;
+    }
+
     const limit = Math.max(this.poolSize, this.retentionLimit);
     if (limit <= 0) {
       return;
@@ -1721,6 +1727,12 @@ export class DockerContainerBackend implements ContainerBackend {
   }
 
   private async enforceContainerRetentionLimit(): Promise<void> {
+    // Skip retention limit enforcement when pooling is disabled for security
+    if (this.poolSize === 0) {
+      console.log('🔒 [Backend] Skipping retention limit enforcement - pooling disabled for security');
+      return;
+    }
+
     const limit = Math.max(this.poolSize, this.retentionLimit);
     if (limit <= 0) {
       return;

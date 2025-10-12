@@ -21,6 +21,11 @@ const filesToCopy = [
     source: path.join(packageDir, 'scripts', 'install-podman.js'),
     target: path.join(runtimeScriptsDir, 'install-podman.js'),
   },
+  // API scripts
+  {
+    source: path.join(packageDir, 'api', 'scripts', 'whisper_transcribe.py'),
+    target: path.join(runtimeScriptsDir, 'whisper_transcribe.py'),
+  },
   // Root-level utilities that runtime code requires at execution time
   {
     source: path.join(projectRoot, 'scripts', 'install-cloudflared.js'),
@@ -29,6 +34,14 @@ const filesToCopy = [
   {
     source: path.join(projectRoot, 'scripts', 'install-python.js'),
     target: path.join(runtimeScriptsDir, 'install-python.js'),
+  },
+  {
+    source: path.join(projectRoot, 'scripts', 'install-ffmpeg.js'),
+    target: path.join(runtimeScriptsDir, 'install-ffmpeg.js'),
+  },
+  {
+    source: path.join(projectRoot, 'scripts', 'install-whisper.js'),
+    target: path.join(runtimeScriptsDir, 'install-whisper.js'),
   },
 ];
 

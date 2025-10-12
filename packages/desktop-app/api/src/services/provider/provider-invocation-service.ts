@@ -34,6 +34,7 @@ export interface ProviderInvocationRequest {
   sessionId: string;
   sessionPath: string;
   prompt?: string;
+  launchInteractiveTerminal?: boolean;
   agentConfig?: AgentConfig | null;
   providerArgs?: string[];
   additionalEnv?: Record<string, string>;
@@ -49,7 +50,6 @@ export interface ProviderInvocationHandle {
   kill: (signal?: NodeJS.Signals) => void;
   cleanup: () => Promise<void>;
   pid?: number;
-  usePty: boolean;
   displayCommand: string;
   requiresContainer: boolean;
   write?: (chunk: string) => void;
@@ -214,7 +214,6 @@ export function killProcessBySessionId(sessionId: string | undefined, signal: No
 @injectable()
 export class ProviderInvocationService {
   private containerOverrideLogged = false;
-  private warnedAboutMissingNodePty = false;
   private readonly codexAdapter: CodexAdapter;
   private readonly claudeAdapter: ClaudeAdapter;
 
@@ -308,7 +307,7 @@ export class ProviderInvocationService {
       bridgeHostList
     } = params;
 
-    const { provider, agentId, sessionId, sessionPath, prompt } = request;
+    const { provider, agentId, sessionId, sessionPath, prompt, launchInteractiveTerminal } = request;
     const providerArgs = request.providerArgs ?? [];
 
     const adapter = this.getProviderAdapter(provider);
@@ -316,7 +315,9 @@ export class ProviderInvocationService {
     const commandSpec = adapter.getCommandSpec(requirement.useContainer, nodeExecutable, sanitized);
     const { commandExecutable, commandArgs } = commandSpec;
     const isInteractive = sanitized.isInteractive;
-    const interactivePreferred = sanitized.interactivePreferred;
+    const terminalCommand = [commandExecutable, ...commandArgs]
+      .map(arg => (arg.includes(' ') ? `"${arg}"` : arg))
+      .join(' ');
     const hostHomeDir = os.homedir();
 
     const requiresBridge = provider === 'claude' || provider === 'codex';
@@ -387,6 +388,20 @@ export class ProviderInvocationService {
       // using adapter.writeConfigToContainer() method (see below)
     }
 
+    if (isInteractive && !requirement.useContainer) {
+      const hostHandle = this.startHostInteractiveSession({
+        provider,
+        commandExecutable,
+        commandArgs,
+        cwd,
+        env: invocationEnv,
+        bridgeHandle
+      });
+      return hostHandle;
+    }
+
+    const shouldLaunchTerminal = Boolean(launchInteractiveTerminal) && process.env.AGLIT_INTERACTIVE_TERMINAL_LAUNCHED !== '1';
+
     if (requirement.useContainer) {
       const containerEnvBase: NodeJS.ProcessEnv = {
         ...invocationEnv,
@@ -402,7 +417,7 @@ export class ProviderInvocationService {
           agentId,
           cwd,
           requirement
-        }, bridgeEnvForContainer);
+        }, bridgeEnvForContainer, true);
 
         const containerRuntime = terminalSession.containerSession?.runtime ?? requirement.runtime;
         const containerId = terminalSession.containerSession!.containerId;
@@ -432,7 +447,6 @@ export class ProviderInvocationService {
           }
         );
 
-        const allocateContainerTty = this.shouldAllocateContainerTty(provider, isInteractive);
         const envForContainerBase: NodeJS.ProcessEnv = {
           ...terminalSession.environmentVariables,
           ...containerEnvBase,
@@ -474,14 +488,34 @@ export class ProviderInvocationService {
         }
 
         const envForContainer = this.prepareContainerEnvironment(envForContainerBase);
+
+        if (isInteractive && shouldLaunchTerminal) {
+          const interactiveEnv = this.filterStringEnv(envForContainer);
+
+          await this.ensureTerminalContainerSession(
+            { sessionId, agentId, cwd, requirement },
+            bridgeEnvForContainer,
+            false,
+            {
+              autoRunCommand: terminalCommand,
+              environmentVariables: interactiveEnv
+            }
+          );
+
+          process.env.AGLIT_INTERACTIVE_TERMINAL_LAUNCHED = '1';
+
+          return this.createInteractiveTerminalHandle({
+            provider,
+            displayCommand: `${containerRuntime} exec -it ${containerId} ${terminalCommand}`,
+            bridgeHandle
+          });
+        }
+
         const envArgs = this.buildEnvArgs(envForContainer);
 
         const execArgs = ['exec'];
-        if (isInteractive) {
+        if (isInteractive && launchInteractiveTerminal) {
           execArgs.push('-i');
-        }
-        if (allocateContainerTty) {
-          execArgs.push('-t');
         }
         execArgs.push(...envArgs);
         execArgs.push('-w', '/workspace');
@@ -510,7 +544,6 @@ export class ProviderInvocationService {
           args: execArgs,
           env: process.env,
           cwd,
-          usePty: allocateContainerTty,
           displayCommand,
           cleanupFn: cleanup,
           terminateFn: terminate,
@@ -570,7 +603,6 @@ export class ProviderInvocationService {
       args: commandArgs,
       env: hostEnv,
       cwd,
-      usePty: isInteractive,
       displayCommand,
       cleanupFn: async () => {
         if (bridgeHandle) {
@@ -614,7 +646,8 @@ export class ProviderInvocationService {
     requirement: ContainerRequirement,
     cwd: string,
     sessionId: string,
-    extraEnv?: Record<string, string>
+    extraEnv?: Record<string, string>,
+    headless: boolean = true
   ): TerminalSecurityOptions {
     const settings = requirement.settings ?? null;
 
@@ -633,7 +666,7 @@ export class ProviderInvocationService {
       allowedReadDirectories: clone(settings?.allowedReadDirectories),
       allowedWriteDirectories: clone(settings?.allowedWriteDirectories),
       environmentVariables: undefined,
-      headless: true
+      headless
     };
 
     const userDataDir = PathManager.getUserDataPath();
@@ -694,9 +727,12 @@ export class ProviderInvocationService {
     agentId: string;
     cwd: string;
     requirement: ContainerRequirement;
-  }, extraEnv?: Record<string, string>): Promise<TerminalSession> {
+  }, extraEnv?: Record<string, string>, headless = true, overrides?: Partial<TerminalSecurityOptions>): Promise<TerminalSession> {
     const { sessionId, agentId, cwd, requirement } = params;
-    const terminalOptions = this.buildTerminalSecurityOptions(requirement, cwd, sessionId, extraEnv);
+    const terminalOptions = this.buildTerminalSecurityOptions(requirement, cwd, sessionId, extraEnv, headless);
+    if (overrides) {
+      Object.assign(terminalOptions, overrides);
+    }
     const session = await this.terminalService.getOrCreateSession(sessionId, terminalOptions, agentId);
     if (!session.containerSession) {
       throw new Error('Failed to acquire container session from TerminalService.');
@@ -770,7 +806,6 @@ export class ProviderInvocationService {
     args: string[];
     env: NodeJS.ProcessEnv;
     cwd: string;
-    usePty: boolean;
     displayCommand: string;
     cleanupFn: () => Promise<void>;
     terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
@@ -782,7 +817,6 @@ export class ProviderInvocationService {
       args,
       env,
       cwd,
-      usePty,
       displayCommand,
       cleanupFn,
       terminateFn,
@@ -793,7 +827,7 @@ export class ProviderInvocationService {
 
     if (process.env.AGLIT_DEBUG_CLI === '1') {
       console.log(
-        `[ProviderInvocationService] spawnInvocation -> provider=${provider}, usePty=${usePty}, requiresContainer=${requiresContainer}, command=${displayCommand}`
+        `[ProviderInvocationService] spawnInvocation -> provider=${provider}, requiresContainer=${requiresContainer}, command=${displayCommand}`
       );
     }
 
@@ -861,161 +895,75 @@ export class ProviderInvocationService {
     let write: ((chunk: string) => void) | undefined;
     let resize: ((dimensions: { cols: number; rows: number }) => void) | undefined;
 
-    let effectiveUsePty = usePty;
-    let pty: any = null;
-    if (effectiveUsePty) {
-      try {
-        pty = require('node-pty');
-      } catch (error) {
-        effectiveUsePty = false;
-        console.warn('[ProviderInvocationService] node-pty unavailable, falling back to stdio pipes:', error instanceof Error ? error.message : error);
-      }
+    const child = spawn(command, args, {
+      cwd,
+      env: effectiveEnv,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    const pid = child.pid ?? undefined;
+
+    const respondToCursor = child.stdin
+      ? createCursorResponder(
+          (payload: string) => {
+            try {
+              child.stdin!.write(payload);
+            } catch (error) {
+              if (process.env.AGLIT_DEBUG_CLI === '1') {
+                console.warn('⚠️ [ProviderInvocationService] Failed to write stdio cursor reply:', error);
+              }
+            }
+          },
+          'stdio'
+        )
+      : (_chunk: string | Buffer) => {};
+
+    if (child.stdout) {
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string | Buffer) => {
+        respondToCursor(chunk);
+        stdoutEmitter.emit('data', typeof chunk === 'string' ? chunk : chunk.toString());
+      });
     }
 
-    if (effectiveUsePty && pty) {
-      const cols = Number(process.stdout?.columns) || Number(process.env.COLUMNS) || 120;
-      const rows = Number(process.stdout?.rows) || Number(process.env.LINES) || 30;
-
-      const ptyProcess = pty.spawn(command, args, {
-        cwd,
-        env: effectiveEnv,
-        cols,
-        rows,
-        name: 'xterm-256color',
+    if (child.stderr) {
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk: string | Buffer) => {
+        stderrEmitter.emit('data', chunk.toString());
       });
+    }
 
-      const respondToCursor = createCursorResponder(
-        (payload: string) => {
-          try {
-            ptyProcess.write(payload);
-          } catch (error) {
-            if (process.env.AGLIT_DEBUG_CLI === '1') {
-              console.warn('⚠️ [ProviderInvocationService] Failed to write PTY cursor reply:', error);
-            }
-          }
-        },
-        'pty'
-      );
+    child.on('error', (error: Error) => {
+      stderrEmitter.emit('data', error.message);
+      handleExit(null, null);
+      exitEmitter.emit('error', error);
+    });
 
-      ptyProcess.onData((chunk: string) => {
-        respondToCursor(chunk);
-        stdoutEmitter.emit('data', chunk);
-      });
+    child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
+      handleExit(code, signal);
+    });
 
-      ptyProcess.onExit(({ exitCode, signal }: { exitCode: number; signal: number | string }) => {
-        const normalizedSignal = typeof signal === 'string' ? (signal as NodeJS.Signals) : null;
-        handleExit(typeof exitCode === 'number' ? exitCode : null, normalizedSignal);
-      });
+    const kill = (signal?: NodeJS.Signals) => {
+      try {
+        child.kill(signal);
+      } catch (error) {
+        console.warn('⚠️ [ProviderInvocationService] Failed to kill process:', error);
+      }
+      void terminateFn(signal);
+    };
 
-      ptyProcess.on('error', (error: Error) => {
-        stderrEmitter.emit('data', error.message);
-        handleExit(null, null);
-        exitEmitter.emit('error', error);
-      });
-
-      kill = (signal?: NodeJS.Signals) => {
-        try {
-          ptyProcess.kill(signal);
-        } catch (error) {
-          console.warn('⚠️ [ProviderInvocationService] Failed to kill PTY process:', error);
-        }
-        void terminateFn(signal);
-      };
-
+    if (child.stdin) {
+      child.stdin.setDefaultEncoding?.('utf8');
       write = (chunk: string) => {
+        if (!child.stdin || child.stdin.destroyed) {
+          return;
+        }
         try {
-          if (process.env.AGLIT_DEBUG_CLI === '1') {
-            console.error(`[DEBUG] PTY write: ${JSON.stringify(chunk.slice(0, 50))}`);
-          }
-          ptyProcess.write(chunk);
+          child.stdin.write(chunk);
         } catch (error) {
-          console.warn('⚠️ [ProviderInvocationService] Failed to write to PTY process:', error);
+          console.warn('⚠️ [ProviderInvocationService] Failed to write to process stdin:', error);
         }
       };
-
-      resize = ({ cols: nextCols, rows: nextRows }: { cols: number; rows: number }) => {
-        try {
-          const sanitizedCols = Math.max(1, Math.floor(nextCols));
-          const sanitizedRows = Math.max(1, Math.floor(nextRows));
-          if (typeof ptyProcess.resize === 'function') {
-            ptyProcess.resize(sanitizedCols, sanitizedRows);
-          }
-        } catch (error) {
-          console.warn('⚠️ [ProviderInvocationService] Failed to resize PTY process:', error);
-        }
-      };
-      pid = ptyProcess.pid ?? undefined;
-    } else {
-      const child = spawn(command, args, {
-        cwd,
-        env: effectiveEnv,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-
-      pid = child.pid ?? undefined;
-
-      const respondToCursor = child.stdin
-        ? createCursorResponder(
-            (payload: string) => {
-              try {
-                child.stdin!.write(payload);
-              } catch (error) {
-                if (process.env.AGLIT_DEBUG_CLI === '1') {
-                  console.warn('⚠️ [ProviderInvocationService] Failed to write stdio cursor reply:', error);
-                }
-              }
-            },
-            'stdio'
-          )
-        : (_chunk: string | Buffer) => {};
-
-      if (child.stdout) {
-        child.stdout.setEncoding('utf8');
-        child.stdout.on('data', (chunk: string | Buffer) => {
-          respondToCursor(chunk);
-          stdoutEmitter.emit('data', typeof chunk === 'string' ? chunk : chunk.toString());
-        });
-      }
-
-      if (child.stderr) {
-        child.stderr.setEncoding('utf8');
-        child.stderr.on('data', (chunk: string | Buffer) => {
-          stderrEmitter.emit('data', chunk.toString());
-        });
-      }
-
-      child.on('error', (error: Error) => {
-        stderrEmitter.emit('data', error.message);
-        handleExit(null, null);
-        exitEmitter.emit('error', error);
-      });
-
-      child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
-        handleExit(code, signal);
-      });
-
-      kill = (signal?: NodeJS.Signals) => {
-        try {
-          child.kill(signal);
-        } catch (error) {
-          console.warn('⚠️ [ProviderInvocationService] Failed to kill process:', error);
-        }
-        void terminateFn(signal);
-      };
-
-      if (child.stdin) {
-        child.stdin.setDefaultEncoding?.('utf8');
-        write = (chunk: string) => {
-          if (!child.stdin || child.stdin.destroyed) {
-            return;
-          }
-          try {
-            child.stdin.write(chunk);
-          } catch (error) {
-            console.warn('⚠️ [ProviderInvocationService] Failed to write to process stdin:', error);
-          }
-        };
-      }
     }
 
     return {
@@ -1028,7 +976,6 @@ export class ProviderInvocationService {
       kill,
       cleanup,
       pid,
-      usePty: effectiveUsePty,
       displayCommand,
       onError: (listener: (error: Error) => void) => {
         exitEmitter.on('error', listener);
@@ -1603,28 +1550,128 @@ export class ProviderInvocationService {
     };
   }
 
-  private shouldAllocateContainerTty(provider: ProviderIdentifier, requested: boolean): boolean {
-    const forceTty = process.env.AGLIT_FORCE_CONTAINER_TTY === '1';
-
-    if (!requested && !forceTty) {
-      return false;
-    }
-
-    try {
-      require.resolve('node-pty');
-    } catch {
-      if (!this.warnedAboutMissingNodePty) {
-        console.warn('[ProviderInvocationService] PTY requested but node-pty is unavailable; falling back to stdio mode.');
-        this.warnedAboutMissingNodePty = true;
+  private filterStringEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+    const result: Record<string, string> = {};
+    for (const [key, value] of Object.entries(env)) {
+      if (typeof value === 'string') {
+        result[key] = value;
       }
-      return false;
     }
+    return result;
+  }
 
-    if (forceTty) {
-      return true;
-    }
+  private createInteractiveTerminalHandle(params: {
+    provider: ProviderIdentifier;
+    displayCommand: string;
+    bridgeHandle: McpBridgeHandle | null;
+  }): ProviderInvocationHandle {
+    const { provider, displayCommand, bridgeHandle } = params;
+    const stdoutEmitter = new EventEmitter();
+    const stderrEmitter = new EventEmitter();
+    const exitEmitter = new EventEmitter();
+    let cleaned = false;
 
-    return true;
+    const cleanup = async () => {
+      if (cleaned) {
+        return;
+      }
+      cleaned = true;
+      if (bridgeHandle) {
+        await bridgeHandle.cleanup().catch(() => {});
+      }
+    };
+
+    setTimeout(() => {
+      exitEmitter.emit('exit', 0, null);
+    }, 500);
+
+    return {
+      provider,
+      stdout: stdoutEmitter,
+      stderr: stderrEmitter,
+      onExit: (listener) => {
+        exitEmitter.on('exit', listener);
+      },
+      onError: (listener) => {
+        exitEmitter.on('error', listener);
+      },
+      kill: () => {
+        void cleanup();
+      },
+      cleanup,
+      pid: undefined,
+      displayCommand,
+      requiresContainer: true,
+      write: undefined,
+      resize: undefined
+    };
+  }
+
+  private startHostInteractiveSession(params: {
+    provider: ProviderIdentifier;
+    commandExecutable: string;
+    commandArgs: string[];
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+    bridgeHandle: McpBridgeHandle | null;
+  }): ProviderInvocationHandle {
+    const { provider, commandExecutable, commandArgs, cwd, env, bridgeHandle } = params;
+    const { spawn } = require('child_process');
+    const filteredEnv = this.filterStringEnv(env);
+
+    const child = spawn(commandExecutable, commandArgs, {
+      cwd,
+      env: filteredEnv,
+      stdio: 'inherit'
+    });
+
+    const stdoutEmitter = new EventEmitter();
+    const stderrEmitter = new EventEmitter();
+    const exitEmitter = new EventEmitter();
+    let cleaned = false;
+
+    const cleanup = async () => {
+      if (cleaned) {
+        return;
+      }
+      cleaned = true;
+      if (bridgeHandle) {
+        await bridgeHandle.cleanup().catch(() => {});
+      }
+    };
+
+    child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
+      exitEmitter.emit('exit', code, signal);
+    });
+
+    child.on('error', (error: Error) => {
+      exitEmitter.emit('error', error);
+    });
+
+    return {
+      provider,
+      stdout: stdoutEmitter,
+      stderr: stderrEmitter,
+      onExit: (listener) => {
+        exitEmitter.on('exit', listener);
+      },
+      onError: (listener) => {
+        exitEmitter.on('error', listener);
+      },
+      kill: (signal?: NodeJS.Signals) => {
+        try {
+          child.kill(signal);
+        } catch {
+          /* ignore */
+        }
+      },
+      cleanup,
+      pid: child.pid ?? undefined,
+      displayCommand: `${commandExecutable} ${this.stringifyArgs(commandArgs)}`,
+      requiresContainer: false,
+      write: undefined,
+      resize: undefined
+    };
   }
 
   private stringifyArgs(args: string[]): string {

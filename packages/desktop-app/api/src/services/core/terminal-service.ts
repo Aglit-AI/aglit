@@ -680,15 +680,6 @@ export class TerminalService {
     options: TerminalSecurityOptions = {},
     agentId?: string
   ): Promise<TerminalSession> {
-    const existingSession = this.sessions.get(sessionId);
-    if (existingSession && existingSession.isActive) {
-      console.log(`🔗 [TerminalService] Reusing existing session: ${sessionId}`);
-      existingSession.lastActivity = new Date();
-      return existingSession;
-    }
-
-    console.log(`🚀 [TerminalService] Creating new terminal session: ${sessionId} (agent: ${agentId || 'default'})`);
-
     const {
       environmentVariables = {},
       executionMode = 'unrestricted',
@@ -696,13 +687,33 @@ export class TerminalService {
       profileId
     } = options;
 
+    const existingSession = this.sessions.get(sessionId);
+    if (existingSession && existingSession.isActive) {
+      console.log(`🔗 [TerminalService] Reusing existing session: ${sessionId}`);
+      existingSession.lastActivity = new Date();
+
+      if (options.environmentVariables) {
+        existingSession.environmentVariables = {
+          ...existingSession.environmentVariables,
+          ...options.environmentVariables
+        };
+      }
+
+      if (options.headless === false && existingSession.headless) {
+        await this.upgradeSessionToVisible(existingSession, sessionId, options, agentId);
+      }
+
+      return existingSession;
+    }
+
+    console.log(`🚀 [TerminalService] Creating new terminal session: ${sessionId} (agent: ${agentId || 'default'})`);
     console.log(`🔍 [TerminalService] Session options - profileId: ${profileId}, executionMode: ${executionMode}`);
     console.log(`🔍 [TerminalService] Expected Session Sandbox ID: ${DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX}`);
 
     // Security override: Force isolation for Session Sandbox profile
     let resolvedWorkingDirectory: string | undefined;
     let agentSessionDir: string | undefined;
-    
+
     if (profileId === DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX) {
       const sessionWorkspace = this.storageManager.getFullFilePath(['tmp', `session-workspace-${sessionId}`], { ensureDirectory: true });
       resolvedWorkingDirectory = this.normalizePath(sessionWorkspace);
@@ -952,6 +963,58 @@ export class TerminalService {
     } catch (error) {
       console.error(`❌ [TerminalService] Failed to create session: ${error}`);
       throw error;
+    }
+  }
+
+  private async upgradeSessionToVisible(
+    session: TerminalSession,
+    sessionId: string,
+    options: TerminalSecurityOptions,
+    agentId?: string
+  ): Promise<void> {
+    console.log(`🖥️ [TerminalService] Upgrading session to visible terminal: ${sessionId}`);
+    session.headless = false;
+
+    if (options.environmentVariables) {
+      session.environmentVariables = {
+        ...session.environmentVariables,
+        ...options.environmentVariables
+      };
+    }
+
+    if (session.executionMode === 'container') {
+      if (!session.containerSession) {
+        throw new Error('Container session not initialized for visible terminal upgrade');
+      }
+
+      const runtime = session.containerSession.runtime || options.containerRuntime || 'podman';
+      session.containerSession.runtime = runtime;
+
+      const backend = await this.containerManager.getBackend(runtime);
+      const agentName = agentId ? await this.resolveAgentName(agentId) : 'Terminal';
+
+      const securityOptions: TerminalSecurityOptions = {
+        ...options,
+        containerRuntime: runtime,
+        allowedReadDirectories: session.allowedReadDirectories,
+        allowedWriteDirectories: session.allowedWriteDirectories,
+        allowedCommands: session.allowedCommands,
+        workingDirectory: session.workingDirectory,
+        environmentVariables: session.environmentVariables,
+        headless: false
+      };
+
+      await backend.openTerminalWindow(
+        session.containerSession.containerId,
+        agentName,
+        sessionId,
+        securityOptions,
+        options.autoRunCommand
+      );
+      console.log(`✅ [TerminalService] Container terminal window opened for upgraded session: ${sessionId}`);
+    } else {
+      await this.openVisibleTerminal(session.workingDirectory, sessionId);
+      console.log(`✅ [TerminalService] Visible terminal window opened for upgraded session: ${sessionId}`);
     }
   }
 

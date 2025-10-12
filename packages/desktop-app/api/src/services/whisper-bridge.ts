@@ -9,6 +9,28 @@ const VENV_PYTHON = path.join(VENV_DIR, 'bin', 'python3');
 
 let setupPromise: Promise<void> | null = null;
 
+function resolveWhisperInstaller(): string | null {
+  const dir = __dirname;
+  const candidates = [
+    // Runtime/dist paths (for built/packaged application)
+    path.resolve(dir, '../../scripts/install-whisper.js'),
+    path.resolve(dir, '../../../scripts/install-whisper.js'),
+    path.resolve(dir, '../../../../scripts/install-whisper.js'),
+    path.resolve(dir, '../scripts/install-whisper.js'),
+    // Development paths
+    path.resolve(process.cwd(), 'scripts/install-whisper.js'),
+    path.resolve(process.cwd(), '../../../scripts/install-whisper.js'),
+  ];
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
 function resolveScriptPath(): string {
   if (process.env.WHISPER_SCRIPT) {
     return process.env.WHISPER_SCRIPT;
@@ -16,10 +38,12 @@ function resolveScriptPath(): string {
 
   const dir = __dirname;
   const candidates = [
+    // Runtime/dist paths (for built/packaged application)
     path.resolve(dir, '../../scripts/whisper_transcribe.py'),
     path.resolve(dir, '../../../scripts/whisper_transcribe.py'),
     path.resolve(dir, '../../../../scripts/whisper_transcribe.py'),
     path.resolve(dir, '../scripts/whisper_transcribe.py'),
+    // Development paths
     path.resolve(process.cwd(), 'packages/desktop-app/api/scripts/whisper_transcribe.py'),
     path.resolve(process.cwd(), 'scripts/whisper_transcribe.py'),
   ];
@@ -54,57 +78,30 @@ async function ensurePythonEnvironment(): Promise<void> {
   // Create the setup promise
   setupPromise = (async () => {
     try {
-      console.log('🔧 Setting up Python environment for Whisper...');
+      console.log('🔧 Setting up Whisper environment...');
 
-      // Find system Python
-      const systemPython = process.env.PYTHON3 || 'python3';
-
-      // Verify Python is available
-      const pythonCheck = spawnSync(systemPython, ['--version'], { encoding: 'utf8' });
-      if (pythonCheck.status !== 0) {
-        throw new Error(`Python not found. Please install Python 3.8+ (tried: ${systemPython})`);
-      }
-
-      // Create venv directory
-      fs.mkdirSync(VENV_DIR, { recursive: true });
-
-      // Create virtual environment
-      console.log('📦 Creating virtual environment...');
-      const venvResult = spawnSync(systemPython, ['-m', 'venv', VENV_DIR], {
-        encoding: 'utf8',
-        timeout: 30000
-      });
-
-      if (venvResult.status !== 0) {
-        throw new Error(`Failed to create virtual environment: ${venvResult.stderr}`);
-      }
-
-      // Install whisper
-      console.log('📥 Installing openai-whisper (this may take a few minutes)...');
-      const installResult = spawnSync(
-        VENV_PYTHON,
-        ['-m', 'pip', 'install', '--quiet', 'openai-whisper'],
-        {
+      // Try to use the installer script if available
+      const installerPath = resolveWhisperInstaller();
+      if (installerPath) {
+        console.log('📦 Using Whisper installer script...');
+        const installResult = spawnSync('node', [installerPath], {
           encoding: 'utf8',
-          timeout: 300000 // 5 minutes for installation
+          timeout: 600000, // 10 minutes for full installation
+          stdio: 'inherit' // Show output in real-time
+        });
+
+        if (installResult.status === 0) {
+          console.log('✅ Whisper installed successfully via installer script');
+          return;
+        } else {
+          console.warn('⚠️ Installer script failed, falling back to manual installation');
         }
-      );
-
-      if (installResult.status !== 0) {
-        throw new Error(`Failed to install openai-whisper: ${installResult.stderr}`);
+      } else {
+        console.log('⚠️ Installer script not found, using manual installation');
       }
 
-      // Verify installation
-      const verifyResult = spawnSync(VENV_PYTHON, ['-c', 'import whisper; print(whisper.__version__)'], {
-        encoding: 'utf8',
-        timeout: 5000
-      });
-
-      if (verifyResult.status !== 0) {
-        throw new Error(`Failed to verify whisper installation: ${verifyResult.stderr}`);
-      }
-
-      console.log('✅ Whisper Python environment ready');
+      // Fallback to manual installation (original logic)
+      await manualWhisperInstallation();
     } catch (error) {
       setupPromise = null; // Reset so it can be retried
       throw error;
@@ -112,6 +109,60 @@ async function ensurePythonEnvironment(): Promise<void> {
   })();
 
   return setupPromise;
+}
+
+async function manualWhisperInstallation(): Promise<void> {
+  console.log('🔧 Manual Whisper installation...');
+
+  // Find system Python
+  const systemPython = process.env.PYTHON3 || 'python3';
+
+  // Verify Python is available
+  const pythonCheck = spawnSync(systemPython, ['--version'], { encoding: 'utf8' });
+  if (pythonCheck.status !== 0) {
+    throw new Error(`Python not found. Please install Python 3.8+ (tried: ${systemPython})`);
+  }
+
+  // Create venv directory
+  fs.mkdirSync(VENV_DIR, { recursive: true });
+
+  // Create virtual environment
+  console.log('📦 Creating virtual environment...');
+  const venvResult = spawnSync(systemPython, ['-m', 'venv', VENV_DIR], {
+    encoding: 'utf8',
+    timeout: 30000
+  });
+
+  if (venvResult.status !== 0) {
+    throw new Error(`Failed to create virtual environment: ${venvResult.stderr}`);
+  }
+
+  // Install whisper
+  console.log('📥 Installing openai-whisper (this may take a few minutes)...');
+  const installResult = spawnSync(
+    VENV_PYTHON,
+    ['-m', 'pip', 'install', '--quiet', 'openai-whisper'],
+    {
+      encoding: 'utf8',
+      timeout: 300000 // 5 minutes for installation
+    }
+  );
+
+  if (installResult.status !== 0) {
+    throw new Error(`Failed to install openai-whisper: ${installResult.stderr}`);
+  }
+
+  // Verify installation
+  const verifyResult = spawnSync(VENV_PYTHON, ['-c', 'import whisper; print(whisper.__version__)'], {
+    encoding: 'utf8',
+    timeout: 5000
+  });
+
+  if (verifyResult.status !== 0) {
+    throw new Error(`Failed to verify whisper installation: ${verifyResult.stderr}`);
+  }
+
+  console.log('✅ Whisper Python environment ready');
 }
 
 interface WhisperInvocationOptions {
@@ -158,15 +209,22 @@ async function runPythonScript<T>(options: WhisperInvocationOptions): Promise<Wh
     });
 
     python.on('close', (code) => {
-      if (stderr.trim().length > 0) {
-        console.warn('⚠️ [WhisperBridge] Python stderr:', stderr.trim());
-      }
-
+      // Only treat stderr as warning/error if exit code is non-zero
+      // Whisper writes download progress to stderr, which is normal
       if (code !== 0 && code !== null) {
         console.warn(`⚠️ [WhisperBridge] Python exited with code ${code}`);
+        if (stderr.trim().length > 0) {
+          console.warn('⚠️ [WhisperBridge] Python stderr:', stderr.trim());
+        }
         const message = stderr.trim() || `Python exited with code ${code}`;
         resolve({ error: message });
         return;
+      }
+
+      // Success case - ignore stderr (it's likely just progress output)
+      if (stderr.trim().length > 0 && !stderr.includes('%|')) {
+        // Only log stderr if it doesn't look like progress output
+        console.log('ℹ️ [WhisperBridge] Python info:', stderr.trim());
       }
 
       const trimmed = stdout.trim();

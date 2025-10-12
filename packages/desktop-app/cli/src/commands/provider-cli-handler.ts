@@ -8,6 +8,7 @@ import { BaseCommandHandler, type HandlerOptions } from './base-handler';
  */
 export class ProviderCliHandler extends BaseCommandHandler {
   protected provider: ProviderIdentifier;
+  private interactiveTerminalLaunched = false;
 
   constructor(provider: ProviderIdentifier, options: HandlerOptions) {
     super(options);
@@ -54,8 +55,6 @@ export class ProviderCliHandler extends BaseCommandHandler {
   }
 
   async executeDirectly(): Promise<void> {
-    this.log(`Executing ${this.provider} CLI directly without agent configuration`);
-
     const oneShotPrompt = this.getOneShotPrompt();
     if (oneShotPrompt || this.autoStart) {
       await this.execute('default');
@@ -146,6 +145,8 @@ export class ProviderCliHandler extends BaseCommandHandler {
     }
 
     // Run interactive session
+    const shouldLaunchTerminal = !this.interactiveTerminalLaunched;
+
     const { code, signal } = await this.runInteractiveProviderSession({
       provider: this.provider,
       agentId,
@@ -153,8 +154,13 @@ export class ProviderCliHandler extends BaseCommandHandler {
       sessionPath,
       providerArgs: this.providerArgs,
       workingDirectory: process.cwd(),
-      additionalEnv: this.sanitizeEnv(env)
+      additionalEnv: this.sanitizeEnv(env),
+      launchInteractiveTerminal: shouldLaunchTerminal
     });
+
+    if (shouldLaunchTerminal) {
+      this.interactiveTerminalLaunched = true;
+    }
 
     if (code === 0) {
       if (this.verbose) {

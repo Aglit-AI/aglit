@@ -183,7 +183,7 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
       const systemPromptForSession = agentConfig?.systemPrompt?.trim();
 
       // Execute CLI with streaming output
-      await new Promise<void>(async (resolve) => {
+      await new Promise<void>((resolve) => {
         const { spawn } = require('child_process');
         const nodeExecutable = PathManager.getNodeExecutablePath();
         const fs = require('fs');
@@ -1487,9 +1487,6 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
 
         // Stream stderr chunks in real-time
         invocationHandle.stderr.on('data', (data: string | Buffer) => {
-          if (effectiveProvider === 'claude' && invocationHandle.usePty) {
-            return;
-          }
           const rawErrorChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
           const chunk = stripAnsi(rawErrorChunk);
 
