@@ -43,22 +43,27 @@ export default [
       '@typescript-eslint/no-explicit-any': 'warn',
       'prefer-const': 'error',
       'no-console': 'off', // Allow console for server logging
+      'no-useless-escape': 'off', // Allow escapes in bash script templates
       // Custom rules for AGLIT AI path management
       'no-restricted-syntax': [
         'error',
         {
-          selector: "BinaryExpression[operator='+'][left.type='CallExpression'][left.callee.object.name='process'][left.callee.property.name='cwd'][right.type='Literal'][right.value*='dist-electron']",
-          message: 'Use PathManager.getMCPStandalonePath() instead of process.cwd() + "dist-electron" for Electron compatibility'
+          selector:
+            "BinaryExpression[operator='+'][left.type='CallExpression'][left.callee.object.name='process'][left.callee.property.name='cwd'][right.type='Literal'][right.value*='dist-electron']",
+          message:
+            'Use PathManager.getMCPStandalonePath() instead of process.cwd() + "dist-electron" for Electron compatibility',
         },
         {
           selector: "Literal[value*='mcp-stdio-server.js']",
-          message: 'Use PathManager.getMCPStandalonePath() instead of hardcoded MCP standalone paths for compatibility'
+          message:
+            'Use PathManager.getMCPStandalonePath() instead of hardcoded MCP standalone paths for compatibility',
         },
         {
           selector: "TemplateLiteral > TemplateElement[value.raw*='dist-electron']",
-          message: 'Use PathManager.getAppInstallationPath() instead of hardcoded dist-electron paths for Electron compatibility'
-        }
-      ]
+          message:
+            'Use PathManager.getAppInstallationPath() instead of hardcoded dist-electron paths for Electron compatibility',
+        },
+      ],
     },
   },
   {

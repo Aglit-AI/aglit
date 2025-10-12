@@ -75,6 +75,7 @@ module.exports = [
       'no-var': 'error',
       'no-undef': 'off',
       'no-empty': 'off',
+      'no-useless-escape': 'off', // Allow escapes in bash script templates
 
       // Custom rules for AGLIT AI path management
       'no-restricted-syntax': [
