@@ -3518,6 +3518,7 @@ export function AgentSessionDialog({
         }
         defaultImproveStartDirectory={viewerDefaultStartDirectory}
         showImproveAgentButton={showImproveAgentButton && agentId !== 'agent-builder'}
+        isDefaultAgent={agent?.isDefault ?? false}
         hideActionButtons={isPublicChatMode}
         onApproveTool={async (toolExecutionId: string) => {
           if (!pendingToolApproval) return;
