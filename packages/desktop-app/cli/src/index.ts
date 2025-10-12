@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 
-import path from 'path';
-import { spawnSync } from 'child_process';
-import { PathManager as SharedPathManager } from '@aglit-ai/types';
+// Removed unused imports for re-exec logic
 
 import { Command } from 'commander';
 import { PathManager as CliPathManager } from './utils/path-manager';
@@ -18,55 +16,9 @@ if (!process.env.AGLIT_SUPPRESS_STORAGE_LOGS) {
   process.env.AGLIT_SUPPRESS_STORAGE_LOGS = '1';
 }
 
-function ensureEmbeddedRuntime(): void {
-  if (process.env.AGLIT_SKIP_RUNTIME_REEXEC === '1') {
-    return;
-  }
+// Removed ensureEmbeddedRuntime function - no longer needed
 
-  try {
-    const embeddedNode = SharedPathManager.getNodeExecutablePath();
-    if (!embeddedNode) {
-      return;
-    }
-
-    const currentExec = path.resolve(process.execPath);
-    const expectedExec = path.resolve(embeddedNode);
-
-    if (currentExec === expectedExec) {
-      return;
-    }
-
-    const result = spawnSync(expectedExec, [__filename, ...process.argv.slice(2)], {
-      stdio: 'inherit',
-      env: {
-        ...process.env,
-        AGLIT_SKIP_RUNTIME_REEXEC: '1'
-      }
-    });
-
-    const { status, signal, error } = result;
-
-    if (status === 0 && !signal) {
-      process.exit(0);
-    }
-
-    if (typeof status === 'number' && status > 0) {
-      process.exit(status);
-    }
-
-    if (signal) {
-      console.warn(`[Aglit CLI] Embedded runtime re-exec terminated by signal ${signal}; continuing with current Node runtime.`);
-    } else if (error) {
-      console.warn('[Aglit CLI] Embedded runtime re-exec failed:', error);
-    } else {
-      console.warn('[Aglit CLI] Embedded runtime re-exec failed unexpectedly; continuing with current Node runtime.');
-    }
-  } catch (error) {
-    console.warn('[Aglit CLI] Failed to re-execute with embedded Node runtime:', error);
-  }
-}
-
-ensureEmbeddedRuntime();
+// ensureEmbeddedRuntime(); // DISABLED: bin/aglit.js already handles runtime re-exec
 // Load reflect metadata after runtime is established
 require('./utils/ensure-reflect');
 
@@ -100,6 +52,7 @@ program
   .option('--attach <files...>', 'Attach files to the session (can specify multiple files)')
   .option('--args <args>', 'Additional arguments to pass through to the underlying CLI provider')
   .action(async (options) => {
+    console.log(`🔍 [DEBUG] CLI Action called with options:`, { agent: options.agent, provider: options.provider, oneShot: options.oneShot });
     const { agent, provider, session, verbose, dryRun, args, start, oneShot, initial, debug, attach } = options;
 
     const normalizedSessionOption = typeof session === 'string' && session.trim().length > 0
@@ -180,10 +133,12 @@ program
       });
 
       if (agent) {
+        console.log(`🔍 [DEBUG] CLI Entry - About to call handler.execute() with agent: ${agent}`);
         if (verbose) {
           embeddedLog(`🚀 [Aglit CLI] Configuring ${provider} for agent: ${agent}`);
         }
         await handler.execute(agent);
+        console.log(`🔍 [DEBUG] CLI Entry - handler.execute() completed for agent: ${agent}`);
         if (verbose) {
           embeddedLog(`✅ [Aglit CLI] Successfully configured ${provider} for agent: ${agent}`);
         }

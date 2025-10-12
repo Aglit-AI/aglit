@@ -1,34 +1,48 @@
+const path = require('path');
+
+const repoRoot = path.resolve(__dirname, '..', '..');
+
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'jsdom',
-  roots: ['<rootDir>/src', '<rootDir>/electron'],
+  rootDir: repoRoot,
+  setupFilesAfterEnv: ['<rootDir>/tests/setup.ts'],
+  roots: [
+    '<rootDir>/packages/desktop-app/src',
+    '<rootDir>/packages/desktop-app/electron',
+    '<rootDir>/tests',
+  ],
   testMatch: [
     // Unit tests (mocked dependencies) - currently none, but ready for future tests
-    '<rootDir>/src/**/*.test.+(ts|tsx|js)',
-    '<rootDir>/electron/**/*.test.+(ts|tsx|js)',
+    '<rootDir>/packages/desktop-app/src/**/*.test.+(ts|tsx|js)',
+    '<rootDir>/packages/desktop-app/electron/**/*.test.+(ts|tsx|js)',
+    '<rootDir>/tests/unit/**/*.test.+(ts|tsx|js)',
+    '<rootDir>/tests/integration/**/*.test.+(ts|tsx|js)',
   ],
   // Exclude from test runs
   testPathIgnorePatterns: [
     '/node_modules/',
-    '<rootDir>/dist-electron/',
-    '<rootDir>/dist/',
+    '<rootDir>/packages/desktop-app/dist-electron/',
+    '<rootDir>/packages/desktop-app/dist/',
+    '<rootDir>/tests/e2e/',
   ],
   transform: {
     '^.+\\.(ts|tsx)$': ['ts-jest', {
-      tsconfig: 'tsconfig.json',
+      tsconfig: path.resolve(__dirname, 'tsconfig.test.json'),
     }],
   },
   moduleNameMapper: {
-    '^@/(.*)$': '<rootDir>/src/$1',
-    '^electron/(.*)$': '<rootDir>/electron/$1',
+    '^@/(.*)$': '<rootDir>/packages/desktop-app/src/$1',
+    '^electron/(.*)$': '<rootDir>/packages/desktop-app/electron/$1',
+    '^tests/(.*)$': '<rootDir>/tests/$1',
   },
   collectCoverageFrom: [
-    'src/**/*.{ts,tsx}',
-    '!src/**/*.d.ts',
-    '!src/main.tsx',
-    '!src/vite-env.d.ts'
+    'packages/desktop-app/src/**/*.{ts,tsx}',
+    '!packages/desktop-app/src/**/*.d.ts',
+    '!packages/desktop-app/src/main.tsx',
+    '!packages/desktop-app/src/vite-env.d.ts'
   ],
-  coverageDirectory: 'coverage',
+  coverageDirectory: '<rootDir>/packages/desktop-app/coverage',
   coverageReporters: ['text', 'lcov', 'html'],
   coverageThreshold: {
     global: {
@@ -38,13 +52,13 @@ module.exports = {
       statements: 80
     },
     // Higher coverage requirements for critical components
-    './src/hooks/': {
+    'packages/desktop-app/src/hooks/': {
       branches: 90,
       functions: 90,
       lines: 90,
       statements: 90
     },
-    './src/services/': {
+    'packages/desktop-app/src/services/': {
       branches: 85,
       functions: 85,
       lines: 85,

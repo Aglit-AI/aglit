@@ -636,30 +636,54 @@ export class AgentManagementService {
     return candidateId;
   }
 
+  /**
+   * Generate a unique agent name if there are duplicates
+   * If the name exists, append "Copy" and a number (e.g. "My Agent Copy", "My Agent Copy 2")
+   */
+  private async generateUniqueName(name: string): Promise<string> {
+    const allAgents = await this.getAllAgents(true); // Include hidden agents
+    const existingNames = new Set(allAgents.map(a => a.name?.toLowerCase()));
+
+    // If name is unique, use it
+    if (!existingNames.has(name.toLowerCase())) {
+      return name;
+    }
+
+    // Try "Name Copy" first
+    let candidateName = `${name} Copy`;
+    if (!existingNames.has(candidateName.toLowerCase())) {
+      return candidateName;
+    }
+
+    // Otherwise, append a number to make it unique
+    let counter = 2;
+    candidateName = `${name} Copy ${counter}`;
+    while (existingNames.has(candidateName.toLowerCase())) {
+      counter++;
+      candidateName = `${name} Copy ${counter}`;
+    }
+
+    return candidateName;
+  }
+
   async createAgent(agentConfig: Omit<AgentConfig, 'id'> & { id?: string }): Promise<AgentConfig> {
     // Validate required name field
     if (!agentConfig.name) {
       throw new Error('Agent name is required');
     }
 
-    // Check for duplicate names (case-insensitive)
-    const allAgents = await this.getAllAgents(true); // Include hidden agents
-    const duplicateName = allAgents.find(
-      a => a.name?.toLowerCase() === agentConfig.name?.toLowerCase()
-    );
-
-    if (duplicateName) {
-      throw new Error(`An agent with the name "${agentConfig.name}" already exists. Please choose a different name.`);
-    }
+    // Generate unique name if there are duplicates
+    const uniqueName = await this.generateUniqueName(agentConfig.name);
 
     // Generate ID from name if not provided
-    const agentId = agentConfig.id || await this.generateUniqueIdFromName(agentConfig.name);
+    const agentId = agentConfig.id || await this.generateUniqueIdFromName(uniqueName);
     const now = new Date().toISOString();
     const version = this.generateVersion(agentId);
 
     const newAgent: AgentConfig = ({
       ...agentConfig,
       id: agentId,
+      name: uniqueName,
       toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext || {},
       version,
       createdAt: now,
@@ -705,7 +729,7 @@ export class AgentManagementService {
       }
     }
 
-    // Check for duplicate names if name is being updated (case-insensitive)
+    // Generate unique name if there are duplicates and name is being updated
     if (updates.name && updates.name.toLowerCase() !== existingAgent.name?.toLowerCase()) {
       const allAgents = await this.getAllAgents(true); // Include hidden agents
       const duplicateName = allAgents.find(
@@ -713,7 +737,7 @@ export class AgentManagementService {
       );
 
       if (duplicateName) {
-        throw new Error(`An agent with the name "${updates.name}" already exists. Please choose a different name.`);
+        updates.name = await this.generateUniqueName(updates.name);
       }
     }
 

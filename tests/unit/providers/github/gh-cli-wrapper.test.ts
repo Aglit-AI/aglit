@@ -3,7 +3,7 @@
  * Tests the GitHub CLI command execution and release functionality
  */
 
-import { GitHubCLIWrapper } from '../../../../electron/tools/providers/github/utils/gh-cli-wrapper';
+import { GitHubCLIWrapper } from '../../../../packages/desktop-app/api/src/services/tool/first-party-providers/github/utils/gh-cli-wrapper';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 

@@ -234,21 +234,25 @@ async function main() {
     ensureCliEmitReadiness();
     ensureApiEmitReadiness();
     await runCommand('npx', ['--yes', 'tsc', '-p', './cli/tsconfig.json'], DESKTOP_APP_DIR, 'CLI-BUILD');
-    await runCommand('npx', ['--yes', 'tsc', '-p', 'packages/desktop-app/api/tsconfig.json'], ROOT_DIR, 'API-BUILD');
+    await runCommand('npx', ['--yes', 'tsc', '-p', './api/tsconfig.json'], DESKTOP_APP_DIR, 'API-BUILD');
 
     watchers.push(
       runCommandBackground(
         'npx',
-        ['--yes', 'tsc', '-p', 'packages/desktop-app/api/tsconfig.json', '--watch'],
-        ROOT_DIR,
+        ['--yes', 'tsc', '-p', './api/tsconfig.json', '--watch'],
+        DESKTOP_APP_DIR,
         'API-WATCH',
         { failOnExit: true }
       )
     );
     await new Promise(resolve => setTimeout(resolve, 2000));
 
-    watchers.push(runCommandBackground('npm', ['run', 'dev:full', '--workspace=@aglit-ai/desktop-app'], ROOT_DIR, 'DESKTOP-DEV'));
-    watchers.push(runCommandBackground('npm', ['run', 'dev:vite', '--workspace=@aglit-ai/web-app'], ROOT_DIR, 'WEB-DEV'));
+    watchers.push(runCommandBackground('npm', ['run', 'dev:electron', '--workspace=@aglit-ai/desktop-app'], ROOT_DIR, 'DESKTOP-ELECTRON'));
+
+    // Wait for backend API (port 49117) before starting UI server
+    await new Promise(resolve => setTimeout(resolve, 3000));
+
+    watchers.push(runCommandBackground('npm', ['run', 'dev:web', '--workspace=@aglit-ai/desktop-app'], ROOT_DIR, 'DESKTOP-UI'));
     watchers.push(
       runCommandBackground(
         'npx',

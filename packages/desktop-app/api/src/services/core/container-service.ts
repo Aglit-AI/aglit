@@ -552,6 +552,8 @@ export class PodmanContainerBackend implements ContainerBackend {
       'podman run -d',
       '--name',
       containerId,
+      '--add-host',
+      'host.containers.internal:host-gateway',
       '-e',
       `AGLIT_API_URL=${resolvedApiUrl}`,
       '-v',
@@ -586,7 +588,42 @@ export class PodmanContainerBackend implements ContainerBackend {
       }
     }
 
-    await execAsync(podmanCommand.join(' '));
+    const runPodman = async () => {
+      await execAsync(podmanCommand.join(' '));
+    };
+
+    let attempts = 0;
+    const maxAttempts = 3;
+    while (true) {
+      try {
+        await runPodman();
+        break;
+      } catch (error) {
+        attempts += 1;
+        const message = error instanceof Error ? error.message : String(error);
+        if (!/quota|disk/i.test(message) || attempts >= maxAttempts) {
+          throw new Error(`Failed to create Podman container: ${message}`);
+        }
+
+        console.warn(`⚠️ [PodmanBackend] Container creation failed due to quota limits: ${message}`);
+        const reclaimed = await this.reclaimContainerDiskSpace();
+
+        if (!reclaimed) {
+          console.warn('⚠️ [PodmanBackend] No leftover containers reclaimed, running podman system prune');
+          try {
+            await execAsync('podman system prune -f --volumes');
+          } catch (pruneError) {
+            console.warn('⚠️ [PodmanBackend] podman system prune failed:', pruneError);
+          }
+        }
+
+        if (!reclaimed && attempts >= maxAttempts) {
+          throw new Error(`Failed to create Podman container after cleanup attempts: ${message}`);
+        }
+
+        console.log('🧹 [PodmanBackend] Retrying container creation after reclaiming disk space');
+      }
+    }
 
     const symlinkCommands = [
       `[ -f /usr/local/claude-cli/${claudeCliBasename} ] && ln -sf /usr/local/claude-cli/${claudeCliBasename} /usr/local/bin/claude`,
@@ -691,6 +728,79 @@ export class PodmanContainerBackend implements ContainerBackend {
       );
       throw new Error('Failed to configure container command allowlist');
     }
+  }
+
+  private async reclaimContainerDiskSpace(limit: number = 100): Promise<boolean> {
+    try {
+      const assigned = new Set(this.assignedContainers.values());
+      const { stdout } = await execAsync('podman ps -a --filter "name=terminal-" --format "{{.Names}}|{{.Created}}"');
+      const lines = stdout ? stdout.split('\n').map(line => line.trim()).filter(Boolean) : [];
+
+      const seen = new Set<string>();
+      const parsed = lines
+        .map(line => {
+          const [name, createdRaw] = line.split('|');
+          const trimmedName = (name || '').trim();
+          if (!trimmedName || seen.has(trimmedName)) {
+            return null;
+          }
+          seen.add(trimmedName);
+          return {
+            name: trimmedName,
+            createdTs: createdRaw ? Date.parse(createdRaw) : Date.now()
+          };
+        })
+        .filter(Boolean) as Array<{ name: string; createdTs: number }>;
+
+      if (parsed.length === 0) {
+        return false;
+      }
+
+      parsed.sort((a, b) => a.createdTs - b.createdTs);
+
+      let removed = 0;
+      for (const { name } of parsed) {
+        if (assigned.has(name)) {
+          continue;
+        }
+        try {
+          await execAsync(`podman rm -f ${name}`);
+          this.containerPool.delete(name);
+          this.restrictedContainers.delete(name);
+          removed += 1;
+          console.log(`🧹 [PodmanBackend] Removed leftover container ${name} to reclaim space`);
+        } catch (cleanupError) {
+          console.warn(`⚠️ [PodmanBackend] Failed to remove container ${name}:`, cleanupError);
+        }
+        if (removed >= limit) {
+          break;
+        }
+      }
+
+      if (removed < limit && this.assignedContainers.size > 0) {
+        for (const [sessionId, containerId] of Array.from(this.assignedContainers.entries())) {
+          if (removed >= limit) {
+            break;
+          }
+          try {
+            console.warn(`⚠️ [PodmanBackend] Reclaiming active container ${containerId} (session ${sessionId}) to free space`);
+            await this.destroySession(containerId);
+            removed += 1;
+          } catch (destroyError) {
+            console.warn(`⚠️ [PodmanBackend] Failed to destroy active container ${containerId}:`, destroyError);
+          }
+        }
+      }
+
+      if (removed > 0) {
+        console.log(`🧹 [PodmanBackend] Reclaimed ${removed} container(s) to free disk space`);
+        return true;
+      }
+    } catch (error) {
+      console.warn('⚠️ [PodmanBackend] Failed to reclaim container disk space:', error);
+    }
+
+    return false;
   }
 
   async createSession(
@@ -798,7 +908,9 @@ export class PodmanContainerBackend implements ContainerBackend {
       console.log(`   Container: ${shellCommand}`);
     }
 
-    const innerParts = [pathExport, 'cd /workspace', shellCommand].filter(Boolean);
+    // If there's a command to run, run it then drop into shell. Otherwise just start the shell.
+    // The 'exec /bin/sh' at the end ensures that after the command exits (or Ctrl+C), you stay in the container
+    const innerParts = [pathExport, 'cd /workspace', shellCommand, 'exec /bin/sh'].filter(Boolean);
     const innerCommand = innerParts.join(' && ');
     const attachCommand = `podman exec -it ${containerId} /bin/sh -lc ${JSON.stringify(innerCommand)}`;
 
@@ -1631,7 +1743,9 @@ export class DockerContainerBackend implements ContainerBackend {
       console.log(`   Container: ${shellCommand}`);
     }
 
-    const innerParts = [pathExport, 'cd /workspace', shellCommand].filter(Boolean);
+    // If there's a command to run, run it then drop into shell. Otherwise just start the shell.
+    // The 'exec /bin/sh' at the end ensures that after the command exits (or Ctrl+C), you stay in the container
+    const innerParts = [pathExport, 'cd /workspace', shellCommand, 'exec /bin/sh'].filter(Boolean);
     const innerCommand = innerParts.join(' && ');
     const attachCommand = `docker exec -it ${containerId} /bin/sh -lc ${JSON.stringify(innerCommand)}`;
 

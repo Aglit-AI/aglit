@@ -35,6 +35,7 @@ export interface HostConfigParams {
     containerStandalonePath: string;
     containerNodePath?: string;
   } | null;
+  bridgeEnv?: Record<string, string | undefined>;
 }
 
 export interface ContainerConfigParams {
@@ -42,6 +43,10 @@ export interface ContainerConfigParams {
   sessionId: string;
   bridgeEntryPath: string;
   bridgeEnv: Record<string, string | undefined>;
+  hostBridgePaths?: {
+    hostBridgeEntryPath: string;
+    hostStandalonePath: string;
+  };
 }
 
 export interface EnvironmentContext {
@@ -85,6 +90,25 @@ export interface ProviderAdapter {
    * Write configuration files to a running container
    */
   writeConfigToContainer(
+    runtime: 'podman' | 'docker',
+    containerId: string,
+    params: ContainerConfigParams
+  ): Promise<void>;
+
+  /**
+   * Copy ONLY authentication credentials to container (no config files)
+   * Used for standalone terminal sessions where MCP bridge is not needed
+   */
+  copyCredentials(
+    runtime: 'podman' | 'docker',
+    containerId: string
+  ): Promise<void>;
+
+  /**
+   * Setup MCP server configuration in container
+   * Used when provider invocation requires MCP bridge for agent communication
+   */
+  setupMCP(
     runtime: 'podman' | 'docker',
     containerId: string,
     params: ContainerConfigParams

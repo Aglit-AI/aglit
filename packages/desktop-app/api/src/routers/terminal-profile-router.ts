@@ -14,6 +14,45 @@ import { FileStorageManager } from '../services/core/file-storage-manager';
 
 const execAsync = promisify(exec);
 
+/**
+ * Setup provider CLI credentials in container for terminal sessions
+ * Delegates to provider adapters (CodexAdapter, ClaudeAdapter) which are the source of truth
+ * This ONLY copies credentials - NO MCP config (that's for agent invocations)
+ */
+async function setupProviderCredentialsInContainer(sessionId: string): Promise<void> {
+  const { CodexAdapter } = await import('../services/provider/adapters/codex-adapter');
+  const { ClaudeAdapter } = await import('../services/provider/adapters/claude-adapter');
+
+  // Get terminal service to find container for this session
+  const terminalService = container.resolve<TerminalService>('TerminalService');
+  const sessionInfo = terminalService.listSessions().find(s => s.sessionId === sessionId);
+
+  if (!sessionInfo?.containerSession?.containerId) {
+    throw new Error(`No container found for session ${sessionId}`);
+  }
+
+  const containerId = sessionInfo.containerSession.containerId;
+  const runtime = sessionInfo.containerSession.runtime || 'podman';
+
+  // Call each provider adapter to copy credentials (NOT MCP config)
+  const codexAdapter = new CodexAdapter();
+  const claudeAdapter = new ClaudeAdapter();
+
+  try {
+    await codexAdapter.copyCredentials(runtime, containerId);
+    console.log(`✅ [setupProviderCredentials] Codex credentials ready in container`);
+  } catch (error) {
+    console.warn(`⚠️ [setupProviderCredentials] Failed to setup Codex credentials:`, error instanceof Error ? error.message : error);
+  }
+
+  try {
+    await claudeAdapter.copyCredentials(runtime, containerId);
+    console.log(`✅ [setupProviderCredentials] Claude credentials ready in container`);
+  } catch (error) {
+    console.warn(`⚠️ [setupProviderCredentials] Failed to setup Claude credentials:`, error instanceof Error ? error.message : error);
+  }
+}
+
 export interface TerminalProfileRouterDependencies {
   terminalProfileService: TerminalProfileService;
   terminalService: TerminalService;
@@ -24,7 +63,7 @@ export interface TerminalProfileRouterDependencies {
  * Open a terminal window with the specified working directory and optional initial command
  * Uses temp script files to avoid escaping issues with user input
  */
-async function openTerminalWindow(
+export async function openTerminalWindow(
   workingDirectory: string,
   initialCommand?: string
 ): Promise<void> {
@@ -510,7 +549,6 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         options.allowedWriteDirectories = [options.workingDirectory || process.cwd()];
       }
 
-
       // Generate unique session ID while associating with profile
       const sessionId = `${profileId}-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
 
@@ -521,6 +559,17 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       );
       const resolvedWorkingDirectory = session.workingDirectory;
       logCheckpoint('session-ready');
+
+      // Setup provider credentials in container when using container execution mode
+      if (selectedExecutionMode === 'container') {
+        try {
+          await setupProviderCredentialsInContainer(sessionId);
+          console.log(`🔑 [TerminalProfileRouter] Provider credentials ready in container for session ${sessionId}`);
+        } catch (credError) {
+          console.warn(`⚠️ [TerminalProfileRouter] Failed to setup provider credentials: ${credError instanceof Error ? credError.message : credError}`);
+          // Don't fail the entire launch for credential setup issues
+        }
+      }
 
       // Terminal window is already opened by terminal service (via headless: false option)
       try {
