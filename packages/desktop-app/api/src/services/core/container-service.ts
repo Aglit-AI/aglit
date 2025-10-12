@@ -368,8 +368,6 @@ export class PodmanContainerBackend implements ContainerBackend {
         '-v',
         `${workingDirectory}:/workspace:rw`,
         '-v',
-        `${claudeConfigPath}:/root/.claude.json:rw`,
-        '-v',
         `${anthropicDir}:/root/.anthropic:rw`,
         // Don't mount Codex config dirs - containers should have isolated Codex configs
         // The MCP bridge writes container-specific config via writeCodexConfigToContainer
@@ -559,8 +557,6 @@ export class PodmanContainerBackend implements ContainerBackend {
       '-v',
       `${workingDirectory}:/workspace:rw`,
       '-v',
-      `${claudeConfigPath}:/root/.claude.json:rw`,
-      '-v',
       `${anthropicDir}:/root/.anthropic:rw`,
       // Don't mount Codex config dirs - containers should have isolated Codex configs
       // The MCP bridge writes container-specific config via writeCodexConfigToContainer
@@ -605,11 +601,15 @@ export class PodmanContainerBackend implements ContainerBackend {
           throw new Error(`Failed to create Podman container: ${message}`);
         }
 
-        console.warn(`⚠️ [PodmanBackend] Container creation failed due to quota limits: ${message}`);
+        console.warn(
+          `⚠️ [PodmanBackend] Container creation failed due to quota limits: ${message}`
+        );
         const reclaimed = await this.reclaimContainerDiskSpace();
 
         if (!reclaimed) {
-          console.warn('⚠️ [PodmanBackend] No leftover containers reclaimed, running podman system prune');
+          console.warn(
+            '⚠️ [PodmanBackend] No leftover containers reclaimed, running podman system prune'
+          );
           try {
             await execAsync('podman system prune -f --volumes');
           } catch (pruneError) {
@@ -733,8 +733,15 @@ export class PodmanContainerBackend implements ContainerBackend {
   private async reclaimContainerDiskSpace(limit: number = 100): Promise<boolean> {
     try {
       const assigned = new Set(this.assignedContainers.values());
-      const { stdout } = await execAsync('podman ps -a --filter "name=terminal-" --format "{{.Names}}|{{.Created}}"');
-      const lines = stdout ? stdout.split('\n').map(line => line.trim()).filter(Boolean) : [];
+      const { stdout } = await execAsync(
+        'podman ps -a --filter "name=terminal-" --format "{{.Names}}|{{.Created}}"'
+      );
+      const lines = stdout
+        ? stdout
+            .split('\n')
+            .map(line => line.trim())
+            .filter(Boolean)
+        : [];
 
       const seen = new Set<string>();
       const parsed = lines
@@ -747,7 +754,7 @@ export class PodmanContainerBackend implements ContainerBackend {
           seen.add(trimmedName);
           return {
             name: trimmedName,
-            createdTs: createdRaw ? Date.parse(createdRaw) : Date.now()
+            createdTs: createdRaw ? Date.parse(createdRaw) : Date.now(),
           };
         })
         .filter(Boolean) as Array<{ name: string; createdTs: number }>;
@@ -783,11 +790,16 @@ export class PodmanContainerBackend implements ContainerBackend {
             break;
           }
           try {
-            console.warn(`⚠️ [PodmanBackend] Reclaiming active container ${containerId} (session ${sessionId}) to free space`);
+            console.warn(
+              `⚠️ [PodmanBackend] Reclaiming active container ${containerId} (session ${sessionId}) to free space`
+            );
             await this.destroySession(containerId);
             removed += 1;
           } catch (destroyError) {
-            console.warn(`⚠️ [PodmanBackend] Failed to destroy active container ${containerId}:`, destroyError);
+            console.warn(
+              `⚠️ [PodmanBackend] Failed to destroy active container ${containerId}:`,
+              destroyError
+            );
           }
         }
       }
@@ -1019,7 +1031,9 @@ export class PodmanContainerBackend implements ContainerBackend {
   private async enforceContainerRetentionLimit(): Promise<void> {
     // Skip retention limit enforcement when pooling is disabled for security
     if (this.poolSize === 0) {
-      console.log('🔒 [Backend] Skipping retention limit enforcement - pooling disabled for security');
+      console.log(
+        '🔒 [Backend] Skipping retention limit enforcement - pooling disabled for security'
+      );
       return;
     }
 
@@ -1338,8 +1352,6 @@ export class DockerContainerBackend implements ContainerBackend {
         '-v',
         `${workingDirectory}:/workspace:rw`,
         '-v',
-        `${claudeConfigPath}:/root/.claude.json:ro`,
-        '-v',
         `${anthropicDir}:/root/.anthropic:rw`,
         // Don't mount Codex config dirs - containers should have isolated Codex configs
         // The MCP bridge writes container-specific config via writeCodexConfigToContainer
@@ -1525,8 +1537,6 @@ export class DockerContainerBackend implements ContainerBackend {
       `AGLIT_API_URL=${resolveApiUrlForContainer()}`,
       '-v',
       `${workingDirectory}:/workspace:rw`,
-      '-v',
-      `${claudeConfigPath}:/root/.claude.json:rw`,
       '-v',
       `${anthropicDir}:/root/.anthropic:rw`,
       // Don't mount Codex config dirs - containers should have isolated Codex configs
@@ -1843,7 +1853,9 @@ export class DockerContainerBackend implements ContainerBackend {
   private async enforceContainerRetentionLimit(): Promise<void> {
     // Skip retention limit enforcement when pooling is disabled for security
     if (this.poolSize === 0) {
-      console.log('🔒 [Backend] Skipping retention limit enforcement - pooling disabled for security');
+      console.log(
+        '🔒 [Backend] Skipping retention limit enforcement - pooling disabled for security'
+      );
       return;
     }
 
