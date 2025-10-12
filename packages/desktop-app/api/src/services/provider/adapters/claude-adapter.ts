@@ -37,18 +37,19 @@ class ClaudeCredentialManager {
       `🔑 [ClaudeCredentialManager] Copying credentials to container ${containerId} from ${this.platform}`
     );
 
-    // On macOS, extract from Keychain and create proper credentials in container
+    // On macOS, extract from Keychain and copy config files
     if (this.platform === 'darwin') {
       try {
         await this.copyMacOSKeychainCredentials(runtime, containerId);
-        return;
       } catch (error) {
         console.warn(
           `⚠️ [ClaudeCredentialManager] Failed to copy macOS Keychain credentials: ${error instanceof Error ? error.message : error}`
         );
-        // Fallback to config files if available
-        await this.copyConfigFiles(runtime, containerId);
       }
+
+      // Always copy config files to get full .claude.json with all fields
+      await this.copyConfigFiles(runtime, containerId);
+      return;
     }
 
     // On Linux, try to export credentials from system credential manager
@@ -64,8 +65,8 @@ class ClaudeCredentialManager {
   }
 
   /**
-   * Extract credentials from macOS Keychain and copy to Linux container
-   * This handles Claude CLI 2.x which stores credentials in macOS Keychain
+   * Extract credentials from macOS Keychain and create .claude.json in container
+   * This handles Claude CLI 2.x which stores credentials in macOS Keychain on the host
    */
   private async copyMacOSKeychainCredentials(
     runtime: 'podman' | 'docker',
@@ -84,44 +85,23 @@ class ClaudeCredentialManager {
         throw new Error('No credentials found in macOS Keychain');
       }
 
-      // Parse the credentials to validate JSON
-      const credentialsObj = JSON.parse(credentialsJson);
+      // Validate and parse JSON
+      const credentials = JSON.parse(credentialsJson);
       console.log(`✅ [ClaudeCredentialManager] Extracted credentials from macOS Keychain`);
 
-      // Create directories in container
-      const mkdirCmd = `${runtime} exec ${containerId} mkdir -p /root`;
-      execSync(mkdirCmd, { stdio: 'pipe' });
-
-      // Create a minimal .claude.json with just the OAuth data
-      // Claude CLI 2.x reads this file for authentication
-      const claudeJsonPath = path.join(os.homedir(), '.claude.json');
-      const containerClaudeJson: any = credentialsObj; // Start with just the OAuth data from keychain
-
-      // Add oauthAccount if available from host
-      if (fs.existsSync(claudeJsonPath)) {
-        try {
-          const hostClaudeJson = JSON.parse(fs.readFileSync(claudeJsonPath, 'utf8'));
-          if (hostClaudeJson.oauthAccount) {
-            containerClaudeJson.oauthAccount = hostClaudeJson.oauthAccount;
-          }
-        } catch (error) {
-          console.warn(`⚠️ [ClaudeCredentialManager] Failed to read host .claude.json:`, error);
-        }
-      }
-
-      // Write the credentials to container
-      const writeClaudeJsonCmd = `${runtime} exec -i ${containerId} sh -c 'cat > /root/.claude.json'`;
-      execSync(writeClaudeJsonCmd, {
-        input: JSON.stringify(containerClaudeJson, null, 2),
+      // Write credentials to .claude/.credentials.json
+      const writeCmd = `${runtime} exec -i ${containerId} sh -c 'mkdir -p /root/.claude && cat > /root/.claude/.credentials.json'`;
+      execSync(writeCmd, {
+        input: credentialsJson,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
 
       console.log(
-        `✅ [ClaudeCredentialManager] Created .claude.json in container with OAuth credentials`
+        `✅ [ClaudeCredentialManager] Created /root/.claude/.credentials.json with OAuth credentials`
       );
     } catch (error) {
       console.error(
-        `❌ [ClaudeCredentialManager] Failed to extract/copy macOS Keychain credentials:`,
+        `❌ [ClaudeCredentialManager] Failed to setup credentials in container:`,
         error
       );
       throw error;
@@ -296,30 +276,10 @@ class ClaudeCredentialManager {
       // Ignore errors - file might not exist
     }
 
-    // Check if ~/.claude.json has Claude CLI 1.0.128 OAuth credentials
     const claudeJsonPath = path.join(os.homedir(), '.claude.json');
-    let hasOAuthCredentials = false;
 
-    if (fs.existsSync(claudeJsonPath)) {
-      try {
-        const content = fs.readFileSync(claudeJsonPath, 'utf8');
-        const config = JSON.parse(content);
-        hasOAuthCredentials =
-          config.claudeAiOauth &&
-          typeof config.claudeAiOauth === 'object' &&
-          (config.claudeAiOauth.access_token || config.claudeAiOauth.refresh_token);
-
-        if (!hasOAuthCredentials) {
-          console.log(
-            `ℹ️ [ClaudeCredentialManager] Skipping ~/.claude.json - no OAuth credentials found (contains Claude Code session data only)`
-          );
-        }
-      } catch (error) {
-        console.warn(`⚠️ [ClaudeCredentialManager] Failed to parse ~/.claude.json:`, error);
-      }
-    }
-
-    // Only include ~/.claude.json if it has OAuth credentials
+    // Always copy ~/.claude.json as it contains important config (projects, history, mcpServers, etc.)
+    // OAuth credentials are handled separately via Keychain -> .credentials.json
     const configFiles: Array<{ host: string; container: string; isDirectory?: boolean }> = [
       {
         host: path.join(os.homedir(), '.anthropic'),
@@ -333,8 +293,12 @@ class ClaudeCredentialManager {
       },
     ];
 
-    if (hasOAuthCredentials) {
+    // Always copy full .claude.json to get projects, history, and other config
+    if (fs.existsSync(claudeJsonPath)) {
       configFiles.unshift({ host: claudeJsonPath, container: '/root/.claude.json' });
+      console.log(
+        `📋 [ClaudeCredentialManager] Will copy full .claude.json with all config fields`
+      );
     }
 
     for (const mapping of configFiles) {
@@ -397,13 +361,13 @@ class ClaudeCredentialManager {
           const importScript = `
             #!/bin/bash
             while IFS= read -r line; do
-              if [[ $line == *"service ="* ]]; then
-                service=$(echo "$line" | cut -d'=' -f2 | xargs)
-              elif [[ $line == *"account ="* ]]; then
-                account=$(echo "$line" | cut -d'=' -f2 | xargs)
-              elif [[ $line == *"password ="* ]]; then
-                password=$(echo "$line" | cut -d'=' -f2 | xargs)
-                echo "$password" | secret-tool store --label="Claude Code: $service/$account" service "$service" account "$account"
+              if [[ \$line == *"service ="* ]]; then
+                service=\$(echo "\$line" | cut -d'=' -f2 | xargs)
+              elif [[ \$line == *"account ="* ]]; then
+                account=\$(echo "\$line" | cut -d'=' -f2 | xargs)
+              elif [[ \$line == *"password ="* ]]; then
+                password=\$(echo "\$line" | cut -d'=' -f2 | xargs)
+                echo "\$password" | secret-tool store --label="Claude Code: \$service/\$account" service "\$service" account "\$account"
               fi
             done
           `;
@@ -501,24 +465,34 @@ export class ClaudeAdapter implements ProviderAdapter {
   buildConfig(params: ConfigParams): object {
     const serverName = this.generateServerName(params.agentId);
 
+    // Build MCP server configuration with optional bridge environment
+    const mcpServer: any = {
+      type: 'stdio',
+      command: 'node',
+      args: [params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId],
+    };
+
+    // Add environment variables
+    const env: Record<string, string> = {
+      AGLIT_SESSION_PATH: params.projectPath,
+    };
+
+    // Merge bridge environment if provided
+    if (params.bridgeEnv) {
+      Object.entries(params.bridgeEnv).forEach(([key, value]) => {
+        if (value !== undefined && value !== null && value !== '') {
+          env[key] = value;
+        }
+      });
+    }
+
+    mcpServer.env = env;
+
     return {
       projects: {
         [params.projectPath]: {
           mcpServers: {
-            [serverName]: {
-              type: 'stdio',
-              command: 'node',
-              args: [
-                params.commandPath,
-                '--agent-id',
-                params.agentId,
-                '--session-id',
-                params.sessionId,
-              ],
-              env: {
-                AGLIT_SESSION_PATH: params.projectPath,
-              },
-            },
+            [serverName]: mcpServer,
           },
           allowedTools: [],
           hasTrustDialogAccepted: true,
