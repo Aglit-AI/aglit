@@ -6,7 +6,7 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { execSync, spawn } = require('child_process');
+const { execSync } = require('child_process');
 
 // Architecture Note: Node.js Version Consistency
 // ==============================================
@@ -17,54 +17,7 @@ const { execSync, spawn } = require('child_process');
 // - CLI and Electron app use the same Node version (v22.18.0, MODULE_VERSION 127)
 // - No version mismatches between CLI and packaged app
 
-// Re-exec with Electron's Node.js if not already using it
-function getElectronNodePath() {
-  const workspaceRoot = resolveWorkspaceRoot(path.resolve(__dirname, '..', '..'));
-  if (workspaceRoot) {
-    const electronNodePath = path.join(
-      workspaceRoot,
-      'packages',
-      'desktop-app',
-      'dist-electron',
-      'runtime',
-      'node'
-    );
-    if (fs.existsSync(electronNodePath)) {
-      return electronNodePath;
-    }
-  }
-  return null;
-}
-
-// Check if we need to re-exec with Electron's Node.js
-(function () {
-  const electronNodePath = getElectronNodePath();
-  if (
-    electronNodePath &&
-    process.execPath !== electronNodePath &&
-    !process.env.AGLIT_USING_ELECTRON_NODE
-  ) {
-    // Re-exec with Electron's Node.js - don't print version warning from original process
-    process.env.AGLIT_USING_ELECTRON_NODE = '1';
-    const child = spawn(electronNodePath, [__filename, ...process.argv.slice(2)], {
-      stdio: 'inherit',
-      env: process.env,
-    });
-    child.on('exit', code => process.exit(code || 0));
-    return;
-  }
-  
-  // Only run version check if we're NOT re-execing (i.e., we're the final process)
-  const nodeVersion = process.version;
-  const requiredVersion = 'v22.18.0';
-  
-  if (nodeVersion !== requiredVersion) {
-    console.warn(
-      `⚠️  Warning: Running with Node.js ${nodeVersion}, but project requires ${requiredVersion}`
-    );
-    console.warn('   Consider using the bundled Node.js or updating your system Node.js version');
-  }
-})();
+// Removed re-exec logic - just use whatever Node the user has
 
 function resolveWorkspaceRoot(startDir) {
   let currentDir = startDir;

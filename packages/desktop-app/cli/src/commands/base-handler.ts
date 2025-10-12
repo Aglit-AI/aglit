@@ -727,48 +727,8 @@ export abstract class BaseCommandHandler {
     }
     this.backupAttempted[provider] = true;
 
-    try {
-      const servers = provider === 'codex'
-        ? await this.collectCodexServers()
-        : await this.collectClaudeServers();
-
-      if (servers.length === 0) {
-        if (this.verbose) {
-          console.log(`ℹ️  [${this.constructor.name}] No legacy ${provider} MCP servers found to back up.`);
-        }
-        return;
-      }
-
-      // Populate tool metadata where possible
-      for (const server of servers) {
-        if (server.command) {
-          try {
-            server.tools = await this.fetchToolsFromStdio(server, provider);
-          } catch (error) {
-            if (this.verbose) {
-              console.warn(`⚠️  [${this.constructor.name}] Failed to enumerate tools for ${server.name}:`, error);
-            }
-          }
-        }
-      }
-
-      await this.storeCliBackupProviders(provider, servers);
-
-      if (provider === 'claude') {
-        const desktopServers = servers.filter(server => server.origin === 'claude-desktop');
-        const cliServers = servers.filter(server => server.origin !== 'claude-desktop');
-
-        if (cliServers.length > 0) {
-          await this.ensureBackupAgent('claude', cliServers, 'default');
-        }
-        if (desktopServers.length > 0) {
-          await this.ensureBackupAgent('claude', desktopServers, 'desktop');
-        }
-      } else {
-        await this.ensureBackupAgent(provider, servers);
-      }
-    } catch (error) {
-      console.warn(`⚠️  [${this.constructor.name}] Failed to back up ${provider} MCP servers:`, error);
+    if (this.verbose) {
+      console.log(`ℹ️  [${this.constructor.name}] Skipping legacy ${provider} MCP backup (deprecated).`);
     }
   }
 

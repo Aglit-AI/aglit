@@ -10,6 +10,7 @@ import { BrowserProvider } from '../services/tool/first-party-providers/browser/
 import { UserInformationService } from '../services/user/user-information-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { resolveToolDirectory, touchToolIndexEntry } from '../utils/tool-filesystem';
+import { openTerminalWindow } from './terminal-profile-router';
 
 export interface SystemRouterDependencies {
   // Future system dependencies can be added here
@@ -134,31 +135,32 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
   const determineClaudeCodeLoginStatus = (): { loggedIn: boolean; evidencePaths: string[] } => {
     const homeDir = os.homedir();
-    const keywords = ['refresh_token', 'accessToken', 'session', 'oauth', 'token'];
-    const pattern = /(claude|token|auth|session).*\.(json|toml)$/i;
-    const candidates = [
-      path.join(homeDir, '.claude.json'),
-      path.join(homeDir, `.claude-local-oauth.json`),
-      path.join(homeDir, `.claude-staging-oauth.json`),
-      path.join(homeDir, '.config', 'claude'),
-      path.join(homeDir, '.config', 'claude-code'),
-      path.join(homeDir, '.config', 'anthropic'),
-      path.join(homeDir, 'Library', 'Application Support', 'Claude'),
-      path.join(homeDir, 'Library', 'Application Support', 'claude-code')
-    ];
+    const evidencePaths: string[] = [];
 
-    const matches = new Set<string>();
-    for (const candidate of candidates) {
-      if (!fs.existsSync(candidate)) {
-        continue;
+    // For Claude CLI 1.0.128, check if ~/.claude.json contains claudeAiOauth object
+    const claudeJsonPath = path.join(homeDir, '.claude.json');
+    if (fs.existsSync(claudeJsonPath)) {
+      try {
+        const content = fs.readFileSync(claudeJsonPath, 'utf8');
+        const config = JSON.parse(content);
+
+        // Check for OAuth credentials
+        if (config.claudeAiOauth &&
+            typeof config.claudeAiOauth === 'object' &&
+            (config.claudeAiOauth.access_token || config.claudeAiOauth.refresh_token)) {
+          evidencePaths.push(claudeJsonPath);
+          console.log(`✅ [System] Found Claude CLI OAuth credentials in ${claudeJsonPath}`);
+        } else {
+          console.log(`ℹ️ [System] No Claude CLI OAuth credentials found in ${claudeJsonPath}`);
+        }
+      } catch (error) {
+        console.warn(`⚠️ [System] Failed to parse ${claudeJsonPath}:`, error);
       }
-
-      collectFilesWithKeywords(candidate, keywords, pattern).forEach(filePath => matches.add(filePath));
     }
 
     return {
-      loggedIn: matches.size > 0,
-      evidencePaths: Array.from(matches)
+      loggedIn: evidencePaths.length > 0,
+      evidencePaths
     };
   };
 
@@ -251,6 +253,89 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     path: '/cli-auth-status',
     method: 'GET',
     handler: getCliAuthStatusHandler
+  });
+
+  // Setup Claude CLI - opens terminal for OAuth login
+  const setupClaudeCliHandler = async (req: Request, res: Response) => {
+    try {
+      console.log(`🖥️ [System] Opening terminal for Claude CLI setup`);
+
+      // Get bundled Claude CLI path
+      let fullCommand: string;
+      try {
+        const claudeCliPath = PathManager.getClaudeCliPath();
+        const nodeExecutable = PathManager.getNodeExecutablePath();
+        fullCommand = `${nodeExecutable} "${claudeCliPath}"`;
+        console.log(`✅ [System] Using bundled Claude CLI v1.0.128: ${claudeCliPath}`);
+      } catch (error) {
+        console.warn(`⚠️ [System] Failed to get bundled Claude CLI path, using global:`, error);
+        fullCommand = 'claude';
+      }
+
+      // Open terminal using terminal service (handles all escaping via temp script)
+      await openTerminalWindow(os.homedir(), fullCommand);
+
+      res.json({
+        success: true,
+        message: 'Terminal opened for Claude CLI setup',
+        command: fullCommand
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to open Claude CLI terminal:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to open terminal'
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/setup-claude-cli',
+    method: 'POST',
+    handler: setupClaudeCliHandler
+  });
+
+  // Setup Codex CLI - opens terminal for OAuth login
+  const setupCodexCliHandler = async (req: Request, res: Response) => {
+    try {
+      console.log(`🖥️ [System] Opening terminal for Codex CLI setup`);
+
+      // Import openTerminalWindow function to avoid escaping issues
+      const { openTerminalWindow } = await import('./terminal-profile-router');
+
+      // Get bundled Codex CLI path
+      let fullCommand: string;
+      try {
+        const codexCliPath = PathManager.getCodexCliPath();
+        const nodeExecutable = PathManager.getNodeExecutablePath();
+        fullCommand = `${nodeExecutable} "${codexCliPath}"`;
+        console.log(`✅ [System] Using bundled Codex CLI: ${codexCliPath}`);
+      } catch (error) {
+        console.warn(`⚠️ [System] Failed to get bundled Codex CLI path, using global:`, error);
+        fullCommand = 'codex';
+      }
+
+      // Open terminal using terminal service (handles all escaping via temp script)
+      await openTerminalWindow(os.homedir(), fullCommand);
+
+      res.json({
+        success: true,
+        message: 'Terminal opened for Codex CLI setup',
+        command: fullCommand
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to open Codex CLI terminal:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to open terminal'
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/setup-codex-cli',
+    method: 'POST',
+    handler: setupCodexCliHandler
   });
 
   // User settings endpoints
