@@ -44,7 +44,6 @@ async function build() {
       external: [
         'electron',
         'better-sqlite3',
-        'node-pty',
         'playwright',
         'ws',
         'fluent-ffmpeg'

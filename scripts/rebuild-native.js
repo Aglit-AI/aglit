@@ -29,7 +29,7 @@ async function main() {
     electronVersion,
     arch: process.arch,
     force: true,
-    onlyModules: ['node-pty', 'better-sqlite3'],
+    onlyModules: ['better-sqlite3'],
   });
 
   console.log('✅ [rebuild-native] Electron rebuild complete');

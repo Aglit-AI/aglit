@@ -1362,7 +1362,7 @@ export abstract class BaseCommandHandler {
       cleanupCallbacks.push(() => removeListener(handle.stderr, 'data', stderrListener));
     }
 
-    if (handle.usePty && handle.resize && stdoutStream.isTTY) {
+    if (handle.resize && stdoutStream.isTTY) {
       const resize = () => {
         const cols = stdoutStream.columns || Number(process.env.COLUMNS) || 120;
         const rows = stdoutStream.rows || Number(process.env.LINES) || 30;
@@ -1398,7 +1398,7 @@ export abstract class BaseCommandHandler {
         stdinStream.removeListener?.('data', stdinListener);
       });
 
-      if (handle.usePty && supportsRawMode && !priorRawMode) {
+      if (handle.resize && supportsRawMode && !priorRawMode) {
         try {
           if (process.env.AGLIT_DEBUG_CLI === '1') {
             console.error('[DEBUG] Setting stdin to raw mode');
@@ -1409,7 +1409,7 @@ export abstract class BaseCommandHandler {
           console.warn('⚠️  Failed to enable raw mode for interactive session:', error);
         }
       } else if (process.env.AGLIT_DEBUG_CLI === '1') {
-        console.error(`[DEBUG] NOT setting raw mode: usePty=${handle.usePty}, supportsRawMode=${supportsRawMode}, priorRawMode=${priorRawMode}`);
+        console.error(`[DEBUG] NOT setting raw mode: resize=${Boolean(handle.resize)}, supportsRawMode=${supportsRawMode}, priorRawMode=${priorRawMode}`);
       }
     }
 

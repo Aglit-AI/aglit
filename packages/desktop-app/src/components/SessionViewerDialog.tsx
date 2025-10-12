@@ -134,7 +134,7 @@ export function SessionViewerDialog({
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
 
   // Audio recording
-  const { recordingState, startRecording, stopRecording, cancelRecording } = useAudioRecorder();
+  const { recordingState, startRecording, stopRecording, cancelRecording, setProcessing, setIdle } = useAudioRecorder();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const wasAtBottomRef = useRef(true);
@@ -400,6 +400,7 @@ export function SessionViewerDialog({
         }
 
         console.log('🎤 Uploading to speech-to-text API...');
+        setProcessing(); // Set processing state when starting transcription
 
         // Upload to speech-to-text API
         const formData = new FormData();
@@ -429,17 +430,19 @@ export function SessionViewerDialog({
               : transcribedText;
             onFollowUpMessageChange(newText);
           }
+          setIdle(); // Set back to idle after successful transcription
         } else {
           console.error('❌ Transcription failed:', result.error || result);
           alert(`Transcription failed: ${result.error || 'Unknown error'}`);
+          setIdle(); // Set back to idle even on error
         }
       } catch (error) {
         console.error('❌ Failed to process recording:', error);
         alert(`Failed to process recording: ${error}`);
-        cancelRecording();
+        setIdle(); // Set back to idle on error
       }
     }
-  }, [recordingState, startRecording, stopRecording, cancelRecording, followUpMessage, onFollowUpMessageChange]);
+  }, [recordingState, startRecording, stopRecording, cancelRecording, setProcessing, setIdle, followUpMessage, onFollowUpMessageChange]);
 
   // Handle attachment button click
   const handleAttachmentClick = useCallback(() => {

@@ -7,6 +7,8 @@ export interface UseAudioRecorderResult {
   startRecording: () => Promise<void>;
   stopRecording: () => Promise<Blob | null>;
   cancelRecording: () => void;
+  setProcessing: () => void;
+  setIdle: () => void;
   error: string | null;
 }
 
@@ -20,7 +22,8 @@ export function useAudioRecorder(): UseAudioRecorderResult {
   const startRecording = useCallback(async () => {
     try {
       setError(null);
-      setRecordingState('processing');
+      // Don't set to 'processing' immediately - this causes button lag
+      // setRecordingState('processing');
 
       // Request microphone access
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -106,11 +109,21 @@ export function useAudioRecorder(): UseAudioRecorderResult {
     console.log('🎤 Recording cancelled');
   }, []);
 
+  const setProcessing = useCallback(() => {
+    setRecordingState('processing');
+  }, []);
+
+  const setIdle = useCallback(() => {
+    setRecordingState('idle');
+  }, []);
+
   return {
     recordingState,
     startRecording,
     stopRecording,
     cancelRecording,
+    setProcessing,
+    setIdle,
     error,
   };
 }
