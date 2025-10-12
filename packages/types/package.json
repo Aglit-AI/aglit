@@ -23,7 +23,6 @@
     "aglit-ai"
   ],
   "author": "Aglit AI",
-  "license": "UNLICENSED",
   "devDependencies": {
     "@commitlint/cli": "^20.1.0",
     "@commitlint/config-conventional": "^20.0.0",
@@ -47,7 +46,6 @@
     "src"
   ],
   "dependencies": {
-    "@anthropic-ai/claude-code": "^2.0.14",
     "@types/multer": "^2.0.0",
     "commitlint": "^20.1.0",
     "multer": "^2.0.2"
