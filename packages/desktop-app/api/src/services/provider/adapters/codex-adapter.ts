@@ -133,11 +133,17 @@ trust_level = "trusted"
     const codexHome = path.join(params.hostHomeDir, '.codex');
     const codexConfigDir = path.join(params.hostHomeDir, '.config', 'codex');
 
+    // Use bridge entry path if bridge environment is provided, otherwise use standalone
+    const commandPath = params.bridgeEnv
+      ? params.mcpBridgeEntryPath
+      : params.mcpStandalonePath;
+
     const configContent = this.buildConfig({
       agentId: params.agentId,
       sessionId: params.sessionId,
-      commandPath: params.mcpStandalonePath,
-      projectPath: params.containerSessionPath
+      commandPath,
+      projectPath: params.containerSessionPath,
+      bridgeEnv: params.bridgeEnv
     });
 
     // Write to both locations for Codex
@@ -145,12 +151,58 @@ trust_level = "trusted"
     ensureFileWithContent(path.join(codexConfigDir, 'config.toml'), configContent);
   }
 
-  async writeConfigToContainer(
+  async copyCredentials(
+    runtime: 'podman' | 'docker',
+    containerId: string
+  ): Promise<void> {
+    const hostAuthPath = path.join(os.homedir(), '.codex', 'auth.json');
+    if (fs.existsSync(hostAuthPath)) {
+      const mkdirCmd = `${runtime} exec ${containerId} mkdir -p /root/.codex`;
+      const copyAuthCmd = `${runtime} cp "${hostAuthPath}" ${containerId}:/root/.codex/auth.json`;
+      try {
+        execSync(mkdirCmd, { encoding: 'utf8' });
+        execSync(copyAuthCmd, { encoding: 'utf8' });
+        console.log(`✅ [CodexAdapter] Copied Codex auth.json to container`);
+      } catch (copyError) {
+        console.warn('⚠️  [CodexAdapter] Failed to copy auth.json (non-fatal):', copyError);
+      }
+    } else {
+      console.log(`📝 [CodexAdapter] No auth.json found at ${hostAuthPath}, skipping`);
+    }
+  }
+
+  async setupMCP(
     runtime: 'podman' | 'docker',
     containerId: string,
     params: ContainerConfigParams
   ): Promise<void> {
-    console.log(`📝 [CodexAdapter] Writing Codex config to container ${containerId}`);
+    console.log(`📝 [CodexAdapter] Writing Codex MCP config to container ${containerId}`);
+    console.log(`🔍 [CodexAdapter] Bridge entry path for container: ${params.bridgeEntryPath}`);
+
+    // Copy MCP bridge files from host to container if they're staged outside the workspace
+    if (params.hostBridgePaths) {
+      console.log(`📦 [CodexAdapter] Copying MCP bridge files to container...`);
+      try {
+        // Extract directory paths from the container bridge entry path
+        const containerBridgeDir = path.posix.dirname(params.bridgeEntryPath);
+
+        // Create the directory in the container
+        const mkdirBridgeCmd = `${runtime} exec ${containerId} mkdir -p "${containerBridgeDir}"`;
+        execSync(mkdirBridgeCmd, { encoding: 'utf8' });
+
+        // Copy the bridge entry file
+        const copyBridgeCmd = `${runtime} cp "${params.hostBridgePaths.hostBridgeEntryPath}" "${containerId}:${params.bridgeEntryPath}"`;
+        execSync(copyBridgeCmd, { encoding: 'utf8' });
+        console.log(`✅ [CodexAdapter] Copied MCP bridge entry to container: ${params.bridgeEntryPath}`);
+
+        // Note: We don't need to copy the standalone path here since it's only used on the host
+      } catch (error) {
+        console.warn(`⚠️  [CodexAdapter] Failed to copy MCP bridge files to container:`, error);
+        // Continue anyway - the verification step below will catch this
+      }
+    } else {
+      console.log(`ℹ️  [CodexAdapter] Using workspace-relative MCP bridge files (no copy needed)`);
+    }
 
     const serverName = this.generateServerName(params.agentId);
 
@@ -174,6 +226,9 @@ trust_level = "trusted"
 `;
 
     console.log(`📄 [CodexAdapter] Config content (${configContent.length} bytes)`);
+    if (process.env.AGLIT_DEBUG_CLI === '1') {
+      console.log(`📄 [CodexAdapter] Full config:\n${configContent}`);
+    }
 
     // Write config to container using exec
     const mkdirCmd = `${runtime} exec ${containerId} mkdir -p /root/.codex /root/.config/codex`;
@@ -188,23 +243,35 @@ EOF'`;
       execSync(mkdirCmd, { encoding: 'utf8' });
       execSync(writeCmd1, { encoding: 'utf8' });
       execSync(writeCmd2, { encoding: 'utf8' });
-      console.log(`✅ [CodexAdapter] Successfully wrote Codex config to container`);
+      console.log(`✅ [CodexAdapter] Successfully wrote Codex MCP config to container`);
 
-      // Copy Codex auth.json from host to container (preserves user credentials)
-      const hostAuthPath = path.join(os.homedir(), '.codex', 'auth.json');
-      if (fs.existsSync(hostAuthPath)) {
-        const copyAuthCmd = `${runtime} cp "${hostAuthPath}" ${containerId}:/root/.codex/auth.json`;
-        try {
-          execSync(copyAuthCmd, { encoding: 'utf8' });
-          console.log(`✅ [CodexAdapter] Copied Codex auth.json to container`);
-        } catch (copyError) {
-          console.warn('⚠️  [CodexAdapter] Failed to copy auth.json (non-fatal):', copyError);
+      // Verify the bridge entry file exists in the container
+      const verifyCmd = `${runtime} exec ${containerId} test -f "${params.bridgeEntryPath}" && echo "EXISTS" || echo "MISSING"`;
+      try {
+        const result = execSync(verifyCmd, { encoding: 'utf8' }).trim();
+        if (result === 'MISSING') {
+          console.warn(`⚠️  [CodexAdapter] Bridge entry file MISSING in container: ${params.bridgeEntryPath}`);
+          console.warn(`⚠️  [CodexAdapter] This will cause MCP connection failures!`);
+        } else {
+          console.log(`✅ [CodexAdapter] Bridge entry file exists in container: ${params.bridgeEntryPath}`);
         }
+      } catch (verifyError) {
+        console.warn(`⚠️  [CodexAdapter] Could not verify bridge entry file in container:`, verifyError);
       }
     } catch (error) {
-      console.warn('⚠️  [CodexAdapter] Failed to write Codex config to container:', error);
+      console.warn('⚠️  [CodexAdapter] Failed to write Codex MCP config to container:', error);
       throw error;
     }
+  }
+
+  async writeConfigToContainer(
+    runtime: 'podman' | 'docker',
+    containerId: string,
+    params: ContainerConfigParams
+  ): Promise<void> {
+    // For provider invocations, set up both MCP config and credentials
+    await this.setupMCP(runtime, containerId, params);
+    await this.copyCredentials(runtime, containerId);
   }
 
   buildEnvironment(context: EnvironmentContext): Record<string, string> {

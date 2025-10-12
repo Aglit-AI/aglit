@@ -9,6 +9,7 @@ import { BaseCommandHandler, type HandlerOptions } from './base-handler';
 export class ProviderCliHandler extends BaseCommandHandler {
   protected provider: ProviderIdentifier;
   private interactiveTerminalLaunched = false;
+  private static globalTerminalLaunched = false;
 
   constructor(provider: ProviderIdentifier, options: HandlerOptions) {
     super(options);
@@ -16,6 +17,8 @@ export class ProviderCliHandler extends BaseCommandHandler {
   }
 
   async execute(agentId: string): Promise<void> {
+    console.log(`🔍 [DEBUG] ProviderCliHandler.execute() called with agentId: ${agentId}`);
+    
     if (!this.autoStart) {
       if (this.verbose) {
         console.log(`💡 ${this.provider} CLI configured but not started (--no-start flag used)`);
@@ -29,6 +32,7 @@ export class ProviderCliHandler extends BaseCommandHandler {
 
     // Generate or use provided session ID
     const sessionId = this.generateSessionId();
+    console.log(`🔍 [DEBUG] Generated session ID: ${sessionId} for agentId: ${agentId}`);
     const sessionPath = this.getSessionPath(agentId, sessionId, true);
 
     // Initialize session folder with claude.md and agents.md
@@ -55,8 +59,11 @@ export class ProviderCliHandler extends BaseCommandHandler {
   }
 
   async executeDirectly(): Promise<void> {
+    console.log(`🔍 [DEBUG] ProviderCliHandler.executeDirectly() called`);
+    
     const oneShotPrompt = this.getOneShotPrompt();
     if (oneShotPrompt || this.autoStart) {
+      console.log(`🔍 [DEBUG] executeDirectly() calling execute('default')`);
       await this.execute('default');
     } else {
       console.log(`\n💡 ${this.provider} CLI is available. To start manually, run: ${this.provider}`);
@@ -89,7 +96,7 @@ export class ProviderCliHandler extends BaseCommandHandler {
         sessionPath,
         prompt: combinedPrompt,
         providerArgs: this.providerArgs,
-        workingDirectory: process.cwd(),
+        workingDirectory: sessionPath, // Use session sandbox, not process.cwd()
         additionalEnv: this.sanitizeEnv(env)
       },
       {
@@ -145,7 +152,13 @@ export class ProviderCliHandler extends BaseCommandHandler {
     }
 
     // Run interactive session
-    const shouldLaunchTerminal = !this.interactiveTerminalLaunched;
+    const shouldLaunchTerminal = !this.interactiveTerminalLaunched && !ProviderCliHandler.globalTerminalLaunched;
+
+    // Set the flag BEFORE the call to prevent race conditions
+    if (shouldLaunchTerminal) {
+      this.interactiveTerminalLaunched = true;
+      ProviderCliHandler.globalTerminalLaunched = true;
+    }
 
     const { code, signal } = await this.runInteractiveProviderSession({
       provider: this.provider,
@@ -153,14 +166,10 @@ export class ProviderCliHandler extends BaseCommandHandler {
       sessionId,
       sessionPath,
       providerArgs: this.providerArgs,
-      workingDirectory: process.cwd(),
+      workingDirectory: sessionPath, // Use session sandbox, not process.cwd()
       additionalEnv: this.sanitizeEnv(env),
       launchInteractiveTerminal: shouldLaunchTerminal
     });
-
-    if (shouldLaunchTerminal) {
-      this.interactiveTerminalLaunched = true;
-    }
 
     if (code === 0) {
       if (this.verbose) {

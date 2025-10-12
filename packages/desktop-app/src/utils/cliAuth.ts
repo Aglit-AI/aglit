@@ -16,15 +16,9 @@ export interface EnsureCliLoginResult {
   status?: CliAuthStatusResponse;
 }
 
-const providerCommandMap: Record<ProviderSelection, { command: string; title: string }> = {
-  anthropic: {
-    command: 'claude',
-    title: 'Sign in to Claude Code',
-  },
-  openai: {
-    command: 'codex',
-    title: 'Sign in to Codex',
-  },
+const providerSetupEndpointMap: Record<ProviderSelection, string> = {
+  anthropic: '/system/setup-claude-cli',
+  openai: '/system/setup-codex-cli',
 };
 
 export async function ensureCliProviderLogin(
@@ -46,16 +40,11 @@ export async function ensureCliProviderLogin(
     };
   }
 
-  const { command, title } = providerCommandMap[provider];
-
+  // Open terminal with bundled CLI for setup
+  const setupEndpoint = providerSetupEndpointMap[provider];
   await api.call({
     method: 'POST',
-    path: '/system/open-terminal',
-    body: {
-      command,
-      args: [],
-      title,
-    },
+    path: setupEndpoint,
   });
 
   return {
