@@ -21,7 +21,6 @@
     "deploy:production": "npm run release:patch && npm run release:push && npm run deploy"
   },
   "dependencies": {
-    "@anthropic-ai/claude-code": "^2.0.14",
     "@types/multer": "^2.0.0",
     "commitlint": "^20.1.0",
     "lucide-react": "^0.454.0",

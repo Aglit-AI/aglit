@@ -1,5 +1,6 @@
 import { ipcMain } from 'electron';
 import { Request, Response, Router } from 'express';
+
 import { csrfMiddleware } from '../middleware/csrf-middleware';
 import { RouteDefinition, RouteRegistry } from './route-registry';
 
@@ -30,9 +31,7 @@ export class BaseRouter {
     this.baseURL = config.baseURL || 'http://localhost:8081';
 
     // Disable CSRF by default for now
-    this.enableCSRF = config.enableCSRF !== undefined
-      ? config.enableCSRF
-      : false;
+    this.enableCSRF = config.enableCSRF !== undefined ? config.enableCSRF : false;
 
     // Note: Global IPC handler registration moved to main.ts to prevent conflicts
   }
@@ -56,7 +55,11 @@ export class BaseRouter {
       const middlewares: any[] = [];
 
       // Add CSRF middleware if enabled globally for state-changing methods, unless explicitly disabled
-      if (this.enableCSRF && !['GET', 'HEAD', 'OPTIONS'].includes(method) && requireCSRF !== false) {
+      if (
+        this.enableCSRF &&
+        !['GET', 'HEAD', 'OPTIONS'].includes(method) &&
+        requireCSRF !== false
+      ) {
         middlewares.push(csrfMiddleware);
       }
 
@@ -151,7 +154,7 @@ export class BaseRouter {
   private createMockResponse(event: any, streaming: boolean): Response {
     let result: any = null;
     let statusCode = 200;
-    let headersSent = false;
+    const headersSent = false;
 
     const mockResponse = {
       json: (data: any) => {
@@ -194,7 +197,7 @@ export class BaseRouter {
       },
       get headersSent() {
         return headersSent;
-      }
+      },
     };
 
     return mockResponse as any;
@@ -211,14 +214,14 @@ export class BaseRouter {
    * Get the Express router instance
    */
   getRouter(): Router {
-    // Add 404 handler for missing routes
-    this.router.use('*', (req: Request, res: Response) => {
+    // Add 404 handler for missing routes (Express 5 compatible)
+    this.router.use((req: Request, res: Response) => {
       console.log(`❌ [404] ${req.method} ${req.path}`);
 
       res.status(404).json({
         error: 'not_found',
         message: `Route not found: ${req.method} ${req.path}`,
-        prefix: this.prefix
+        prefix: this.prefix,
       });
     });
 
@@ -232,10 +235,9 @@ export class BaseRouter {
     return {
       mode: this.mode,
       prefix: this.prefix,
-      baseURL: this.baseURL
+      baseURL: this.baseURL,
     };
   }
-
 
   /**
    * Register generic IPC handler that routes calls based on method and path
@@ -253,66 +255,81 @@ export class BaseRouter {
         // Ignore errors if no handler was registered
       }
 
-      ipcMain.handle('api', async (event, request: {
-        method: string;
-        path: string;
-        body?: any;
-        params?: Record<string, string>;
-      }) => {
+      ipcMain.handle(
+        'api',
+        async (
+          event,
+          request: {
+            method: string;
+            path: string;
+            body?: any;
+            params?: Record<string, string>;
+          }
+        ) => {
+          try {
+            // Parse query parameters from path
+            let resolvedPath = request.path;
+            const queryParams: Record<string, any> = {};
 
-        try {
-          // Parse query parameters from path
-          let resolvedPath = request.path;
-          let queryParams: Record<string, any> = {};
+            if (resolvedPath.includes('?')) {
+              const [pathPart, queryString] = resolvedPath.split('?');
+              resolvedPath = pathPart;
 
-          if (resolvedPath.includes('?')) {
-            const [pathPart, queryString] = resolvedPath.split('?');
-            resolvedPath = pathPart;
-
-            // Parse query string
-            const queryPairs = queryString.split('&');
-            for (const pair of queryPairs) {
-              const [key, value] = pair.split('=');
-              queryParams[decodeURIComponent(key)] = decodeURIComponent(value);
+              // Parse query string
+              const queryPairs = queryString.split('&');
+              for (const pair of queryPairs) {
+                const [key, value] = pair.split('=');
+                queryParams[decodeURIComponent(key)] = decodeURIComponent(value);
+              }
             }
-          }
 
-          // Substitute parameters in path
-          if (request.params) {
-            for (const [key, value] of Object.entries(request.params)) {
-              resolvedPath = resolvedPath.replace(`:${key}`, value);
+            // Substitute parameters in path
+            if (request.params) {
+              for (const [key, value] of Object.entries(request.params)) {
+                resolvedPath = resolvedPath.replace(`:${key}`, value);
+              }
             }
+
+            // Find matching route and extract parameters from global registry
+            // Use the resolved path to find the route pattern and extract parameters
+            const routeMatch = registry.getRouteWithParams(request.method, resolvedPath);
+
+            if (!routeMatch) {
+              console.error(
+                `❌ [IPC] No route found for ${request.method} ${request.path}. Available routes:`,
+                registry.listRouteKeys()
+              );
+              throw new Error(`No route found for ${request.method} ${request.path}`);
+            }
+
+            const { route, params } = routeMatch;
+
+            // Create mock request/response with extracted parameters and query params
+            const mockReq = BaseRouter.createStaticMockRequest(
+              { ...request, params },
+              resolvedPath,
+              queryParams
+            );
+            const mockRes = BaseRouter.createStaticMockResponse(event, route.streaming || false);
+
+            // Execute handler
+            await route.handler(mockReq, mockRes as any);
+
+            if (route.streaming) {
+              return { success: true, streaming: true };
+            } else {
+              const result = (mockRes as any).getResult();
+              return result;
+            }
+          } catch (error) {
+            console.error(
+              `❌ [IPC] Global IPC handler failed for ${request.method} ${request.path}:`,
+              error
+            );
+            throw error;
           }
-
-          // Find matching route and extract parameters from global registry
-          // Use the resolved path to find the route pattern and extract parameters
-          const routeMatch = registry.getRouteWithParams(request.method, resolvedPath);
-
-          if (!routeMatch) {
-            console.error(`❌ [IPC] No route found for ${request.method} ${request.path}. Available routes:`, registry.listRouteKeys());
-            throw new Error(`No route found for ${request.method} ${request.path}`);
-          }
-
-          const { route, params } = routeMatch;
-
-          // Create mock request/response with extracted parameters and query params
-          const mockReq = BaseRouter.createStaticMockRequest({ ...request, params }, resolvedPath, queryParams);
-          const mockRes = BaseRouter.createStaticMockResponse(event, route.streaming || false);
-
-          // Execute handler
-          await route.handler(mockReq, mockRes as any);
-
-          if (route.streaming) {
-            return { success: true, streaming: true };
-          } else {
-            const result = (mockRes as any).getResult();
-            return result;
-          }
-        } catch (error) {
-          console.error(`❌ [IPC] Global IPC handler failed for ${request.method} ${request.path}:`, error);
-          throw error;
         }
-      });
+      );
     }
   }
 
@@ -336,7 +353,11 @@ export class BaseRouter {
   /**
    * Static helper methods for global IPC handler
    */
-  static createStaticMockRequest(request: any, resolvedPath: string, queryParams: Record<string, any> = {}): Request {
+  static createStaticMockRequest(
+    request: any,
+    resolvedPath: string,
+    queryParams: Record<string, any> = {}
+  ): Request {
     const params: Record<string, string> = request.params || {};
     let body = request.body || {};
     let file: any = undefined;
@@ -417,7 +438,7 @@ export class BaseRouter {
       },
       get headersSent() {
         return headersSent;
-      }
+      },
     };
 
     return mockResponse;

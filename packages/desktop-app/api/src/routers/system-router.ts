@@ -5,7 +5,13 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
-import { RateLimitError, RegistrationError, RemoteAccessService, TunnelError } from '../services/remote/remote-access-service';
+
+import {
+  RateLimitError,
+  RegistrationError,
+  RemoteAccessService,
+  TunnelError,
+} from '../services/remote/remote-access-service';
 import { BrowserProvider } from '../services/tool/first-party-providers/browser/browser-provider';
 import { UserInformationService } from '../services/user/user-information-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
@@ -19,7 +25,7 @@ export interface SystemRouterDependencies {
 export function createSystemRouter(deps?: SystemRouterDependencies, config?: BaseRouterConfig) {
   const baseRouter = new BaseRouter({
     ...config,
-    prefix: 'system'
+    prefix: 'system',
   });
 
   const router = Router();
@@ -51,7 +57,12 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     }
   };
 
-  const collectFilesWithKeywords = (candidatePath: string, keywords: string[], fileNamePattern: RegExp, maxDepth = 2): string[] => {
+  const collectFilesWithKeywords = (
+    candidatePath: string,
+    keywords: string[],
+    fileNamePattern: RegExp,
+    maxDepth = 2
+  ): string[] => {
     const matches: string[] = [];
 
     let stats: fs.Stats;
@@ -115,7 +126,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       path.join(homeDir, '.codex'),
       path.join(homeDir, '.codex', 'auth'),
       path.join(homeDir, '.codex', 'config.toml'),
-      path.join(homeDir, '.config', 'codex')
+      path.join(homeDir, '.config', 'codex'),
     ];
 
     const matches = new Set<string>();
@@ -124,12 +135,14 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         continue;
       }
 
-      collectFilesWithKeywords(candidate, keywords, pattern).forEach(filePath => matches.add(filePath));
+      collectFilesWithKeywords(candidate, keywords, pattern).forEach(filePath =>
+        matches.add(filePath)
+      );
     }
 
     return {
       loggedIn: matches.size > 0,
-      evidencePaths: Array.from(matches)
+      evidencePaths: Array.from(matches),
     };
   };
 
@@ -145,9 +158,11 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         const config = JSON.parse(content);
 
         // Check for OAuth credentials
-        if (config.claudeAiOauth &&
-            typeof config.claudeAiOauth === 'object' &&
-            (config.claudeAiOauth.access_token || config.claudeAiOauth.refresh_token)) {
+        if (
+          config.claudeAiOauth &&
+          typeof config.claudeAiOauth === 'object' &&
+          (config.claudeAiOauth.access_token || config.claudeAiOauth.refresh_token)
+        ) {
           evidencePaths.push(claudeJsonPath);
           console.log(`✅ [System] Found Claude CLI OAuth credentials in ${claudeJsonPath}`);
         } else {
@@ -160,7 +175,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
     return {
       loggedIn: evidencePaths.length > 0,
-      evidencePaths
+      evidencePaths,
     };
   };
 
@@ -183,25 +198,25 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           // For now, we just acknowledge the request
           res.json({
             success: true,
-            message: `Traffic light hover state updated: ${isHovered}`
+            message: `Traffic light hover state updated: ${isHovered}`,
           });
         } else {
           res.status(400).json({
             success: false,
-            error: 'isHovered must be a boolean'
+            error: 'isHovered must be a boolean',
           });
         }
       } else {
         res.status(404).json({
           success: false,
-          error: 'Main window not found'
+          error: 'Main window not found',
         });
       }
     } catch (error) {
       console.error('Traffic light hover error:', error);
       res.status(500).json({
         success: false,
-        error: 'Failed to handle traffic light hover'
+        error: 'Failed to handle traffic light hover',
       });
     }
   };
@@ -210,7 +225,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/traffic-light-hover',
     method: 'POST',
-    handler: trafficLightHoverHandler
+    handler: trafficLightHoverHandler,
   });
 
   // Health check endpoint for system router - converted to BaseRouter
@@ -218,14 +233,14 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     res.json({
       success: true,
       message: 'System router is healthy',
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
     });
   };
 
   baseRouter.registerRoute({
     path: '/health',
     method: 'GET',
-    handler: healthHandler
+    handler: healthHandler,
   });
 
   const getCliAuthStatusHandler = async (req: Request, res: Response) => {
@@ -238,13 +253,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         codexLoggedIn: codexStatus.loggedIn,
         claudeCodeLoggedIn: claudeStatus.loggedIn,
         codexEvidencePaths: codexStatus.evidencePaths,
-        claudeCodeEvidencePaths: claudeStatus.evidencePaths
+        claudeCodeEvidencePaths: claudeStatus.evidencePaths,
       });
     } catch (error) {
       console.error('❌ [System] Failed to gather CLI authentication status:', error);
       res.status(500).json({
         success: false,
-        error: 'Failed to determine CLI authentication status'
+        error: 'Failed to determine CLI authentication status',
       });
     }
   };
@@ -252,7 +267,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/cli-auth-status',
     method: 'GET',
-    handler: getCliAuthStatusHandler
+    handler: getCliAuthStatusHandler,
   });
 
   // Setup Claude CLI - opens terminal for OAuth login
@@ -266,7 +281,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         const claudeCliPath = PathManager.getClaudeCliPath();
         const nodeExecutable = PathManager.getNodeExecutablePath();
         fullCommand = `${nodeExecutable} "${claudeCliPath}"`;
-        console.log(`✅ [System] Using bundled Claude CLI v1.0.128: ${claudeCliPath}`);
+        console.log(`✅ [System] Using bundled Claude CLI v1.0.67: ${claudeCliPath}`);
       } catch (error) {
         console.warn(`⚠️ [System] Failed to get bundled Claude CLI path, using global:`, error);
         fullCommand = 'claude';
@@ -278,13 +293,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       res.json({
         success: true,
         message: 'Terminal opened for Claude CLI setup',
-        command: fullCommand
+        command: fullCommand,
       });
     } catch (error) {
       console.error('❌ [System] Failed to open Claude CLI terminal:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to open terminal'
+        error: error instanceof Error ? error.message : 'Failed to open terminal',
       });
     }
   };
@@ -292,7 +307,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/setup-claude-cli',
     method: 'POST',
-    handler: setupClaudeCliHandler
+    handler: setupClaudeCliHandler,
   });
 
   // Setup Codex CLI - opens terminal for OAuth login
@@ -321,13 +336,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       res.json({
         success: true,
         message: 'Terminal opened for Codex CLI setup',
-        command: fullCommand
+        command: fullCommand,
       });
     } catch (error) {
       console.error('❌ [System] Failed to open Codex CLI terminal:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to open terminal'
+        error: error instanceof Error ? error.message : 'Failed to open terminal',
       });
     }
   };
@@ -335,7 +350,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/setup-codex-cli',
     method: 'POST',
-    handler: setupCodexCliHandler
+    handler: setupCodexCliHandler,
   });
 
   // User settings endpoints
@@ -353,21 +368,21 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
             userId: user.id,
             llmProvider: user.llmProvider,
             createdAt: user.createdAt,
-            updatedAt: user.updatedAt
-          }
+            updatedAt: user.updatedAt,
+          },
         });
       } catch (error) {
         // User doesn't exist yet, return empty settings
         res.json({
           success: true,
-          settings: {}
+          settings: {},
         });
       }
     } catch (error) {
       console.error('Get user settings error:', error);
       res.status(500).json({
         success: false,
-        error: 'Failed to get user settings'
+        error: 'Failed to get user settings',
       });
     }
   };
@@ -379,7 +394,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (llmProvider && !['anthropic', 'openai'].includes(llmProvider)) {
         return res.status(400).json({
           success: false,
-          error: 'Invalid llmProvider. Must be "anthropic" or "openai"'
+          error: 'Invalid llmProvider. Must be "anthropic" or "openai"',
         });
       }
 
@@ -400,7 +415,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           createdAt: now,
           updatedAt: now,
           plan: 'Pro',
-          isAutomaticRenewalDisabled: false
+          isAutomaticRenewalDisabled: false,
         };
         await storage.put('users', userId, user);
         await storage.put('user-emails', user.email, userId);
@@ -419,14 +434,14 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         settings: {
           userId: userId,
           llmProvider,
-          updatedAt: user.updatedAt
-        }
+          updatedAt: user.updatedAt,
+        },
       });
     } catch (error) {
       console.error('❌ [System] Update user settings error:', error);
       res.status(500).json({
         success: false,
-        error: 'Failed to update user settings'
+        error: 'Failed to update user settings',
       });
     }
   };
@@ -438,13 +453,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
       res.json({
         success: true,
-        hasCompletedSetup: hasCompleted
+        hasCompletedSetup: hasCompleted,
       });
     } catch (error) {
       console.error('Check setup status error:', error);
       res.status(500).json({
         success: false,
-        error: 'Failed to check setup status'
+        error: 'Failed to check setup status',
       });
     }
   };
@@ -452,19 +467,19 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/user-settings',
     method: 'GET',
-    handler: getUserSettingsHandler
+    handler: getUserSettingsHandler,
   });
 
   baseRouter.registerRoute({
     path: '/user-settings',
     method: 'PUT',
-    handler: updateUserSettingsHandler
+    handler: updateUserSettingsHandler,
   });
 
   baseRouter.registerRoute({
     path: '/user-settings/setup-status',
     method: 'GET',
-    handler: hasCompletedSetupHandler
+    handler: hasCompletedSetupHandler,
   });
 
   // Global cleanup endpoint for background processes and browser sessions - converted to BaseRouter
@@ -484,14 +499,14 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       res.json({
         success: true,
         message: 'Global cleanup completed',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       });
     } catch (error) {
       console.error('❌ [System] Cleanup failed:', error);
       res.status(500).json({
         success: false,
         error: 'Failed to perform cleanup',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       });
     }
   };
@@ -499,7 +514,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/cleanup',
     method: 'POST',
-    handler: cleanupHandler
+    handler: cleanupHandler,
   });
 
   // Remote MCP Security Control Endpoints
@@ -525,7 +540,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         return res.status(503).json({
           success: false,
           error: 'Remote MCP control not available',
-          timestamp: new Date().toISOString()
+          timestamp: new Date().toISOString(),
         });
       }
 
@@ -535,14 +550,14 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
       res.json({
         ...result,
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       });
     } catch (error) {
       console.error('❌ [System] Remote MCP enable failed:', error);
       res.status(500).json({
         success: false,
         error: error instanceof Error ? error.message : 'Failed to enable remote MCP',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       });
     }
   };
@@ -550,7 +565,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/enable-remote-mcp',
     method: 'POST',
-    handler: enableRemoteMcpHandler
+    handler: enableRemoteMcpHandler,
   });
 
   // Disable remote MCP access (SECURITY CRITICAL) - converted to BaseRouter
@@ -562,7 +577,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         return res.status(503).json({
           success: false,
           error: 'Remote MCP control not available',
-          timestamp: new Date().toISOString()
+          timestamp: new Date().toISOString(),
         });
       }
 
@@ -572,14 +587,14 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
       res.json({
         ...result,
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       });
     } catch (error) {
       console.error('❌ [System] Remote MCP disable failed:', error);
       res.status(500).json({
         success: false,
         error: error instanceof Error ? error.message : 'Failed to disable remote MCP',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       });
     }
   };
@@ -587,7 +602,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/disable-remote-mcp',
     method: 'POST',
-    handler: disableRemoteMcpHandler
+    handler: disableRemoteMcpHandler,
   });
 
   // Emergency kill remote MCP (NUCLEAR OPTION) - converted to BaseRouter
@@ -599,18 +614,21 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         return res.status(503).json({
           success: false,
           error: 'Remote MCP emergency control not available',
-          timestamp: new Date().toISOString()
+          timestamp: new Date().toISOString(),
         });
       }
 
       const result = await remoteMCPControlCallbacks.emergency();
 
-      console.log('🚨 [System] EMERGENCY: Remote MCP kill result:', result.success ? 'SUCCESS' : 'FAILED');
+      console.log(
+        '🚨 [System] EMERGENCY: Remote MCP kill result:',
+        result.success ? 'SUCCESS' : 'FAILED'
+      );
 
       res.json({
         ...result,
         emergency: true,
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       });
     } catch (error) {
       console.error('❌ [System] Emergency remote MCP kill failed:', error);
@@ -618,7 +636,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         success: false,
         error: error instanceof Error ? error.message : 'Emergency kill failed',
         emergency: true,
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       });
     }
   };
@@ -626,27 +644,29 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/emergency-kill-remote-mcp',
     method: 'POST',
-    handler: emergencyKillRemoteMcpHandler
+    handler: emergencyKillRemoteMcpHandler,
   });
 
   // Get remote MCP status - converted to BaseRouter
   const remoteMcpStatusHandler = async (req: Request, res: Response) => {
     try {
-      const status = remoteMCPControlCallbacks.status ? remoteMCPControlCallbacks.status() : {
-        enabled: false,
-        available: false
-      };
+      const status = remoteMCPControlCallbacks.status
+        ? remoteMCPControlCallbacks.status()
+        : {
+            enabled: false,
+            available: false,
+          };
 
       res.json({
         ...status,
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       });
     } catch (error) {
       console.error('❌ [System] Remote MCP status check failed:', error);
       res.status(500).json({
         success: false,
         error: 'Failed to get remote MCP status',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       });
     }
   };
@@ -654,13 +674,17 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/remote-mcp-status',
     method: 'GET',
-    handler: remoteMcpStatusHandler
+    handler: remoteMcpStatusHandler,
   });
 
   // Configure agent for remote access (unified endpoint) - converted to BaseRouter
   const configureAgentRemoteHandler = async (req: Request, res: Response) => {
     try {
-      const { agentId, userId = 'default-user', accessToken } = req.body as {
+      const {
+        agentId,
+        userId = 'default-user',
+        accessToken,
+      } = req.body as {
         agentId: string;
         userId?: string;
         accessToken?: string;
@@ -669,7 +693,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!agentId) {
         return res.status(400).json({
           success: false,
-          error: 'agentId is required'
+          error: 'agentId is required',
         });
       }
 
@@ -679,7 +703,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!remoteMCPControlCallbacks.enable) {
         return res.status(500).json({
           success: false,
-          error: 'Remote MCP control not available'
+          error: 'Remote MCP control not available',
         });
       }
 
@@ -702,9 +726,8 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         subdomain: remoteAccessConfig.subdomainHash,
         publicKey: appPublicKey,
         domain: remoteAccessConfig.domain,
-        message: 'Agent published successfully. Tunnel health monitoring active.'
+        message: 'Agent published successfully. Tunnel health monitoring active.',
       });
-
     } catch (error) {
       console.error('❌ [System] Configure agent remote failed:', error);
 
@@ -715,7 +738,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           error: 'rate_limit',
           message: error.message,
           retryAfter: error.retryAfter,
-          userMessage: 'Too many requests. Please wait before trying again.'
+          userMessage: 'Too many requests. Please wait before trying again.',
         });
       } else if (error instanceof RegistrationError) {
         res.status(error.isTemporary ? 503 : 400).json({
@@ -725,7 +748,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           isTemporary: error.isTemporary,
           userMessage: error.isTemporary
             ? 'Service temporarily unavailable. Please try again later.'
-            : 'Registration failed. Please check your configuration.'
+            : 'Registration failed. Please check your configuration.',
         });
       } else if (error instanceof TunnelError) {
         res.status(500).json({
@@ -733,14 +756,15 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           error: 'tunnel_failed',
           message: error.message,
           agentId: error.agentId,
-          userMessage: 'Tunnel setup failed. The agent may still be published but not accessible externally.'
+          userMessage:
+            'Tunnel setup failed. The agent may still be published but not accessible externally.',
         });
       } else {
         res.status(500).json({
           success: false,
           error: 'unknown',
           message: error instanceof Error ? error.message : 'Failed to configure remote access',
-          userMessage: 'An unexpected error occurred. Please try again.'
+          userMessage: 'An unexpected error occurred. Please try again.',
         });
       }
     }
@@ -749,13 +773,17 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/configure-agent-remote',
     method: 'POST',
-    handler: configureAgentRemoteHandler
+    handler: configureAgentRemoteHandler,
   });
 
   // Unpublish agent and clean up tunnel - converted to BaseRouter
   const unpublishAgentHandler = async (req: Request, res: Response) => {
     try {
-      const { agentId, userId = 'default-user', accessToken } = req.body as {
+      const {
+        agentId,
+        userId = 'default-user',
+        accessToken,
+      } = req.body as {
         agentId: string;
         userId?: string;
         accessToken?: string;
@@ -764,7 +792,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!agentId) {
         return res.status(400).json({
           success: false,
-          error: 'agentId is required'
+          error: 'agentId is required',
         });
       }
 
@@ -783,7 +811,8 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       // Step 3: Revoke subdomain from production API
       if (subdomainHash) {
         try {
-          const managementServiceUrl = process.env.AGLIT_DOMAIN_URL || 'https://subdomain-manager.aglit-ai.workers.dev';
+          const managementServiceUrl =
+            process.env.AGLIT_DOMAIN_URL || 'https://subdomain-manager.aglit-ai.workers.dev';
           const revokeUrl = `${managementServiceUrl}/api/subdomains/revoke`;
 
           console.log(`🔄 [System] Attempting to revoke subdomain hash: ${subdomainHash}`);
@@ -791,23 +820,27 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           const response = await fetch(revokeUrl, {
             method: 'POST',
             headers: {
-              'Content-Type': 'application/json'
+              'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-              subdomainHash: subdomainHash
-            })
+              subdomainHash: subdomainHash,
+            }),
           });
 
           if (response.ok) {
             const responseData = await response.json();
-            console.log(`✅ [System] Subdomain ${subdomainHash} successfully revoked from Cloudflare`);
+            console.log(
+              `✅ [System] Subdomain ${subdomainHash} successfully revoked from Cloudflare`
+            );
             console.log(`📊 [System] Revocation response:`, responseData);
 
             // Domain fields already cleared by disableRemoteAccess() call above
             console.log(`🧹 [System] Subdomain successfully revoked and mapping updated`);
           } else {
             const errorText = await response.text();
-            console.error(`❌ [System] Subdomain revocation failed: ${response.status} ${response.statusText}`);
+            console.error(
+              `❌ [System] Subdomain revocation failed: ${response.status} ${response.statusText}`
+            );
             console.error(`❌ [System] Error details: ${errorText}`);
 
             // Don't fail the entire unpublish process, but log the issue
@@ -832,14 +865,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       res.json({
         success: true,
         agentId: agentId,
-        message: 'Agent unpublished successfully. All tunnels and mappings cleaned up.'
+        message: 'Agent unpublished successfully. All tunnels and mappings cleaned up.',
       });
-
     } catch (error) {
       console.error('❌ [System] Unpublish agent failed:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to unpublish agent'
+        error: error instanceof Error ? error.message : 'Failed to unpublish agent',
       });
     }
   };
@@ -847,7 +879,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/unpublish-agent',
     method: 'POST',
-    handler: unpublishAgentHandler
+    handler: unpublishAgentHandler,
   });
 
   // Convert /installation-info to BaseRouter
@@ -859,8 +891,8 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         mcpStandaloneRelativePath: PathManager.getMCPStandaloneRelativePath(),
         environment: {
           AGLIT_AI_PATH: process.env.AGLIT_AI_PATH || null,
-          NODE_ENV: process.env.NODE_ENV || 'production'
-        }
+          NODE_ENV: process.env.NODE_ENV || 'production',
+        },
       };
 
       console.log('📍 [System] Installation info requested:', installationInfo);
@@ -868,14 +900,14 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       res.json({
         success: true,
         installation: installationInfo,
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       });
     } catch (error) {
       console.error('❌ [System] Failed to get installation info:', error);
       res.status(500).json({
         success: false,
         error: error instanceof Error ? error.message : 'Failed to get installation info',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       });
     }
   };
@@ -883,7 +915,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/installation-info',
     method: 'GET',
-    handler: installationInfoHandler
+    handler: installationInfoHandler,
   });
 
   // Open external URL handler - for OAuth and other external links
@@ -894,7 +926,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!url || typeof url !== 'string') {
         return res.status(400).json({
           success: false,
-          error: 'URL is required and must be a string'
+          error: 'URL is required and must be a string',
         });
       }
 
@@ -904,7 +936,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       } catch (error) {
         return res.status(400).json({
           success: false,
-          error: 'Invalid URL format'
+          error: 'Invalid URL format',
         });
       }
 
@@ -916,13 +948,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       res.json({
         success: true,
         message: 'URL opened in default browser',
-        url: url
+        url: url,
       });
     } catch (error) {
       console.error('❌ [System] Failed to open external URL:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to open external URL'
+        error: error instanceof Error ? error.message : 'Failed to open external URL',
       });
     }
   };
@@ -930,7 +962,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/open-external',
     method: 'POST',
-    handler: openExternalHandler
+    handler: openExternalHandler,
   });
 
   // Open tool directory in Finder
@@ -941,7 +973,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!toolId || typeof toolId !== 'string') {
         return res.status(400).json({
           success: false,
-          error: 'toolId is required and must be a string'
+          error: 'toolId is required and must be a string',
         });
       }
 
@@ -950,7 +982,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!toolDir) {
         return res.status(404).json({
           success: false,
-          error: `Tool directory not found for ${toolId}`
+          error: `Tool directory not found for ${toolId}`,
         });
       }
 
@@ -963,20 +995,20 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         // openPath returns an error string if it fails
         return res.status(500).json({
           success: false,
-          error: `Failed to open directory: ${result}`
+          error: `Failed to open directory: ${result}`,
         });
       }
 
       res.json({
         success: true,
         message: 'Tool directory opened in Finder',
-        path: toolDir
+        path: toolDir,
       });
     } catch (error) {
       console.error('❌ [System] Failed to open tool directory:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to open tool directory'
+        error: error instanceof Error ? error.message : 'Failed to open tool directory',
       });
     }
   };
@@ -984,7 +1016,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/open-tool-directory',
     method: 'POST',
-    handler: openToolDirectoryHandler
+    handler: openToolDirectoryHandler,
   });
 
   const readToolFileHandler = async (req: Request, res: Response) => {
@@ -994,14 +1026,14 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!toolId || typeof toolId !== 'string') {
         return res.status(400).json({
           success: false,
-          error: 'toolId is required and must be a string'
+          error: 'toolId is required and must be a string',
         });
       }
 
       if (!filePath || typeof filePath !== 'string') {
         return res.status(400).json({
           success: false,
-          error: 'filePath is required and must be a string'
+          error: 'filePath is required and must be a string',
         });
       }
 
@@ -1013,7 +1045,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!resolvedBase) {
         return res.status(404).json({
           success: false,
-          error: `Tool directory not found: ${toolId}`
+          error: `Tool directory not found: ${toolId}`,
         });
       }
 
@@ -1028,7 +1060,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!isWithinBase) {
         return res.status(400).json({
           success: false,
-          error: 'filePath must resolve inside the tool directory'
+          error: 'filePath must resolve inside the tool directory',
         });
       }
 
@@ -1036,7 +1068,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!stats || !stats.isFile()) {
         return res.status(404).json({
           success: false,
-          error: `File not found: ${path.relative(baseDir, candidate)}`
+          error: `File not found: ${path.relative(baseDir, candidate)}`,
         });
       }
 
@@ -1046,13 +1078,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         success: true,
         content,
         path: candidate,
-        relativePath: path.relative(baseDir, candidate)
+        relativePath: path.relative(baseDir, candidate),
       });
     } catch (error) {
       console.error('❌ [System] Failed to read tool file:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to read tool file'
+        error: error instanceof Error ? error.message : 'Failed to read tool file',
       });
     }
   };
@@ -1070,14 +1102,14 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!toolId || typeof toolId !== 'string') {
         return res.status(400).json({
           success: false,
-          error: 'toolId is required and must be a string'
+          error: 'toolId is required and must be a string',
         });
       }
 
       if (!filePath || typeof filePath !== 'string') {
         return res.status(400).json({
           success: false,
-          error: 'filePath is required and must be a string'
+          error: 'filePath is required and must be a string',
         });
       }
 
@@ -1089,7 +1121,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!baseDir) {
         return res.status(404).json({
           success: false,
-          error: `Tool directory not found: ${toolId}`
+          error: `Tool directory not found: ${toolId}`,
         });
       }
 
@@ -1104,7 +1136,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!isWithinBase) {
         return res.status(400).json({
           success: false,
-          error: 'filePath must resolve inside the tool directory'
+          error: 'filePath must resolve inside the tool directory',
         });
       }
 
@@ -1120,13 +1152,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       res.json({
         success: true,
         path: candidate,
-        relativePath: path.relative(normalizedBase, candidate)
+        relativePath: path.relative(normalizedBase, candidate),
       });
     } catch (error) {
       console.error('❌ [System] Failed to write tool file:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to write tool file'
+        error: error instanceof Error ? error.message : 'Failed to write tool file',
       });
     }
   };
@@ -1134,7 +1166,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/write-tool-file',
     method: 'POST',
-    handler: writeToolFileHandler
+    handler: writeToolFileHandler,
   });
 
   // List backups for a provider
@@ -1145,7 +1177,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!['claude-desktop', 'claude-cli', 'codex-cli'].includes(provider)) {
         return res.status(400).json({
           success: false,
-          error: 'Invalid provider. Must be "claude-desktop", "claude-cli", or "codex-cli"'
+          error: 'Invalid provider. Must be "claude-desktop", "claude-cli", or "codex-cli"',
         });
       }
 
@@ -1159,12 +1191,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!fs.existsSync(backupDir)) {
         return res.json({
           success: true,
-          backups: []
+          backups: [],
         });
       }
 
       // Read backup files
-      const files = fs.readdirSync(backupDir)
+      const files = fs
+        .readdirSync(backupDir)
         .filter((file: string) => file.endsWith('.json'))
         .map((file: string) => {
           const filePath = path.join(backupDir, file);
@@ -1172,20 +1205,22 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           return {
             filename: file,
             timestamp: stats.mtime.toISOString(),
-            size: stats.size
+            size: stats.size,
           };
         })
-        .sort((a: any, b: any) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+        .sort(
+          (a: any, b: any) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+        );
 
       res.json({
         success: true,
-        backups: files
+        backups: files,
       });
     } catch (error) {
       console.error('❌ [System] Failed to list backups:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to list backups'
+        error: error instanceof Error ? error.message : 'Failed to list backups',
       });
     }
   };
@@ -1193,7 +1228,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/backups/:provider',
     method: 'GET',
-    handler: listBackupsHandler
+    handler: listBackupsHandler,
   });
 
   // Restore a backup for a provider
@@ -1205,14 +1240,14 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!['claude-desktop', 'claude-cli', 'codex-cli'].includes(provider)) {
         return res.status(400).json({
           success: false,
-          error: 'Invalid provider. Must be "claude-desktop", "claude-cli", or "codex-cli"'
+          error: 'Invalid provider. Must be "claude-desktop", "claude-cli", or "codex-cli"',
         });
       }
 
       if (!backupFilename || typeof backupFilename !== 'string') {
         return res.status(400).json({
           success: false,
-          error: 'backupFilename is required'
+          error: 'backupFilename is required',
         });
       }
 
@@ -1227,7 +1262,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (backupFilename.includes('..') || backupFilename.includes('/')) {
         return res.status(400).json({
           success: false,
-          error: 'Invalid backup filename'
+          error: 'Invalid backup filename',
         });
       }
 
@@ -1235,14 +1270,20 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!fs.existsSync(backupPath)) {
         return res.status(404).json({
           success: false,
-          error: 'Backup file not found'
+          error: 'Backup file not found',
         });
       }
 
       // Determine target config path based on provider
       let configPath: string;
       if (provider === 'claude-desktop') {
-        configPath = path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+        configPath = path.join(
+          os.homedir(),
+          'Library',
+          'Application Support',
+          'Claude',
+          'claude_desktop_config.json'
+        );
       } else if (provider === 'claude-cli') {
         configPath = path.join(os.homedir(), '.claude.json');
       } else {
@@ -1265,13 +1306,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       res.json({
         success: true,
         message: `Backup restored successfully from ${backupFilename}`,
-        configPath
+        configPath,
       });
     } catch (error) {
       console.error('❌ [System] Failed to restore backup:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to restore backup'
+        error: error instanceof Error ? error.message : 'Failed to restore backup',
       });
     }
   };
@@ -1279,7 +1320,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/backups/:provider/restore',
     method: 'POST',
-    handler: restoreBackupHandler
+    handler: restoreBackupHandler,
   });
 
   // Restore from file content (user-selected backup file)
@@ -1291,14 +1332,14 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!['claude-desktop', 'claude-cli', 'codex-cli'].includes(provider)) {
         return res.status(400).json({
           success: false,
-          error: 'Invalid provider. Must be "claude-desktop", "claude-cli", or "codex-cli"'
+          error: 'Invalid provider. Must be "claude-desktop", "claude-cli", or "codex-cli"',
         });
       }
 
       if (!backupConfig || typeof backupConfig !== 'object') {
         return res.status(400).json({
           success: false,
-          error: 'backupConfig is required and must be an object'
+          error: 'backupConfig is required and must be an object',
         });
       }
 
@@ -1309,7 +1350,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       // Determine target config path based on provider
       let configPath: string;
       if (provider === 'claude-desktop') {
-        configPath = path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+        configPath = path.join(
+          os.homedir(),
+          'Library',
+          'Application Support',
+          'Claude',
+          'claude_desktop_config.json'
+        );
       } else {
         configPath = path.join(os.homedir(), '.config', 'claude', 'config.json');
       }
@@ -1340,13 +1387,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       res.json({
         success: true,
         message: `Configuration restored successfully from ${filename || 'backup file'}`,
-        configPath
+        configPath,
       });
     } catch (error) {
       console.error('❌ [System] Failed to restore backup from content:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to restore backup'
+        error: error instanceof Error ? error.message : 'Failed to restore backup',
       });
     }
   };
@@ -1354,7 +1401,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/backups/:provider/restore-from-content',
     method: 'POST',
-    handler: restoreFromContentHandler
+    handler: restoreFromContentHandler,
   });
 
   const removeAglitServersHandler = async (req: Request, res: Response) => {
@@ -1363,7 +1410,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     if (!['claude-desktop', 'claude-cli', 'codex-cli'].includes(provider)) {
       return res.status(400).json({
         success: false,
-        error: 'Invalid provider. Must be "claude-desktop", "claude-cli", or "codex-cli"'
+        error: 'Invalid provider. Must be "claude-desktop", "claude-cli", or "codex-cli"',
       });
     }
 
@@ -1398,7 +1445,9 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
         let totalRemoved = 0;
 
-        for (const [projectKey, projectConfig] of Object.entries(config.projects) as Array<[string, any]>) {
+        for (const [projectKey, projectConfig] of Object.entries(config.projects) as Array<
+          [string, any]
+        >) {
           if (!projectConfig || typeof projectConfig !== 'object') {
             continue;
           }
@@ -1414,9 +1463,12 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
             const serverConfig = servers[serverName];
             const env = serverConfig?.env || {};
             const args = Array.isArray(serverConfig?.args) ? serverConfig.args : [];
-            const isAglitServer = Boolean(env.AGLIT_AI_PATH) ||
+            const isAglitServer =
+              Boolean(env.AGLIT_AI_PATH) ||
               serverName.startsWith('aglit-') ||
-              args.some((arg: string) => typeof arg === 'string' && arg.includes('mcp-stdio-server.js'));
+              args.some(
+                (arg: string) => typeof arg === 'string' && arg.includes('mcp-stdio-server.js')
+              );
 
             if (isAglitServer) {
               delete servers[serverName];
@@ -1449,7 +1501,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       };
 
       const removeClaudeDesktopServers = () => {
-        const configPath = path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+        const configPath = path.join(
+          os.homedir(),
+          'Library',
+          'Application Support',
+          'Claude',
+          'claude_desktop_config.json'
+        );
         if (!fs.existsSync(configPath)) {
           return { removed: 0 };
         }
@@ -1462,21 +1520,28 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         const standalonePaths = [
           PathManager.getMCPStandalonePath(),
           PathManager.getMCPStandaloneRelativePath(),
-          'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'
+          'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js',
         ].filter(Boolean);
 
         let removed = 0;
 
-        for (const [serverName, serverConfig] of Object.entries(config.mcpServers) as Array<[string, any]>) {
+        for (const [serverName, serverConfig] of Object.entries(config.mcpServers) as Array<
+          [string, any]
+        >) {
           const env = serverConfig?.env || {};
           const args = Array.isArray(serverConfig?.args) ? serverConfig.args : [];
           const command = serverConfig?.command || '';
 
-          const matchesStandalone = args.some((arg: string) =>
-            typeof arg === 'string' && standalonePaths.some(pathCandidate => arg === pathCandidate || arg.includes('mcp-stdio-server.js'))
+          const matchesStandalone = args.some(
+            (arg: string) =>
+              typeof arg === 'string' &&
+              standalonePaths.some(
+                pathCandidate => arg === pathCandidate || arg.includes('mcp-stdio-server.js')
+              )
           );
 
-          const isAglitServer = Boolean(env.AGLIT_AI_PATH) || matchesStandalone || command.includes('aglit-cli');
+          const isAglitServer =
+            Boolean(env.AGLIT_AI_PATH) || matchesStandalone || command.includes('aglit-cli');
 
           if (isAglitServer) {
             delete config.mcpServers[serverName];
@@ -1507,13 +1572,17 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
         const env = {
           ...process.env,
-          AGLIT_AI_PATH: PathManager.getAppInstallationPath()
+          AGLIT_AI_PATH: PathManager.getAppInstallationPath(),
         };
 
         const removedNames: string[] = [];
 
         try {
-          const { stdout } = await execFileAsync(nodeExecutable, [codexCliPath, 'mcp', 'list', '--json'], { env });
+          const { stdout } = await execFileAsync(
+            nodeExecutable,
+            [codexCliPath, 'mcp', 'list', '--json'],
+            { env }
+          );
           const listResponse = JSON.parse(stdout || '[]');
           const servers: string[] = Array.isArray(listResponse)
             ? listResponse.map((entry: any) => entry?.name).filter(Boolean)
@@ -1524,15 +1593,23 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           for (const serverName of servers) {
             if (typeof serverName === 'string' && serverName.startsWith('aglit-')) {
               try {
-                await execFileAsync(nodeExecutable, [codexCliPath, 'mcp', 'remove', serverName], { env });
+                await execFileAsync(nodeExecutable, [codexCliPath, 'mcp', 'remove', serverName], {
+                  env,
+                });
                 removedNames.push(serverName);
               } catch (removeError) {
-                console.warn(`⚠️  [System] Failed to remove Codex MCP server ${serverName}:`, removeError);
+                console.warn(
+                  `⚠️  [System] Failed to remove Codex MCP server ${serverName}:`,
+                  removeError
+                );
               }
             }
           }
         } catch (listError) {
-          console.warn('⚠️  [System] Failed to list Codex MCP servers via CLI, falling back to config cleanup:', listError);
+          console.warn(
+            '⚠️  [System] Failed to list Codex MCP servers via CLI, falling back to config cleanup:',
+            listError
+          );
         }
 
         const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
@@ -1547,9 +1624,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           const args = Array.isArray(serverConfig.args) ? serverConfig.args : [];
           const candidateName = name || serverConfig.name || '';
 
-          return Boolean(envVars.AGLIT_AI_PATH) ||
+          return (
+            Boolean(envVars.AGLIT_AI_PATH) ||
             (typeof candidateName === 'string' && candidateName.startsWith('aglit-')) ||
-            args.some((arg: string) => typeof arg === 'string' && arg.includes('mcp-stdio-server.js'));
+            args.some(
+              (arg: string) => typeof arg === 'string' && arg.includes('mcp-stdio-server.js')
+            )
+          );
         };
 
         if (Array.isArray(config?.mcpServers)) {
@@ -1588,7 +1669,11 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf-8');
         }
 
-        return { removed: totalRemoved, removedByCli: removedNames.length, removedByFileEdit: removedViaConfig };
+        return {
+          removed: totalRemoved,
+          removedByCli: removedNames.length,
+          removedByFileEdit: removedViaConfig,
+        };
       };
 
       let result;
@@ -1602,13 +1687,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
       res.json({
         success: true,
-        ...result
+        ...result,
       });
     } catch (error) {
       console.error('❌ [System] Failed to remove Aglit MCP servers:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to remove Aglit MCP servers'
+        error: error instanceof Error ? error.message : 'Failed to remove Aglit MCP servers',
       });
     }
   };
@@ -1616,7 +1701,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/mcp/:provider/aglit',
     method: 'DELETE',
-    handler: removeAglitServersHandler
+    handler: removeAglitServersHandler,
   });
 
   // Mount BaseRouter routes on the main router
