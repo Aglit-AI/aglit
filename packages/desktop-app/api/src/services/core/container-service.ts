@@ -361,12 +361,12 @@ export class PodmanContainerBackend implements ContainerBackend {
       const claudeCliBasename = path.basename(claudeCliPath);
       const codexCliBasename = path.basename(codexCliPath);
 
+      // Pool containers should have minimal mounts for security
+      // Sessions will be mounted individually when containers are assigned
       const podmanCommand = [
         'podman run -d',
         '--name',
         containerId,
-        '-v',
-        `${workingDirectory}:/workspace:rw`,
         '-v',
         `${anthropicDir}:/root/.anthropic:rw`,
         // Don't mount Codex config dirs - containers should have isolated Codex configs
@@ -374,14 +374,12 @@ export class PodmanContainerBackend implements ContainerBackend {
         // '-v', `${codexHomeDir}:/root/.codex:rw`,
         // '-v', `${codexConfigDir}:/root/.config/codex:rw`,
         '-v',
-        `${userDataDir}:/root/.aglit-ai:rw`,
-        '-v',
         `${claudeCliDir}:/usr/local/claude-cli:rw`,
         '-v',
         `${codexCliDir}:/usr/local/codex-cli:rw`,
         '--tmpfs',
         '/tmp:rw,size=50m',
-        '-w /',
+        '-w /root',
         this.customImage,
       ];
 
@@ -509,7 +507,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     sessionId: string,
     workingDirectory: string
   ): Promise<ContainerSession> {
-    const containerId = `terminal-${sessionId}-${Date.now()}`;
+    const containerId = `terminal-${sessionId}`;
 
     const shared = resolveSharedCliPaths();
     const {
@@ -546,6 +544,17 @@ export class PodmanContainerBackend implements ContainerBackend {
 
     const resolvedApiUrl = resolveApiUrlForContainer();
 
+    // Mount ONLY the specific session directory for security isolation
+    const hostSessionPath = path.join(userDataDir, 'sessions', sessionId);
+    const containerSessionPath = `/root/.aglit-ai/sessions/${sessionId}`;
+
+    // Ensure the session directory exists on the host
+    try {
+      await fs.promises.mkdir(hostSessionPath, { recursive: true });
+    } catch (error) {
+      console.warn(`⚠️ [PodmanBackend] Failed to create session directory: ${error}`);
+    }
+
     const podmanCommand = [
       'podman run -d',
       '--name',
@@ -555,22 +564,20 @@ export class PodmanContainerBackend implements ContainerBackend {
       '-e',
       `AGLIT_API_URL=${resolvedApiUrl}`,
       '-v',
-      `${workingDirectory}:/workspace:rw`,
-      '-v',
       `${anthropicDir}:/root/.anthropic:rw`,
       // Don't mount Codex config dirs - containers should have isolated Codex configs
       // The MCP bridge writes container-specific config via writeCodexConfigToContainer
       // '-v', `${codexHomeDir}:/root/.codex:rw`,
       // '-v', `${codexConfigDir}:/root/.config/codex:rw`,
       '-v',
-      `${userDataDir}:/root/.aglit-ai:rw`,
+      `${hostSessionPath}:${containerSessionPath}:rw`,
       '-v',
       `${claudeCliDir}:/usr/local/claude-cli:rw`,
       '-v',
       `${codexCliDir}:/usr/local/codex-cli:rw`,
       '--tmpfs',
       '/tmp:rw,size=50m',
-      '-w /',
+      `-w ${containerSessionPath}`,
       this.customImage,
     ];
 
@@ -853,7 +860,8 @@ export class PodmanContainerBackend implements ContainerBackend {
       const pathExport = this.restrictedContainers.has(containerId)
         ? `export PATH=${this.sandboxBinDir}`
         : '';
-      const shellSteps = [pathExport, 'cd /workspace', command].filter(Boolean).join(' && ');
+      // Working directory is already set to the session path via -w flag, no need to cd
+      const shellSteps = [pathExport, command].filter(Boolean).join(' && ');
       const execCommand = `podman exec ${containerId} /bin/sh -lc ${JSON.stringify(shellSteps)}`;
 
       const result = await execAsync(execCommand);
@@ -922,7 +930,8 @@ export class PodmanContainerBackend implements ContainerBackend {
 
     // If there's a command to run, run it then drop into shell. Otherwise just start the shell.
     // The 'exec /bin/sh' at the end ensures that after the command exits (or Ctrl+C), you stay in the container
-    const innerParts = [pathExport, 'cd /workspace', shellCommand, 'exec /bin/sh'].filter(Boolean);
+    // Working directory is already set to the session path via -w flag
+    const innerParts = [pathExport, shellCommand, 'exec /bin/sh'].filter(Boolean);
     const innerCommand = innerParts.join(' && ');
     const attachCommand = `podman exec -it ${containerId} /bin/sh -lc ${JSON.stringify(innerCommand)}`;
 
@@ -1345,12 +1354,12 @@ export class DockerContainerBackend implements ContainerBackend {
       }
       this.ensureCodexHome();
 
+      // Pool containers should have minimal mounts for security
+      // Sessions will be mounted individually when containers are assigned
       const dockerCommand = [
         'docker run -d',
         '--name',
         containerId,
-        '-v',
-        `${workingDirectory}:/workspace:rw`,
         '-v',
         `${anthropicDir}:/root/.anthropic:rw`,
         // Don't mount Codex config dirs - containers should have isolated Codex configs
@@ -1358,14 +1367,12 @@ export class DockerContainerBackend implements ContainerBackend {
         // '-v', `${codexHomeDir}:/root/.codex:rw`,
         // '-v', `${codexConfigDir}:/root/.config/codex:rw`,
         '-v',
-        `${userDataDir}:/root/.aglit-ai:rw`,
-        '-v',
         `${claudeCliDir}:/usr/local/claude-cli:ro`,
         '-v',
         `${codexCliDir}:/usr/local/codex-cli:ro`,
         '--tmpfs',
         '/tmp:rw,size=50m',
-        '-w /',
+        '-w /root',
         this.customImage,
       ];
 
@@ -1480,7 +1487,7 @@ export class DockerContainerBackend implements ContainerBackend {
     sessionId: string,
     workingDirectory: string
   ): Promise<ContainerSession> {
-    const containerId = `terminal-${sessionId}-${Date.now()}`;
+    const containerId = `terminal-${sessionId}`;
     const shared = resolveSharedCliPaths();
     const {
       homeDir,
@@ -1493,6 +1500,7 @@ export class DockerContainerBackend implements ContainerBackend {
       anthropicDir,
       claudeCliPath,
       codexCliPath,
+      userDataDir,
     } = shared;
 
     if (!fs.existsSync(claudeCliPath)) {
@@ -1527,6 +1535,17 @@ export class DockerContainerBackend implements ContainerBackend {
       }
     };
 
+    // Mount ONLY the specific session directory for security isolation
+    const hostSessionPath = path.join(userDataDir, 'sessions', sessionId);
+    const containerSessionPath = `/root/.aglit-ai/sessions/${sessionId}`;
+
+    // Ensure the session directory exists on the host
+    try {
+      await fs.promises.mkdir(hostSessionPath, { recursive: true });
+    } catch (error) {
+      console.warn(`⚠️ [DockerBackend] Failed to create session directory: ${error}`);
+    }
+
     const dockerCommand = [
       'docker run -d',
       '--name',
@@ -1536,20 +1555,20 @@ export class DockerContainerBackend implements ContainerBackend {
       '-e',
       `AGLIT_API_URL=${resolveApiUrlForContainer()}`,
       '-v',
-      `${workingDirectory}:/workspace:rw`,
-      '-v',
       `${anthropicDir}:/root/.anthropic:rw`,
       // Don't mount Codex config dirs - containers should have isolated Codex configs
       // The MCP bridge writes container-specific config via writeCodexConfigToContainer
       // '-v', `${codexHomeDir}:/root/.codex:rw`,
       // '-v', `${codexConfigDir}:/root/.config/codex:rw`,
       '-v',
+      `${hostSessionPath}:${containerSessionPath}:rw`,
+      '-v',
       `${claudeCliDir}:/usr/local/claude-cli:ro`,
       '-v',
       `${codexCliDir}:/usr/local/codex-cli:ro`,
       '--tmpfs',
       '/tmp:rw,size=50m',
-      '-w /',
+      `-w ${containerSessionPath}`,
       this.customImage,
     ];
 
@@ -1698,7 +1717,8 @@ export class DockerContainerBackend implements ContainerBackend {
       const pathExport = this.restrictedContainers.has(containerId)
         ? `export PATH=${this.sandboxBinDir}`
         : '';
-      const shellSteps = [pathExport, 'cd /workspace', command].filter(Boolean).join(' && ');
+      // Working directory is already set to the session path via -w flag, no need to cd
+      const shellSteps = [pathExport, command].filter(Boolean).join(' && ');
       const execCommand = `docker exec ${containerId} /bin/sh -lc ${JSON.stringify(shellSteps)}`;
 
       const result = await execAsync(execCommand);
@@ -1755,7 +1775,8 @@ export class DockerContainerBackend implements ContainerBackend {
 
     // If there's a command to run, run it then drop into shell. Otherwise just start the shell.
     // The 'exec /bin/sh' at the end ensures that after the command exits (or Ctrl+C), you stay in the container
-    const innerParts = [pathExport, 'cd /workspace', shellCommand, 'exec /bin/sh'].filter(Boolean);
+    // Working directory is already set to the session path via -w flag
+    const innerParts = [pathExport, shellCommand, 'exec /bin/sh'].filter(Boolean);
     const innerCommand = innerParts.join(' && ');
     const attachCommand = `docker exec -it ${containerId} /bin/sh -lc ${JSON.stringify(innerCommand)}`;
 

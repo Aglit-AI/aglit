@@ -455,7 +455,15 @@ export class ClaudeAdapter implements ProviderAdapter {
     nodeExecutable: string,
     sanitized: SanitizedArgs
   ): CommandSpec {
-    // Use bundled Claude CLI v2.0.14 instead of global installation
+    if (useContainer) {
+      // In container, use the installed claude command
+      return {
+        commandExecutable: 'claude',
+        commandArgs: sanitized.cliArgs,
+      };
+    }
+
+    // On host, use bundled Claude CLI v2.0.14
     return {
       commandExecutable: nodeExecutable,
       commandArgs: [this.cliPath, ...sanitized.cliArgs],
@@ -529,12 +537,139 @@ export class ClaudeAdapter implements ProviderAdapter {
     containerId: string,
     params: ContainerConfigParams
   ): Promise<void> {
-    // No-op for Claude provider
-    // Claude CLI automatically merges .claude/mcp_servers.json into .claude.json which causes file corruption
-    // Instead, we rely on the MCP bridge for container<->host communication
-    console.log(
-      `📝 [ClaudeAdapter] Skipping MCP config write - using MCP bridge for agent communication`
-    );
+    console.log(`📝 [ClaudeAdapter] Writing Claude MCP bridge config to container ${containerId}`);
+    console.log(`🔍 [ClaudeAdapter] Bridge entry path for container: ${params.bridgeEntryPath}`);
+
+    // Copy MCP bridge files from host to container if they're staged outside the workspace
+    if (params.hostBridgePaths) {
+      console.log(`📦 [ClaudeAdapter] Copying MCP bridge files to container...`);
+      try {
+        // Extract directory paths from the container bridge entry path
+        const containerBridgeDir = path.posix.dirname(params.bridgeEntryPath);
+
+        // Create the directory in the container
+        const mkdirBridgeCmd = `${runtime} exec ${containerId} mkdir -p "${containerBridgeDir}"`;
+        execSync(mkdirBridgeCmd, { encoding: 'utf8' });
+
+        // Copy the bridge entry file
+        const copyBridgeCmd = `${runtime} cp "${params.hostBridgePaths.hostBridgeEntryPath}" "${containerId}:${params.bridgeEntryPath}"`;
+        execSync(copyBridgeCmd, { encoding: 'utf8' });
+        console.log(`✅ [ClaudeAdapter] Copied MCP bridge entry to container: ${params.bridgeEntryPath}`);
+
+        // Note: We don't need to copy the standalone path here since it's only used on the host
+      } catch (error) {
+        console.warn(`⚠️  [ClaudeAdapter] Failed to copy MCP bridge files to container:`, error);
+        // Continue anyway - the verification step below will catch this
+      }
+    } else {
+      console.log(`ℹ️  [ClaudeAdapter] Using workspace-relative MCP bridge files (no copy needed)`);
+    }
+
+    try {
+      // Read existing .claude.json from container
+      const readCmd = `${runtime} exec ${containerId} cat /root/.claude.json`;
+      let existingConfig: any;
+
+      try {
+        const configJson = execSync(readCmd, { encoding: 'utf8' });
+        existingConfig = JSON.parse(configJson);
+        console.log(`✅ [ClaudeAdapter] Read existing .claude.json from container`);
+      } catch (error) {
+        console.warn(`⚠️ [ClaudeAdapter] Could not read existing .claude.json, creating new config:`, error);
+        existingConfig = {};
+      }
+
+      // Build bridge MCP server configuration
+      const serverName = this.generateServerName(params.agentId);
+      const mcpServer: any = {
+        type: 'stdio',
+        command: 'node',
+        args: [
+          params.bridgeEntryPath,
+          '--agent-id',
+          params.agentId,
+          '--session-id',
+          params.sessionId,
+        ],
+      };
+
+      // Add bridge environment variables
+      const env: Record<string, string> = {};
+      Object.entries(params.bridgeEnv).forEach(([key, value]) => {
+        if (value !== undefined && value !== null && value !== '') {
+          env[key] = value;
+        }
+      });
+      mcpServer.env = env;
+
+      // Ensure projects section exists
+      if (!existingConfig.projects) {
+        existingConfig.projects = {};
+      }
+
+      // Use container session path as project path (this matches the container working directory)
+      const projectPath = params.containerSessionPath;
+      console.log(`📂 [ClaudeAdapter] Using container session path as project path: ${projectPath}`);
+
+      // Ensure project exists for the container session path
+      if (!existingConfig.projects[projectPath]) {
+        existingConfig.projects[projectPath] = {
+          allowedTools: [],
+          hasTrustDialogAccepted: true,
+          bypassPermissionsModeAccepted: true,
+          enabledMcpjsonServers: [],
+          disabledMcpjsonServers: [],
+        };
+      }
+
+      // Ensure enabled/disabled MCP server lists exist
+      if (!existingConfig.projects[projectPath].enabledMcpjsonServers) {
+        existingConfig.projects[projectPath].enabledMcpjsonServers = [];
+      }
+      if (!existingConfig.projects[projectPath].disabledMcpjsonServers) {
+        existingConfig.projects[projectPath].disabledMcpjsonServers = [];
+      }
+
+      // REPLACE mcpServers completely with bridge configuration
+      existingConfig.projects[projectPath].mcpServers = {
+        [serverName]: mcpServer,
+      };
+
+      console.log(`📄 [ClaudeAdapter] Updated config with bridge MCP server: ${serverName}`);
+      if (process.env.AGLIT_DEBUG_CLI === '1') {
+        console.log(`📄 [ClaudeAdapter] Bridge MCP server config:`, JSON.stringify(mcpServer, null, 2));
+      }
+
+      // Write updated config back to container atomically
+      const updatedConfigJson = JSON.stringify(existingConfig, null, 2);
+      const writeTempCmd = `${runtime} exec -i ${containerId} sh -c 'cat > /root/.claude.json.tmp'`;
+      const renameCmd = `${runtime} exec ${containerId} mv /root/.claude.json.tmp /root/.claude.json`;
+
+      execSync(writeTempCmd, {
+        input: updatedConfigJson,
+        encoding: 'utf8',
+      });
+      execSync(renameCmd, { encoding: 'utf8' });
+
+      console.log(`✅ [ClaudeAdapter] Successfully wrote Claude MCP bridge config to container`);
+
+      // Verify the bridge entry file exists in the container
+      const verifyCmd = `${runtime} exec ${containerId} test -f "${params.bridgeEntryPath}" && echo "EXISTS" || echo "MISSING"`;
+      try {
+        const result = execSync(verifyCmd, { encoding: 'utf8' }).trim();
+        if (result === 'MISSING') {
+          console.warn(`⚠️ [ClaudeAdapter] Bridge entry file MISSING in container: ${params.bridgeEntryPath}`);
+          console.warn(`⚠️ [ClaudeAdapter] This will cause MCP connection failures!`);
+        } else {
+          console.log(`✅ [ClaudeAdapter] Bridge entry file exists in container: ${params.bridgeEntryPath}`);
+        }
+      } catch (verifyError) {
+        console.warn(`⚠️ [ClaudeAdapter] Could not verify bridge entry file in container:`, verifyError);
+      }
+    } catch (error) {
+      console.error(`❌ [ClaudeAdapter] Failed to write Claude MCP bridge config to container:`, error);
+      throw error;
+    }
   }
 
   async writeConfigToContainer(

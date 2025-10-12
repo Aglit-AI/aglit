@@ -41,6 +41,7 @@ export interface HostConfigParams {
 export interface ContainerConfigParams {
   agentId: string;
   sessionId: string;
+  containerSessionPath: string;
   bridgeEntryPath: string;
   bridgeEnv: Record<string, string | undefined>;
   hostBridgePaths?: {

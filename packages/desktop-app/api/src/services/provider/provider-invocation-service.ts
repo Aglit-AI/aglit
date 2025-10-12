@@ -465,6 +465,10 @@ export class ProviderInvocationService {
         const containerRuntime = terminalSession.containerSession?.runtime ?? requirement.runtime;
         const containerId = terminalSession.containerSession!.containerId;
 
+        // Calculate the actual container session path (matches the -w flag used when creating container)
+        const actualContainerSessionPath = `/root/.aglit-ai/sessions/${sessionId}`;
+        console.log(`📂 [DEBUG] Container working directory: ${actualContainerSessionPath}`);
+
         // Write provider config inside the container (after container is created)
         console.log(`🔍 [DEBUG] Writing ${provider} config to container ${containerId}`);
         const adapter = this.getProviderAdapter(provider);
@@ -487,6 +491,7 @@ export class ProviderInvocationService {
           {
             agentId,
             sessionId,
+            containerSessionPath: actualContainerSessionPath,
             bridgeEntryPath: stagedBridgePaths?.containerBridgeEntryPath ?? mcpBridgeEntryPath,
             bridgeEnv,
             hostBridgePaths: stagedBridgePaths ? {
@@ -1008,8 +1013,6 @@ export class ProviderInvocationService {
       void cleanup();
     };
 
-    let kill: (signal?: NodeJS.Signals) => void;
-    let pid: number | undefined;
     let write: ((chunk: string) => void) | undefined;
     let resize: ((dimensions: { cols: number; rows: number }) => void) | undefined;
 
@@ -1019,7 +1022,7 @@ export class ProviderInvocationService {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
-    pid = child.pid ?? undefined;
+    const pid = child.pid ?? undefined;
 
     const respondToCursor = child.stdin
       ? createCursorResponder(
@@ -1061,7 +1064,7 @@ export class ProviderInvocationService {
       handleExit(code, signal);
     });
 
-    kill = (signal?: NodeJS.Signals) => {
+    const kill = (signal?: NodeJS.Signals) => {
       try {
         child.kill(signal);
       } catch (error) {
