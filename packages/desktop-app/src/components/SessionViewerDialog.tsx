@@ -86,6 +86,7 @@ interface SessionViewerDialogProps {
   }) => Promise<void> | void;
   defaultImproveStartDirectory?: string | null;
   showImproveAgentButton?: boolean;
+  isDefaultAgent?: boolean;
   hideActionButtons?: boolean;
   showUnsafeMessageWarning?: boolean;
 }
@@ -123,6 +124,7 @@ export function SessionViewerDialog({
   onRequestAgentImprovement,
   defaultImproveStartDirectory,
   showImproveAgentButton = true,
+  isDefaultAgent = false,
   hideActionButtons = false,
   showUnsafeMessageWarning = false,
 }: SessionViewerDialogProps) {
@@ -1062,7 +1064,7 @@ export function SessionViewerDialog({
                 </div>
                 <div className="flex w-full flex-col gap-3 lg:w-72 lg:flex-shrink-0 lg:items-end">
                   <div className="flex justify-end gap-2">
-                    {!hideActionButtons && showImproveAgentButton && onRequestAgentImprovement ? (
+                    {!hideActionButtons && showImproveAgentButton && !isDefaultAgent && onRequestAgentImprovement ? (
                       <GradientButton
                         onClick={() => {
                           void Promise.resolve(
