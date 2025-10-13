@@ -1,4 +1,5 @@
 import analyticsService from '@/analytics';
+import { normalizeSessionProvider } from '@/utils/provider';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -569,8 +570,7 @@ export function AgentSessionDialog({
         });
 
         if (result.success && result.conversation) {
-          const providerLabel =
-            result.conversation.metadata?.provider === 'codex' ? 'codex' : 'claude';
+          const providerLabel = normalizeSessionProvider(result.conversation.metadata?.provider);
           requestSessionNavigation({
             agentId: result.conversation.agentId || agentForLookup,
             provider: providerLabel,
@@ -1328,13 +1328,6 @@ export function AgentSessionDialog({
 
   // No longer needed - JSON mode provides clean text output
 
-  const normalizeProvider = useCallback((value: string | undefined): Provider => {
-    if (value && value.toLowerCase() === 'codex') {
-      return 'codex';
-    }
-    return 'claude';
-  }, []);
-
   const enhancementSummaryTitle = useMemo(() => {
     if (enhancementTarget?.summaryTitle) {
       return enhancementTarget.summaryTitle;
@@ -1577,7 +1570,7 @@ export function AgentSessionDialog({
       // Use provided session
       setCurrentSession(initialSession);
       setSessionId(initialSession.id);
-      setSelectedProvider(normalizeProvider(initialSession.metadata?.provider));
+      setSelectedProvider(normalizeSessionProvider(initialSession.metadata?.provider));
 
       // Restore session-created items from tool executions
       if (builderType && initialSession.toolExecutions) {
@@ -1656,7 +1649,7 @@ export function AgentSessionDialog({
           }
 
           const initializedSessionId = init.sessionId.trim();
-          const normalizedProvider = init.provider === 'codex' ? 'codex' : 'claude';
+          const normalizedProvider = normalizeSessionProvider(init.provider);
           const normalizedModel =
             typeof init.model === 'string' && init.model.trim() ? init.model.trim() : undefined;
 
@@ -1710,7 +1703,6 @@ export function AgentSessionDialog({
     initialMessage,
     initialSession,
     isOpen,
-    normalizeProvider,
     provider,
     scheduleTargetRefresh,
     shouldPrefillInitialMessage,
@@ -1898,8 +1890,8 @@ export function AgentSessionDialog({
           }
 
           sessionToUse = init.sessionId.trim();
-          if (init.provider === 'claude' || init.provider === 'codex') {
-            effectiveProvider = init.provider;
+          if (init.provider) {
+            effectiveProvider = normalizeSessionProvider(init.provider);
           }
           if (typeof init.model === 'string' && init.model.trim()) {
             effectiveModel = init.model.trim();

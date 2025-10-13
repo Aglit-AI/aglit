@@ -74,7 +74,11 @@ export interface ProviderAdapter {
   /**
    * Get the command specification (executable + args) for running the provider
    */
-  getCommandSpec(useContainer: boolean, nodeExecutable: string, sanitized: SanitizedArgs): CommandSpec;
+  getCommandSpec(
+    useContainer: boolean,
+    nodeExecutable: string,
+    sanitized: SanitizedArgs
+  ): CommandSpec;
 
   /**
    * Build configuration content for the provider
@@ -100,10 +104,13 @@ export interface ProviderAdapter {
    * Copy ONLY authentication credentials to container (no config files)
    * Used for standalone terminal sessions where MCP bridge is not needed
    */
-  copyCredentials(
-    runtime: 'podman' | 'docker',
-    containerId: string
-  ): Promise<void>;
+  copyCredentials(runtime: 'podman' | 'docker', containerId: string): Promise<void>;
+
+  /**
+   * Remove authentication credentials from the target execution environment
+   * Used once the provider has started so the container can be granted full access
+   */
+  cleanupCredentials(runtime: 'podman' | 'docker', containerId: string): Promise<void>;
 
   /**
    * Setup MCP server configuration in container
@@ -124,7 +131,12 @@ export interface ProviderAdapter {
    * Prepare session-specific setup for the provider
    * Called before starting the provider invocation
    */
-  prepareSession(agentId: string, sessionId: string, sessionPath: string, workingDirectory: string): void;
+  prepareSession(
+    agentId: string,
+    sessionId: string,
+    sessionPath: string,
+    workingDirectory: string
+  ): void;
 
   /**
    * Generate MCP server name for this agent

@@ -927,6 +927,10 @@ export class TerminalService {
             console.log(
               `${this.runtimeEmoji(warmContainer.runtime)} [TerminalService] Adopted pre-warmed container ${warmContainer.containerId} for session ${sessionId}`
             );
+          } else {
+            console.log(
+              `🥶 [TerminalService] No warm container available for session ${sessionId} (agent: ${agentId ?? 'unknown'})`
+            );
           }
         } catch (error) {
           console.warn('⚠️ [TerminalService] Failed to claim pre-warmed container:', error);
