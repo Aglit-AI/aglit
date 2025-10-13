@@ -1020,9 +1020,9 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
 
     if (event.type === 'assistant' && event.message?.content) {
-      const state = this.streamSessions.get(sessionId);
+      let state = this.streamSessions.get(sessionId);
       if (!state) {
-        return null;
+        state = ensureState();
       }
 
       const messageId = typeof event.message?.id === 'string' ? event.message.id : null;
@@ -1031,24 +1031,36 @@ export class ClaudeAdapter implements ProviderAdapter {
         return null;
       }
 
-      if (state.logged) {
-        if (Array.isArray(event.message.content)) {
-          event.message.content = event.message.content.filter(
-            (item: any) => !(item && item.type === 'text' && typeof item.text === 'string')
-          );
-        }
+      let extractedText = '';
+      if (Array.isArray(event.message.content)) {
+        event.message.content = event.message.content.filter((item: any) => {
+          if (item && item.type === 'text' && typeof item.text === 'string') {
+            extractedText += item.text;
+            return false;
+          }
+          return true;
+        });
+      }
 
-        if (!event.message.content || event.message.content.length === 0) {
-          this.streamSessions.delete(sessionId);
-          return { handled: true, suppressDefault: true };
+      if (extractedText) {
+        const normalizedExisting = state.text.trim();
+        const normalizedIncoming = extractedText.trim();
+        if (!normalizedExisting || normalizedExisting !== normalizedIncoming) {
+          state.text = extractedText;
         }
+      }
 
+      if (!state.logged) {
+        finalizeState(state);
+      }
+
+      if (!event.message.content || event.message.content.length === 0) {
         this.streamSessions.delete(sessionId);
-        return { handled: true, suppressDefault: false };
+        return { handled: true, suppressDefault: true };
       }
 
       this.streamSessions.delete(sessionId);
-      return null;
+      return { handled: true, suppressDefault: false };
     }
 
     if (

@@ -96,7 +96,7 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onRemove
   if (toasts.length === 0) return null;
 
   const content = (
-    <div className="fixed top-4 right-4 pointer-events-none z-[10000]">
+    <div className="fixed bottom-10 right-6 lg:right-6 pointer-events-none z-[10000]">
       <div className="pointer-events-auto space-y-2">
         {toasts.map(toast => (
           <ToastNotification key={toast.id} toast={toast} onClose={() => onRemoveToast(toast.id)} />

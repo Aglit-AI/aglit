@@ -17,6 +17,8 @@ import type {
   HostConfigParams,
   ContainerConfigParams,
   EnvironmentContext,
+  StreamEventContext,
+  StreamEventResult,
 } from './base-adapter';
 import type { ProviderIdentifier } from '../provider-invocation-service';
 
