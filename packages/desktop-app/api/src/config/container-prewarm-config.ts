@@ -48,7 +48,7 @@ export const containerPrewarmConfig: ContainerPrewarmConfig = {
   idleTtlMs: toNumber(process.env.AGLIT_CONTAINER_WARM_IDLE_TTL_MS, 5 * 60 * 1000),
   maxGlobalWarmContainers: toNumber(
     process.env.AGLIT_CONTAINER_WARM_MAX_GLOBAL,
-    Math.max(defaultAgents.length, 5)
+    Math.max(defaultAgents.length, 32)
   ),
   memoryLimitMb: toNumber(process.env.AGLIT_CONTAINER_WARM_MEMORY_MB, 192),
   cpuLimit: toNumber(process.env.AGLIT_CONTAINER_WARM_CPU_LIMIT, 0.5),

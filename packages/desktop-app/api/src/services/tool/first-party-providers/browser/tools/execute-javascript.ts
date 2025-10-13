@@ -376,7 +376,8 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         content: [
           {
             type: 'text',
-            text: JSON.stringify(responsePayload, null, 2),
+            text: `\`\`\`json\n${JSON.stringify(responsePayload, null, 2)}\n\`\`\``,
+            _meta: { 'x-type-subtype': 'application/json' },
           },
         ],
         isError: !success,

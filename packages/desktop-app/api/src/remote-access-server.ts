@@ -45,7 +45,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
       'Access-Control-Allow-Headers':
-        'Content-Type, Authorization, mcp-protocol-version, Mcp-Session-Id, x-requested-with, accept',
+        'Content-Type, Authorization, x-api-key, mcp-protocol-version, Mcp-Session-Id, x-requested-with, accept',
       'Access-Control-Expose-Headers': 'Mcp-Session-Id, mcp-protocol-version',
       'Access-Control-Allow-Credentials': 'false',
     });
@@ -120,7 +120,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       setHeaders: (res: any) => {
         res.set('Access-Control-Allow-Origin', '*');
         res.set('Access-Control-Allow-Methods', 'GET');
-        res.set('Access-Control-Allow-Headers', 'Content-Type');
+        res.set('Access-Control-Allow-Headers', 'Content-Type, x-api-key');
       },
     })
   );
@@ -134,7 +134,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       setHeaders: (res: any) => {
         res.set('Access-Control-Allow-Origin', '*');
         res.set('Access-Control-Allow-Methods', 'GET');
-        res.set('Access-Control-Allow-Headers', 'Content-Type');
+        res.set('Access-Control-Allow-Headers', 'Content-Type, x-api-key');
       },
     })
   );
@@ -226,22 +226,60 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       });
     }
 
-    const path = req.path;
-    const fullPath = `/agents/${agentId}/sessions${path}`;
+    const rawPath = req.path || '/';
+    const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+
+    // POST /sessions/init is still scoped under the agent router. All other session
+    // endpoints live under the global sessions router and expect an agentId query.
+    let targetPath: string;
+    if (req.method === 'POST' && normalizedPath === '/init') {
+      targetPath = `/agents/${agentId}/sessions/init`;
+    } else {
+      targetPath = `/sessions${normalizedPath}`;
+    }
+
+    const queryParams = new URLSearchParams();
+    for (const [key, value] of Object.entries(req.query || {})) {
+      if (Array.isArray(value)) {
+        value.forEach(v => queryParams.append(key, String(v)));
+      } else if (value !== undefined && value !== null) {
+        queryParams.append(key, String(value));
+      }
+    }
+
+    if (!queryParams.has('agentId') && targetPath.startsWith('/sessions')) {
+      queryParams.append('agentId', agentId);
+    }
+
+    const queryString = queryParams.toString();
+    const fullPath = `${targetPath}${queryString ? `?${queryString}` : ''}`;
 
     console.log(
       `🔄 [RemoteAccess] Proxying session request for ${agentId}: ${req.method} ${fullPath}`
     );
 
     try {
+      const contentTypeHeader = req.headers['content-type'];
+      const contentTypeValue = Array.isArray(contentTypeHeader)
+        ? contentTypeHeader[0]
+        : typeof contentTypeHeader === 'string'
+          ? contentTypeHeader
+          : 'application/json';
+
       const url = `${MAIN_SERVER_URL}${fullPath}`;
       const response = await fetch(url, {
         method: req.method,
         headers: {
-          'Content-Type': 'application/json',
+          'Content-Type': contentTypeValue,
           ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+          ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
         },
-        body: req.method !== 'GET' && req.method !== 'HEAD' ? JSON.stringify(req.body) : undefined,
+        body:
+          req.method !== 'GET' && req.method !== 'HEAD'
+            ? contentTypeValue.includes('application/json')
+              ? JSON.stringify(req.body)
+              : req.body
+            : undefined,
       });
 
       const contentType = response.headers.get('content-type');

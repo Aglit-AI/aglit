@@ -80,13 +80,60 @@ export class ProviderCliHandler extends BaseCommandHandler {
 
     const oneShotPrompt = this.getOneShotPrompt();
     if (oneShotPrompt || this.autoStart) {
-      console.log(`🔍 [DEBUG] executeDirectly() calling execute('default')`);
-      await this.execute('default');
+      const agentId = await this.resolveDirectExecutionAgentId();
+      console.log(`🔍 [DEBUG] executeDirectly() calling execute('${agentId}')`);
+      await this.execute(agentId);
     } else {
       console.log(
         `\n💡 ${this.provider} CLI is available. To start manually, run: ${this.provider}`
       );
     }
+  }
+
+  private async resolveDirectExecutionAgentId(): Promise<string> {
+    const envOverrideKey =
+      this.provider === 'claude' ? 'AGLIT_DEFAULT_CLAUDE_AGENT' : 'AGLIT_DEFAULT_CODEX_AGENT';
+    const envPreferred =
+      process.env[envOverrideKey]?.trim() || process.env.AGLIT_DEFAULT_AGENT_ID?.trim();
+
+    const providerPriority: string[] =
+      this.provider === 'claude'
+        ? ['executive-assistant-default', 'browser-explorer', 'claude-tools-backup']
+        : ['agent-builder', 'codex-tools-backup'];
+
+    const fallbackOrder = [envPreferred, ...providerPriority, 'agent-builder', 'root-agent'].filter(
+      (candidate): candidate is string => Boolean(candidate && candidate.length > 0)
+    );
+
+    const seen = new Set<string>();
+    for (const candidate of fallbackOrder) {
+      if (seen.has(candidate)) {
+        continue;
+      }
+      seen.add(candidate);
+
+      try {
+        const agentConfig = await this.getAgentConfig(candidate);
+        if (agentConfig) {
+          if (this.verbose) {
+            console.log(
+              `ℹ️  [${this.constructor.name}] Using agent "${candidate}" for direct ${this.provider} invocation`
+            );
+          }
+          return candidate;
+        }
+      } catch (error) {
+        if (this.verbose) {
+          console.warn(
+            `⚠️  [${this.constructor.name}] Failed to load agent "${candidate}":`,
+            error instanceof Error ? error.message : error
+          );
+        }
+      }
+    }
+
+    const message = `No default agent available for ${this.provider} CLI. Please specify --agent or set ${envOverrideKey}.`;
+    throw new Error(message);
   }
 
   private async executeOneShot(

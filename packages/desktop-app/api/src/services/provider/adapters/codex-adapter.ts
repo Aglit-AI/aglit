@@ -1,4 +1,4 @@
-import { execSync } from 'child_process';
+import { execSync, execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -35,7 +35,7 @@ function runCodexRootScript(
   script: string,
   input?: string | Buffer
 ): void {
-  execSync(`${runtime} exec --user 0:0 ${containerId} /bin/sh -lc ${JSON.stringify(script)}`, {
+  execFileSync(runtime, ['exec', '--user', '0:0', containerId, '/bin/sh', '-lc', script], {
     input,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -83,13 +83,8 @@ function secureCodexDirectory(
   containerId: string,
   directory: string
 ): void {
-  const script = [
-    `if [ -d ${shellQuote(directory)} ]; then`,
-    `  chown -R ${CODEX_OWNER} ${shellQuote(directory)} || true`,
-    `  find ${shellQuote(directory)} -type d -exec chmod 700 {} +`,
-    `  find ${shellQuote(directory)} -type f -exec chmod 600 {} +`,
-    'fi',
-  ].join('; ');
+  const quotedDir = shellQuote(directory);
+  const script = `if [ -d ${quotedDir} ]; then chown -R ${CODEX_OWNER} ${quotedDir} || true; find ${quotedDir} -type d -exec chmod 700 {} +; find ${quotedDir} -type f -exec chmod 600 {} +; fi`;
   runCodexRootScript(runtime, containerId, script);
 }
 
@@ -166,16 +161,13 @@ export class CodexAdapter implements ProviderAdapter {
     nodeExecutable: string,
     sanitized: SanitizedArgs
   ): CommandSpec {
-    if (useContainer) {
-      return {
-        commandExecutable: 'codex',
-        commandArgs: sanitized.cliArgs,
-      };
-    }
+    const cliEntry = useContainer
+      ? path.posix.join('/usr/local/codex-cli', path.posix.basename(this.cliPath))
+      : this.cliPath;
 
     return {
-      commandExecutable: nodeExecutable,
-      commandArgs: [this.cliPath, ...sanitized.cliArgs],
+      commandExecutable: useContainer ? 'node' : nodeExecutable,
+      commandArgs: [cliEntry, ...sanitized.cliArgs],
     };
   }
 
