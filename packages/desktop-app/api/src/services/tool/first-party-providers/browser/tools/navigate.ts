@@ -1,5 +1,4 @@
 import { CallToolResult } from '@aglit-ai/types';
-import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
@@ -10,9 +9,7 @@ import { BrowserService } from '../../../../core/browser-service';
  */
 @injectable()
 export class NavigateTool extends BaseBrowserTool {
-  constructor(
-    @inject('BrowserService') browserService: BrowserService
-  ) {
+  constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
@@ -25,7 +22,7 @@ export class NavigateTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'Navigate to a URL. Creates a new browser session if one doesn\'t exist. Always captures full page data including HTML, network requests, console logs, asset references, and a screenshot for visual analysis.';
+    return "Navigate to a URL. Creates a new browser session if one doesn't exist. Always captures full page data including HTML, network requests, console logs, asset references, and a screenshot for visual analysis.";
   }
 
   get shortDescription(): string {
@@ -50,20 +47,21 @@ export class NavigateTool extends BaseBrowserTool {
       properties: {
         sessionId: {
           type: 'string',
-          description: 'Browser session ID to use for navigation (will create if doesn\'t exist)',
-          default: 'default'
+          description: "Browser session ID to use for navigation (will create if doesn't exist)",
+          default: 'default',
         },
         url: {
           type: 'string',
-          description: 'The URL to navigate to'
+          description: 'The URL to navigate to',
         },
         displayNumber: {
           type: 'number',
-          description: 'Which display/screen to open the browser on (0 = primary, 1 = secondary, etc.)',
-          default: 0
-        }
+          description:
+            'Which display/screen to open the browser on (0 = primary, 1 = secondary, etc.)',
+          default: 0,
+        },
       },
-      required: ['url']
+      required: ['url'],
     };
   }
 
@@ -79,15 +77,20 @@ export class NavigateTool extends BaseBrowserTool {
     }
   }
 
-  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+  protected async executeWithBrowser(
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<BrowserToolRunResult> {
     const agentId = args.agentId || context?.agentId;
     if (!agentId) {
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: 'Agent ID is required for browser session management'
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: 'Agent ID is required for browser session management',
+          },
+        ],
+        isError: true,
       };
       return { result, skipAutomaticCapture: true };
     }
@@ -99,10 +102,14 @@ export class NavigateTool extends BaseBrowserTool {
     }
 
     try {
-      const session = await this.browserService.getOrCreateSession(sessionId, {
-        browserProfileId: args.browserProfileId,
-        displayNumber: args.displayNumber
-      }, agentId);
+      const session = await this.browserService.getOrCreateSession(
+        sessionId,
+        {
+          browserProfileId: args.browserProfileId,
+          displayNumber: args.displayNumber,
+        },
+        agentId
+      );
 
       console.log(`🌐 [Navigate] Navigating to: ${args.url} (session: ${session.sessionId})`);
 
@@ -110,7 +117,7 @@ export class NavigateTool extends BaseBrowserTool {
 
       await session.page.goto(args.url, {
         waitUntil: 'commit',
-        timeout: timeoutMs
+        timeout: timeoutMs,
       });
 
       const title = await session.page.title();
@@ -118,30 +125,59 @@ export class NavigateTool extends BaseBrowserTool {
 
       console.log(`✅ [Navigate] Navigation completed: ${title}`);
 
-      const { metadata, preview: metadataPreview } = await this.browserService.getMetadataWithPreview(session.sessionId);
+      const { metadata, preview: metadataPreview } =
+        await this.browserService.getMetadataWithPreview(session.sessionId);
       const stats = metadata.sessionStats;
-      const consoleErrorCount = metadata.pageOverview?.activity?.consoleLogs?.filter((log: any) => log.type === 'error').length || 0;
+      const consoleErrorCount =
+        metadata.pageOverview?.activity?.consoleLogs?.filter((log: any) => log.type === 'error')
+          .length || 0;
 
-      const baseText = `Navigation completed
+      const responsePayload = {
+        summary: {
+          success: true,
+          sessionId: metadata.sessionId,
+          title,
+          url: currentUrl,
+        },
+        capture: {
+          screenshotPath: metadata.screenshotPath,
+          consoleLogsPath: metadata.consoleLogsPath,
+          networkRequestsPath: metadata.networkRequestsPath,
+          pageMetadataPath: metadata.paths.session.pageMetadataPath,
+        },
+        stats: {
+          consoleLogs: stats.consoleLogs,
+          consoleErrors: consoleErrorCount,
+          networkRequests: 'captured_via_tracing',
+          viewport: metadata.pageOverview?.page?.viewport,
+        },
+        metadataPreview: metadataPreview || undefined,
+        metadata,
+      };
 
-Title: ${title}
-URL: ${currentUrl}
-
-Data captured:
-- Screenshot: ${metadata.screenshotPath ? path.basename(metadata.screenshotPath) : 'screenshot.png'}
-- Console logs: ${stats.consoleLogs} entries${consoleErrorCount > 0 ? ` (${consoleErrorCount} errors)` : ''}
-- Network requests: captured via tracing
-- Page metadata: page-metadata.json
-
-Session: ${metadata.sessionId}`;
-
-      const contentText = metadataPreview ? `${baseText}\n\n${metadataPreview}` : baseText;
+      const contentText = [
+        `Navigation completed`,
+        ``,
+        `Title: ${title}`,
+        `URL: ${currentUrl}`,
+        ``,
+        `Session: ${metadata.sessionId}`,
+        ``,
+        `\`\`\`json`,
+        JSON.stringify(responsePayload, null, 2),
+        `\`\`\``,
+        metadataPreview ? `\n${metadataPreview}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
 
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: contentText
-        }],
+        content: [
+          {
+            type: 'text',
+            text: contentText,
+          },
+        ],
         isError: false,
         metadata,
         _meta: {
@@ -158,24 +194,24 @@ Session: ${metadata.sessionId}`;
             consoleLogs: stats.consoleLogs,
             consoleErrors: consoleErrorCount,
             networkRequests: 'captured_via_tracing',
-            viewport: metadata.pageOverview?.page?.viewport
+            viewport: metadata.pageOverview?.page?.viewport,
           },
           paths: {
             sessionPath: metadata.paths.session.sessionPath,
             screenshotPath: metadata.screenshotPath,
             consoleLogsPath: metadata.consoleLogsPath,
             networkRequestsPath: metadata.networkRequestsPath,
-            pageMetadataPath: metadata.paths.session.pageMetadataPath
-          }
-        }
+            pageMetadataPath: metadata.paths.session.pageMetadataPath,
+          },
+          responseText: contentText,
+        },
       };
 
       return {
         result,
         sessionId,
-        captureUrl: currentUrl
+        captureUrl: currentUrl,
       };
-
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
 
@@ -187,13 +223,17 @@ Session: ${metadata.sessionId}`;
             // Ignore errors if session already closed
           });
 
-          const newSession = await this.browserService.getOrCreateSession(sessionId, {
-            browserProfileId: args.browserProfileId
-          }, agentId);
+          const newSession = await this.browserService.getOrCreateSession(
+            sessionId,
+            {
+              browserProfileId: args.browserProfileId,
+            },
+            agentId
+          );
 
           await newSession.page.goto(args.url, {
             waitUntil: 'commit',
-            timeout: 15000
+            timeout: 15000,
           });
 
           const title = await newSession.page.title();
@@ -201,30 +241,60 @@ Session: ${metadata.sessionId}`;
 
           console.log(`✅ [Navigate] Navigation completed after reopening: ${title}`);
 
-          const { metadata, preview: metadataPreview } = await this.browserService.getMetadataWithPreview(newSession.sessionId);
+          const { metadata, preview: metadataPreview } =
+            await this.browserService.getMetadataWithPreview(newSession.sessionId);
           const stats = metadata.sessionStats;
-          const consoleErrorCount = metadata.pageOverview?.activity?.consoleLogs?.filter((log: any) => log.type === 'error').length || 0;
+          const consoleErrorCount =
+            metadata.pageOverview?.activity?.consoleLogs?.filter((log: any) => log.type === 'error')
+              .length || 0;
 
-          const baseText = `Navigation completed (reopened session)
+          const retryPayload = {
+            summary: {
+              success: true,
+              retried: true,
+              sessionId: metadata.sessionId,
+              title,
+              url: currentUrl,
+            },
+            capture: {
+              screenshotPath: metadata.screenshotPath,
+              consoleLogsPath: metadata.consoleLogsPath,
+              networkRequestsPath: metadata.networkRequestsPath,
+              pageMetadataPath: metadata.paths.session.pageMetadataPath,
+            },
+            stats: {
+              consoleLogs: stats.consoleLogs,
+              consoleErrors: consoleErrorCount,
+              networkRequests: 'captured_via_tracing',
+              viewport: metadata.pageOverview?.page?.viewport,
+            },
+            metadataPreview: metadataPreview || undefined,
+            metadata,
+          };
 
-Title: ${title}
-URL: ${currentUrl}
-
-Data captured:
-- Screenshot: ${metadata.screenshotPath ? path.basename(metadata.screenshotPath) : 'screenshot.png'}
-- Console logs: ${stats.consoleLogs} entries${consoleErrorCount > 0 ? ` (${consoleErrorCount} errors)` : ''}
-- Network requests: captured via tracing
-- Page metadata: page-metadata.json
-
-Session: ${metadata.sessionId}`;
-
-          const contentText = metadataPreview ? `${baseText}\n\n${metadataPreview}` : baseText;
+          const retryContentText = [
+            `Navigation completed (reopened session)`,
+            ``,
+            `Title: ${title}`,
+            `URL: ${currentUrl}`,
+            ``,
+            `Session: ${metadata.sessionId}`,
+            ``,
+            `\`\`\`json`,
+            JSON.stringify(retryPayload, null, 2),
+            `\`\`\``,
+            metadataPreview ? `\n${metadataPreview}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n');
 
           const result: CallToolResult = {
-            content: [{
-              type: 'text',
-              text: contentText
-            }],
+            content: [
+              {
+                type: 'text',
+                text: retryContentText,
+              },
+            ],
             isError: false,
             metadata,
             _meta: {
@@ -241,53 +311,57 @@ Session: ${metadata.sessionId}`;
                 consoleLogs: stats.consoleLogs,
                 consoleErrors: consoleErrorCount,
                 networkRequests: 'captured_via_tracing',
-                viewport: metadata.pageOverview?.page?.viewport
+                viewport: metadata.pageOverview?.page?.viewport,
               },
               paths: {
                 sessionPath: metadata.paths.session.sessionPath,
                 screenshotPath: metadata.screenshotPath,
                 consoleLogsPath: metadata.consoleLogsPath,
                 networkRequestsPath: metadata.networkRequestsPath,
-                pageMetadataPath: metadata.paths.session.pageMetadataPath
-              }
-            }
+                pageMetadataPath: metadata.paths.session.pageMetadataPath,
+              },
+              responseText: retryContentText,
+            },
           };
 
           return {
             result,
             sessionId,
-            captureUrl: currentUrl
+            captureUrl: currentUrl,
           };
-
         } catch (retryError) {
           console.error(`❌ [Navigate] Error after reopening session: ${retryError}`);
           const result: CallToolResult = {
-            content: [{
-              type: 'text',
-              text: `Error during navigation (retry failed): ${retryError instanceof Error ? retryError.message : retryError}`
-            }],
-            isError: true
+            content: [
+              {
+                type: 'text',
+                text: `Error during navigation (retry failed): ${retryError instanceof Error ? retryError.message : retryError}`,
+              },
+            ],
+            isError: true,
           };
           return {
             result,
             sessionId,
-            skipAutomaticCapture: true
+            skipAutomaticCapture: true,
           };
         }
       }
 
       console.error(`❌ [Navigate] Error: ${error}`);
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `Error during navigation: ${errorMessage}`
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `Error during navigation: ${errorMessage}`,
+          },
+        ],
+        isError: true,
       };
       return {
         result,
         sessionId,
-        skipAutomaticCapture: true
+        skipAutomaticCapture: true,
       };
     }
   }

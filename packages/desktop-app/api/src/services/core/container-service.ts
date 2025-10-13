@@ -1159,7 +1159,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     try {
       await this.execIgnoringMissing(`podman stop ${containerId}`);
       await this.execIgnoringMissing(`podman rm ${containerId}`);
-      console.error(`🗑️ [PodmanBackend] Destroyed container: ${containerId}`);
+      console.log(`🗑️ [PodmanBackend] Destroyed container: ${containerId}`);
       cleaned = true;
     } catch (error) {
       console.warn(`⚠️ [PodmanBackend] Failed to cleanup container ${containerId}:`, error);

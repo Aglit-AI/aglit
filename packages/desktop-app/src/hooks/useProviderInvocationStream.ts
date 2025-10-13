@@ -29,7 +29,9 @@ function generateStreamId(prefix: string = 'stream'): string {
   return `${prefix}:${generate()}`;
 }
 
-export async function streamProviderInvocation(options: ProviderInvocationStreamOptions): Promise<void> {
+export async function streamProviderInvocation(
+  options: ProviderInvocationStreamOptions
+): Promise<void> {
   const { agentId, body, onEvent, onStart, signal } = options;
 
   const notifyStart = (id: string) => {
@@ -120,12 +122,14 @@ export async function streamProviderInvocation(options: ProviderInvocationStream
   try {
     // Include API key if available (for published chat pages)
     // Read from sessionStorage (set by login page)
-    const apiKey = typeof window !== 'undefined' ? sessionStorage.getItem('apiKey') || undefined : undefined;
+    const apiKey =
+      typeof window !== 'undefined' ? sessionStorage.getItem('apiKey') || undefined : undefined;
 
     const response = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
         ...(apiKey ? { 'x-api-key': apiKey } : {}),
       },
       body: JSON.stringify(body),
@@ -166,6 +170,24 @@ export async function streamProviderInvocation(options: ProviderInvocationStream
           onEvent(event);
         } catch (error) {
           console.warn('⚠️ [ProviderInvocationStream] SSE event parse failed:', error, segment);
+        }
+      }
+    }
+
+    // Process any trailing event that didn't end with a double newline
+    const trailing = buffer.trim();
+    if (trailing.startsWith('data: ')) {
+      const payload = trailing.slice(6);
+      if (payload) {
+        try {
+          const event = JSON.parse(payload);
+          onEvent(event);
+        } catch (error) {
+          console.warn(
+            '⚠️ [ProviderInvocationStream] SSE trailing event parse failed:',
+            error,
+            buffer
+          );
         }
       }
     }
