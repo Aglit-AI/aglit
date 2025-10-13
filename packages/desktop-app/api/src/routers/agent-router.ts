@@ -1240,8 +1240,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
         res.json({
           success: true,
           sessionId: warmRecord.sessionId,
-          provider: warmRecord.provider,
-          model: warmRecord.model ?? null,
+          provider: warmRecord.lastProvider ?? normalizedProvider,
+          model: warmRecord.lastModel ?? normalizedModel,
           agentVersion,
         });
         return;

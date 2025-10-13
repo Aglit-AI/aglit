@@ -25,8 +25,8 @@ interface WarmSessionRecord {
   agentId: string;
   agentVersion: string | number | null;
   agentVersionKey: string;
-  provider: 'claude' | 'codex';
-  model: string | null;
+  lastProvider: 'claude' | 'codex' | null;
+  lastModel: string | null;
   container: ContainerSession;
   workingDirectory: string;
   createdAt: number;
@@ -179,8 +179,8 @@ export class WarmSessionManager {
     const normalizedModel =
       typeof model === 'string' && model.trim().length > 0 ? model.trim() : null;
 
-    record.provider = provider;
-    record.model = normalizedModel;
+    record.lastProvider = provider;
+    record.lastModel = normalizedModel;
     record.reserved = true;
 
     const sessionConfigPath = path.join(record.workingDirectory, 'session-config.json');
@@ -557,8 +557,8 @@ export class WarmSessionManager {
         agentId,
         agentVersion: agentVersionValue ?? null,
         agentVersionKey: this.normalizeAgentVersion(agentVersionValue),
-        provider: 'claude',
-        model: null,
+        lastProvider: null,
+        lastModel: null,
         container: containerSession,
         workingDirectory: sessionPath,
         createdAt: Number.isFinite(createdAtMs) ? createdAtMs : Date.now(),
@@ -624,8 +624,8 @@ export class WarmSessionManager {
       );
     }
 
-    record.provider = 'claude';
-    record.model = null;
+    record.lastProvider = null;
+    record.lastModel = null;
     record.expiresAt = Date.now() + containerPrewarmConfig.idleTtlMs;
 
     try {
@@ -750,9 +750,6 @@ export class WarmSessionManager {
     agentVersion?: string | number | null
   ): Promise<WarmSessionRecord> {
     const sessionId = crypto.randomUUID();
-    const provider: 'claude' | 'codex' = 'claude';
-    const model: string | null = null;
-
     const sessionPath = this.sessionManager.getSessionPath(agentId, sessionId);
 
     const backend = await this.containerManager.getBackend();
@@ -778,8 +775,8 @@ export class WarmSessionManager {
       agentId,
       agentVersion: agentVersion ?? null,
       agentVersionKey,
-      provider,
-      model,
+      lastProvider: null,
+      lastModel: null,
       container: containerSession,
       workingDirectory: sessionPath,
       createdAt: Date.now(),
@@ -952,7 +949,14 @@ export class WarmSessionManager {
   }
 
   private async finalizeWarmSession(record: WarmSessionRecord): Promise<void> {
-    const { agentId, sessionId, workingDirectory, provider, model, createdAt } = record;
+    const {
+      agentId,
+      sessionId,
+      workingDirectory,
+      lastProvider,
+      lastModel,
+      createdAt,
+    } = record;
     try {
       await this.sessionManager.initializeSession({
         agentId,
@@ -982,11 +986,11 @@ export class WarmSessionManager {
 
     const updatedAtIso = new Date().toISOString();
     const normalizedModel =
-      typeof model === 'string' && model.trim().length > 0 ? model.trim() : null;
+      typeof lastModel === 'string' && lastModel.trim().length > 0 ? lastModel.trim() : null;
 
     const finalizedConfig: Record<string, unknown> = {
       ...existingConfig,
-      provider,
+      provider: lastProvider ?? null,
       model: normalizedModel,
       createdAt: createdAtIso,
       updatedAt: updatedAtIso,
@@ -1041,13 +1045,17 @@ export class WarmSessionManager {
     if (overrides.provider !== undefined) {
       config.provider = overrides.provider;
     } else if (!('provider' in config)) {
-      config.provider = existing.provider ?? null;
+      config.provider = record.lastProvider ?? existing.provider ?? null;
+    } else if (config.provider === undefined) {
+      config.provider = record.lastProvider ?? null;
     }
 
     if (overrides.model !== undefined) {
       config.model = overrides.model;
     } else if (!('model' in config)) {
-      config.model = existing.model ?? null;
+      config.model = record.lastModel ?? existing.model ?? null;
+    } else if (config.model === undefined) {
+      config.model = record.lastModel ?? null;
     }
 
     if (overrides.prewarmed !== undefined) {

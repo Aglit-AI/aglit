@@ -1,3 +1,5 @@
+import { Fragment, useMemo } from 'react';
+
 import type { SessionConversation } from '@aglit-ai/types';
 import { Download, Sparkles } from 'lucide-react';
 
@@ -32,6 +34,8 @@ interface SessionViewerHeaderProps {
   defaultImproveStartDirectory?: string | null;
   enhancementSummary?: EnhancementSummary | null;
   getProviderIcon: (provider: string) => JSX.Element | null;
+  agentPicture?: string | null;
+  agentVersionOverride?: number | null;
 }
 
 export function SessionViewerHeader({
@@ -49,7 +53,62 @@ export function SessionViewerHeader({
   defaultImproveStartDirectory,
   enhancementSummary,
   getProviderIcon,
+  agentPicture,
+  agentVersionOverride,
 }: SessionViewerHeaderProps) {
+  const agentInitials = useMemo(() => {
+    return (session.agentName || 'Agent')
+      .split(' ')
+      .map(part => part.charAt(0))
+      .join('')
+      .slice(0, 2)
+      .toUpperCase();
+  }, [session.agentName]);
+
+  const agentVersion =
+    typeof agentVersionOverride === 'number'
+      ? agentVersionOverride
+      : typeof session.metadata?.agentVersion === 'number'
+        ? session.metadata.agentVersion
+        : null;
+
+  const agentButton = (
+    <button
+      type="button"
+      onClick={onAgentClick}
+      className="flex items-center gap-2 text-blue-400 hover:text-blue-300 hover:underline transition-colors"
+    >
+      {agentPicture ? (
+        <img
+          src={agentPicture}
+          alt={session.agentName}
+          className="h-8 w-8 rounded-lg object-cover border border-blue-400/30"
+          loading="lazy"
+        />
+      ) : (
+        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-cyan-500/20 text-xs font-semibold text-cyan-200 border border-cyan-400/40">
+          {agentInitials}
+        </div>
+      )}
+      <span className="truncate max-w-[140px] sm:max-w-[200px] text-left">{session.agentName}</span>
+    </button>
+  );
+
+  const providerItem = (
+    <div className="flex items-center gap-1.5">
+      {getProviderIcon(providerLabel)}
+      <span className="capitalize whitespace-nowrap">{providerLabel}</span>
+    </div>
+  );
+
+  const modelItem = <span className="capitalize whitespace-nowrap">{modelLabel}</span>;
+
+  const infoItems = [agentButton];
+  if (agentVersion !== null) {
+    infoItems.push(<span key="version">v{agentVersion}</span>);
+  }
+  infoItems.push(providerItem, modelItem);
+
   return (
     <div className="p-4 sm:p-6 border-b border-slate-700 flex-shrink-0">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
@@ -60,25 +119,17 @@ export function SessionViewerHeader({
             <span>•</span>
             <span>{formatTimestamp(session.startTime)}</span>
           </div>
-          <div className="flex items-center gap-3 mt-3 text-sm text-slate-400">
-            <button
-              type="button"
-              onClick={onAgentClick}
-              className="text-blue-400 hover:text-blue-300 hover:underline transition-colors"
-            >
-              {session.agentName}
-            </button>
-            <span>•</span>
-            <div className="flex items-center gap-1.5">
-              {getProviderIcon(providerLabel)}
-              <span className="capitalize">{providerLabel}</span>
-            </div>
-            <span>•</span>
-            <span className="capitalize">{modelLabel}</span>
+          <div className="flex items-center gap-2 mt-3 text-sm text-slate-400 flex-wrap">
+            {infoItems.map((item, index) => (
+              <Fragment key={index}>
+                {index > 0 ? <span>•</span> : null}
+                {item}
+              </Fragment>
+            ))}
           </div>
         </div>
-        <div className="flex w-full flex-col gap-3 lg:w-72 lg:flex-shrink-0 lg:items-end">
-          <div className="flex justify-end gap-2">
+        <div className="flex w-full flex-col gap-3 lg:w-72 lg:flex-shrink-0 lg:items-end lg:max-w-[25%]">
+          <div className="flex justify-end gap-2 flex-wrap">
             {!hideActionButtons &&
             showImproveAgentButton &&
             !isDefaultAgent &&

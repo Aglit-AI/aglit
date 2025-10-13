@@ -130,20 +130,23 @@ class ClaudeCredentialManager {
     runtime: 'podman' | 'docker',
     containerId: string
   ): Promise<void> {
-    if (this.credentialsAlreadyInstalled(runtime, containerId)) {
+    const alreadyInstalled = this.credentialsAlreadyInstalled(runtime, containerId);
+    if (alreadyInstalled) {
       console.log(
-        `🔁 [ClaudeCredentialManager] Credentials already present in container ${containerId}, skipping copy`
+        `♻️ [ClaudeCredentialManager] Refreshing credentials in container ${containerId} from ${this.platform}`
       );
-      return;
+    } else {
+      console.log(
+        `🔑 [ClaudeCredentialManager] Copying credentials to container ${containerId} from ${this.platform}`
+      );
     }
-    console.log(
-      `🔑 [ClaudeCredentialManager] Copying credentials to container ${containerId} from ${this.platform}`
-    );
+
+    let exportedCredentials: Record<string, any> | null = null;
 
     // On macOS, extract from Keychain and copy config files
     if (this.platform === 'darwin') {
       try {
-        await this.copyMacOSKeychainCredentials(runtime, containerId);
+        exportedCredentials = await this.copyMacOSKeychainCredentials(runtime, containerId);
       } catch (error) {
         console.warn(
           `⚠️ [ClaudeCredentialManager] Failed to copy macOS Keychain credentials: ${error instanceof Error ? error.message : error}`
@@ -151,20 +154,23 @@ class ClaudeCredentialManager {
       }
 
       // Always copy config files to get full .claude.json with all fields
-      await this.copyConfigFiles(runtime, containerId);
+      await this.copyConfigFiles(runtime, containerId, exportedCredentials);
       return;
     }
 
     // On Linux, try to export credentials from system credential manager
     try {
-      await this.copyLinuxCredentials(runtime, containerId);
+      exportedCredentials = await this.copyLinuxCredentials(runtime, containerId);
     } catch (error) {
       console.warn(
         `⚠️ [ClaudeCredentialManager] Failed to copy Linux credentials: ${error instanceof Error ? error.message : error}`
       );
       // Fallback to copying config files
-      await this.copyConfigFiles(runtime, containerId);
+      await this.copyConfigFiles(runtime, containerId, exportedCredentials);
+      return;
     }
+
+    await this.copyConfigFiles(runtime, containerId, exportedCredentials);
   }
 
   /**
@@ -174,7 +180,7 @@ class ClaudeCredentialManager {
   private async copyMacOSKeychainCredentials(
     runtime: 'podman' | 'docker',
     containerId: string
-  ): Promise<void> {
+  ): Promise<Record<string, any> | null> {
     console.log(`🔐 [ClaudeCredentialManager] Extracting credentials from macOS Keychain`);
 
     try {
@@ -203,12 +209,13 @@ class ClaudeCredentialManager {
       console.log(
         `✅ [ClaudeCredentialManager] Created ${path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json')} with OAuth credentials`
       );
+      return credentials;
     } catch (error) {
       console.error(
         `❌ [ClaudeCredentialManager] Failed to setup credentials in container:`,
         error
       );
-      throw error;
+      return null;
     }
   }
 
@@ -218,67 +225,39 @@ class ClaudeCredentialManager {
   private async copyLinuxCredentials(
     runtime: 'podman' | 'docker',
     containerId: string
-  ): Promise<void> {
-    console.log(`🔑 [ClaudeCredentialManager] Copying credentials to container ${containerId}`);
+  ): Promise<Record<string, any> | null> {
+    console.log(`🔑 [ClaudeCredentialManager] Attempting to copy Linux credentials`);
 
-    if (this.platform === 'darwin') {
-      // On macOS, copy from Keychain
-      try {
-        const keychainResult = execSync(
-          'security find-generic-password -s "Claude Code-credentials" -w',
-          { stdio: 'pipe', encoding: 'utf8' }
-        );
-        const credentials = keychainResult.trim();
-
-        if (credentials) {
-          // Create .claude.json in container with the credentials
-          writeSecureClaudeFile(
-            runtime,
-            containerId,
-            path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json'),
-            credentials,
-            '400'
-          );
-          console.log(
-            `✅ [ClaudeCredentialManager] Copied macOS Keychain credentials to container`
-          );
-          return;
-        }
-      } catch (error) {
-        console.warn(
-          `⚠️ [ClaudeCredentialManager] Failed to copy macOS Keychain credentials:`,
-          error
-        );
-      }
-    }
-
-    // For Linux, check if secret-tool is available
     try {
       execSync('which secret-tool', { stdio: 'pipe' });
 
-      // Search for Claude/Anthropic credentials
       const credentialServices = ['Claude Code-credentials', 'claude-code', 'anthropic', 'claude'];
       const foundCredentials: Array<{ service: string; account: string; value: string }> = [];
 
       for (const service of credentialServices) {
         try {
-          const searchCmd = `secret-tool search service ${service}`;
+          const searchCmd = `secret-tool search service ${shellQuote(service)}`;
           const searchResult = execSync(searchCmd, { stdio: 'pipe', encoding: 'utf8' });
-
-          // Parse search results to find accounts
+          if (!searchResult.trim()) {
+            continue;
+          }
           const lines = searchResult.split('\n');
           for (const line of lines) {
-            if (line.includes('account =')) {
-              const account = line.split('=')[1]?.trim();
-              if (account) {
-                try {
-                  const lookupCmd = `secret-tool lookup service ${service} account ${account}`;
-                  const value = execSync(lookupCmd, { stdio: 'pipe', encoding: 'utf8' }).trim();
-                  foundCredentials.push({ service, account, value });
-                } catch {
-                  // Ignore individual lookup failures
-                }
+            if (!line.includes('account =')) {
+              continue;
+            }
+            const account = line.split('=')[1]?.trim();
+            if (!account) {
+              continue;
+            }
+            try {
+              const lookupCmd = `secret-tool lookup service ${shellQuote(service)} account ${shellQuote(account)}`;
+              const value = execSync(lookupCmd, { stdio: 'pipe', encoding: 'utf8' }).trim();
+              if (value) {
+                foundCredentials.push({ service, account, value });
               }
+            } catch {
+              // Ignore lookup failures for individual accounts
             }
           }
         } catch {
@@ -287,7 +266,6 @@ class ClaudeCredentialManager {
       }
 
       if (foundCredentials.length > 0) {
-        // Install secret-tool in container if not present
         const installCmd = `${runtime} exec ${containerId} sh -c 'command -v secret-tool || (apt-get update && apt-get install -y libsecret-tools)'`;
         try {
           execSync(installCmd, { stdio: 'pipe' });
@@ -295,14 +273,22 @@ class ClaudeCredentialManager {
           console.warn(
             '⚠️ [ClaudeCredentialManager] Failed to install secret-tool in container, using fallback'
           );
-          return;
+          return null;
         }
 
-        // Store credentials in container
+        let primaryCredentials: Record<string, any> | null = null;
+
         for (const cred of foundCredentials) {
-          const storeCmd = `echo "${cred.value}" | ${runtime} exec -i ${containerId} secret-tool store --label="Claude Code: ${cred.service}/${cred.account}" service ${cred.service} account ${cred.account}`;
+          const storeCmd = `echo "${cred.value.replace(/"/g, '\\"')}" | ${runtime} exec -i ${containerId} secret-tool store --label="Claude Code: ${cred.service}/${cred.account}" service ${shellQuote(cred.service)} account ${shellQuote(cred.account)}`;
           try {
             execSync(storeCmd, { stdio: 'pipe' });
+            if (!primaryCredentials) {
+              try {
+                primaryCredentials = JSON.parse(cred.value);
+              } catch {
+                // value might not be JSON; ignore
+              }
+            }
             console.log(
               `✅ [ClaudeCredentialManager] Copied credential ${cred.service}/${cred.account} to container`
             );
@@ -313,17 +299,17 @@ class ClaudeCredentialManager {
             );
           }
         }
-      } else {
-        console.log('📝 [ClaudeCredentialManager] No Linux credentials found in secret-tool');
+
+        return primaryCredentials;
       }
     } catch {
       console.log(
         '📝 [ClaudeCredentialManager] secret-tool not available, checking for alternative credential managers'
       );
-
-      // Try alternative credential managers
-      await this.tryAlternativeLinuxCredentialManagers(runtime, containerId);
     }
+
+    await this.tryAlternativeLinuxCredentialManagers(runtime, containerId);
+    return null;
   }
 
   private credentialsAlreadyInstalled(runtime: 'podman' | 'docker', containerId: string): boolean {
@@ -386,7 +372,11 @@ class ClaudeCredentialManager {
   /**
    * Copy configuration files (for Claude 1.x which stores credentials in ~/.claude.json)
    */
-  private async copyConfigFiles(runtime: 'podman' | 'docker', containerId: string): Promise<void> {
+  private async copyConfigFiles(
+    runtime: 'podman' | 'docker',
+    containerId: string,
+    exportedCredentials?: Record<string, any> | null
+  ): Promise<void> {
     console.log(
       `📁 [ClaudeCredentialManager] Copying Claude config files to container ${containerId}`
     );
@@ -469,6 +459,135 @@ class ClaudeCredentialManager {
     }
 
     ensureValidClaudeConfig(runtime, containerId);
+
+    if (exportedCredentials && Object.keys(exportedCredentials).length > 0) {
+      await this.injectCredentialsIntoConfig(runtime, containerId, exportedCredentials);
+    } else {
+      await this.injectCredentialsFromContainer(runtime, containerId);
+    }
+  }
+
+  private async injectCredentialsFromContainer(
+    runtime: 'podman' | 'docker',
+    containerId: string
+  ): Promise<void> {
+    try {
+      const credentialsPath = path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json');
+      const credentialsJson = execSync(
+        `${runtime} exec ${containerId} cat ${shellQuote(credentialsPath)}`,
+        { encoding: 'utf8' }
+      );
+      if (!credentialsJson.trim()) {
+        return;
+      }
+      const credentials = JSON.parse(credentialsJson);
+      await this.injectCredentialsIntoConfig(runtime, containerId, credentials);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/No such file or directory/i.test(message)) {
+        console.warn(
+          `⚠️ [ClaudeCredentialManager] Failed to read container credentials for injection: ${message}`
+        );
+      }
+    }
+  }
+
+  private async injectCredentialsIntoConfig(
+    runtime: 'podman' | 'docker',
+    containerId: string,
+    credentials: Record<string, any>
+  ): Promise<void> {
+    if (!credentials || typeof credentials !== 'object') {
+      return;
+    }
+
+    const sourceOauth =
+      typeof credentials.claudeAiOauth === 'object' && credentials.claudeAiOauth !== null
+        ? credentials.claudeAiOauth
+        : credentials;
+
+    try {
+      const configPath = CONTAINER_CLAUDE_CONFIG_PATH;
+      let config: Record<string, any> = {};
+      try {
+        const rawConfig = execSync(`${runtime} exec ${containerId} cat ${shellQuote(configPath)}`, {
+          encoding: 'utf8',
+        });
+        if (rawConfig.trim()) {
+          config = JSON.parse(rawConfig);
+        }
+      } catch (readError) {
+        console.warn(
+          `⚠️ [ClaudeCredentialManager] Unable to read existing container config: ${
+            readError instanceof Error ? readError.message : readError
+          }`
+        );
+      }
+
+      const oauth: Record<string, any> =
+        typeof config.claudeAiOauth === 'object' && config.claudeAiOauth !== null
+          ? { ...config.claudeAiOauth }
+          : {};
+
+      let updated = false;
+      const keyMapping: Record<string, string[]> = {
+        access_token: ['access_token', 'accessToken', 'token', 'access-token'],
+        refresh_token: ['refresh_token', 'refreshToken', 'refresh-token'],
+        id_token: ['id_token', 'idToken'],
+        token_type: ['token_type', 'tokenType', 'token-type'],
+        expires_at: ['expires_at', 'expiresAt'],
+      };
+
+      for (const [targetKey, aliases] of Object.entries(keyMapping)) {
+        const value = aliases.reduce<any>((acc, alias) => {
+          if (acc !== undefined && acc !== null && acc !== '') {
+            return acc;
+          }
+          return sourceOauth[alias as keyof typeof sourceOauth];
+        }, undefined);
+
+        if (value !== undefined && value !== null && value !== '') {
+          oauth[targetKey] = value;
+          updated = true;
+        }
+      }
+
+      // Anthropic CLI 2.x includes scopes + subscription info; preserve if present.
+      if (
+        Array.isArray(sourceOauth.scopes) &&
+        (oauth.scopes === undefined || oauth.scopes === null)
+      ) {
+        oauth.scopes = sourceOauth.scopes;
+        updated = true;
+      }
+      if (
+        typeof sourceOauth.subscriptionType === 'string' &&
+        (oauth.subscriptionType === undefined || oauth.subscriptionType === null)
+      ) {
+        oauth.subscriptionType = sourceOauth.subscriptionType;
+        updated = true;
+      }
+
+      // Default token type when missing – Claude CLI expects Bearer.
+      if (!oauth.token_type) {
+        oauth.token_type = 'Bearer';
+      }
+
+      if (!updated) {
+        return;
+      }
+
+      config.claudeAiOauth = oauth;
+      const serialized = JSON.stringify(config, null, 2);
+      writeSecureClaudeFile(runtime, containerId, configPath, serialized, '600');
+      console.log('✅ [ClaudeCredentialManager] Injected OAuth credentials into container config');
+    } catch (error) {
+      console.warn(
+        `⚠️ [ClaudeCredentialManager] Failed to inject credentials into container config: ${
+          error instanceof Error ? error.message : error
+        }`
+      );
+    }
   }
 
   /**
