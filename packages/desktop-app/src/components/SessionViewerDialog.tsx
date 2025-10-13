@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { MouseEvent } from 'react';
 import ReactDOM from 'react-dom';
 
 import {
@@ -14,6 +15,7 @@ import {
   ChevronUp,
   Copy,
   Download,
+  Maximize2,
   MessageCircle,
   Mic,
   Paperclip,
@@ -46,6 +48,142 @@ import {
 } from './ToolActivityPanel';
 
 const BUILDER_ACTION_KEYWORDS = ['create_tool', 'update_tool', 'create_agent', 'update_agent'];
+
+type LiveStreamKind = 'browser' | 'terminal' | 'builder-tool' | 'builder-agent' | 'other';
+type LiveStreamStatus = 'running' | 'pending' | 'done' | 'error' | 'proposed';
+
+interface LiveStreamDescriptor {
+  id: string;
+  title?: string | null;
+  kind?: LiveStreamKind;
+  status?: LiveStreamStatus;
+  description?: string | null;
+  media?: SessionScreenMedia | null;
+  lastUpdated?: number;
+}
+
+const formatLiveRelativeTime = (value: number | Date): string => {
+  const timestamp = value instanceof Date ? value.getTime() : value;
+  if (!Number.isFinite(timestamp)) {
+    return '';
+  }
+  const diffMs = Date.now() - timestamp;
+  if (diffMs < 1000) {
+    return 'just now';
+  }
+  const seconds = Math.floor(diffMs / 1000);
+  if (seconds < 60) {
+    return `${seconds}s ago`;
+  }
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) {
+    return `${minutes}m ago`;
+  }
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) {
+    return `${hours}h ago`;
+  }
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+};
+
+interface LiveStreamPreviewProps {
+  stream: SessionScreenCard;
+  onOpen?: (streamId?: string) => void;
+  onClose?: (streamId?: string) => void;
+}
+
+function LiveStreamPreview({ stream, onOpen, onClose }: LiveStreamPreviewProps) {
+  const isVideo = stream.media?.kind === 'video';
+  const streamKey = stream.streamId ?? stream.id.replace(/^live:/, '');
+  const mediaKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
+  const isInteractive = typeof onOpen === 'function';
+  const handleOpen = () => {
+    if (!isInteractive) {
+      return;
+    }
+    onOpen?.(streamKey);
+  };
+  const handleClose = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    onClose?.(streamKey);
+  };
+  const label = stream.title || 'Browser';
+  const lastUpdatedLabel =
+    typeof stream.lastUpdatedAt === 'number'
+      ? `Updated ${formatLiveRelativeTime(stream.lastUpdatedAt)}`
+      : null;
+
+  return (
+    <div className="relative overflow-hidden rounded-2xl border border-slate-700 bg-slate-900/85 shadow-xl">
+      {onClose ? (
+        <button
+          type="button"
+          aria-label="Close live stream"
+          onClick={handleClose}
+          className="absolute top-3 right-3 z-30 rounded-full border border-blue-500/40 bg-blue-900/70 p-1 text-blue-100 transition hover:bg-blue-900"
+        >
+          <X size={14} />
+        </button>
+      ) : null}
+      <button
+        type="button"
+        onClick={handleOpen}
+        className={`block w-full focus:outline-none ${
+          isInteractive ? 'cursor-pointer' : 'cursor-default'
+        }`}
+        disabled={!isInteractive}
+        aria-label={`Open ${label} stream`}
+      >
+        <div className="relative">
+          <div className="absolute top-3 left-3 z-20 flex items-center gap-3 rounded-full bg-slate-900/80 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-slate-200 shadow-[0_0_22px_rgba(15,23,42,0.75)]">
+            <span>{label}</span>
+            <span className="flex items-center gap-1 text-emerald-300">
+              <span className="h-2 w-2 animate-ping rounded-full bg-emerald-400" />
+              Live
+            </span>
+          </div>
+          {isVideo ? (
+            <video
+              key={mediaKey}
+              className="w-full rounded-2xl border border-slate-800/70 bg-black object-contain"
+              src={stream.media?.src}
+              autoPlay
+              muted
+              loop
+              playsInline
+            >
+              <source src={stream.media?.src} type={stream.media?.mimeType} />
+              Your browser does not support live video playback.
+            </video>
+          ) : stream.media?.kind === 'image' ? (
+            <img
+              key={mediaKey}
+              src={stream.media.src}
+              alt={stream.media.label ?? label}
+              className="w-full rounded-2xl border border-slate-800/70 bg-slate-950 object-contain"
+            />
+          ) : (
+            <div className="flex h-48 w-full items-center justify-center rounded-2xl border border-dashed border-slate-700 bg-slate-950/80 text-sm text-slate-400">
+              Live preview unavailable.
+            </div>
+          )}
+          {isInteractive ? (
+            <div className="absolute bottom-3 left-3 z-20 flex items-center gap-2 rounded-full bg-slate-900/80 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-200 shadow-[0_0_22px_rgba(15,23,42,0.85)]">
+              <Maximize2 size={12} className="text-slate-300" />
+              <span>Open Stream</span>
+            </div>
+          ) : null}
+          {lastUpdatedLabel ? (
+            <span className="absolute bottom-3 right-3 z-20 rounded-full bg-slate-900/80 px-3 py-1 text-[11px] font-medium text-slate-400 shadow-[0_0_22px_rgba(15,23,42,0.65)]">
+              {lastUpdatedLabel}
+            </span>
+          ) : null}
+        </div>
+      </button>
+    </div>
+  );
+}
 
 interface SessionViewerDialogProps {
   isOpen: boolean;
@@ -103,6 +241,9 @@ interface SessionViewerDialogProps {
   isDefaultAgent?: boolean;
   hideActionButtons?: boolean;
   showUnsafeMessageWarning?: boolean;
+  liveStreams?: LiveStreamDescriptor[];
+  onOpenStream?: (streamId: string) => void;
+  onCloseStream?: (streamId: string) => void;
 }
 
 export function SessionViewerDialog({
@@ -141,6 +282,9 @@ export function SessionViewerDialog({
   isDefaultAgent = false,
   hideActionButtons = false,
   showUnsafeMessageWarning = false,
+  liveStreams = [],
+  onOpenStream,
+  onCloseStream,
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
@@ -923,19 +1067,116 @@ export function SessionViewerDialog({
     return screens;
   }, [timelineItems, builderHighlights]);
 
+  const liveStreamScreens = useMemo<SessionScreenCard[]>(() => {
+    if (!liveStreams || liveStreams.length === 0) {
+      return [];
+    }
+
+    return liveStreams
+      .filter(stream => stream && typeof stream.id === 'string')
+      .map(stream => {
+        const rawId = stream.id;
+        const cardId = rawId.startsWith('live:') ? rawId : `live:${rawId}`;
+        const timestampRaw =
+          typeof stream.lastUpdated === 'number' ? stream.lastUpdated : Date.now();
+        const timestamp = new Date(Number.isFinite(timestampRaw) ? timestampRaw : Date.now());
+        const media = stream.media ?? undefined;
+        const card: SessionScreenCard = {
+          id: cardId,
+          title: stream.title || 'Browser',
+          kind: (stream.kind ?? 'browser') as
+            | 'browser'
+            | 'terminal'
+            | 'builder-tool'
+            | 'builder-agent'
+            | 'other',
+          status: (stream.status ?? 'running') as
+            | 'running'
+            | 'pending'
+            | 'done'
+            | 'error'
+            | 'proposed',
+          timestamp,
+          description: stream.description ?? null,
+          thumbnail: media ?? undefined,
+          media: media ?? undefined,
+          streamId: rawId,
+          isLive: true,
+          lastUpdatedAt: stream.lastUpdated ?? timestamp.getTime(),
+        };
+        return card;
+      })
+      .sort((a, b) => {
+        const aTime = a.lastUpdatedAt ?? a.timestamp.getTime();
+        const bTime = b.lastUpdatedAt ?? b.timestamp.getTime();
+        return bTime - aTime;
+      });
+  }, [liveStreams]);
+
+  const filteredToolScreens = useMemo<SessionScreenCard[]>(() => {
+    if (liveStreamScreens.length === 0) {
+      return toolActivityScreens;
+    }
+    return toolActivityScreens.filter(screen => screen.kind !== 'browser');
+  }, [toolActivityScreens, liveStreamScreens]);
+
   useEffect(() => {
-    if (activeScreenId && !toolActivityScreens.some(screen => screen.id === activeScreenId)) {
+    if (activeScreenId && !filteredToolScreens.some(screen => screen.id === activeScreenId)) {
       setActiveScreenId(null);
     }
-  }, [activeScreenId, toolActivityScreens]);
+  }, [activeScreenId, filteredToolScreens]);
 
-  const handleSelectScreen = useCallback((id: string) => {
-    setActiveScreenId(prev => (prev === id ? prev : id));
-  }, []);
+  useEffect(() => {
+    if (!activeScreenId && filteredToolScreens.length > 0) {
+      setActiveScreenId(filteredToolScreens[0].id);
+    }
+  }, [activeScreenId, filteredToolScreens]);
+
+  const handleSelectScreen = useCallback(
+    (id: string) => {
+      if (!filteredToolScreens.some(screen => screen.id === id)) {
+        return;
+      }
+      setActiveScreenId(prev => (prev === id ? prev : id));
+    },
+    [filteredToolScreens]
+  );
 
   const handleClearActiveScreen = useCallback(() => {
     setActiveScreenId(null);
   }, []);
+
+  const handleOpenLiveStream = useCallback(
+    (streamId?: string) => {
+      if (!onOpenStream) {
+        return;
+      }
+      const fallback =
+        liveStreamScreens[0]?.streamId ?? liveStreamScreens[0]?.id.replace(/^live:/, '');
+      const targetId = streamId || fallback;
+      if (targetId) {
+        onOpenStream(targetId);
+      }
+    },
+    [onOpenStream, liveStreamScreens]
+  );
+
+  const handleCloseLiveStream = useCallback(
+    (streamId?: string) => {
+      if (!onCloseStream) {
+        return;
+      }
+      const fallback =
+        liveStreamScreens[0]?.streamId ?? liveStreamScreens[0]?.id.replace(/^live:/, '');
+      const targetId = streamId || fallback;
+      if (targetId) {
+        onCloseStream(targetId);
+      }
+    },
+    [onCloseStream, liveStreamScreens]
+  );
+
+  const primaryLiveStream = liveStreamScreens.length > 0 ? liveStreamScreens[0] : null;
 
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -1832,14 +2073,23 @@ export function SessionViewerDialog({
               </div>
             </div>
             <div className="flex w-full flex-col gap-3 lg:w-1/5 lg:flex-shrink-0 lg:min-h-0 lg:h-full">
-              <div className="flex-1 min-h-0">
-                <ToolActivityPanel
-                  screens={toolActivityScreens}
-                  activeScreenId={activeScreenId}
-                  onSelectScreen={handleSelectScreen}
-                  onClearActive={handleClearActiveScreen}
+              {primaryLiveStream ? (
+                <LiveStreamPreview
+                  stream={primaryLiveStream}
+                  onOpen={handleOpenLiveStream}
+                  onClose={onCloseStream ? handleCloseLiveStream : undefined}
                 />
-              </div>
+              ) : null}
+              {filteredToolScreens.length > 0 ? (
+                <div className="flex-1 min-h-0">
+                  <ToolActivityPanel
+                    screens={filteredToolScreens}
+                    activeScreenId={activeScreenId}
+                    onSelectScreen={handleSelectScreen}
+                    onClearActive={handleClearActiveScreen}
+                  />
+                </div>
+              ) : null}
               {shouldShowLiveTestPanel ? (
                 <div className="flex-shrink-0 rounded-2xl border border-slate-700 bg-slate-900/85 p-2">
                   <LiveTestPanel
