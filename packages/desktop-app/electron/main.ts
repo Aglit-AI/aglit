@@ -30,7 +30,9 @@ try {
   log.initialize({ spyRendererConsole: false, preload: true });
   log.catchErrors({ showDialog: false });
 
-  const fileLevel = (process.env.AGLIT_LOG_FILE_LEVEL || process.env.AGLIT_LOG_LEVEL || 'info') as any;
+  const fileLevel = (process.env.AGLIT_LOG_FILE_LEVEL ||
+    process.env.AGLIT_LOG_LEVEL ||
+    'info') as any;
   const consoleLevel = (process.env.AGLIT_LOG_CONSOLE_LEVEL || 'info') as any;
 
   log.transports.file.level = fileLevel;
@@ -46,7 +48,10 @@ try {
     log.warn('electron-log initialized, but failed to resolve log file path:', resolveError);
   }
 } catch (logInitError) {
-  console.warn('⚠️ Failed to initialize electron-log. Falling back to console output only:', logInitError);
+  console.warn(
+    '⚠️ Failed to initialize electron-log. Falling back to console output only:',
+    logInitError
+  );
 }
 
 // Import API services and routers from the centralized API package
@@ -101,7 +106,9 @@ import {
   UserInformationService,
   SubscriptionService,
   VMProfileService,
-  VMService
+  VMService,
+  ContainerBackendManager,
+  WarmSessionManager,
 } from '../api/src';
 
 // RSA services
@@ -129,7 +136,7 @@ if (projectRoot) {
   const possiblePaths = [
     path.join(__dirname, '../../../../.env'),
     path.join(__dirname, '../../../.env'),
-    path.join(process.cwd(), '.env')
+    path.join(process.cwd(), '.env'),
   ];
 
   for (const envPath of possiblePaths) {
@@ -153,7 +160,8 @@ const isDev = (() => {
   if (execPath.includes('.app/Contents/MacOS/')) return false;
 
   // If running from dist-electron or node_modules/.bin, it's likely development
-  if (execPath.includes('dist-electron') || execPath.includes('node_modules/.bin/electron')) return true;
+  if (execPath.includes('dist-electron') || execPath.includes('node_modules/.bin/electron'))
+    return true;
 
   // Default to development for safety
   return true;
@@ -163,17 +171,20 @@ const isDev = (() => {
 let mainWindow: any = null;
 const browserViews = new Map<string, any>();
 let autoUpdaterService: AutoUpdaterService | null = null;
-const activeProviderInvocationStreams = new Map<string, {
-  abort: () => void;
-  cleanup: () => void;
-}>();
+const activeProviderInvocationStreams = new Map<
+  string,
+  {
+    abort: () => void;
+    cleanup: () => void;
+  }
+>();
 
 // macOS Gatekeeper workaround: ensure bundled helpers (e.g., Node runtime) are not quarantined.
 if (process.platform === 'darwin') {
   try {
     const appBundlePath = path.resolve(process.execPath, '../../..');
     spawnSync('xattr', ['-dr', 'com.apple.quarantine', appBundlePath], {
-      stdio: 'ignore'
+      stdio: 'ignore',
     });
   } catch (error) {
     console.warn('⚠️ Failed to remove quarantine attributes:', error);
@@ -271,7 +282,10 @@ async function ensureCliSymlink(stage: 'electron' | 'node') {
     await Promise.resolve(installCLI());
     console.log(`✅ CLI symlink ensured during ${stage} startup`);
   } catch (error) {
-    console.warn(`⚠️  Skipping CLI setup during ${stage} startup:`, error instanceof Error ? error.message : error);
+    console.warn(
+      `⚠️  Skipping CLI setup during ${stage} startup:`,
+      error instanceof Error ? error.message : error
+    );
   }
 }
 
@@ -289,9 +303,9 @@ async function ensurePodmanDependency(stage: 'electron' | 'node') {
   }
 
   try {
-    const {
-      ensurePodman,
-    } = require('../scripts/install-podman.js') as { ensurePodman?: (options?: Record<string, unknown>) => Promise<boolean> };
+    const { ensurePodman } = require('../scripts/install-podman.js') as {
+      ensurePodman?: (options?: Record<string, unknown>) => Promise<boolean>;
+    };
 
     if (typeof ensurePodman !== 'function') {
       console.warn(`⚠️  Podman installer export missing during ${stage} startup`);
@@ -308,10 +322,15 @@ async function ensurePodmanDependency(stage: 'electron' | 'node') {
     if (success) {
       console.log(`✅ Podman dependency ensured during ${stage} startup`);
     } else {
-      console.warn(`⚠️  Podman is unavailable after ${stage} setup; container-backed terminals may not launch.`);
+      console.warn(
+        `⚠️  Podman is unavailable after ${stage} setup; container-backed terminals may not launch.`
+      );
     }
   } catch (error) {
-    console.warn(`⚠️  Skipping Podman setup during ${stage} startup:`, error instanceof Error ? error.message : error);
+    console.warn(
+      `⚠️  Skipping Podman setup during ${stage} startup:`,
+      error instanceof Error ? error.message : error
+    );
   } finally {
     podmanEnsurePromise = null;
   }
@@ -328,9 +347,9 @@ async function ensureCloudflaredDependency(stage: 'electron' | 'node') {
   }
 
   try {
-    const {
-      CloudflaredInstaller,
-    } = require('../scripts/install-cloudflared.js') as { CloudflaredInstaller?: new () => { install: () => Promise<boolean> } };
+    const { CloudflaredInstaller } = require('../scripts/install-cloudflared.js') as {
+      CloudflaredInstaller?: new () => { install: () => Promise<boolean> };
+    };
 
     if (typeof CloudflaredInstaller !== 'function') {
       console.warn(`⚠️  Cloudflared installer export missing during ${stage} startup`);
@@ -345,17 +364,21 @@ async function ensureCloudflaredDependency(stage: 'electron' | 'node') {
     if (success) {
       console.log(`✅ Cloudflared dependency ensured during ${stage} startup`);
     } else {
-      console.warn(`⚠️  Cloudflared is unavailable after ${stage} setup; tunnel features may not work.`);
+      console.warn(
+        `⚠️  Cloudflared is unavailable after ${stage} setup; tunnel features may not work.`
+      );
     }
   } catch (error) {
-    console.warn(`⚠️  Skipping Cloudflared setup during ${stage} startup:`, error instanceof Error ? error.message : error);
+    console.warn(
+      `⚠️  Skipping Cloudflared setup during ${stage} startup:`,
+      error instanceof Error ? error.message : error
+    );
   } finally {
     cloudflaredEnsurePromise = null;
   }
 }
-const isMCPOnly = (process.argv.includes('--mcp-only') ||
-  process.env.MCP_MODE === 'true' ||
-  !isElectronContext) && // Running as pure Node.js (Claude Desktop scenario)
+const isMCPOnly =
+  (process.argv.includes('--mcp-only') || process.env.MCP_MODE === 'true' || !isElectronContext) && // Running as pure Node.js (Claude Desktop scenario)
   process.env.FORCE_EXPRESS_SERVER !== 'true'; // Allow forcing Express server even in Node.js mode
 
 // Debug logging for mode detection
@@ -364,8 +387,8 @@ console.log('🔍 [DEBUG] Mode detection:', {
   isMCPOnly,
   isElectronContext,
   'process.argv': process.argv,
-  'NODE_ENV': process.env.NODE_ENV,
-  'MCP_MODE': process.env.MCP_MODE,
+  NODE_ENV: process.env.NODE_ENV,
+  MCP_MODE: process.env.MCP_MODE,
   'stdout.isTTY': process.stdout.isTTY,
 });
 
@@ -452,6 +475,12 @@ async function initializeServices() {
       container.registerInstance('SessionManager', sessionManager);
       console.log('✅ SessionManager initialized and registered');
 
+      const containerBackendManager = container.resolve(ContainerBackendManager);
+      container.registerInstance('ContainerBackendManager', containerBackendManager);
+      const warmSessionManager = container.resolve(WarmSessionManager);
+      container.registerInstance('WarmSessionManager', warmSessionManager);
+      console.log('✅ Container backend and warm session managers registered');
+
       // Initialize and register SessionHistoryService (depends on StorageManager)
       const sessionService = container.resolve<SessionsService>(SessionsService);
       container.registerInstance('SessionService', sessionService);
@@ -472,7 +501,8 @@ async function initializeServices() {
 
       // Register and resolve core services using dependency injection
       const oauthManager = container.resolve<OAuthManager>(OAuthManager);
-      const terminalProfileService = container.resolve<TerminalProfileService>(TerminalProfileService);
+      const terminalProfileService =
+        container.resolve<TerminalProfileService>(TerminalProfileService);
       const vmService = container.resolve<VMService>(VMService);
       const vmProfileService = container.resolve<VMProfileService>(VMProfileService);
       const terminalService = container.resolve<TerminalService>(TerminalService);
@@ -487,9 +517,12 @@ async function initializeServices() {
       // Prime container pool for faster first session creation
       console.log('🔥 Priming container pool...');
       const primingStart = Date.now();
-      await terminalService.getContainerManager().primeContainers(os.homedir()).catch(err => {
-        console.warn('⚠️ Failed to prime container pool (non-fatal):', err);
-      });
+      await terminalService
+        .getContainerManager()
+        .primeContainers(os.homedir())
+        .catch(err => {
+          console.warn('⚠️ Failed to prime container pool (non-fatal):', err);
+        });
       console.log(`✅ Container pool primed in ${Date.now() - primingStart}ms`);
 
       // Initialize and register BrowserProvider (depends on BrowserService and BrowserProfileService)
@@ -521,7 +554,8 @@ async function initializeServices() {
 
       // Register OAuth credential service (depends on RemoteAccessService)
       // IMPORTANT: This must be registered BEFORE ToolsProviderService
-      const oauthCredentialService = container.resolve<OAuthCredentialService>(OAuthCredentialService);
+      const oauthCredentialService =
+        container.resolve<OAuthCredentialService>(OAuthCredentialService);
       container.registerInstance('OAuthCredentialService', oauthCredentialService);
       console.log('✅ OAuth credential service initialized');
 
@@ -550,7 +584,11 @@ async function initializeServices() {
       container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
 
       // Register OAuth provider as singleton (shared across all services)
-      const oauthProvider = new ApiKeyOAuthProvider(apiKeyService, dynamicClientRegistry, storageManager);
+      const oauthProvider = new ApiKeyOAuthProvider(
+        apiKeyService,
+        dynamicClientRegistry,
+        storageManager
+      );
       await oauthProvider.initialize();
       container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
       console.log('✅ OAuth provider registered as singleton');
@@ -558,7 +596,8 @@ async function initializeServices() {
       // StorageInterface already registered above with StorageManager
 
       // Initialize and register UserInformationService
-      const userInformationService = container.resolve<UserInformationService>(UserInformationService);
+      const userInformationService =
+        container.resolve<UserInformationService>(UserInformationService);
       container.registerInstance('UserInformationService', userInformationService);
       console.log('✅ User information service initialized');
 
@@ -603,7 +642,6 @@ async function initializeServices() {
         return; // Exit early, don't start Express server or Electron UI
       }
 
-
       // Now start the Express server
       console.log('🚀 Starting Express Server...');
 
@@ -632,17 +670,17 @@ async function initializeServices() {
           const originalEnd = res.end;
           let responseBody = '';
 
-          res.send = function(body: any) {
+          res.send = function (body: any) {
             responseBody = typeof body === 'string' ? body : JSON.stringify(body);
             return originalSend.call(this, body);
           };
 
-          res.json = function(obj: any) {
+          res.json = function (obj: any) {
             responseBody = JSON.stringify(obj);
             return originalJson.call(this, obj);
           };
 
-          res.end = function(chunk?: any, encoding?: any) {
+          res.end = function (chunk?: any, encoding?: any) {
             if (chunk && !responseBody) {
               responseBody = typeof chunk === 'string' ? chunk : chunk.toString();
             }
@@ -668,7 +706,9 @@ async function initializeServices() {
                 } else {
                   // Fallback to host header
                   const protocol = req.protocol || 'http';
-                  fullUrl = hostHeader ? `${protocol}://${hostHeader}${originalPath}` : originalPath;
+                  fullUrl = hostHeader
+                    ? `${protocol}://${hostHeader}${originalPath}`
+                    : originalPath;
                 }
               } catch (error) {
                 // Fallback to host header on error
@@ -684,7 +724,9 @@ async function initializeServices() {
             // Add agent context if available
             const agentContext = agentId ? ` | AGENT: ${agentId}` : '';
 
-            console.log(`📋 [FULL] ${req.method} ${fullUrl} ${res.statusCode} ${duration}ms${agentContext} | REQ_BODY: ${reqBody} | RES_BODY: ${responseBody}`);
+            console.log(
+              `📋 [FULL] ${req.method} ${fullUrl} ${res.statusCode} ${duration}ms${agentContext} | REQ_BODY: ${reqBody} | RES_BODY: ${responseBody}`
+            );
           });
 
           next();
@@ -707,7 +749,8 @@ async function initializeServices() {
 
       // CSP middleware with wildcard for *.aglit.ai domains
       expressApp.use((req: any, res: any, next: any) => {
-        const csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
+        const csp =
+          "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
         res.setHeader('Content-Security-Policy', csp);
         if (DEBUG_LOGS) {
           console.log('✅ [CSP] Applied CSP with *.aglit.ai wildcard for form-action');
@@ -727,7 +770,7 @@ async function initializeServices() {
           origin: [
             `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`,
             'http://localhost:3000',
-            'https://playground.ai.cloudflare.com'
+            'https://playground.ai.cloudflare.com',
           ],
           credentials: true,
         })
@@ -739,7 +782,10 @@ async function initializeServices() {
       if (DEBUG_LOGS) {
         expressApp.use((req: any, res: any, next: any) => {
           if (['POST', 'PUT', 'PATCH'].includes(req.method) && req.body) {
-            console.log(`📥 [REQUEST BODY] ${req.method} ${req.url}:`, JSON.stringify(req.body, null, 2));
+            console.log(
+              `📥 [REQUEST BODY] ${req.method} ${req.url}:`,
+              JSON.stringify(req.body, null, 2)
+            );
           }
           next();
         });
@@ -755,42 +801,54 @@ async function initializeServices() {
 
       // Create agent and user routers first (needed by chat router)
       console.log('🔧 Creating agent router...');
-      const agentRouter = createAgentRouter({
-        agentManagementService,
-        remoteAccessService,
-        apiKeyService,
-      }, {
-        prefix: 'agents'
-      }) as any; // Type as any to access the exposed methods
+      const agentRouter = createAgentRouter(
+        {
+          agentManagementService,
+          remoteAccessService,
+          apiKeyService,
+        },
+        {
+          prefix: 'agents',
+        }
+      ) as any; // Type as any to access the exposed methods
       console.log('✅ Agent router created');
 
       console.log('🔧 Creating provider invocation router...');
       const providerInvocationService = container.resolve(ProviderInvocationService);
-      const providerInvocationRouter = createProviderInvocationRouter({
-        agentManagementService,
-        providerInvocationService,
-        storageManager
-      }, {
-        prefix: 'provider-invocations'
-      });
+      const providerInvocationRouter = createProviderInvocationRouter(
+        {
+          agentManagementService,
+          providerInvocationService,
+          storageManager,
+        },
+        {
+          prefix: 'provider-invocations',
+        }
+      );
       console.log('✅ Provider invocation router created');
 
       console.log('🔧 Creating user router...');
-      const userRouter = createUserRouter({
-        oauthManager,
-        toolsProviderService,
-      }, {
-        prefix: 'user'
-      });
+      const userRouter = createUserRouter(
+        {
+          oauthManager,
+          toolsProviderService,
+        },
+        {
+          prefix: 'user',
+        }
+      );
       console.log('✅ User router created');
 
       // Create tool providers router (ToolsProviderService already created earlier)
       console.log('🔧 Creating tool providers router...');
-      const toolProvidersRouter = createToolProvidersRouter({
-        toolsProviderService,
-      }, {
-        prefix: 'tool-providers'
-      });
+      const toolProvidersRouter = createToolProvidersRouter(
+        {
+          toolsProviderService,
+        },
+        {
+          prefix: 'tool-providers',
+        }
+      );
       console.log('✅ Tool providers router created');
 
       // Create OAuth router
@@ -815,31 +873,31 @@ async function initializeServices() {
 
       // Create and mount the setup router
       const setupRouter = createSetupRouter({
-        enableSetupAPI: true
+        enableSetupAPI: true,
       });
 
       // Create and mount the browser profile router
       const browserProfileRouter = createBrowserProfileRouter({
         browserProfileService,
-        browserService
+        browserService,
       });
 
       // Create and mount the terminal profile router
       const terminalProfileRouter = createTerminalProfileRouter({
         terminalProfileService,
         terminalService,
-        agentManagementService
+        agentManagementService,
       });
 
       // Create and mount the terminal sessions router
       const terminalSessionsRouter = createTerminalSessionsRouter({
-        terminalService
+        terminalService,
       });
 
       // Create and mount the session history router
       console.log('🔧 Creating session history router...');
       const sessionHistoryRouter = createSessionHistoryRouter({
-        sessionHistoryService: sessionService
+        sessionHistoryService: sessionService,
       });
       console.log('✅ Session history router created');
 
@@ -847,36 +905,32 @@ async function initializeServices() {
       console.log('🔧 Creating tasks router...');
       const taskService = container.resolve<TaskService>(TaskService);
       const taskRouter = createTaskRouter({
-        taskService
+        taskService,
       });
       console.log('✅ Tasks router created');
 
       // Create and mount the VM routers
       const vmRouter = createVMRouter({
         vmService,
-        vmProfileService
+        vmProfileService,
       });
 
       const vmProfileRouter = createVMProfileRouter({
         vmService,
-        vmProfileService
+        vmProfileService,
       });
 
       const vmInstallationRouter = createVMInstallationRouter();
 
       // Domain router removed - functionality consolidated into RemoteAccessService
 
-
       console.log('🔧 Creating Gemini router...');
       const geminiRouter = createGeminiRouter();
       console.log('✅ Gemini router created');
 
-
-
       // Remote MCP state management (security-first: disabled by default)
       let remoteMCPEnabled = false;
       let activeRouterPaths: string[] = [];
-
 
       // Security-first: only enable remote MCP when explicitly requested
       const enableRemoteMCP = async () => {
@@ -888,7 +942,6 @@ async function initializeServices() {
         try {
           console.log('🔐 Enabling remote MCP access...');
 
-
           // No OAuth routers needed - all OAuth functionality is in mcp-http-router
           activeRouterPaths = [];
           remoteMCPEnabled = true;
@@ -898,11 +951,14 @@ async function initializeServices() {
             success: true,
             message: 'Remote MCP access enabled',
             timestamp: new Date().toISOString(),
-            endpoints: activeRouterPaths
+            endpoints: activeRouterPaths,
           };
         } catch (error) {
           console.error('❌ Failed to enable remote MCP:', error);
-          return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+          return {
+            success: false,
+            error: error instanceof Error ? error.message : 'Unknown error',
+          };
         }
       };
 
@@ -915,7 +971,6 @@ async function initializeServices() {
 
         try {
           console.log('🛑 Disabling remote MCP access...');
-
 
           // OAuth tokens are managed by mcp-http-router - no cleanup needed
 
@@ -942,11 +997,14 @@ async function initializeServices() {
           return {
             success: true,
             message: 'Remote MCP access disabled',
-            timestamp: new Date().toISOString()
+            timestamp: new Date().toISOString(),
           };
         } catch (error) {
           console.error('❌ Failed to disable remote MCP:', error);
-          return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+          return {
+            success: false,
+            error: error instanceof Error ? error.message : 'Unknown error',
+          };
         }
       };
 
@@ -977,8 +1035,8 @@ async function initializeServices() {
             enabled: remoteMCPEnabled,
             available: true,
             activeRouterPaths: activeRouterPaths,
-            timestamp: new Date().toISOString()
-          })
+            timestamp: new Date().toISOString(),
+          }),
         });
         console.log('✅ Remote MCP control callbacks registered with system router');
       } else {
@@ -986,7 +1044,6 @@ async function initializeServices() {
       }
 
       // 404 handler (removed verbose logging)
-
 
       // Add health check endpoint
       expressApp.get('/health', (req: any, res: any) => {
@@ -997,7 +1054,6 @@ async function initializeServices() {
           services: ['mcp', 'agents', 'models', 'chat'],
         });
       });
-
 
       // Add batch agent status endpoint for efficient polling
       expressApp.post('/api/agent-status/batch', async (req: any, res: any) => {
@@ -1012,17 +1068,19 @@ async function initializeServices() {
           for (const agentId of agentIds) {
             const status = await remoteAccessService.ensureAgentStatus(agentId);
 
-            statusMap[agentId] = status ? {
-              isOnline: status.isOnline,
-              lastHeartbeat: status.lastHeartbeat,
-              agentId: status.agentId,
-              subdomainHash: status.subdomainHash
-            } : {
-              isOnline: false,
-              lastHeartbeat: null,
-              agentId,
-              subdomainHash: null
-            };
+            statusMap[agentId] = status
+              ? {
+                  isOnline: status.isOnline,
+                  lastHeartbeat: status.lastHeartbeat,
+                  agentId: status.agentId,
+                  subdomainHash: status.subdomainHash,
+                }
+              : {
+                  isOnline: false,
+                  lastHeartbeat: null,
+                  agentId,
+                  subdomainHash: null,
+                };
           }
 
           res.json(statusMap);
@@ -1042,29 +1100,34 @@ async function initializeServices() {
           const status = await remoteAccessService.ensureAgentStatus(agentId);
 
           if (!status) {
-            console.log(`📊 [AGENT_STATUS] Agent ${agentId} not registered for remote access, returning offline`);
+            console.log(
+              `📊 [AGENT_STATUS] Agent ${agentId} not registered for remote access, returning offline`
+            );
             res.json({
               isOnline: false,
-              lastHeartbeat: null
+              lastHeartbeat: null,
             });
             return;
           }
 
           console.log(`📊 [AGENT_STATUS] Agent ${agentId} status:`, {
             isOnline: status.isOnline,
-            lastHeartbeat: status.lastHeartbeat.toISOString()
+            lastHeartbeat: status.lastHeartbeat.toISOString(),
           });
 
           res.json({
             isOnline: status.isOnline,
-            lastHeartbeat: status.lastHeartbeat.toISOString()
+            lastHeartbeat: status.lastHeartbeat.toISOString(),
           });
         } catch (error) {
-          console.error(`❌ [AGENT_STATUS] Failed to get agent status for ${req.params.agentId}:`, error);
+          console.error(
+            `❌ [AGENT_STATUS] Failed to get agent status for ${req.params.agentId}:`,
+            error
+          );
           res.status(500).json({
             error: 'Failed to get agent status',
             isOnline: false,
-            lastHeartbeat: null
+            lastHeartbeat: null,
           });
         }
       });
@@ -1081,14 +1144,14 @@ async function initializeServices() {
             success: true,
             configPath,
             message: 'Claude Desktop configuration updated successfully',
-            mcpServers: await claudeDesktopManager.getMCPServerStatus()
+            mcpServers: await claudeDesktopManager.getMCPServerStatus(),
           });
         } catch (error: any) {
           console.error('Failed to configure Claude Desktop:', error);
           res.status(500).json({
             success: false,
             message: 'Failed to configure Claude Desktop',
-            error: error.message
+            error: error.message,
           });
         }
       });
@@ -1105,14 +1168,14 @@ async function initializeServices() {
             success: true,
             configPath,
             message: 'ChatGPT Desktop configuration updated successfully',
-            mcpServers: await chatgptDesktopManager.getMCPServerStatus()
+            mcpServers: await chatgptDesktopManager.getMCPServerStatus(),
           });
         } catch (error: any) {
           console.error('Failed to configure ChatGPT Desktop:', error);
           res.status(500).json({
             success: false,
             message: 'Failed to configure ChatGPT Desktop',
-            error: error.message
+            error: error.message,
           });
         }
       });
@@ -1140,7 +1203,6 @@ async function initializeServices() {
       //   next();
       // }, mcpRouterInstance);
 
-
       // Mount static routes AFTER parameterized routes
       console.log('🔧 Mounting routers...');
 
@@ -1161,7 +1223,11 @@ async function initializeServices() {
 
       // validateAndMountRouter('/mcp', mcpRouterInstance, 'MCP'); // Direct MCP path for external clients
       validateAndMountRouter('/agents', agentRouter, 'Agents');
-      validateAndMountRouter('/provider-invocations', providerInvocationRouter, 'Provider Invocation');
+      validateAndMountRouter(
+        '/provider-invocations',
+        providerInvocationRouter,
+        'Provider Invocation'
+      );
       validateAndMountRouter('/tasks', taskRouter, 'Tasks');
       validateAndMountRouter('/user', userRouter, 'User');
       validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
@@ -1188,7 +1254,7 @@ async function initializeServices() {
       // Provide direct cleanup endpoint for bundled CLI expectations
       expressApp.post('/cleanup', async (req: any, res: any) => {
         try {
-      const browserProvider = container.resolve<BrowserProvider>(BrowserProvider);
+          const browserProvider = container.resolve<BrowserProvider>(BrowserProvider);
           if (browserProvider && typeof browserProvider.cleanup === 'function') {
             await browserProvider.cleanup();
           }
@@ -1196,14 +1262,14 @@ async function initializeServices() {
           res.json({
             success: true,
             message: 'Global cleanup completed',
-            timestamp: new Date().toISOString()
+            timestamp: new Date().toISOString(),
           });
         } catch (error: any) {
           console.warn('⚠️ [Main] Fallback cleanup handler failed:', error);
           res.status(500).json({
             success: false,
             error: error?.message || 'Failed to perform cleanup',
-            timestamp: new Date().toISOString()
+            timestamp: new Date().toISOString(),
           });
         }
       });
@@ -1221,8 +1287,8 @@ async function initializeServices() {
             nodeExecutablePath: PathManager.getNodeExecutablePath(),
             environment: {
               AGLIT_AI_PATH: process.env.AGLIT_AI_PATH || null,
-              NODE_ENV: process.env.NODE_ENV || 'production'
-            }
+              NODE_ENV: process.env.NODE_ENV || 'production',
+            },
           };
 
           console.log('📍 [Main] Installation info requested:', installationInfo);
@@ -1230,14 +1296,14 @@ async function initializeServices() {
           res.json({
             success: true,
             installation: installationInfo,
-            timestamp: new Date().toISOString()
+            timestamp: new Date().toISOString(),
           });
         } catch (error) {
           console.error('❌ [Main] Failed to get installation info:', error);
           res.status(500).json({
             success: false,
             error: error instanceof Error ? error.message : 'Failed to get installation info',
-            timestamp: new Date().toISOString()
+            timestamp: new Date().toISOString(),
           });
         }
       });
@@ -1259,27 +1325,33 @@ async function initializeServices() {
 
       // Serve screenshots statically
       const screenshotDir = path.join(os.tmpdir(), 'aglit-ai-screenshots');
-      expressApp.use('/screenshots', express.static(screenshotDir, {
-        maxAge: '1h', // Cache for 1 hour
-        setHeaders: (res: any) => {
-          res.set('Access-Control-Allow-Origin', '*');
-          res.set('Access-Control-Allow-Methods', 'GET');
-          res.set('Access-Control-Allow-Headers', 'Content-Type');
-        }
-      }));
+      expressApp.use(
+        '/screenshots',
+        express.static(screenshotDir, {
+          maxAge: '1h', // Cache for 1 hour
+          setHeaders: (res: any) => {
+            res.set('Access-Control-Allow-Origin', '*');
+            res.set('Access-Control-Allow-Methods', 'GET');
+            res.set('Access-Control-Allow-Headers', 'Content-Type');
+          },
+        })
+      );
 
       // Serve built frontend assets statically (images, CSS, JS)
       // Always serve static files - needed for published chat pages even in dev mode
       const distDir = path.join(__dirname, '../../../dist');
       console.log(`📁 [STATIC] Serving static assets from: ${distDir}`);
-      expressApp.use('/', express.static(distDir, {
-        maxAge: '1h', // Cache for 1 hour
-        setHeaders: (res: any) => {
-          res.set('Access-Control-Allow-Origin', '*');
-          res.set('Access-Control-Allow-Methods', 'GET');
-          res.set('Access-Control-Allow-Headers', 'Content-Type');
-        }
-      }));
+      expressApp.use(
+        '/',
+        express.static(distDir, {
+          maxAge: '1h', // Cache for 1 hour
+          setHeaders: (res: any) => {
+            res.set('Access-Control-Allow-Origin', '*');
+            res.set('Access-Control-Allow-Methods', 'GET');
+            res.set('Access-Control-Allow-Headers', 'Content-Type');
+          },
+        })
+      );
 
       // Start the Express server
       const port = parseInt(process.env.SERVER_PORT || '49117');
@@ -1322,7 +1394,7 @@ async function initializeServices() {
               nodePath: process.execPath,
               nodeVersion: process.version,
               platform: process.platform,
-              arch: process.arch
+              arch: process.arch,
             };
           });
 
@@ -1365,242 +1437,258 @@ async function initializeServices() {
 
           // Enable provider invocation streaming over IPC
           ipcMain.removeAllListeners('provider-invocations:stream:cancel');
-          ipcMain.on('provider-invocations:stream:cancel', (_cancelEvent: any, payload: { streamId?: string }) => {
-            const streamId = payload?.streamId;
-            if (!streamId) {
-              return;
-            }
-
-            console.log(`🛑 [IPC] Cancelling provider invocation stream: ${streamId}`);
-
-            // First, kill the CLI process in the backend
-            try {
-              const killed = killProviderInvocation(streamId);
-              if (killed) {
-                console.log(`✅ [IPC] Successfully killed CLI process for streamId: ${streamId}`);
+          ipcMain.on(
+            'provider-invocations:stream:cancel',
+            (_cancelEvent: any, payload: { streamId?: string }) => {
+              const streamId = payload?.streamId;
+              if (!streamId) {
+                return;
               }
-            } catch (killError) {
-              console.warn('⚠️ [IPC] Failed to kill CLI process:', killError);
-            }
 
-            // Then abort the stream to clean up frontend
-            const stream = activeProviderInvocationStreams.get(streamId);
-            if (stream) {
+              console.log(`🛑 [IPC] Cancelling provider invocation stream: ${streamId}`);
+
+              // First, kill the CLI process in the backend
               try {
-                stream.abort();
-              } catch (abortError) {
-                console.warn('⚠️ [IPC] Failed to abort provider invocation stream:', abortError);
+                const killed = killProviderInvocation(streamId);
+                if (killed) {
+                  console.log(`✅ [IPC] Successfully killed CLI process for streamId: ${streamId}`);
+                }
+              } catch (killError) {
+                console.warn('⚠️ [IPC] Failed to kill CLI process:', killError);
+              }
+
+              // Then abort the stream to clean up frontend
+              const stream = activeProviderInvocationStreams.get(streamId);
+              if (stream) {
+                try {
+                  stream.abort();
+                } catch (abortError) {
+                  console.warn('⚠️ [IPC] Failed to abort provider invocation stream:', abortError);
+                }
               }
             }
-          });
+          );
 
           ipcMain.removeHandler('provider-invocations:stream');
-          ipcMain.handle('provider-invocations:stream', async (
-            ipcEvent: any,
-            args: {
-              agentId: string;
-              provider: string;
-              query: string;
-              sessionId?: string;
-              streamId?: string;
-              model?: string;
-              suppressUserMessageLog?: boolean;
-            }
-          ) => {
-            const { agentId, provider, query, sessionId, streamId, model, suppressUserMessageLog } = args || {};
+          ipcMain.handle(
+            'provider-invocations:stream',
+            async (
+              ipcEvent: any,
+              args: {
+                agentId: string;
+                provider: string;
+                query: string;
+                sessionId?: string;
+                streamId?: string;
+                model?: string;
+                suppressUserMessageLog?: boolean;
+              }
+            ) => {
+              const {
+                agentId,
+                provider,
+                query,
+                sessionId,
+                streamId,
+                model,
+                suppressUserMessageLog,
+              } = args || {};
 
-            if (!agentId || !provider || !query) {
-              throw new Error('agentId, provider, and query are required');
-            }
-
-            const routePath = `/provider-invocations/${agentId}/stream`;
-            const registry = RouteRegistry.getInstance();
-            const routeMatch = registry.getRouteWithParams('POST', routePath);
-
-            if (!routeMatch) {
-              throw new Error(`provider invocation route not found for ${routePath}`);
-            }
-
-            const { route } = routeMatch;
-            const webContents = ipcEvent.sender;
-            const resolvedStreamId = streamId || `provider-invocations:stream:${Date.now().toString(16)}`;
-
-            const requestEmitter = new EventEmitter();
-            const responseEmitter = new EventEmitter();
-
-            let responsePayload: any = null;
-            let headersSent = false;
-            let writableEnded = false;
-            let streamBuffer = '';
-
-            const sendToRenderer = (payload: any) => {
-              if (!resolvedStreamId) {
-                return;
+              if (!agentId || !provider || !query) {
+                throw new Error('agentId, provider, and query are required');
               }
 
-              if (webContents?.isDestroyed?.()) {
-                return;
+              const routePath = `/provider-invocations/${agentId}/stream`;
+              const registry = RouteRegistry.getInstance();
+              const routeMatch = registry.getRouteWithParams('POST', routePath);
+
+              if (!routeMatch) {
+                throw new Error(`provider invocation route not found for ${routePath}`);
               }
+
+              const { route } = routeMatch;
+              const webContents = ipcEvent.sender;
+              const resolvedStreamId =
+                streamId || `provider-invocations:stream:${Date.now().toString(16)}`;
+
+              const requestEmitter = new EventEmitter();
+              const responseEmitter = new EventEmitter();
+
+              let responsePayload: any = null;
+              let headersSent = false;
+              let writableEnded = false;
+              let streamBuffer = '';
+
+              const sendToRenderer = (payload: any) => {
+                if (!resolvedStreamId) {
+                  return;
+                }
+
+                if (webContents?.isDestroyed?.()) {
+                  return;
+                }
+
+                try {
+                  webContents.send(resolvedStreamId, payload);
+                } catch (sendError) {
+                  console.warn('⚠️ [IPC] Failed to deliver one-shot stream payload:', sendError);
+                }
+              };
+
+              const flushStreamBuffer = () => {
+                if (!streamBuffer) {
+                  return;
+                }
+
+                const segments = streamBuffer.split('\n\n');
+                streamBuffer = segments.pop() || '';
+
+                for (const segment of segments) {
+                  const trimmed = segment.trim();
+                  if (!trimmed || !trimmed.startsWith('data: ')) {
+                    continue;
+                  }
+
+                  const payload = trimmed.slice(6);
+
+                  try {
+                    sendToRenderer(JSON.parse(payload));
+                  } catch (parseError) {
+                    console.warn(
+                      '⚠️ [IPC] Failed to parse SSE payload for provider invocation stream:',
+                      parseError
+                    );
+                    sendToRenderer({ type: 'raw', data: payload });
+                  }
+                }
+              };
+
+              const destroyHandler = () => {
+                const stream = activeProviderInvocationStreams.get(resolvedStreamId);
+                if (stream) {
+                  stream.abort();
+                }
+              };
+
+              const cleanup = () => {
+                const existing = activeProviderInvocationStreams.get(resolvedStreamId);
+                if (!existing) {
+                  return;
+                }
+
+                activeProviderInvocationStreams.delete(resolvedStreamId);
+                if (webContents && !webContents.isDestroyed?.()) {
+                  webContents.removeListener('destroyed', destroyHandler);
+                }
+              };
+
+              const requestBody: Record<string, any> = {
+                provider,
+                query,
+                streamId: resolvedStreamId, // Pass streamId for process tracking
+              };
+
+              if (sessionId) {
+                requestBody.sessionId = sessionId;
+              }
+
+              if (model) {
+                requestBody.model = model;
+              }
+
+              if (suppressUserMessageLog) {
+                requestBody.suppressUserMessageLog = suppressUserMessageLog;
+              }
+
+              const req: any = Object.assign(requestEmitter, {
+                params: { agentId },
+                body: requestBody,
+                method: 'POST',
+                path: routePath,
+                headers: {},
+                query: {},
+              });
+
+              const res: any = Object.assign(responseEmitter, {
+                status: (_code: number) => res,
+                json: (data: any) => {
+                  headersSent = true;
+                  responsePayload = data;
+                  writableEnded = true;
+                  responseEmitter.emit('close');
+                  return res;
+                },
+                setHeader: () => res,
+                write: (chunk: any) => {
+                  if (route.streaming) {
+                    headersSent = true;
+                    const text = typeof chunk === 'string' ? chunk : chunk?.toString?.() || '';
+                    streamBuffer += text;
+                    flushStreamBuffer();
+                  }
+                  return res;
+                },
+                end: () => {
+                  if (route.streaming && streamBuffer) {
+                    streamBuffer += '\n\n';
+                    flushStreamBuffer();
+                  }
+                  writableEnded = true;
+                  responseEmitter.emit('close');
+                  return res;
+                },
+              });
+
+              Object.defineProperty(res, 'headersSent', {
+                get: () => headersSent,
+              });
+
+              Object.defineProperty(res, 'writableEnded', {
+                get: () => writableEnded,
+              });
+
+              if (webContents && webContents.once) {
+                webContents.once('destroyed', destroyHandler);
+              }
+
+              activeProviderInvocationStreams.set(resolvedStreamId, {
+                abort: () => {
+                  try {
+                    requestEmitter.emit('aborted');
+                    if (!writableEnded) {
+                      responseEmitter.emit('close');
+                    }
+                  } finally {
+                    cleanup();
+                  }
+                },
+                cleanup,
+              });
 
               try {
-                webContents.send(resolvedStreamId, payload);
-              } catch (sendError) {
-                console.warn('⚠️ [IPC] Failed to deliver one-shot stream payload:', sendError);
-              }
-            };
+                await route.handler(req, res);
 
-            const flushStreamBuffer = () => {
-              if (!streamBuffer) {
-                return;
-              }
-
-              const segments = streamBuffer.split('\n\n');
-              streamBuffer = segments.pop() || '';
-
-              for (const segment of segments) {
-                const trimmed = segment.trim();
-                if (!trimmed || !trimmed.startsWith('data: ')) {
-                  continue;
-                }
-
-                const payload = trimmed.slice(6);
-
-                try {
-                  sendToRenderer(JSON.parse(payload));
-                } catch (parseError) {
-                console.warn('⚠️ [IPC] Failed to parse SSE payload for provider invocation stream:', parseError);
-                  sendToRenderer({ type: 'raw', data: payload });
-                }
-              }
-            };
-
-            const destroyHandler = () => {
-            const stream = activeProviderInvocationStreams.get(resolvedStreamId);
-              if (stream) {
-                stream.abort();
-              }
-            };
-
-            const cleanup = () => {
-              const existing = activeProviderInvocationStreams.get(resolvedStreamId);
-              if (!existing) {
-                return;
-              }
-
-              activeProviderInvocationStreams.delete(resolvedStreamId);
-              if (webContents && !webContents.isDestroyed?.()) {
-                webContents.removeListener('destroyed', destroyHandler);
-              }
-            };
-
-            const requestBody: Record<string, any> = {
-              provider,
-              query,
-              streamId: resolvedStreamId, // Pass streamId for process tracking
-            };
-
-            if (sessionId) {
-              requestBody.sessionId = sessionId;
-            }
-
-            if (model) {
-              requestBody.model = model;
-            }
-
-            if (suppressUserMessageLog) {
-              requestBody.suppressUserMessageLog = suppressUserMessageLog;
-            }
-
-            const req: any = Object.assign(requestEmitter, {
-              params: { agentId },
-              body: requestBody,
-              method: 'POST',
-              path: routePath,
-              headers: {},
-              query: {},
-            });
-
-            const res: any = Object.assign(responseEmitter, {
-              status: (_code: number) => res,
-              json: (data: any) => {
-                headersSent = true;
-                responsePayload = data;
-                writableEnded = true;
-                responseEmitter.emit('close');
-                return res;
-              },
-              setHeader: () => res,
-              write: (chunk: any) => {
                 if (route.streaming) {
-                  headersSent = true;
-                  const text = typeof chunk === 'string'
-                    ? chunk
-                    : chunk?.toString?.() || '';
-                  streamBuffer += text;
-                  flushStreamBuffer();
+                  return { success: true, streamId: resolvedStreamId };
                 }
-                return res;
-              },
-              end: () => {
-                if (route.streaming && streamBuffer) {
-                  streamBuffer += '\n\n';
-                  flushStreamBuffer();
+
+                return responsePayload ?? { success: true };
+              } catch (handlerError) {
+                console.error('❌ [IPC] provider invocation handler failed:', handlerError);
+
+                if (route.streaming) {
+                  sendToRenderer({
+                    type: 'error',
+                    error: handlerError instanceof Error ? handlerError.message : 'Unknown error',
+                  });
                 }
-                writableEnded = true;
-                responseEmitter.emit('close');
-                return res;
-              },
-            });
 
-            Object.defineProperty(res, 'headersSent', {
-              get: () => headersSent,
-            });
-
-            Object.defineProperty(res, 'writableEnded', {
-              get: () => writableEnded,
-            });
-
-            if (webContents && webContents.once) {
-              webContents.once('destroyed', destroyHandler);
-            }
-
-            activeProviderInvocationStreams.set(resolvedStreamId, {
-              abort: () => {
-                try {
-                  requestEmitter.emit('aborted');
-                  if (!writableEnded) {
-                    responseEmitter.emit('close');
-                  }
-                } finally {
-                  cleanup();
-                }
-              },
-              cleanup,
-            });
-
-            try {
-              await route.handler(req, res);
-
-              if (route.streaming) {
-                return { success: true, streamId: resolvedStreamId };
+                throw handlerError;
+              } finally {
+                cleanup();
               }
-
-              return responsePayload ?? { success: true };
-            } catch (handlerError) {
-              console.error('❌ [IPC] provider invocation handler failed:', handlerError);
-
-              if (route.streaming) {
-                sendToRenderer({
-                  type: 'error',
-                  error: handlerError instanceof Error ? handlerError.message : 'Unknown error'
-                });
-              }
-
-              throw handlerError;
-            } finally {
-              cleanup();
             }
-          });
+          );
 
           // Add app focus handler for OAuth success page
           ipcMain.handle('app:focus', async (event: any) => {
@@ -1626,7 +1714,7 @@ async function initializeServices() {
               console.error('❌ Main process: Failed to focus window:', error);
               return {
                 success: false,
-                error: error instanceof Error ? error.message : 'Unknown error'
+                error: error instanceof Error ? error.message : 'Unknown error',
               };
             }
           });
@@ -1725,9 +1813,7 @@ async function createWindow() {
       webviewTag: false, // Disable unless specifically needed
       nativeWindowOpen: false, // Prevent new window creation
       // Add proper Content Security Policy
-      additionalArguments: [
-        '--enable-features=ElectronSerialChooser,ElectronWebUSB'
-      ],
+      additionalArguments: ['--enable-features=ElectronSerialChooser,ElectronWebUSB'],
     },
   });
 
@@ -1806,7 +1892,9 @@ async function createWindow() {
   Menu.setApplicationMenu(menu);
 
   if (isDev) {
-    const devURL = process.env.VITE_DEV_SERVER_URL || `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`;
+    const devURL =
+      process.env.VITE_DEV_SERVER_URL ||
+      `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`;
 
     // Wait for frontend server to be available
     const waitForFrontend = async (url: string, maxRetries = 30, retryDelay = 1000) => {
@@ -1833,8 +1921,12 @@ async function createWindow() {
     // Load built files from correct path
     // __dirname is dist-electron/desktop-app/electron, built files are in packages/desktop-app/dist
     console.log(`🔍 [DEBUG] __dirname: ${__dirname}`);
-    console.log(`🔍 [DEBUG] path.join(__dirname, '../../../dist/index.html'): ${path.join(__dirname, '../../../dist/index.html')}`);
-    const indexPath = url.pathToFileURL(path.join(__dirname, '../../../dist/index.html')).toString();
+    console.log(
+      `🔍 [DEBUG] path.join(__dirname, '../../../dist/index.html'): ${path.join(__dirname, '../../../dist/index.html')}`
+    );
+    const indexPath = url
+      .pathToFileURL(path.join(__dirname, '../../../dist/index.html'))
+      .toString();
     console.log(`📁 Loading built frontend from: ${indexPath}`);
     await mainWindow.loadURL(indexPath);
 
@@ -1978,9 +2070,18 @@ if (isElectronContext) {
               // Replace localhost URLs with aglit.ai URLs, preserving the path structure
               // Replace desktop-app localhost URL with aglit.ai URL
               const desktopPort = process.env.VITE_DESKTOP_APP_PORT || '5174';
-              payloadStr = payloadStr.replace(new RegExp(`http://localhost:${desktopPort}/`, 'g'), 'https://aglit.ai/');
-              payloadStr = payloadStr.replace(new RegExp(`http://localhost:${desktopPort}`, 'g'), 'https://aglit.ai');
-              payloadStr = payloadStr.replace(new RegExp(`localhost:${desktopPort}`, 'g'), 'aglit.ai');
+              payloadStr = payloadStr.replace(
+                new RegExp(`http://localhost:${desktopPort}/`, 'g'),
+                'https://aglit.ai/'
+              );
+              payloadStr = payloadStr.replace(
+                new RegExp(`http://localhost:${desktopPort}`, 'g'),
+                'https://aglit.ai'
+              );
+              payloadStr = payloadStr.replace(
+                new RegExp(`localhost:${desktopPort}`, 'g'),
+                'aglit.ai'
+              );
 
               // Ensure the payload has proper URL structure for path tracking
               try {
@@ -1992,14 +2093,20 @@ if (isElectronContext) {
                 // Ensure url field is properly set for path tracking
                 if (payload.url && payload.url.includes('localhost')) {
                   const desktopPort = process.env.VITE_DESKTOP_APP_PORT || '5174';
-                  payload.url = payload.url.replace(new RegExp(`http://localhost:${desktopPort}`, 'g'), 'https://aglit.ai');
+                  payload.url = payload.url.replace(
+                    new RegExp(`http://localhost:${desktopPort}`, 'g'),
+                    'https://aglit.ai'
+                  );
                   console.log('📊 Updated payload.url to:', payload.url);
                 }
 
                 // Also check for any other URL fields
                 if (payload.referrer && payload.referrer.includes('localhost')) {
                   const desktopPort = process.env.VITE_DESKTOP_APP_PORT || '5174';
-                  payload.referrer = payload.referrer.replace(new RegExp(`http://localhost:${desktopPort}`, 'g'), 'https://aglit.ai');
+                  payload.referrer = payload.referrer.replace(
+                    new RegExp(`http://localhost:${desktopPort}`, 'g'),
+                    'https://aglit.ai'
+                  );
                   console.log('📊 Updated payload.referrer to:', payload.referrer);
                 }
 
@@ -2016,10 +2123,12 @@ if (isElectronContext) {
 
               // Update the upload data
               callback({
-                uploadData: [{
-                  ...uploadData,
-                  bytes: modifiedBuffer
-                }]
+                uploadData: [
+                  {
+                    ...uploadData,
+                    bytes: modifiedBuffer,
+                  },
+                ],
               });
               return;
             }
@@ -2045,7 +2154,9 @@ if (isElectronContext) {
           delete responseHeaders['Access-Control-Allow-Credentials'];
 
           // Set fresh CORS headers that match our actual browser origin
-          responseHeaders['Access-Control-Allow-Origin'] = [`http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`];
+          responseHeaders['Access-Control-Allow-Origin'] = [
+            `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`,
+          ];
           responseHeaders['Access-Control-Allow-Methods'] = ['POST, OPTIONS'];
           responseHeaders['Access-Control-Allow-Headers'] = ['Content-Type, Accept, Origin'];
           responseHeaders['Access-Control-Allow-Credentials'] = ['true'];
@@ -2091,7 +2202,6 @@ if (isElectronContext) {
   })();
 }
 
-
 // Electron-specific event handlers (only when running in Electron context)
 if (isElectronContext) {
   app.on('window-all-closed', () => {
@@ -2132,7 +2242,6 @@ if (isElectronContext) {
       console.warn('Cleanup error:', error);
     }
   });
-
 } // End of isElectronContext conditional block
 
 /**
@@ -2153,7 +2262,7 @@ function setupAutoUpdaterHandlers() {
       console.error('❌ Failed to check for updates:', error);
       return {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error'
+        error: error instanceof Error ? error.message : 'Unknown error',
       };
     }
   });
@@ -2170,7 +2279,7 @@ function setupAutoUpdaterHandlers() {
       console.error('❌ Failed to download update:', error);
       return {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error'
+        error: error instanceof Error ? error.message : 'Unknown error',
       };
     }
   });
@@ -2187,7 +2296,7 @@ function setupAutoUpdaterHandlers() {
       console.error('❌ Failed to install update:', error);
       return {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error'
+        error: error instanceof Error ? error.message : 'Unknown error',
       };
     }
   });
@@ -2204,7 +2313,7 @@ function setupAutoUpdaterHandlers() {
       console.error('❌ Failed to get update status:', error);
       return {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error'
+        error: error instanceof Error ? error.message : 'Unknown error',
       };
     }
   });
@@ -2219,110 +2328,126 @@ function setupBrowserViewHandlers() {
   console.log('🌐 Setting up BrowserView IPC handlers...');
 
   // Create a new browser view
-  ipcMain.handle('browser-view:create', async (event: any, options: { url: string, bounds: { x: number, y: number, width: number, height: number }, userProfilePath?: string }) => {
-    try {
-      const viewId = `browser-view-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-      // Configure browser view with optional user profile support
-      const webPreferences: any = {
-        nodeIntegration: false,
-        contextIsolation: true,
-        webSecurity: true,
-        allowRunningInsecureContent: false,
-      };
+  ipcMain.handle(
+    'browser-view:create',
+    async (
+      event: any,
+      options: {
+        url: string;
+        bounds: { x: number; y: number; width: number; height: number };
+        userProfilePath?: string;
+      }
+    ) => {
+      try {
+        const viewId = `browser-view-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+        // Configure browser view with optional user profile support
+        const webPreferences: any = {
+          nodeIntegration: false,
+          contextIsolation: true,
+          webSecurity: true,
+          allowRunningInsecureContent: false,
+        };
 
-      // Add user profile support if specified
-      const userProfilePath = options.userProfilePath || process.env.BROWSER_PROFILE_PATH;
-      if (userProfilePath) {
-        // Use persistent session with user profile
-        const { session } = require('electron');
-        const userSession = session.fromPartition(`persist:user-profile`, {
-          cache: true
+        // Add user profile support if specified
+        const userProfilePath = options.userProfilePath || process.env.BROWSER_PROFILE_PATH;
+        if (userProfilePath) {
+          // Use persistent session with user profile
+          const { session } = require('electron');
+          const userSession = session.fromPartition(`persist:user-profile`, {
+            cache: true,
+          });
+
+          // Configure the session to use user profile data
+          webPreferences.session = userSession;
+          console.log(`🔐 Using user profile path: ${userProfilePath}`);
+        }
+
+        const browserView = new BrowserView({
+          webPreferences,
         });
 
-        // Configure the session to use user profile data
-        webPreferences.session = userSession;
-        console.log(`🔐 Using user profile path: ${userProfilePath}`);
-      }
+        // Configure external link handling for browser view
+        browserView.webContents.setWindowOpenHandler(({ url }: { url: string }) => {
+          console.log('🔗 Browser view intercepting window.open for URL:', url);
+          // Open in native browser
+          const { shell } = require('electron');
+          shell.openExternal(url);
+          // Prevent creating new Electron windows
+          return { action: 'deny' };
+        });
 
-      const browserView = new BrowserView({
-        webPreferences
-      });
+        // Handle new window navigation for browser view
+        browserView.webContents.on('new-window', (event: any, navigationUrl: string) => {
+          console.log('🔗 Browser view intercepting new-window for URL:', navigationUrl);
+          event.preventDefault();
+          const { shell } = require('electron');
+          shell.openExternal(navigationUrl);
+        });
 
-      // Configure external link handling for browser view
-      browserView.webContents.setWindowOpenHandler(({ url }: { url: string }) => {
-        console.log('🔗 Browser view intercepting window.open for URL:', url);
-        // Open in native browser
-        const { shell } = require('electron');
-        shell.openExternal(url);
-        // Prevent creating new Electron windows
-        return { action: 'deny' };
-      });
+        // Handle external navigation for browser view
+        browserView.webContents.on('will-navigate', (event: any, navigationUrl: string) => {
+          const parsedUrl = new URL(navigationUrl);
+          const currentUrl = browserView.webContents.getURL();
 
-      // Handle new window navigation for browser view
-      browserView.webContents.on('new-window', (event: any, navigationUrl: string) => {
-        console.log('🔗 Browser view intercepting new-window for URL:', navigationUrl);
-        event.preventDefault();
-        const { shell } = require('electron');
-        shell.openExternal(navigationUrl);
-      });
-
-      // Handle external navigation for browser view
-      browserView.webContents.on('will-navigate', (event: any, navigationUrl: string) => {
-        const parsedUrl = new URL(navigationUrl);
-        const currentUrl = browserView.webContents.getURL();
-
-        // Check if this is an external link (different domain)
-        try {
-          const currentParsedUrl = new URL(currentUrl);
-          if (parsedUrl.origin !== currentParsedUrl.origin) {
-            console.log('🔗 Browser view redirecting external navigation to native browser:', navigationUrl);
-            event.preventDefault();
-            const { shell } = require('electron');
-            shell.openExternal(navigationUrl);
+          // Check if this is an external link (different domain)
+          try {
+            const currentParsedUrl = new URL(currentUrl);
+            if (parsedUrl.origin !== currentParsedUrl.origin) {
+              console.log(
+                '🔗 Browser view redirecting external navigation to native browser:',
+                navigationUrl
+              );
+              event.preventDefault();
+              const { shell } = require('electron');
+              shell.openExternal(navigationUrl);
+            }
+          } catch (error) {
+            // If current URL is not valid (e.g., about:blank), allow navigation
+            console.log(
+              '🔗 Browser view allowing navigation from invalid current URL:',
+              navigationUrl
+            );
           }
-        } catch (error) {
-          // If current URL is not valid (e.g., about:blank), allow navigation
-          console.log('🔗 Browser view allowing navigation from invalid current URL:', navigationUrl);
+        });
+
+        // Set the bounds to cover most of the main window
+        const windowBounds = mainWindow ? mainWindow.getBounds() : { width: 1200, height: 800 };
+        const viewBounds = {
+          x: 50,
+          y: 100, // Leave space for title bar
+          width: Math.max(800, windowBounds.width - 100),
+          height: Math.max(600, windowBounds.height - 150),
+        };
+        browserView.setBounds(viewBounds);
+
+        // Store the browser view
+        browserViews.set(viewId, browserView);
+
+        // Add the browser view to the main window and make it visible
+        if (mainWindow) {
+          mainWindow.addBrowserView(browserView);
+
+          // Bring the main window to front
+          if (!mainWindow.isVisible()) {
+            mainWindow.show();
+          }
+          mainWindow.focus();
+
+          console.log(`🌐 Browser view added to main window with bounds:`, viewBounds);
         }
-      });
 
-      // Set the bounds to cover most of the main window
-      const windowBounds = mainWindow ? mainWindow.getBounds() : { width: 1200, height: 800 };
-      const viewBounds = {
-        x: 50,
-        y: 100, // Leave space for title bar
-        width: Math.max(800, windowBounds.width - 100),
-        height: Math.max(600, windowBounds.height - 150)
-      };
-      browserView.setBounds(viewBounds);
+        // Load the URL after adding to window
+        await browserView.webContents.loadURL(options.url);
+        console.log(`🌐 Loaded URL: ${options.url}`);
 
-      // Store the browser view
-      browserViews.set(viewId, browserView);
-
-      // Add the browser view to the main window and make it visible
-      if (mainWindow) {
-        mainWindow.addBrowserView(browserView);
-
-        // Bring the main window to front
-        if (!mainWindow.isVisible()) {
-          mainWindow.show();
-        }
-        mainWindow.focus();
-
-        console.log(`🌐 Browser view added to main window with bounds:`, viewBounds);
+        console.log(`🌐 Browser view created with ID: ${viewId}`);
+        return viewId;
+      } catch (error) {
+        console.error('❌ Failed to create browser view:', error);
+        throw error;
       }
-
-      // Load the URL after adding to window
-      await browserView.webContents.loadURL(options.url);
-      console.log(`🌐 Loaded URL: ${options.url}`);
-
-      console.log(`🌐 Browser view created with ID: ${viewId}`);
-      return viewId;
-    } catch (error) {
-      console.error('❌ Failed to create browser view:', error);
-      throw error;
     }
-  });
+  );
 
   // Destroy a browser view
   ipcMain.handle('browser-view:destroy', async (event: any, viewId: string) => {
@@ -2340,17 +2465,24 @@ function setupBrowserViewHandlers() {
   });
 
   // Set browser view bounds
-  ipcMain.handle('browser-view:set-bounds', async (event: any, viewId: string, bounds: { x: number, y: number, width: number, height: number }) => {
-    try {
-      const browserView = browserViews.get(viewId);
-      if (browserView) {
-        browserView.setBounds(bounds);
+  ipcMain.handle(
+    'browser-view:set-bounds',
+    async (
+      event: any,
+      viewId: string,
+      bounds: { x: number; y: number; width: number; height: number }
+    ) => {
+      try {
+        const browserView = browserViews.get(viewId);
+        if (browserView) {
+          browserView.setBounds(bounds);
+        }
+      } catch (error) {
+        console.error('❌ Failed to set browser view bounds:', error);
+        throw error;
       }
-    } catch (error) {
-      console.error('❌ Failed to set browser view bounds:', error);
-      throw error;
     }
-  });
+  );
 
   // Load URL in browser view
   ipcMain.handle('browser-view:load-url', async (event: any, viewId: string, url: string) => {
@@ -2398,14 +2530,20 @@ function setupBrowserViewHandlers() {
         await browserView.webContents.executeJavaScript(injectionScript);
 
         // Listen for console messages from the injected script
-        const messageHandler = (event: any, level: number, message: string, line: number, sourceId: string) => {
+        const messageHandler = (
+          event: any,
+          level: number,
+          message: string,
+          line: number,
+          sourceId: string
+        ) => {
           if (message.startsWith('TEXT_SELECTED:')) {
             const selectedText = message.substring('TEXT_SELECTED:'.length).trim();
             // Forward the selected text to the renderer process
             if (mainWindow) {
               mainWindow.webContents.send('browser-view:text-selected', {
                 viewId,
-                text: selectedText
+                text: selectedText,
               });
             }
           }

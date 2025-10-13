@@ -44,6 +44,7 @@ export default [
       'prefer-const': 'error',
       'no-console': 'off', // Allow console for server logging
       'no-useless-escape': 'off', // Allow escapes in bash script templates
+      'no-control-regex': 'off', // Allow ANSI escape sequences in regex for terminal output parsing
       // Custom rules for AGLIT AI path management
       'no-restricted-syntax': [
         'error',

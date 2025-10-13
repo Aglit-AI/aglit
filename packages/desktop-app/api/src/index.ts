@@ -26,7 +26,11 @@ export { createTerminalSessionsRouter } from './routers/terminal-sessions-router
 export { createToolProvidersRouter } from './routers/tool-providers-router';
 export { createUserOAuthRouter } from './routers/user-oauth-router';
 export { createUserToolsRouter as createUserRouter } from './routers/user-tools-router';
-export { createVMInstallationRouter, createVMProfileRouter, createVMRouter } from './routers/vm-router';
+export {
+  createVMInstallationRouter,
+  createVMProfileRouter,
+  createVMRouter,
+} from './routers/vm-router';
 
 // Export core services
 export { AgentManagementService } from './services/agent/agent-management-service';
@@ -39,6 +43,8 @@ export { AutoUpdaterService } from './services/core/auto-updater-service';
 export { BrowserService } from './services/core/browser-service';
 export { SessionManager } from './services/core/session-manager';
 export { TerminalService } from './services/core/terminal-service';
+export { ContainerBackendManager } from './services/core/container-service';
+export { WarmSessionManager } from './services/core/warm-session-manager';
 export { BrowserProfileService } from './services/profile/browser-profile-service';
 export { TerminalProfileService } from './services/profile/terminal-profile-service';
 export { ProviderInvocationService } from './services/provider/provider-invocation-service';
@@ -57,15 +63,21 @@ export { VMService } from './services/vm-service';
 export { DynamicClientRegistry } from './services/remote/dynamic-client-registry';
 export { RemoteAccessService } from './services/remote/remote-access-service';
 export {
-  RSAKeyManagerService, type LoadPrivateKeyResult, type RSAKeypair, type SecureStoreResult, type SignatureResult,
-  type VerificationResult
+  RSAKeyManagerService,
+  type LoadPrivateKeyResult,
+  type RSAKeypair,
+  type SecureStoreResult,
+  type SignatureResult,
+  type VerificationResult,
 } from './services/remote/rsa-key-manager-service';
 
 // Export storage services
-export { FileStorageManager, FileStorageManager as StorageManager } from './services/core/file-storage-manager';
+export {
+  FileStorageManager,
+  FileStorageManager as StorageManager,
+} from './services/core/file-storage-manager';
 export { StorageFactory } from './services/core/storage-factory';
 // Storage interfaces now exported from @aglit-ai/types package
-
 
 // Export tools and utilities
 export { BaseRouter } from './utils/base-router';
@@ -78,8 +90,11 @@ export type { CliBootstrapServices } from './bootstrap/cli-environment';
 // Export middleware
 export { csrfMiddleware, setupCSRFMiddleware } from './middleware/csrf-middleware';
 export {
-  createAgentSubdomainUrl, createSubdomainResolver, generateSubdomainForAgent, getResolvedAgentId,
-  hasVerifiedAgent
+  createAgentSubdomainUrl,
+  createSubdomainResolver,
+  generateSubdomainForAgent,
+  getResolvedAgentId,
+  hasVerifiedAgent,
 } from './middleware/subdomain-resolver';
 
 // Re-export all types from the shared types package

@@ -15,6 +15,8 @@ import { DynamicClientRegistry } from '../services/remote/dynamic-client-registr
 import { RSAKeyManagerService } from '../services/remote/rsa-key-manager-service';
 import { TerminalProfileService } from '../services/profile/terminal-profile-service';
 import { TerminalService } from '../services/core/terminal-service';
+import { ContainerBackendManager } from '../services/core/container-service';
+import { WarmSessionManager } from '../services/core/warm-session-manager';
 import { ProviderInvocationService } from '../services/provider/provider-invocation-service';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { SubscriptionProxyService } from '../services/subscription/subscription-proxy-service';
@@ -52,6 +54,7 @@ export interface CliBootstrapServices {
   terminalService: TerminalService;
   toolsProviderService: ToolsProviderService;
   providerInvocationService: ProviderInvocationService;
+  warmSessionManager: WarmSessionManager;
 }
 
 let initializationPromise: Promise<CliBootstrapServices> | null = null;
@@ -69,7 +72,7 @@ async function ensureRemoteAccessStub(): Promise<void> {
   }
 }
 
-function silenceConsole<T extends keyof Console>(methods: T[]){
+function silenceConsole<T extends keyof Console>(methods: T[]) {
   const originals = new Map<T, Console[T]>();
   methods.forEach(method => {
     originals.set(method, console[method]);
@@ -91,7 +94,8 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
   }
 
   initializationPromise = (async () => {
-    const restoreConsole = process.env.AGLIT_CLI_EMBEDDED === '1' ? silenceConsole(['log', 'info', 'warn']) : null;
+    const restoreConsole =
+      process.env.AGLIT_CLI_EMBEDDED === '1' ? silenceConsole(['log', 'info', 'warn']) : null;
     try {
       const storageManager = new FileStorageManager();
       registerSingleton('StorageManager', storageManager);
@@ -99,6 +103,12 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
 
       const sessionManager = container.resolve(SessionManager);
       registerSingleton('SessionManager', sessionManager);
+
+      const containerBackendManager = container.resolve(ContainerBackendManager);
+      registerSingleton('ContainerBackendManager', containerBackendManager);
+
+      const warmSessionManager = container.resolve(WarmSessionManager);
+      registerSingleton('WarmSessionManager', warmSessionManager);
 
       const sessionsService = container.resolve(SessionsService);
       registerSingleton('SessionService', sessionsService);
@@ -139,7 +149,11 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
       const dynamicClientRegistry = container.resolve(DynamicClientRegistry);
       registerSingleton('DynamicClientRegistry', dynamicClientRegistry);
 
-      const apiKeyOAuthProvider = new ApiKeyOAuthProvider(apiKeyService, dynamicClientRegistry, storageManager);
+      const apiKeyOAuthProvider = new ApiKeyOAuthProvider(
+        apiKeyService,
+        dynamicClientRegistry,
+        storageManager
+      );
       await apiKeyOAuthProvider.initialize();
       registerSingleton('ApiKeyOAuthProvider', apiKeyOAuthProvider);
 
@@ -154,7 +168,11 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
       agentManagementService.setToolsProviderService(toolsProviderService);
       await toolsProviderService.refreshToolCache();
 
-      const providerInvocationService = new ProviderInvocationService(agentManagementService, terminalProfileService, terminalService);
+      const providerInvocationService = new ProviderInvocationService(
+        agentManagementService,
+        terminalProfileService,
+        terminalService
+      );
       registerSingleton('ProviderInvocationService', providerInvocationService);
 
       return {
@@ -165,6 +183,7 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
         terminalService,
         toolsProviderService,
         providerInvocationService,
+        warmSessionManager,
       } satisfies CliBootstrapServices;
     } finally {
       restoreConsole?.();
