@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { shallow } from 'zustand/shallow';
 import ReactDOM from 'react-dom';
 
 import {
@@ -172,7 +173,6 @@ export function SessionViewerDialog({
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
-  const [showRawJson, setShowRawJson] = useState<Set<number>>(new Set());
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
@@ -580,18 +580,6 @@ export function SessionViewerDialog({
     });
   };
 
-  const toggleRawJson = (index: number) => {
-    setShowRawJson(prev => {
-      const next = new Set(prev);
-      if (next.has(index)) {
-        next.delete(index);
-      } else {
-        next.add(index);
-      }
-      return next;
-    });
-  };
-
   const mergedLiveStreamDescriptors = useMemo<LiveStreamDescriptor[]>(() => {
     const descriptors: LiveStreamDescriptor[] = [];
 
@@ -752,6 +740,23 @@ export function SessionViewerDialog({
 
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
   const setCurrentView = usePageStore(state => state.setCurrentView);
+  const agentDetails = useAgentStore(
+    useMemo(
+      () =>
+        (state: ReturnType<typeof useAgentStore.getState>) => {
+          if (!session?.agentId) {
+            return { picture: null, version: null };
+          }
+          const agent = state.agents.find(item => item.id === session.agentId);
+          return {
+            picture: agent?.picture ?? null,
+            version: typeof agent?.version === 'number' ? agent.version : null,
+          };
+        },
+      [session?.agentId]
+    ),
+    shallow
+  );
 
   const handleAgentClick = useCallback(() => {
     if (!session?.agentId) {
@@ -874,9 +879,9 @@ export function SessionViewerDialog({
           <X className="h-5 w-5 sm:h-6 sm:w-6 text-slate-300" />
         </button>
 
-        <div className="relative w-[90vw] h-[80vh] max-h-[80vh] overflow-hidden rounded-2xl">
+        <div className="relative w-[96vw] max-w-6xl h-[80vh] max-h-[80vh] overflow-hidden rounded-2xl">
           <div className="flex h-full w-full flex-col gap-3 overflow-y-auto lg:flex-row lg:items-stretch lg:justify-center lg:overflow-hidden">
-            <div className="flex w-full min-h-0 lg:w-4/5 lg:min-w-0 lg:max-w-[calc(4/5*90vw)]">
+            <div className="flex w-full min-h-0 lg:w-[80%] lg:min-w-0 lg:max-w-[calc(0.8*96vw)]">
               <div className="rounded-2xl border border-slate-700 bg-slate-900/90 shadow-2xl flex flex-1 min-h-0 flex-col overflow-hidden">
                 <SessionViewerHeader
                   session={session}
@@ -893,6 +898,8 @@ export function SessionViewerDialog({
                   defaultImproveStartDirectory={computedDefaultImproveStartDirectory ?? null}
                   enhancementSummary={enhancementSummary ?? null}
                   getProviderIcon={getProviderIcon}
+                  agentPicture={agentDetails.picture}
+                  agentVersionOverride={agentDetails.version}
                 />
 
                 {/* Content */}
@@ -990,10 +997,8 @@ export function SessionViewerDialog({
                       onToggleMessageCollapsed={toggleMessageCollapsed}
                       expandedTools={expandedTools}
                       expandedArgs={expandedArgs}
-                      showRawJson={showRawJson}
                       onToggleToolExpanded={toggleToolExpanded}
                       onToggleArgsExpanded={toggleArgsExpanded}
-                      onToggleRawJson={toggleRawJson}
                       pendingToolApproval={pendingToolApproval}
                       onApproveTool={onApproveTool}
                       onRejectTool={onRejectTool}

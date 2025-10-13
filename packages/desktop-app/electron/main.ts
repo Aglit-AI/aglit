@@ -9,7 +9,7 @@ import * as url from 'url';
 import log from 'electron-log/main';
 export const logger = log;
 // Conditional Electron imports - only when running in Electron context
-let BrowserWindow: any, Menu: any, Notification: any, app: any, ipcMain: any, BrowserView: any;
+let BrowserWindow: any, Menu: any, Notification: any, app: any, ipcMain: any, BrowserView: any, protocol: any;
 
 try {
   // Only import Electron if we're in an Electron context
@@ -20,6 +20,24 @@ try {
   app = electron.app;
   ipcMain = electron.ipcMain;
   BrowserView = electron.BrowserView;
+  protocol = electron.protocol;
+  if (protocol?.registerSchemesAsPrivileged) {
+    try {
+      protocol.registerSchemesAsPrivileged([
+        {
+          scheme: 'aglit-session',
+          privileges: {
+            secure: true,
+            standard: true,
+            supportFetchAPI: true,
+            corsEnabled: false,
+          },
+        },
+      ]);
+    } catch (schemeError) {
+      console.warn('⚠️ [Protocol] Failed to register aglit-session as privileged scheme:', schemeError);
+    }
+  }
 } catch (error) {
   // Running as pure Node.js (Claude Desktop scenario)
   console.log('🔧 Running as pure Node.js MCP server (no Electron context)');
@@ -449,6 +467,47 @@ protectConsoleFromEPIPE();
 let mcpRouter: any = null;
 let expressApp: any = null;
 let httpServer: any = null;
+let sessionAssetProtocolRegistered = false;
+
+function registerSessionAssetProtocol(storageManager: StorageManager): void {
+  if (sessionAssetProtocolRegistered || !protocol) {
+    return;
+  }
+
+  const userDataRoot = path.resolve(storageManager.userDataPath);
+
+  try {
+    protocol.registerFileProtocol('aglit-session', (request: any, callback: any) => {
+      try {
+        const prefix = 'aglit-session://';
+        const raw = request.url.startsWith(prefix)
+          ? request.url.slice(prefix.length)
+          : request.url;
+        const decoded = decodeURIComponent(raw).replace(/^\/+/g, '');
+        const candidatePath = path.resolve(userDataRoot, decoded);
+
+        if (!candidatePath.startsWith(userDataRoot)) {
+          console.warn(
+            '⚠️ [Protocol] Denied aglit-session request for path outside userData root:',
+            candidatePath
+          );
+          callback({ error: -10 });
+          return;
+        }
+
+        callback({ path: candidatePath });
+      } catch (error) {
+        console.warn('⚠️ [Protocol] Failed to resolve aglit-session request:', error);
+        callback({ error: -6 });
+      }
+    });
+
+    sessionAssetProtocolRegistered = true;
+    console.log('✅ [Protocol] aglit-session file protocol registered');
+  } catch (error) {
+    console.warn('⚠️ [Protocol] Failed to register aglit-session protocol:', error);
+  }
+}
 
 async function initializeServices() {
   // Initialize services
@@ -469,6 +528,8 @@ async function initializeServices() {
       // Also register as StorageInterface for services that expect the interface
       container.registerInstance('StorageInterface', storageManager);
       console.log('✅ StorageManager and StorageInterface registered');
+
+      registerSessionAssetProtocol(storageManager);
 
       // Initialize and register SessionManager (depends on StorageManager)
       const sessionManager = container.resolve<SessionManager>(SessionManager);
@@ -747,7 +808,7 @@ async function initializeServices() {
       // CSP middleware with wildcard for *.aglit.ai domains
       expressApp.use((req: any, res: any, next: any) => {
         const csp =
-          "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
+          "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https: file:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
         res.setHeader('Content-Security-Policy', csp);
         if (DEBUG_LOGS) {
           console.log('✅ [CSP] Applied CSP with *.aglit.ai wildcard for form-action');

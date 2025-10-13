@@ -4310,6 +4310,21 @@ Remember: This data persists until the browser session is closed. Use it to unde
     return relative ? `~/.aglit-ai/${relative}` : '~/.aglit-ai';
   }
 
+  toSessionAssetUri(hostPath: string | null | undefined): string | undefined {
+    if (!hostPath) {
+      return undefined;
+    }
+
+    const normalizedHost = path.resolve(hostPath);
+    const userDataRoot = path.resolve(this.storageManager.userDataPath);
+    if (!normalizedHost.startsWith(userDataRoot)) {
+      return undefined;
+    }
+
+    const relative = path.relative(userDataRoot, normalizedHost).split(path.sep).join('/');
+    return relative ? `aglit-session://${relative}` : 'aglit-session://';
+  }
+
   private sanitizeHumanReadableContent(value?: string | null): string | undefined {
     if (!value) {
       return undefined;

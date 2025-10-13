@@ -77,14 +77,21 @@ const getBrowserStreamId = (sessionId: string): string => `${sessionId}:browser-
 
 const resolveStreamSessionId = (payload: any, fallback?: string | null): string | null => {
   if (payload && typeof payload === 'object') {
-    const candidate =
-      typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0
-        ? payload.sessionId.trim()
-        : typeof payload.data?.sessionId === 'string' && payload.data.sessionId.trim().length > 0
-          ? payload.data.sessionId.trim()
-          : null;
-    if (candidate) {
-      return candidate;
+    const candidateSources: Array<unknown> = [
+      payload.sessionId,
+      payload.session_id,
+      payload.data?.sessionId,
+      payload.data?.session_id,
+      payload.metadata?.sessionId,
+      payload.metadata?.session_id,
+    ];
+    for (const candidate of candidateSources) {
+      if (typeof candidate === 'string') {
+        const trimmed = candidate.trim();
+        if (trimmed.length > 0) {
+          return trimmed;
+        }
+      }
     }
   }
   if (fallback && fallback.trim().length > 0) {
@@ -188,6 +195,20 @@ const formatToolDisplayName = (toolName?: string | null): string => {
     .join(' ');
 };
 
+const COMMAND_KEYWORDS = [
+  'terminal',
+  'command',
+  'shell',
+  'bash',
+  'powershell',
+  'cmd',
+  'sh',
+  'zsh',
+  'exec',
+  'execute',
+  'python',
+];
+
 const shouldStreamToolEvent = (
   toolName?: string | null,
   metadata?: Record<string, any> | null | undefined
@@ -202,19 +223,28 @@ const shouldStreamToolEvent = (
   if (normalized.startsWith('mcp_')) {
     return false;
   }
-  if (normalized.includes('terminal') || normalized.startsWith('1p_')) {
-    return true;
-  }
-  const source =
+
+  const sourceRaw =
     typeof metadata?.source === 'string'
       ? metadata.source.toLowerCase()
       : typeof metadata?.provider === 'string'
         ? metadata.provider.toLowerCase()
         : '';
-  if (source && source.includes('mcp')) {
+
+  const hasCommandKeyword = COMMAND_KEYWORDS.some(keyword => normalized.includes(keyword));
+  const sourceHasCommandKeyword = sourceRaw
+    ? COMMAND_KEYWORDS.some(keyword => sourceRaw.includes(keyword))
+    : false;
+
+  if (sourceRaw && sourceRaw.includes('mcp') && !sourceHasCommandKeyword) {
     return false;
   }
-  return Boolean(source) || normalized.includes('command') || normalized.includes('shell');
+
+  if (normalized.startsWith('1p_') || hasCommandKeyword || sourceHasCommandKeyword) {
+    return true;
+  }
+
+  return false;
 };
 
 const summarizeArguments = (args: unknown): string | null => {
@@ -4193,8 +4223,8 @@ export function AgentSessionDialog({
               });
             }
 
+            const completedSessionId = event.sessionId || sessionToUse || trackedSessionId || null;
             if (event.sessionId) {
-              activeStreamingSessionIdRef.current = event.sessionId;
               trackedSessionId = event.sessionId;
               setSessionId(prev => (prev === event.sessionId ? prev : event.sessionId));
             }
@@ -4261,12 +4291,44 @@ export function AgentSessionDialog({
               }
             }
 
-            codexStreamBufferRef.current = '';
             streamingAccumulator = '';
+            codexStreamBufferRef.current = '';
             setStreamingOutput('');
+            awaitingApprovalRef.current = false;
+
+            if (event.success === false) {
+              const exitCode =
+                typeof event.exitCode === 'number' ? event.exitCode : event.exitCode ?? 'unknown';
+              const failureText =
+                exitCode !== 'unknown'
+                  ? `Execution ended unsuccessfully (exit code ${exitCode}).`
+                  : 'Execution ended unsuccessfully.';
+              setError(failureText);
+              setCurrentSession(prev => {
+                if (!prev) return prev;
+                const messages = prev.messages ? [...prev.messages] : [];
+                messages.push({
+                  role: 'system',
+                  content: failureText,
+                  timestamp: new Date(),
+                });
+                return {
+                  ...prev,
+                  messages,
+                  lastActivity: new Date(),
+                };
+              });
+            }
+
+            if (completedSessionId) {
+              markSessionComplete(completedSessionId);
+            }
+            activeStreamingSessionIdRef.current = null;
+            setActiveStreamId(null);
             setDelegateSessionState(null);
             if (activeStreamStorageKeyRef.current) {
               sessionStorage.removeItem(activeStreamStorageKeyRef.current);
+              activeStreamStorageKeyRef.current = null;
             }
             if (enhancementTarget) {
               scheduleTargetRefresh(250);
@@ -4394,9 +4456,15 @@ export function AgentSessionDialog({
           sessionStorage.removeItem(activeStreamStorageKeyRef.current);
           activeStreamStorageKeyRef.current = null;
         }
+        const previousActiveSessionId = activeStreamingSessionIdRef.current;
+        if (!awaitingApproval) {
+          activeStreamingSessionIdRef.current = null;
+        }
+
         const streamStillActive = Boolean(
-          activeStreamingSessionIdRef.current &&
-            activeStreamingSessionIdRef.current === trackedSessionId
+          awaitingApproval &&
+            previousActiveSessionId &&
+            previousActiveSessionId === trackedSessionId
         );
 
         if (!awaitingApproval && !streamStillActive) {
@@ -4407,13 +4475,13 @@ export function AgentSessionDialog({
             markSessionComplete(trackedSessionId);
           }
           if (
-            activeStreamingSessionIdRef.current &&
-            activeStreamingSessionIdRef.current !== trackedSessionId
+            previousActiveSessionId &&
+            previousActiveSessionId !== trackedSessionId
           ) {
             console.log('📡 [AgentSessionDialog] markSessionComplete active', {
-              sessionId: activeStreamingSessionIdRef.current,
+              sessionId: previousActiveSessionId,
             });
-            markSessionComplete(activeStreamingSessionIdRef.current);
+            markSessionComplete(previousActiveSessionId);
           }
           activeStreamingSessionIdRef.current = null;
           setActiveStreamId(null);
