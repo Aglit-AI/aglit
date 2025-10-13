@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { promises as fs } from 'fs';
+import { promises as fs, Dirent } from 'fs';
 import * as path from 'path';
 import { inject, singleton, container } from 'tsyringe';
 
@@ -50,6 +50,8 @@ export class WarmSessionManager {
   private readonly providerPrewarmTasks = new Map<string, Promise<void>>();
   private agentManagementService: AgentManagementService | null = null;
   private readonly agentVersionCache = new Map<string, string | number | null>();
+  private readonly hydratedAgentKeys = new Set<string>();
+  private readonly hydratingAgentKeys = new Map<string, Promise<void>>();
 
   constructor(
     @inject('SessionManager') private readonly sessionManager: SessionManager,
@@ -306,6 +308,13 @@ export class WarmSessionManager {
     }
 
     const normalizedVersion = this.normalizeAgentVersion(agentVersion);
+    await this.hydrateExistingWarmSessions(agentId, normalizedVersion).catch(error => {
+      console.warn(
+        `⚠️ [WarmSessionManager] Failed to hydrate existing warm sessions for ${agentId}:`,
+        error
+      );
+    });
+
     const agentKey = this.buildAgentKey(agentId, normalizedVersion);
     let ensurePromise = this.ensuring.get(agentKey);
     if (ensurePromise) {
@@ -356,6 +365,197 @@ export class WarmSessionManager {
       console.log(
         `🔥 [WarmSessionManager] Created warm session ${record.sessionId} for ${agentId} (version ${record.agentVersionKey}). Available: ${this.availableCount(agentId, normalizedVersion)} Total: ${this.totalWarmSessions}`
       );
+    }
+  }
+
+  private async hydrateExistingWarmSessions(
+    agentId: string,
+    agentVersion?: string | number | null
+  ): Promise<void> {
+    if (!this.enabled) {
+      return;
+    }
+
+    const normalizedVersion = this.normalizeAgentVersion(agentVersion);
+    const agentKey = this.buildAgentKey(agentId, normalizedVersion);
+    if (this.hydratedAgentKeys.has(agentKey)) {
+      return;
+    }
+
+    const inFlight = this.hydratingAgentKeys.get(agentKey);
+    if (inFlight) {
+      await inFlight;
+      return;
+    }
+
+    const hydrationPromise = this.performWarmSessionHydration(agentId, normalizedVersion, agentKey);
+    this.hydratingAgentKeys.set(agentKey, hydrationPromise);
+    try {
+      await hydrationPromise;
+    } finally {
+      this.hydratingAgentKeys.delete(agentKey);
+    }
+  }
+
+  private async performWarmSessionHydration(
+    agentId: string,
+    normalizedVersion: string,
+    agentKey: string
+  ): Promise<void> {
+    const { userDataDir } = resolveSharedCliPaths();
+    const sessionsRoot = path.join(userDataDir, 'agents', agentId, 'sessions');
+    let entries: Dirent[];
+
+    try {
+      entries = await fs.readdir(sessionsRoot, { withFileTypes: true });
+    } catch (error: any) {
+      if (error?.code !== 'ENOENT') {
+        console.warn(`⚠️ [WarmSessionManager] Failed to read warm sessions for ${agentId}:`, error);
+      }
+      this.hydratedAgentKeys.add(agentKey);
+      return;
+    }
+
+    if (entries.length === 0) {
+      this.hydratedAgentKeys.add(agentKey);
+      return;
+    }
+
+    const backend = await this.containerManager.getBackend();
+    let hitGlobalLimit = false;
+
+    for (const entry of entries) {
+      if (!entry.isDirectory()) {
+        continue;
+      }
+
+      const sessionId = entry.name;
+      const sessionPath = path.join(sessionsRoot, sessionId);
+      const configPath = path.join(sessionPath, 'session-config.json');
+
+      let config: {
+        prewarmed?: boolean;
+        model?: string | null;
+        provider?: string | null;
+        updatedAt?: string | null;
+        createdAt?: string | null;
+        agentVersion?: string | number | null;
+      } | null = null;
+
+      try {
+        const raw = await fs.readFile(configPath, 'utf-8');
+        config = JSON.parse(raw);
+      } catch (error) {
+        continue;
+      }
+
+      if (!config?.prewarmed) {
+        continue;
+      }
+
+      const hasClaimMetadata =
+        (typeof config.model === 'string' && config.model.trim().length > 0) ||
+        (typeof config.provider === 'string' && config.provider.trim().length > 0);
+      if (hasClaimMetadata) {
+        continue;
+      }
+
+      const configVersion = this.normalizeAgentVersion(config.agentVersion ?? normalizedVersion);
+      const keyForSession = this.buildAgentKey(agentId, configVersion);
+      if (configVersion !== normalizedVersion) {
+        continue;
+      }
+      if (this.availableCount(agentId, configVersion) >= getWarmCountForAgent(agentId)) {
+        continue;
+      }
+      const existingPool = this.pools.get(keyForSession) ?? [];
+
+      if (
+        existingPool.some(record => record.sessionId === sessionId) ||
+        this.reservations.has(sessionId) ||
+        this.activeSessions.has(sessionId)
+      ) {
+        continue;
+      }
+
+      if (this.totalWarmSessions >= containerPrewarmConfig.maxGlobalWarmContainers) {
+        hitGlobalLimit = true;
+        break;
+      }
+
+      const agentVersionValueRaw =
+        config.agentVersion ?? (configVersion === 'latest' ? null : configVersion);
+      const agentVersionValue =
+        typeof agentVersionValueRaw === 'string' && agentVersionValueRaw.trim() === 'latest'
+          ? null
+          : agentVersionValueRaw;
+
+      let containerSession: ContainerSession;
+      try {
+        containerSession = await backend.createSession(
+          agentId,
+          sessionId,
+          sessionPath,
+          {
+            executionMode: 'container',
+            workingDirectory: sessionPath,
+          },
+          undefined,
+          undefined,
+          agentVersionValue ?? null
+        );
+      } catch (error) {
+        console.warn(
+          `⚠️ [WarmSessionManager] Failed to rehydrate warm session ${sessionId} for ${agentId}:`,
+          error
+        );
+        continue;
+      }
+
+      containerSession.isActive = false;
+      containerSession.workingDirectory = sessionPath;
+      containerSession.hostWorkingDirectory = sessionPath;
+
+      const createdAtMs = config.createdAt ? Date.parse(config.createdAt) : Date.now();
+
+      const record: WarmSessionRecord = {
+        sessionId,
+        agentId,
+        agentVersion: agentVersionValue ?? null,
+        agentVersionKey: this.normalizeAgentVersion(agentVersionValue),
+        provider: 'claude',
+        model: null,
+        container: containerSession,
+        workingDirectory: sessionPath,
+        createdAt: Number.isFinite(createdAtMs) ? createdAtMs : Date.now(),
+        expiresAt: Date.now() + containerPrewarmConfig.idleTtlMs,
+        runtime: containerSession.runtime,
+        reserved: false,
+      };
+
+      this.enqueueRecord(record);
+
+      try {
+        await fs.writeFile(
+          configPath,
+          JSON.stringify(
+            {
+              ...config,
+              agentVersion: agentVersionValue ?? null,
+              updatedAt: new Date().toISOString(),
+            },
+            null,
+            2
+          ),
+          'utf-8'
+        );
+      } catch {
+        // ignore config write failures for hydration
+      }
+    }
+
+    if (!hitGlobalLimit) {
+      this.hydratedAgentKeys.add(agentKey);
     }
   }
 

@@ -2256,7 +2256,7 @@ export function createProviderInvocationRouter(
 
           invocationHandle.stdout.on('data', (data: string | Buffer) => {
             const chunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-            if (providerDebug || invocationHandle.requiresContainer) {
+            if (!isClaudeProvider && (providerDebug || invocationHandle.requiresContainer)) {
               const preview = chunk.length > 200 ? `${chunk.slice(0, 200)}…` : chunk;
               console.log(`[ProviderInvocationRouter][stdout:${effectiveProvider}]`, preview);
             }
