@@ -50,6 +50,18 @@ export interface ContainerConfigParams {
   };
 }
 
+export interface StreamEventContext {
+  sessionId: string;
+  safeWrite: (payload: Record<string, unknown>) => void;
+  logAssistantMessage: (text: string) => void;
+  appendAssistantOutput: (chunk: string) => void;
+}
+
+export interface StreamEventResult {
+  handled: boolean;
+  suppressDefault?: boolean;
+}
+
 export interface EnvironmentContext {
   sessionPath: string;
   sessionId: string;
@@ -136,4 +148,9 @@ export interface ProviderAdapter {
    * Generate MCP server name for this agent
    */
   generateServerName(agentId: string): string;
+
+  /**
+   * Optional hook to normalize provider-specific streaming events
+   */
+  handleStreamEvent?(event: any, context: StreamEventContext): StreamEventResult | null;
 }

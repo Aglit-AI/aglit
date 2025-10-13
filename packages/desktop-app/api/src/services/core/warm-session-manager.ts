@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { promises as fs } from 'fs';
 import * as path from 'path';
-import { inject, singleton } from 'tsyringe';
+import { inject, singleton, container } from 'tsyringe';
 
 import {
   containerPrewarmConfig,
@@ -10,6 +10,7 @@ import {
 } from '../../config/container-prewarm-config';
 import { resolveSharedCliPaths } from './container-paths';
 import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './container-service';
+import { ProviderInvocationService } from '../provider/provider-invocation-service';
 import { SessionManager } from './session-manager';
 
 interface WarmSessionRecord {
@@ -36,6 +37,7 @@ export class WarmSessionManager {
   private readonly enabled: boolean;
   private readonly initializePromise: Promise<void>;
   private readonly cleanupIntervalMs = 60_000;
+  private providerInvocationService: ProviderInvocationService | null = null;
 
   constructor(
     @inject('SessionManager') private readonly sessionManager: SessionManager,
@@ -399,6 +401,13 @@ export class WarmSessionManager {
       reserved: false,
     };
 
+    await this.prewarmProviderResources(record).catch(error => {
+      console.warn(
+        `⚠️ [WarmSessionManager] Failed to prewarm provider resources for ${sessionId}:`,
+        error
+      );
+    });
+
     console.log(
       `🧊 [WarmSessionManager] Prewarmed container ${containerSession.containerId} (runtime: ${containerSession.runtime}) for agent ${agentId}`
     );
@@ -443,10 +452,39 @@ export class WarmSessionManager {
     } catch (error) {
       console.warn('⚠️ [WarmSessionManager] Failed to destroy warm container:', error);
     } finally {
+      await this.releaseProviderResources(record.sessionId);
       this.clearTimer(record.sessionId);
       this.totalWarmSessions = Math.max(0, this.totalWarmSessions - 1);
       void this.cleanupSessionDirectory(record.agentId, record.sessionId);
     }
+  }
+
+  private resolveProviderInvocationService(): ProviderInvocationService {
+    if (!this.providerInvocationService) {
+      this.providerInvocationService = container.resolve(ProviderInvocationService);
+    }
+    return this.providerInvocationService;
+  }
+
+  private async prewarmProviderResources(record: WarmSessionRecord): Promise<void> {
+    const providerService = this.resolveProviderInvocationService();
+    const containerSession = record.container;
+    const hostWorkingDirectory = containerSession.hostWorkingDirectory ?? record.workingDirectory;
+
+    await providerService.prewarmContainerResources({
+      agentId: record.agentId,
+      sessionId: record.sessionId,
+      sessionPath: record.workingDirectory,
+      containerId: containerSession.containerId,
+      containerRuntime: containerSession.runtime,
+      containerWorkingDirectory: containerSession.workingDirectory,
+      hostWorkingDirectory,
+    });
+  }
+
+  private async releaseProviderResources(sessionId: string): Promise<void> {
+    const providerService = this.resolveProviderInvocationService();
+    await providerService.cleanupPrewarmedResources(sessionId);
   }
 
   private clearTimer(sessionId: string): void {
