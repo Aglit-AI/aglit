@@ -24,14 +24,16 @@ require('./utils/ensure-reflect');
 
 const program = new Command();
 const isEmbedded = process.env.AGLIT_CLI_EMBEDDED === '1';
-const embeddedLog = (...args: any[]) => { if (!isEmbedded) console.log(...args); };
+const embeddedLog = (...args: any[]) => {
+  if (!isEmbedded) console.log(...args);
+};
 
 // CLI Provider handlers
 const handlers: Record<string, any> = {
-  'claude': ClaudeCliHandler,
-  'gemini': GeminiCliHandler,
-  'codex': CodexCliHandler,
-  'grok': GrokCliHandler,
+  claude: ClaudeCliHandler,
+  gemini: GeminiCliHandler,
+  codex: CodexCliHandler,
+  grok: GrokCliHandler,
 };
 
 program
@@ -40,31 +42,64 @@ program
   .version('0.1.0');
 
 program
-  .option('-a, --agent <agent-id>', 'Agent ID to configure (optional - if not provided, just runs the provider CLI)')
-  .requiredOption('-p, --provider <provider>', 'Provider to configure (claude, gemini, codex, grok)')
+  .option(
+    '-a, --agent <agent-id>',
+    'Agent ID to configure (optional - if not provided, just runs the provider CLI)'
+  )
+  .requiredOption(
+    '-p, --provider <provider>',
+    'Provider to configure (claude, gemini, codex, grok). Takes precedence over agent config.'
+  )
   .option('-s, --session <session-id>', 'Continue an existing session by ID')
   .option('--verbose', 'Enable verbose output')
   .option('--dry-run', 'Show what would be executed without running commands')
   .option('--debug', 'Enable debug logging for the underlying CLI provider')
   .option('--no-start', 'Configure the CLI but do not start it automatically')
   .option('-i, --initial <message>', 'Start with an initial message (interactive mode)')
-  .option('--one-shot <command>', 'Execute a specific command non-interactively (e.g. "Summarize the files in this folder")')
+  .option(
+    '--one-shot <command>',
+    'Execute a specific command non-interactively (e.g. "Summarize the files in this folder")'
+  )
   .option('--attach <files...>', 'Attach files to the session (can specify multiple files)')
   .option('--args <args>', 'Additional arguments to pass through to the underlying CLI provider')
-  .action(async (options) => {
-    console.log(`🔍 [DEBUG] CLI Action called with options:`, { agent: options.agent, provider: options.provider, oneShot: options.oneShot });
-    const { agent, provider, session, verbose, dryRun, args, start, oneShot, initial, debug, attach } = options;
+  .action(async options => {
+    console.log(`🔍 [DEBUG] CLI Action called with options:`, {
+      agent: options.agent,
+      provider: options.provider,
+      oneShot: options.oneShot,
+    });
+    const {
+      agent,
+      provider,
+      session,
+      verbose,
+      dryRun,
+      args,
+      start,
+      oneShot,
+      initial,
+      debug,
+      attach,
+    } = options;
 
-    const normalizedSessionOption = typeof session === 'string' && session.trim().length > 0
-      ? session.trim()
-      : undefined;
-    const sessionFromEnv = !normalizedSessionOption && typeof process.env.AGLIT_SESSION_ID === 'string'
-      ? process.env.AGLIT_SESSION_ID.trim()
-      : undefined;
+    const normalizedSessionOption =
+      typeof session === 'string' && session.trim().length > 0 ? session.trim() : undefined;
+    const sessionFromEnv =
+      !normalizedSessionOption && typeof process.env.AGLIT_SESSION_ID === 'string'
+        ? process.env.AGLIT_SESSION_ID.trim()
+        : undefined;
     const effectiveSessionId = normalizedSessionOption || sessionFromEnv;
 
     if (verbose) {
-      embeddedLog('🔧 [Aglit CLI] Starting with options:', { agent, provider, dryRun, oneShot, initial, session: normalizedSessionOption, sessionEnv: sessionFromEnv });
+      embeddedLog('🔧 [Aglit CLI] Starting with options:', {
+        agent,
+        provider,
+        dryRun,
+        oneShot,
+        initial,
+        session: normalizedSessionOption,
+        sessionEnv: sessionFromEnv,
+      });
     } else if (agent && !isEmbedded) {
       console.log(`Configuring ${provider} for agent ${agent}...`);
     } else if (!isEmbedded) {
@@ -81,9 +116,10 @@ program
     // Get installation info - set AGLIT_AI_PATH first to ensure consistent path resolution
     const resolvedAppPath = CliPathManager.getAppInstallationPath();
     const existingAppPath = process.env.AGLIT_AI_PATH;
-    const shouldOverrideAppPath = !existingAppPath
-      || existingAppPath !== resolvedAppPath
-      || !require('fs').existsSync(existingAppPath);
+    const shouldOverrideAppPath =
+      !existingAppPath ||
+      existingAppPath !== resolvedAppPath ||
+      !require('fs').existsSync(existingAppPath);
 
     if (shouldOverrideAppPath) {
       process.env.AGLIT_AI_PATH = resolvedAppPath;
@@ -107,7 +143,9 @@ program
     }
 
     // Parse additional arguments if provided
-    const additionalArgs = args ? args.split(' ').filter((arg: string) => arg.trim().length > 0) : [];
+    const additionalArgs = args
+      ? args.split(' ').filter((arg: string) => arg.trim().length > 0)
+      : [];
 
     if (debug) {
       process.env.AGLIT_DEBUG = '1';
@@ -129,7 +167,7 @@ program
         initial,
         debug,
         sessionId: effectiveSessionId,
-        attachments: attach || []
+        attachments: attach || [],
       });
 
       if (agent) {
@@ -153,14 +191,19 @@ program
       }
     } catch (error) {
       if (!isEmbedded) {
-        console.error(`❌ [Aglit CLI] Failed to run ${provider}:`, error instanceof Error ? error.message : error);
+        console.error(
+          `❌ [Aglit CLI] Failed to run ${provider}:`,
+          error instanceof Error ? error.message : error
+        );
       }
       process.exit(1);
     }
   });
 
 // Help examples
-program.addHelpText('after', `
+program.addHelpText(
+  'after',
+  `
 Examples:
   # Configure agent with provider
   $ aglit -a agent-builder -p claude
@@ -194,7 +237,8 @@ Examples:
   $ aglit -a my-agent -p gemini --args "--model gemini-pro"
   $ aglit -a my-agent -p codex --args "--temperature 0.7 --max-tokens 1000"
   $ aglit -a my-agent -p claude --no-start
-`);
+`
+);
 
 // Parse command line arguments
 program.parse(process.argv);

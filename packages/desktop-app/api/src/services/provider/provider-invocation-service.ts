@@ -455,13 +455,16 @@ export class ProviderInvocationService {
 
     const agentConfig = request.agentConfig ?? (await this.safeFetchAgent(agentId));
 
-    // Check if agent has custom provider configured and use it if so
+    // Provider Precedence:
+    // CLI/API request provider takes precedence over agent config.
+    // This allows users to override agent defaults when testing or using different providers.
+    // Agent config serves as fallback only.
     const agentProvider = agentConfig?.provider as 'claude' | 'codex' | undefined;
-    const effectiveProvider = agentProvider || request.provider;
+    const effectiveProvider = request.provider || agentProvider || 'claude';
 
     if (agentProvider && agentProvider !== request.provider) {
       console.log(
-        `🔄 [ProviderInvocationService] Agent ${agentId} configured to use provider: ${agentProvider} (requested: ${request.provider})`
+        `🔄 [ProviderInvocationService] Agent ${agentId} configured to use provider: ${agentProvider}, but using requested provider: ${request.provider} (CLI/API takes precedence)`
       );
     }
 
@@ -472,6 +475,9 @@ export class ProviderInvocationService {
     if (!fsExistsSync(sessionPath)) {
       throw new Error(`Session path does not exist: ${sessionPath}`);
     }
+
+    // Create symlink to agent's assets folder in session directory
+    await this.ensureAgentAssetsSymlink(sessionPath, agentId);
 
     const baseEnv = this.buildBaseEnv(sessionPath, sessionId, additionalEnv);
     if (process.env.AGLIT_DEBUG_CLI === '1') {
@@ -2309,6 +2315,52 @@ export class ProviderInvocationService {
 
   private escapeShellArg(value: string): string {
     return `'${value.replace(/'/g, "'\\''")}'`;
+  }
+
+  /**
+   * Create a symlink from the session directory to the agent's assets folder
+   * This allows tools to access agent assets via a relative path
+   */
+  private async ensureAgentAssetsSymlink(sessionPath: string, agentId: string): Promise<void> {
+    try {
+      const aglitHome = path.join(os.homedir(), '.aglit-ai');
+      const agentAssetsDir = path.join(aglitHome, 'agents', agentId, 'assets');
+      const symlinkPath = path.join(sessionPath, 'agent_assets');
+
+      // Create agent assets directory if it doesn't exist
+      if (!fsExistsSync(agentAssetsDir)) {
+        fs.mkdirSync(agentAssetsDir, { recursive: true });
+      }
+
+      // Check if symlink already exists
+      if (fsExistsSync(symlinkPath)) {
+        // Check if it's a valid symlink pointing to the correct location
+        try {
+          const linkTarget = fs.readlinkSync(symlinkPath);
+          if (path.resolve(linkTarget) === path.resolve(agentAssetsDir)) {
+            // Symlink is already correct
+            return;
+          }
+          // Remove incorrect symlink
+          fs.unlinkSync(symlinkPath);
+        } catch (readlinkError) {
+          // Not a symlink or broken symlink, remove it
+          try {
+            fs.unlinkSync(symlinkPath);
+          } catch {
+            // Ignore
+          }
+        }
+      }
+
+      // Create the symlink
+      fs.symlinkSync(agentAssetsDir, symlinkPath, 'dir');
+      console.log(
+        `🔗 [ProviderInvocationService] Created symlink: ${symlinkPath} -> ${agentAssetsDir}`
+      );
+    } catch (error) {
+      console.warn(`⚠️ [ProviderInvocationService] Failed to create agent assets symlink:`, error);
+    }
   }
 }
 

@@ -286,22 +286,25 @@ export function createProviderInvocationRouter(
         );
       }
 
-      // Check if agent has custom provider/model configured
+      // Provider/Model Precedence:
+      // When explicitly provided via CLI/API request, those take precedence over agent config.
+      // This allows users to override agent defaults when needed (e.g., testing with different providers).
+      // Agent config serves as a fallback only when no explicit provider/model is specified.
       const agentProvider = agentConfig?.provider as 'claude' | 'codex' | undefined;
       const agentModel = agentConfig?.model;
 
-      // Use agent-specific provider if configured, otherwise use requested provider
-      const effectiveProviderForAgent = agentProvider || provider;
-      const effectiveModelForAgent = agentModel || model;
+      // CLI/API provider argument takes precedence over agent configuration
+      const effectiveProviderForAgent = provider || agentProvider || 'claude';
+      const effectiveModelForAgent = model || agentModel;
 
       if (agentProvider && agentProvider !== provider) {
         console.log(
-          `🔄 [ProviderInvocationRouter] Agent ${agentId} configured to use provider: ${agentProvider} (requested: ${provider})`
+          `🔄 [ProviderInvocationRouter] Agent ${agentId} configured to use provider: ${agentProvider}, but using requested provider: ${provider} (CLI/API takes precedence)`
         );
       }
-      if (agentModel && agentModel !== model) {
+      if (agentModel && model && agentModel !== model) {
         console.log(
-          `🔄 [ProviderInvocationRouter] Agent ${agentId} configured to use model: ${agentModel} (requested: ${model || 'default'})`
+          `🔄 [ProviderInvocationRouter] Agent ${agentId} configured to use model: ${agentModel}, but using requested model: ${model} (CLI/API takes precedence)`
         );
       }
 
