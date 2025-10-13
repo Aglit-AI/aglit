@@ -685,10 +685,10 @@ export class ProviderInvocationService {
         if (isInteractive && shouldLaunchTerminal) {
           execArgs.push('-i');
         }
-        // Claude CLI requires a TTY even in --print mode or it crashes while configuring raw mode,
-        // which leaves ~/.claude.json truncated. Always allocate -it when running inside containers.
-        const needsClaudeTty = provider === 'claude';
-        if (needsClaudeTty) {
+        // Codex and Claude CLIs both buffer stdout aggressively when not attached to a TTY.
+        // Always allocate -it when running inside containers so streaming output flushes promptly.
+        const needsTty = provider === 'claude' || provider === 'codex';
+        if (needsTty) {
           if (!execArgs.includes('-i')) {
             execArgs.push('-i');
           }
@@ -950,10 +950,6 @@ export class ProviderInvocationService {
     if (provider === 'codex') {
       if (!hasFlag(['--sandbox'])) {
         args.push(`--sandbox=${hasTerminalType ? 'workspace-write' : 'read-only'}`);
-      }
-
-      if (!hasFlag(['--ask-for-approval', '-a'])) {
-        args.push(`--ask-for-approval=${hasTerminalType ? 'never' : 'untrusted'}`);
       }
 
       const ensureConfigOverride = (key: string, value: string) => {
@@ -1460,9 +1456,14 @@ export class ProviderInvocationService {
       process.env.AGLIT_CONTAINER_RUNTIME as string | undefined
     );
 
-    const fallback: ContainerRequirement = {
+    const defaultRuntime = runtimeOverride ?? 'podman';
+    const containerDefault: ContainerRequirement = {
+      useContainer: true,
+      runtime: defaultRuntime,
+    };
+    const hostFallback: ContainerRequirement = {
       useContainer: false,
-      runtime: runtimeOverride ?? 'podman',
+      runtime: defaultRuntime,
     };
 
     if (process.env.AGLIT_FORCE_NO_CONTAINER === '1') {
@@ -1472,11 +1473,11 @@ export class ProviderInvocationService {
         );
         this.containerOverrideLogged = true;
       }
-      return fallback;
+      return hostFallback;
     }
 
     if (!agentConfig) {
-      return fallback;
+      return containerDefault;
     }
 
     const security = agentConfig.securityConfig;
@@ -1509,7 +1510,7 @@ export class ProviderInvocationService {
       };
     }
 
-    return fallback;
+    return containerDefault;
   }
 
   private async safeGetTerminalProfile(profileId: string): Promise<TerminalProfile | null> {

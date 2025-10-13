@@ -526,6 +526,14 @@ async function initializeServices() {
       container.registerInstance(AgentManagementService, agentManagementService);
       console.log('✅ Agent management service initialized and agents loaded from disk');
 
+      const allAgentIds = agentManagementService.getAllAgentIds();
+      if (allAgentIds.length > 0) {
+        console.log(
+          `🔥 Scheduling warm containers for ${allAgentIds.length} agent(s): ${allAgentIds.join(', ')}`
+        );
+        void warmSessionManager.prewarmAgents(allAgentIds);
+      }
+
       // Initialize EvaluationStorageService
       const evaluationStorageService = new EvaluationStorageService(storageManager);
       container.registerInstance('EvaluationStorageService', evaluationStorageService);

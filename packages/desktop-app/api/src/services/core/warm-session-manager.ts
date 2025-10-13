@@ -8,6 +8,7 @@ import {
   getWarmCountForAgent,
   isContainerPrewarmEnabled,
 } from '../../config/container-prewarm-config';
+import { resolveSharedCliPaths } from './container-paths';
 import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './container-service';
 import { SessionManager } from './session-manager';
 
@@ -30,9 +31,11 @@ export class WarmSessionManager {
   private readonly reservations = new Map<string, WarmSessionRecord>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly ensuring = new Map<string, Promise<void>>();
+  private readonly lastCleanup = new Map<string, number>();
   private totalWarmSessions = 0;
   private readonly enabled: boolean;
   private readonly initializePromise: Promise<void>;
+  private readonly cleanupIntervalMs = 60_000;
 
   constructor(
     @inject('SessionManager') private readonly sessionManager: SessionManager,
@@ -42,13 +45,37 @@ export class WarmSessionManager {
     this.initializePromise = this.initialize();
   }
 
+  async prewarmAgents(agentIds: string[]): Promise<void> {
+    if (!this.enabled) {
+      return;
+    }
+
+    await this.initializePromise;
+
+    await Promise.all(
+      agentIds.map(async agentId => {
+        try {
+          await this.ensureWarmSessions(agentId);
+        } catch (error) {
+          console.warn(`⚠️ [WarmSessionManager] Failed to prewarm agent ${agentId}:`, error);
+        }
+      })
+    );
+  }
+
   private async initialize(): Promise<void> {
     if (!this.enabled) {
       return;
     }
 
     await Promise.all(
-      containerPrewarmConfig.defaultAgents.map(agentId => this.ensureWarmSessions(agentId))
+      containerPrewarmConfig.defaultAgents.map(async agentId => {
+        await this.ensureWarmSessions(agentId);
+        this.lastCleanup.set(agentId, Date.now());
+        void this.cleanupUnusedWarmSessions(agentId).catch(error => {
+          console.warn(`⚠️ [WarmSessionManager] Deferred cleanup failed for ${agentId}:`, error);
+        });
+      })
     );
   }
 
@@ -73,9 +100,54 @@ export class WarmSessionManager {
     }
 
     const record = pool.shift()!;
+    const normalizedModel =
+      typeof model === 'string' && model.trim().length > 0 ? model.trim() : null;
+
     record.provider = provider;
-    record.model = model ?? null;
+    record.model = normalizedModel;
     record.reserved = true;
+
+    const sessionConfigPath = path.join(record.workingDirectory, 'session-config.json');
+    const updatedAtIso = new Date().toISOString();
+    let createdAtIso = new Date(record.createdAt).toISOString();
+
+    try {
+      const rawConfig = await fs.readFile(sessionConfigPath, 'utf-8');
+      const parsed = JSON.parse(rawConfig) as { createdAt?: string };
+      if (typeof parsed.createdAt === 'string' && parsed.createdAt.trim().length > 0) {
+        createdAtIso = parsed.createdAt;
+      }
+    } catch (configReadError) {
+      const error = configReadError as NodeJS.ErrnoException;
+      if (error?.code !== 'ENOENT') {
+        console.warn(
+          '⚠️ [WarmSessionManager] Failed to read reserved warm session config, regenerating:',
+          error
+        );
+      }
+    }
+
+    try {
+      await fs.writeFile(
+        sessionConfigPath,
+        JSON.stringify(
+          {
+            provider,
+            model: normalizedModel,
+            createdAt: createdAtIso,
+            updatedAt: updatedAtIso,
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+    } catch (configWriteError) {
+      console.warn(
+        '⚠️ [WarmSessionManager] Failed to persist reserved warm session config:',
+        configWriteError
+      );
+    }
 
     this.clearTimer(record.sessionId);
 
@@ -106,6 +178,9 @@ export class WarmSessionManager {
     this.totalWarmSessions = Math.max(0, this.totalWarmSessions - 1);
 
     record.reserved = false;
+    await this.finalizeWarmSession(record).catch(error => {
+      console.warn(`⚠️ [WarmSessionManager] Failed to finalize warm session ${sessionId}:`, error);
+    });
     console.log(
       `✅ [WarmSessionManager] Claimed warm container ${record.container.containerId} for session ${sessionId}. Total warm sessions: ${this.totalWarmSessions}`
     );
@@ -151,6 +226,15 @@ export class WarmSessionManager {
   }
 
   private async doEnsure(agentId: string): Promise<void> {
+    const now = Date.now();
+    const last = this.lastCleanup.get(agentId) ?? 0;
+    if (now - last >= this.cleanupIntervalMs) {
+      this.lastCleanup.set(agentId, now);
+      void this.cleanupUnusedWarmSessions(agentId).catch(error => {
+        console.warn(`⚠️ [WarmSessionManager] Deferred cleanup failed for ${agentId}:`, error);
+      });
+    }
+
     const targetCount = getWarmCountForAgent(agentId);
     if (targetCount <= 0) {
       return;
@@ -173,6 +257,86 @@ export class WarmSessionManager {
       this.enqueueRecord(agentId, record);
       console.log(
         `🔥 [WarmSessionManager] Created warm session ${record.sessionId} for ${agentId}. Available: ${this.availableCount(agentId)} Total: ${this.totalWarmSessions}`
+      );
+    }
+  }
+
+  private async cleanupUnusedWarmSessions(agentId: string): Promise<void> {
+    const ttlMs = Math.max(containerPrewarmConfig.idleTtlMs, 5 * 60 * 1000);
+    const expiryThreshold = Date.now() - ttlMs;
+    const warmArtifacts = new Set(['claude.md', 'session-config.json', 'agents.md', 'project']);
+
+    try {
+      const { userDataDir } = resolveSharedCliPaths();
+      const sessionsRoot = path.join(userDataDir, 'agents', agentId, 'sessions');
+      const entries = await fs.readdir(sessionsRoot, { withFileTypes: true });
+
+      await Promise.all(
+        entries
+          .filter(entry => entry.isDirectory())
+          .map(async entry => {
+            const sessionId = entry.name;
+            const sessionPath = path.join(sessionsRoot, sessionId);
+
+            try {
+              const contents = await fs.readdir(sessionPath);
+              const hasNonWarmArtifacts = contents.some(item => !warmArtifacts.has(item));
+              if (hasNonWarmArtifacts) {
+                return;
+              }
+
+              const configPath = path.join(sessionPath, 'session-config.json');
+              let config: { model?: string | null; updatedAt?: string | null } | null = null;
+              try {
+                const raw = await fs.readFile(configPath, 'utf-8');
+                config = JSON.parse(raw);
+              } catch (configError) {
+                // Missing or malformed config implies the folder isn't an active session
+                config = null;
+              }
+
+              const model = config?.model ?? null;
+              if (model !== null && model !== undefined) {
+                return;
+              }
+
+              let updatedAtMs = Number.NaN;
+              if (config?.updatedAt) {
+                updatedAtMs = Date.parse(config.updatedAt);
+              }
+
+              if (!Number.isFinite(updatedAtMs) || updatedAtMs <= 0) {
+                try {
+                  const stats = await fs.stat(sessionPath);
+                  updatedAtMs = stats.mtimeMs;
+                } catch {
+                  updatedAtMs = Date.now();
+                }
+              }
+
+              if (updatedAtMs > expiryThreshold) {
+                return;
+              }
+
+              await fs.rm(sessionPath, { recursive: true, force: true });
+              console.log(
+                `🧹 [WarmSessionManager] Removed unused warm session ${sessionId} for agent ${agentId}`
+              );
+            } catch (sessionError) {
+              console.warn(
+                `⚠️ [WarmSessionManager] Failed to evaluate warm session ${sessionId} for cleanup:`,
+                sessionError
+              );
+            }
+          })
+      );
+    } catch (error: any) {
+      if (error?.code === 'ENOENT') {
+        return;
+      }
+      console.warn(
+        `⚠️ [WarmSessionManager] Failed to cleanup warm session directories for ${agentId}:`,
+        error
       );
     }
   }
@@ -200,18 +364,16 @@ export class WarmSessionManager {
     const provider: 'claude' | 'codex' = 'claude';
     const model: string | null = null;
 
-    const sessionPath = await this.sessionManager.initializeSession({
-      agentId,
-      sessionId,
-    });
+    const sessionPath = this.sessionManager.getSessionPath(agentId, sessionId);
 
     const sessionConfigPath = path.join(sessionPath, 'session-config.json');
     const now = new Date().toISOString();
     const sessionConfig = {
-      provider,
+      provider: null as string | null,
       model,
       createdAt: now,
       updatedAt: now,
+      prewarmed: true,
     };
 
     await fs.writeFile(sessionConfigPath, JSON.stringify(sessionConfig, null, 2), 'utf-8');
@@ -302,5 +464,46 @@ export class WarmSessionManager {
     } catch {
       // ignore failures
     }
+  }
+
+  private async finalizeWarmSession(record: WarmSessionRecord): Promise<void> {
+    const { agentId, sessionId, workingDirectory, provider, model, createdAt } = record;
+    try {
+      await this.sessionManager.initializeSession({
+        agentId,
+        sessionId,
+      });
+    } catch (initError) {
+      console.warn(
+        `⚠️ [WarmSessionManager] Failed to generate session scaffold for ${sessionId}:`,
+        initError
+      );
+    }
+
+    const sessionConfigPath = path.join(workingDirectory, 'session-config.json');
+    let createdAtIso = new Date(createdAt).toISOString();
+
+    try {
+      const raw = await fs.readFile(sessionConfigPath, 'utf-8');
+      const parsed = JSON.parse(raw) as { createdAt?: string };
+      if (parsed.createdAt) {
+        createdAtIso = parsed.createdAt;
+      }
+    } catch {
+      // ignore parse errors; we'll overwrite below
+    }
+
+    const updatedAtIso = new Date().toISOString();
+    const normalizedModel =
+      typeof model === 'string' && model.trim().length > 0 ? model.trim() : null;
+
+    const finalizedConfig = {
+      provider,
+      model: normalizedModel,
+      createdAt: createdAtIso,
+      updatedAt: updatedAtIso,
+    };
+
+    await fs.writeFile(sessionConfigPath, JSON.stringify(finalizedConfig, null, 2), 'utf-8');
   }
 }

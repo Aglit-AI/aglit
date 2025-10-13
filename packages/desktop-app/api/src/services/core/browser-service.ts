@@ -3387,6 +3387,237 @@ Remember: This data persists until the browser session is closed. Use it to unde
     BrowserService.nextAvailablePort = BrowserService.REMOTE_DEBUG_PORT;
     this.agentActiveSessions.clear();
     console.log(`🔄 [BrowserService] All sessions closed, port counter reset`);
+
+    // Ensure any orphaned browser processes are fully terminated
+    try {
+      const [chromiumKilled, electronKilled] = await Promise.all([
+        this.terminateOrphanChromiumProcesses(),
+        this.terminateOrphanElectronProcesses(),
+      ]);
+
+      if (chromiumKilled + electronKilled > 0) {
+        console.log(
+          `🧹 [BrowserService] Force terminated ${chromiumKilled} chromium and ${electronKilled} electron orphan processes after session cleanup`
+        );
+      }
+    } catch (cleanupError) {
+      console.warn(
+        `⚠️ [BrowserService] Failed to terminate orphaned browser processes after closeAllSessions:`,
+        cleanupError
+      );
+    }
+  }
+
+  private async terminateOrphanChromiumProcesses(): Promise<number> {
+    if (process.platform === 'win32') {
+      return 0;
+    }
+
+    const storageManager = this.storageManager as FileStorageManager;
+    const userDataRoot = storageManager.userDataPath;
+    if (!userDataRoot) {
+      return 0;
+    }
+
+    try {
+      const { stdout } = await execAsync('ps -axo pid=,command=');
+      const lines = stdout
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean);
+
+      let killed = 0;
+      for (const line of lines) {
+        const firstSpace = line.indexOf(' ');
+        if (firstSpace <= 0) {
+          continue;
+        }
+
+        const pidStr = line.slice(0, firstSpace).trim();
+        const pid = Number(pidStr);
+        if (!Number.isFinite(pid) || pid <= 0 || pid === process.pid) {
+          continue;
+        }
+
+        const command = line.slice(firstSpace + 1);
+        if (!command.includes('--user-data-dir=')) {
+          continue;
+        }
+
+        const dirMatch = command.match(/--user-data-dir=(\"[^\"]+\"|\S+)/);
+        if (!dirMatch) {
+          continue;
+        }
+
+        let profilePath = dirMatch[1];
+        if (profilePath.startsWith('"') && profilePath.endsWith('"')) {
+          profilePath = profilePath.slice(1, -1);
+        }
+
+        if (!this.isPathWithin(profilePath, userDataRoot)) {
+          continue;
+        }
+
+        const isTracked = Array.from(this.sessions.values()).some(session => {
+          if (session.runtime !== 'chromium') {
+            return false;
+          }
+
+          try {
+            const sessionProfile = path.join(
+              this.getSessionFolderPath(session.sessionId, session.agentId),
+              'profile'
+            );
+            return this.isPathWithin(profilePath, sessionProfile);
+          } catch {
+            return false;
+          }
+        });
+
+        if (isTracked) {
+          continue;
+        }
+
+        try {
+          process.kill(pid, 'SIGKILL');
+          killed++;
+          console.log(`🛑 [BrowserService] Force killed orphan Chromium process PID ${pid}`);
+        } catch (error) {
+          console.warn(
+            `⚠️ [BrowserService] Failed to kill orphan Chromium process PID ${pid}:`,
+            error
+          );
+        }
+      }
+
+      return killed;
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Unable to enumerate Chromium processes:`, error);
+      return 0;
+    }
+  }
+
+  private async terminateOrphanElectronProcesses(): Promise<number> {
+    if (process.platform === 'win32') {
+      return 0;
+    }
+
+    const storageManager = this.storageManager as FileStorageManager;
+    const userDataRoot = storageManager.userDataPath;
+    if (!userDataRoot) {
+      return 0;
+    }
+
+    try {
+      const { stdout } = await execAsync('ps -axo pid=,command=');
+      const lines = stdout
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean);
+
+      let killed = 0;
+      for (const line of lines) {
+        const firstSpace = line.indexOf(' ');
+        if (firstSpace <= 0) {
+          continue;
+        }
+
+        const pidStr = line.slice(0, firstSpace).trim();
+        const pid = Number(pidStr);
+        if (!Number.isFinite(pid) || pid <= 0 || pid === process.pid) {
+          continue;
+        }
+
+        const command = line.slice(firstSpace + 1);
+        if (!command.includes('electron-runner/main.js')) {
+          continue;
+        }
+
+        if (!this.commandIncludesPath(command, userDataRoot)) {
+          continue;
+        }
+
+        const isTracked = Array.from(this.sessions.values()).some(session => {
+          if (session.runtime !== 'electron') {
+            return false;
+          }
+
+          try {
+            const sessionFolder = this.getSessionFolderPath(session.sessionId, session.agentId);
+            return this.commandIncludesPath(command, sessionFolder);
+          } catch {
+            return false;
+          }
+        });
+
+        if (isTracked) {
+          continue;
+        }
+
+        try {
+          process.kill(pid, 'SIGKILL');
+          killed++;
+          console.log(`🛑 [BrowserService] Force killed orphan Electron process PID ${pid}`);
+        } catch (error) {
+          console.warn(
+            `⚠️ [BrowserService] Failed to kill orphan Electron process PID ${pid}:`,
+            error
+          );
+        }
+      }
+
+      return killed;
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Unable to enumerate Electron processes:`, error);
+      return 0;
+    }
+  }
+
+  private commandIncludesPath(command: string, rawPath: string): boolean {
+    if (!command || !rawPath) {
+      return false;
+    }
+
+    const normalizedCommand = command.replace(/\\/g, '/');
+    const normalizedPath = rawPath.replace(/\\/g, '/');
+
+    if (normalizedCommand.includes(normalizedPath)) {
+      return true;
+    }
+
+    const escapedSpaces = normalizedPath.replace(/ /g, '\\ ');
+    if (normalizedCommand.includes(escapedSpaces)) {
+      return true;
+    }
+
+    if (normalizedCommand.includes(`"${normalizedPath}"`)) {
+      return true;
+    }
+
+    if (normalizedCommand.includes(`"${escapedSpaces}"`)) {
+      return true;
+    }
+
+    return false;
+  }
+
+  private isPathWithin(targetPath: string, rootPath: string): boolean {
+    if (!targetPath || !rootPath) {
+      return false;
+    }
+
+    try {
+      const normalizedTarget = path.resolve(targetPath);
+      const normalizedRoot = path.resolve(rootPath);
+
+      if (normalizedTarget === normalizedRoot) {
+        return true;
+      }
+
+      return normalizedTarget.startsWith(`${normalizedRoot}${path.sep}`);
+    } catch {
+      return false;
+    }
   }
 
   /**

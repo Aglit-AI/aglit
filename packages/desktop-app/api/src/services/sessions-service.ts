@@ -798,6 +798,7 @@ export class SessionsService {
   async deleteAllSessions(): Promise<number> {
     const agentsPath = this.storageManager.getFullFilePath(['agents']);
     let deletedCount = 0;
+    let stubCount = 0;
 
     if (!fs.existsSync(agentsPath)) {
       console.warn(`⚠️  [SessionHistoryService] Agents directory not found: ${agentsPath}`);
@@ -826,7 +827,11 @@ export class SessionsService {
         try {
           // Delete the session directory recursively
           fs.rmSync(sessionPath, { recursive: true, force: true });
-          deletedCount++;
+          if (this.isWarmSessionStub(sessionPath)) {
+            stubCount++;
+          } else {
+            deletedCount++;
+          }
           console.log(`🗑️  [SessionHistoryService] Deleted session: ${agentId}/${sessionDir}`);
         } catch (error) {
           console.error(
@@ -840,7 +845,45 @@ export class SessionsService {
     // Clear cache after deletion
     this.clearCache();
 
-    console.log(`🗑️  [SessionHistoryService] Deleted ${deletedCount} session(s)`);
-    return deletedCount;
+    const totalRemoved = deletedCount + stubCount;
+    console.log(
+      `🗑️  [SessionHistoryService] Deleted ${totalRemoved} session folder(s); ${deletedCount} contained conversation data, ${stubCount} were warm-session placeholders`
+    );
+    return totalRemoved;
+  }
+
+  /**
+   * Determine whether the folder only contains warm-session scaffolding
+   */
+  private isWarmSessionStub(sessionPath: string): boolean {
+    const warmArtifacts = new Set(['claude.md', 'session-config.json', 'agents.md', 'project']);
+
+    try {
+      const entries = fs.readdirSync(sessionPath);
+      const hasExtraArtifacts = entries.some(item => !warmArtifacts.has(item));
+      if (hasExtraArtifacts) {
+        return false;
+      }
+
+      const configPath = path.join(sessionPath, 'session-config.json');
+      if (!fs.existsSync(configPath)) {
+        return true;
+      }
+
+      try {
+        const raw = fs.readFileSync(configPath, 'utf-8');
+        const parsed = JSON.parse(raw) as { model?: unknown };
+        const model = parsed?.model;
+        if (typeof model === 'string' && model.trim().length > 0) {
+          return false;
+        }
+      } catch {
+        return true;
+      }
+
+      return true;
+    } catch {
+      return false;
+    }
   }
 }

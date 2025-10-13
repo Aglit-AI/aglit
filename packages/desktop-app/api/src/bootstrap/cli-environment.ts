@@ -143,6 +143,11 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
       await agentManagementService.initializeAsync();
       registerSingleton('AgentManagementService', agentManagementService);
 
+      const allAgentIds = agentManagementService.getAllAgentIds();
+      if (allAgentIds.length > 0) {
+        void warmSessionManager.prewarmAgents(allAgentIds);
+      }
+
       const evaluationStorageService = new EvaluationStorageService(storageManager);
       registerSingleton('EvaluationStorageService', evaluationStorageService);
 
