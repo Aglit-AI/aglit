@@ -684,9 +684,16 @@ export function createProviderInvocationRouter(
             });
 
             try {
+              let frameSequence = 0;
               const unsubscribe = await browserService.startScreencast(
                 actualSessionId,
                 frame => {
+                  const metadata = {
+                    ...(frame.metadata ?? {}),
+                    sequence: ++frameSequence,
+                    receivedAt: Date.now(),
+                  };
+
                   safeWrite({
                     type: 'browser_stream_frame',
                     data: {
@@ -694,7 +701,7 @@ export function createProviderInvocationRouter(
                       toolName,
                       format: frame.format,
                       frame: frame.data,
-                      metadata: frame.metadata,
+                      metadata,
                     },
                   });
                 },
@@ -1612,7 +1619,9 @@ export function createProviderInvocationRouter(
               }
 
               // When we hit a JSON line, flush any accumulated plain text first
-              flushPlainTextBuffer();
+              if (!claudeStreamMode) {
+                flushPlainTextBuffer();
+              }
 
               // Parse JSON event
               try {
