@@ -325,74 +325,88 @@ function AgentQuickTestModal({
       isOpen={isOpen}
       onClose={handleClose}
       title={`Quick Test: ${agent.name}`}
-      maxWidth="2xl"
+      maxWidth="3xl"
       showCloseButton={!loading}
     >
-      <div className="space-y-4">
-        <p className="text-sm text-blue-200/70">
-          Send a quick prompt to validate the agent before leaving the builder. Streaming output
-          appears below.
-        </p>
+      <div className="flex flex-col gap-6 lg:flex-row">
+        <div className="flex-1 space-y-4">
+          <p className="text-sm text-blue-200/70">
+            Send a quick prompt to validate the agent before leaving the builder.
+          </p>
 
-        <textarea
-          value={message}
-          onChange={event => setMessage(event.target.value)}
-          placeholder={`Example: Give me a 2-sentence summary using ${agent.name}.`}
-          className="w-full rounded-lg border border-blue-400/20 bg-slate-900/60 px-4 py-3 text-blue-100 placeholder-blue-200/30 focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-          rows={3}
-          disabled={loading}
-        />
-
-        <div className="min-h-[160px] rounded-lg border border-blue-400/20 bg-slate-950/70 p-4">
-          {output ? (
-            <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap text-sm text-blue-100">
-              {output}
-            </pre>
-          ) : (
-            <p className="text-sm text-blue-200/50">
-              Output will appear here once the agent starts responding.
-            </p>
-          )}
-        </div>
-
-        {error ? (
-          <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
-            {error}
-          </div>
-        ) : null}
-
-        <div className="flex items-center justify-between gap-3 border-t border-blue-400/20 pt-4">
-          <button
-            type="button"
-            onClick={handleClose}
-            className="rounded-lg px-5 py-2 text-sm font-medium text-blue-200/80 transition-colors duration-200 hover:bg-slate-800/60"
+          <textarea
+            value={message}
+            onChange={event => setMessage(event.target.value)}
+            placeholder={`Example: Give me a 2-sentence summary using ${agent.name}.`}
+            className="w-full rounded-lg border border-blue-400/20 bg-slate-900/60 px-4 py-3 text-blue-100 placeholder-blue-200/30 focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            rows={4}
             disabled={loading}
-          >
-            Close
-          </button>
-          <div className="flex items-center gap-3">
-            {loading && (
-              <button
-                type="button"
-                onClick={handleCancel}
-                className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2 text-sm font-semibold text-red-200 transition-colors duration-200 hover:bg-red-500/20"
-              >
-                Stop
-              </button>
-            )}
+          />
+
+          {error ? (
+            <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+              {error}
+            </div>
+          ) : null}
+
+          <div className="flex items-center justify-between gap-3 border-t border-blue-400/20 pt-4">
             <button
               type="button"
-              onClick={executeTest}
-              disabled={loading || !message.trim()}
-              className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-emerald-500/80 via-teal-500/80 to-sky-500/80 px-5 py-2 text-sm font-semibold text-white shadow-[0_0_30px_rgba(16,185,129,0.35)] transition-all duration-200 hover:shadow-[0_0_40px_rgba(16,185,129,0.55)] disabled:opacity-50"
+              onClick={handleClose}
+              className="rounded-lg px-5 py-2 text-sm font-medium text-blue-200/80 transition-colors duration-200 hover:bg-slate-800/60"
+              disabled={loading}
             >
-              {loading ? (
-                <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
-              ) : (
-                <Play className="h-4 w-4" />
-              )}
-              Run Test
+              Close
             </button>
+            <div className="flex items-center gap-3">
+              {loading && (
+                <button
+                  type="button"
+                  onClick={handleCancel}
+                  className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2 text-sm font-semibold text-red-200 transition-colors duration-200 hover:bg-red-500/20"
+                >
+                  Stop
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={executeTest}
+                disabled={loading || !message.trim()}
+                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-emerald-500/80 via-teal-500/80 to-sky-500/80 px-5 py-2 text-sm font-semibold text-white shadow-[0_0_30px_rgba(16,185,129,0.35)] transition-all duration-200 hover:shadow-[0_0_40px_rgba(16,185,129,0.55)] disabled:opacity-50"
+              >
+                {loading ? (
+                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+                ) : (
+                  <Play className="h-4 w-4" />
+                )}
+                Run Test
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="my-2 h-px bg-slate-800/60 lg:hidden" aria-hidden />
+        <div className="hidden w-px self-stretch bg-slate-800/60 lg:block" aria-hidden />
+
+        <div className="flex w-full flex-col gap-3 lg:w-2/5">
+          <div>
+            <h3 className="text-sm font-semibold uppercase tracking-wide text-blue-100/90">
+              Streams
+            </h3>
+            <p className="text-xs text-blue-200/60">
+              Watch the agent&apos;s live response while the quick test runs.
+            </p>
+          </div>
+          <div className="min-h-[200px] rounded-lg border border-blue-400/20 bg-slate-950/70 p-4">
+            {output ? (
+              <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap text-sm text-blue-100">
+                {output}
+              </pre>
+            ) : (
+              <p className="text-sm text-blue-200/50">
+                Output will appear here once the agent starts responding.
+              </p>
+            )}
           </div>
         </div>
       </div>

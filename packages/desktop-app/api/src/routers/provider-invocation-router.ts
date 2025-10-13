@@ -1,5 +1,6 @@
 import * as crypto from 'crypto';
 import { Request, Response } from 'express';
+import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';

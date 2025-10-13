@@ -75,6 +75,17 @@ export class BaseRouter {
             res.setHeader('Access-Control-Allow-Headers', 'Cache-Control');
             res.status(200);
 
+            // Ensure headers are flushed immediately so clients start processing the stream
+            if (typeof (res as any).flushHeaders === 'function') {
+              (res as any).flushHeaders();
+            } else if (typeof (res as any).flush === 'function') {
+              // @ts-expect-error express typings do not include flush
+              res.flush();
+            } else {
+              // Write an initial comment to force the socket to flush without affecting SSE parsers
+              res.write(':\n\n');
+            }
+
             await handler(req, res);
           } catch (error) {
             console.error(`Stream ${method} ${path} error:`, error);

@@ -579,6 +579,14 @@ export function SessionViewerDialog({
       return firstTextItem?.text || null;
     }
 
+    if (
+      typeof result === 'object' &&
+      result._meta &&
+      typeof result._meta.responseText === 'string'
+    ) {
+      return result._meta.responseText;
+    }
+
     return null;
   };
 
@@ -673,6 +681,26 @@ export function SessionViewerDialog({
                 {String(item._meta.screenshotPath)}
               </span>
             ) : null}
+          </div>
+        );
+        return;
+      }
+
+      if (item.type === 'json') {
+        const value = item.value ?? item.data ?? item.json ?? null;
+        let jsonString: string;
+        try {
+          jsonString = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+        } catch {
+          jsonString = String(value);
+        }
+
+        blocks.push(
+          <div
+            key={`tool-content-json-${index}`}
+            className="rounded-md border border-slate-700/60 bg-slate-950/40 p-3 font-mono text-xs text-slate-200"
+          >
+            <pre className="whitespace-pre-wrap break-words">{jsonString}</pre>
           </div>
         );
         return;

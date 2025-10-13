@@ -376,7 +376,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       const responsePayload = {
         summary: {
           success,
-          executionTimeMs,
+          executionTime,
           error,
         },
         result: sanitizeForJson(finalResult),
@@ -389,8 +389,8 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       const toolResult: CallToolResult = {
         content: [
           {
-            type: 'json',
-            value: responsePayload,
+            type: 'text',
+            text: JSON.stringify(responsePayload, null, 2),
           },
         ],
         isError: !success,
