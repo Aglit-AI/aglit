@@ -41,18 +41,30 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       type: 'object' as const,
       properties: {
         code: { type: 'string', description: 'JavaScript code to execute in the browser context' },
-        context: { type: 'object', description: 'Optional context variables to make available in the execution environment' },
-        timeout: { type: 'number', description: 'Execution timeout in milliseconds (1000-60000)', default: 10000, minimum: 1000, maximum: 60000 }
+        context: {
+          type: 'object',
+          description: 'Optional context variables to make available in the execution environment',
+        },
+        timeout: {
+          type: 'number',
+          description: 'Execution timeout in milliseconds (1000-60000)',
+          default: 10000,
+          minimum: 1000,
+          maximum: 60000,
+        },
       },
-      required: ['code']
+      required: ['code'],
     };
   }
 
-  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+  protected async executeWithBrowser(
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<BrowserToolRunResult> {
     const params = {
       code: args.code,
       context: args.context,
-      timeout: args.timeout
+      timeout: args.timeout,
     };
     let sessionId: string | undefined;
 
@@ -60,11 +72,13 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       const agentId = args.agentId || context?.agentId;
       if (!agentId) {
         const result: CallToolResult = {
-          content: [{
-            type: 'text',
-            text: 'Agent ID is required to execute JavaScript in the browser session.'
-          }],
-          isError: true
+          content: [
+            {
+              type: 'text',
+              text: 'Agent ID is required to execute JavaScript in the browser session.',
+            },
+          ],
+          isError: true,
         };
         return { result, skipAutomaticCapture: true };
       }
@@ -76,11 +90,13 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           ? `Browser session not found: ${requestedSessionId}.`
           : 'No active browser session found for this agent.';
         const result: CallToolResult = {
-          content: [{
-            type: 'text',
-            text: `${missingIdText} Use \`open_browser\` or \`navigate\` to create a session before executing JavaScript.`
-          }],
-          isError: true
+          content: [
+            {
+              type: 'text',
+              text: `${missingIdText} Use \`open_browser\` or \`navigate\` to create a session before executing JavaScript.`,
+            },
+          ],
+          isError: true,
         };
         return { result, skipAutomaticCapture: true };
       }
@@ -94,11 +110,13 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
 
       if (!code || typeof code !== 'string') {
         const result: CallToolResult = {
-          content: [{
-            type: 'text',
-            text: 'Code parameter is required and must be a string'
-          }],
-          isError: true
+          content: [
+            {
+              type: 'text',
+              text: 'Code parameter is required and must be a string',
+            },
+          ],
+          isError: true,
         };
         return { result, skipAutomaticCapture: true };
       }
@@ -246,7 +264,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         `;
 
         // Execute the wrapped JavaScript code in the current browser context
-        const executionResult = await session.page.evaluate(wrappedCode) as {
+        const executionResult = (await session.page.evaluate(wrappedCode)) as {
           result: any;
           success: boolean;
           error?: string;
@@ -263,7 +281,6 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         success = executionResult.success;
         error = executionResult.error;
         logs = executionResult.logs || [];
-
       } catch (executionError: any) {
         error = executionError.message || 'JavaScript execution failed';
         success = false;
@@ -277,7 +294,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         result,
         logs,
         error,
-        executionTime
+        executionTime,
       };
 
       let resultPreview: string;
@@ -295,7 +312,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
 
       const summaryLines = [
         `success: ${success ? 'true' : 'false'}`,
-        `executionTime: ${executionTime}ms`
+        `executionTime: ${executionTime}ms`,
       ];
 
       if (error) {
@@ -304,14 +321,12 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
 
       const summaryText = summaryLines.join('\n');
       const resultText = `Return Value:\n${resultPreview}`;
-      const logText = logs.length > 0
-        ? `Console Logs:\n${logs.join('\n')}`
-        : undefined;
+      const logText = logs.length > 0 ? `Console Logs:\n${logs.join('\n')}` : undefined;
 
       console.log('🔧 [EXECUTE-JAVASCRIPT] Browser execution completed:', {
         success,
         executionTime,
-        logCount: logs.length
+        logCount: logs.length,
       });
 
       const responseSections = [summaryText, resultText];
@@ -338,7 +353,10 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           fallbackTitle = await session.page.title();
           fallbackUrl = session.page.url();
         } catch (pageInfoError) {
-          console.warn('⚠️ [EXECUTE-JAVASCRIPT] Failed to read page info for metadata fallback:', pageInfoError);
+          console.warn(
+            '⚠️ [EXECUTE-JAVASCRIPT] Failed to read page info for metadata fallback:',
+            pageInfoError
+          );
         }
       }
 
@@ -347,12 +365,33 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         responseText = `${combinedText}\n\n${metadataPreview}`;
       }
 
+      const sanitizeForJson = (value: any) => {
+        try {
+          return JSON.parse(JSON.stringify(value));
+        } catch {
+          return value;
+        }
+      };
+
+      const responsePayload = {
+        summary: {
+          success,
+          executionTimeMs,
+          error,
+        },
+        result: sanitizeForJson(finalResult),
+        resultPreview,
+        logs,
+        metadataPreview: metadataPreview || undefined,
+        metadata,
+      };
+
       const toolResult: CallToolResult = {
         content: [
           {
-            type: 'text',
-            text: responseText
-          }
+            type: 'json',
+            value: responsePayload,
+          },
         ],
         isError: !success,
         metadata,
@@ -368,37 +407,42 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           humanReadableContent: metadata?.humanReadableContent,
           pageText: metadata?.pageOverview?.pageText,
           stats: metadata?.sessionStats,
-          paths: metadata?.paths
-        }
+          paths: metadata?.paths,
+          responseText,
+        },
       };
 
-      const captureUrl = metadata?.url ?? fallbackUrl ?? (() => {
-        try {
-          return session.page.url();
-        } catch {
-          return undefined;
-        }
-      })();
+      const captureUrl =
+        metadata?.url ??
+        fallbackUrl ??
+        (() => {
+          try {
+            return session.page.url();
+          } catch {
+            return undefined;
+          }
+        })();
 
       return {
         result: toolResult,
         sessionId,
-        captureUrl
+        captureUrl,
       };
-
     } catch (error: any) {
       console.error('🔧 [EXECUTE-JAVASCRIPT] Tool error:', error);
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `JavaScript execution tool error: ${error.message || error}`
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `JavaScript execution tool error: ${error.message || error}`,
+          },
+        ],
+        isError: true,
       };
       return {
         result,
         sessionId,
-        skipAutomaticCapture: true
+        skipAutomaticCapture: true,
       };
     }
   }
