@@ -1101,14 +1101,36 @@ export class PodmanContainerBackend implements ContainerBackend {
         }
       }
 
-      await execAsync(`podman stop ${containerId}`);
-      await execAsync(`podman rm ${containerId}`);
+      await this.execIgnoringMissing(`podman stop ${containerId}`);
+      await this.execIgnoringMissing(`podman rm ${containerId}`);
       console.error(`🗑️ [PodmanBackend] Destroyed container: ${containerId}`);
     } catch (error) {
       console.warn(`⚠️ [PodmanBackend] Failed to cleanup container ${containerId}:`, error);
     } finally {
       this.restrictedContainers.delete(containerId);
     }
+  }
+
+  private async execIgnoringMissing(command: string): Promise<void> {
+    try {
+      await execAsync(command);
+    } catch (error) {
+      if (!this.isMissingContainerError(error)) {
+        throw error;
+      }
+    }
+  }
+
+  private isMissingContainerError(error: unknown): boolean {
+    if (!error) {
+      return false;
+    }
+    const message =
+      (error instanceof Error ? error.message : String(error)) +
+      ((error as any)?.stderr ? ` ${(error as any).stderr}` : '');
+    return (
+      message.includes('no such container') || message.includes('no container with ID or name')
+    );
   }
 
   private async enforceContainerRetentionLimit(): Promise<void> {
@@ -1980,14 +2002,38 @@ export class DockerContainerBackend implements ContainerBackend {
         }
       }
 
-      await execAsync(`docker stop ${containerId}`);
-      await execAsync(`docker rm ${containerId}`);
+      await this.execIgnoringMissingDocker(`docker stop ${containerId}`);
+      await this.execIgnoringMissingDocker(`docker rm ${containerId}`);
       console.log(`🗑️ [DockerBackend] Destroyed container: ${containerId}`);
     } catch (error) {
       console.warn(`⚠️ [DockerBackend] Failed to cleanup container ${containerId}:`, error);
     } finally {
       this.restrictedContainers.delete(containerId);
     }
+  }
+
+  private async execIgnoringMissingDocker(command: string): Promise<void> {
+    try {
+      await execAsync(command);
+    } catch (error) {
+      if (!this.isMissingDockerContainerError(error)) {
+        throw error;
+      }
+    }
+  }
+
+  private isMissingDockerContainerError(error: unknown): boolean {
+    if (!error) {
+      return false;
+    }
+    const message =
+      (error instanceof Error ? error.message : String(error)) +
+      ((error as any)?.stderr ? ` ${(error as any).stderr}` : '');
+    return (
+      message.includes('No such container') ||
+      message.includes('no such container') ||
+      message.includes('is not running')
+    );
   }
 
   private async enforceContainerRetentionLimit(): Promise<void> {
