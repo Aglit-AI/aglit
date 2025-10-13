@@ -154,23 +154,22 @@ export function ToolActivityPanel({
 
   return (
     <div className="flex h-full flex-col gap-3 rounded-2xl border border-slate-700 bg-slate-900/90 p-4 shadow-xl">
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="relative">
+        <div className="pr-6">
           <h3 className="text-sm font-semibold text-slate-100 uppercase tracking-wide">Activity</h3>
           <p className="text-xs text-slate-400">
             Browser, terminal, and builder previews appear here.
           </p>
         </div>
-        {activeScreen ? (
-          <button
-            type="button"
-            onClick={onClearActive}
-            className="rounded-full border border-slate-700 bg-slate-800/70 p-1 text-slate-300 hover:bg-slate-800"
-            aria-label="Close active preview"
-          >
-            <X size={14} />
-          </button>
-        ) : null}
+        <button
+          type="button"
+          onClick={onClearActive}
+          className="absolute top-0 right-0 rounded-full border border-slate-700 bg-slate-800/70 p-1 text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+          aria-label="Close active preview"
+          disabled={!activeScreen}
+        >
+          <X size={14} />
+        </button>
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto pr-1 scrollbar-thin scrollbar-track-transparent scrollbar-thumb-slate-700/40 flex flex-col gap-3">
