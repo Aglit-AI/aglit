@@ -465,9 +465,9 @@ export class ProviderInvocationService {
         const containerRuntime = terminalSession.containerSession?.runtime ?? requirement.runtime;
         const containerId = terminalSession.containerSession!.containerId;
 
-        // Calculate the actual container session path (matches the -w flag used when creating container)
-        const actualContainerSessionPath = `/root/.aglit-ai/sessions/${sessionId}`;
-        console.log(`📂 [DEBUG] Container working directory: ${actualContainerSessionPath}`);
+        // Container working directory is /workspace (where session path is mounted)
+        const containerWorkingDir = '/workspace';
+        console.log(`📂 [DEBUG] Container working directory: ${containerWorkingDir}`);
 
         // Write provider config inside the container (after container is created)
         console.log(`🔍 [DEBUG] Writing ${provider} config to container ${containerId}`);
@@ -491,7 +491,7 @@ export class ProviderInvocationService {
           {
             agentId,
             sessionId,
-            containerSessionPath: actualContainerSessionPath,
+            containerSessionPath: containerWorkingDir,
             bridgeEntryPath: stagedBridgePaths?.containerBridgeEntryPath ?? mcpBridgeEntryPath,
             bridgeEnv,
             hostBridgePaths: stagedBridgePaths ? {
@@ -546,23 +546,74 @@ export class ProviderInvocationService {
         if (isInteractive && shouldLaunchTerminal) {
           const interactiveEnv = this.filterStringEnv(envForContainer);
 
-          // Open terminal window in the existing container instead of creating a new one
-          const backend = await this.terminalService.getContainerManager().getBackend(containerRuntime);
-          await backend.openTerminalWindow(
-            containerId,
-            agentId,
-            sessionId,
-            undefined,
-            terminalCommand
-          );
+          // Always run inline when launched from CLI (AGLIT_CLI_SOURCE indicates CLI invocation)
+          const isCliInvocation = baseEnv.AGLIT_CLI_SOURCE === 'aglit-cli';
 
-          process.env.AGLIT_INTERACTIVE_TERMINAL_LAUNCHED = '1';
+          if (isCliInvocation) {
+            // Run the container exec command directly in the current terminal
+            const displayCommand = `${containerRuntime} exec -it ${containerId} ${terminalCommand}`;
+            console.log(`🌐 Terminal Profile: ${agentId} (Container)`);
+            console.log(`⚡ Session: ${sessionId}`);
+            console.log(`🫙 Container: ${containerId}`);
 
-          return this.createInteractiveTerminalHandle({
-            provider,
-            displayCommand: `${containerRuntime} exec -it ${containerId} ${terminalCommand}`,
-            bridgeHandle
-          });
+            // Map the session's working directory to the container path
+            const sessionWorkingDir = terminalSession.workingDirectory;
+            let containerWorkingDir = '/workspace';
+
+            // If the session working directory is different from cwd, calculate the relative path
+            if (sessionWorkingDir && sessionWorkingDir !== cwd) {
+              try {
+                const relativePath = path.relative(cwd, sessionWorkingDir);
+                // Only use the relative path if it doesn't go outside cwd (no ../)
+                if (relativePath && !relativePath.startsWith('..') && !path.isAbsolute(relativePath)) {
+                  containerWorkingDir = path.posix.join('/workspace', relativePath);
+                }
+              } catch (err) {
+                console.warn(`⚠️  Could not map working directory ${sessionWorkingDir} to container path:`, err);
+              }
+            }
+
+            console.log(`📂 Working directory: ${containerWorkingDir}`);
+
+            const envArgs = this.buildEnvArgs(envForContainer);
+
+            // Wrap provider command in shell so user stays in container after Ctrl+C
+            const providerCommand = [commandExecutable, ...commandArgs]
+              .map(arg => `'${arg.replace(/'/g, "'\\''")}'`)
+              .join(' ');
+            const escapedWorkingDir = containerWorkingDir.replace(/'/g, "'\\''");
+            const shellScript = `cd '${escapedWorkingDir}' && ${providerCommand}; exec /bin/sh`;
+
+            const execArgs = ['exec', '-it', ...envArgs, containerId, '/bin/sh', '-c', shellScript];
+
+            return this.startHostInteractiveSession({
+              provider,
+              commandExecutable: containerRuntime,
+              commandArgs: execArgs,
+              cwd,
+              env: process.env,
+              bridgeHandle,
+              launchTerminal: false
+            });
+          } else {
+            // Non-CLI invocation: Open terminal window in the existing container
+            const backend = await this.terminalService.getContainerManager().getBackend(containerRuntime);
+            await backend.openTerminalWindow(
+              containerId,
+              agentId,
+              sessionId,
+              undefined,
+              terminalCommand
+            );
+
+            process.env.AGLIT_INTERACTIVE_TERMINAL_LAUNCHED = '1';
+
+            return this.createInteractiveTerminalHandle({
+              provider,
+              displayCommand: `${containerRuntime} exec -it ${containerId} ${terminalCommand}`,
+              bridgeHandle
+            });
+          }
         }
 
         const envArgs = this.buildEnvArgs(envForContainer);
@@ -579,14 +630,10 @@ export class ProviderInvocationService {
         const displayCommand = `${containerRuntime} ${this.stringifyArgs(execArgs)}`;
 
         const cleanup = async () => {
-          // For interactive sessions, keep both terminal session and bridge alive
-          // They will be cleaned up when the terminal service closes the session
-          // For non-interactive (one-shot), close the terminal session and clean up bridge
-          if (!isInteractive) {
-            await this.closeTerminalSession(sessionId);
-          } else {
-            console.log(`📌 [DEBUG] Keeping terminal session ${sessionId} alive for interactive mode`);
-          }
+          // Keep terminal session and bridge alive for all container invocations
+          // This allows the container to be reused across multiple messages
+          // Session cleanup will be handled when the session is explicitly closed or times out
+          console.log(`📌 [DEBUG] Keeping terminal session ${sessionId} alive for potential reuse`);
         };
 
         if (process.env.AGLIT_DEBUG_CLI === '1') {
@@ -1041,10 +1088,36 @@ export class ProviderInvocationService {
 
     if (child.stdout) {
       child.stdout.setEncoding('utf8');
+      let paused = false;
+
+      // Track backpressure from consumers
+      const pauseStdout = () => {
+        if (!paused && child.stdout) {
+          child.stdout.pause();
+          paused = true;
+        }
+      };
+
+      const resumeStdout = () => {
+        if (paused && child.stdout) {
+          child.stdout.resume();
+          paused = false;
+        }
+      };
+
       child.stdout.on('data', (chunk: string | Buffer) => {
         respondToCursor(chunk);
-        stdoutEmitter.emit('data', typeof chunk === 'string' ? chunk : chunk.toString());
+
+        // Emit data, check if consumers need us to slow down
+        const shouldPause = !stdoutEmitter.emit('data', typeof chunk === 'string' ? chunk : chunk.toString());
+        if (shouldPause) {
+          pauseStdout();
+        }
       });
+
+      // Allow consumers to signal when they're ready for more data
+      (stdoutEmitter as any).pause = pauseStdout;
+      (stdoutEmitter as any).resume = resumeStdout;
     }
 
     if (child.stderr) {
