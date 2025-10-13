@@ -42,7 +42,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   constructor(
     @inject('OAuthManager') private readonly oauthManager?: OAuthManager,
     @inject('AgentManagementService') private readonly agentManagementService?: any,
-    @inject('StorageManager') private readonly storageManager?: FileStorageManager,
+    @inject('StorageManager') private readonly storageManager?: FileStorageManager
   ) {}
 
   private async ensureInitialized(): Promise<void> {
@@ -56,14 +56,24 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
 
   private async initializeProviders(): Promise<void> {
     const providerLoaders: ProviderLoader[] = [
-      async () => (await import('./first-party-providers/browser/browser-provider')).BrowserProvider,
+      async () =>
+        (await import('./first-party-providers/browser/browser-provider')).BrowserProvider,
       async () => (await import('./first-party-providers/google/google-provider')).GoogleProvider,
       async () => (await import('./first-party-providers/github/github-provider')).GitHubProvider,
       async () => (await import('./first-party-providers/apple/apple-provider')).AppleProvider,
-      async () => (await import('./first-party-providers/terminal/terminal-provider')).TerminalProvider,
-      async () => (await import('./first-party-providers/agent-builder/agent-builder-provider')).AgentBuilderProvider,
-      async () => (await import('./first-party-providers/browser-builder/browser-builder-provider')).BrowserBuilderProvider,
-      async () => (await import('./first-party-providers/terminal-builder/terminal-builder-provider')).TerminalBuilderProvider,
+      async () =>
+        (await import('./first-party-providers/desktop/desktop-provider')).DesktopProvider,
+      async () =>
+        (await import('./first-party-providers/terminal/terminal-provider')).TerminalProvider,
+      async () =>
+        (await import('./first-party-providers/agent-builder/agent-builder-provider'))
+          .AgentBuilderProvider,
+      async () =>
+        (await import('./first-party-providers/browser-builder/browser-builder-provider'))
+          .BrowserBuilderProvider,
+      async () =>
+        (await import('./first-party-providers/terminal-builder/terminal-builder-provider'))
+          .TerminalBuilderProvider,
       async () => (await import('./first-party-providers/system/system-tools')).SystemToolsProvider,
     ];
 
@@ -133,18 +143,30 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
           const shouldInjectBrowserProfile = providerIdLower.includes('browser');
           const shouldInjectTerminalProfile = providerIdLower.includes('terminal');
 
-          if ((shouldInjectBrowserProfile || shouldInjectTerminalProfile) && context?.agentId && this.agentManagementService) {
+          if (
+            (shouldInjectBrowserProfile || shouldInjectTerminalProfile) &&
+            context?.agentId &&
+            this.agentManagementService
+          ) {
             try {
               const agent = await this.agentManagementService.getAgent(context.agentId);
               if (agent?.security) {
-                if (shouldInjectBrowserProfile && agent.security.browserProfileId && !finalArgs.browserProfileId) {
+                if (
+                  shouldInjectBrowserProfile &&
+                  agent.security.browserProfileId &&
+                  !finalArgs.browserProfileId
+                ) {
                   finalArgs = {
                     ...finalArgs,
                     browserProfileId: agent.security.browserProfileId,
                   };
                 }
 
-                if (shouldInjectTerminalProfile && agent.security.terminalProfileId && !finalArgs.terminalProfileId) {
+                if (
+                  shouldInjectTerminalProfile &&
+                  agent.security.terminalProfileId &&
+                  !finalArgs.terminalProfileId
+                ) {
                   finalArgs = {
                     ...finalArgs,
                     terminalProfileId: agent.security.terminalProfileId,
@@ -152,7 +174,9 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
                 }
               }
             } catch (error) {
-              console.warn(`⚠️ [FirstPartyTools] Failed to inject agent profile settings: ${error}`);
+              console.warn(
+                `⚠️ [FirstPartyTools] Failed to inject agent profile settings: ${error}`
+              );
             }
           }
 
@@ -187,13 +211,15 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     await this.ensureInitialized();
 
     // Return a single unified descriptor for all first-party tools
-    return [{
-      id: '1p',
-      displayName: 'First-Party Tools',
-      originalId: '1p',
-      type: 'first-party',
-      requiresAuth: false,  // Individual tools may require auth, but not the provider itself
-    }];
+    return [
+      {
+        id: '1p',
+        displayName: 'First-Party Tools',
+        originalId: '1p',
+        type: 'first-party',
+        requiresAuth: false, // Individual tools may require auth, but not the provider itself
+      },
+    ];
   }
 
   async listTools(): Promise<ProviderTool[]> {
@@ -240,7 +266,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
 
     const map: Record<string, string> = {
       'google-workspace': 'google',
-      'googletools': 'google',
+      googletools: 'google',
     };
 
     const normalized = normalizeProviderId(providerId);
@@ -277,7 +303,9 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
 
     const normalized = name.trim().toLowerCase();
     if (normalized.includes('_') || normalized.includes(' ')) {
-      throw new Error(`First-party provider names must be a single word without underscores: ${name}`);
+      throw new Error(
+        `First-party provider names must be a single word without underscores: ${name}`
+      );
     }
 
     return normalized;

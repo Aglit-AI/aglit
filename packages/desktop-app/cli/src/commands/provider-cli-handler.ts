@@ -18,55 +18,74 @@ export class ProviderCliHandler extends BaseCommandHandler {
 
   async execute(agentId: string): Promise<void> {
     console.log(`🔍 [DEBUG] ProviderCliHandler.execute() called with agentId: ${agentId}`);
-    
-    if (!this.autoStart) {
-      if (this.verbose) {
-        console.log(`💡 ${this.provider} CLI configured but not started (--no-start flag used)`);
+
+    try {
+      if (!this.autoStart) {
+        if (this.verbose) {
+          console.log(`💡 ${this.provider} CLI configured but not started (--no-start flag used)`);
+        }
+        return;
       }
-      return;
-    }
 
-    // Prepare container execution if needed
-    const containerRequirement = await this.prepareContainerExecution(agentId);
-    const usingContainer = containerRequirement.requiresContainer;
+      const containerRequirement = await this.prepareContainerExecution(agentId);
+      const usingContainer = containerRequirement.requiresContainer;
 
-    // Generate or use provided session ID
-    const sessionId = this.generateSessionId();
-    console.log(`🔍 [DEBUG] Generated session ID: ${sessionId} for agentId: ${agentId}`);
-    const sessionPath = this.getSessionPath(agentId, sessionId, true);
+      if (!this.initialSessionId && usingContainer) {
+        await this.tryReserveWarmSession(agentId, this.provider);
+      }
 
-    // Initialize session folder with claude.md and agents.md
-    await this.initializeSessionFolder(agentId, sessionId);
+      const sessionId = this.generateSessionId();
+      console.log(`🔍 [DEBUG] Generated session ID: ${sessionId} for agentId: ${agentId}`);
+      const sessionPath = this.getSessionPath(agentId, sessionId, true);
 
-    // Process attachments (generic - works for all providers)
-    const attachmentResult = await this.processAttachments(sessionPath);
+      await this.initializeSessionFolder(agentId, sessionId);
 
-    if (this.dryRun) {
-      console.log(`\n🔍 [Dry Run] Would start ${this.provider} CLI`);
-      console.log(`   Agent: ${agentId}`);
-      console.log(`   Session ID: ${sessionId}`);
-      console.log(`   Session Path: ${sessionPath}`);
-      return;
-    }
+      const attachmentResult = await this.processAttachments(sessionPath);
 
-    // Check if one-shot mode
-    const oneShotPrompt = this.getOneShotPrompt();
-    if (oneShotPrompt) {
-      await this.executeOneShot(oneShotPrompt, attachmentResult.message, sessionPath, sessionId, agentId, usingContainer);
-    } else {
-      await this.executeInteractive(attachmentResult.message, sessionPath, sessionId, agentId, usingContainer);
+      if (this.dryRun) {
+        console.log(`\n🔍 [Dry Run] Would start ${this.provider} CLI`);
+        console.log(`   Agent: ${agentId}`);
+        console.log(`   Session ID: ${sessionId}`);
+        console.log(`   Session Path: ${sessionPath}`);
+        return;
+      }
+
+      const oneShotPrompt = this.getOneShotPrompt();
+      if (oneShotPrompt) {
+        await this.executeOneShot(
+          oneShotPrompt,
+          attachmentResult.message,
+          sessionPath,
+          sessionId,
+          agentId,
+          usingContainer
+        );
+      } else {
+        await this.executeInteractive(
+          attachmentResult.message,
+          sessionPath,
+          sessionId,
+          agentId,
+          usingContainer
+        );
+      }
+    } catch (error) {
+      await this.releaseWarmReservation(true);
+      throw error;
     }
   }
 
   async executeDirectly(): Promise<void> {
     console.log(`🔍 [DEBUG] ProviderCliHandler.executeDirectly() called`);
-    
+
     const oneShotPrompt = this.getOneShotPrompt();
     if (oneShotPrompt || this.autoStart) {
       console.log(`🔍 [DEBUG] executeDirectly() calling execute('default')`);
       await this.execute('default');
     } else {
-      console.log(`\n💡 ${this.provider} CLI is available. To start manually, run: ${this.provider}`);
+      console.log(
+        `\n💡 ${this.provider} CLI is available. To start manually, run: ${this.provider}`
+      );
     }
   }
 
@@ -97,16 +116,16 @@ export class ProviderCliHandler extends BaseCommandHandler {
         prompt: combinedPrompt,
         providerArgs: this.providerArgs,
         workingDirectory: sessionPath, // Use session sandbox, not process.cwd()
-        additionalEnv: this.sanitizeEnv(env)
+        additionalEnv: this.sanitizeEnv(env),
       },
       {
         onStdout: chunk => process.stdout.write(chunk),
-        onStderr: chunk => process.stderr.write(chunk)
+        onStderr: chunk => process.stderr.write(chunk),
       }
     );
 
     // Wait for completion
-    await new Promise<void>((resolve) => {
+    await new Promise<void>(resolve => {
       handle.onExit(async () => {
         await handle.cleanup().catch(error => {
           console.warn(`⚠️  Failed to cleanup ${this.provider} invocation:`, error);
@@ -152,7 +171,8 @@ export class ProviderCliHandler extends BaseCommandHandler {
     }
 
     // Run interactive session
-    const shouldLaunchTerminal = !this.interactiveTerminalLaunched && !ProviderCliHandler.globalTerminalLaunched;
+    const shouldLaunchTerminal =
+      !this.interactiveTerminalLaunched && !ProviderCliHandler.globalTerminalLaunched;
 
     // Set the flag BEFORE the call to prevent race conditions
     if (shouldLaunchTerminal) {
@@ -168,7 +188,7 @@ export class ProviderCliHandler extends BaseCommandHandler {
       providerArgs: this.providerArgs,
       workingDirectory: sessionPath, // Use session sandbox, not process.cwd()
       additionalEnv: this.sanitizeEnv(env),
-      launchInteractiveTerminal: shouldLaunchTerminal
+      launchInteractiveTerminal: shouldLaunchTerminal,
     });
 
     if (code === 0) {
@@ -176,7 +196,8 @@ export class ProviderCliHandler extends BaseCommandHandler {
         console.log(`\n✅ ${this.provider} CLI session finished successfully`);
       }
     } else {
-      const status = code !== null ? `code ${code}` : signal ? `signal ${signal}` : 'unknown status';
+      const status =
+        code !== null ? `code ${code}` : signal ? `signal ${signal}` : 'unknown status';
       console.log(`\n⚠️  ${this.provider} CLI session ended with ${status}`);
     }
 
@@ -187,7 +208,11 @@ export class ProviderCliHandler extends BaseCommandHandler {
    * Build provider-specific environment variables
    * This is now minimal - most env building is in the adapters
    */
-  private buildProviderEnvironment(sessionId: string, sessionPath: string, usingContainer: boolean): Record<string, string> {
+  private buildProviderEnvironment(
+    sessionId: string,
+    sessionPath: string,
+    usingContainer: boolean
+  ): Record<string, string> {
     const env: Record<string, string> = {
       ...(this.commandEnv ?? {}),
       AGLIT_SESSION_ID: sessionId,
@@ -195,7 +220,7 @@ export class ProviderCliHandler extends BaseCommandHandler {
       AGLIT_SESSION_PATH_OVERRIDE: sessionPath,
       AGLIT_CLI_SOURCE: 'aglit-cli',
       // Run terminal commands inline (in the same terminal) instead of opening a new window
-      AGLIT_CLI_INLINE: '1'
+      AGLIT_CLI_INLINE: '1',
     };
 
     // Provider-specific environment is now built by adapters in the service layer

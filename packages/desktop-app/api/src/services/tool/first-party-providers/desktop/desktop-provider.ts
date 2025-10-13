@@ -1,0 +1,179 @@
+import { CallToolResult } from '@aglit-ai/types';
+import { injectable } from 'tsyringe';
+import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
+import { DesktopService } from './desktop-service';
+import { DesktopTool } from './types';
+
+// Import all desktop tools
+import { ScreenshotTool } from './tools/screenshot';
+import { StartRecordingTool } from './tools/start-recording';
+import { StopRecordingTool } from './tools/stop-recording';
+import { ClickTool } from './tools/click';
+import { TypeTool } from './tools/type';
+import { MoveCursorTool } from './tools/move-cursor';
+import { GetDisplaysTool } from './tools/get-displays';
+import { GetCursorPositionTool } from './tools/get-cursor-position';
+
+/**
+ * Desktop Provider - Provides desktop automation tools
+ */
+@injectable()
+export class DesktopProvider {
+  name = 'desktop';
+  requiresAuth = false;
+  private tools: Map<string, DesktopTool> = new Map();
+  private desktopService: DesktopService;
+
+  constructor() {
+    // Initialize desktop service
+    this.desktopService = new DesktopService();
+
+    // Register all desktop tools
+    this.registerTools([
+      ScreenshotTool,
+      StartRecordingTool,
+      StopRecordingTool,
+      ClickTool,
+      TypeTool,
+      MoveCursorTool,
+      GetDisplaysTool,
+      GetCursorPositionTool,
+    ]);
+
+    console.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);
+  }
+
+  /**
+   * Register desktop tools dynamically from tool classes
+   */
+  private registerTools(toolClasses: any[]) {
+    for (const ToolClass of toolClasses) {
+      try {
+        console.log(
+          `🖥️  [DesktopProvider] Attempting to register tool class:`,
+          ToolClass?.name || 'undefined'
+        );
+        if (!ToolClass) {
+          throw new Error('Tool class is undefined');
+        }
+
+        // Create tool instance with desktop service
+        const tool = new ToolClass(this.desktopService);
+
+        // Validate that tool implements the DesktopTool interface properly
+        if (
+          !tool.id ||
+          !tool.name ||
+          !tool.description ||
+          !tool.inputSchema ||
+          typeof tool.execute !== 'function'
+        ) {
+          throw new Error(
+            `Tool ${ToolClass.name} does not implement DesktopTool interface properly. Missing: ${[
+              !tool.id && 'id',
+              !tool.name && 'name',
+              !tool.description && 'description',
+              !tool.inputSchema && 'inputSchema',
+              typeof tool.execute !== 'function' && 'execute method',
+            ]
+              .filter(Boolean)
+              .join(', ')}`
+          );
+        }
+
+        this.tools.set(tool.id, tool);
+        console.log(`✅ [DesktopProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
+      } catch (error) {
+        console.error(`❌ [DesktopProvider] Failed to register tool ${ToolClass.name}:`, error);
+        throw error; // Fail fast - don't allow improperly implemented tools
+      }
+    }
+  }
+
+  async callTool(
+    toolName: string,
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    try {
+      // Check macOS compatibility at the provider level
+      if (process.platform !== 'darwin') {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: '❌ **Error**: Desktop automation tools are only available on macOS systems.',
+            },
+          ],
+          isError: true,
+        };
+      }
+
+      // Dynamic tool lookup and execution
+      const tool = this.tools.get(toolName);
+      if (!tool) {
+        throw new Error(`Unknown desktop tool: ${toolName}`);
+      }
+
+      // Validate arguments using tool's validation method
+      tool.validateArgs?.(args);
+
+      console.log(`🖥️  [DesktopProvider] Executing tool: ${tool.name}`);
+
+      // Execute the tool
+      return await tool.execute(args);
+    } catch (error) {
+      console.error(`❌ [DesktopProvider] Error in ${toolName}:`, error);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `❌ **Error executing ${toolName}**: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
+        isError: true,
+      };
+    }
+  }
+
+  // ToolProvider interface implementation
+  getTools(): ProviderTool[] {
+    return Array.from(this.tools.values()).map(tool => ({
+      id: tool.id,
+      name: tool.name,
+      displayName: tool.displayName,
+      description: tool.description,
+      shortDescription:
+        tool.shortDescription ||
+        (tool.description.length > 100
+          ? `${tool.description.substring(0, 97)}...`
+          : tool.description),
+      categories: tool.categories || ['Desktop'],
+      providerId: 'desktop',
+      requiresAuth: this.requiresAuth,
+      autoExecute: tool.autoExecute,
+      inputSchema: tool.inputSchema as any,
+    }));
+  }
+
+  async executeTool(
+    toolName: string,
+    args: Record<string, any>,
+    userConnection?: any,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    return await this.callTool(toolName, args, context);
+  }
+
+  /**
+   * Cleanup method - called on shutdown
+   */
+  async cleanup(): Promise<void> {
+    console.log(`🧹 [DesktopProvider] Cleaning up desktop resources`);
+    try {
+      await this.desktopService.cleanupAllRecordings();
+    } catch (error) {
+      console.error(`❌ [DesktopProvider] Cleanup error:`, error);
+    }
+  }
+}

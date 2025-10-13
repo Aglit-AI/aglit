@@ -276,12 +276,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       res.json({ success: true, result });
     } catch (error: any) {
       console.error('Approve pending tool error:', error);
-      res
-        .status(404)
-        .json({
-          success: false,
-          error: error instanceof Error ? error.message : 'Pending approval not found',
-        });
+      res.status(404).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Pending approval not found',
+      });
     }
   };
 
@@ -297,12 +295,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       res.json({ success: true });
     } catch (error: any) {
       console.error('Reject pending tool error:', error);
-      res
-        .status(404)
-        .json({
-          success: false,
-          error: error instanceof Error ? error.message : 'Pending approval not found',
-        });
+      res.status(404).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Pending approval not found',
+      });
     }
   };
 
@@ -1128,7 +1124,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
     }
   };
 
-  const ansiRegex = /[\u001B\u009B][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
+  const ansiRegex = /[\u001B\u009B][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g; // eslint-disable-line no-control-regex
 
   const stripAnsi = (value: string): string => value.replace(ansiRegex, '');
 

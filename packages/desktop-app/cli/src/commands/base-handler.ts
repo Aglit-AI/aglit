@@ -183,7 +183,7 @@ export abstract class BaseCommandHandler {
   protected initial: string | undefined;
   protected debug: boolean;
   protected sessionId: string | undefined;
-  private readonly initialSessionId: string | undefined;
+  protected readonly initialSessionId: string | undefined;
   protected headless: boolean;
   protected providerArgs: string[];
   protected provider?: string;
@@ -1454,7 +1454,14 @@ export abstract class BaseCommandHandler {
       await this.prepareContainerExecution(request.agentId);
     }
     const service = await this.getProviderInvocationServiceInstance();
-    const handle = await service.startInvocation(request);
+    let handle: ProviderInvocationHandle;
+    try {
+      handle = await service.startInvocation(request);
+      this.pendingWarmReservation = null;
+    } catch (error) {
+      await this.releaseWarmReservation(true);
+      throw error;
+    }
 
     if (options.onStdout) {
       handle.stdout.on('data', (chunk: string | Buffer) => {
@@ -1823,7 +1830,7 @@ export abstract class BaseCommandHandler {
     // If resuming a session, validate that the folder exists first (without creating it)
     const systemPrompt = (await this.getAgentConfig(agentId)).systemPrompt || '';
 
-    if (this.sessionId) {
+    if (this.sessionId && this.initialSessionId) {
       const sessionPath = this.getSessionPath(agentId, sessionId, false);
       if (!fs.existsSync(sessionPath)) {
         throw new Error(
