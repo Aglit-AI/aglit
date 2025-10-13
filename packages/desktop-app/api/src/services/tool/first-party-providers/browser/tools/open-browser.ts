@@ -9,9 +9,7 @@ import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
  */
 @injectable()
 export class OpenBrowserTool extends BaseBrowserTool {
-  constructor(
-    @inject('BrowserService') browserService: BrowserService
-  ) {
+  constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
@@ -39,7 +37,6 @@ export class OpenBrowserTool extends BaseBrowserTool {
     return 'system';
   }
 
-
   get inputSchema() {
     return {
       type: 'object' as const,
@@ -51,20 +48,23 @@ export class OpenBrowserTool extends BaseBrowserTool {
         // },
         url: {
           type: 'string',
-          description: 'URL to navigate to immediately after opening browser. This field is required.'
+          description:
+            'URL to navigate to immediately after opening browser. This field is required.',
         },
         startInFocus: {
           type: 'boolean',
-          description: 'Launch the browser window in the foreground. Set to false for background automation to avoid distracting the user (recommended for AI agents). Defaults to true.',
-          default: true
+          description:
+            'Launch the browser window in the foreground. Set to false for background automation to avoid distracting the user (recommended for AI agents). Defaults to true.',
+          default: true,
         },
         displayNumber: {
           type: 'number',
-          description: 'Which display/screen to open the browser on (0 = primary, 1 = secondary, etc.)',
-          default: 0
-        }
+          description:
+            'Which display/screen to open the browser on (0 = primary, 1 = secondary, etc.)',
+          default: 0,
+        },
       },
-      required: ['url']
+      required: ['url'],
     };
   }
 
@@ -72,8 +72,12 @@ export class OpenBrowserTool extends BaseBrowserTool {
     // Basic validation - no specific requirements for opening browser
   }
 
-  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
-    const sessionId = args.sessionId || context?.sessionId || this.browserService.generateSessionId();
+  protected async executeWithBrowser(
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<BrowserToolRunResult> {
+    const sessionId =
+      args.sessionId || context?.sessionId || this.browserService.generateSessionId();
 
     try {
       const options: BrowserSecurityOptions = {
@@ -82,7 +86,7 @@ export class OpenBrowserTool extends BaseBrowserTool {
         browserProfileId: args.browserProfileId,
         runtime: 'chromium',
         startInFocus: args.startInFocus !== undefined ? Boolean(args.startInFocus) : true,
-        displayNumber: args.displayNumber
+        displayNumber: args.displayNumber,
       };
 
       console.log(`🚀 [OpenBrowser] Creating browser session: ${sessionId}`);
@@ -96,19 +100,20 @@ export class OpenBrowserTool extends BaseBrowserTool {
       // Check if session already exists and clear its data for a fresh start
       const existingSession = this.browserService.getSession(sessionId);
       if (existingSession) {
-        console.log(`🧹 [OpenBrowser] Session ${sessionId} already exists, clearing old data for fresh start`);
+        console.log(
+          `🧹 [OpenBrowser] Session ${sessionId} already exists, clearing old data for fresh start`
+        );
         try {
           await this.browserService.clearSessionData(sessionId, agentId);
         } catch (clearError) {
-          console.warn(`⚠️ [OpenBrowser] Failed to clear session data, continuing anyway:`, clearError);
+          console.warn(
+            `⚠️ [OpenBrowser] Failed to clear session data, continuing anyway:`,
+            clearError
+          );
         }
       }
 
-      const session = await this.browserService.getOrCreateSession(
-        sessionId,
-        options,
-        agentId
-      );
+      const session = await this.browserService.getOrCreateSession(sessionId, options, agentId);
 
       // Navigate to URL if provided (wait for navigation to capture data)
       let navigationText = '';
@@ -119,7 +124,7 @@ export class OpenBrowserTool extends BaseBrowserTool {
           // Wait for navigation to complete before returning
           await session.page.goto(args.url, {
             waitUntil: 'commit', // Fast - just wait for navigation to commit
-            timeout: options.timeoutMs
+            timeout: options.timeoutMs,
           });
 
           const title = await session.page.title();
@@ -127,14 +132,30 @@ export class OpenBrowserTool extends BaseBrowserTool {
           navigationText = `\n\nNavigated to: ${args.url}\nTitle: ${title}`;
 
           // Background capture is automatically triggered by browser provider after tool execution
-
         } catch (navError) {
           console.error(`❌ [OpenBrowser] Navigation error: ${navError}`);
           navigationText = `\n\n⚠️ Failed to navigate to ${args.url}: ${navError instanceof Error ? navError.message : navError}`;
         }
       }
 
-      const { metadata, preview: metadataPreview } = await this.browserService.getMetadataWithPreview(session.sessionId);
+      let currentUrl: string;
+      try {
+        currentUrl = session.page.url();
+      } catch {
+        currentUrl = args.url || '';
+      }
+
+      let title: string;
+      try {
+        title = await session.page.title();
+      } catch {
+        title = 'Browser Session';
+      }
+      const { metadata, preview: metadataPreview } =
+        await this.browserService.getLightweightMetadata(session.sessionId, {
+          url: currentUrl,
+          title,
+        });
 
       const baseText = `🎯 Browser session opened successfully!
 
@@ -146,10 +167,12 @@ export class OpenBrowserTool extends BaseBrowserTool {
       }
 
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: contentText
-        }],
+        content: [
+          {
+            type: 'text',
+            text: contentText,
+          },
+        ],
         isError: false,
         metadata,
         _meta: {
@@ -157,31 +180,31 @@ export class OpenBrowserTool extends BaseBrowserTool {
           sessionId,
           agentId: session.agentId,
           wasExistingSession: !!existingSession,
-          startInFocus: options.startInFocus
-        }
+          startInFocus: options.startInFocus,
+        },
       };
 
       return {
         result,
         sessionId,
-        captureUrl: args.url || session.page.url()
+        captureUrl: args.url || session.page.url(),
       };
-
     } catch (error) {
       console.error(`❌ [OpenBrowser] Error: ${error}`);
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `Error opening browser: ${error instanceof Error ? error.message : error}`
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `Error opening browser: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
+        isError: true,
       };
       return {
         result,
         sessionId,
-        skipAutomaticCapture: true
+        skipAutomaticCapture: true,
       };
     }
   }
-
 }

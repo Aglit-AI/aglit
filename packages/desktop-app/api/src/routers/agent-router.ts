@@ -1206,13 +1206,25 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
 
       const normalizedProvider = provider === 'codex' ? 'codex' : 'claude';
       const normalizedModel = typeof model === 'string' && model.trim() ? model.trim() : null;
+      let agentVersion: string | number | null = null;
+
+      try {
+        const agentConfig = await agentManagementService.getAgent(agentId);
+        agentVersion = agentConfig?.version ?? null;
+      } catch (versionError) {
+        console.warn(
+          `⚠️ [AgentRouter] Failed to resolve agent version for ${agentId}:`,
+          versionError
+        );
+      }
 
       let warmRecord: any = null;
       try {
         warmRecord = await warmSessionManager.reserveWarmSession(
           agentId,
           normalizedProvider,
-          normalizedModel
+          normalizedModel,
+          agentVersion
         );
       } catch (warmError) {
         console.warn(
@@ -1222,11 +1234,15 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       }
 
       if (warmRecord) {
+        if (warmRecord.agentVersion !== undefined) {
+          agentVersion = warmRecord.agentVersion ?? null;
+        }
         res.json({
           success: true,
           sessionId: warmRecord.sessionId,
           provider: warmRecord.provider,
           model: warmRecord.model ?? null,
+          agentVersion,
         });
         return;
       }

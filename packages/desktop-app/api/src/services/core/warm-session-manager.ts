@@ -100,7 +100,7 @@ export class WarmSessionManager {
     try {
       const agent = await service.getAgent(agentId);
       const version =
-        agent?.version ?? null ?? service.getAgentVersionHistory(agentId)?.currentVersion ?? null;
+        agent?.version ?? service.getAgentVersionHistory(agentId)?.currentVersion ?? null;
       this.agentVersionCache.set(agentId, version ?? null);
       return version ?? null;
     } catch {
@@ -491,7 +491,10 @@ export class WarmSessionManager {
     this.scheduleExpiry(record);
   }
 
-  private async createWarmSession(agentId: string): Promise<WarmSessionRecord> {
+  private async createWarmSession(
+    agentId: string,
+    agentVersion?: string | number | null
+  ): Promise<WarmSessionRecord> {
     const sessionId = crypto.randomUUID();
     const provider: 'claude' | 'codex' = 'claude';
     const model: string | null = null;
@@ -506,21 +509,34 @@ export class WarmSessionManager {
       createdAt: now,
       updatedAt: now,
       prewarmed: true,
+      agentVersion: agentVersion ?? null,
     };
 
     await fs.writeFile(sessionConfigPath, JSON.stringify(sessionConfig, null, 2), 'utf-8');
 
     const backend = await this.containerManager.getBackend();
-    const containerSession = await backend.createSession(agentId, sessionId, sessionPath, {
-      executionMode: 'container',
-      workingDirectory: sessionPath,
-    });
+    const containerSession = await backend.createSession(
+      agentId,
+      sessionId,
+      sessionPath,
+      {
+        executionMode: 'container',
+        workingDirectory: sessionPath,
+      },
+      undefined,
+      undefined,
+      agentVersion ?? null
+    );
 
     containerSession.isActive = false;
+    containerSession.agentVersion = agentVersion ?? null;
+    const agentVersionKey = this.normalizeAgentVersion(agentVersion);
 
     const record: WarmSessionRecord = {
       sessionId,
       agentId,
+      agentVersion: agentVersion ?? null,
+      agentVersionKey,
       provider,
       model,
       container: containerSession,
@@ -534,7 +550,7 @@ export class WarmSessionManager {
     void this.prewarmProviderResources(record);
 
     console.log(
-      `🧊 [WarmSessionManager] Prewarmed container ${containerSession.containerId} (runtime: ${containerSession.runtime}) for agent ${agentId}`
+      `🧊 [WarmSessionManager] Prewarmed container ${containerSession.containerId} (runtime: ${containerSession.runtime}) for agent ${agentId} (version ${agentVersionKey})`
     );
 
     return record;
@@ -581,7 +597,11 @@ export class WarmSessionManager {
     this.activeSessions.delete(record.sessionId);
     try {
       const backend = await this.containerManager.getBackend(record.runtime);
-      await backend.destroySession(record.agentId, record.sessionId);
+      await backend.destroySession(
+        record.agentId,
+        record.sessionId,
+        record.agentVersion ?? undefined
+      );
     } catch (error) {
       console.warn('⚠️ [WarmSessionManager] Failed to destroy warm container:', error);
     } finally {

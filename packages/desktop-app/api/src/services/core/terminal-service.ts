@@ -36,6 +36,7 @@ export interface TerminalSession {
   commandHistory: CommandHistoryEntry[];
   environmentVariables: Record<string, string>;
   agentId?: string;
+  agentVersion?: string | number | null;
   createdAt: Date;
   lastActivity: Date;
   isActive: boolean;
@@ -777,6 +778,7 @@ export class TerminalService {
     // Security override: Force isolation for Session Sandbox profile
     let resolvedWorkingDirectory: string | undefined;
     let agentSessionDir: string | undefined;
+    let resolvedAgentVersion: string | number | null | undefined;
 
     if (profileId === DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX) {
       const sessionWorkspace = this.storageManager.getFullFilePath(
@@ -801,6 +803,7 @@ export class TerminalService {
             const agentManagementService =
               container.resolve<AgentManagementService>('AgentManagementService');
             const agentConfig = await agentManagementService.getAgent(agentId);
+            resolvedAgentVersion = agentConfig?.version ?? null;
             const startDirectory = agentConfig?.startDirectory;
             if (startDirectory) {
               resolvedWorkingDirectory = this.normalizePath(startDirectory, process.cwd());
@@ -886,6 +889,7 @@ export class TerminalService {
         commandHistory: [],
         environmentVariables: mergedEnv,
         agentId,
+        agentVersion: resolvedAgentVersion ?? null,
         createdAt: new Date(),
         lastActivity: new Date(),
         isActive: true,
@@ -915,12 +919,19 @@ export class TerminalService {
 
       if (executionMode === 'container') {
         try {
-          const warmContainer = await this.warmSessionManager.claimSession(sessionId, agentId);
+          const warmContainer = await this.warmSessionManager.claimSession(
+            sessionId,
+            agentId,
+            resolvedAgentVersion ?? null
+          );
           if (warmContainer) {
             warmContainer.isActive = true;
             warmContainer.workingDirectory = session.workingDirectory;
             session.containerSession = warmContainer;
             options.containerRuntime = warmContainer.runtime;
+            if (warmContainer.agentVersion !== undefined) {
+              session.agentVersion = warmContainer.agentVersion;
+            }
             console.log(
               `${this.runtimeEmoji(warmContainer.runtime)} [TerminalService] Adopted pre-warmed container ${warmContainer.containerId} for session ${sessionId}`
             );
@@ -964,7 +975,8 @@ export class TerminalService {
             session.workingDirectory,
             options,
             options.profileId,
-            profileVersion
+            profileVersion,
+            session.agentVersion ?? null
           );
           session.containerSession.runtime = backend.name;
           options.containerRuntime = backend.name;
@@ -1883,10 +1895,16 @@ This README is generated once per session and provides guidance for analyzing te
           console.log(
             `${this.runtimeEmoji(containerRuntime)} [TerminalService] Destroyed container: ${session.containerSession.containerId}`
           );
-          await this.warmSessionManager.notifySessionDestroyed(session.agentId);
+          await this.warmSessionManager.notifySessionDestroyed(
+            session.agentId,
+            session.agentVersion ?? null
+          );
         }
       } else {
-        await this.warmSessionManager.notifySessionDestroyed(session.agentId);
+        await this.warmSessionManager.notifySessionDestroyed(
+          session.agentId,
+          session.agentVersion ?? null
+        );
       }
 
       // Clean up session sandbox (legacy)

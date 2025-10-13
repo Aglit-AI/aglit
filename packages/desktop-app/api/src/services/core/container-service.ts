@@ -800,7 +800,6 @@ export class PodmanContainerBackend implements ContainerBackend {
             normalizedDecoded === expectedAgentVersionKey ||
             (!labelVersionValue && expectedAgentVersionKey === 'latest');
           if (!matchesVersion) {
-            extras.push(name);
             continue;
           }
 
@@ -1527,7 +1526,9 @@ export class PodmanContainerBackend implements ContainerBackend {
     record.referenceCount = Math.max(0, record.referenceCount - 1);
 
     if (record.referenceCount === 0) {
-      await this.destroyAgentContainer(record.agentId, record.agentVersion);
+      console.log(
+        `🫙 [PodmanBackend] Session ${sessionId} released; container ${record.containerId} remains available for agent ${record.agentId} (version ${record.agentVersionKey})`
+      );
     }
   }
 
@@ -1579,7 +1580,9 @@ export class PodmanContainerBackend implements ContainerBackend {
 
     record.referenceCount = Math.max(0, record.referenceCount - 1);
     if (record.referenceCount === 0) {
-      await this.destroyAgentContainer(record.agentId, record.agentVersion);
+      console.log(
+        `🫙 [PodmanBackend] Agent container ${record.containerId} retained idle for ${agentId} (version ${record.agentVersionKey})`
+      );
     }
   }
 

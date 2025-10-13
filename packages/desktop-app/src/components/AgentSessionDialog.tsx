@@ -2813,29 +2813,71 @@ export function AgentSessionDialog({
           if (event.type === 'message_added') {
             // Codex sends separate message events for each reasoning step
             console.log('💬 [AgentSessionDialog] New message added:', event.message);
+            let resolvedTargetIndex: number | null = null;
             setCurrentSession(prev => {
               if (!prev) return prev;
               const messages = prev.messages ? [...prev.messages] : [];
 
-              if (
-                effectiveProvider === 'claude' &&
-                claudeLastCompletedMessageIndex !== null &&
-                claudeLastCompletedMessageIndex >= 0 &&
-                claudeLastCompletedMessageIndex < messages.length &&
-                messages[claudeLastCompletedMessageIndex]?.role === 'assistant'
-              ) {
-                messages[claudeLastCompletedMessageIndex] = {
-                  ...messages[claudeLastCompletedMessageIndex],
-                  content: event.message.content,
-                  timestamp: new Date(event.message.timestamp),
-                };
-                claudeLastCompletedMessageIndex = null;
+              if (effectiveProvider === 'claude') {
+                if (
+                  claudeLastCompletedMessageIndex !== null &&
+                  claudeLastCompletedMessageIndex >= 0 &&
+                  claudeLastCompletedMessageIndex < messages.length &&
+                  messages[claudeLastCompletedMessageIndex]?.role === 'assistant'
+                ) {
+                  resolvedTargetIndex = claudeLastCompletedMessageIndex;
+                } else if (
+                  claudeActiveMessageIndex !== null &&
+                  claudeActiveMessageIndex >= 0 &&
+                  claudeActiveMessageIndex < messages.length &&
+                  messages[claudeActiveMessageIndex]?.role === 'assistant'
+                ) {
+                  resolvedTargetIndex = claudeActiveMessageIndex;
+                } else {
+                  const lastAssistantIndex = [...messages]
+                    .reverse()
+                    .findIndex(msg => msg?.role === 'assistant');
+                  if (lastAssistantIndex !== -1) {
+                    resolvedTargetIndex = messages.length - 1 - lastAssistantIndex;
+                  }
+                }
 
-                return {
-                  ...prev,
-                  messages,
-                  lastActivity: new Date(),
-                };
+                if (
+                  resolvedTargetIndex !== null &&
+                  resolvedTargetIndex >= 0 &&
+                  resolvedTargetIndex < messages.length &&
+                  messages[resolvedTargetIndex]?.role === 'assistant'
+                ) {
+                  messages[resolvedTargetIndex] = {
+                    ...messages[resolvedTargetIndex],
+                    content: event.message.content,
+                    timestamp: new Date(event.message.timestamp),
+                  };
+
+                  return {
+                    ...prev,
+                    messages,
+                    lastActivity: new Date(),
+                  };
+                }
+              }
+
+              if (effectiveProvider === 'claude' && resolvedTargetIndex === null) {
+                const lastIndex = messages.length - 1;
+                if (lastIndex >= 0 && messages[lastIndex]?.role === 'assistant') {
+                  resolvedTargetIndex = lastIndex;
+                  messages[lastIndex] = {
+                    ...messages[lastIndex],
+                    content: event.message.content,
+                    timestamp: new Date(event.message.timestamp),
+                  };
+
+                  return {
+                    ...prev,
+                    messages,
+                    lastActivity: new Date(),
+                  };
+                }
               }
 
               // Add the new message to the list
@@ -2844,6 +2886,7 @@ export function AgentSessionDialog({
                 content: event.message.content,
                 timestamp: new Date(event.message.timestamp),
               });
+              resolvedTargetIndex = messages.length - 1;
 
               return {
                 ...prev,
@@ -2852,7 +2895,10 @@ export function AgentSessionDialog({
               };
             });
             if (effectiveProvider === 'claude') {
-              claudeLastCompletedMessageIndex = null;
+              if (resolvedTargetIndex !== null && resolvedTargetIndex >= 0) {
+                claudeLastCompletedMessageIndex = resolvedTargetIndex;
+              }
+              claudeActiveMessageIndex = null;
             }
             return;
           }

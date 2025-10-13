@@ -126,7 +126,10 @@ export class NavigateTool extends BaseBrowserTool {
       console.log(`✅ [Navigate] Navigation completed: ${title}`);
 
       const { metadata, preview: metadataPreview } =
-        await this.browserService.getMetadataWithPreview(session.sessionId);
+        await this.browserService.getLightweightMetadata(session.sessionId, {
+          url: currentUrl,
+          title,
+        });
       const stats = metadata.sessionStats;
       const consoleErrorCount =
         metadata.pageOverview?.activity?.consoleLogs?.filter((log: any) => log.type === 'error')
@@ -242,7 +245,10 @@ export class NavigateTool extends BaseBrowserTool {
           console.log(`✅ [Navigate] Navigation completed after reopening: ${title}`);
 
           const { metadata, preview: metadataPreview } =
-            await this.browserService.getMetadataWithPreview(newSession.sessionId);
+            await this.browserService.getLightweightMetadata(newSession.sessionId, {
+              url: currentUrl,
+              title,
+            });
           const stats = metadata.sessionStats;
           const consoleErrorCount =
             metadata.pageOverview?.activity?.consoleLogs?.filter((log: any) => log.type === 'error')
