@@ -1174,7 +1174,7 @@ export function SessionViewerDialog({
   }, [liveStreamModalId, modalStream]);
 
   const filteredToolScreens = useMemo<SessionScreenCard[]>(
-    () => toolActivityScreens.filter(screen => screen.kind !== 'browser'),
+    () => toolActivityScreens,
     [toolActivityScreens]
   );
 

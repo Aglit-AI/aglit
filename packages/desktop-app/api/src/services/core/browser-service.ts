@@ -104,6 +104,12 @@ export interface BrowserSessionPathDetails {
   consoleLogsPath: string;
   pageMetadataPath: string;
   userActionsPath: string;
+  hostSessionPath?: string;
+  hostScreenshotPath?: string;
+  hostNetworkRequestsPath?: string;
+  hostConsoleLogsPath?: string;
+  hostPageMetadataPath?: string;
+  hostUserActionsPath?: string;
 }
 
 export interface BrowserCapturePathDetails {
@@ -113,6 +119,11 @@ export interface BrowserCapturePathDetails {
   networkRequestsPath: string;
   consoleLogsPath: string;
   pageMetadataPath: string;
+  hostCapturePath?: string;
+  hostScreenshotPath?: string;
+  hostNetworkRequestsPath?: string;
+  hostConsoleLogsPath?: string;
+  hostPageMetadataPath?: string;
 }
 
 export interface BrowserToolMetadata {
@@ -137,10 +148,14 @@ export interface BrowserToolMetadata {
     capture?: BrowserCapturePathDetails;
   };
   capturePath?: string;
+  hostCapturePath?: string;
   screenshotPath?: string;
+  hostScreenshotPath?: string;
   indexHtmlPath?: string;
   networkRequestsPath?: string;
+  hostNetworkRequestsPath?: string;
   consoleLogsPath?: string;
+  hostConsoleLogsPath?: string;
 }
 
 @injectable()
@@ -4084,13 +4099,39 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
+    const hostScreenshotPath = path.join(sessionPath, 'screenshot.png');
+    const hostNetworkPath = path.join(sessionPath, 'network-requests');
+    const hostConsolePath = path.join(sessionPath, 'console-logs.json');
+    const hostMetadataPath = path.join(sessionPath, 'page-metadata.json');
+    const hostActionsPath = path.join(sessionPath, 'user-actions.json');
+
+    const containerSessionPath = this.resolveContainerPath(sessionPath) ?? sessionPath;
+    const containerScreenshotPath =
+      this.resolveContainerPath(hostScreenshotPath) ?? hostScreenshotPath;
+    const containerNetworkPath = this.resolveContainerPath(hostNetworkPath) ?? hostNetworkPath;
+    const containerConsolePath = this.resolveContainerPath(hostConsolePath) ?? hostConsolePath;
+    const containerMetadataPath = this.resolveContainerPath(hostMetadataPath) ?? hostMetadataPath;
+    const containerActionsPath = this.resolveContainerPath(hostActionsPath) ?? hostActionsPath;
+
     const sessionPaths: BrowserSessionPathDetails = {
-      sessionPath,
-      screenshotPath: path.join(sessionPath, 'screenshot.png'),
-      networkRequestsPath: path.join(sessionPath, 'network-requests'),
-      consoleLogsPath: path.join(sessionPath, 'console-logs.json'),
-      pageMetadataPath: path.join(sessionPath, 'page-metadata.json'),
-      userActionsPath: path.join(sessionPath, 'user-actions.json'),
+      sessionPath: containerSessionPath,
+      screenshotPath: containerScreenshotPath,
+      networkRequestsPath: containerNetworkPath,
+      consoleLogsPath: containerConsolePath,
+      pageMetadataPath: containerMetadataPath,
+      userActionsPath: containerActionsPath,
+      hostSessionPath: sessionPath,
+      hostScreenshotPath,
+      hostNetworkRequestsPath: hostNetworkPath,
+      hostConsoleLogsPath: hostConsolePath,
+      hostPageMetadataPath: hostMetadataPath,
+      hostUserActionsPath: hostActionsPath,
+      sharedSessionPath: this.toSharedPath(sessionPath),
+      sharedScreenshotPath: this.toSharedPath(hostScreenshotPath),
+      sharedNetworkRequestsPath: this.toSharedPath(hostNetworkPath),
+      sharedConsoleLogsPath: this.toSharedPath(hostConsolePath),
+      sharedPageMetadataPath: this.toSharedPath(hostMetadataPath),
+      sharedUserActionsPath: this.toSharedPath(hostActionsPath),
     };
 
     let capturePaths: BrowserCapturePathDetails | undefined;
@@ -4186,7 +4227,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
       userActionsPath: path.join(sessionPath, 'user-actions.json'),
     };
 
-    const capturePath = options?.capturePath;
+    const hostCapturePath = options?.capturePath ?? undefined;
+    const capturePath = hostCapturePath
+      ? (this.resolveContainerPath(hostCapturePath) ?? hostCapturePath)
+      : undefined;
     const metadata: BrowserToolMetadata = {
       sessionId,
       agentId: session.agentId,
@@ -4220,13 +4264,47 @@ Remember: This data persists until the browser session is closed. Use it to unde
               networkRequestsPath: path.join(capturePath, 'network-requests'),
               consoleLogsPath: path.join(capturePath, 'console-logs.json'),
               pageMetadataPath: path.join(capturePath, 'page-metadata.json'),
+              hostCapturePath: hostCapturePath ?? undefined,
+              hostScreenshotPath: hostCapturePath
+                ? path.join(hostCapturePath, 'screenshot.png')
+                : undefined,
+              hostNetworkRequestsPath: hostCapturePath
+                ? path.join(hostCapturePath, 'network-requests')
+                : undefined,
+              hostConsoleLogsPath: hostCapturePath
+                ? path.join(hostCapturePath, 'console-logs.json')
+                : undefined,
+              hostPageMetadataPath: hostCapturePath
+                ? path.join(hostCapturePath, 'page-metadata.json')
+                : undefined,
+              sharedCapturePath: hostCapturePath ? this.toSharedPath(hostCapturePath) : undefined,
+              sharedScreenshotPath: hostCapturePath
+                ? this.toSharedPath(path.join(hostCapturePath, 'screenshot.png'))
+                : undefined,
+              sharedNetworkRequestsPath: hostCapturePath
+                ? this.toSharedPath(path.join(hostCapturePath, 'network-requests'))
+                : undefined,
+              sharedConsoleLogsPath: hostCapturePath
+                ? this.toSharedPath(path.join(hostCapturePath, 'console-logs.json'))
+                : undefined,
+              sharedPageMetadataPath: hostCapturePath
+                ? this.toSharedPath(path.join(hostCapturePath, 'page-metadata.json'))
+                : undefined,
             }
           : undefined,
       },
       capturePath,
+      hostCapturePath,
+      sharedCapturePath: hostCapturePath ? this.toSharedPath(hostCapturePath) : undefined,
       screenshotPath: sessionPaths.screenshotPath,
+      hostScreenshotPath,
+      sharedScreenshotPath: sessionPaths.sharedScreenshotPath,
+      sharedNetworkRequestsPath: sessionPaths.sharedNetworkRequestsPath,
       networkRequestsPath: sessionPaths.networkRequestsPath,
+      hostNetworkRequestsPath,
       consoleLogsPath: sessionPaths.consoleLogsPath,
+      hostConsoleLogsPath,
+      sharedConsoleLogsPath: sessionPaths.sharedConsoleLogsPath,
     };
 
     return metadata;
@@ -4239,6 +4317,45 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const metadata = await this.buildQuickToolMetadata(sessionId, options);
     const preview = this.formatMetadataPreview(metadata);
     return { metadata, preview };
+  }
+
+  resolveContainerPath(hostPath: string | null | undefined): string | null {
+    if (!hostPath) {
+      return null;
+    }
+
+    const normalizedHost = path.resolve(hostPath);
+    const userDataRoot = path.resolve(this.storageManager.userDataPath);
+
+    if (!normalizedHost.startsWith(userDataRoot)) {
+      return null;
+    }
+
+    const relative = path
+      .relative(userDataRoot, normalizedHost)
+      .split(path.sep)
+      .filter(Boolean)
+      .join(path.posix.sep);
+
+    return path.posix.join('/workspace/.aglit-ai', relative);
+  }
+
+  resolveHostPath(containerPath: string | null | undefined): string | null {
+    if (!containerPath) {
+      return null;
+    }
+
+    const normalized = containerPath.replace(/\\/g, '/');
+    const prefixes = ['/workspace/.aglit-ai', '/home/aglit/.aglit-ai'];
+
+    for (const prefix of prefixes) {
+      if (normalized.startsWith(prefix)) {
+        const relative = normalized.slice(prefix.length);
+        return path.join(this.storageManager.userDataPath, relative);
+      }
+    }
+
+    return null;
   }
 
   private sanitizeHumanReadableContent(value?: string | null): string | undefined {
