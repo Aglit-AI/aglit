@@ -10,9 +10,7 @@ import { BrowserService } from '../../../../core/browser-service';
  */
 @injectable()
 export class TypeTool extends BaseBrowserTool {
-  constructor(
-    @inject('BrowserService') browserService: BrowserService
-  ) {
+  constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
@@ -50,26 +48,27 @@ export class TypeTool extends BaseBrowserTool {
       properties: {
         text: {
           type: 'string',
-          description: 'Text to type into the currently focused element. Supports escape sequences like \\n for Enter, \\t for Tab'
+          description:
+            'Text to type into the currently focused element. Supports escape sequences like \\n for Enter, \\t for Tab',
         },
         pressEnter: {
           type: 'boolean',
           description: 'Whether to press Enter after typing',
-          default: false
+          default: false,
         },
         specialKeys: {
           type: 'array',
           description: 'Additional special keys to press after typing (e.g., ["Tab", "Escape"])',
           items: { type: 'string' },
-          default: []
+          default: [],
         },
         waitAfter: {
           type: 'number',
           description: 'Milliseconds to wait after typing (for form validation)',
-          default: 1000
+          default: 1000,
         },
       },
-      required: ['text']
+      required: ['text'],
     };
   }
 
@@ -83,7 +82,10 @@ export class TypeTool extends BaseBrowserTool {
     }
   }
 
-  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+  protected async executeWithBrowser(
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<BrowserToolRunResult> {
     let sessionId: string | undefined;
 
     try {
@@ -99,11 +101,13 @@ export class TypeTool extends BaseBrowserTool {
           ? `Browser session not found: ${requestedSessionId}.`
           : 'No active browser session found for this agent.';
         const result: CallToolResult = {
-          content: [{
-            type: 'text',
-            text: `❌ ${missingIdText} Use \`navigate\` or \`open_browser\` to create a session before typing.`
-          }],
-          isError: true
+          content: [
+            {
+              type: 'text',
+              text: `❌ ${missingIdText} Use \`navigate\` or \`open_browser\` to create a session before typing.`,
+            },
+          ],
+          isError: true,
         };
         return { result, skipAutomaticCapture: true };
       }
@@ -113,14 +117,10 @@ export class TypeTool extends BaseBrowserTool {
       console.log(`⌨️ [Type] Typing text: "${args.text}" (session: ${sessionId})`);
 
       // Perform the typing using enhanced method
-      const typeResult = await this.browserService.typeWithSpecialKeys(
-        sessionId,
-        args.text,
-        {
-          pressEnter: args.pressEnter || false,
-          specialKeys: args.specialKeys || []
-        }
-      );
+      const typeResult = await this.browserService.typeWithSpecialKeys(sessionId, args.text, {
+        pressEnter: args.pressEnter || false,
+        specialKeys: args.specialKeys || [],
+      });
 
       // Wait for any form validation or page changes
       const waitTime = args.waitAfter || 1000;
@@ -135,9 +135,13 @@ export class TypeTool extends BaseBrowserTool {
       // Background capture is automatically triggered by browser provider after tool execution
 
       // Generate minimal metadata without waiting for full capture
-      const { metadata, preview: metadataPreview } = await this.browserService.getMetadataWithPreview(sessionId);
-      const stats = metadata.sessionStats;
-      const consoleErrorCount = metadata.pageOverview?.activity?.consoleLogs?.filter((log: any) => log.type === 'error').length || 0;
+      const stats = this.browserService.getSessionStats(sessionId);
+      const consoleErrorCount = session.consoleLogs.filter(log => log.type === 'error').length;
+      const { metadata, preview: metadataPreview } =
+        await this.browserService.getLightweightMetadata(sessionId, {
+          url: currentUrl,
+          title,
+        });
 
       const baseText = `Typing completed: "${args.text}"
 
@@ -154,10 +158,12 @@ Session: ${metadata.sessionId}`;
       const contentText = metadataPreview ? `${baseText}\n\n${metadataPreview}` : baseText;
 
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: contentText
-        }],
+        content: [
+          {
+            type: 'text',
+            text: contentText,
+          },
+        ],
         isError: false,
         metadata,
         _meta: {
@@ -178,7 +184,7 @@ Session: ${metadata.sessionId}`;
             consoleLogs: stats.consoleLogs,
             consoleErrors: consoleErrorCount,
             networkRequests: 'captured_via_tracing',
-            viewport: metadata.pageOverview?.page?.viewport
+            viewport: metadata.pageOverview?.page?.viewport,
           },
           // Essential paths only
           paths: {
@@ -186,30 +192,31 @@ Session: ${metadata.sessionId}`;
             screenshotPath: metadata.screenshotPath,
             consoleLogsPath: metadata.consoleLogsPath,
             networkRequestsPath: metadata.networkRequestsPath,
-            pageMetadataPath: metadata.paths.session.pageMetadataPath
-          }
-        }
+            pageMetadataPath: metadata.paths.session.pageMetadataPath,
+          },
+        },
       };
 
       return {
         result,
         sessionId,
-        captureUrl: currentUrl
+        captureUrl: currentUrl,
       };
-
     } catch (error) {
       console.error(`❌ [Type] Error: ${error}`);
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `Error typing into element: ${error instanceof Error ? error.message : error}`
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `Error typing into element: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
+        isError: true,
       };
       return {
         result,
         sessionId,
-        skipAutomaticCapture: true
+        skipAutomaticCapture: true,
       };
     }
   }

@@ -10,9 +10,7 @@ import { BrowserService } from '../../../../core/browser-service';
  */
 @injectable()
 export class ClickTool extends BaseBrowserTool {
-  constructor(
-    @inject('BrowserService') browserService: BrowserService
-  ) {
+  constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
@@ -50,19 +48,19 @@ export class ClickTool extends BaseBrowserTool {
       properties: {
         x: {
           type: 'number',
-          description: 'X coordinate (pixels from left edge) where to click'
+          description: 'X coordinate (pixels from left edge) where to click',
         },
         y: {
           type: 'number',
-          description: 'Y coordinate (pixels from top edge) where to click'
+          description: 'Y coordinate (pixels from top edge) where to click',
         },
         waitAfter: {
           type: 'number',
           description: 'Milliseconds to wait after clicking (for page changes)',
-          default: 1000
+          default: 1000,
         },
       },
-      required: ['x', 'y']
+      required: ['x', 'y'],
     };
   }
 
@@ -76,18 +74,23 @@ export class ClickTool extends BaseBrowserTool {
     }
   }
 
-  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+  protected async executeWithBrowser(
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<BrowserToolRunResult> {
     let sessionId: string | undefined;
 
     try {
       const agentId = args.agentId || context?.agentId;
       if (!agentId) {
         const result: CallToolResult = {
-          content: [{
-            type: 'text',
-            text: 'Agent ID is required to route browser clicks. This should be provided automatically by the MCP server.'
-          }],
-          isError: true
+          content: [
+            {
+              type: 'text',
+              text: 'Agent ID is required to route browser clicks. This should be provided automatically by the MCP server.',
+            },
+          ],
+          isError: true,
         };
         return { result, skipAutomaticCapture: true };
       }
@@ -99,25 +102,25 @@ export class ClickTool extends BaseBrowserTool {
           ? `Browser session not found: ${requestedSessionId}.`
           : 'No active browser session found for this agent.';
         const result: CallToolResult = {
-          content: [{
-            type: 'text',
-            text: `❌ ${missingIdText} Use \`open_browser\` to start a session before clicking.`
-          }],
-          isError: true
+          content: [
+            {
+              type: 'text',
+              text: `❌ ${missingIdText} Use \`open_browser\` to start a session before clicking.`,
+            },
+          ],
+          isError: true,
         };
         return { result, skipAutomaticCapture: true };
       }
 
       sessionId = session.sessionId;
 
-      console.log(`🖱️ [Click] Clicking at coordinates (${args.x}, ${args.y}) (session: ${sessionId})`);
+      console.log(
+        `🖱️ [Click] Clicking at coordinates (${args.x}, ${args.y}) (session: ${sessionId})`
+      );
 
       // Perform the coordinate-based click
-      const clickResult = await this.browserService.clickAtCoordinates(
-        sessionId,
-        args.x,
-        args.y
-      );
+      const clickResult = await this.browserService.clickAtCoordinates(sessionId, args.x, args.y);
 
       // Only wait if specified (default to 1000ms to allow page changes)
       const waitTime = args.waitAfter || 1000;
@@ -134,9 +137,13 @@ export class ClickTool extends BaseBrowserTool {
       // Background capture is automatically triggered by browser provider after tool execution
 
       // Generate minimal metadata without waiting for full capture
-      const { metadata, preview: metadataPreview } = await this.browserService.getMetadataWithPreview(sessionId);
-      const stats = metadata.sessionStats;
-      const consoleErrorCount = metadata.pageOverview?.activity?.consoleLogs?.filter((log: any) => log.type === 'error').length || 0;
+      const stats = this.browserService.getSessionStats(sessionId);
+      const consoleErrorCount = session.consoleLogs.filter(log => log.type === 'error').length;
+      const { metadata, preview: metadataPreview } =
+        await this.browserService.getLightweightMetadata(sessionId, {
+          url: currentUrl,
+          title,
+        });
 
       const baseText = `Click successful at coordinates (${args.x}, ${args.y})
 
@@ -153,10 +160,12 @@ Session: ${metadata.sessionId}`;
       const contentText = metadataPreview ? `${baseText}\n\n${metadataPreview}` : baseText;
 
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: contentText
-        }],
+        content: [
+          {
+            type: 'text',
+            text: contentText,
+          },
+        ],
         isError: false,
         metadata,
         _meta: {
@@ -177,7 +186,7 @@ Session: ${metadata.sessionId}`;
             consoleLogs: stats.consoleLogs,
             consoleErrors: consoleErrorCount,
             networkRequests: 'captured_via_tracing',
-            viewport: metadata.pageOverview?.page?.viewport
+            viewport: metadata.pageOverview?.page?.viewport,
           },
           // Essential paths only
           paths: {
@@ -185,32 +194,32 @@ Session: ${metadata.sessionId}`;
             screenshotPath: metadata.screenshotPath,
             consoleLogsPath: metadata.consoleLogsPath,
             networkRequestsPath: metadata.networkRequestsPath,
-            pageMetadataPath: metadata.paths.session.pageMetadataPath
-          }
-        }
+            pageMetadataPath: metadata.paths.session.pageMetadataPath,
+          },
+        },
       };
 
       return {
         result,
         sessionId,
-        captureUrl: currentUrl
+        captureUrl: currentUrl,
       };
-
     } catch (error) {
       console.error(`❌ [Click] Error: ${error}`);
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `Error clicking element: ${error instanceof Error ? error.message : error}`
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `Error clicking element: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
+        isError: true,
       };
       return {
         result,
         sessionId,
-        skipAutomaticCapture: true
+        skipAutomaticCapture: true,
       };
     }
   }
-
 }

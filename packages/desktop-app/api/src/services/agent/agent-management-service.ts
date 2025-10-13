@@ -74,11 +74,6 @@ export class AgentManagementService {
     });
 
     // Note: initializeAsync() must be called explicitly after construction
-
-    // Initialize version history for default agents
-    this.initializeDefaultAgentVersions().catch(err =>
-      console.error('Failed to initialize default agent versions:', err)
-    );
   }
 
   private normalizeAgentAssets(assets?: AgentAsset[] | null): AgentAsset[] {
@@ -137,6 +132,11 @@ export class AgentManagementService {
   async initializeAsync(): Promise<void> {
     await this.loadAgentsFromDisk();
     await this.loadVersionsFromDisk();
+    if (this.agentVersions.size === 0 && process.env.AGLIT_SKIP_DEFAULT_AGENT_VERSIONS !== '1') {
+      await this.initializeDefaultAgentVersions().catch(err =>
+        console.error('Failed to initialize default agent versions:', err)
+      );
+    }
   }
 
   /**
