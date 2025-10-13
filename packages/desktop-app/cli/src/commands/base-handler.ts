@@ -207,6 +207,7 @@ export abstract class BaseCommandHandler {
   private containerWarningLogged = false;
   private podmanAutoStartAttempted = false;
   private pendingWarmReservation: { sessionId: string; release: () => void } | null = null;
+  private agentVersionCache: Map<string, string | number | null> = new Map();
   constructor(options: HandlerOptions) {
     this.installationInfo = options.installationInfo;
     this.verbose = options.verbose || false;
@@ -665,9 +666,29 @@ export abstract class BaseCommandHandler {
 
     try {
       const warmSessionManager = await getWarmSessionManager();
-      const warmRecord = await warmSessionManager.reserveWarmSession(agentId, provider, model);
+      let agentVersion: string | number | null | undefined = undefined;
+      try {
+        agentVersion = await this.getCachedAgentVersion(agentId);
+      } catch (versionError) {
+        if (this.verbose) {
+          console.warn(
+            `⚠️  [${this.constructor.name}] Failed to resolve agent version for ${agentId}: ${versionError instanceof Error ? versionError.message : String(versionError)}`
+          );
+        }
+      }
+
+      const warmRecord = await warmSessionManager.reserveWarmSession(
+        agentId,
+        provider,
+        model,
+        agentVersion ?? null
+      );
       if (!warmRecord) {
         return false;
+      }
+
+      if (warmRecord.agentVersion !== undefined) {
+        this.agentVersionCache.set(agentId, warmRecord.agentVersion ?? null);
       }
 
       if (this.verbose) {
@@ -689,6 +710,24 @@ export abstract class BaseCommandHandler {
         );
       }
       return false;
+    }
+  }
+
+  protected async getCachedAgentVersion(agentId: string): Promise<string | number | null> {
+    if (this.agentVersionCache.has(agentId)) {
+      return this.agentVersionCache.get(agentId) ?? null;
+    }
+
+    try {
+      const agentConfig = await this.getAgentConfig(agentId);
+      const version = (
+        agentConfig && agentConfig.version !== undefined ? agentConfig.version : null
+      ) as string | number | null;
+      this.agentVersionCache.set(agentId, version ?? null);
+      return version ?? null;
+    } catch (error) {
+      this.agentVersionCache.set(agentId, null);
+      throw error;
     }
   }
 
