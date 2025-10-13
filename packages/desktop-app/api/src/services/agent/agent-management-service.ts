@@ -523,6 +523,17 @@ export class AgentManagementService {
     return DEFAULT_AGENTS;
   }
 
+  getAllAgentIds(): string[] {
+    const ids = new Set<string>();
+    for (const agent of DEFAULT_AGENTS) {
+      ids.add(agent.id);
+    }
+    for (const agentId of this.userCreatedAgents.keys()) {
+      ids.add(agentId);
+    }
+    return Array.from(ids);
+  }
+
   // Get all agents (excludes hidden agents by default)
   async getAllAgents(includeHidden: boolean = false): Promise<AgentConfig[]> {
     // Merge defaults with user-specific overrides; prefer overrides when IDs collide

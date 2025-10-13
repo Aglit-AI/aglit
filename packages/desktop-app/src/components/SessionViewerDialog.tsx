@@ -661,6 +661,53 @@ export function SessionViewerDialog({
         return;
       }
 
+      if (item.type === 'resource_link' && typeof item.uri === 'string') {
+        const meta = (item as any)._meta ?? {};
+        const subtype =
+          typeof meta?.['x-type-subtype'] === 'string' ? meta['x-type-subtype'] : null;
+        const displayLabel =
+          typeof meta?.screenshotPath === 'string'
+            ? meta.screenshotPath
+            : typeof item.description === 'string'
+              ? item.description
+              : 'Screenshot';
+
+        if (subtype === 'image') {
+          blocks.push(
+            <div
+              key={`tool-content-image-link-${index}`}
+              className="flex flex-col gap-2 rounded-lg border border-slate-700/60 bg-slate-950/40 p-3"
+            >
+              <img
+                src={item.uri}
+                alt={displayLabel}
+                className="max-h-[360px] w-full rounded border border-slate-800 bg-slate-900 object-cover"
+              />
+              <a
+                href={item.uri}
+                className="text-[11px] text-slate-300 underline underline-offset-2"
+              >
+                {displayLabel}
+              </a>
+            </div>
+          );
+          return;
+        }
+
+        blocks.push(
+          <div
+            key={`tool-content-resource-link-${index}`}
+            className="flex flex-col gap-1 rounded-lg border border-slate-700/40 bg-slate-950/30 p-3 text-xs text-slate-300"
+          >
+            <span className="font-semibold">{displayLabel}</span>
+            <a href={item.uri} className="text-blue-300 underline underline-offset-2 break-all">
+              {item.uri}
+            </a>
+          </div>
+        );
+        return;
+      }
+
       if (
         item.type === 'image' &&
         typeof item.data === 'string' &&
@@ -1113,7 +1160,6 @@ export function SessionViewerDialog({
     const isToolExpanded = expandedTools.has(index);
     const isRawJson = showRawJson.has(index);
     const isBrowserExecution = isBrowserToolExecution(execution);
-    const resultPreview = isBrowserExecution ? null : getToolResultText(execution.result);
     const rawToolName = execution.toolName || 'Unnamed tool';
     const displayToolName = rawToolName.length > 36 ? `…${rawToolName.slice(-36)}` : rawToolName;
     const fullArgsJson = JSON.stringify(execution.arguments ?? {}, null, 2);
@@ -1124,6 +1170,7 @@ export function SessionViewerDialog({
       ? `${fullArgsJson.slice(0, 240)}${fullArgsJson.length > 240 ? '…' : ''}`
       : '';
     const rawResultData = (execution as any).fullToolData || execution.result;
+    const previewText = getToolResultText(rawResultData);
     const toolContentItems = getToolResultContentItems(rawResultData);
     const displayContentItems = toolContentItems;
     const browserCollapsedItems = isBrowserExecution
@@ -1131,6 +1178,8 @@ export function SessionViewerDialog({
           (item: any) => item && typeof item === 'object' && item.type !== 'text'
         )
       : [];
+    const resultPreview =
+      isBrowserExecution && browserCollapsedItems.length > 0 ? null : previewText;
     const browserContentBlock =
       isBrowserExecution && browserCollapsedItems.length > 0
         ? renderToolContentBlocks(browserCollapsedItems, null)

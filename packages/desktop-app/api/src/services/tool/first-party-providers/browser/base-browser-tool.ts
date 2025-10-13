@@ -1,14 +1,14 @@
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
+import { pathToFileURL } from 'url';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { BrowserService } from '../../../core/browser-service';
 
 type ToolContentArray = NonNullable<CallToolResult['content']>;
 type ToolContentItem = ToolContentArray extends Array<infer T> ? T : never;
-type ImageContent = Extract<ToolContentItem, { type: 'image' }>;
-type TextContent = Extract<ToolContentItem, { type: 'text' }>;
+type ResourceLinkContent = Extract<ToolContentItem, { type: 'resource_link' }>;
 
 export interface BrowserToolCaptureEntry {
   sessionId: string;
@@ -67,7 +67,12 @@ export abstract class BaseBrowserTool extends BaseTool {
       }
     }
 
-    return this.attachCaptureData(runResult.result, captureData, originalContent);
+    return this.attachCaptureData(
+      runResult.result,
+      captureData,
+      originalContent,
+      runResult.sessionId
+    );
   }
 
   private async collectCaptureData(
@@ -95,33 +100,22 @@ export abstract class BaseBrowserTool extends BaseTool {
     }
 
     const sessionIds = Array.isArray(sessionIdentifier) ? sessionIdentifier : [sessionIdentifier];
-    const captureUrls = Array.isArray(runResult.captureUrl)
-      ? runResult.captureUrl
-      : sessionIds.map(() => runResult.captureUrl ?? args?.url);
 
-    for (let index = 0; index < sessionIds.length; index++) {
-      const id = sessionIds[index];
+    for (const id of sessionIds) {
       if (!id) {
         continue;
       }
 
-      const url = captureUrls[index];
       const entry = entriesMap.get(id) ?? { sessionId: id };
 
-      if (!entry.capturePath) {
-        try {
-          entry.capturePath = await this.browserService.saveFullPageCapture(id, url);
-        } catch (error) {
-          entry.captureError = error instanceof Error ? error.message : String(error);
+      try {
+        const screenshotPath = await this.browserService.captureScreenshot(id);
+        if (screenshotPath) {
+          entry.capturePath = path.dirname(screenshotPath);
+          entry.captureError = undefined;
         }
-      }
-
-      if (!entry.traceSnapshotPath) {
-        try {
-          entry.traceSnapshotPath = await this.browserService.takeTraceSnapshot(id);
-        } catch (error) {
-          entry.traceError = error instanceof Error ? error.message : String(error);
-        }
+      } catch (error) {
+        entry.captureError = error instanceof Error ? error.message : String(error);
       }
 
       entriesMap.set(id, entry);
@@ -137,7 +131,8 @@ export abstract class BaseBrowserTool extends BaseTool {
   private async attachCaptureData(
     result: CallToolResult,
     captureData: BrowserToolCaptureData | undefined,
-    originalContent: ToolContentItem[]
+    originalContent: ToolContentItem[],
+    sessionIdentifier?: string | string[]
   ): Promise<CallToolResult> {
     let updatedResult = result;
 
@@ -152,42 +147,53 @@ export abstract class BaseBrowserTool extends BaseTool {
     }
 
     const metaFlags = (updatedResult._meta as Record<string, unknown>) || {};
-    const includeSummary = metaFlags.suppressSummary !== true;
     const includeScreenshot = metaFlags.suppressScreenshot !== true;
 
-    let screenshotContent: ImageContent | null = null;
+    let screenshotContent: ResourceLinkContent | null = null;
 
     if (includeScreenshot) {
-      const capturedImages = await this.buildScreenshotContents(captureData);
-      if (capturedImages.length > 0) {
-        screenshotContent = capturedImages[0];
+      const capturedLinks = await this.buildScreenshotContents(captureData);
+      if (capturedLinks.length > 0) {
+        screenshotContent = capturedLinks[0];
       } else {
         screenshotContent = await this.loadScreenshotFromMetadata(updatedResult);
+        if (!screenshotContent) {
+          screenshotContent = await this.captureFreshScreenshot(sessionIdentifier);
+        }
       }
     }
 
-    const summaryText = includeSummary
-      ? this.buildSummaryText(updatedResult, originalContent)
-      : null;
-
-    const finalContent: ToolContentItem[] = [];
-
-    if (summaryText) {
-      finalContent.push({
-        type: 'text',
-        text: summaryText,
-      } as TextContent);
-    }
+    const finalContent: ToolContentItem[] = originalContent.length > 0 ? [...originalContent] : [];
 
     if (screenshotContent) {
-      finalContent.push(screenshotContent);
+      const hasEquivalentScreenshot = finalContent.some(item => {
+        if (!item || typeof item !== 'object' || item.type !== 'resource_link') {
+          return false;
+        }
+        const existingLink = item as ResourceLinkContent;
+        const existingMeta = existingLink._meta as Record<string, unknown> | undefined;
+        const candidateMeta = screenshotContent?._meta as Record<string, unknown> | undefined;
+        const existingPath =
+          existingMeta && typeof existingMeta.screenshotPath === 'string'
+            ? (existingMeta.screenshotPath as string)
+            : null;
+        const candidatePath =
+          candidateMeta && typeof candidateMeta.screenshotPath === 'string'
+            ? (candidateMeta.screenshotPath as string)
+            : null;
+        if (existingPath && candidatePath && existingPath === candidatePath) {
+          return true;
+        }
+        return existingLink.uri === screenshotContent.uri;
+      });
+
+      if (!hasEquivalentScreenshot) {
+        finalContent.push(screenshotContent);
+      }
     }
 
     if (finalContent.length === 0) {
-      return {
-        ...updatedResult,
-        content: originalContent,
-      };
+      return updatedResult;
     }
 
     return {
@@ -196,42 +202,48 @@ export abstract class BaseBrowserTool extends BaseTool {
     };
   }
 
-  private buildSummaryText(
-    result: CallToolResult,
-    originalContent: ToolContentItem[]
-  ): string | null {
-    const meta = (result._meta as any) || {};
-    if (typeof meta.responseText === 'string' && meta.responseText.trim().length > 0) {
-      return meta.responseText;
+  private normalizeSessionIdentifiers(sessionIdentifier?: string | string[] | null): string[] {
+    if (!sessionIdentifier) {
+      return [];
     }
 
-    const firstText = originalContent.find(
-      (item): item is TextContent =>
-        item && typeof item === 'object' && item.type === 'text' && typeof item.text === 'string'
-    );
-    if (firstText) {
-      return firstText.text;
+    if (Array.isArray(sessionIdentifier)) {
+      return sessionIdentifier.filter(
+        (value): value is string => typeof value === 'string' && value.trim().length > 0
+      );
     }
 
-    const metadata = (result.metadata as any) || {};
-    const sessionId = meta.sessionId || metadata.sessionId;
-    const title = meta.title || metadata.title;
-    const url = meta.url || metadata.url;
-
-    const lines = [
-      sessionId ? `Session: ${sessionId}` : null,
-      url ? `URL: ${url}` : null,
-      title ? `Title: ${title}` : null,
-    ].filter(Boolean);
-
-    if (lines.length === 0) {
-      return null;
+    if (typeof sessionIdentifier === 'string' && sessionIdentifier.trim().length > 0) {
+      return [sessionIdentifier];
     }
 
-    return lines.join('\n');
+    return [];
   }
 
-  private async loadScreenshotFromMetadata(result: CallToolResult): Promise<ImageContent | null> {
+  private async captureFreshScreenshot(
+    sessionIdentifier?: string | string[] | null
+  ): Promise<ResourceLinkContent | null> {
+    const sessionIds = this.normalizeSessionIdentifiers(sessionIdentifier);
+    for (const sessionId of sessionIds) {
+      try {
+        const screenshotPath = await this.browserService.captureScreenshot(sessionId);
+        if (!screenshotPath) {
+          continue;
+        }
+        const content = await this.buildScreenshotContentFromPath(screenshotPath, sessionId);
+        if (content) {
+          return content;
+        }
+      } catch (error) {
+        console.warn('⚠️ [BaseBrowserTool] Failed to capture fresh screenshot:', error);
+      }
+    }
+    return null;
+  }
+
+  private async loadScreenshotFromMetadata(
+    result: CallToolResult
+  ): Promise<ResourceLinkContent | null> {
     const candidates = this.collectScreenshotCandidatePaths(result);
     if (candidates.length === 0) {
       return null;
@@ -309,23 +321,30 @@ export abstract class BaseBrowserTool extends BaseTool {
   private async buildScreenshotContentFromPath(
     candidatePath: string,
     sessionId?: string
-  ): Promise<ImageContent | null> {
+  ): Promise<ResourceLinkContent | null> {
     try {
-      const buffer = await fs.promises.readFile(candidatePath);
-      const base64 = buffer.toString('base64');
-      return {
-        type: 'image',
-        data: base64,
-        mimeType: 'image/png',
-        _meta: {
-          sessionId,
-          screenshotPath: candidatePath,
-          source: 'browser_auto_capture',
-        },
-      };
+      await fs.promises.access(candidatePath, fs.constants.R_OK);
     } catch {
       return null;
     }
+
+    const fileUrl = pathToFileURL(candidatePath).toString();
+    const label = path.basename(candidatePath);
+
+    return {
+      type: 'resource_link',
+      name: 'Screenshot',
+      uri: fileUrl,
+      mimeType: 'image/png',
+      description: label,
+      _meta: {
+        sessionId,
+        screenshotPath: candidatePath,
+        source: 'browser_auto_capture',
+        'x-type': 'image',
+        'x-type-subtype': 'image',
+      },
+    } as ResourceLinkContent;
   }
 
   private resolveSessionId(result: CallToolResult): string | undefined {
@@ -367,13 +386,13 @@ export abstract class BaseBrowserTool extends BaseTool {
 
   private async buildScreenshotContents(
     captureData?: BrowserToolCaptureData
-  ): Promise<ImageContent[]> {
+  ): Promise<ResourceLinkContent[]> {
     if (!captureData || captureData.entries.length === 0) {
       return [];
     }
 
     const seenPaths = new Set<string>();
-    const contents: ImageContent[] = [];
+    const contents: ResourceLinkContent[] = [];
 
     for (const entry of captureData.entries) {
       if (!entry.capturePath) {
@@ -385,29 +404,13 @@ export abstract class BaseBrowserTool extends BaseTool {
         continue;
       }
 
-      try {
-        await fs.promises.access(screenshotPath, fs.constants.R_OK);
-      } catch {
+      const link = await this.buildScreenshotContentFromPath(screenshotPath, entry.sessionId);
+      if (!link) {
         continue;
       }
 
-      try {
-        const buffer = await fs.promises.readFile(screenshotPath);
-        const base64 = buffer.toString('base64');
-        contents.push({
-          type: 'image',
-          data: base64,
-          mimeType: 'image/png',
-          _meta: {
-            sessionId: entry.sessionId,
-            source: 'browser_auto_capture',
-            screenshotPath,
-          },
-        } as ImageContent);
-        seenPaths.add(screenshotPath);
-      } catch (error) {
-        console.warn('⚠️ [BaseBrowserTool] Failed to attach screenshot content:', error);
-      }
+      contents.push(link);
+      seenPaths.add(screenshotPath);
     }
 
     return contents;

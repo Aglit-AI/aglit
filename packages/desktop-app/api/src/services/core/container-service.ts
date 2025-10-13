@@ -43,6 +43,12 @@ export type ContainerRuntime = 'podman' | 'docker';
 // containers are recycled automatically.
 const TERMINAL_CONTAINER_CONFIG_VERSION = '2025-01-17-provider-users';
 
+const CONTAINER_LABEL_PREFIX = 'aglit.container';
+const CONTAINER_LABEL_AGENT = `${CONTAINER_LABEL_PREFIX}.agent_b64`;
+const CONTAINER_LABEL_CONFIG_VERSION = `${CONTAINER_LABEL_PREFIX}.config_version`;
+const CONTAINER_LABEL_WORKSPACE = `${CONTAINER_LABEL_PREFIX}.workspace_b64`;
+const CONTAINER_LABEL_SESSIONS_ROOT = `${CONTAINER_LABEL_PREFIX}.sessions_root_b64`;
+
 export interface ContainerUserContext {
   username: string;
   homeDir: string;
@@ -132,6 +138,107 @@ export class PodmanContainerBackend implements ContainerBackend {
   private readonly containerHomeDir = CONTAINER_HOME_DIR;
   private readonly containerSessionRoot = CONTAINER_SESSION_ROOT;
   private readonly cleanupThreshold = 100;
+
+  private encodeLabelValue(value: string): string {
+    return Buffer.from(value, 'utf-8').toString('base64');
+  }
+
+  private decodeLabelValue(value?: string | null): string | null {
+    if (!value) {
+      return null;
+    }
+    try {
+      return Buffer.from(value, 'base64').toString('utf-8');
+    } catch {
+      return null;
+    }
+  }
+
+  private resolveHostWorkspaceRoot(workingDirectory: string): string {
+    return workingDirectory ? path.resolve(workingDirectory) : process.cwd();
+  }
+
+  private async pruneWarmSessionStubs(
+    agentSessionsRoot: string,
+    keepLatest: number = 1
+  ): Promise<void> {
+    const warmArtifacts = new Set(['claude.md', 'session-config.json', 'agents.md', 'project']);
+
+    try {
+      const entries = await fs.promises.readdir(agentSessionsRoot, { withFileTypes: true });
+      const candidates: Array<{ path: string; mtime: number }> = [];
+
+      for (const entry of entries) {
+        if (!entry.isDirectory()) {
+          continue;
+        }
+        const sessionPath = path.join(agentSessionsRoot, entry.name);
+        try {
+          const contents = await fs.promises.readdir(sessionPath);
+          const hasExtra = contents.some(item => !warmArtifacts.has(item));
+          if (hasExtra) {
+            continue;
+          }
+
+          const configPath = path.join(sessionPath, 'session-config.json');
+          let isStub = true;
+          if (fs.existsSync(configPath)) {
+            try {
+              const raw = await fs.promises.readFile(configPath, 'utf-8');
+              const parsed = JSON.parse(raw) as { model?: unknown };
+              const model = parsed?.model;
+              if (typeof model === 'string' && model.trim().length > 0) {
+                isStub = false;
+              }
+            } catch {
+              // keep as stub
+            }
+          }
+
+          if (!isStub) {
+            continue;
+          }
+
+          const stat = await fs.promises.stat(sessionPath);
+          candidates.push({ path: sessionPath, mtime: stat.mtimeMs });
+        } catch (error) {
+          console.warn(
+            `⚠️ [PodmanBackend] Failed to inspect warm session stub at ${sessionPath}:`,
+            error
+          );
+        }
+      }
+
+      if (candidates.length <= keepLatest) {
+        return;
+      }
+
+      candidates.sort((a, b) => b.mtime - a.mtime);
+
+      const toRemove = candidates.slice(keepLatest);
+      await Promise.all(
+        toRemove.map(async candidate => {
+          try {
+            await fs.promises.rm(candidate.path, { recursive: true, force: true });
+            console.log(`🧹 [PodmanBackend] Pruned stale warm session stub ${candidate.path}`);
+          } catch (error) {
+            console.warn(
+              `⚠️ [PodmanBackend] Failed to prune warm session stub ${candidate.path}:`,
+              error
+            );
+          }
+        })
+      );
+    } catch (error: any) {
+      if (error?.code === 'ENOENT') {
+        return;
+      }
+      console.warn(
+        `⚠️ [PodmanBackend] Failed to prune warm session stubs under ${agentSessionsRoot}:`,
+        error
+      );
+    }
+  }
 
   private ensureCodexHome(): void {
     try {
@@ -505,6 +612,11 @@ export class PodmanContainerBackend implements ContainerBackend {
       await this.destroyAgentContainer(agentId);
     }
 
+    const adopted = await this.adoptExistingAgentContainer(agentId, workingDirectory);
+    if (adopted) {
+      return adopted;
+    }
+
     return this.createAgentContainer(agentId, workingDirectory);
   }
 
@@ -542,6 +654,145 @@ export class PodmanContainerBackend implements ContainerBackend {
     return sessionsRoot;
   }
 
+  private async adoptExistingAgentContainer(
+    agentId: string,
+    workingDirectory: string
+  ): Promise<AgentContainerRecord | null> {
+    const shared = resolveSharedCliPaths();
+    const { userDataDir } = shared;
+    const agentSessionsRoot = this.getAgentSessionsRoot(agentId, userDataDir);
+    const expectedWorkspaceRoot = this.resolveHostWorkspaceRoot(workingDirectory);
+
+    const agentLabelValue = this.encodeLabelValue(agentId);
+    const versionLabelValue = TERMINAL_CONTAINER_CONFIG_VERSION;
+    const expectedWorkspaceLabel = this.encodeLabelValue(expectedWorkspaceRoot);
+    const expectedSessionsLabel = this.encodeLabelValue(agentSessionsRoot);
+
+    const containerWorkspaceRoot = '/workspace/code';
+    const containerSessionRoot = this.containerSessionRoot;
+
+    try {
+      const listCommand = [
+        'podman ps -a',
+        `--filter label=${CONTAINER_LABEL_AGENT}=${agentLabelValue}`,
+        `--filter label=${CONTAINER_LABEL_CONFIG_VERSION}=${versionLabelValue}`,
+        '--format "{{.Names}}"',
+      ].join(' ');
+      const { stdout } = await execAsync(listCommand);
+      const containerNames = stdout
+        .trim()
+        .split('\n')
+        .map(name => name.trim())
+        .filter(Boolean);
+
+      if (containerNames.length === 0) {
+        return null;
+      }
+
+      const extras: string[] = [];
+
+      for (const name of containerNames) {
+        try {
+          const inspectResult = await execAsync(`podman inspect ${shellQuote(name)}`);
+          const parsed = JSON.parse(inspectResult.stdout);
+          const info = Array.isArray(parsed) ? parsed[0] : parsed;
+          if (!info || typeof info !== 'object') {
+            extras.push(name);
+            continue;
+          }
+
+          const labels = (info.Config?.Labels ?? {}) as Record<string, string | undefined>;
+          if (labels[CONTAINER_LABEL_CONFIG_VERSION] !== versionLabelValue) {
+            extras.push(name);
+            continue;
+          }
+
+          if (
+            labels[CONTAINER_LABEL_WORKSPACE] &&
+            labels[CONTAINER_LABEL_WORKSPACE] !== expectedWorkspaceLabel
+          ) {
+            extras.push(name);
+            continue;
+          }
+
+          if (
+            labels[CONTAINER_LABEL_SESSIONS_ROOT] &&
+            labels[CONTAINER_LABEL_SESSIONS_ROOT] !== expectedSessionsLabel
+          ) {
+            extras.push(name);
+            continue;
+          }
+
+          const running = info.State?.Running === true;
+          if (!running) {
+            try {
+              await execAsync(`podman start ${shellQuote(name)}`);
+            } catch (startError) {
+              console.warn(
+                `⚠️ [PodmanBackend] Failed to start existing container ${name}:`,
+                startError
+              );
+              extras.push(name);
+              continue;
+            }
+          }
+
+          const startedAt = info.State?.StartedAt;
+          const record: AgentContainerRecord = {
+            agentId,
+            containerId: name,
+            runtime: this.name,
+            createdAt: startedAt ? new Date(startedAt) : new Date(),
+            configVersion: TERMINAL_CONTAINER_CONFIG_VERSION,
+            hostSessionsRoot: agentSessionsRoot,
+            hostWorkspaceRoot: expectedWorkspaceRoot,
+            containerWorkspaceRoot,
+            containerSessionRoot,
+            sessionUsers: new Map(),
+            referenceCount: 0,
+          };
+
+          this.agentContainers.set(agentId, record);
+          await this.ensureContainerUserEnvironment(record.containerId, [containerSessionRoot]);
+
+          const duplicates = containerNames.filter(candidate => candidate !== name).concat(extras);
+          if (duplicates.length > 0) {
+            await Promise.all(
+              duplicates.map(async duplicateName => {
+                await this.immediateCleanup(duplicateName);
+              })
+            );
+          }
+
+          console.log(`🫙 [PodmanBackend] Adopted existing container ${name} for agent ${agentId}`);
+          await this.pruneWarmSessionStubs(agentSessionsRoot, 1);
+          return record;
+        } catch (inspectError) {
+          console.warn(
+            `⚠️ [PodmanBackend] Unable to inspect existing container ${name}, scheduling cleanup:`,
+            inspectError
+          );
+          extras.push(name);
+        }
+      }
+
+      if (extras.length > 0) {
+        await Promise.all(
+          extras.map(async staleName => {
+            await this.immediateCleanup(staleName);
+          })
+        );
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [PodmanBackend] Failed to adopt existing container for agent ${agentId}:`,
+        error
+      );
+    }
+
+    return null;
+  }
+
   private async createAgentContainer(
     agentId: string,
     workingDirectory: string
@@ -567,8 +818,27 @@ export class PodmanContainerBackend implements ContainerBackend {
     const codexCliBasename = path.basename(codexCliPath);
     const agentSessionsRoot = this.getAgentSessionsRoot(agentId, userDataDir);
     const containerSessionRoot = this.containerSessionRoot;
-    const workspaceRoot = workingDirectory ? path.resolve(workingDirectory) : process.cwd();
+    const workspaceRoot = this.resolveHostWorkspaceRoot(workingDirectory);
     const containerWorkspaceRoot = '/workspace/code';
+
+    try {
+      fs.mkdirSync(agentSessionsRoot, { recursive: true });
+    } catch (error) {
+      console.warn(
+        `⚠️ [PodmanBackend] Failed to ensure agent sessions root ${agentSessionsRoot}:`,
+        error
+      );
+    }
+
+    try {
+      fs.mkdirSync(workspaceRoot, { recursive: true });
+    } catch (error) {
+      console.warn(`⚠️ [PodmanBackend] Failed to ensure workspace root ${workspaceRoot}:`, error);
+    }
+
+    const agentLabelValue = this.encodeLabelValue(agentId);
+    const workspaceLabelValue = this.encodeLabelValue(workspaceRoot);
+    const sessionsLabelValue = this.encodeLabelValue(agentSessionsRoot);
 
     const resolveApiUrlForContainer = () => {
       const rawUrl = process.env.AGLIT_API_URL || 'http://localhost:49117';
@@ -612,6 +882,14 @@ export class PodmanContainerBackend implements ContainerBackend {
       '/tmp:rw,size=50m',
       '-w',
       shellQuote(containerSessionRoot),
+      '--label',
+      shellQuote(`${CONTAINER_LABEL_AGENT}=${agentLabelValue}`),
+      '--label',
+      shellQuote(`${CONTAINER_LABEL_CONFIG_VERSION}=${TERMINAL_CONTAINER_CONFIG_VERSION}`),
+      '--label',
+      shellQuote(`${CONTAINER_LABEL_WORKSPACE}=${workspaceLabelValue}`),
+      '--label',
+      shellQuote(`${CONTAINER_LABEL_SESSIONS_ROOT}=${sessionsLabelValue}`),
       this.customImage,
     ];
 
@@ -691,6 +969,7 @@ export class PodmanContainerBackend implements ContainerBackend {
 
     this.agentContainers.set(agentId, record);
     console.log(`🫙 [PodmanBackend] Created agent container ${containerId} for ${agentId}`);
+    await this.pruneWarmSessionStubs(agentSessionsRoot, 1);
     return record;
   }
 

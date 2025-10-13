@@ -860,19 +860,15 @@ export class TerminalService {
       const shell = this.getDefaultShell();
       const mergedEnv: Record<string, string> = {};
 
-      // Copy process env, filtering out undefined values
-      for (const [key, value] of Object.entries(process.env)) {
-        if (value !== undefined) {
-          mergedEnv[key] = value;
-        }
-      }
-
-      // Merge with provided environment variables
+      // Merge with provided environment variables only
       Object.assign(mergedEnv, environmentVariables);
 
       // Ensure basic directory-related environment variables match the resolved working directory
       mergedEnv.HOME = resolvedWorkingDirectory;
       mergedEnv.PWD = resolvedWorkingDirectory;
+      if (!mergedEnv.PATH && typeof process.env.PATH === 'string') {
+        mergedEnv.PATH = process.env.PATH;
+      }
 
       const directoryAllowLists = this.resolveDirectoryAllowLists(
         sessionId,
@@ -988,21 +984,15 @@ export class TerminalService {
       const asyncOperations: Promise<void>[] = [];
 
       // Initialize session folder with claude.md and agents.md (non-blocking)
-      if (agentId) {
-        const agentName = await this.resolveAgentName(agentId);
-        asyncOperations.push(
-          this.sessionManager
-            .initializeSession({
-              agentId,
-              sessionId,
-              agentName,
-              tools: ['terminal'],
-            })
-            .then(() => {})
-            .catch(err => {
-              console.warn(`⚠️ [TerminalService] Session folder initialization failed:`, err);
-            })
-        );
+      if (agentId && agentSessionDir) {
+        try {
+          await fs.mkdir(agentSessionDir, { recursive: true });
+        } catch (dirError) {
+          console.warn(
+            `⚠️ [TerminalService] Failed to ensure session directory ${agentSessionDir}:`,
+            dirError
+          );
+        }
       }
 
       // Persist initial session metadata via StorageManager (non-blocking)

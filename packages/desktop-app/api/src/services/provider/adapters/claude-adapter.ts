@@ -6,7 +6,7 @@ import {
   CONTAINER_CLAUDE_HOME_DIR,
   CONTAINER_CLAUDE_USER,
 } from '../../core/container-paths';
-import { execSync } from 'child_process';
+import { execSync, execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -37,7 +37,7 @@ function runRootScript(
   script: string,
   input?: string | Buffer
 ): void {
-  execSync(`${runtime} exec --user 0:0 ${containerId} /bin/sh -lc ${JSON.stringify(script)}`, {
+  execFileSync(runtime, ['exec', '--user', '0:0', containerId, '/bin/sh', '-lc', script], {
     input,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -85,13 +85,8 @@ function secureClaudeDirectory(
   containerId: string,
   directory: string
 ): void {
-  const script = [
-    `if [ -d ${shellQuote(directory)} ]; then`,
-    `  chown -R ${CLAUDE_OWNER} ${shellQuote(directory)} || true`,
-    `  find ${shellQuote(directory)} -type d -exec chmod 700 {} +`,
-    `  find ${shellQuote(directory)} -type f -exec chmod 600 {} +`,
-    'fi',
-  ].join('; ');
+  const quotedDir = shellQuote(directory);
+  const script = `if [ -d ${quotedDir} ]; then chown -R ${CLAUDE_OWNER} ${quotedDir} || true; find ${quotedDir} -type d -exec chmod 700 {} +; find ${quotedDir} -type f -exec chmod 600 {} +; fi`;
   runRootScript(runtime, containerId, script);
 }
 
@@ -521,7 +516,12 @@ export class ClaudeAdapter implements ProviderAdapter {
   private readonly credentialManager = new ClaudeCredentialManager();
   private readonly containerPreparationState = new Map<
     string,
-    { credentialsCopied: boolean; bridgeEntryCopied: boolean; lastSessionId?: string }
+    {
+      credentialsCopied: boolean;
+      bridgeEntryCopied: boolean;
+      lastSessionId?: string;
+      claudeConfig?: any;
+    }
   >();
 
   generateServerName(agentId: string): string {
@@ -559,7 +559,26 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (prompt !== undefined) {
       // Use --print for one-shot mode to avoid interactive banner
       const normalizedPrompt = prompt.endsWith('\n') ? prompt : `${prompt}\n`;
-      cliArgs.push('--print', normalizedPrompt);
+
+      const hasPrint = cliArgs.includes('--print');
+      if (!hasPrint) {
+        cliArgs.push('--print');
+      }
+
+      const hasOutputFormat = cliArgs.some(arg => arg.startsWith('--output-format'));
+      if (!hasOutputFormat) {
+        cliArgs.push('--output-format', 'stream-json');
+      }
+
+      const hasPartialFlag = cliArgs.includes('--include-partial-messages');
+      if (!hasPartialFlag) {
+        cliArgs.push('--include-partial-messages');
+      }
+
+      const hasVerbose = cliArgs.includes('--verbose');
+      if (!hasVerbose) {
+        cliArgs.push('--verbose');
+      }
 
       // Automatically bypass tool permission prompts in non-interactive mode
       const hasPermissionArg = cliArgs.some(
@@ -568,6 +587,8 @@ export class ClaudeAdapter implements ProviderAdapter {
       if (!hasPermissionArg) {
         cliArgs.push('--permission-mode', 'bypassPermissions');
       }
+
+      cliArgs.push(normalizedPrompt);
     }
 
     return {
@@ -582,18 +603,13 @@ export class ClaudeAdapter implements ProviderAdapter {
     nodeExecutable: string,
     sanitized: SanitizedArgs
   ): CommandSpec {
-    if (useContainer) {
-      // In container, use the installed claude command
-      return {
-        commandExecutable: 'claude',
-        commandArgs: sanitized.cliArgs,
-      };
-    }
+    const cliEntry = useContainer
+      ? path.posix.join('/usr/local/claude-cli', path.posix.basename(this.cliPath))
+      : this.cliPath;
 
-    // On host, use bundled Claude CLI v2.0.14
     return {
-      commandExecutable: nodeExecutable,
-      commandArgs: [this.cliPath, ...sanitized.cliArgs],
+      commandExecutable: useContainer ? 'node' : nodeExecutable,
+      commandArgs: [cliEntry, ...sanitized.cliArgs],
     };
   }
 
@@ -863,6 +879,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       credentialsCopied: false,
       bridgeEntryCopied: false,
       lastSessionId: undefined,
+      claudeConfig: undefined,
     };
 
     if (!state.credentialsCopied) {

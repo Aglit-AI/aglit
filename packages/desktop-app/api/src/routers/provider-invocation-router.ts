@@ -656,10 +656,7 @@ export function createProviderInvocationRouter(
                 const eventPayload = event as any;
                 if (eventType === 'tool_start' && isBrowserToolEvent(eventPayload?.data)) {
                   void startBrowserStream(eventPayload?.data);
-                } else if (
-                  (eventType === 'tool_complete' || eventType === 'tool_error') &&
-                  isBrowserToolEvent(eventPayload?.data)
-                ) {
+                } else if (eventType === 'tool_error' && isBrowserToolEvent(eventPayload?.data)) {
                   void stopBrowserStream(eventType);
                 } else if (eventType === 'error') {
                   void stopBrowserStream('error');
@@ -1503,6 +1500,8 @@ export function createProviderInvocationRouter(
           let plainTextBuffer = '';
           let plainTextTimestamp: Date | null = null;
           let plainTextTail = '';
+          let claudeStreamMode = false;
+          let claudeStreamCompletePending = false;
 
           const flushPlainTextBuffer = () => {
             const tailToFlush = plainTextTail.trimEnd();
@@ -1532,12 +1531,6 @@ export function createProviderInvocationRouter(
                   content: plainTextBuffer,
                   timestamp,
                 },
-              });
-
-              // Also emit as incremental output for components that rely on the output event
-              safeWrite({
-                type: 'output',
-                data: `${plainTextBuffer}\n`,
               });
 
               plainTextBuffer = '';
@@ -1625,12 +1618,66 @@ export function createProviderInvocationRouter(
               try {
                 const event = JSON.parse(line);
 
+                if (
+                  typeof event === 'object' &&
+                  event !== null &&
+                  event.type === 'message_delta' &&
+                  event.delta &&
+                  typeof event.delta === 'object' &&
+                  event.delta.stop_reason === 'end_turn'
+                ) {
+                  flushPlainTextBuffer();
+                  claudeStreamMode = false;
+                  claudeStreamCompletePending = true;
+                }
+
                 if (isClaudeProvider) {
+                  if (
+                    event.type === 'stream_event' &&
+                    event.event &&
+                    typeof event.event === 'object'
+                  ) {
+                    const inner = event.event;
+                    if (inner.type === 'message_start') {
+                      plainTextTail = '';
+                      claudeStreamMode = true;
+                      claudeStreamCompletePending = false;
+                    } else if (
+                      inner.type === 'content_block_delta' &&
+                      inner.delta &&
+                      inner.delta.type === 'text_delta' &&
+                      typeof inner.delta.text === 'string'
+                    ) {
+                      claudeStreamMode = true;
+                      const textChunk: string = inner.delta.text;
+                      if (textChunk.length > 0) {
+                        plainTextTail += textChunk;
+                        safeWrite({
+                          type: 'output',
+                          data: textChunk,
+                        });
+                      }
+                    } else if (inner.type === 'message_stop') {
+                      claudeStreamMode = false;
+                      claudeStreamCompletePending = true;
+                      flushPlainTextBuffer();
+                    }
+
+                    continue;
+                  }
                   // Handle Claude JSON events
                   if (event.type === 'system' && event.subtype === 'init') {
                     // Session initialization (debug only, don't send to frontend)
                     console.log('✅ [Claude] Session init:', event.session_id);
                   } else if (event.type === 'assistant' && event.message?.content) {
+                    if (claudeStreamMode || claudeStreamCompletePending) {
+                      if (claudeStreamCompletePending) {
+                        claudeStreamCompletePending = false;
+                        flushPlainTextBuffer();
+                      }
+                      claudeStreamMode = false;
+                      continue;
+                    }
                     // Process message content array
                     for (const content of event.message.content) {
                       if (content.type === 'tool_use') {
