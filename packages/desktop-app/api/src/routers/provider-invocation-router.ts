@@ -1537,6 +1537,112 @@ export function createProviderInvocationRouter(
             };
           };
 
+          const ensureEmbeddedScreenshot = (response: any) => {
+            if (!response || typeof response !== 'object') {
+              return;
+            }
+            const content: any[] = Array.isArray(response.content) ? response.content : [];
+            if (content.some(item => item && typeof item === 'object' && item.type === 'image')) {
+              return;
+            }
+
+            const resourceItem = content.find(
+              item =>
+                item &&
+                typeof item === 'object' &&
+                item.type === 'resource_link' &&
+                ((item._meta && item._meta['x-type-subtype'] === 'image') ||
+                  (typeof item.mimeType === 'string' && item.mimeType.startsWith('image/')))
+            );
+
+            if (!resourceItem) {
+              return;
+            }
+
+            const meta = (resourceItem as any)._meta || {};
+            let screenshotPath: string | undefined;
+            if (typeof meta.hostScreenshotPath === 'string' && meta.hostScreenshotPath.trim()) {
+              screenshotPath = meta.hostScreenshotPath.trim();
+            } else if (typeof resourceItem.uri === 'string' && resourceItem.uri.startsWith('file://')) {
+              const decodedUri = (() => {
+                try {
+                  return decodeURIComponent(resourceItem.uri.replace('file://', ''));
+                } catch {
+                  return resourceItem.uri.replace('file://', '');
+                }
+              })();
+              screenshotPath = decodedUri;
+            } else if (typeof meta.screenshotPath === 'string' && meta.screenshotPath.trim()) {
+              const expanded = meta.screenshotPath.replace(/^~\//, `${os.homedir()}/`);
+              screenshotPath = expanded;
+            }
+
+            if (!screenshotPath || !fs.existsSync(screenshotPath)) {
+              if (
+                screenshotPath &&
+                screenshotPath.startsWith('/.aglit-ai/')
+              ) {
+                const normalized = path.join(os.homedir(), screenshotPath.slice(1));
+                if (fs.existsSync(normalized)) {
+                  screenshotPath = normalized;
+                }
+              }
+            }
+
+            if (!screenshotPath || !fs.existsSync(screenshotPath)) {
+              const sessionDir =
+                typeof meta.sessionId === 'string' && meta.sessionId
+                  ? path.join(storageManager.getFullFilePath(['agents', agentId, 'sessions']), meta.sessionId)
+                  : sessionPath;
+              const fallbackPath = path.join(sessionDir, 'browser', 'screenshot.png');
+              if (fs.existsSync(fallbackPath)) {
+                screenshotPath = fallbackPath;
+              }
+            }
+
+            if (!screenshotPath || !fs.existsSync(screenshotPath)) {
+              return;
+            }
+
+            let base64: string;
+            try {
+              const buffer = fs.readFileSync(screenshotPath);
+              base64 = buffer.toString('base64');
+            } catch (embedError) {
+              console.warn(
+                '⚠️ [One-shot] Failed to embed screenshot for tool execution:',
+                embedError
+              );
+              return;
+            }
+
+            const mimeType =
+              (typeof resourceItem.mimeType === 'string' && resourceItem.mimeType) || 'image/png';
+
+            const imageItem = {
+              type: 'image',
+              mimeType,
+              data: base64,
+              description:
+                (typeof resourceItem.description === 'string' && resourceItem.description) ||
+                'Browser Screenshot',
+              _meta: {
+                ...(meta || {}),
+                embedded: true,
+                hostScreenshotPath: screenshotPath,
+              },
+            };
+
+            const insertionIndex = Math.min(
+              content.findIndex(
+                item => item && typeof item === 'object' && (item.type === 'resource_link' || item.type === 'text')
+              ) + 1 || content.length,
+              content.length
+            );
+            content.splice(insertionIndex, 0, imageItem);
+            response.content = content;
+          };
+
           const finalizeCodexTool = (toolState: CodexToolExecutionState | null, rawResult: any) => {
             if (!toolState) return;
 
@@ -1556,6 +1662,7 @@ export function createProviderInvocationRouter(
                 rawResult,
                 Boolean(toolState.isError || rawResult?.isError)
               );
+              ensureEmbeddedScreenshot(normalizedResponse);
 
               const responseMetadata =
                 normalizedResponse && typeof normalizedResponse === 'object'
@@ -1563,7 +1670,7 @@ export function createProviderInvocationRouter(
                   : undefined;
 
               const associatedSessionId =
-                responseMetadata?.sessionId || toolState.arguments?.sessionId;
+                responseMetadata?.sessionId || toolState.arguments?.sessionId || actualSessionId;
               const associatedAgentId = responseMetadata?.agentId || toolState.arguments?.agentId;
 
               const toolData = {

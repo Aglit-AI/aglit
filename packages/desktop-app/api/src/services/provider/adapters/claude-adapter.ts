@@ -1,5 +1,4 @@
 import { PathManager } from '@aglit-ai/types';
-import { createHash } from 'crypto';
 import {
   CONTAINER_ANTHROPIC_DIR,
   CONTAINER_CLAUDE_CONFIG_DIR,
@@ -31,10 +30,6 @@ function ensureFileWithContent(target: string, content: string) {
 }
 
 const CLAUDE_OWNER = `${CONTAINER_CLAUDE_USER}:${CONTAINER_CLAUDE_USER}`;
-const CONTAINER_CLAUDE_CREDENTIAL_SENTINEL = path.posix.join(
-  CONTAINER_CLAUDE_HOME_DIR,
-  '.aglit-credentials-ready'
-);
 
 const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\''`)}'`;
 
@@ -126,55 +121,50 @@ function ensureValidClaudeConfig(runtime: 'podman' | 'docker', containerId: stri
  * Cross-platform credential management for Claude Code authentication
  */
 class ClaudeCredentialManager {
-  private readonly platform = os.platform();
-  private readonly fingerprintVersion = '2025-02-07';
-  private readonly trackedArtifacts = [
-    {
-      hostPath: path.join(os.homedir(), '.claude.json'),
-      containerPath: CONTAINER_CLAUDE_CONFIG_PATH,
-      isDirectory: false,
-    },
-    {
-      hostPath: path.join(os.homedir(), '.anthropic'),
-      containerPath: CONTAINER_ANTHROPIC_DIR,
-      isDirectory: true,
-    },
-    {
-      hostPath: path.join(os.homedir(), '.config', 'claude'),
-      containerPath: CONTAINER_CLAUDE_CONFIG_DIR,
-      isDirectory: true,
-    },
-  ];
+  private platform = os.platform();
 
-  async ensureCredentialsSynced(
+  /**
+   * Copy Claude credentials to container from host credential stores
+   */
+  async copyCredentialsToContainer(
     runtime: 'podman' | 'docker',
     containerId: string
-  ): Promise<string | null> {
-    const hostFingerprint = this.computeHostFingerprint();
-    const cachedFingerprint = this.readContainerFingerprint(runtime, containerId);
-
-    if (hostFingerprint && cachedFingerprint === hostFingerprint) {
+  ): Promise<void> {
+    if (this.credentialsAlreadyInstalled(runtime, containerId)) {
       console.log(
-        `🔁 [ClaudeCredentialManager] Credentials already synced for container ${containerId}`
+        `🔁 [ClaudeCredentialManager] Credentials already present in container ${containerId}, skipping copy`
       );
-      return hostFingerprint;
+      return;
+    }
+    console.log(
+      `🔑 [ClaudeCredentialManager] Copying credentials to container ${containerId} from ${this.platform}`
+    );
+
+    // On macOS, extract from Keychain and copy config files
+    if (this.platform === 'darwin') {
+      try {
+        await this.copyMacOSKeychainCredentials(runtime, containerId);
+      } catch (error) {
+        console.warn(
+          `⚠️ [ClaudeCredentialManager] Failed to copy macOS Keychain credentials: ${error instanceof Error ? error.message : error}`
+        );
+      }
+
+      // Always copy config files to get full .claude.json with all fields
+      await this.copyConfigFiles(runtime, containerId);
+      return;
     }
 
-    if (hostFingerprint && cachedFingerprint && hostFingerprint !== cachedFingerprint) {
-      console.log(
-        `📎 [ClaudeCredentialManager] Credential fingerprint mismatch for ${containerId}. Re-syncing.`
+    // On Linux, try to export credentials from system credential manager
+    try {
+      await this.copyLinuxCredentials(runtime, containerId);
+    } catch (error) {
+      console.warn(
+        `⚠️ [ClaudeCredentialManager] Failed to copy Linux credentials: ${error instanceof Error ? error.message : error}`
       );
+      // Fallback to copying config files
+      await this.copyConfigFiles(runtime, containerId);
     }
-
-    console.log(`🔑 [ClaudeCredentialManager] Syncing credentials for container ${containerId}`);
-
-    await this.syncArtifacts(runtime, containerId);
-
-    if (hostFingerprint) {
-      await this.writeContainerFingerprint(runtime, containerId, hostFingerprint);
-    }
-
-    return hostFingerprint;
   }
 
   /**
@@ -222,56 +212,175 @@ class ClaudeCredentialManager {
     }
   }
 
-  private async syncArtifacts(runtime: 'podman' | 'docker', containerId: string): Promise<void> {
-    if (this.platform === 'darwin') {
-      await this.copyMacOSKeychainCredentials(runtime, containerId).catch(error => {
-        console.warn(
-          `⚠️ [ClaudeCredentialManager] Failed to copy macOS Keychain credentials:`,
-          error instanceof Error ? error.message : error
-        );
-      });
-    }
-
-    await this.copyTrackedArtifacts(runtime, containerId);
-  }
-
-  private async copyTrackedArtifacts(
+  /**
+   * Copy credentials from macOS Keychain or Linux credential managers
+   */
+  private async copyLinuxCredentials(
     runtime: 'podman' | 'docker',
     containerId: string
   ): Promise<void> {
-    try {
-      execSync(`${runtime} exec ${containerId} rm -f ${CONTAINER_CLAUDE_CONFIG_PATH}`, {
-        stdio: 'pipe',
-      });
-    } catch {
-      // ignore missing file
-    }
+    console.log(`🔑 [ClaudeCredentialManager] Copying credentials to container ${containerId}`);
 
-    for (const artifact of this.trackedArtifacts) {
-      if (!fs.existsSync(artifact.hostPath)) {
-        continue;
-      }
-
+    if (this.platform === 'darwin') {
+      // On macOS, copy from Keychain
       try {
-        if (artifact.isDirectory) {
-          const mkdirCmd = `${runtime} exec ${containerId} mkdir -p "${path.dirname(artifact.containerPath)}"`;
-          const copyCmd = `${runtime} cp "${artifact.hostPath}" ${containerId}:${path.dirname(artifact.containerPath)}/`;
-          execSync(mkdirCmd, { stdio: 'pipe' });
-          execSync(copyCmd, { stdio: 'pipe' });
-          secureClaudeDirectory(runtime, containerId, artifact.containerPath);
-        } else {
-          const fileContent = fs.readFileSync(artifact.hostPath, 'utf8');
-          writeSecureClaudeFile(runtime, containerId, artifact.containerPath, fileContent, '600');
+        const keychainResult = execSync(
+          'security find-generic-password -s "Claude Code-credentials" -w',
+          { stdio: 'pipe', encoding: 'utf8' }
+        );
+        const credentials = keychainResult.trim();
+
+        if (credentials) {
+          // Create .claude.json in container with the credentials
+          writeSecureClaudeFile(
+            runtime,
+            containerId,
+            path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json'),
+            credentials,
+            '400'
+          );
+          console.log(
+            `✅ [ClaudeCredentialManager] Copied macOS Keychain credentials to container`
+          );
+          return;
         }
       } catch (error) {
         console.warn(
-          `⚠️ [ClaudeCredentialManager] Failed to copy ${artifact.hostPath}:`,
-          error instanceof Error ? error.message : error
+          `⚠️ [ClaudeCredentialManager] Failed to copy macOS Keychain credentials:`,
+          error
         );
       }
     }
 
-    ensureValidClaudeConfig(runtime, containerId);
+    // For Linux, check if secret-tool is available
+    try {
+      execSync('which secret-tool', { stdio: 'pipe' });
+
+      // Search for Claude/Anthropic credentials
+      const credentialServices = ['Claude Code-credentials', 'claude-code', 'anthropic', 'claude'];
+      const foundCredentials: Array<{ service: string; account: string; value: string }> = [];
+
+      for (const service of credentialServices) {
+        try {
+          const searchCmd = `secret-tool search service ${service}`;
+          const searchResult = execSync(searchCmd, { stdio: 'pipe', encoding: 'utf8' });
+
+          // Parse search results to find accounts
+          const lines = searchResult.split('\n');
+          for (const line of lines) {
+            if (line.includes('account =')) {
+              const account = line.split('=')[1]?.trim();
+              if (account) {
+                try {
+                  const lookupCmd = `secret-tool lookup service ${service} account ${account}`;
+                  const value = execSync(lookupCmd, { stdio: 'pipe', encoding: 'utf8' }).trim();
+                  foundCredentials.push({ service, account, value });
+                } catch {
+                  // Ignore individual lookup failures
+                }
+              }
+            }
+          }
+        } catch {
+          // Service not found in credential store
+        }
+      }
+
+      if (foundCredentials.length > 0) {
+        // Install secret-tool in container if not present
+        const installCmd = `${runtime} exec ${containerId} sh -c 'command -v secret-tool || (apt-get update && apt-get install -y libsecret-tools)'`;
+        try {
+          execSync(installCmd, { stdio: 'pipe' });
+        } catch {
+          console.warn(
+            '⚠️ [ClaudeCredentialManager] Failed to install secret-tool in container, using fallback'
+          );
+          return;
+        }
+
+        // Store credentials in container
+        for (const cred of foundCredentials) {
+          const storeCmd = `echo "${cred.value}" | ${runtime} exec -i ${containerId} secret-tool store --label="Claude Code: ${cred.service}/${cred.account}" service ${cred.service} account ${cred.account}`;
+          try {
+            execSync(storeCmd, { stdio: 'pipe' });
+            console.log(
+              `✅ [ClaudeCredentialManager] Copied credential ${cred.service}/${cred.account} to container`
+            );
+          } catch (error) {
+            console.warn(
+              `⚠️ [ClaudeCredentialManager] Failed to store credential ${cred.service}/${cred.account}:`,
+              error
+            );
+          }
+        }
+      } else {
+        console.log('📝 [ClaudeCredentialManager] No Linux credentials found in secret-tool');
+      }
+    } catch {
+      console.log(
+        '📝 [ClaudeCredentialManager] secret-tool not available, checking for alternative credential managers'
+      );
+
+      // Try alternative credential managers
+      await this.tryAlternativeLinuxCredentialManagers(runtime, containerId);
+    }
+  }
+
+  private credentialsAlreadyInstalled(runtime: 'podman' | 'docker', containerId: string): boolean {
+    const credentialPath = path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json');
+    const configPath = CONTAINER_CLAUDE_CONFIG_PATH;
+    try {
+      execSync(`${runtime} exec ${containerId} test -f ${shellQuote(credentialPath)}`, {
+        stdio: 'ignore',
+      });
+      execSync(`${runtime} exec ${containerId} test -f ${shellQuote(configPath)}`, {
+        stdio: 'ignore',
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Try alternative Linux credential managers
+   */
+  private async tryAlternativeLinuxCredentialManagers(
+    runtime: 'podman' | 'docker',
+    containerId: string
+  ): Promise<void> {
+    // Check for KDE Wallet (kwallet)
+    try {
+      execSync('which kwalletcli', { stdio: 'pipe' });
+      console.log('📝 [ClaudeCredentialManager] Found KDE Wallet, attempting credential export');
+
+      // KDE Wallet credential export would go here
+      // This is more complex and would require wallet interaction
+    } catch {
+      // KDE Wallet not available
+    }
+
+    // Check for other credential managers
+    const credentialFiles = [
+      path.join(os.homedir(), '.config', 'claude-code', 'credentials'),
+      path.join(os.homedir(), '.anthropic', 'credentials'),
+      path.join(os.homedir(), '.claude', 'auth'),
+    ];
+
+    for (const credFile of credentialFiles) {
+      if (fs.existsSync(credFile)) {
+        try {
+          const fileBuffer = fs.readFileSync(credFile);
+          const target = path.posix.join(CONTAINER_CLAUDE_HOME_DIR, path.basename(credFile));
+          writeSecureClaudeFile(runtime, containerId, target, fileBuffer, '600');
+          console.log(
+            `✅ [ClaudeCredentialManager] Copied credential file ${credFile} to container`
+          );
+        } catch (error) {
+          console.warn(`⚠️ [ClaudeCredentialManager] Failed to copy ${credFile}:`, error);
+        }
+      }
+    }
   }
 
   /**
@@ -362,88 +471,6 @@ class ClaudeCredentialManager {
     ensureValidClaudeConfig(runtime, containerId);
   }
 
-  private computeHostFingerprint(): string {
-    const hash = createHash('sha1');
-    hash.update(this.fingerprintVersion);
-    let hasData = false;
-
-    for (const artifact of this.trackedArtifacts) {
-      const stats = this.describePath(artifact.hostPath);
-      hash.update(stats);
-      if (!stats.startsWith('missing:')) {
-        hasData = true;
-      }
-    }
-
-    if (!hasData) {
-      // Still return a deterministic value so container caching works even without artifacts
-      return `${this.fingerprintVersion}-empty`;
-    }
-
-    return hash.digest('hex');
-  }
-
-  private describePath(targetPath: string): string {
-    try {
-      const stats = fs.statSync(targetPath);
-      const type = stats.isDirectory() ? 'd' : 'f';
-      return `${type}:${targetPath}:${stats.size}:${stats.mtimeMs}`;
-    } catch {
-      return `missing:${targetPath}`;
-    }
-  }
-
-  private readContainerFingerprint(
-    runtime: 'podman' | 'docker',
-    containerId: string
-  ): string | null {
-    try {
-      const raw = execSync(
-        `${runtime} exec ${containerId} sh -c ${shellQuote(
-          `cat ${CONTAINER_CLAUDE_CREDENTIAL_SENTINEL} 2>/dev/null`
-        )}`,
-        { encoding: 'utf8' }
-      ).trim();
-      return raw.length ? raw : null;
-    } catch {
-      return null;
-    }
-  }
-
-  private async writeContainerFingerprint(
-    runtime: 'podman' | 'docker',
-    containerId: string,
-    fingerprint: string
-  ): Promise<void> {
-    const payload = fingerprint.replace(/\r?\n/g, '');
-
-    try {
-      execSync(
-        `${runtime} exec ${containerId} sh -c ${shellQuote(
-          `mkdir -p ${CONTAINER_CLAUDE_HOME_DIR}`
-        )}`,
-        { encoding: 'utf8' }
-      );
-
-      const heredoc = `cat <<'__AGLIT_CRED__' > ${CONTAINER_CLAUDE_CREDENTIAL_SENTINEL}\n${payload}\n__AGLIT_CRED__`;
-      execSync(`${runtime} exec ${containerId} sh -c ${shellQuote(heredoc)}`, {
-        encoding: 'utf8',
-      });
-
-      execSync(
-        `${runtime} exec ${containerId} sh -c ${shellQuote(
-          `chmod 600 ${CONTAINER_CLAUDE_CREDENTIAL_SENTINEL}`
-        )}`,
-        { encoding: 'utf8' }
-      );
-    } catch (error) {
-      console.warn(
-        `⚠️ [ClaudeCredentialManager] Failed to cache credential fingerprint:`,
-        error instanceof Error ? error.message : error
-      );
-    }
-  }
-
   /**
    * Setup credential copying for folder replication
    */
@@ -522,15 +549,47 @@ export class ClaudeAdapter implements ProviderAdapter {
   private readonly containerPreparationState = new Map<
     string,
     {
-      credentialFingerprint?: string | null;
+      credentialsCopied: boolean;
       bridgeEntryCopied: boolean;
       lastSessionId?: string;
       claudeConfig?: any;
+      lastBridgeEnvSignature?: string;
+      lastContainerSessionPath?: string;
     }
   >();
 
   generateServerName(agentId: string): string {
     return `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  }
+
+  private normalizeBridgeEnv(
+    env?: Record<string, string | undefined>
+  ): Record<string, string> | undefined {
+    if (!env) {
+      return undefined;
+    }
+    const entries = Object.entries(env).filter(
+      ([, value]) => value !== undefined && value !== null
+    ) as Array<[string, string]>;
+    if (entries.length === 0) {
+      return {};
+    }
+    return Object.fromEntries(entries);
+  }
+
+  private serializeBridgeEnv(env?: Record<string, string>): string {
+    if (!env) {
+      return '';
+    }
+    const normalized = Object.entries(env)
+      .filter(([, value]) => value !== undefined && value !== null && value !== '')
+      .sort(([a], [b]) => {
+        if (a === b) {
+          return 0;
+        }
+        return a > b ? 1 : -1;
+      });
+    return JSON.stringify(normalized);
   }
 
   sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs {
@@ -666,26 +725,17 @@ export class ClaudeAdapter implements ProviderAdapter {
     console.log(`[ClaudeAdapter] Skipping config write - using MCP bridge for agent communication`);
   }
 
-  async copyCredentials(
-    runtime: 'podman' | 'docker',
-    containerId: string,
-    cachedFingerprint: string | null = null
-  ): Promise<string | null> {
+  async copyCredentials(runtime: 'podman' | 'docker', containerId: string): Promise<void> {
+    // Claude authentication is handled via bind mount of ~/.claude.json (for macOS)
+    // For Linux, copy credentials from system credential managers
+    console.log(`✅ [ClaudeAdapter] Copying Claude credentials to container`);
     try {
-      const fingerprint = await this.credentialManager.ensureCredentialsSynced(
-        runtime,
-        containerId
-      );
-      if (fingerprint && cachedFingerprint === fingerprint) {
-        console.log(`🔁 [ClaudeAdapter] Credentials already current for container ${containerId}`);
-      }
-      return fingerprint;
+      await this.credentialManager.copyCredentialsToContainer(runtime, containerId);
     } catch (error) {
       console.warn(
-        `⚠️ [ClaudeAdapter] Failed to synchronize credentials:`,
+        `⚠️ [ClaudeAdapter] Failed to copy credentials to container:`,
         error instanceof Error ? error.message : error
       );
-      return cachedFingerprint;
     }
   }
 
@@ -890,26 +940,55 @@ export class ClaudeAdapter implements ProviderAdapter {
   ): Promise<void> {
     const cacheKey = `${runtime}:${containerId}`;
     const state = this.containerPreparationState.get(cacheKey) ?? {
-      credentialFingerprint: null,
+      credentialsCopied: false,
       bridgeEntryCopied: false,
       lastSessionId: undefined,
       claudeConfig: undefined,
+      lastBridgeEnvSignature: undefined,
+      lastContainerSessionPath: undefined,
     };
 
-    state.credentialFingerprint = await this.copyCredentials(
-      runtime,
-      containerId,
-      state.credentialFingerprint
-    );
+    if (!state.credentialsCopied) {
+      await this.copyCredentials(runtime, containerId);
+      state.credentialsCopied = true;
+    } else {
+      console.log(
+        `🔁 [ClaudeAdapter] Credentials already present in container ${containerId}, skipping copy`
+      );
+    }
+
+    const normalizedBridgeEnv = this.normalizeBridgeEnv(params.bridgeEnv);
+    const bridgeEnvSignature = this.serializeBridgeEnv(normalizedBridgeEnv);
+    const resolvedContainerPath = params.containerSessionPath ?? '';
+    const hasHostBridgeOverrides =
+      params.hostBridgePaths && Object.keys(params.hostBridgePaths).length > 0;
+    const canReuseExistingConfig =
+      state.bridgeEntryCopied &&
+      state.lastSessionId === params.sessionId &&
+      state.lastContainerSessionPath === resolvedContainerPath &&
+      state.lastBridgeEnvSignature === bridgeEnvSignature &&
+      !hasHostBridgeOverrides;
+
+    if (canReuseExistingConfig) {
+      console.log(
+        `♻️ [ClaudeAdapter] Reusing existing MCP configuration for container ${containerId}`
+      );
+    }
+
+    const bridgeEnvForConfig: Record<string, string | undefined> =
+      normalizedBridgeEnv ?? params.bridgeEnv ?? {};
 
     const bridgeParams: ContainerConfigParams = {
       ...params,
+      bridgeEnv: bridgeEnvForConfig,
       hostBridgePaths: state.bridgeEntryCopied ? undefined : params.hostBridgePaths,
     };
 
     await this.setupMCP(runtime, containerId, bridgeParams);
     state.bridgeEntryCopied = true;
     state.lastSessionId = params.sessionId;
+    state.lastBridgeEnvSignature = bridgeEnvSignature;
+    state.lastContainerSessionPath = resolvedContainerPath;
     this.containerPreparationState.set(cacheKey, state);
   }
 

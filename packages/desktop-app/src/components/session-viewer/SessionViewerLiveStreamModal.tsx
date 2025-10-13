@@ -46,6 +46,12 @@ export function SessionViewerLiveStreamModal({
                 alt={modalStream.media.label ?? modalStream.title}
                 className="w-full max-h-[70vh] rounded-xl border border-slate-800 bg-slate-950 object-contain"
               />
+            ) : modalStream.media?.kind === 'text' ? (
+              <div className="max-h-[70vh] overflow-auto rounded-xl border border-slate-800 bg-slate-950/95 p-4">
+                <pre className="whitespace-pre-wrap text-sm leading-relaxed text-slate-100">
+                  <code>{modalStream.media.text}</code>
+                </pre>
+              </div>
             ) : (
               <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-slate-700 bg-slate-900/70 text-sm text-slate-400">
                 Stream preview is not available.
@@ -53,7 +59,7 @@ export function SessionViewerLiveStreamModal({
             )}
           </div>
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>{modalStream.description ?? 'Live browser feed preview.'}</span>
+            <span>{modalStream.description ?? 'Live stream preview.'}</span>
             {modalStream.lastUpdatedAt ? (
               <span>Updated {formatRelativeTime(modalStream.lastUpdatedAt)}</span>
             ) : null}
