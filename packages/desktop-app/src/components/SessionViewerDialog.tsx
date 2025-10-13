@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { MouseEvent } from 'react';
 import ReactDOM from 'react-dom';
 
 import {
@@ -15,14 +14,8 @@ import {
   ChevronUp,
   Copy,
   Download,
-  Maximize2,
   MessageCircle,
-  Mic,
-  Paperclip,
-  Send,
   Sparkles,
-  Square,
-  Wrench,
   X,
 } from 'lucide-react';
 
@@ -37,10 +30,13 @@ import { getAssetPath } from '../utils/assets';
 import { dedupeToolExecutions } from '../utils/toolExecutionUtils';
 import { Dialog } from './Dialog';
 import { EnhancementSummaryCard } from './EnhancementSummaryCard';
-import { GradientButton } from './GradientButton';
 import { BuilderHighlight, LiveTestPanel } from './LiveTestPanel';
 import MarkdownRenderer from './MarkdownRenderer';
 import { SessionScreenCard, SessionScreenMedia } from './ToolActivityPanel';
+import { SessionFollowUpPanel } from './session-viewer/SessionFollowUpPanel';
+import { SessionLiveStreamPreview } from './session-viewer/SessionLiveStreamPreview';
+import { SessionViewerHeader } from './session-viewer/SessionViewerHeader';
+import { SessionTimelineItem, SessionViewerTimeline } from './session-viewer/SessionViewerTimeline';
 
 const BUILDER_ACTION_KEYWORDS = ['create_tool', 'update_tool', 'create_agent', 'update_agent'];
 
@@ -81,89 +77,6 @@ const formatLiveRelativeTime = (value: number | Date): string => {
   const days = Math.floor(hours / 24);
   return `${days}d ago`;
 };
-
-interface LiveStreamPreviewProps {
-  stream: SessionScreenCard;
-  onOpen?: (streamId?: string) => void;
-  onClose?: (streamId?: string) => void;
-}
-
-function LiveStreamPreview({ stream, onOpen, onClose }: LiveStreamPreviewProps) {
-  const isVideo = stream.media?.kind === 'video';
-  const streamKey = stream.streamId ?? stream.id.replace(/^live:/, '');
-  const mediaKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
-  const isInteractive = typeof onOpen === 'function';
-  const handleOpen = () => {
-    if (!isInteractive) {
-      return;
-    }
-    onOpen?.(streamKey);
-  };
-  const handleClose = (event: MouseEvent<HTMLButtonElement>) => {
-    event.stopPropagation();
-    onClose?.(streamKey);
-  };
-
-  return (
-    <div className="relative overflow-hidden rounded-2xl border border-slate-700 bg-slate-900/85 shadow-xl">
-      {onClose ? (
-        <button
-          type="button"
-          aria-label="Close live stream"
-          onClick={handleClose}
-          className="absolute top-3 right-3 z-30 rounded-full border border-slate-600/60 bg-slate-900/80 p-1 text-slate-300 transition hover:bg-slate-800"
-        >
-          <X size={14} />
-        </button>
-      ) : null}
-      <button
-        type="button"
-        onClick={handleOpen}
-        className={`block w-full focus:outline-none ${
-          isInteractive ? 'cursor-pointer' : 'cursor-default'
-        }`}
-        disabled={!isInteractive}
-        aria-label="Open stream preview"
-      >
-        <div className="relative">
-          {isVideo ? (
-            <video
-              key={mediaKey}
-              className="w-full rounded-2xl border border-slate-800/70 bg-black object-contain"
-              src={stream.media?.src}
-              autoPlay
-              muted
-              loop
-              playsInline
-            >
-              <source src={stream.media?.src} type={stream.media?.mimeType} />
-              Your browser does not support live video playback.
-            </video>
-          ) : stream.media?.kind === 'image' ? (
-            <img
-              key={mediaKey}
-              src={stream.media.src}
-              alt={stream.media.label ?? 'Browser stream preview'}
-              className="w-full rounded-2xl border border-slate-800/70 bg-slate-950 object-contain"
-            />
-          ) : (
-            <div className="flex h-48 w-full items-center justify-center rounded-2xl border border-dashed border-slate-700 bg-slate-950/80 text-sm text-slate-400">
-              Live preview unavailable.
-            </div>
-          )}
-          {isInteractive ? (
-            <div className="absolute bottom-3 right-3 z-20 rounded-full bg-slate-900/75 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-100 shadow-[0_0_18px_rgba(15,23,42,0.65)]">
-              <span className="inline-flex items-center gap-2">
-                <Maximize2 size={12} className="text-slate-200" />
-                Open Stream
-              </span>
-            </div>
-          ) : null}
-        </div>
-      </button>
-    </div>
-  );
-}
 
 interface SessionViewerDialogProps {
   isOpen: boolean;
@@ -308,12 +221,12 @@ export function SessionViewerDialog({
     return systemMessage?.content || null;
   }, [session?.messages]);
 
-  const timelineItems = useMemo(() => {
+  const timelineItems = useMemo<SessionTimelineItem[]>(() => {
     if (!isOpen || !session) {
-      return [] as Array<{ type: 'message' | 'tool'; timestamp: Date; data: any }>;
+      return [];
     }
 
-    const items: Array<{ type: 'message' | 'tool'; timestamp: Date; data: any }> = [];
+    const items: SessionTimelineItem[] = [];
 
     if (session.messages) {
       session.messages.forEach(message => {
@@ -692,252 +605,6 @@ export function SessionViewerDialog({
     });
   };
 
-  // Extract text content from tool result for markdown rendering
-  // Extracts the first text item from MCP format response
-  // Handles both streaming format (full response object) and loaded format (content array)
-  const getToolResultText = (result: any): string | null => {
-    if (!result) return null;
-    if (typeof result === 'string') {
-      const trimmed = result.trim();
-      if (trimmed.toUpperCase() === 'PENDING_APPROVAL') {
-        return null;
-      }
-      return result;
-    }
-
-    // Case 1: Full response object with content array (streaming)
-    // Format: { content: [{ type: 'text', text: '...' }], ... }
-    if (result.content && Array.isArray(result.content)) {
-      const firstTextItem = result.content.find((item: any) => item.type === 'text' && item.text);
-      return firstTextItem?.text || null;
-    }
-
-    // Case 2: Content array directly (loaded from session history)
-    // Format: [{ type: 'text', text: '...' }]
-    if (Array.isArray(result)) {
-      const firstTextItem = result.find((item: any) => item.type === 'text' && item.text);
-      return firstTextItem?.text || null;
-    }
-
-    if (
-      typeof result === 'object' &&
-      result._meta &&
-      typeof result._meta.responseText === 'string'
-    ) {
-      return result._meta.responseText;
-    }
-
-    return null;
-  };
-
-  const getToolResultContentItems = (result: any): any[] => {
-    if (!result) {
-      return [];
-    }
-
-    if (Array.isArray(result)) {
-      return result;
-    }
-
-    if (typeof result === 'object') {
-      if (Array.isArray(result.content)) {
-        return result.content;
-      }
-      if (Array.isArray(result.result?.content)) {
-        return result.result.content;
-      }
-    }
-
-    return [];
-  };
-
-  const resolveToolId = (execution: ToolExecutionRecord): string => {
-    const resolvedId =
-      (typeof execution.metadata?.resolvedToolId === 'string'
-        ? execution.metadata.resolvedToolId
-        : '') || (typeof execution.toolName === 'string' ? execution.toolName : '');
-    return resolvedId.toLowerCase();
-  };
-
-  const isBrowserToolExecution = (execution: ToolExecutionRecord): boolean =>
-    resolveToolId(execution).includes('1p_browser_');
-
-  const isTerminalToolExecution = (execution: ToolExecutionRecord): boolean =>
-    resolveToolId(execution).includes('1p_terminal_');
-
-  const renderToolContentBlocks = (
-    contentItems: any[],
-    fallbackText: string | null
-  ): JSX.Element | null => {
-    if (!contentItems || contentItems.length === 0) {
-      if (!fallbackText) {
-        return null;
-      }
-      return (
-        <MarkdownRenderer
-          content={fallbackText}
-          className="prose prose-invert prose-sm max-w-none"
-          enableBreaks
-        />
-      );
-    }
-
-    const blocks: JSX.Element[] = [];
-
-    contentItems.forEach((item: any, index: number) => {
-      if (!item || typeof item !== 'object') {
-        return;
-      }
-
-      if (item.type === 'text' && typeof item.text === 'string') {
-        blocks.push(
-          <MarkdownRenderer
-            key={`tool-content-text-${index}`}
-            content={item.text}
-            className="prose prose-invert prose-sm max-w-none"
-            enableBreaks
-          />
-        );
-        return;
-      }
-
-      if (item.type === 'resource_link' && typeof item.uri === 'string') {
-        const meta = (item as any)._meta ?? {};
-        const subtype =
-          typeof meta?.['x-type-subtype'] === 'string' ? meta['x-type-subtype'] : null;
-        const displayLabel =
-          typeof meta?.screenshotPath === 'string'
-            ? meta.screenshotPath
-            : typeof item.description === 'string'
-              ? item.description
-              : 'Screenshot';
-
-        if (subtype === 'image') {
-          blocks.push(
-            <div
-              key={`tool-content-image-link-${index}`}
-              className="flex flex-col gap-2 rounded-lg border border-slate-700/60 bg-slate-950/40 p-3"
-            >
-              <img
-                src={item.uri}
-                alt={displayLabel}
-                className="max-h-[360px] w-full rounded border border-slate-800 bg-slate-900 object-cover"
-              />
-              <a
-                href={item.uri}
-                className="text-[11px] text-slate-300 underline underline-offset-2"
-              >
-                {displayLabel}
-              </a>
-            </div>
-          );
-          return;
-        }
-
-        blocks.push(
-          <div
-            key={`tool-content-resource-link-${index}`}
-            className="flex flex-col gap-1 rounded-lg border border-slate-700/40 bg-slate-950/30 p-3 text-xs text-slate-300"
-          >
-            <span className="font-semibold">{displayLabel}</span>
-            <a href={item.uri} className="text-blue-300 underline underline-offset-2 break-all">
-              {item.uri}
-            </a>
-          </div>
-        );
-        return;
-      }
-
-      if (
-        item.type === 'image' &&
-        typeof item.data === 'string' &&
-        typeof item.mimeType === 'string'
-      ) {
-        const imageSrc = `data:${item.mimeType};base64,${item.data}`;
-        blocks.push(
-          <div key={`tool-content-image-${index}`} className="flex flex-col gap-2">
-            <span className="text-xs uppercase tracking-wide text-slate-400">Screenshot</span>
-            <img
-              src={imageSrc}
-              alt="Browser screenshot"
-              className="max-h-[28rem] w-full rounded-lg border border-slate-700/60 bg-slate-950/40 object-contain"
-              loading="lazy"
-            />
-            {item._meta?.screenshotPath ? (
-              <span className="text-[11px] text-slate-500 break-all">
-                {String(item._meta.screenshotPath)}
-              </span>
-            ) : null}
-          </div>
-        );
-        return;
-      }
-
-      if (item.type === 'json') {
-        const value = item.value ?? item.data ?? item.json ?? null;
-        let jsonString: string;
-        try {
-          jsonString = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-        } catch {
-          jsonString = String(value);
-        }
-
-        blocks.push(
-          <div
-            key={`tool-content-json-${index}`}
-            className="rounded-md border border-slate-700/60 bg-slate-950/40 p-3 font-mono text-xs text-slate-200"
-          >
-            <pre className="whitespace-pre-wrap break-words">{jsonString}</pre>
-          </div>
-        );
-        return;
-      }
-
-      if (item.type === 'resource' && item.resource && typeof item.resource === 'object') {
-        const resource = item.resource as { mimeType?: string; blob?: string; uri?: string };
-        if (
-          typeof resource.mimeType === 'string' &&
-          resource.mimeType.startsWith('video/') &&
-          typeof resource.blob === 'string'
-        ) {
-          const videoSrc = `data:${resource.mimeType};base64,${resource.blob}`;
-          blocks.push(
-            <div key={`tool-content-video-${index}`} className="flex flex-col gap-2">
-              <span className="text-xs uppercase tracking-wide text-slate-400">Recording</span>
-              <video
-                controls
-                className="w-full rounded-lg border border-slate-700/60 bg-slate-950/40"
-              >
-                <source src={videoSrc} type={resource.mimeType} />
-                Your browser does not support the video element.
-              </video>
-              {resource.uri ? (
-                <span className="text-[11px] text-slate-500 break-all">
-                  Saved to: {resource.uri}
-                </span>
-              ) : null}
-            </div>
-          );
-          return;
-        }
-      }
-    });
-
-    if (blocks.length === 0) {
-      if (!fallbackText) {
-        return null;
-      }
-      return (
-        <MarkdownRenderer
-          content={fallbackText}
-          className="prose prose-invert prose-sm max-w-none"
-          enableBreaks
-        />
-      );
-    }
-
-    return <div className="flex flex-col gap-4">{blocks}</div>;
-  };
   const mergedLiveStreamDescriptors = useMemo<LiveStreamDescriptor[]>(() => {
     const descriptors: LiveStreamDescriptor[] = [];
 
@@ -1024,36 +691,6 @@ export function SessionViewerDialog({
     }
   }, [liveStreamModalId, modalStream]);
 
-  const handleStreamToggle = useCallback(
-    (target: 'browser' | 'desktop') => {
-      if (!onStreamPreferencesChange) {
-        return;
-      }
-      const nextBrowser = target === 'browser' ? !browserStreamEnabled : browserStreamEnabled;
-      const nextDesktop = target === 'desktop' ? !desktopStreamEnabled : desktopStreamEnabled;
-      onStreamPreferencesChange({
-        browser: nextBrowser,
-        desktop: nextDesktop,
-      });
-      if (!nextBrowser && target === 'browser') {
-        if (onCloseStream && storeLiveStream?.streamId) {
-          onCloseStream(storeLiveStream.streamId);
-        } else if (sessionId) {
-          clearLiveStream(sessionId);
-        }
-      }
-    },
-    [
-      onStreamPreferencesChange,
-      browserStreamEnabled,
-      desktopStreamEnabled,
-      sessionId,
-      clearLiveStream,
-      onCloseStream,
-      storeLiveStream?.streamId,
-    ]
-  );
-
   const handleOpenLiveStream = useCallback(
     (streamId?: string) => {
       const rawId = (streamId || '').trim();
@@ -1104,6 +741,36 @@ export function SessionViewerDialog({
     setIsLiveStreamModalOpen(false);
     setLiveStreamModalId(null);
   }, []);
+
+  const handleStreamToggle = useCallback(
+    (target: 'browser' | 'desktop') => {
+      if (!onStreamPreferencesChange) {
+        return;
+      }
+      const nextBrowser = target === 'browser' ? !browserStreamEnabled : browserStreamEnabled;
+      const nextDesktop = target === 'desktop' ? !desktopStreamEnabled : desktopStreamEnabled;
+      onStreamPreferencesChange({
+        browser: nextBrowser,
+        desktop: nextDesktop,
+      });
+      if (!nextBrowser && target === 'browser') {
+        if (onCloseStream && storeLiveStream?.streamId) {
+          onCloseStream(storeLiveStream.streamId);
+        } else if (sessionId) {
+          clearLiveStream(sessionId);
+        }
+      }
+    },
+    [
+      onStreamPreferencesChange,
+      browserStreamEnabled,
+      desktopStreamEnabled,
+      sessionId,
+      clearLiveStream,
+      onCloseStream,
+      storeLiveStream?.streamId,
+    ]
+  );
 
   const primaryLiveStream = liveStreamScreens.length > 0 ? liveStreamScreens[0] : null;
 
@@ -1217,421 +884,6 @@ export function SessionViewerDialog({
       setTimeout(() => setCopyStatus('idle'), 2500);
     }
   }, [exportJson, session]);
-
-  const renderTimelineItem = (
-    item: { type: 'message' | 'tool'; timestamp: Date; data: any },
-    index: number
-  ) => {
-    if (item.type === 'message') {
-      const message = item.data;
-      const isUserMessage = message.role === 'user';
-      const isAssistantMessage = message.role === 'assistant';
-      const isSystemMessage = message.role === 'system';
-      const timestamp =
-        message.timestamp instanceof Date
-          ? message.timestamp.toISOString()
-          : String(message.timestamp);
-      const messageKey = `${timestamp}-${index}`;
-      const messageText = typeof message.content === 'string' ? message.content : '';
-      const userLines =
-        isUserMessage && typeof messageText === 'string' ? messageText.split(/\r?\n/) : [];
-      const totalUserLines = userLines.length;
-      const shouldCollapseAssistant =
-        isAssistantMessage &&
-        typeof messageText === 'string' &&
-        messageText.length > 400 &&
-        message !== latestAssistantMessage;
-      const shouldScrollUser = isUserMessage && totalUserLines > 5;
-      const shouldAllowCollapse = shouldCollapseAssistant;
-      const isCollapsed = shouldAllowCollapse && collapsedMessages[messageKey];
-      const renderedContent = typeof message.content === 'string' ? messageText : message.content;
-      const hiddenUserLineCount = shouldScrollUser ? Math.max(totalUserLines - 5, 0) : 0;
-      const collapseButtonLabel = isCollapsed ? 'Expand' : 'Collapse';
-      const showGradientOverlay = isCollapsed && shouldCollapseAssistant;
-
-      return (
-        <div
-          className={
-            isUserMessage || isSystemMessage ? 'flex justify-end mb-4' : 'flex justify-start mb-4'
-          }
-        >
-          <div
-            className={`w-2/3 p-4 rounded-lg ${
-              isUserMessage
-                ? 'bg-blue-500/10 border border-blue-500/20'
-                : isAssistantMessage
-                  ? 'bg-emerald-500/10 border border-emerald-500/20'
-                  : 'bg-slate-800/30 border border-slate-700/30'
-            }`}
-          >
-            <div className="flex items-center gap-2 mb-2">
-              {isAssistantMessage ? (
-                <Bot size={14} className="text-emerald-400" />
-              ) : (
-                <MessageCircle
-                  size={14}
-                  className={isUserMessage ? 'text-blue-400' : 'text-slate-400'}
-                />
-              )}
-              <span
-                className={`text-xs font-semibold uppercase ${
-                  isUserMessage
-                    ? 'text-blue-300'
-                    : isAssistantMessage
-                      ? 'text-emerald-300'
-                      : 'text-slate-300'
-                }`}
-              >
-                {isAssistantMessage ? session.agentName : message.role}
-              </span>
-              <span className="text-xs text-slate-500">{formatTimestamp(message.timestamp)}</span>
-            </div>
-
-            <div
-              className={`relative ${isCollapsed ? 'max-h-40 overflow-hidden' : shouldScrollUser ? 'max-h-40 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent' : ''}`}
-              ref={node => {
-                if (shouldScrollUser && node) {
-                  requestAnimationFrame(() => {
-                    node.scrollTop = node.scrollHeight;
-                  });
-                }
-              }}
-            >
-              <MarkdownRenderer
-                content={renderedContent}
-                className="text-sm text-slate-200 prose prose-invert prose-sm max-w-none"
-                enableBreaks
-              />
-              {showGradientOverlay && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-slate-900/25 via-slate-900/12 to-transparent" />
-              )}
-              {shouldScrollUser && hiddenUserLineCount > 0 && (
-                <div className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-slate-950/80 via-slate-950/45 to-transparent" />
-              )}
-            </div>
-            {shouldAllowCollapse && !shouldScrollUser && (
-              <div className="flex justify-end mt-2">
-                <button
-                  type="button"
-                  onClick={() => toggleMessageCollapsed(messageKey)}
-                  className="text-xs text-blue-300 hover:text-blue-200 transition-colors inline-flex items-center gap-1"
-                >
-                  {isCollapsed ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
-                  {collapseButtonLabel}
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      );
-    }
-
-    const execution = item.data;
-    const isToolExpanded = expandedTools.has(index);
-    const isRawJson = showRawJson.has(index);
-    const isBrowserExecution = isBrowserToolExecution(execution);
-    const rawToolName = execution.toolName || 'Unnamed tool';
-    const displayToolName = rawToolName.length > 12 ? `…${rawToolName.slice(-12)}` : rawToolName;
-    const fullArgsJson = JSON.stringify(execution.arguments ?? {}, null, 2);
-    const hasDetailedArgs = fullArgsJson && fullArgsJson !== '{}' && fullArgsJson !== 'null';
-    const isArgsExpanded = expandedArgs.has(index);
-    const shouldShowArgsExpand = hasDetailedArgs && fullArgsJson.length > 240;
-    const argsPreview = hasDetailedArgs
-      ? `${fullArgsJson.slice(0, 240)}${fullArgsJson.length > 240 ? '…' : ''}`
-      : '';
-    const rawResultData = (execution as any).fullToolData || execution.result;
-    const previewText = getToolResultText(rawResultData);
-    const toolContentItems = getToolResultContentItems(rawResultData);
-    const displayContentItems = toolContentItems;
-    const resultPreview = previewText;
-    const browserResourceItems = displayContentItems.filter(
-      (item: any) => item && typeof item === 'object' && item.type !== 'text'
-    );
-    const browserContentBlock =
-      isBrowserExecution && browserResourceItems.length > 0
-        ? renderToolContentBlocks(browserResourceItems, null)
-        : null;
-    const renderedContentBlocks = renderToolContentBlocks(displayContentItems, resultPreview);
-    const isRejected = execution.approvalStatus === 'rejected';
-    const rejectionMessage = (() => {
-      const result = execution.result as Record<string, unknown> | undefined;
-      if (result && typeof result === 'object') {
-        const errorValue = 'error' in result ? result.error : undefined;
-        if (typeof errorValue === 'string' && errorValue.trim().length > 0) {
-          return errorValue;
-        }
-      }
-      const metadataMessage = (execution as any).metadata?.errorMessage;
-      if (typeof metadataMessage === 'string' && metadataMessage.trim().length > 0) {
-        return metadataMessage;
-      }
-      return undefined;
-    })();
-    const shouldShowResultExpand = Boolean(
-      rawResultData &&
-        ((typeof rawResultData === 'string' && rawResultData.length > 360) ||
-          typeof rawResultData !== 'string')
-    );
-
-    const pendingMatches =
-      pendingToolApproval?.id === execution.id && pendingToolApproval?.status === 'pending';
-    const isExecuting = Boolean((execution as any).metadata?.isExecuting);
-    const awaitingApproval = Boolean(
-      pendingMatches || (execution.requiresApproval && execution.approvalStatus === 'pending')
-    );
-    const showPendingState = awaitingApproval && !isExecuting;
-    const showApprovalControls = Boolean(pendingMatches && onApproveTool && onRejectTool);
-
-    const hasResult = (() => {
-      if (displayContentItems.length > 0) {
-        return true;
-      }
-      if (isRejected) {
-        return Boolean(resultPreview || rejectionMessage);
-      }
-      if (resultPreview) {
-        return true;
-      }
-      const { result } = execution;
-      if (typeof result === 'string') {
-        const trimmed = result.trim();
-        if (toolContentItems.length > 0) {
-          return true;
-        }
-        return trimmed.length > 0 && trimmed.toUpperCase() !== 'PENDING_APPROVAL';
-      }
-      if (Array.isArray(result)) {
-        return result.length > 0;
-      }
-      if (result && typeof result === 'object') {
-        if (Array.isArray((result as any).content)) {
-          return (result as any).content.length > 0;
-        }
-        return Object.keys(result as Record<string, unknown>).length > 0;
-      }
-      return false;
-    })();
-
-    return (
-      <div className="mb-4 flex justify-start">
-        <div className="w-2/3 rounded-xl border border-slate-700/60 bg-slate-800/60 p-4 shadow-lg">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
-            <Wrench size={12} className="text-slate-200" />
-            <span className="font-semibold text-slate-200" title={rawToolName}>
-              {displayToolName}
-            </span>
-            <span className="text-xs text-slate-500">{formatTimestamp(execution.timestamp)}</span>
-            {execution.duration != null && (
-              <>
-                <span className="opacity-60">•</span>
-                <span>{Math.round(execution.duration)}ms</span>
-              </>
-            )}
-            {isRejected ? (
-              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-rose-200">
-                Rejected
-              </span>
-            ) : execution.isError ? (
-              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-red-200">
-                Error
-              </span>
-            ) : showPendingState ? (
-              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-200">
-                Pending
-              </span>
-            ) : isExecuting ? (
-              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-blue-500/40 bg-blue-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-blue-200">
-                <svg
-                  className="animate-spin h-3 w-3"
-                  xmlns="http://www.w3.org/2000/svg"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                >
-                  <circle
-                    className="opacity-25"
-                    cx="12"
-                    cy="12"
-                    r="10"
-                    stroke="currentColor"
-                    strokeWidth="4"
-                  ></circle>
-                  <path
-                    className="opacity-75"
-                    fill="currentColor"
-                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                  ></path>
-                </svg>
-                Executing
-              </span>
-            ) : hasResult || execution.approvalStatus === 'approved' ? (
-              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-200">
-                Done
-              </span>
-            ) : (
-              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-slate-500/40 bg-slate-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-200">
-                Pending
-              </span>
-            )}
-          </div>
-
-          <div className="mt-3 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
-            <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-wide text-slate-400">
-              <span>Arguments</span>
-              {hasDetailedArgs ? (
-                <button
-                  type="button"
-                  className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
-                  onClick={() => toggleArgsExpanded(index)}
-                >
-                  {isArgsExpanded ? 'Collapse' : 'Expand'}
-                </button>
-              ) : null}
-            </div>
-            {hasDetailedArgs ? (
-              isArgsExpanded ? (
-                <pre className="mt-2 max-h-60 overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/40 p-3 text-[11px] font-mono text-slate-200/80">
-                  {fullArgsJson}
-                </pre>
-              ) : (
-                <pre className="mt-2 whitespace-pre-wrap bg-slate-950/30 p-3 text-[11px] font-mono text-slate-200/80 overflow-x-auto">
-                  {argsPreview || 'No arguments provided.'}
-                </pre>
-              )
-            ) : (
-              <span className="mt-2 block text-[11px] text-slate-500">
-                No structured arguments captured.
-              </span>
-            )}
-          </div>
-
-          {isExecuting ? (
-            <div className="mt-3 rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3">
-              <div className="flex items-center gap-2 text-sm text-blue-200">
-                <svg
-                  className="animate-spin h-4 w-4"
-                  xmlns="http://www.w3.org/2000/svg"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                >
-                  <circle
-                    className="opacity-25"
-                    cx="12"
-                    cy="12"
-                    r="10"
-                    stroke="currentColor"
-                    strokeWidth="4"
-                  ></circle>
-                  <path
-                    className="opacity-75"
-                    fill="currentColor"
-                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                  ></path>
-                </svg>
-                <span>Executing tool in background...</span>
-              </div>
-            </div>
-          ) : (
-            hasResult &&
-            !showPendingState && (
-              <div className="mt-3 rounded-lg border border-slate-700/40 bg-slate-900/40">
-                <div className="flex items-center justify-between gap-2 border-b border-slate-700/40 px-3 py-2">
-                  <span className="text-[11px] uppercase tracking-wide text-slate-400">Result</span>
-                  <button
-                    type="button"
-                    className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
-                    onClick={() => toggleToolExpanded(index)}
-                  >
-                    {isToolExpanded ? 'Collapse' : 'Expand'}
-                  </button>
-                </div>
-                <div className="px-4 py-3 text-sm text-slate-200">
-                  {isToolExpanded ? (
-                    isRawJson ? (
-                      <pre className="max-h-60 overflow-x-auto overflow-y-auto whitespace-pre bg-slate-950/40 p-3 text-xs text-slate-200/80">
-                        {JSON.stringify(rawResultData, null, 2)}
-                      </pre>
-                    ) : isRejected ? (
-                      <span className="text-xs text-rose-300">
-                        {rejectionMessage ?? 'Tool execution was rejected by the user.'}
-                      </span>
-                    ) : renderedContentBlocks ? (
-                      renderedContentBlocks
-                    ) : resultPreview ? (
-                      <MarkdownRenderer
-                        content={resultPreview}
-                        className="prose prose-invert prose-sm max-w-none"
-                        enableBreaks
-                      />
-                    ) : (
-                      <span className="text-xs text-slate-500 italic">
-                        No formatted content available. Switch to raw JSON to inspect the full
-                        payload.
-                      </span>
-                    )
-                  ) : (
-                    <>
-                      {browserContentBlock ? (
-                        browserContentBlock
-                      ) : resultPreview ? (
-                        <MarkdownRenderer
-                          content={
-                            resultPreview.length > 360
-                              ? `${resultPreview.slice(0, 360)}…`
-                              : resultPreview
-                          }
-                          className="prose prose-invert prose-sm max-w-none"
-                          enableBreaks
-                        />
-                      ) : isRejected ? (
-                        <span className="text-rose-300 font-semibold">
-                          {rejectionMessage
-                            ? rejectionMessage.length > 360
-                              ? `${rejectionMessage.slice(0, 360)}…`
-                              : rejectionMessage
-                            : 'Rejected'}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400 italic">No text result returned.</span>
-                      )}
-                    </>
-                  )}
-                </div>
-              </div>
-            )
-          )}
-
-          {isToolExpanded && execution.result && !showPendingState && !isExecuting && (
-            <div className="mt-3 flex justify-end">
-              <button
-                type="button"
-                onClick={() => toggleRawJson(index)}
-                className="text-[11px] uppercase tracking-wide text-purple-300 hover:text-purple-200"
-              >
-                {isRawJson ? 'Show Formatted' : 'Show Raw JSON'}
-              </button>
-            </div>
-          )}
-
-          {showApprovalControls && !isExecuting && (
-            <div className="mt-3 flex gap-2">
-              <button
-                onClick={() => onApproveTool?.(execution.id)}
-                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-500/80 px-3 py-2 text-xs font-semibold text-emerald-950 shadow hover:bg-emerald-400"
-              >
-                Approve
-              </button>
-              <button
-                onClick={() => onRejectTool?.(execution.id)}
-                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-rose-500/80 px-3 py-2 text-xs font-semibold text-rose-50 shadow hover:bg-rose-400"
-              >
-                Reject
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  };
 
   const content = (
     <>
@@ -1819,180 +1071,50 @@ export function SessionViewerDialog({
                     </div>
                   )}
 
-                  {filteredTimeline.length > 0 ? (
-                    <>
-                      <div>
-                        {filteredTimeline.map((item, index) => {
-                          const itemKey =
-                            item.type === 'message'
-                              ? `message-${index}-${item.timestamp.getTime()}`
-                              : `tool-${index}-${item.timestamp.getTime()}`;
-
-                          return <div key={itemKey}>{renderTimelineItem(item, index)}</div>;
-                        })}
-                      </div>
-
-                      {isStreaming && !pendingToolApproval && (
-                        <div className="flex justify-start mt-4">
-                          <div className="w-2/3 p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-                            <div className="flex items-center gap-2">
-                              <Bot size={14} className="text-emerald-400" />
-                              <span className="text-xs font-semibold uppercase text-emerald-300">
-                                {session.agentName}
-                              </span>
-                              <span className="text-xs text-emerald-200/80">thinking…</span>
-                              <span className="flex gap-1 ml-auto">
-                                <span
-                                  className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
-                                  style={{ animationDelay: '0ms' }}
-                                />
-                                <span
-                                  className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
-                                  style={{ animationDelay: '150ms' }}
-                                />
-                                <span
-                                  className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
-                                  style={{ animationDelay: '300ms' }}
-                                />
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <div className="text-center py-12 text-slate-400">
-                      <MessageCircle size={48} className="mx-auto mb-4 opacity-50" />
-                      <p>No messages or tool executions recorded for this session.</p>
-                    </div>
-                  )}
+                  {session ? (
+                    <SessionViewerTimeline
+                      items={filteredTimeline}
+                      session={session}
+                      latestAssistantMessage={latestAssistantMessage}
+                      collapsedMessages={collapsedMessages}
+                      onToggleMessageCollapsed={toggleMessageCollapsed}
+                      expandedTools={expandedTools}
+                      expandedArgs={expandedArgs}
+                      showRawJson={showRawJson}
+                      onToggleToolExpanded={toggleToolExpanded}
+                      onToggleArgsExpanded={toggleArgsExpanded}
+                      onToggleRawJson={toggleRawJson}
+                      pendingToolApproval={pendingToolApproval}
+                      onApproveTool={onApproveTool}
+                      onRejectTool={onRejectTool}
+                      formatTimestamp={formatTimestamp}
+                      isStreaming={isStreaming}
+                    />
+                  ) : null}
                 </div>
 
-                {onSendFollowUp && onFollowUpMessageChange && (
-                  <div className="border-t border-slate-700 bg-slate-900/80 p-4 sm:p-6 flex-shrink-0 space-y-4">
-                    {onFollowUpProviderChange && followUpProvider && (
-                      <div className="flex flex-col gap-2">
-                        <span className="text-xs font-semibold text-slate-300 uppercase tracking-wide">
-                          Provider
-                        </span>
-                        <div className="flex gap-2 flex-wrap">
-                          {followUpProviderOptions.map(option => (
-                            <button
-                              key={option.value}
-                              onClick={() => onFollowUpProviderChange(option.value)}
-                              className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
-                                followUpProvider === option.value
-                                  ? 'border-blue-400/70 bg-blue-500/20 text-blue-100 shadow-[0_0_14px_rgba(59,130,246,0.25)]'
-                                  : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:border-blue-400/40 hover:text-blue-100'
-                              }`}
-                              disabled={isSendingFollowUp || isStreaming}
-                              type="button"
-                            >
-                              {option.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="space-y-2">
-                      {showUnsafeMessageWarning && (
-                        <div className="px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-lg">
-                          <p className="text-xs text-amber-200/90">
-                            Please confirm that you are okay with sending this data to{' '}
-                            {followUpProvider === 'claude' ? 'Anthropic' : 'OpenAI'} before sending.
-                          </p>
-                        </div>
-                      )}
-                      <div className="relative">
-                        <textarea
-                          value={followUpMessage}
-                          onChange={event => onFollowUpMessageChange(event.target.value)}
-                          placeholder={placeholderText}
-                          className="w-full h-20 sm:h-28 pr-24 pl-4 py-3 bg-slate-800/60 border border-slate-600/50 rounded-lg text-slate-200 placeholder-slate-400/60 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
-                        />
-                        {/* Hidden file input for attachments */}
-                        <input
-                          ref={fileInputRef}
-                          type="file"
-                          onChange={handleFileSelect}
-                          className="hidden"
-                          accept="*/*"
-                        />
-                        {/* Attachment button (bottom left) */}
-                        <button
-                          onClick={handleAttachmentClick}
-                          disabled={isSendingFollowUp || isStreaming}
-                          className="absolute bottom-4 left-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-700/60 text-slate-300 hover:bg-slate-600/80 hover:text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                          type="button"
-                          aria-label="Attach file"
-                          title="Attach file"
-                        >
-                          <Paperclip size={16} />
-                        </button>
-                        {onAbort ? (
-                          <button
-                            onClick={onAbort}
-                            className="absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
-                            type="button"
-                            aria-label="Terminate request"
-                          >
-                            <span className="h-3 w-3 rounded-sm bg-white" />
-                          </button>
-                        ) : (
-                          <>
-                            {/* Microphone button (to the left of send button) */}
-                            <button
-                              onClick={handleMicrophoneClick}
-                              disabled={
-                                isSendingFollowUp || isStreaming || recordingState === 'processing'
-                              }
-                              className={`absolute bottom-4 right-14 inline-flex h-9 w-9 items-center justify-center rounded-full transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
-                                recordingState === 'recording'
-                                  ? 'bg-red-600 text-white animate-pulse shadow-[0_0_20px_rgba(220,38,38,0.5)]'
-                                  : 'bg-slate-700/60 text-slate-300 hover:bg-slate-600/80 hover:text-white'
-                              }`}
-                              type="button"
-                              aria-label={
-                                recordingState === 'recording'
-                                  ? 'Stop recording'
-                                  : 'Start voice input'
-                              }
-                              title={
-                                recordingState === 'recording'
-                                  ? 'Stop recording'
-                                  : 'Start voice input'
-                              }
-                            >
-                              {recordingState === 'recording' ? (
-                                <Square size={16} />
-                              ) : (
-                                <Mic size={16} />
-                              )}
-                            </button>
-                            {/* Send button */}
-                            <button
-                              onClick={handleSendClick}
-                              disabled={followUpDisabled}
-                              className={`absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
-                                followUpDisabled
-                                  ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
-                                  : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-900 ring-sky-300/60 animate-pulse-glow'
-                              }`}
-                              type="button"
-                              aria-label="Send follow-up"
-                            >
-                              <Send size={16} />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                      {followUpHelperText && (
-                        <p className="text-xs text-slate-400">{followUpHelperText}</p>
-                      )}
-                    </div>
-                  </div>
-                )}
+                {onSendFollowUp && onFollowUpMessageChange ? (
+                  <SessionFollowUpPanel
+                    providerOptions={followUpProviderOptions}
+                    currentProvider={followUpProvider}
+                    onProviderChange={onFollowUpProviderChange}
+                    isSending={Boolean(isSendingFollowUp)}
+                    isStreaming={Boolean(isStreaming)}
+                    showUnsafeWarning={Boolean(showUnsafeMessageWarning)}
+                    followUpMessage={followUpMessage ?? ''}
+                    placeholder={placeholderText}
+                    onMessageChange={onFollowUpMessageChange}
+                    fileInputRef={fileInputRef}
+                    onFileSelect={handleFileSelect}
+                    onAttachmentClick={handleAttachmentClick}
+                    onAbort={onAbort}
+                    onMicrophoneClick={handleMicrophoneClick}
+                    recordingState={recordingState}
+                    onSendClick={handleSendClick}
+                    followUpDisabled={followUpDisabled}
+                    followUpHelperText={followUpHelperText}
+                  />
+                ) : null}
               </div>
             </div>
             <div className="flex w-full flex-col gap-3 lg:w-1/5 lg:flex-shrink-0 lg:min-h-0 lg:h-full">
@@ -2048,7 +1170,7 @@ export function SessionViewerDialog({
                 </div>
               ) : null}
               {primaryLiveStream ? (
-                <LiveStreamPreview
+                <SessionLiveStreamPreview
                   stream={primaryLiveStream}
                   onOpen={handleOpenLiveStream}
                   onClose={handleCloseLiveStream}

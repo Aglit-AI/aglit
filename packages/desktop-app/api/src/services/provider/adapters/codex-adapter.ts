@@ -231,7 +231,11 @@ trust_level = "trusted"
     ensureFileWithContent(path.join(codexConfigDir, 'config.toml'), configContent);
   }
 
-  async copyCredentials(runtime: 'podman' | 'docker', containerId: string): Promise<void> {
+  async copyCredentials(
+    runtime: 'podman' | 'docker',
+    containerId: string,
+    cachedFingerprint: string | null = null
+  ): Promise<string | null> {
     const hostAuthPath = path.join(os.homedir(), '.codex', 'auth.json');
     if (fs.existsSync(hostAuthPath)) {
       try {
@@ -251,6 +255,9 @@ trust_level = "trusted"
     } else {
       console.log(`📝 [CodexAdapter] No auth.json found at ${hostAuthPath}, skipping`);
     }
+
+    // Codex does not track credential fingerprints; return the cached value untouched.
+    return cachedFingerprint;
   }
 
   async setupMCP(
