@@ -37,12 +37,32 @@ interface ActiveSessionEntry extends Omit<ActiveSessionMetadata, 'pausedAction'>
   pausedAction?: ActivePausedAction | null;
 }
 
+interface LiveStreamMedia {
+  kind: 'image' | 'video';
+  src: string;
+  mimeType: string;
+  label?: string | null;
+}
+
+interface LiveStreamEntry {
+  streamId: string;
+  title: string;
+  media: LiveStreamMedia;
+  updatedAt?: number;
+  toolName?: string | null;
+  format?: string;
+  status?: 'running' | 'ended';
+}
+
 interface SessionStreamingState {
   activeSessions: Record<string, ActiveSessionEntry>;
+  liveStreams: Record<string, LiveStreamEntry>;
   markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => void;
   markComplete: (sessionId: string) => void;
   replaceSessionId: (currentId: string, nextId: string) => void;
   isActive: (sessionId: string) => boolean;
+  updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => void;
+  clearLiveStream: (sessionId: string) => void;
   clearAll: () => void;
 }
 
@@ -56,6 +76,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
   persist(
     (set, get) => ({
       activeSessions: {},
+      liveStreams: {},
 
       markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => {
         if (!sessionId) return;
@@ -175,6 +196,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
               ...state.activeSessions,
               [sessionId]: nextEntry,
             },
+            liveStreams: state.liveStreams,
           };
         });
       },
@@ -188,7 +210,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           console.log('📡 [SessionStreamingStore] markComplete', { sessionId });
           const next = { ...state.activeSessions };
           delete next[sessionId];
-          return { activeSessions: next };
+          return { activeSessions: next, liveStreams: state.liveStreams };
         });
       },
 
@@ -204,13 +226,66 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           const next = { ...state.activeSessions };
           delete next[currentId];
           next[nextId] = currentEntry;
-          return { activeSessions: next };
+
+          const nextStreams = { ...state.liveStreams };
+          if (nextStreams[currentId]) {
+            nextStreams[nextId] = nextStreams[currentId];
+            delete nextStreams[currentId];
+          }
+
+          return { activeSessions: next, liveStreams: nextStreams };
         });
       },
 
       isActive: (sessionId: string) => Boolean(get().activeSessions[sessionId]),
 
-      clearAll: () => set({ activeSessions: {} }),
+      updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => {
+        if (!sessionId) {
+          return;
+        }
+        set(state => {
+          const next = { ...state.liveStreams };
+          if (!entry) {
+            delete next[sessionId];
+            return { liveStreams: next };
+          }
+
+          const existing = state.liveStreams[sessionId];
+          const media = entry.media ?? existing?.media;
+          if (!media) {
+            return { liveStreams: next };
+          }
+
+          const merged: LiveStreamEntry = {
+            streamId: entry.streamId ?? existing?.streamId ?? '',
+            title: entry.title ?? existing?.title ?? 'Browser',
+            media,
+            updatedAt: entry.updatedAt ?? existing?.updatedAt ?? Date.now(),
+            toolName: entry.toolName !== undefined ? entry.toolName : (existing?.toolName ?? null),
+            format: entry.format ?? existing?.format,
+            status: entry.status ?? existing?.status ?? 'running',
+          };
+
+          next[sessionId] = merged;
+          return { liveStreams: next };
+        });
+      },
+
+      clearLiveStream: (sessionId: string) => {
+        if (!sessionId) {
+          return;
+        }
+        set(state => {
+          if (!state.liveStreams[sessionId]) {
+            return state;
+          }
+          const next = { ...state.liveStreams };
+          delete next[sessionId];
+          return { liveStreams: next };
+        });
+      },
+
+      clearAll: () => set({ activeSessions: {}, liveStreams: {} }),
     }),
     {
       name: 'agent-session-streaming',
@@ -228,9 +303,18 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           return fallbackStorage;
         }
       }),
-      partialize: state => ({ activeSessions: state.activeSessions }),
+      partialize: state => ({
+        activeSessions: state.activeSessions,
+        liveStreams: state.liveStreams,
+      }),
     }
   )
 );
 
-export type { ActiveSessionEntry, ActiveSessionMetadata, ActivePausedAction };
+export type {
+  ActiveSessionEntry,
+  ActiveSessionMetadata,
+  ActivePausedAction,
+  LiveStreamEntry,
+  LiveStreamMedia,
+};

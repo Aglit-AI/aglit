@@ -34,6 +34,13 @@ interface CodexToolExecutionState {
   filePath?: string;
 }
 
+interface CodexMcpToolStartInfo {
+  toolId: string;
+  toolName: string;
+  argumentsHash: string;
+  startedAt: number;
+}
+
 // eslint-disable-next-line no-control-regex
 const ansiRegex = /[\u001B\u009B][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
 
@@ -107,6 +114,46 @@ const resolveToolIdentifier = (
   const resolvedId =
     (typeof metadata?.resolvedToolId === 'string' && metadata?.resolvedToolId) || toolName || '';
   return String(resolvedId).trim().toLowerCase();
+};
+
+const stableSerialize = (value: unknown): string => {
+  if (value === null || value === undefined) {
+    return 'null';
+  }
+
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return JSON.stringify(value);
+  }
+
+  if (typeof value === 'string') {
+    return JSON.stringify(value);
+  }
+
+  if (Array.isArray(value)) {
+    return `[${value.map(stableSerialize).join(',')}]`;
+  }
+
+  if (typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .map(([key, val]) => [key, val] as const)
+      .sort(([a], [b]) => a.localeCompare(b));
+
+    const serializedEntries = entries.map(
+      ([key, val]) => `${JSON.stringify(key)}:${stableSerialize(val)}`
+    );
+    return `{${serializedEntries.join(',')}}`;
+  }
+
+  return JSON.stringify(String(value));
+};
+
+const computeArgumentsHash = (value: unknown): string => {
+  try {
+    const serialized = stableSerialize(value ?? {});
+    return crypto.createHash('sha1').update(serialized).digest('hex');
+  } catch {
+    return '';
+  }
 };
 
 const isBrowserToolEvent = (eventData: any): boolean => {
@@ -646,7 +693,12 @@ export function createProviderInvocationRouter(
               const eventType = typeof event?.type === 'string' ? event.type : 'unknown';
               const shouldLog = !['thinking_full_replace', 'thinking'].includes(eventType);
 
-              if (shouldLog) {
+              if (
+                shouldLog &&
+                !['browser_stream_frame', 'browser_stream_begin', 'browser_stream_end'].includes(
+                  eventType
+                )
+              ) {
                 console.log('[One-shot][SSE]', eventType, JSON.stringify(event).slice(0, 200));
               }
 
@@ -1103,40 +1155,197 @@ export function createProviderInvocationRouter(
               ? timestampMatch[1].replace(/-(\d{2})-(\d{2})Z$/, ':$1:$2Z')
               : new Date().toISOString();
 
-            const toolExecution = {
-              id: filename.replace('.json', ''),
-              toolName: toolData.request?.toolName || toolData.toolName || 'unknown',
-              arguments: toolData.request?.arguments || toolData.arguments || {},
-              timestamp,
-              sessionId,
+            const toolName = toolData.request?.toolName || toolData.toolName || 'unknown';
+            const toolArguments = toolData.request?.arguments || toolData.arguments || {};
+            const argumentsHash = computeArgumentsHash(toolArguments);
+            const resolvedIdentifier = resolveToolIdentifier(toolName, toolData.metadata);
+
+            let resolvedToolId = filename.replace('.json', '');
+            let matchedIndex = -1;
+
+            if (argumentsHash) {
+              const existingEntries = codexMcpToolIndex.get(argumentsHash);
+              if (existingEntries && existingEntries.length > 0) {
+                const candidateIndex = existingEntries.findIndex(entry => {
+                  const candidateIdentifier = resolveToolIdentifier(entry.toolName, null);
+                  return (
+                    candidateIdentifier === resolvedIdentifier || entry.toolId === resolvedToolId
+                  );
+                });
+                const candidate =
+                  candidateIndex >= 0
+                    ? existingEntries.splice(candidateIndex, 1)[0]
+                    : existingEntries.shift();
+
+                if (candidate) {
+                  resolvedToolId = candidate.toolId;
+                }
+
+                if (!existingEntries || existingEntries.length === 0) {
+                  codexMcpToolIndex.delete(argumentsHash);
+                } else {
+                  codexMcpToolIndex.set(argumentsHash, existingEntries);
+                }
+              }
+            }
+
+            if (matchedIndex === -1) {
+              matchedIndex = toolExecutions.findIndex(tool => {
+                if (!tool || typeof tool?.id !== 'string') {
+                  return false;
+                }
+                const toolIdentifier = resolveToolIdentifier(tool.toolName, tool.metadata);
+                return (
+                  tool.id === resolvedToolId ||
+                  (argumentsHash &&
+                    typeof tool?.metadata?.argumentsHash === 'string' &&
+                    tool.metadata.argumentsHash === argumentsHash &&
+                    toolIdentifier === resolvedIdentifier)
+                );
+              });
+
+              if (matchedIndex !== -1) {
+                resolvedToolId = toolExecutions[matchedIndex].id;
+              }
+            }
+
+            if (matchedIndex === -1 && argumentsHash) {
+              matchedIndex = toolExecutions.findIndex(tool => {
+                if (!tool || typeof tool?.metadata?.argumentsHash !== 'string') {
+                  return false;
+                }
+                return (
+                  tool.metadata.argumentsHash === argumentsHash &&
+                  resolveToolIdentifier(tool.toolName, tool.metadata) === resolvedIdentifier
+                );
+              });
+              if (matchedIndex !== -1) {
+                resolvedToolId = toolExecutions[matchedIndex].id;
+              }
+            }
+
+            const toolStartMetadata: Record<string, unknown> = {
+              provider: effectiveProvider,
+              source: 'codex_mcp',
+              sessionId: actualSessionId,
+              toolUseFileName: filename,
+              toolUseFilePath: toolFilePath,
+              isExecuting: true,
             };
+            if (argumentsHash) {
+              toolStartMetadata.argumentsHash = argumentsHash;
+            }
 
-            console.log(
-              '🔧 [ProviderInvocationRouter] MCP tool execution detected for Codex:',
-              toolExecution.toolName
-            );
+            if (matchedIndex === -1) {
+              toolExecutions.push({
+                id: resolvedToolId,
+                toolName,
+                arguments: toolArguments,
+                result: null,
+                isError: false,
+                timestamp: new Date(timestamp),
+                metadata: toolStartMetadata,
+              });
 
-            safeWrite({
-              type: 'tool_start',
-              data: toolExecution,
-            });
+              console.log(
+                '🔧 [ProviderInvocationRouter] MCP tool execution detected for Codex (fallback start):',
+                toolName
+              );
 
-            const toolComplete = {
-              ...toolExecution,
-              result: toolData.response || toolData.result,
-              isError: toolData.isError || false,
+              safeWrite({
+                type: 'tool_start',
+                data: {
+                  id: resolvedToolId,
+                  toolName,
+                  arguments: toolArguments,
+                  timestamp,
+                  metadata: toolStartMetadata,
+                },
+              });
+
+              matchedIndex = toolExecutions.length - 1;
+            } else {
+              toolExecutions[matchedIndex] = {
+                ...toolExecutions[matchedIndex],
+                toolName,
+                arguments: toolArguments,
+                metadata: {
+                  ...(toolExecutions[matchedIndex].metadata || {}),
+                  ...toolStartMetadata,
+                },
+              };
+            }
+
+            const resolvedIndex =
+              matchedIndex >= 0 ? matchedIndex : Math.max(toolExecutions.length - 1, 0);
+
+            const resultPayload = toolData.response || toolData.result;
+            const isError = toolData.isError || false;
+
+            const completionMetadata: Record<string, unknown> = {
+              ...(toolExecutions[resolvedIndex]?.metadata || {}),
+              provider: effectiveProvider,
+              source: 'codex_mcp',
+              sessionId: actualSessionId,
+              toolUseFileName: filename,
+              toolUseFilePath: toolFilePath,
+              isExecuting: false,
+            };
+            if (argumentsHash) {
+              completionMetadata.argumentsHash = argumentsHash;
+            }
+
+            toolExecutions[resolvedIndex] = {
+              ...toolExecutions[resolvedIndex],
+              toolName,
+              arguments: toolArguments,
+              result: resultPayload,
+              isError,
+              timestamp: new Date(timestamp),
+              metadata: completionMetadata,
               fullToolData: toolData,
             };
 
             console.log(
               '✅ [ProviderInvocationRouter] MCP tool execution completed for Codex:',
-              toolExecution.toolName
+              toolName
             );
 
             safeWrite({
               type: 'tool_complete',
-              data: toolComplete,
+              data: {
+                id: resolvedToolId,
+                toolName,
+                arguments: toolArguments,
+                result: resultPayload,
+                isError,
+                timestamp,
+                metadata: completionMetadata,
+                fullToolData: toolData,
+              },
             });
+
+            try {
+              const toolLogEntry = {
+                role: 'tool',
+                tool_name: toolName,
+                tool_use_id: resolvedToolId,
+                content: resultPayload || '',
+                arguments: toolArguments,
+                is_error: isError || false,
+                timestamp: new Date(timestamp).toISOString(),
+                metadata: {
+                  provider: effectiveProvider,
+                  mode: 'one-shot',
+                },
+              };
+              fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
+            } catch (error) {
+              console.warn(
+                '⚠️  [ProviderInvocationRouter] Failed to log MCP tool execution:',
+                error
+              );
+            }
           };
 
           const scheduleToolFileProcessing = (filename: string) => {
@@ -1180,6 +1389,7 @@ export function createProviderInvocationRouter(
 
           // Track tool executions for persistence to conversation.jsonl
           const toolExecutions: any[] = [];
+          const codexMcpToolIndex = new Map<string, CodexMcpToolStartInfo[]>();
 
           let codexLineBuffer = '';
           let codexPendingTool: CodexToolExecutionState | null = null;
@@ -1812,28 +2022,59 @@ export function createProviderInvocationRouter(
                       });
                     } else if (isCommandExecution) {
                       // Shell command execution
-                      const toolData = {
-                        id: item.id,
-                        toolName: 'Bash',
-                        arguments: { command: item.command },
-                        result: item.aggregated_output,
-                        isError: item.exit_code !== 0,
-                        timestamp: new Date(),
+                      const toolId =
+                        (typeof item.id === 'string' && item.id) || crypto.randomUUID();
+                      const toolName = 'Bash';
+                      const toolArguments = { command: item.command };
+                      const result = item.aggregated_output;
+                      const isError = item.exit_code !== 0;
+                      const timestamp = new Date();
+                      const metadata: Record<string, unknown> = {
+                        provider: effectiveProvider,
+                        source: 'codex_command',
+                        isExecuting: false,
+                        sessionId: actualSessionId,
                       };
 
-                      // Track for persistence
-                      toolExecutions.push(toolData);
+                      const existingIndex = toolExecutions.findIndex(
+                        tool => typeof tool?.id === 'string' && tool.id === toolId
+                      );
+
+                      if (existingIndex === -1) {
+                        toolExecutions.push({
+                          id: toolId,
+                          toolName,
+                          arguments: toolArguments,
+                          result,
+                          isError,
+                          timestamp,
+                          metadata,
+                        });
+                      } else {
+                        toolExecutions[existingIndex] = {
+                          ...toolExecutions[existingIndex],
+                          toolName,
+                          arguments: toolArguments,
+                          result,
+                          isError,
+                          timestamp,
+                          metadata: {
+                            ...(toolExecutions[existingIndex].metadata || {}),
+                            ...metadata,
+                          },
+                        };
+                      }
 
                       // Log tool to conversation.jsonl immediately
                       try {
                         const toolLogEntry = {
                           role: 'tool',
-                          tool_name: toolData.toolName,
-                          tool_use_id: toolData.id,
-                          content: toolData.result || '',
-                          arguments: toolData.arguments,
-                          is_error: toolData.isError || false,
-                          timestamp: toolData.timestamp.toISOString(),
+                          tool_name: toolName,
+                          tool_use_id: toolId,
+                          content: result || '',
+                          arguments: toolArguments,
+                          is_error: isError || false,
+                          timestamp: timestamp.toISOString(),
                           metadata: {
                             provider: effectiveProvider,
                             mode: 'one-shot',
@@ -1853,53 +2094,38 @@ export function createProviderInvocationRouter(
 
                       safeWrite({
                         type: 'tool_complete',
-                        data: toolData,
+                        data: {
+                          id: toolId,
+                          toolName,
+                          arguments: toolArguments,
+                          result,
+                          isError,
+                          timestamp,
+                          metadata,
+                        },
                       });
                     } else if (isMcpToolExecution) {
-                      // MCP tool execution
-                      const toolData = {
-                        id: item.id,
-                        toolName: item.tool_name || 'Unknown',
-                        arguments: item.arguments || {},
-                        result: item.result,
-                        isError: item.is_error || false,
-                        timestamp: new Date(),
-                      };
+                      const toolId =
+                        (typeof item.id === 'string' && item.id) || crypto.randomUUID();
+                      const toolArguments = item.arguments || {};
+                      const argumentsHash = computeArgumentsHash(toolArguments);
 
-                      // Track for persistence
-                      toolExecutions.push(toolData);
-
-                      // Log tool to conversation.jsonl immediately
-                      try {
-                        const toolLogEntry = {
-                          role: 'tool',
-                          tool_name: toolData.toolName,
-                          tool_use_id: toolData.id,
-                          content: toolData.result || '',
-                          arguments: toolData.arguments,
-                          is_error: toolData.isError || false,
-                          timestamp: toolData.timestamp.toISOString(),
-                          metadata: {
-                            provider: effectiveProvider,
-                            mode: 'one-shot',
-                          },
-                        };
-                        fs.appendFileSync(
-                          conversationLogPath,
-                          JSON.stringify(toolLogEntry) + '\n',
-                          'utf-8'
-                        );
-                      } catch (error) {
-                        console.warn(
-                          '⚠️  [ProviderInvocationRouter] Failed to log tool execution:',
-                          error
-                        );
+                      if (argumentsHash) {
+                        const existingList = codexMcpToolIndex.get(argumentsHash);
+                        if (existingList) {
+                          const matchIndex = existingList.findIndex(
+                            entry => entry.toolId === toolId
+                          );
+                          if (matchIndex !== -1) {
+                            existingList.splice(matchIndex, 1);
+                          }
+                          if (existingList.length === 0) {
+                            codexMcpToolIndex.delete(argumentsHash);
+                          } else {
+                            codexMcpToolIndex.set(argumentsHash, existingList);
+                          }
+                        }
                       }
-
-                      safeWrite({
-                        type: 'tool_complete',
-                        data: toolData,
-                      });
                     } else if (isAssistantMessage && item.text) {
                       // Assistant message - log immediately as separate message
                       logAssistantMessage(item.text);
@@ -1934,15 +2160,81 @@ export function createProviderInvocationRouter(
                       typeof item.tool_name === 'string';
 
                     if (isCommandExecution || isMcpToolExecution) {
+                      const toolId =
+                        (typeof item.id === 'string' && item.id) || crypto.randomUUID();
+                      const toolName = isCommandExecution ? 'Bash' : item.tool_name || 'Unknown';
+                      const toolArguments = isCommandExecution
+                        ? { command: item.command }
+                        : item.arguments || {};
+                      const timestampIso =
+                        (typeof item.created_at === 'string' && item.created_at) ||
+                        new Date().toISOString();
+
+                      const metadata: Record<string, unknown> = {
+                        provider: effectiveProvider,
+                        source: isMcpToolExecution ? 'codex_mcp' : 'codex_command',
+                        isExecuting: true,
+                        sessionId: actualSessionId,
+                      };
+
+                      let argumentsHash: string | undefined;
+                      if (isMcpToolExecution) {
+                        argumentsHash = computeArgumentsHash(toolArguments);
+                        if (argumentsHash) {
+                          metadata.argumentsHash = argumentsHash;
+
+                          const newEntry: CodexMcpToolStartInfo = {
+                            toolId,
+                            toolName,
+                            argumentsHash,
+                            startedAt: Date.now(),
+                          };
+                          const existingList = codexMcpToolIndex.get(argumentsHash);
+                          if (existingList) {
+                            existingList.push(newEntry);
+                          } else {
+                            codexMcpToolIndex.set(argumentsHash, [newEntry]);
+                          }
+                        }
+                      }
+
+                      const existingIndex = toolExecutions.findIndex(
+                        tool => typeof tool?.id === 'string' && tool.id === toolId
+                      );
+
+                      if (existingIndex === -1) {
+                        toolExecutions.push({
+                          id: toolId,
+                          toolName,
+                          arguments: toolArguments,
+                          result: null,
+                          isError: false,
+                          timestamp: new Date(timestampIso),
+                          metadata,
+                        });
+                      } else {
+                        toolExecutions[existingIndex] = {
+                          ...toolExecutions[existingIndex],
+                          toolName,
+                          arguments: toolArguments,
+                          result: null,
+                          isError: false,
+                          timestamp: new Date(timestampIso),
+                          metadata: {
+                            ...(toolExecutions[existingIndex].metadata || {}),
+                            ...metadata,
+                          },
+                        };
+                      }
+
                       safeWrite({
                         type: 'tool_start',
                         data: {
-                          id: item.id,
-                          toolName: isCommandExecution ? 'Bash' : item.tool_name || 'Unknown',
-                          arguments: isCommandExecution
-                            ? { command: item.command }
-                            : item.arguments || {},
-                          timestamp: new Date(),
+                          id: toolId,
+                          toolName,
+                          arguments: toolArguments,
+                          timestamp: timestampIso,
+                          metadata,
                         },
                       });
                     }

@@ -1859,19 +1859,35 @@ This README is generated once per session and provides guidance for analyzing te
       }
 
       // Clean up container session
+      let releasedToPool = false;
       if (session.containerSession) {
-        const containerRuntime = session.containerSession.runtime ?? 'podman';
-        const backend = await this.containerManager.getBackend(containerRuntime);
-        await backend.destroySession(
-          session.agentId || 'default',
-          session.containerSession.sessionId
-        );
-        console.log(
-          `${this.runtimeEmoji(containerRuntime)} [TerminalService] Destroyed container: ${session.containerSession.containerId}`
-        );
-      }
+        try {
+          releasedToPool = await this.warmSessionManager.releaseSession(
+            session.agentId,
+            session.containerSession.sessionId
+          );
+        } catch (releaseError) {
+          console.warn(
+            `⚠️ [TerminalService] Failed to return container session to warm pool:`,
+            releaseError
+          );
+        }
 
-      await this.warmSessionManager.notifySessionDestroyed(session.agentId);
+        if (!releasedToPool) {
+          const containerRuntime = session.containerSession.runtime ?? 'podman';
+          const backend = await this.containerManager.getBackend(containerRuntime);
+          await backend.destroySession(
+            session.agentId || 'default',
+            session.containerSession.sessionId
+          );
+          console.log(
+            `${this.runtimeEmoji(containerRuntime)} [TerminalService] Destroyed container: ${session.containerSession.containerId}`
+          );
+          await this.warmSessionManager.notifySessionDestroyed(session.agentId);
+        }
+      } else {
+        await this.warmSessionManager.notifySessionDestroyed(session.agentId);
+      }
 
       // Clean up session sandbox (legacy)
       await this.cleanupSessionSandbox(sessionId);

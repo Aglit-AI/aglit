@@ -179,6 +179,20 @@ export function OneShotDialog({
         const eventType = typeof event.type === 'string' ? event.type : '';
 
         if (
+          initializedProvider === 'claude' &&
+          eventType === 'stream_event' &&
+          event.event &&
+          typeof event.event === 'object'
+        ) {
+          const innerEvent = event.event as Record<string, any>;
+          if (innerEvent.type === 'message_start' && innerEvent?.message?.role === 'assistant') {
+            streamingAccumulator = '';
+            setStreamingOutput('');
+            return;
+          }
+        }
+
+        if (
           eventType === 'output' ||
           eventType === 'error_output' ||
           eventType === 'stdout' ||
