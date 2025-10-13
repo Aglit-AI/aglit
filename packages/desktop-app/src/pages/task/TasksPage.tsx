@@ -23,9 +23,9 @@ import {
   Workflow,
 } from 'lucide-react';
 
+import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { ConfirmDialog, Dialog } from '../../components/Dialog';
 import { EnhancementSummaryCard } from '../../components/EnhancementSummaryCard';
-import { DetailSectionCard } from '../../components/DetailSectionCard';
 import {
   type ActionConfig,
   type BaseListItem,
@@ -153,68 +153,68 @@ const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onCh
         title="Task Details"
         description="Provide a descriptive name, categories, and summary so people understand what this task automates."
       >
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Name
-            </label>
-            <input
-              value={form.name}
-              onChange={e => onChange({ name: e.target.value })}
-              placeholder="Weekly status digest"
-              className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
-            />
-          </div>
+        <div>
+          <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            Name
+          </label>
+          <input
+            value={form.name}
+            onChange={e => onChange({ name: e.target.value })}
+            placeholder="Weekly status digest"
+            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+          />
+        </div>
 
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Description
-            </label>
-            <textarea
-              value={form.description}
-              onChange={e => onChange({ description: e.target.value })}
-              placeholder="Summarize the latest engineering updates and share them with the leadership team."
-              rows={4}
-              className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
-            />
-          </div>
+        <div>
+          <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            Description
+          </label>
+          <textarea
+            value={form.description}
+            onChange={e => onChange({ description: e.target.value })}
+            placeholder="Summarize the latest engineering updates and share them with the leadership team."
+            rows={4}
+            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+          />
+        </div>
 
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Categories
-            </label>
-            <input
-              value={form.categories.join(', ')}
-              onChange={e =>
-                onChange({
-                  categories: Array.from(
-                    new Set(
-                      e.target.value
-                        .split(',')
-                        .map(token => token.trim())
-                        .filter(Boolean)
-                    )
-                  ),
-                })
-              }
-              placeholder="Automation, Reporting"
-              className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
-            />
-          </div>
+        <div>
+          <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            Categories
+          </label>
+          <input
+            value={form.categories.join(', ')}
+            onChange={e =>
+              onChange({
+                categories: Array.from(
+                  new Set(
+                    e.target.value
+                      .split(',')
+                      .map(token => token.trim())
+                      .filter(Boolean)
+                  )
+                ),
+              })
+            }
+            placeholder="Automation, Reporting"
+            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+          />
+        </div>
 
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Status
-            </label>
-            <select
-              value={form.status}
-              onChange={e => onChange({ status: e.target.value as TaskStatus })}
-              className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
-            >
-              <option value="draft">Draft</option>
-              <option value="active">Active</option>
-              <option value="paused">Paused</option>
-            </select>
-          </div>
+        <div>
+          <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            Status
+          </label>
+          <select
+            value={form.status}
+            onChange={e => onChange({ status: e.target.value as TaskStatus })}
+            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+          >
+            <option value="draft">Draft</option>
+            <option value="active">Active</option>
+            <option value="paused">Paused</option>
+          </select>
+        </div>
       </DetailSectionCard>
     </div>
   );
@@ -1288,7 +1288,7 @@ export function TasksPage() {
     ? [
         {
           id: 'enhance-task',
-          label: 'Enhance',
+          label: 'Build',
           variant: 'secondary',
           icon: <Sparkles size={14} />,
           onClick: () => setIsEnhanceDialogOpen(true),

@@ -797,28 +797,14 @@ export class PodmanContainerBackend implements ContainerBackend {
             const decodedVersion = this.decodeLabelValue(labelVersionValue);
             normalizedDecoded = decodedVersion ? decodedVersion : 'latest';
           }
-
-          const shouldUpdateVersionLabel =
+          if (
             agentVersion !== undefined &&
             agentVersion !== null &&
-            normalizedDecoded !== expectedAgentVersionKey;
-
-          if (shouldUpdateVersionLabel) {
-            const encodedTargetVersion = this.encodeLabelValue(expectedAgentVersionKey);
-            try {
-              await execAsync(
-                `podman container update --label-add ${CONTAINER_LABEL_AGENT_VERSION}=${encodedTargetVersion} ${shellQuote(name)}`
-              );
-              normalizedDecoded = expectedAgentVersionKey;
-              console.log(
-                `🔁 [PodmanBackend] Updated agent version label for container ${name} from ${labelVersionValue ?? 'unset'} to ${expectedAgentVersionKey}`
-              );
-            } catch (versionUpdateError) {
-              console.warn(
-                `⚠️ [PodmanBackend] Failed to update agent version label for container ${name}:`,
-                versionUpdateError
-              );
-            }
+            normalizedDecoded !== expectedAgentVersionKey
+          ) {
+            console.warn(
+              `⚠️ [PodmanBackend] Existing container ${name} reports version ${normalizedDecoded}, expected ${expectedAgentVersionKey}; continuing with reported label.`
+            );
           }
 
           const running = info.State?.Running === true;

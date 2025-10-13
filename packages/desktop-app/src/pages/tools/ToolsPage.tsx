@@ -2,33 +2,33 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { SessionConversation } from '@aglit-ai/types';
 import {
-    Code,
-    Copy,
-    FileText,
-    Globe,
-    History,
-    MessageSquare,
-    Play,
-    Settings,
-    Shield,
-    SlidersHorizontal,
-    Sparkles,
-    Terminal,
-    Trash2,
-    Zap,
+  Code,
+  Copy,
+  FileText,
+  Globe,
+  History,
+  MessageSquare,
+  Play,
+  Settings,
+  Shield,
+  SlidersHorizontal,
+  Sparkles,
+  Terminal,
+  Trash2,
+  Zap,
 } from 'lucide-react';
 
 import { AgentSessionDialog } from '../../components/AgentSessionDialog';
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import {
-    ActionConfig,
-    BaseListItem,
-    DetailView,
-    FilterPill,
-    FooterAction,
-    ListSidebar,
-    TabConfig,
-    TwoPaneLayout,
+  ActionConfig,
+  BaseListItem,
+  DetailView,
+  FilterPill,
+  FooterAction,
+  ListSidebar,
+  TabConfig,
+  TwoPaneLayout,
 } from '../../components/layouts';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
@@ -44,14 +44,14 @@ import { OutputStructureTab } from './tabs/OutputStructureTab';
 import { VersionsTab } from './tabs/VersionsTab';
 import { CustomToolType, ToolFormErrors, ToolFormState, ToolListItem, ToolMetaInfo } from './types';
 import {
-    CustomToolApiModel,
-    createDraftTool,
-    extractTestPayload,
-    mapBuiltinTool,
-    mapCustomTool,
-    sortTools,
-    toolToFormState,
-    validateFormState,
+  CustomToolApiModel,
+  createDraftTool,
+  extractTestPayload,
+  mapBuiltinTool,
+  mapCustomTool,
+  sortTools,
+  toolToFormState,
+  validateFormState,
 } from './utils';
 
 type ToolFilter = string;
@@ -1588,7 +1588,7 @@ export function ToolsPage() {
         },
         {
           id: 'enhance',
-          label: 'Enhance',
+          label: 'Build',
           variant: 'secondary',
           icon: <Sparkles size={16} />,
           onClick: () => {
