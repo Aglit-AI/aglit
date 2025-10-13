@@ -9,13 +9,9 @@ import {
 } from '@aglit-ai/types';
 import {
   Bot,
-  Check,
   ChevronDown,
   ChevronUp,
-  Copy,
-  Download,
   MessageCircle,
-  Sparkles,
   X,
 } from 'lucide-react';
 
@@ -29,14 +25,15 @@ import { MCPTool } from '../types/toolTypes';
 import { getAssetPath } from '../utils/assets';
 import { dedupeToolExecutions } from '../utils/toolExecutionUtils';
 import { Dialog } from './Dialog';
-import { EnhancementSummaryCard } from './EnhancementSummaryCard';
-import { BuilderHighlight, LiveTestPanel } from './LiveTestPanel';
+import type { BuilderHighlight } from './LiveTestPanel';
 import MarkdownRenderer from './MarkdownRenderer';
 import { SessionScreenCard, SessionScreenMedia } from './ToolActivityPanel';
 import { SessionFollowUpPanel } from './session-viewer/SessionFollowUpPanel';
-import { SessionLiveStreamPreview } from './session-viewer/SessionLiveStreamPreview';
 import { SessionViewerHeader } from './session-viewer/SessionViewerHeader';
 import { SessionTimelineItem, SessionViewerTimeline } from './session-viewer/SessionViewerTimeline';
+import { SessionViewerSidebar } from './session-viewer/SessionViewerSidebar';
+import { SessionViewerLiveStreamModal } from './session-viewer/SessionViewerLiveStreamModal';
+import { SessionViewerExportDialog } from './session-viewer/SessionViewerExportDialog';
 
 const BUILDER_ACTION_KEYWORDS = ['create_tool', 'update_tool', 'create_agent', 'update_agent'];
 
@@ -433,8 +430,6 @@ export function SessionViewerDialog({
   const [liveStreamModalId, setLiveStreamModalId] = useState<string | null>(null);
   const [isLiveStreamModalOpen, setIsLiveStreamModalOpen] = useState(false);
 
-  const browserStreamEnabled = streamPreferences?.browser ?? false;
-  const desktopStreamEnabled = streamPreferences?.desktop ?? false;
 
   const handleSendClick = useCallback(() => {
     if (followUpDisabled || !onSendFollowUp) {
@@ -902,88 +897,22 @@ export function SessionViewerDialog({
           <div className="flex h-full w-full flex-col gap-3 overflow-y-auto lg:flex-row lg:overflow-hidden">
             <div className="flex w-full lg:w-4/5 min-h-0">
               <div className="rounded-2xl border border-slate-700 bg-slate-900/90 shadow-2xl flex flex-1 min-h-0 flex-col overflow-hidden">
-                {/* Header */}
-                <div className="p-4 sm:p-6 border-b border-slate-700 flex-shrink-0">
-                  <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                    <div className="flex-1 min-w-0">
-                      <h2 className="text-xl font-semibold text-white truncate">{session.title}</h2>
-                      <div className="mt-1 text-xs text-slate-500 flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-slate-400">Session ID: {session.id}</span>
-                        <span>•</span>
-                        <span>{formatTimestamp(session.startTime)}</span>
-                      </div>
-                      <div className="flex items-center gap-3 mt-3 text-sm text-slate-400">
-                        <button
-                          onClick={handleAgentClick}
-                          className="text-blue-400 hover:text-blue-300 hover:underline transition-colors"
-                        >
-                          {session.agentName}
-                        </button>
-                        <span>•</span>
-                        <div className="flex items-center gap-1.5">
-                          {getProviderIcon(providerLabel)}
-                          <span className="capitalize">{providerLabel}</span>
-                        </div>
-                        <span>•</span>
-                        <span className="capitalize">{modelLabel}</span>
-                      </div>
-                    </div>
-                    <div className="flex w-full flex-col gap-3 lg:w-72 lg:flex-shrink-0 lg:items-end">
-                      <div className="flex justify-end gap-2">
-                        {!hideActionButtons &&
-                        showImproveAgentButton &&
-                        !isDefaultAgent &&
-                        onRequestAgentImprovement ? (
-                          <GradientButton
-                            onClick={() => {
-                              void Promise.resolve(
-                                onRequestAgentImprovement({
-                                  additionalNotes: '',
-                                  startDirectory: computedDefaultImproveStartDirectory || null,
-                                })
-                              ).catch(() => undefined);
-                            }}
-                            variant="secondary"
-                            size="sm"
-                            className="min-w-[110px]"
-                          >
-                            <span className="inline-flex items-center gap-2">
-                              <Sparkles size={16} />
-                              <span>Enhance</span>
-                            </span>
-                          </GradientButton>
-                        ) : null}
-                        {!hideActionButtons && (
-                          <button
-                            type="button"
-                            onClick={() => setIsExportDialogOpen(true)}
-                            disabled={!exportJson}
-                            className={`inline-flex items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-800/40 px-3 py-2 text-xs font-semibold text-slate-200 transition-colors ${
-                              exportJson
-                                ? 'hover:bg-slate-800/70 focus:outline-none focus:ring-2 focus:ring-blue-500/40'
-                                : 'opacity-40 cursor-not-allowed'
-                            }`}
-                          >
-                            <Download size={16} />
-                            <span className="hidden sm:inline">Export</span>
-                          </button>
-                        )}
-                      </div>
-                      {enhancementSummary ? (
-                        <EnhancementSummaryCard
-                          title={enhancementSummary.title ?? 'Enhancing Agent'}
-                          name={enhancementSummary.name}
-                          version={enhancementSummary.version}
-                          description={enhancementSummary.description}
-                          updatedAt={enhancementSummary.updatedAt}
-                          recentVersion={enhancementSummary.recentVersion}
-                          recentUpdateAt={enhancementSummary.recentUpdateAt}
-                          className="w-full"
-                        />
-                      ) : null}
-                    </div>
-                  </div>
-                </div>
+                <SessionViewerHeader
+                  session={session}
+                  providerLabel={providerLabel}
+                  modelLabel={modelLabel}
+                  onAgentClick={handleAgentClick}
+                  onOpenExportDialog={() => setIsExportDialogOpen(true)}
+                  canExport={Boolean(exportJson)}
+                  formatTimestamp={formatTimestamp}
+                  hideActionButtons={Boolean(hideActionButtons)}
+                  showImproveAgentButton={Boolean(showImproveAgentButton)}
+                  isDefaultAgent={Boolean(isDefaultAgent)}
+                  onRequestAgentImprovement={onRequestAgentImprovement}
+                  defaultImproveStartDirectory={computedDefaultImproveStartDirectory ?? null}
+                  enhancementSummary={enhancementSummary ?? null}
+                  getProviderIcon={getProviderIcon}
+                />
 
                 {/* Content */}
                 <div
@@ -1103,7 +1032,7 @@ export function SessionViewerDialog({
                     showUnsafeWarning={Boolean(showUnsafeMessageWarning)}
                     followUpMessage={followUpMessage ?? ''}
                     placeholder={placeholderText}
-                    onMessageChange={onFollowUpMessageChange}
+                    onMessageChange={onFollowUpMessageChange!}
                     fileInputRef={fileInputRef}
                     onFileSelect={handleFileSelect}
                     onAttachmentClick={handleAttachmentClick}
@@ -1117,188 +1046,42 @@ export function SessionViewerDialog({
                 ) : null}
               </div>
             </div>
-            <div className="flex w-full flex-col gap-3 lg:w-1/5 lg:flex-shrink-0 lg:min-h-0 lg:h-full">
-              {onStreamPreferencesChange ? (
-                <div className="rounded-2xl border border-slate-700 bg-slate-900/85 p-4 shadow-inner">
-                  <div className="flex items-center justify-between gap-3 px-0.5">
-                    <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                      Stream Sources
-                    </span>
-                    <span className="text-[10px] text-slate-500 flex-shrink-0 whitespace-nowrap">
-                      Toggle capture
-                    </span>
-                  </div>
-                  <div className="mt-3 flex flex-col gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleStreamToggle('browser')}
-                      className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-semibold uppercase tracking-wide transition ${
-                        browserStreamEnabled
-                          ? 'border-blue-400/60 bg-blue-500/15 text-blue-100 shadow-[0_0_18px_rgba(59,130,246,0.25)]'
-                          : 'border-slate-700 bg-slate-800/70 text-slate-300 hover:border-slate-600'
-                      }`}
-                    >
-                      <span>Browser</span>
-                      <span
-                        className={`h-2.5 w-2.5 rounded-full ${
-                          browserStreamEnabled ? 'bg-blue-300' : 'bg-slate-600'
-                        }`}
-                      />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleStreamToggle('desktop')}
-                      className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-semibold uppercase tracking-wide transition ${
-                        desktopStreamEnabled
-                          ? 'border-purple-400/60 bg-purple-500/15 text-purple-100 shadow-[0_0_18px_rgba(168,85,247,0.25)]'
-                          : 'border-slate-700 bg-slate-800/70 text-slate-300 hover:border-slate-600'
-                      }`}
-                    >
-                      <span>Desktop</span>
-                      <span
-                        className={`h-2.5 w-2.5 rounded-full ${
-                          desktopStreamEnabled ? 'bg-purple-300' : 'bg-slate-600'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                  {desktopStreamEnabled ? (
-                    <p className="mt-2 text-[10px] text-slate-500">
-                      Desktop streaming support is currently in preview.
-                    </p>
-                  ) : null}
-                </div>
-              ) : null}
-              {primaryLiveStream ? (
-                <SessionLiveStreamPreview
-                  stream={primaryLiveStream}
-                  onOpen={handleOpenLiveStream}
-                  onClose={handleCloseLiveStream}
-                />
-              ) : (
-                <div className="flex h-48 items-center justify-center rounded-2xl border border-slate-700 bg-slate-900/80 text-center text-xs text-slate-400">
-                  {browserStreamEnabled
-                    ? 'Live browser stream will appear here when the agent launches a browser session.'
-                    : 'Browser streaming is disabled for this session.'}
-                </div>
-              )}
-              {shouldShowLiveTestPanel ? (
-                <div className="flex-shrink-0 rounded-2xl border border-slate-700 bg-slate-900/85 p-2">
-                  <LiveTestPanel
-                    highlights={builderHighlights}
-                    isLoading={builderSyncing}
-                    onTestTool={onTestTool}
-                    onTestAgent={onTestAgent}
-                    fallbackExamplePhrases={examplePhrases}
-                    delegationConnections={delegationConnections}
-                    currentSessionId={currentSessionId}
-                    onNavigateToSession={onNavigateToSession}
-                    onClose={onClose}
-                  />
-                </div>
-              ) : null}
-            </div>
+            <SessionViewerSidebar
+              browserStreamEnabled={browserStreamEnabled}
+              desktopStreamEnabled={desktopStreamEnabled}
+              onToggleStream={handleStreamToggle}
+              primaryLiveStream={primaryLiveStream}
+              onOpenLiveStream={handleOpenLiveStream}
+              onCloseLiveStream={handleCloseLiveStream}
+              shouldShowLiveTestPanel={shouldShowLiveTestPanel}
+              builderHighlights={builderHighlights}
+              builderSyncing={builderSyncing}
+              onTestTool={onTestTool}
+              onTestAgent={onTestAgent}
+              examplePhrases={examplePhrases}
+              delegationConnections={delegationConnections}
+              currentSessionId={currentSessionId}
+              onNavigateToSession={onNavigateToSession}
+              onClose={onClose}
+            />
+          </div>            </div>
           </div>
         </div>
       </div>
-      <Dialog
-        isOpen={isLiveStreamModalOpen && Boolean(modalStream)}
+      <SessionViewerLiveStreamModal
+        isOpen={isLiveStreamModalOpen}
+        modalStream={modalStream}
         onClose={handleCloseLiveStreamModal}
-        title={modalStream?.title ?? 'Live Stream'}
-        maxWidth="6xl"
-        className="max-h-[90vh] flex flex-col"
-      >
-        {modalStream ? (
-          <div className="flex flex-col gap-4">
-            <div className="rounded-2xl border border-slate-700 bg-slate-950/85 p-4">
-              {modalStream.media?.kind === 'video' ? (
-                <video
-                  key={modalStream.lastUpdatedAt ?? modalStream.timestamp.getTime()}
-                  className="w-full max-h-[70vh] rounded-xl border border-slate-800 bg-black"
-                  src={modalStream.media.src}
-                  autoPlay
-                  muted
-                  loop
-                  controls
-                  playsInline
-                >
-                  <source src={modalStream.media.src} type={modalStream.media.mimeType} />
-                  Your browser does not support video playback.
-                </video>
-              ) : modalStream.media?.kind === 'image' ? (
-                <img
-                  key={modalStream.lastUpdatedAt ?? modalStream.timestamp.getTime()}
-                  src={modalStream.media.src}
-                  alt={modalStream.media.label ?? modalStream.title}
-                  className="w-full max-h-[70vh] rounded-xl border border-slate-800 bg-slate-950 object-contain"
-                />
-              ) : (
-                <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-slate-700 bg-slate-900/70 text-sm text-slate-400">
-                  Stream preview is not available.
-                </div>
-              )}
-            </div>
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span>{modalStream.description ?? 'Live browser feed preview.'}</span>
-              {modalStream.lastUpdatedAt ? (
-                <span>Updated {formatLiveRelativeTime(modalStream.lastUpdatedAt)}</span>
-              ) : null}
-            </div>
-          </div>
-        ) : (
-          <div className="text-sm text-slate-300">Stream not available.</div>
-        )}
-      </Dialog>
-      <Dialog
+        formatRelativeTime={formatLiveRelativeTime}
+      />
+      <SessionViewerExportDialog
         isOpen={isExportDialogOpen}
         onClose={() => setIsExportDialogOpen(false)}
-        title="Export Session"
-        maxWidth="4xl"
-      >
-        {exportJson ? (
-          <div className="flex flex-col gap-4">
-            <p className="text-sm text-blue-100/80">
-              Download or copy a JSON snapshot of this session, including messages, tool executions,
-              and metadata.
-            </p>
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={handleDownloadExport}
-                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-4 py-2 text-sm font-semibold text-white shadow-[0_0_20px_rgba(59,130,246,0.35)] hover:shadow-[0_0_32px_rgba(59,130,246,0.55)] transition-all"
-              >
-                <Download size={16} />
-                Download JSON
-              </button>
-              <button
-                type="button"
-                onClick={handleCopyExport}
-                className={`inline-flex items-center gap-2 rounded-lg border border-blue-400/30 px-4 py-2 text-sm font-semibold transition-all ${
-                  copyStatus === 'copied'
-                    ? 'bg-emerald-500/20 text-emerald-200'
-                    : copyStatus === 'error'
-                      ? 'bg-rose-500/20 text-rose-200'
-                      : 'bg-slate-900/40 text-blue-100 hover:bg-slate-800/60'
-                }`}
-              >
-                {copyStatus === 'copied' ? <Check size={16} /> : <Copy size={16} />}
-                {copyStatus === 'copied'
-                  ? 'Copied!'
-                  : copyStatus === 'error'
-                    ? 'Copy Failed'
-                    : 'Copy to Clipboard'}
-              </button>
-            </div>
-            <div className="rounded-lg border border-blue-400/20 bg-slate-950/60">
-              <pre className="max-h-[400px] overflow-auto whitespace-pre-wrap p-4 text-xs text-blue-100/90">
-                {exportJson}
-              </pre>
-            </div>
-          </div>
-        ) : (
-          <p className="text-sm text-blue-100/80">Session data is not available to export.</p>
-        )}
-      </Dialog>
+        exportJson={exportJson ?? null}
+        copyStatus={copyStatus}
+        onDownload={handleDownloadExport}
+        onCopy={handleCopyExport}
+      />
     </>
   );
 
