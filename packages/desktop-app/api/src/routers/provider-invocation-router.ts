@@ -869,8 +869,9 @@ export function createProviderInvocationRouter(
           // Watch for tool-use/*.json files to stream MCP tool execution events in real-time
           // This is needed because Codex CLI doesn't emit MCP tool events in its JSON stream
           const toolUseDir = path.join(sessionPath, 'tool-use');
-          const processedToolFiles = new Set<string>();
-          let watcher: any = null;
+          const processedToolFiles = new Map<string, number>();
+          const pendingToolFileTimers = new Map<string, NodeJS.Timeout>();
+          let watcher: fs.FSWatcher | null = null;
 
           console.log(
             '🔍 [ProviderInvocationRouter] About to set up file watcher for:',
@@ -888,6 +889,109 @@ export function createProviderInvocationRouter(
             );
           }
 
+          const processToolFile = (filename: string) => {
+            const toolFilePath = path.join(toolUseDir, filename);
+
+            let stat: fs.Stats;
+            try {
+              stat = fs.statSync(toolFilePath);
+            } catch {
+              return;
+            }
+
+            const previous = processedToolFiles.get(filename);
+            if (previous !== undefined && stat.mtimeMs <= previous) {
+              console.log(
+                `⏭️ [ProviderInvocationRouter] Skipping unchanged tool file: ${filename}`
+              );
+              return;
+            }
+
+            let toolFileContent: string;
+            try {
+              toolFileContent = fs.readFileSync(toolFilePath, 'utf-8');
+            } catch (readError) {
+              console.warn(
+                `⚠️ [ProviderInvocationRouter] Failed to read tool file ${filename}:`,
+                readError
+              );
+              return;
+            }
+
+            let toolData: any;
+            try {
+              toolData = JSON.parse(toolFileContent);
+            } catch (parseError) {
+              console.warn(
+                `⚠️ [ProviderInvocationRouter] Tool file not yet valid JSON, skipping: ${filename}`
+              );
+              return;
+            }
+
+            processedToolFiles.set(filename, stat.mtimeMs);
+
+            if (effectiveProvider === 'claude') {
+              console.log(
+                '⏭️ [ProviderInvocationRouter] Skipping tool event emission for Claude provider (already in JSON stream)'
+              );
+              return;
+            }
+
+            const timestampMatch = filename.match(/^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)/);
+            const timestamp = timestampMatch
+              ? timestampMatch[1].replace(/-(\d{2})-(\d{2})Z$/, ':$1:$2Z')
+              : new Date().toISOString();
+
+            const toolExecution = {
+              id: filename.replace('.json', ''),
+              toolName: toolData.request?.toolName || toolData.toolName || 'unknown',
+              arguments: toolData.request?.arguments || toolData.arguments || {},
+              timestamp,
+              sessionId,
+            };
+
+            console.log(
+              '🔧 [ProviderInvocationRouter] MCP tool execution detected for Codex:',
+              toolExecution.toolName
+            );
+
+            safeWrite({
+              type: 'tool_start',
+              data: toolExecution,
+            });
+
+            const toolComplete = {
+              ...toolExecution,
+              result: toolData.response || toolData.result,
+              isError: toolData.isError || false,
+              fullToolData: toolData,
+            };
+
+            console.log(
+              '✅ [ProviderInvocationRouter] MCP tool execution completed for Codex:',
+              toolExecution.toolName
+            );
+
+            safeWrite({
+              type: 'tool_complete',
+              data: toolComplete,
+            });
+          };
+
+          const scheduleToolFileProcessing = (filename: string) => {
+            const existingTimer = pendingToolFileTimers.get(filename);
+            if (existingTimer) {
+              clearTimeout(existingTimer);
+            }
+
+            const timer = setTimeout(() => {
+              pendingToolFileTimers.delete(filename);
+              processToolFile(filename);
+            }, 50);
+
+            pendingToolFileTimers.set(filename, timer);
+          };
+
           try {
             watcher = fs.watch(toolUseDir, (eventType: string, filename: string) => {
               console.log(
@@ -899,86 +1003,7 @@ export function createProviderInvocationRouter(
                 return;
               }
 
-              if (processedToolFiles.has(filename)) {
-                console.log(
-                  `⏭️ [ProviderInvocationRouter] Skipping already processed file: ${filename}`
-                );
-                return;
-              }
-
-              const toolFilePath = path.join(toolUseDir, filename);
-
-              try {
-                // Check if file exists and is readable
-                if (!fs.existsSync(toolFilePath)) return;
-
-                // Read and parse the tool file
-                const toolFileContent = fs.readFileSync(toolFilePath, 'utf-8');
-                const toolData = JSON.parse(toolFileContent);
-
-                // Mark as processed
-                processedToolFiles.add(filename);
-
-                // Skip emitting tool events for Claude provider - Claude already emits these in its JSON stream
-                // Only emit for Codex since it doesn't emit MCP tool events
-                if (effectiveProvider === 'claude') {
-                  console.log(
-                    '⏭️ [ProviderInvocationRouter] Skipping tool event emission for Claude provider (already in JSON stream)'
-                  );
-                  return;
-                }
-
-                // Extract timestamp from filename (format: 2025-10-01T16-51-58Z_id.json)
-                const timestampMatch = filename.match(/^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)/);
-                const timestamp = timestampMatch
-                  ? timestampMatch[1].replace(/-(\d{2})-(\d{2})Z$/, ':$1:$2Z') // Convert back to ISO format
-                  : new Date().toISOString();
-
-                // Extract tool execution info
-                const toolExecution = {
-                  id: filename.replace('.json', ''),
-                  toolName: toolData.request?.toolName || toolData.toolName || 'unknown',
-                  arguments: toolData.request?.arguments || toolData.arguments || {},
-                  timestamp,
-                };
-
-                console.log(
-                  '🔧 [ProviderInvocationRouter] MCP tool execution detected for Codex:',
-                  toolExecution.toolName
-                );
-
-                // Tool-use files are written when complete, so send both start and complete events
-                // Send tool_start event
-                safeWrite({
-                  type: 'tool_start',
-                  data: toolExecution,
-                });
-
-                // Send tool_complete event with full tool data (request + response)
-                const toolComplete = {
-                  ...toolExecution,
-                  result: toolData.response || toolData.result,
-                  isError: toolData.isError || false,
-                  // Include full tool data for debugging
-                  fullToolData: toolData,
-                };
-
-                console.log(
-                  '✅ [ProviderInvocationRouter] MCP tool execution completed for Codex:',
-                  toolExecution.toolName
-                );
-
-                safeWrite({
-                  type: 'tool_complete',
-                  data: toolComplete,
-                });
-              } catch (parseError) {
-                console.warn(
-                  '⚠️ [ProviderInvocationRouter] Failed to parse tool file:',
-                  filename,
-                  parseError
-                );
-              }
+              scheduleToolFileProcessing(filename);
             });
 
             console.log(
@@ -1103,7 +1128,7 @@ export function createProviderInvocationRouter(
               toolState.fileName = fileName;
               toolState.filePath = filePath;
 
-              processedToolFiles.add(fileName);
+              processedToolFiles.set(fileName, Date.now());
 
               const normalizedResponse = normalizeCodexResponse(
                 rawResult,
@@ -1791,6 +1816,10 @@ export function createProviderInvocationRouter(
                 watcher = null;
               }
             }
+
+            pendingToolFileTimers.forEach(timer => clearTimeout(timer));
+            pendingToolFileTimers.clear();
+            processedToolFiles.clear();
 
             cleanupBypassFlag();
           };

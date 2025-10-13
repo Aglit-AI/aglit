@@ -157,7 +157,7 @@ export class BrowserService {
   private static readonly MAX_NETWORK_FILES = 200; // Max network files to keep
 
   public static readonly TOOL_TIMEOUT_MS = 5000; // Hard ceiling for tool operations
-  private static readonly SCREENSHOT_TIMEOUT_MS = 15000; // Allow slower pages more time for screenshots
+  private static readonly SCREENSHOT_TIMEOUT_MS = 0; // Snapshot immediately; fall back to CDP helper if needed
 
   // Network logging constants
   private static readonly MAX_NETWORK_LOGS = 1000;
@@ -2916,14 +2916,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const screenshotName = `periodic-${timestamp}.png`;
       const screenshotPath = path.join(screenshotsDir, screenshotName);
 
-      // Capture screenshot
-      await session.page.screenshot({
-        path: screenshotPath,
-        fullPage: false, // Viewport only for faster capture
-        type: 'png',
-      });
-
-      return screenshotPath;
+      const captured = await this.writeScreenshot(session, screenshotPath, { fullPage: false });
+      return captured ? screenshotPath : null;
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to capture periodic screenshot:`, error);
       return null;
@@ -2987,6 +2981,82 @@ Remember: This data persists until the browser session is closed. Use it to unde
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to save current session logs:`, error);
     }
+  }
+
+  private async createCDPSession(session: BrowserSession) {
+    const client = await session.context.newCDPSession(session.page);
+    return client;
+  }
+
+  private async captureScreenshotViaCDP(
+    session: BrowserSession,
+    options: { fullPage?: boolean }
+  ): Promise<Buffer | null> {
+    try {
+      const client = await this.createCDPSession(session);
+      try {
+        const { data } = await client.send('Page.captureScreenshot', {
+          format: 'png',
+          quality: undefined,
+          fromSurface: true,
+          captureBeyondViewport: Boolean(options.fullPage),
+        });
+        return Buffer.from(data, 'base64');
+      } finally {
+        await client.detach().catch(() => {});
+      }
+    } catch (error) {
+      console.warn(
+        '⚠️ [BrowserService] CDP screenshot capture failed:',
+        error instanceof Error ? error.message : error
+      );
+      return null;
+    }
+  }
+
+  private async captureScreenshotBuffer(
+    session: BrowserSession,
+    options: { fullPage?: boolean } = {}
+  ): Promise<Buffer | null> {
+    if (typeof session.page.isClosed === 'function' && session.page.isClosed()) {
+      console.log(
+        `ℹ️ [BrowserService] Page already closed for session ${session.sessionId}; skipping screenshot.`
+      );
+      return null;
+    }
+
+    // Try Playwright standard capture first (no timeout to keep it instant)
+    try {
+      return await session.page.screenshot({
+        fullPage: options.fullPage ?? false,
+        type: 'png',
+        timeout: 0,
+        animations: 'disabled',
+        caret: 'hide',
+        scale: 'device',
+      });
+    } catch (error) {
+      console.warn(
+        '⚠️ [BrowserService] page.screenshot failed, switching to CDP fallback:',
+        error instanceof Error ? error.message : error
+      );
+      return await this.captureScreenshotViaCDP(session, options);
+    }
+  }
+
+  private async writeScreenshot(
+    session: BrowserSession,
+    screenshotPath: string,
+    options: { fullPage?: boolean } = {}
+  ): Promise<boolean> {
+    const buffer = await this.captureScreenshotBuffer(session, options);
+    if (!buffer) {
+      return false;
+    }
+
+    await fs.promises.mkdir(path.dirname(screenshotPath), { recursive: true });
+    await fs.promises.writeFile(screenshotPath, buffer);
+    return true;
   }
 
   /**
@@ -3383,15 +3453,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
       // Ensure directory exists
       await fs.promises.mkdir(path.dirname(screenshotPath), { recursive: true });
 
-      // Capture visible viewport screenshot only
-      await session.page.screenshot({
-        path: screenshotPath,
-        fullPage: false,
-        type: 'png',
-        timeout: BrowserService.SCREENSHOT_TIMEOUT_MS,
-      });
-
-      return screenshotPath;
+      const captured = await this.writeScreenshot(session, screenshotPath, { fullPage: false });
+      return captured ? screenshotPath : null;
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to capture screenshot: ${error}`);
       return null;
@@ -3408,12 +3471,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     try {
       const screenshotPath = path.join(capturePath, 'screenshot.png');
 
-      await session.page.screenshot({
-        path: screenshotPath,
-        fullPage: true,
-        type: 'png',
-        timeout: BrowserService.SCREENSHOT_TIMEOUT_MS,
-      });
+      await this.writeScreenshot(session, screenshotPath, { fullPage: true });
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to save screenshot to capture: ${error}`);
     }
@@ -3517,13 +3575,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     try {
-      const screenshot = await session.page.screenshot({
-        fullPage: true,
-        type: 'png',
-        timeout: BrowserService.SCREENSHOT_TIMEOUT_MS,
-      });
-
-      return screenshot.toString('base64');
+      const buffer = await this.captureScreenshotBuffer(session, { fullPage: true });
+      return buffer ? buffer.toString('base64') : null;
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to get screenshot: ${error}`);
       return null;

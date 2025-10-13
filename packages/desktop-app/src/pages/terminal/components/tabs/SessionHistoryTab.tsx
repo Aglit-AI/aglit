@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Terminal, Timer, X } from 'lucide-react';
 
@@ -53,76 +53,99 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
     [sessions]
   );
 
-  useEffect(() => {
-    loadSessionHistory();
-  }, [item.id, item.isActive]);
+  const loadSessionHistory = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const silent = options?.silent === true;
 
-  const loadSessionHistory = async () => {
-    try {
-      setLoading(true);
-
-      // Try to get real terminal session data from the terminal service
       try {
-        const response = await api.call<{ sessions: any[] }>({
-          method: 'GET',
-          path: `/terminals/profiles/${item.id}/sessions`,
-        });
-
-        if (response.sessions) {
-          const sessionEntries: SessionHistoryEntry[] = response.sessions.map((session: any) => ({
-            id: session.sessionId || session.id,
-            status: session.isActive ? 'active' : 'completed',
-            startTime: session.createdAt || session.startTime,
-            command: session.lastCommand || session.command || 'Terminal session',
-            duration: session.isActive ? 'Current session' : 'Completed',
-            profileId: item.id,
-            folder: session.workingDirectory || session.folder,
-          }));
-
-          setSessions(sessionEntries);
-          return;
+        if (!silent) {
+          setLoading(true);
         }
+
+        // Try to get real terminal session data from the terminal service
+        try {
+          const response = await api.call<{ sessions: any[] }>({
+            method: 'GET',
+            path: `/terminals/profiles/${item.id}/sessions`,
+          });
+
+          if (response.sessions) {
+            const sessionEntries: SessionHistoryEntry[] = response.sessions.map((session: any) => ({
+              id: session.sessionId || session.id,
+              status: session.isActive ? 'active' : 'completed',
+              startTime: session.createdAt || session.startTime,
+              command: session.lastCommand || session.command || 'Terminal session',
+              duration: session.isActive ? 'Current session' : 'Completed',
+              profileId: item.id,
+              folder: session.workingDirectory || session.folder,
+            }));
+
+            setSessions(sessionEntries);
+            return;
+          }
+        } catch (error) {
+          console.log('Terminal session endpoint not available, using fallback data');
+        }
+
+        // Fallback: create session entries based on profile state
+        const sessionEntries: SessionHistoryEntry[] = [];
+
+        // Add active session if profile is active
+        if (item.isActive) {
+          sessionEntries.push({
+            id: `${item.id}-current`,
+            status: 'active',
+            startTime: item.lastUsed || new Date().toISOString(),
+            command: 'echo "Terminal session started"',
+            duration: 'Active session',
+            profileId: item.id,
+            folder: '~',
+          });
+        }
+
+        // Add last used session if available and profile is not currently active
+        if (item.lastUsed && !item.isActive) {
+          sessionEntries.push({
+            id: `${item.id}-last`,
+            status: 'completed',
+            startTime: item.lastUsed,
+            command: 'Previous terminal session',
+            duration: 'Session completed',
+            profileId: item.id,
+            folder: '~',
+          });
+        }
+
+        setSessions(sessionEntries);
       } catch (error) {
-        console.log('Terminal session endpoint not available, using fallback data');
+        console.error('Failed to load session history:', error);
+        setSessions([]);
+      } finally {
+        if (!silent) {
+          setLoading(false);
+        }
       }
+    },
+    [item.id, item.isActive, item.lastUsed]
+  );
 
-      // Fallback: create session entries based on profile state
-      const sessionEntries: SessionHistoryEntry[] = [];
+  useEffect(() => {
+    void loadSessionHistory();
+  }, [loadSessionHistory]);
 
-      // Add active session if profile is active
-      if (item.isActive) {
-        sessionEntries.push({
-          id: `${item.id}-current`,
-          status: 'active',
-          startTime: item.lastUsed || new Date().toISOString(),
-          command: 'echo "Terminal session started"',
-          duration: 'Active session',
-          profileId: item.id,
-          folder: '~',
-        });
-      }
-
-      // Add last used session if available and profile is not currently active
-      if (item.lastUsed && !item.isActive) {
-        sessionEntries.push({
-          id: `${item.id}-last`,
-          status: 'completed',
-          startTime: item.lastUsed,
-          command: 'Previous terminal session',
-          duration: 'Session completed',
-          profileId: item.id,
-          folder: '~',
-        });
-      }
-
-      setSessions(sessionEntries);
-    } catch (error) {
-      console.error('Failed to load session history:', error);
-      setSessions([]);
-    } finally {
-      setLoading(false);
+  useEffect(() => {
+    if (!item.isActive) {
+      return;
     }
-  };
+
+    const intervalId = window.setInterval(() => {
+      void loadSessionHistory({ silent: true });
+    }, 5000);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [item.id, item.isActive, loadSessionHistory]);
 
   const handleCloseAllTerminals = async () => {
     try {
@@ -144,7 +167,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
       });
 
       console.log('✅ All terminal sessions closed successfully');
-      await loadSessionHistory();
+      await loadSessionHistory({ silent: true });
     } catch (error) {
       console.error('Failed to close terminals:', error);
     } finally {
@@ -158,14 +181,17 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
   const totalPages = Math.max(1, Math.ceil(Math.max(sessions.length, 1) / sessionsPerPage));
 
   const sessionsByFolder = useMemo(() => {
-    return currentSessions.reduce((acc, session) => {
-      const folder = session.folder || 'Terminal sessions';
-      if (!acc[folder]) {
-        acc[folder] = [];
-      }
-      acc[folder].push(session);
-      return acc;
-    }, {} as Record<string, SessionHistoryEntry[]>);
+    return currentSessions.reduce(
+      (acc, session) => {
+        const folder = session.folder || 'Terminal sessions';
+        if (!acc[folder]) {
+          acc[folder] = [];
+        }
+        acc[folder].push(session);
+        return acc;
+      },
+      {} as Record<string, SessionHistoryEntry[]>
+    );
   }, [currentSessions]);
 
   const headerActions = (
