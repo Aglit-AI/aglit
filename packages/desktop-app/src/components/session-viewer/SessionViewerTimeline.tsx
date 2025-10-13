@@ -132,20 +132,27 @@ const renderToolContentBlocks = (
           : typeof item.description === 'string'
             ? item.description
             : 'Screenshot';
+      const resolvedUri =
+        item.uri.startsWith('file://') ||
+        item.uri.startsWith('data:') ||
+        item.uri.startsWith('aglit-session://')
+          ? encodeURI(item.uri)
+          : item.uri;
 
       if (subtype === 'image') {
         blocks.push(
           <div
-            key={`tool-content-image-link-${index}`}
+            key={`tool-content-resource-link-${index}`}
             className="flex flex-col gap-2 rounded-lg border border-slate-700/60 bg-slate-950/40 p-3"
           >
             <img
-              src={item.uri}
+              src={resolvedUri}
               alt={displayLabel}
-              className="max-h-[360px] w-full rounded border border-slate-800 bg-slate-900 object-cover"
+              className="max-h-[28rem] w-full rounded border border-slate-800 bg-slate-900 object-contain"
+              loading="lazy"
             />
-            <a href={item.uri} className="text-[11px] text-slate-300 underline underline-offset-2">
-              {displayLabel}
+            <a href={resolvedUri} className="text-[11px] text-slate-300 underline underline-offset-2 break-all">
+              {item.uri}
             </a>
           </div>
         );
@@ -158,34 +165,9 @@ const renderToolContentBlocks = (
           className="flex flex-col gap-1 rounded-lg border border-slate-700/40 bg-slate-950/30 p-3 text-xs text-slate-300"
         >
           <span className="font-semibold">{displayLabel}</span>
-          <a href={item.uri} className="text-blue-300 underline underline-offset-2 break-all">
+          <a href={resolvedUri} className="text-blue-300 underline underline-offset-2 break-all">
             {item.uri}
           </a>
-        </div>
-      );
-      return;
-    }
-
-    if (
-      item.type === 'image' &&
-      typeof item.data === 'string' &&
-      typeof item.mimeType === 'string'
-    ) {
-      const imageSrc = `data:${item.mimeType};base64,${item.data}`;
-      blocks.push(
-        <div key={`tool-content-image-${index}`} className="flex flex-col gap-2">
-          <span className="text-xs uppercase tracking-wide text-slate-400">Screenshot</span>
-          <img
-            src={imageSrc}
-            alt="Browser screenshot"
-            className="max-h-[28rem] w-full rounded-lg border border-slate-700/60 bg-slate-950/40 object-contain"
-            loading="lazy"
-          />
-          {item._meta?.screenshotPath ? (
-            <span className="text-[11px] text-slate-500 break-all">
-              {String(item._meta.screenshotPath)}
-            </span>
-          ) : null}
         </div>
       );
       return;
@@ -374,6 +356,26 @@ const MessageItem = memo(
       </div>
     );
   }
+  },
+  (prev, next) => {
+    if (prev.item === next.item && prev.session === next.session) {
+      return true;
+    }
+    if (prev.item.type !== next.item.type) {
+      return false;
+    }
+    const prevMessage = prev.item.data;
+    const nextMessage = next.item.data;
+    if (prevMessage !== nextMessage) {
+      return false;
+    }
+    const prevKey = `${prevMessage.timestamp instanceof Date ? prevMessage.timestamp.toISOString() : prevMessage.timestamp}-${prev.index}`;
+    const nextKey = `${nextMessage.timestamp instanceof Date ? nextMessage.timestamp.toISOString() : nextMessage.timestamp}-${next.index}`;
+    return (
+      prev.collapsedMessages[prevKey] === next.collapsedMessages[nextKey] &&
+      prev.latestAssistantMessage === next.latestAssistantMessage
+    );
+  }
 );
 
 MessageItem.displayName = 'MessageItem';
@@ -424,22 +426,26 @@ export function SessionViewerTimeline({
     const rawResultData = (fullToolData && typeof fullToolData === 'object'
       ? (fullToolData as any).response
       : undefined) ?? execution.result;
-    const previewText = getToolResultText(rawResultData);
+    const previewText = useMemo(() => getToolResultText(rawResultData), [rawResultData]);
     const toolContentItems = getToolResultContentItems(rawResultData);
-    const previewContentItems = toolContentItems.length > 0
-      ? [toolContentItems[toolContentItems.length - 1]]
-      : toolContentItems;
+    const previewContentItems = useMemo(
+      () => (toolContentItems.length > 0 ? [toolContentItems[toolContentItems.length - 1]] : toolContentItems),
+      [toolContentItems]
+    );
     const resultPreview = previewText;
-    const previewBrowserItems = previewContentItems.filter(
-      (contentItem: any) =>
-        contentItem && typeof contentItem === 'object' && contentItem.type !== 'text'
+    const previewBrowserItems = useMemo(
+      () =>
+        previewContentItems.filter(
+          (contentItem: any) =>
+            contentItem && typeof contentItem === 'object' && contentItem.type !== 'text'
+        ),
+      [previewContentItems]
     );
     const browserContentBlock =
       isBrowserExecution && previewBrowserItems.length > 0
         ? renderToolContentBlocks(previewBrowserItems, null)
         : null;
-    const renderedPreviewBlocks = renderToolContentBlocks(previewContentItems, resultPreview);
-    const rawJsonPayload = fullToolData ?? rawResultData ?? execution.result ?? null;
+    const expandedContentBlocks = renderToolContentBlocks(toolContentItems, resultPreview);
     const isRejected = execution.approvalStatus === 'rejected';
     const rejectionMessage = (() => {
       const result = execution.result as Record<string, unknown> | undefined;
@@ -458,13 +464,6 @@ export function SessionViewerTimeline({
 
     const pendingMatches =
       pendingToolApproval?.id === execution.id && pendingToolApproval?.status === 'pending';
-    const isExecuting = Boolean((execution as any).metadata?.isExecuting);
-    const awaitingApproval = Boolean(
-      pendingMatches || (execution.requiresApproval && execution.approvalStatus === 'pending')
-    );
-    const showPendingState = awaitingApproval && !isExecuting;
-    const showApprovalControls = Boolean(pendingMatches && onApproveTool && onRejectTool);
-
     const hasResult = (() => {
       if (previewContentItems.length > 0) {
         return true;
@@ -494,6 +493,22 @@ export function SessionViewerTimeline({
       }
       return false;
     })();
+
+    const rawExecuting = (execution as any).metadata?.isExecuting;
+    const isExecutingFlag =
+      typeof rawExecuting === 'boolean'
+        ? rawExecuting
+        : typeof rawExecuting === 'string'
+          ? rawExecuting.toLowerCase() === 'true'
+          : false;
+    const isExecuting = Boolean(isExecutingFlag && !hasResult && !isRejected);
+    const awaitingApproval = Boolean(
+      pendingMatches || (execution.requiresApproval && execution.approvalStatus === 'pending')
+    );
+    const showPendingState = awaitingApproval && !isExecuting;
+    const showApprovalControls = Boolean(pendingMatches && onApproveTool && onRejectTool);
+
+    
 
     const resultContainerClass = execution.isError
       ? 'border-red-500/40 bg-red-500/15'
@@ -621,64 +636,49 @@ export function SessionViewerTimeline({
             !showPendingState && (
               <div className={`mt-3 rounded-lg border ${resultContainerClass}`}>
                 <div className="flex items-center justify-between gap-2 border-b border-slate-700/40 px-3 py-2">
-                  <span
-                    className={
-                      execution.isError
-                        ? 'text-[11px] uppercase tracking-wide text-rose-200'
-                        : 'text-[11px] uppercase tracking-wide text-slate-400'
-                    }
-                  >
-                    Result
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      className={`text-[11px] uppercase tracking-wide disabled:opacity-50 disabled:cursor-not-allowed ${
-                        isToolExpanded
-                          ? 'text-purple-300 hover:text-purple-200'
-                          : 'text-slate-500 hover:text-slate-300'
-                      }`}
-                      onClick={() => onToggleRawJson(index)}
-                      disabled={!isToolExpanded}
-                    >
-                      {isRawJson ? 'Show Formatted' : 'Show Raw JSON'}
-                    </button>
-                    <button
-                      type="button"
-                      className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
-                      onClick={() => onToggleToolExpanded(index)}
-                    >
-                      {isToolExpanded ? 'Collapse' : 'Expand'}
-                    </button>
-                  </div>
+                <span
+                  className={
+                    execution.isError
+                      ? 'text-[11px] uppercase tracking-wide text-rose-200'
+                      : 'text-[11px] uppercase tracking-wide text-slate-400'
+                  }
+                >
+                  Result
+                </span>
+                <button
+                  type="button"
+                  className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
+                  onClick={() => onToggleToolExpanded(index)}
+                >
+                  {isToolExpanded ? 'Collapse' : 'Expand'}
+                </button>
                 </div>
                 <div className="px-4 py-3 text-sm text-slate-200">
-                  {isToolExpanded ? (
-                    isRawJson ? (
-                      <pre className="max-h-60 overflow-x-auto overflow-y-auto whitespace-pre bg-slate-950/40 p-3 text-xs text-slate-200/80">
-                        {JSON.stringify(fullToolData ?? rawResultData, null, 2)}
-                      </pre>
-                    ) : isRejected ? (
-                      <span className="text-xs text-rose-300">
-                        {rejectionMessage ?? 'Tool execution was rejected by the user.'}
-                      </span>
-                    ) : renderedContentBlocks ? (
-                      renderedContentBlocks
-                    ) : resultPreview ? (
-                      <MarkdownRenderer
-                        content={resultPreview}
-                        className="prose prose-invert prose-sm max-w-none"
-                        enableBreaks
-                      />
-                    ) : (
-                      <span className="text-xs text-slate-500 italic">
-                        No formatted content available. Switch to raw JSON to inspect the full
-                        payload.
-                      </span>
-                    )
+                {isToolExpanded ? (
+                  isRejected ? (
+                    <span className="text-xs text-rose-300">
+                      {rejectionMessage ?? 'Tool execution was rejected by the user.'}
+                    </span>
+                  ) : expandedContentBlocks ? (
+                    expandedContentBlocks
+                  ) : resultPreview ? (
+                    <MarkdownRenderer
+                      content={resultPreview}
+                      className="prose prose-invert prose-sm max-w-none"
+                      enableBreaks
+                    />
+                  ) : fullToolData || rawResultData ? (
+                    <pre className="max-h-60 overflow-x-auto overflow-y-auto whitespace-pre bg-slate-950/40 p-3 text-xs text-slate-200/80">
+                      {JSON.stringify(fullToolData ?? rawResultData, null, 2)}
+                    </pre>
                   ) : (
-                    <>
-                      {browserContentBlock ? (
+                    <span className="text-xs text-slate-500 italic">
+                      No additional result content recorded.
+                    </span>
+                  )
+                ) : (
+                  <>
+                    {browserContentBlock ? (
                         browserContentBlock
                       ) : resultPreview ? (
                         <MarkdownRenderer

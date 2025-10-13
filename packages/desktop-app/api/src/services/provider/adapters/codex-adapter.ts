@@ -272,11 +272,13 @@ trust_level = "trusted"
   }
 
   async copyCredentials(runtime: 'podman' | 'docker', containerId: string): Promise<void> {
-    if (this.credentialsAlreadyInstalled(runtime, containerId)) {
+    const alreadyInstalled = this.credentialsAlreadyInstalled(runtime, containerId);
+    if (alreadyInstalled) {
       console.log(
-        `🔁 [CodexAdapter] Credentials already present in container ${containerId}, skipping copy`
+        `♻️  [CodexAdapter] Refreshing Codex credentials in container ${containerId}`
       );
-      return;
+    } else {
+      console.log(`🔑 [CodexAdapter] Copying Codex credentials to container ${containerId}`);
     }
     const hostAuthPath = path.join(os.homedir(), '.codex', 'auth.json');
     if (fs.existsSync(hostAuthPath)) {
@@ -460,12 +462,8 @@ trust_level = "trusted"
     state.lastBridgeEnvSignature = bridgeEnvSignature;
     state.lastContainerSessionPath = resolvedContainerPath;
 
-    if (!state.credentialsCopied) {
-      await this.copyCredentials(runtime, containerId);
-      state.credentialsCopied = true;
-    } else {
-      console.log(`🔁 [CodexAdapter] Credentials already present in ${containerId}, skipping copy`);
-    }
+    await this.copyCredentials(runtime, containerId);
+    state.credentialsCopied = true;
 
     this.containerPreparationState.set(cacheKey, state);
   }

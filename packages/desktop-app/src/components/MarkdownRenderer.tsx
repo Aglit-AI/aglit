@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import ReactMarkdown, { Components } from 'react-markdown';
 
 import remarkBreaks from 'remark-breaks';
@@ -101,12 +101,12 @@ const baseComponents: Components = {
   ),
 };
 
-export function MarkdownRenderer({
+const MarkdownRendererInner = ({
   content,
   className,
   components,
   enableBreaks = false,
-}: MarkdownRendererProps) {
+}: MarkdownRendererProps) => {
   const mergedComponents = useMemo<Components>(
     () => ({
       ...baseComponents,
@@ -124,7 +124,18 @@ export function MarkdownRenderer({
       </ReactMarkdown>
     </div>
   );
-}
+};
+
+export const MarkdownRenderer = memo(
+  MarkdownRendererInner,
+  (prev, next) =>
+    prev.content === next.content &&
+    prev.className === next.className &&
+    prev.enableBreaks === next.enableBreaks &&
+    prev.components === next.components
+);
+
+MarkdownRenderer.displayName = 'MarkdownRenderer';
 
 export default MarkdownRenderer;
 

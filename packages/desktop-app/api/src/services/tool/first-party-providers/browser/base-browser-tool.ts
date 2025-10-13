@@ -357,13 +357,14 @@ export abstract class BaseBrowserTool extends BaseTool {
     }
 
     const fileUrl = pathToFileURL(hostPath).toString();
+    const sessionAssetUri = this.browserService.toSessionAssetUri(hostPath);
     const sharedPath = this.browserService.toSharedPath(hostPath);
     const label = sharedPath ?? path.basename(hostPath);
 
     return {
       type: 'resource_link',
       name: 'Screenshot',
-      uri: fileUrl,
+      uri: sessionAssetUri ?? fileUrl,
       mimeType: 'image/png',
       description: label,
       _meta: {

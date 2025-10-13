@@ -2041,11 +2041,19 @@ export function createProviderInvocationRouter(
                     for (const content of event.message.content) {
                       if (content.type === 'tool_use') {
                         // Tool execution start
+                        const toolStartMetadata: Record<string, unknown> = {
+                          provider: effectiveProvider,
+                          source: 'claude_tool',
+                          sessionId: actualSessionId,
+                          isExecuting: true,
+                        };
                         const toolStartData = {
                           id: content.id,
                           toolName: content.name,
                           arguments: content.input,
                           timestamp: new Date(),
+                          sessionId: actualSessionId,
+                          metadata: toolStartMetadata,
                         };
 
                         // Track for persistence (will be merged with result later)
@@ -2079,9 +2087,18 @@ export function createProviderInvocationRouter(
                         const existingTool = toolExecutions.find(t => t.id === content.tool_use_id);
                         if (existingTool) {
                           // Merge result into existing entry
+                          const toolCompletionMetadata: Record<string, unknown> = {
+                            ...(existingTool.metadata || {}),
+                            provider: effectiveProvider,
+                            source: 'claude_tool',
+                            sessionId: actualSessionId,
+                            isExecuting: false,
+                          };
                           existingTool.result = content.content;
                           existingTool.isError = content.is_error || false;
                           existingTool.completedAt = new Date();
+                          existingTool.sessionId = actualSessionId;
+                          existingTool.metadata = toolCompletionMetadata;
 
                           // Log tool to conversation.jsonl immediately with result
                           try {
@@ -2094,7 +2111,7 @@ export function createProviderInvocationRouter(
                               is_error: existingTool.isError || false,
                               timestamp: existingTool.timestamp.toISOString(),
                               metadata: {
-                                provider: effectiveProvider,
+                                ...toolCompletionMetadata,
                                 mode: 'one-shot',
                               },
                             };
@@ -2122,6 +2139,8 @@ export function createProviderInvocationRouter(
                               result: existingTool.result,
                               isError: existingTool.isError,
                               timestamp: existingTool.timestamp,
+                              sessionId: existingTool.sessionId ?? actualSessionId,
+                              metadata: toolCompletionMetadata,
                             },
                           });
                         } else {

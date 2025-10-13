@@ -4,8 +4,8 @@ import { inject, injectable } from 'tsyringe';
 
 import type { ToolId } from '@aglit-ai/types';
 import {
-  AgentConfig,
   AgentAsset,
+  AgentConfig,
   AgentToolContext,
   AgentVersion,
   AgentVersionDelta,
@@ -16,12 +16,12 @@ import {
 } from '@aglit-ai/types';
 import os from 'os';
 import path from 'path';
+import { BackgroundExecutionManager } from '../core/background-execution-manager';
+import { FileStorageManager } from '../core/file-storage-manager';
 import {
   emitEventToSession,
   killProcessBySessionId,
 } from '../provider/provider-invocation-service';
-import { BackgroundExecutionManager } from '../core/background-execution-manager';
-import { FileStorageManager } from '../core/file-storage-manager';
 import { ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import {
@@ -31,18 +31,18 @@ import {
   toSessionPausedAction,
 } from './pending-approval-registry';
 
-import { AGENT_BUILDER } from './system/agent-builder-agent';
-import { AGLIT_AI_DEVELOPER_AGENT } from './defaults/aglit-ai-developer-agent';
 import { AGENT_EVALUATOR } from './defaults/agent-evaluator-agent';
+import { AGLIT_AI_DEVELOPER_AGENT } from './defaults/aglit-ai-developer-agent';
 import { BIBLE_EXPERT } from './defaults/bible-expert-agent';
 import { BROWSER_EXPLORER } from './defaults/browser-explorer-agent';
-import { BROWSER_PROFILE_BUILDER_AGENT } from './system/browser-profile-builder-agent';
 import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
 import { FILE_EXPLORER } from './defaults/file-explorer-agent';
-import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
-import { TOOL_BUILDER } from './system/tool-builder-agent';
 import { WEB_DEVELOPMENT_AGENT } from './defaults/web-development-agent';
+import { AGENT_BUILDER } from './system/agent-builder-agent';
+import { BROWSER_PROFILE_BUILDER_AGENT } from './system/browser-profile-builder-agent';
+import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
 import { TERMINAL_PROFILE_BUILDER_AGENT } from './system/terminal-profile-builder-agent';
+import { TOOL_BUILDER } from './system/tool-builder-agent';
 
 const DEFAULT_AGENTS: AgentConfig[] = [
   AGENT_BUILDER,
@@ -1668,28 +1668,46 @@ export class AgentManagementService {
       const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
 
       // Extract result content
+      const resultForStorage = result ?? null;
       let resultContent = '';
-      if (result && result.content && Array.isArray(result.content)) {
-        // MCP format response with content array
+      if (Array.isArray(result?.content)) {
         resultContent = result.content
-          .map((item: any) => item.text || JSON.stringify(item))
+          .map((item: any) => item?.text || item?.url || JSON.stringify(item))
+          .join('\n');
+      } else if (Array.isArray(result)) {
+        resultContent = result
+          .map((item: any) => item?.text || item?.url || JSON.stringify(item))
           .join('\n');
       } else if (typeof result === 'string') {
         resultContent = result;
+      } else if (result && typeof result === 'object' && typeof result.content === 'string') {
+        resultContent = result.content;
       } else {
-        resultContent = JSON.stringify(result, null, 2);
+        resultContent = JSON.stringify(resultForStorage, null, 2);
       }
 
       // Create log entry matching conversation.jsonl format (same as Bash tools)
       const toolUseId =
         options?.toolExecutionId ||
         `mcp-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
+      const timestampIso = new Date().toISOString();
+      const toolUseDir = path.join(sessionPath, 'tool-use');
+      if (!fs.existsSync(toolUseDir)) {
+        fs.mkdirSync(toolUseDir, { recursive: true });
+      }
+
+      const timestampForFile = timestampIso.replace(/:/g, '-').replace(/\.\d+Z$/, 'Z');
+      const toolFileName = `${timestampForFile}_${toolUseId}.json`;
+      const toolFilePath = path.join(toolUseDir, toolFileName);
+
       const metadata = {
         provider: 'mcp',
         agentId: agentId,
         mode: 'one-shot',
         ...(options?.approvalStatus ? { approvalStatus: options.approvalStatus } : {}),
         ...(options?.message ? { message: options.message } : {}),
+        toolUseFileName: toolFileName,
+        toolUseFilePath:toolFilePath,
       };
 
       const toolLogEntry = {
@@ -1699,7 +1717,7 @@ export class AgentManagementService {
         content: resultContent,
         arguments: args,
         is_error: result?.isError || false,
-        timestamp: new Date().toISOString(),
+        timestamp: timestampIso,
         metadata,
       };
 
@@ -1707,28 +1725,14 @@ export class AgentManagementService {
       fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
       console.log(`📝 [AgentManagementService] Logged MCP tool to conversation.jsonl: ${toolName}`);
 
-      // Also write to tool-use directory for real-time file watcher detection
-      // (Codex CLI doesn't emit MCP tool events in JSON stream, so we need file watching)
-      const toolUseDir = path.join(sessionPath, 'tool-use');
-      if (!fs.existsSync(toolUseDir)) {
-        fs.mkdirSync(toolUseDir, { recursive: true });
-      }
-
-      const timestamp = new Date()
-        .toISOString()
-        .replace(/:/g, '-')
-        .replace(/\.\d+Z$/, 'Z');
-      const toolFileName = `${timestamp}_${toolLogEntry.tool_use_id}.json`;
-      const toolFilePath = path.join(toolUseDir, toolFileName);
-
       const toolFileData = {
         request: {
           toolName: toolName,
           arguments: args,
         },
-        response: resultContent,
+        response: resultForStorage,
         isError: result?.isError || false,
-        timestamp: new Date().toISOString(),
+        timestamp: timestampIso,
         metadata: toolLogEntry.metadata,
       };
 
