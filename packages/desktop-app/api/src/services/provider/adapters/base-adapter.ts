@@ -107,12 +107,6 @@ export interface ProviderAdapter {
   copyCredentials(runtime: 'podman' | 'docker', containerId: string): Promise<void>;
 
   /**
-   * Remove authentication credentials from the target execution environment
-   * Used once the provider has started so the container can be granted full access
-   */
-  cleanupCredentials(runtime: 'podman' | 'docker', containerId: string): Promise<void>;
-
-  /**
    * Setup MCP server configuration in container
    * Used when provider invocation requires MCP bridge for agent communication
    */

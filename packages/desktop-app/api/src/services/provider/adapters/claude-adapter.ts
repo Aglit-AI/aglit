@@ -553,37 +553,6 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
   }
 
-  async cleanupCredentials(runtime: 'podman' | 'docker', containerId: string): Promise<void> {
-    const cleanupTargets = [
-      path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json'),
-      path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials'),
-      path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '..', '.claude-credentials.json'),
-      path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credential-cache.json'),
-      path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.authorization.json'),
-    ];
-
-    const cleanupScript = cleanupTargets.map(target => `rm -f ${target}`).join('; ');
-
-    const cacheKey = `${runtime}:${containerId}`;
-    const state = this.containerPreparationState.get(cacheKey);
-
-    try {
-      const removeCmd = `${runtime} exec ${containerId} sh -c '${cleanupScript}'`;
-      execSync(removeCmd, { stdio: 'pipe' });
-      console.log(`🧹 [ClaudeAdapter] Removed Claude credentials from container`);
-    } catch (error) {
-      console.warn(
-        `⚠️ [ClaudeAdapter] Failed to remove Claude credentials:`,
-        error instanceof Error ? error.message : error
-      );
-    } finally {
-      if (state) {
-        state.credentialsCopied = false;
-        this.containerPreparationState.set(cacheKey, state);
-      }
-    }
-  }
-
   async setupMCP(
     runtime: 'podman' | 'docker',
     containerId: string,

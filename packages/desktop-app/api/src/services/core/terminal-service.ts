@@ -563,6 +563,7 @@ export class TerminalService {
         }
 
         session.containerSession = await backend.createSession(
+          session.agentId || 'default',
           sessionId,
           session.workingDirectory,
           options,
@@ -586,7 +587,7 @@ export class TerminalService {
 
       const backend = await this.containerManager.getBackend(containerRuntime);
       options.containerRuntime = containerRuntime;
-      const result = await backend.executeCommand(session.containerSession.containerId, command);
+      const result = await backend.executeCommand(session.containerSession, command);
 
       const duration = Date.now() - startTime;
       console.log(
@@ -962,6 +963,7 @@ export class TerminalService {
           }
 
           session.containerSession = await backend.createSession(
+            session.agentId || 'default',
             sessionId,
             session.workingDirectory,
             options,
@@ -1036,7 +1038,7 @@ export class TerminalService {
                 const backend = await this.containerManager.getBackend(containerRuntime);
                 const agentName = agentId ? await this.resolveAgentName(agentId) : 'Terminal';
                 await backend.openTerminalWindow(
-                  session.containerSession!.containerId,
+                  session.containerSession!,
                   agentName,
                   sessionId,
                   options,
@@ -1138,7 +1140,7 @@ export class TerminalService {
       };
 
       await backend.openTerminalWindow(
-        session.containerSession.containerId,
+        session.containerSession,
         agentName,
         sessionId,
         securityOptions,
@@ -1870,7 +1872,10 @@ This README is generated once per session and provides guidance for analyzing te
       if (session.containerSession) {
         const containerRuntime = session.containerSession.runtime ?? 'podman';
         const backend = await this.containerManager.getBackend(containerRuntime);
-        await backend.destroySession(session.containerSession.containerId);
+        await backend.destroySession(
+          session.agentId || 'default',
+          session.containerSession.sessionId
+        );
         console.log(
           `${this.runtimeEmoji(containerRuntime)} [TerminalService] Destroyed container: ${session.containerSession.containerId}`
         );

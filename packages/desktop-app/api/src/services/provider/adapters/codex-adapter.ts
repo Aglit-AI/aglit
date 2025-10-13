@@ -173,19 +173,6 @@ trust_level = "trusted"
     }
   }
 
-  async cleanupCredentials(runtime: 'podman' | 'docker', containerId: string): Promise<void> {
-    const removeCmd = `${runtime} exec ${containerId} sh -c 'rm -f /root/.codex/auth.json'`;
-    try {
-      execSync(removeCmd, { stdio: 'pipe' });
-      console.log(`🧹 [CodexAdapter] Removed Codex credentials from container`);
-    } catch (error) {
-      console.warn(
-        `⚠️ [CodexAdapter] Failed to remove Codex credentials:`,
-        error instanceof Error ? error.message : error
-      );
-    }
-  }
-
   async setupMCP(
     runtime: 'podman' | 'docker',
     containerId: string,
