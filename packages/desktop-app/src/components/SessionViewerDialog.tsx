@@ -40,12 +40,7 @@ import { EnhancementSummaryCard } from './EnhancementSummaryCard';
 import { GradientButton } from './GradientButton';
 import { BuilderHighlight, LiveTestPanel } from './LiveTestPanel';
 import MarkdownRenderer from './MarkdownRenderer';
-import {
-  SessionScreenCard,
-  SessionScreenMedia,
-  ToolActivityPanel,
-  normalizeExecutionToScreen,
-} from './ToolActivityPanel';
+import { SessionScreenCard, SessionScreenMedia } from './ToolActivityPanel';
 
 const BUILDER_ACTION_KEYWORDS = ['create_tool', 'update_tool', 'create_agent', 'update_agent'];
 
@@ -305,7 +300,6 @@ export function SessionViewerDialog({
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
-  const [activeScreenId, setActiveScreenId] = useState<string | null>(null);
 
   // Audio recording
   const { recordingState, startRecording, stopRecording, cancelRecording, setProcessing, setIdle } =
@@ -962,131 +956,6 @@ export function SessionViewerDialog({
 
     return <div className="flex flex-col gap-4">{blocks}</div>;
   };
-  const toolActivityScreens = useMemo<SessionScreenCard[]>(() => {
-    const screens: SessionScreenCard[] = [];
-
-    timelineItems.forEach(item => {
-      if (item.type !== 'tool') {
-        return;
-      }
-
-      const execution = item.data as ToolExecutionRecord;
-      const isBrowser = isBrowserToolExecution(execution);
-      const isTerminal = isTerminalToolExecution(execution);
-      if (!isBrowser && !isTerminal) {
-        return;
-      }
-
-      const timestamp =
-        item.timestamp instanceof Date ? item.timestamp : new Date(item.timestamp ?? Date.now());
-      const rawResultData = (execution as any).fullToolData || execution.result;
-      const description = isBrowser ? null : getToolResultText(rawResultData);
-      const contentItems = getToolResultContentItems(rawResultData);
-      const displayContentItems =
-        isBrowser && contentItems.length > 0
-          ? [contentItems[contentItems.length - 1]]
-          : contentItems;
-
-      let imageMedia: SessionScreenMedia | undefined;
-      let videoMedia: SessionScreenMedia | undefined;
-
-      displayContentItems.forEach((contentItem: any) => {
-        if (
-          !imageMedia &&
-          contentItem?.type === 'image' &&
-          typeof contentItem.data === 'string' &&
-          typeof contentItem.mimeType === 'string'
-        ) {
-          imageMedia = {
-            kind: 'image',
-            src: `data:${contentItem.mimeType};base64,${contentItem.data}`,
-            mimeType: contentItem.mimeType,
-            label:
-              (typeof contentItem._meta?.screenshotPath === 'string'
-                ? contentItem._meta.screenshotPath
-                : execution.toolName) ?? undefined,
-          };
-        }
-
-        if (
-          !videoMedia &&
-          contentItem?.type === 'resource' &&
-          contentItem.resource &&
-          typeof contentItem.resource === 'object'
-        ) {
-          const resource = contentItem.resource as {
-            mimeType?: string;
-            blob?: string;
-            uri?: string;
-          };
-          if (
-            typeof resource.mimeType === 'string' &&
-            resource.mimeType.startsWith('video/') &&
-            typeof resource.blob === 'string'
-          ) {
-            videoMedia = {
-              kind: 'video',
-              src: `data:${resource.mimeType};base64,${resource.blob}`,
-              mimeType: resource.mimeType,
-              label: resource.uri || execution.toolName || undefined,
-            };
-          }
-        }
-      });
-
-      const isExecuting = Boolean((execution as any).metadata?.isExecuting);
-      const awaitingApproval = execution.approvalStatus === 'pending' || execution.requiresApproval;
-      const status: 'running' | 'pending' | 'done' | 'error' = execution.isError
-        ? 'error'
-        : isExecuting
-          ? 'running'
-          : awaitingApproval
-            ? 'pending'
-            : 'done';
-
-      screens.push(
-        normalizeExecutionToScreen(execution, {
-          status,
-          kind: isBrowser ? 'browser' : 'terminal',
-          timestamp,
-          description,
-          thumbnail: imageMedia ?? (videoMedia ? videoMedia : undefined),
-          media: videoMedia ?? imageMedia ?? undefined,
-        })
-      );
-    });
-
-    if (builderHighlights && builderHighlights.length > 0) {
-      builderHighlights.forEach(highlight => {
-        const timestamp = new Date(highlight.timestamp || Date.now());
-        const baseId =
-          (highlight.kind === 'agent'
-            ? highlight.agent?.id
-            : (highlight.tool as { id?: string } | undefined)?.id) ||
-          `highlight-${highlight.timestamp}`;
-        screens.push({
-          id: `builder-${highlight.kind}-${baseId}`,
-          title:
-            highlight.kind === 'agent'
-              ? highlight.agent?.name || 'Agent Proposal'
-              : highlight.tool?.name || 'Tool Proposal',
-          subtitle: highlight.changeType === 'created' ? 'New proposal' : 'Updated proposal',
-          kind: highlight.kind === 'agent' ? 'builder-agent' : 'builder-tool',
-          status: 'proposed',
-          timestamp,
-          description:
-            highlight.kind === 'agent'
-              ? highlight.agent?.description || null
-              : (highlight.tool?.description as string | undefined) || null,
-          builderHighlight: highlight,
-        });
-      });
-    }
-
-    screens.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
-    return screens;
-  }, [timelineItems, builderHighlights]);
-
   const mergedLiveStreamDescriptors = useMemo<LiveStreamDescriptor[]>(() => {
     const descriptors: LiveStreamDescriptor[] = [];
 
@@ -1172,37 +1041,6 @@ export function SessionViewerDialog({
       setLiveStreamModalId(null);
     }
   }, [liveStreamModalId, modalStream]);
-
-  const filteredToolScreens = useMemo<SessionScreenCard[]>(
-    () => toolActivityScreens,
-    [toolActivityScreens]
-  );
-
-  useEffect(() => {
-    if (activeScreenId && !filteredToolScreens.some(screen => screen.id === activeScreenId)) {
-      setActiveScreenId(null);
-    }
-  }, [activeScreenId, filteredToolScreens]);
-
-  useEffect(() => {
-    if (!activeScreenId && filteredToolScreens.length > 0) {
-      setActiveScreenId(filteredToolScreens[0].id);
-    }
-  }, [activeScreenId, filteredToolScreens]);
-
-  const handleSelectScreen = useCallback(
-    (id: string) => {
-      if (!filteredToolScreens.some(screen => screen.id === id)) {
-        return;
-      }
-      setActiveScreenId(prev => (prev === id ? prev : id));
-    },
-    [filteredToolScreens]
-  );
-
-  const handleClearActiveScreen = useCallback(() => {
-    setActiveScreenId(null);
-  }, []);
 
   const handleOpenLiveStream = useCallback(
     (streamId?: string) => {
@@ -1721,7 +1559,9 @@ export function SessionViewerDialog({
                     )
                   ) : (
                     <>
-                      {resultPreview ? (
+                      {browserContentBlock ? (
+                        browserContentBlock
+                      ) : resultPreview ? (
                         <MarkdownRenderer
                           content={
                             resultPreview.length > 360
@@ -1739,14 +1579,9 @@ export function SessionViewerDialog({
                               : rejectionMessage
                             : 'Rejected'}
                         </span>
-                      ) : displayContentItems.length > 0 ? (
-                        browserContentBlock
                       ) : (
                         <span className="text-slate-400 italic">No text result returned.</span>
                       )}
-                      {resultPreview && browserContentBlock ? (
-                        <div className="mt-3">{browserContentBlock}</div>
-                      ) : null}
                     </>
                   )}
                 </div>

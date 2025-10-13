@@ -451,10 +451,21 @@ export class ProviderInvocationService {
   }
 
   async startInvocation(request: ProviderInvocationRequest): Promise<ProviderInvocationHandle> {
-    const { provider, agentId, sessionId, sessionPath, workingDirectory, prompt, additionalEnv } =
-      request;
+    const { agentId, sessionId, sessionPath, workingDirectory, prompt, additionalEnv } = request;
 
     const agentConfig = request.agentConfig ?? (await this.safeFetchAgent(agentId));
+
+    // Check if agent has custom provider configured and use it if so
+    const agentProvider = agentConfig?.provider as 'claude' | 'codex' | undefined;
+    const effectiveProvider = agentProvider || request.provider;
+
+    if (agentProvider && agentProvider !== request.provider) {
+      console.log(
+        `🔄 [ProviderInvocationService] Agent ${agentId} configured to use provider: ${agentProvider} (requested: ${request.provider})`
+      );
+    }
+
+    const provider = effectiveProvider;
     const requirement = await this.resolveContainerRequirement(agentConfig);
     const cwd = workingDirectory ? path.resolve(workingDirectory) : path.resolve(sessionPath);
 
