@@ -16,6 +16,8 @@ export interface BrowserToolCaptureEntry {
   traceSnapshotPath?: string | null;
   captureError?: string;
   traceError?: string;
+  hostCapturePath?: string;
+  hostTraceSnapshotPath?: string | null;
 }
 
 export interface BrowserToolCaptureData {
@@ -113,12 +115,36 @@ export abstract class BaseBrowserTool extends BaseTool {
       const entry = entriesMap.get(id) ?? { sessionId: id };
       const captureUrl = captureUrls[index];
 
+      if (entry.capturePath && !entry.hostCapturePath) {
+        const converted = this.browserService.resolveContainerPath(entry.capturePath);
+        if (converted && converted !== entry.capturePath) {
+          entry.hostCapturePath = entry.capturePath;
+          entry.capturePath = converted;
+        } else {
+          entry.hostCapturePath = entry.capturePath;
+        }
+      }
+
+      if (entry.traceSnapshotPath && !entry.hostTraceSnapshotPath) {
+        const convertedTrace = this.browserService.resolveContainerPath(entry.traceSnapshotPath);
+        if (convertedTrace && convertedTrace !== entry.traceSnapshotPath) {
+          entry.hostTraceSnapshotPath = entry.traceSnapshotPath;
+          entry.traceSnapshotPath = convertedTrace;
+        } else {
+          entry.hostTraceSnapshotPath = entry.traceSnapshotPath;
+        }
+      }
+
       // Capture a lightweight screenshot synchronously so the response can include an image immediately.
       if (!entry.capturePath) {
         try {
           const screenshotPath = await this.browserService.captureScreenshot(id);
           if (screenshotPath) {
-            entry.capturePath = path.dirname(screenshotPath);
+            const hostCapturePath = path.dirname(screenshotPath);
+            const containerCapturePath =
+              this.browserService.resolveContainerPath(hostCapturePath) ?? hostCapturePath;
+            entry.capturePath = containerCapturePath;
+            entry.hostCapturePath = hostCapturePath;
             entry.captureError = undefined;
           }
         } catch (error) {
