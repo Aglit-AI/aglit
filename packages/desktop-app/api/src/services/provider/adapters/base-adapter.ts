@@ -116,11 +116,7 @@ export interface ProviderAdapter {
    * Copy ONLY authentication credentials to container (no config files)
    * Used for standalone terminal sessions where MCP bridge is not needed
    */
-  copyCredentials(
-    runtime: 'podman' | 'docker',
-    containerId: string,
-    cachedFingerprint?: string | null
-  ): Promise<string | null>;
+  copyCredentials(runtime: 'podman' | 'docker', containerId: string): Promise<void>;
 
   /**
    * Setup MCP server configuration in container

@@ -8,6 +8,7 @@
  * to access your tools while keeping your existing frontend/backend architecture.
  */
 
+import { PathManager } from '@aglit-ai/types';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -16,12 +17,11 @@ import {
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import * as http from 'http';
-import { URL } from 'url';
 import * as fs from 'fs';
+import * as http from 'http';
 import * as path from 'path';
+import { URL } from 'url';
 import { initializeCliEnvironment, type CliBootstrapServices } from '../bootstrap/cli-environment';
-import { PathManager } from '@aglit-ai/types';
 
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
@@ -355,34 +355,7 @@ function setupMCPHandlers(server: Server) {
       process.stderr.write(`🔍 [MCP Stdio] Session path from args/env resolved to: ${effectiveSessionPath || 'NONE'}\n`);
 
       process.stderr.write(`✅ [MCP Stdio] Tool execution completed: ${toolId}\n`);
-
-      if (response.result && response.result.content && Array.isArray(response.result.content)) {
-        return {
-          content: response.result.content,
-          isError: response.result.isError || false,
-        };
-      }
-
-      let textContent = '';
-      if (typeof response.result === 'string') {
-        textContent = response.result;
-      } else if (response.result && typeof response.result === 'object') {
-        textContent = JSON.stringify(response.result, null, 2);
-      } else {
-        textContent = String(response.result || 'No content');
-      }
-
-      return {
-        content: [
-          {
-            type: 'text',
-            text: textContent,
-            mimeType: 'text/markdown',
-          },
-        ],
-        isError: response.result?.isError || false,
-      };
-
+      return response.result
     } catch (error) {
       process.stderr.write(`❌ [MCP Stdio] Tool execution failed: ${error}\n`);
 

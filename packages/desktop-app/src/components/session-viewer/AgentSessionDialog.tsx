@@ -20,6 +20,8 @@ import { useAgentStore } from '../../stores/agentStore';
 import { DelegationRecord, useDelegationStore } from '../../stores/delegationStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import {
+  type ActiveSessionMetadata,
+  type LiveStreamEntry,
   type LiveStreamMedia as StoreLiveStreamMedia,
   useSessionStreamingStore,
 } from '../../stores/sessionStreamingStore';
@@ -147,6 +149,279 @@ const toStoreLiveStreamMedia = (
     mimeType: media.mimeType,
     label: media.label ?? null,
   };
+};
+
+const decodeEscapedInput = (value: string): string =>
+  value
+    .replace(/\\n/g, '\n')
+    .replace(/\\t/g, '\t')
+    .replace(/\\r/g, '\r')
+    .replace(/\\x([0-9a-fA-F]{2})/g, (_: string, hex: string) =>
+      String.fromCharCode(parseInt(hex, 16))
+    );
+
+const formatToolDisplayName = (toolName?: string | null): string => {
+  if (!toolName) {
+    return 'Tool Execution';
+  }
+  const cleaned = toolName.replace(/^1p[_-]/, '').replace(/[_-]+/g, ' ').trim();
+  return cleaned
+    .split(' ')
+    .filter(Boolean)
+    .map(token => token.charAt(0).toUpperCase() + token.slice(1))
+    .join(' ');
+};
+
+const shouldStreamToolEvent = (
+  toolName?: string | null,
+  metadata?: Record<string, any> | null | undefined
+): boolean => {
+  const normalized = typeof toolName === 'string' ? toolName.toLowerCase() : '';
+  if (!normalized) {
+    return false;
+  }
+  if (normalized.includes('browser')) {
+    return false;
+  }
+  if (normalized.startsWith('mcp_')) {
+    return false;
+  }
+  if (normalized.includes('terminal') || normalized.startsWith('1p_')) {
+    return true;
+  }
+  const source =
+    typeof metadata?.source === 'string'
+      ? metadata.source.toLowerCase()
+      : typeof metadata?.provider === 'string'
+        ? metadata.provider.toLowerCase()
+        : '';
+  if (source && source.includes('mcp')) {
+    return false;
+  }
+  return Boolean(source) || normalized.includes('command') || normalized.includes('shell');
+};
+
+const summarizeArguments = (args: unknown): string | null => {
+  if (!args || typeof args !== 'object') {
+    return null;
+  }
+
+  if (
+    'text_to_be_typed' in (args as Record<string, any>) &&
+    typeof (args as any).text_to_be_typed === 'string'
+  ) {
+    return decodeEscapedInput((args as any).text_to_be_typed as string);
+  }
+
+  if ('command' in (args as Record<string, any>) && typeof (args as any).command === 'string') {
+    return (args as any).command as string;
+  }
+
+  try {
+    return JSON.stringify(args, null, 2);
+  } catch {
+    return String(args);
+  }
+};
+
+const sanitizeOutputText = (value: string): string =>
+  value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+
+const extractToolOutputText = (result: unknown): string | null => {
+  if (!result) {
+    return null;
+  }
+
+  if (typeof result === 'string') {
+    return sanitizeOutputText(result);
+  }
+
+  if (Array.isArray(result)) {
+    const segments = result
+      .map(entry => (typeof entry === 'string' ? entry : null))
+      .filter((entry): entry is string => Boolean(entry));
+    if (segments.length > 0) {
+      return sanitizeOutputText(segments.join('\n'));
+    }
+    return null;
+  }
+
+  if (typeof result === 'object') {
+    const data = result as Record<string, any>;
+    const terminalMeta = data._meta?.terminal ?? data.terminal ?? data.metadata?.terminal;
+    if (terminalMeta) {
+      if (typeof terminalMeta.rawOutput === 'string' && terminalMeta.rawOutput.trim()) {
+        return sanitizeOutputText(terminalMeta.rawOutput);
+      }
+      if (typeof terminalMeta.output === 'string' && terminalMeta.output.trim()) {
+        return sanitizeOutputText(terminalMeta.output);
+      }
+    }
+
+    if (typeof data.output === 'string' && data.output.trim()) {
+      return sanitizeOutputText(data.output);
+    }
+    if (typeof data.stdout === 'string' && data.stdout.trim()) {
+      return sanitizeOutputText(data.stdout);
+    }
+
+    if (Array.isArray(data.content)) {
+      const textSegments = data.content
+        .map((item: any) => {
+          if (item && typeof item === 'object') {
+            if (typeof item.text === 'string') {
+              return item.text;
+            }
+            if (typeof item.output === 'string') {
+              return item.output;
+            }
+          }
+          return null;
+        })
+        .filter((entry): entry is string => Boolean(entry));
+      if (textSegments.length > 0) {
+        return sanitizeOutputText(textSegments.join('\n'));
+      }
+    }
+
+    if (typeof data.text === 'string') {
+      return sanitizeOutputText(data.text);
+    }
+
+    try {
+      return JSON.stringify(result, null, 2);
+    } catch {
+      return String(result);
+    }
+  }
+
+  return null;
+};
+
+const limitTextLength = (value: string, maxLength = 6000): string => {
+  if (value.length <= maxLength) {
+    return value;
+  }
+  return value.slice(value.length - maxLength);
+};
+
+const buildToolStreamId = (sessionId: string, payload: any): string => {
+  const toolId =
+    typeof payload?.id === 'string' && payload.id
+      ? payload.id
+      : typeof payload?.metadata?.callId === 'string' && payload.metadata.callId
+        ? payload.metadata.callId
+        : typeof payload?.toolName === 'string'
+          ? payload.toolName
+          : `tool-${Date.now()}`;
+  return `${sessionId}:tool:${toolId}`;
+};
+
+interface ToolStreamUpdateParams {
+  sessionId: string;
+  payload: any;
+  phase: 'start' | 'complete' | 'error';
+  result?: any;
+  errorText?: string;
+  updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => void;
+  markSessionActive: (sessionId: string, metadata?: ActiveSessionMetadata) => void;
+  setShowStreamsPanel: (value: boolean) => void;
+}
+
+const appendToolStreamUpdate = ({
+  sessionId,
+  payload,
+  phase,
+  result,
+  errorText,
+  updateLiveStream,
+  markSessionActive,
+  setShowStreamsPanel,
+}: ToolStreamUpdateParams): boolean => {
+  if (!sessionId || !payload) {
+    return false;
+  }
+
+  const toolName =
+    (typeof payload.toolName === 'string' && payload.toolName) ||
+    (typeof payload.name === 'string' && payload.name) ||
+    '';
+
+  const streamId = buildToolStreamId(sessionId, payload);
+  const storeState = useSessionStreamingStore.getState();
+  const existing = storeState.liveStreams[sessionId]?.[streamId];
+
+  if (!shouldStreamToolEvent(toolName, payload.metadata) && !existing) {
+    return false;
+  }
+
+  const friendlyName = formatToolDisplayName(toolName);
+  const existingText =
+    existing && existing.media?.kind === 'text' ? existing.media.text : '';
+
+  const segments: string[] = [];
+
+  if (phase === 'start') {
+    const summary = summarizeArguments(payload.arguments);
+    if (summary) {
+      const normalized = sanitizeOutputText(summary).trimEnd();
+      segments.push(`▶ ${friendlyName}`);
+      segments.push(`\`\`\`\n${normalized}\n\`\`\``);
+    } else {
+      segments.push(`▶ ${friendlyName} started`);
+    }
+  } else if (phase === 'complete') {
+    const outputText = result ? extractToolOutputText(result) : null;
+    if (outputText && outputText.trim()) {
+      const normalized = sanitizeOutputText(outputText).trimEnd();
+      segments.push(`⏹ ${friendlyName} output`);
+      segments.push(`\`\`\`\n${normalized}\n\`\`\``);
+    } else {
+      segments.push(`⏹ ${friendlyName} completed`);
+    }
+  } else if (phase === 'error') {
+    const message = sanitizeOutputText(errorText || 'Tool execution failed.').trim();
+    segments.push(`⛔ ${friendlyName} failed`);
+    if (message) {
+      segments.push(message);
+    }
+  }
+
+  const segmentText = segments.filter(Boolean).join('\n').trim();
+  if (!segmentText && !existingText) {
+    return false;
+  }
+
+  const mergedText = limitTextLength(
+    [existingText, segmentText].filter(Boolean).join(existingText ? '\n' : ''),
+    6000
+  );
+
+  const status = phase === 'start' ? 'running' : phase === 'complete' ? 'done' : 'error';
+  const updatedAt = Date.now();
+
+  updateLiveStream(sessionId, {
+    streamId,
+    title: friendlyName,
+    media: {
+      kind: 'text',
+      text: mergedText || `${friendlyName} activity`,
+      label: friendlyName,
+      format: 'plain',
+    },
+    updatedAt,
+    toolName: toolName || friendlyName,
+    status,
+  });
+
+  markSessionActive(sessionId, {
+    streamId,
+    lastActivity: updatedAt,
+  });
+
+  setShowStreamsPanel(true);
+
+  return true;
 };
 
 const getToolResultContentItemsForPreview = (result: any): any[] => {
@@ -643,11 +918,13 @@ function AgentQuickTestModal({
         const sessionKey = resolveStreamSessionId(payload);
         if (sessionKey) {
           const storeState = useSessionStreamingStore.getState();
-          const existing = storeState.liveStreams[sessionKey];
+          const existingStreams = storeState.liveStreams[sessionKey];
+          const browserStreamId = getBrowserStreamId(sessionKey);
+          const existing = existingStreams ? existingStreams[browserStreamId] : undefined;
           const fallbackMedia = existing?.media ?? toStoreLiveStreamMedia(streamMedia);
           if (fallbackMedia) {
             updateLiveStream(sessionKey, {
-              streamId: existing?.streamId ?? getBrowserStreamId(sessionKey),
+              streamId: existing?.streamId ?? browserStreamId,
               title: existing?.title || streamMedia?.label || BROWSER_STREAM_DEFAULT_LABEL,
               media: fallbackMedia,
               updatedAt: Date.now(),
@@ -680,26 +957,76 @@ function AgentQuickTestModal({
       }
 
       if (event.type === 'tool_start') {
-        if (isBrowserToolEvent(event.data)) {
+        const payload = event.data || {};
+        if (isBrowserToolEvent(payload)) {
           setStreamMedia(null);
+          return;
+        }
+
+        const sessionKey = resolveStreamSessionId(payload);
+        if (sessionKey) {
+          appendToolStreamUpdate({
+            sessionId: sessionKey,
+            payload,
+            phase: 'start',
+            updateLiveStream,
+            markSessionActive,
+            setShowStreamsPanel,
+          });
         }
         return;
       }
 
       if (event.type === 'tool_complete') {
-        if (isBrowserToolEvent(event.data)) {
-          const media = extractStreamMediaFromToolEvent(event.data);
+        const payload = event.data || {};
+        if (isBrowserToolEvent(payload)) {
+          const media = extractStreamMediaFromToolEvent(payload);
           if (media) {
             setStreamMedia(media);
           }
-          const textSummary = extractTextFromToolEvent(event.data);
+          const textSummary = extractTextFromToolEvent(payload);
           if (textSummary) {
             setOutput(textSummary);
           }
-        } else if (event.data?.result) {
-          const textSummary = extractTextFromToolEvent(event.data);
+        } else {
+          const sessionKey = resolveStreamSessionId(payload);
+          if (sessionKey) {
+            appendToolStreamUpdate({
+              sessionId: sessionKey,
+              payload,
+              phase: 'complete',
+              result: payload.result ?? payload.fullToolData ?? payload,
+              updateLiveStream,
+              markSessionActive,
+              setShowStreamsPanel,
+            });
+          }
+          const textSummary = extractTextFromToolEvent(payload);
           if (textSummary) {
             setOutput(textSummary);
+          }
+        }
+        return;
+      }
+
+      if (event.type === 'tool_error') {
+        const payload = event.data || {};
+        if (!isBrowserToolEvent(payload)) {
+          const sessionKey = resolveStreamSessionId(payload);
+          if (sessionKey) {
+            const message =
+              (typeof payload?.error === 'string' && payload.error) ||
+              (typeof event.error === 'string' && event.error) ||
+              'Tool execution failed.';
+            appendToolStreamUpdate({
+              sessionId: sessionKey,
+              payload,
+              phase: 'error',
+              errorText: message,
+              updateLiveStream,
+              markSessionActive,
+              setShowStreamsPanel,
+            });
           }
         }
         return;
@@ -771,6 +1098,7 @@ function AgentQuickTestModal({
     desktopStreamingEnabled,
     clearLiveStream,
     markSessionActive,
+    setShowStreamsPanel,
     updateLiveStream,
   ]);
 
@@ -2689,6 +3017,8 @@ export function AgentSessionDialog({
                 lastActivity: Date.now(),
               });
             }
+            setShowStreamsPanel(true);
+            setStreamMedia(null);
             return;
           }
 
@@ -2699,6 +3029,14 @@ export function AgentSessionDialog({
 
             if (parsedMedia && sessionKey) {
               const streamId = getBrowserStreamId(sessionKey);
+              setShowStreamsPanel(true);
+              setStreamMedia({
+                kind: parsedMedia.kind,
+                src: parsedMedia.src,
+                mimeType: parsedMedia.mimeType,
+                label: parsedMedia.label,
+                metadata: payload.metadata || null,
+              });
               updateLiveStream(sessionKey, {
                 streamId,
                 title: parsedMedia.label || BROWSER_STREAM_DEFAULT_LABEL,
@@ -2729,6 +3067,14 @@ export function AgentSessionDialog({
 
             if (parsedMedia && sessionKey) {
               const streamId = `${sessionKey}:asset-image`;
+              setShowStreamsPanel(true);
+              setStreamMedia({
+                kind: parsedMedia.kind,
+                src: parsedMedia.src,
+                mimeType: parsedMedia.mimeType,
+                label: parsedMedia.label,
+                metadata: payload.metadata || null,
+              });
               updateLiveStream(sessionKey, {
                 streamId,
                 title: parsedMedia.label || 'Asset Citation',
@@ -2757,17 +3103,20 @@ export function AgentSessionDialog({
             const sessionKey = resolveStreamSessionId(payload, trackedSessionId || sessionToUse);
             if (sessionKey) {
               const storeState = useSessionStreamingStore.getState();
-              const existing = storeState.liveStreams[sessionKey];
-              if (existing) {
-                updateLiveStream(sessionKey, {
-                  streamId: existing.streamId,
-                  title: existing.title,
-                  media: existing.media,
-                  updatedAt: Date.now(),
-                  toolName: existing.toolName,
-                  format: existing.format,
-                  status: 'ended',
-                });
+              const existingStreams = storeState.liveStreams[sessionKey];
+              if (existingStreams) {
+                const now = Date.now();
+                for (const existing of Object.values(existingStreams)) {
+                  updateLiveStream(sessionKey, {
+                    streamId: existing.streamId,
+                    title: existing.title,
+                    media: existing.media,
+                    updatedAt: now,
+                    toolName: existing.toolName,
+                    format: existing.format,
+                    status: 'ended',
+                  });
+                }
               }
               markSessionActive(sessionKey, {
                 streamId: null,
@@ -3568,6 +3917,21 @@ export function AgentSessionDialog({
               });
               setStreamingOutput(targetAgentName);
             }
+
+            const toolStreamSessionId = resolveStreamSessionId(
+              event.data,
+              trackedSessionId || streamedSessionId || sessionToUse
+            );
+            if (toolStreamSessionId) {
+              appendToolStreamUpdate({
+                sessionId: toolStreamSessionId,
+                payload: event.data,
+                phase: 'start',
+                updateLiveStream,
+                markSessionActive,
+                setShowStreamsPanel,
+              });
+            }
             setCurrentSession(prev => {
               if (!prev) return prev;
 
@@ -3756,8 +4120,50 @@ export function AgentSessionDialog({
               }
             }
 
+            const toolStreamSessionId = resolveStreamSessionId(
+              event.data,
+              trackedSessionId || streamedSessionId || sessionToUse
+            );
+            if (toolStreamSessionId) {
+              appendToolStreamUpdate({
+                sessionId: toolStreamSessionId,
+                payload: event.data,
+                phase: 'complete',
+                result: event.data.result ?? event.data.fullToolData ?? event.data,
+                updateLiveStream,
+                markSessionActive,
+                setShowStreamsPanel,
+              });
+            }
+
             if (enhancementTarget) {
               scheduleTargetRefresh(400);
+            }
+            return;
+          }
+
+          if (event.type === 'tool_error') {
+            const payload = event.data || {};
+            if (!isBrowserToolEvent(payload)) {
+              const sessionKey = resolveStreamSessionId(
+                payload,
+                trackedSessionId || streamedSessionId || sessionToUse
+              );
+              if (sessionKey) {
+                const message =
+                  (typeof payload?.error === 'string' && payload.error) ||
+                  (typeof event.error === 'string' && event.error) ||
+                  'Tool execution failed.';
+                appendToolStreamUpdate({
+                  sessionId: sessionKey,
+                  payload,
+                  phase: 'error',
+                  errorText: message,
+                  updateLiveStream,
+                  markSessionActive,
+                  setShowStreamsPanel,
+                });
+              }
             }
             return;
           }
@@ -4113,13 +4519,16 @@ export function AgentSessionDialog({
           activeStreamingSessionIdRef.current = null;
           await refreshSessionFromServer(sessionKey, { streamId: null });
           const storeState = useSessionStreamingStore.getState();
-          const existing = storeState.liveStreams[sessionKey];
-          if (existing) {
-            updateLiveStream(sessionKey, {
-              ...existing,
-              updatedAt: Date.now(),
-              status: 'ended',
-            });
+          const existingStreams = storeState.liveStreams[sessionKey];
+          if (existingStreams) {
+            const now = Date.now();
+            for (const existing of Object.values(existingStreams)) {
+              updateLiveStream(sessionKey, {
+                ...existing,
+                updatedAt: now,
+                status: 'ended',
+              });
+            }
           }
 
           markSessionComplete(sessionKey);

@@ -21,6 +21,12 @@ export type SessionScreenMedia =
       src: string;
       mimeType: string;
       label?: string;
+    }
+  | {
+      kind: 'text';
+      text: string;
+      label?: string | null;
+      format?: 'plain' | 'ansi' | 'markdown';
     };
 
 export interface SessionScreenCard {
@@ -210,6 +216,22 @@ export function ToolActivityPanel({
                         <span className="absolute bottom-1 left-1 rounded border border-slate-700 bg-slate-900/80 px-1 text-[10px] uppercase text-slate-400">
                           Video
                         </span>
+                      </div>
+                    ) : screen.thumbnail?.kind === 'text' || screen.media?.kind === 'text' ? (
+                      <div className="flex h-14 w-20 items-center justify-center rounded-lg border border-slate-700/60 bg-slate-800/70 px-2 text-[10px] text-slate-300">
+                        <pre className="max-h-full w-full overflow-hidden text-left leading-tight">
+                          <code>
+                            {(screen.thumbnail?.kind === 'text'
+                              ? screen.thumbnail.text
+                              : screen.media?.kind === 'text'
+                                ? screen.media.text
+                                : ''
+                            )
+                              .split('\n')
+                              .slice(-3)
+                              .join('\n')}
+                          </code>
+                        </pre>
                       </div>
                     ) : (
                       <div className="flex h-14 w-20 items-center justify-center rounded-lg border border-slate-700/60 bg-slate-800/70">

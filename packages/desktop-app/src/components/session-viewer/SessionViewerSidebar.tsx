@@ -1,6 +1,6 @@
-import type { SessionScreenCard } from '../ToolActivityPanel';
-import type { BuilderHighlight } from '../LiveTestPanel';
 import type { DelegationRecord } from '../../stores/delegationStore';
+import type { BuilderHighlight } from '../LiveTestPanel';
+import type { SessionScreenCard } from '../ToolActivityPanel';
 
 import { LiveTestPanel } from '../LiveTestPanel';
 import { SessionLiveStreamPreview } from './SessionLiveStreamPreview';
@@ -37,7 +37,7 @@ export function SessionViewerSidebar({
   onClose,
 }: SessionViewerSidebarProps) {
   return (
-    <div className="flex w-full flex-col gap-3 lg:w-1/5 lg:flex-shrink-0 lg:min-h-0 lg:h-full">
+    <div className="flex w-full flex-col gap-3 lg:w-1/5 lg:min-w-[calc(1/5*90vw)] lg:max-w-[calc(1/5*90vw)] lg:flex-shrink-0 lg:min-h-0 lg:pl-3 lg:self-stretch lg:h-full">
       <div className="flex flex-col gap-3">
         {streams.length > 0 ? (
           <div className="flex flex-col gap-3 overflow-y-auto pr-1 max-h-[60vh]">

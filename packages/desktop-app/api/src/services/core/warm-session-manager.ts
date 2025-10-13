@@ -203,18 +203,28 @@ export class WarmSessionManager {
       }
     }
 
-    await this.writeWarmSessionConfig(record, {
-      provider,
-      model: normalizedModel,
-      createdAt: createdAtIso,
-      updatedAt: updatedAtIso,
-      prewarmed: false,
-    }).catch(configWriteError => {
+    try {
+      await fs.writeFile(
+        sessionConfigPath,
+        JSON.stringify(
+          {
+            provider,
+            model: normalizedModel,
+            createdAt: createdAtIso,
+            updatedAt: updatedAtIso,
+            agentVersion: record.agentVersion ?? null,
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+    } catch (configWriteError) {
       console.warn(
         '⚠️ [WarmSessionManager] Failed to persist reserved warm session config:',
         configWriteError
       );
-    });
+    }
 
     this.clearTimer(record.sessionId);
 
@@ -353,21 +363,52 @@ export class WarmSessionManager {
       this.availableCount(agentId, normalizedVersion) < targetCount &&
       this.totalWarmSessions < containerPrewarmConfig.maxGlobalWarmContainers
     ) {
-      const record = await this.createWarmSession(agentId, normalizedVersion);
-      const agentKeyCurrent = this.buildAgentKey(agentId, normalizedVersion);
-      const pool = this.pools.get(agentKeyCurrent) ?? [];
-      const duplicate = pool.find(existing => existing.sessionId === record.sessionId);
-      if (duplicate) {
-        console.warn(
-          `⚠️ [WarmSessionManager] Skipping duplicate warm session ${record.sessionId} for ${agentId}`
-        );
-        continue;
+      const remainingForAgent = targetCount - this.availableCount(agentId, normalizedVersion);
+      const remainingGlobal =
+        containerPrewarmConfig.maxGlobalWarmContainers - this.totalWarmSessions;
+      const batchSize = Math.min(remainingForAgent, remainingGlobal);
+      if (batchSize <= 0) {
+        break;
       }
 
-      this.enqueueRecord(record);
-      console.log(
-        `🔥 [WarmSessionManager] Created warm session ${record.sessionId} for ${agentId} (version ${record.agentVersionKey}). Available: ${this.availableCount(agentId, normalizedVersion)} Total: ${this.totalWarmSessions}`
+      const creationTasks = Array.from({ length: batchSize }, () =>
+        this.createWarmSession(agentId, normalizedVersion)
       );
+
+      const results = await Promise.allSettled(creationTasks);
+      let successfulCreates = 0;
+
+      for (const result of results) {
+        if (result.status !== 'fulfilled') {
+          console.warn(
+            `⚠️ [WarmSessionManager] Failed to create warm session for ${agentId}:`,
+            result.reason
+          );
+          continue;
+        }
+
+        const record = result.value;
+        const agentKeyCurrent = this.buildAgentKey(agentId, normalizedVersion);
+        const pool = this.pools.get(agentKeyCurrent) ?? [];
+        const duplicate = pool.find(existing => existing.sessionId === record.sessionId);
+        if (duplicate) {
+          console.warn(
+            `⚠️ [WarmSessionManager] Skipping duplicate warm session ${record.sessionId} for ${agentId}`
+          );
+          continue;
+        }
+
+        this.enqueueRecord(record);
+        successfulCreates += 1;
+        console.log(
+          `🔥 [WarmSessionManager] Created warm session ${record.sessionId} for ${agentId} (version ${record.agentVersionKey}). Available: ${this.availableCount(agentId, normalizedVersion)} Total: ${this.totalWarmSessions}`
+        );
+      }
+
+      if (successfulCreates === 0) {
+        // Avoid tight loop if all creations failed
+        break;
+      }
     }
   }
 
@@ -593,14 +634,27 @@ export class WarmSessionManager {
       );
     }
 
-    await this.resetWarmRecord(record);
-    this.enqueueRecord(record);
-    void this.ensureProviderResources(record).catch(error => {
+    record.provider = 'claude';
+    record.model = null;
+    record.expiresAt = Date.now() + containerPrewarmConfig.idleTtlMs;
+
+    try {
+      await this.writeWarmSessionConfig(record, {
+        provider: null,
+        model: null,
+        prewarmed: true,
+        updatedAt: new Date().toISOString(),
+        agentVersion: record.agentVersion ?? null,
+      });
+    } catch (configError) {
       console.warn(
-        `⚠️ [WarmSessionManager] Failed to re-prewarm provider resources for ${sessionId}:`,
-        error
+        `⚠️ [WarmSessionManager] Failed to reset warm session config for ${sessionId}:`,
+        configError
       );
-    });
+    }
+
+    record.providerReady = true;
+    this.enqueueRecord(record);
     void this.ensureWarmSessions(record.agentId, record.agentVersion);
     return true;
   }
@@ -794,7 +848,21 @@ export class WarmSessionManager {
 
   private resolveProviderInvocationService(): ProviderInvocationService {
     if (!this.providerInvocationService) {
-      this.providerInvocationService = container.resolve(ProviderInvocationService);
+      try {
+        if (container.isRegistered('ProviderInvocationService')) {
+          this.providerInvocationService = container.resolve<ProviderInvocationService>(
+            'ProviderInvocationService'
+          );
+        } else {
+          this.providerInvocationService = container.resolve(ProviderInvocationService);
+        }
+      } catch (error) {
+        console.warn(
+          '⚠️ [WarmSessionManager] Failed to resolve ProviderInvocationService:',
+          error
+        );
+        throw error;
+      }
     }
     return this.providerInvocationService;
   }
@@ -876,26 +944,6 @@ export class WarmSessionManager {
     await providerService.cleanupPrewarmedResources(sessionId);
   }
 
-  private async resetWarmRecord(record: WarmSessionRecord): Promise<void> {
-    record.provider = 'claude';
-    record.model = null;
-    record.expiresAt = Date.now() + containerPrewarmConfig.idleTtlMs;
-    record.providerReady = false;
-
-    await this.writeWarmSessionConfig(record, {
-      provider: null,
-      model: null,
-      prewarmed: true,
-      updatedAt: new Date().toISOString(),
-      agentVersion: record.agentVersion ?? null,
-    }).catch(error => {
-      console.warn(
-        `⚠️ [WarmSessionManager] Failed to reset warm session config for ${record.sessionId}:`,
-        error
-      );
-    });
-  }
-
   private clearTimer(sessionId: string): void {
     const timer = this.timers.get(sessionId);
     if (timer) {
@@ -927,16 +975,39 @@ export class WarmSessionManager {
       );
     }
 
+    const sessionConfigPath = path.join(workingDirectory, 'session-config.json');
+    let existingConfig: Record<string, any> = {};
+    let createdAtIso = new Date(createdAt).toISOString();
+
+    try {
+      const raw = await fs.readFile(sessionConfigPath, 'utf-8');
+      existingConfig = JSON.parse(raw) as Record<string, any>;
+      const parsedCreatedAt = existingConfig.createdAt;
+      if (typeof parsedCreatedAt === 'string' && parsedCreatedAt.trim().length > 0) {
+        createdAtIso = parsedCreatedAt;
+      }
+    } catch {
+      existingConfig = {};
+    }
+
+    const updatedAtIso = new Date().toISOString();
     const normalizedModel =
       typeof model === 'string' && model.trim().length > 0 ? model.trim() : null;
 
-    await this.writeWarmSessionConfig(record, {
+    const finalizedConfig: Record<string, unknown> = {
+      ...existingConfig,
       provider,
       model: normalizedModel,
-      createdAt: new Date(createdAt).toISOString(),
-      updatedAt: new Date().toISOString(),
+      createdAt: createdAtIso,
+      updatedAt: updatedAtIso,
       prewarmed: false,
-    });
+    };
+
+    if (record.agentVersion !== undefined) {
+      finalizedConfig.agentVersion = record.agentVersion ?? null;
+    }
+
+    await fs.writeFile(sessionConfigPath, JSON.stringify(finalizedConfig, null, 2), 'utf-8');
   }
 
   private async writeWarmSessionConfig(

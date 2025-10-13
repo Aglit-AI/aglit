@@ -417,6 +417,31 @@ export class SessionsService {
                 approvalStatus || (entry.content === 'PENDING_APPROVAL' ? 'pending' : undefined),
             };
 
+            const toolUseFilePath =
+              typeof entryMetadata?.toolUseFilePath === 'string'
+                ? entryMetadata.toolUseFilePath
+                : undefined;
+            if (toolUseFilePath && fs.existsSync(toolUseFilePath)) {
+              try {
+                const rawToolContent = fs.readFileSync(toolUseFilePath, 'utf-8');
+                const parsedToolData = JSON.parse(rawToolContent);
+                (toolRecord as any).fullToolData = parsedToolData;
+                if (
+                  (toolRecord.result === null ||
+                    typeof toolRecord.result === 'undefined' ||
+                    toolRecord.result === '') &&
+                  parsedToolData?.response
+                ) {
+                  toolRecord.result = parsedToolData.response;
+                }
+              } catch (toolDataError) {
+                console.warn(
+                  `⚠️  [SessionHistoryService] Failed to hydrate tool execution from ${toolUseFilePath}:`,
+                  toolDataError
+                );
+              }
+            }
+
             const executionId = toolRecord.id;
             const existingIndex = executionId ? indexById.get(executionId) : undefined;
             const isFinalStatus =

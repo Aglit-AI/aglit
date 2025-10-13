@@ -239,7 +239,6 @@ export class BrowserProvider {
   }
 
   async cleanup(): Promise<void> {
-    await this.browserService.closeAllSessions();
     this.backgroundManager.shutdown();
   }
 
