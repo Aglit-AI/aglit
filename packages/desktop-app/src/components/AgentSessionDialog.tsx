@@ -405,6 +405,10 @@ interface AgentQuickTestModalProps {
   provider: Provider;
   onClose: () => void;
   initialMessage?: string;
+  streamPreferences: {
+    browser: boolean;
+    desktop: boolean;
+  };
 }
 
 function AgentQuickTestModal({
@@ -413,18 +417,25 @@ function AgentQuickTestModal({
   provider,
   onClose,
   initialMessage,
+  streamPreferences,
 }: AgentQuickTestModalProps) {
   const [message, setMessage] = useState('');
   const [output, setOutput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [streamMedia, setStreamMedia] = useState<StreamMedia | null>(null);
-  const [showStreamsPanel, setShowStreamsPanel] = useState(true);
+  const [showStreamsPanel, setShowStreamsPanel] = useState(() => streamPreferences.browser);
   const [isStreamModalOpen, setIsStreamModalOpen] = useState(false);
   const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastStreamSessionIdRef = useRef<string | null>(null);
   const lastAppliedInitialMessageRef = useRef('');
+  const { browser: browserStreamingEnabled, desktop: desktopStreamingEnabled } = streamPreferences;
+
+  // Session streaming store hooks
+  const markSessionActive = useSessionStreamingStore(state => state.markActive);
+  const updateLiveStream = useSessionStreamingStore(state => state.updateLiveStream);
+  const clearLiveStream = useSessionStreamingStore(state => state.clearLiveStream);
 
   useEffect(() => {
     if (!isOpen) {
@@ -480,12 +491,12 @@ function AgentQuickTestModal({
       setStreamMedia(null);
       setShowStreamsPanel(true);
       setIsStreamModalOpen(false);
-      if (lastStreamSessionIdRef.current) {
+      if (browserStreamingEnabled && lastStreamSessionIdRef.current) {
         clearLiveStream(lastStreamSessionIdRef.current);
         lastStreamSessionIdRef.current = null;
       }
     }
-  }, [activeStreamId, clearLiveStream]);
+  }, [activeStreamId, browserStreamingEnabled, clearLiveStream]);
 
   useEffect(() => {
     if (!streamMedia) {
@@ -499,7 +510,7 @@ function AgentQuickTestModal({
       return;
     }
 
-    setShowStreamsPanel(true);
+    setShowStreamsPanel(browserStreamingEnabled);
     setLoading(true);
     setOutput('');
     setError(null);
@@ -507,6 +518,15 @@ function AgentQuickTestModal({
 
     const processEvent = (event: any) => {
       if (!event || typeof event !== 'object') {
+        return;
+      }
+
+      if (
+        !browserStreamingEnabled &&
+        (event.type === 'browser_stream_begin' ||
+          event.type === 'browser_stream_frame' ||
+          event.type === 'browser_stream_end')
+      ) {
         return;
       }
 
@@ -554,6 +574,52 @@ function AgentQuickTestModal({
               },
               updatedAt: parsedMedia.updatedAt,
               toolName: parsedMedia.label,
+              format: payload.format,
+              status: 'running',
+            });
+            markSessionActive(sessionKey, {
+              streamId,
+              lastActivity: parsedMedia.updatedAt,
+            });
+            lastStreamSessionIdRef.current = sessionKey;
+          }
+        }
+
+        if (typeof payload.text === 'string' && payload.text.trim()) {
+          setOutput(payload.text.trim());
+        }
+
+        return;
+      }
+
+      if (event.type === 'asset_image_stream') {
+        const payload = event.data || {};
+        const sessionKey = resolveStreamSessionId(payload);
+        const parsedMedia = parseBrowserStreamFrame(payload);
+
+        if (parsedMedia) {
+          setStreamMedia({
+            kind: parsedMedia.kind,
+            src: parsedMedia.src,
+            mimeType: parsedMedia.mimeType,
+            label: parsedMedia.label,
+            metadata: payload.metadata || null,
+          });
+          setShowStreamsPanel(true);
+
+          if (sessionKey) {
+            const streamId = `${sessionKey}:asset-image`;
+            updateLiveStream(sessionKey, {
+              streamId,
+              title: parsedMedia.label || 'Asset Citation',
+              media: {
+                kind: parsedMedia.kind,
+                src: parsedMedia.src,
+                mimeType: parsedMedia.mimeType,
+                label: parsedMedia.label,
+              },
+              updatedAt: parsedMedia.updatedAt,
+              toolName: 'cite_from_asset',
               format: payload.format,
               status: 'running',
             });
@@ -673,6 +739,8 @@ function AgentQuickTestModal({
         body: {
           provider,
           query: trimmed,
+          enableBrowserStream: browserStreamingEnabled,
+          enableDesktopStream: desktopStreamingEnabled,
         },
         signal: controller.signal,
         onStart: streamId => {
@@ -695,7 +763,16 @@ function AgentQuickTestModal({
       cleanup();
       setLoading(false);
     }
-  }, [agent.id, message, provider, clearLiveStream, markSessionActive, updateLiveStream]);
+  }, [
+    agent.id,
+    message,
+    provider,
+    browserStreamingEnabled,
+    desktopStreamingEnabled,
+    clearLiveStream,
+    markSessionActive,
+    updateLiveStream,
+  ]);
 
   const handleClose = useCallback(() => {
     if (loading) {
@@ -1018,6 +1095,10 @@ export function AgentSessionDialog({
     version: number;
     timestamp: number;
   } | null>(null);
+  const [streamPreferences, setStreamPreferences] = useState<{
+    browser: boolean;
+    desktop: boolean;
+  }>(() => ({ browser: true, desktop: false }));
 
   const { info, error: showError } = useToast();
   const agents = useAgentStore(state => state.agents);
@@ -1035,6 +1116,26 @@ export function AgentSessionDialog({
   const clearLiveStream = useSessionStreamingStore(state => state.clearLiveStream);
   const requestSessionNavigation = useSessionNavigationStore(state => state.requestNavigation);
   const agentName = agent?.name || agentId;
+  const handleStreamPreferencesChange = useCallback(
+    (prefs: { browser: boolean; desktop: boolean }) => {
+      setStreamPreferences(prefs);
+    },
+    []
+  );
+  const handleCloseStoredStream = useCallback(
+    (streamId?: string) => {
+      const key =
+        typeof streamId === 'string' && streamId.includes(':')
+          ? streamId.split(':')[0]
+          : streamId || currentSession?.id || sessionId || null;
+      if (!key) {
+        return;
+      }
+      clearLiveStream(key);
+      markSessionActive(key, { streamId: null, lastActivity: Date.now() });
+    },
+    [clearLiveStream, markSessionActive, currentSession?.id, sessionId]
+  );
 
   const refreshSessionFromServer = useCallback(
     async (sessionKey: string, options?: { streamId?: string | null }) => {
@@ -2391,6 +2492,8 @@ export function AgentSessionDialog({
       let sourceSession = currentSession ?? persistedSessionRef.current;
 
       let finalSessionId: string | null = null;
+      const browserStreamingEnabled = streamPreferences.browser;
+      const desktopStreamingEnabled = streamPreferences.desktop;
 
       if (!sessionToUse) {
         try {
@@ -2567,6 +2670,15 @@ export function AgentSessionDialog({
             return;
           }
 
+          if (
+            !browserStreamingEnabled &&
+            (event.type === 'browser_stream_begin' ||
+              event.type === 'browser_stream_frame' ||
+              event.type === 'browser_stream_end')
+          ) {
+            return;
+          }
+
           if (event.type === 'browser_stream_begin') {
             const payload = event.data || {};
             const sessionKey = resolveStreamSessionId(payload, trackedSessionId || sessionToUse);
@@ -2598,6 +2710,36 @@ export function AgentSessionDialog({
                 },
                 updatedAt: parsedMedia.updatedAt,
                 toolName: parsedMedia.label,
+                format: payload.format,
+                status: 'running',
+              });
+              markSessionActive(sessionKey, {
+                streamId,
+                lastActivity: parsedMedia.updatedAt,
+              });
+            }
+
+            return;
+          }
+
+          if (event.type === 'asset_image_stream') {
+            const payload = event.data || {};
+            const sessionKey = resolveStreamSessionId(payload, trackedSessionId || sessionToUse);
+            const parsedMedia = parseBrowserStreamFrame(payload);
+
+            if (parsedMedia && sessionKey) {
+              const streamId = `${sessionKey}:asset-image`;
+              updateLiveStream(sessionKey, {
+                streamId,
+                title: parsedMedia.label || 'Asset Citation',
+                media: {
+                  kind: parsedMedia.kind,
+                  src: parsedMedia.src,
+                  mimeType: parsedMedia.mimeType,
+                  label: parsedMedia.label,
+                },
+                updatedAt: parsedMedia.updatedAt,
+                toolName: 'cite_from_asset',
                 format: payload.format,
                 status: 'running',
               });
@@ -3737,6 +3879,8 @@ export function AgentSessionDialog({
             sessionId: sessionToUse,
             ...(effectiveModel ? { model: effectiveModel } : {}),
             suppressUserMessageLog: !shouldRecordUser,
+            enableBrowserStream: browserStreamingEnabled,
+            enableDesktopStream: desktopStreamingEnabled,
           },
           signal: controller.signal,
           onStart: streamId => {
@@ -3891,12 +4035,18 @@ export function AgentSessionDialog({
       shouldPrefillInitialMessage,
       handleCancel,
       pendingToolApproval,
+      streamPreferences.browser,
+      streamPreferences.desktop,
     ]
   );
 
   const monitorBackgroundToolExecution = useCallback(
     async (toolExecutionId: string, sessionKey: string) => {
       if (!toolExecutionId || !sessionKey) {
+        return;
+      }
+
+      if (!streamPreferences.browser) {
         return;
       }
 
@@ -4020,6 +4170,7 @@ export function AgentSessionDialog({
       api,
       executeMessage,
       info,
+      streamPreferences.browser,
       markSessionComplete,
       refreshSessionFromServer,
       updateLiveStream,
@@ -4301,6 +4452,9 @@ export function AgentSessionDialog({
         showImproveAgentButton={showImproveAgentButton && agentId !== 'agent-builder'}
         isDefaultAgent={agent?.isDefault ?? false}
         hideActionButtons={isPublicChatMode}
+        streamPreferences={streamPreferences}
+        onStreamPreferencesChange={handleStreamPreferencesChange}
+        onCloseStream={handleCloseStoredStream}
         onApproveTool={async (toolExecutionId: string) => {
           if (!pendingToolApproval) return;
 
@@ -4482,6 +4636,7 @@ export function AgentSessionDialog({
           isOpen={showAgentTestModal}
           provider={selectedProvider}
           initialMessage={agentTestInitialMessage}
+          streamPreferences={streamPreferences}
           onClose={() => {
             setShowAgentTestModal(false);
             setAgentTestCandidate(null);

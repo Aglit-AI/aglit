@@ -217,6 +217,16 @@ export function createProviderInvocationRouter(
       const providerDebug = process.env.AGLIT_PROVIDER_DEBUG === '1';
       const { agentId } = req.params;
       const { provider, query, sessionId, model, streamId, suppressUserMessageLog } = req.body;
+      const enableBrowserStreamFlag = Boolean(
+        typeof req.body?.enableBrowserStream === 'boolean'
+          ? req.body.enableBrowserStream
+          : req.body?.enableBrowserStreaming
+      );
+      const enableDesktopStreamFlag = Boolean(
+        typeof req.body?.enableDesktopStream === 'boolean'
+          ? req.body.enableDesktopStream
+          : req.body?.enableDesktopStreaming
+      );
 
       // Check for API key if x-api-key header is present (for remote access)
       const apiKey = req.headers['x-api-key'] as string;
@@ -701,10 +711,18 @@ export function createProviderInvocationRouter(
           let assistantOutput = ''; // Accumulate assistant response for logging
           let clientDisconnected = false;
           let terminationTimeout: NodeJS.Timeout | null = null;
+          const autoStartBrowserStream = enableBrowserStreamFlag;
+          const autoStartDesktopStream = enableDesktopStreamFlag;
           const activeBrowserStreams = new Map<
             string,
             { stop: () => Promise<void>; toolName?: string | null }
           >();
+          let browserStreamAutoStarted = false;
+          if (autoStartDesktopStream) {
+            console.warn(
+              '⚠️ [ProviderInvocationRouter] Desktop streaming requested but is not yet implemented.'
+            );
+          }
 
           const safeWrite = (event: Record<string, unknown>) => {
             if (clientDisconnected || res.writableEnded) {
@@ -736,7 +754,9 @@ export function createProviderInvocationRouter(
                 } else if (eventType === 'error') {
                   void stopBrowserStream('error');
                 } else if (eventType === 'complete') {
-                  void stopBrowserStream('complete');
+                  if (!autoStartBrowserStream) {
+                    void stopBrowserStream('complete');
+                  }
                 }
               }
             } catch (writeError) {
@@ -868,6 +888,10 @@ export function createProviderInvocationRouter(
 
           // Send start event
           safeWrite({ type: 'start' });
+          if (autoStartBrowserStream && !browserStreamAutoStarted) {
+            browserStreamAutoStarted = true;
+            void startBrowserStream({ toolName: 'browser_auto_stream' });
+          }
 
           if (effectiveProvider === 'codex') {
             try {
@@ -2345,7 +2369,9 @@ export function createProviderInvocationRouter(
             }
             resourcesCleaned = true;
 
-            void stopBrowserStream('cleanup');
+            if (!autoStartBrowserStream) {
+              void stopBrowserStream('cleanup');
+            }
 
             if (terminationTimeout) {
               clearTimeout(terminationTimeout);

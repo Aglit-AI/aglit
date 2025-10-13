@@ -9,6 +9,7 @@ import { ApiKeyService } from '../services/auth/api-key-service';
 import { ApiKeyOAuthProvider } from '../services/auth/api-key-oauth-provider';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { EvaluationStorageService } from '../services/agent/evaluation-storage-service';
+import { PdfConversionService } from '../services/asset/pdf-conversion-service';
 import { OAuthManager } from '../services/tool/auth/oauth-manager';
 import { OAuthCredentialService } from '../services/remote/oauth-credential-service';
 import { DynamicClientRegistry } from '../services/remote/dynamic-client-registry';
@@ -150,6 +151,9 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
 
       const evaluationStorageService = new EvaluationStorageService(storageManager);
       registerSingleton('EvaluationStorageService', evaluationStorageService);
+
+      const pdfConversionService = new PdfConversionService();
+      registerSingleton('PdfConversionService', pdfConversionService);
 
       const dynamicClientRegistry = container.resolve(DynamicClientRegistry);
       registerSingleton('DynamicClientRegistry', dynamicClientRegistry);

@@ -120,8 +120,24 @@ export class NavigateTool extends BaseBrowserTool {
         timeout: timeoutMs,
       });
 
-      const title = await session.page.title();
-      const currentUrl = session.page.url();
+      try {
+        await session.page.waitForLoadState('domcontentloaded', { timeout: 5000 });
+      } catch (loadError) {
+        console.warn('⚠️ [Navigate] domcontentloaded wait skipped:', loadError);
+      }
+
+      let title = 'Unknown page';
+      let currentUrl = args.url;
+      try {
+        title = await session.page.title();
+      } catch (titleError) {
+        console.warn('⚠️ [Navigate] title not available yet:', titleError);
+      }
+      try {
+        currentUrl = session.page.url();
+      } catch (urlError) {
+        console.warn('⚠️ [Navigate] current URL unavailable:', urlError);
+      }
 
       console.log(`✅ [Navigate] Navigation completed: ${title}`);
 
@@ -239,8 +255,24 @@ export class NavigateTool extends BaseBrowserTool {
             timeout: 15000,
           });
 
-          const title = await newSession.page.title();
-          const currentUrl = newSession.page.url();
+          try {
+            await newSession.page.waitForLoadState('domcontentloaded', { timeout: 5000 });
+          } catch (loadError) {
+            console.warn('⚠️ [Navigate] domcontentloaded wait skipped (retry):', loadError);
+          }
+
+          let title = 'Unknown page';
+          let currentUrl = args.url;
+          try {
+            title = await newSession.page.title();
+          } catch (titleError) {
+            console.warn('⚠️ [Navigate] title not available yet (retry):', titleError);
+          }
+          try {
+            currentUrl = newSession.page.url();
+          } catch (urlError) {
+            console.warn('⚠️ [Navigate] current URL unavailable (retry):', urlError);
+          }
 
           console.log(`✅ [Navigate] Navigation completed after reopening: ${title}`);
 

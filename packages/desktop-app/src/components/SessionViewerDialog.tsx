@@ -103,18 +103,6 @@ function LiveStreamPreview({ stream, onOpen, onClose }: LiveStreamPreviewProps) 
     event.stopPropagation();
     onClose?.(streamKey);
   };
-  const label = stream.title || 'Browser';
-  const lastUpdatedLabel =
-    typeof stream.lastUpdatedAt === 'number'
-      ? `Updated ${formatLiveRelativeTime(stream.lastUpdatedAt)}`
-      : null;
-  const isEnded = stream.status && stream.status !== 'running';
-  const statusLabel = isEnded ? 'Ended' : 'Live';
-
-  const statusClasses = isEnded
-    ? 'bg-amber-500/25 text-amber-100'
-    : 'bg-emerald-500/25 text-emerald-100';
-  const openLabel = isEnded ? 'View Stream' : 'Open Stream';
 
   return (
     <div className="relative overflow-hidden rounded-2xl border border-slate-700 bg-slate-900/85 shadow-xl">
@@ -135,20 +123,9 @@ function LiveStreamPreview({ stream, onOpen, onClose }: LiveStreamPreviewProps) 
           isInteractive ? 'cursor-pointer' : 'cursor-default'
         }`}
         disabled={!isInteractive}
-        aria-label={`Open ${label} stream`}
+        aria-label="Open stream preview"
       >
         <div className="relative">
-          <div className="absolute top-3 left-3 z-20 flex items-center gap-2">
-            <span className="rounded-full bg-slate-900/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-100 shadow-[0_0_12px_rgba(15,23,42,0.85)]">
-              {label}
-            </span>
-            <span
-              className={`flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-semibold uppercase tracking-wide shadow-[0_0_12px_rgba(15,23,42,0.85)] ${statusClasses}`}
-            >
-              {!isEnded ? <span className="h-2 w-2 rounded-full bg-emerald-200" /> : null}
-              {statusLabel}
-            </span>
-          </div>
           {isVideo ? (
             <video
               key={mediaKey}
@@ -166,7 +143,7 @@ function LiveStreamPreview({ stream, onOpen, onClose }: LiveStreamPreviewProps) 
             <img
               key={mediaKey}
               src={stream.media.src}
-              alt={stream.media.label ?? label}
+              alt={stream.media.label ?? 'Browser stream preview'}
               className="w-full rounded-2xl border border-slate-800/70 bg-slate-950 object-contain"
             />
           ) : (
@@ -175,17 +152,12 @@ function LiveStreamPreview({ stream, onOpen, onClose }: LiveStreamPreviewProps) 
             </div>
           )}
           {isInteractive ? (
-            <div className="absolute bottom-3 right-3 z-20 rounded-full bg-slate-900/70 px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-200 shadow-[0_0_12px_rgba(15,23,42,0.75)]">
-              <span className="inline-flex items-center gap-1">
-                <Maximize2 size={11} className="text-slate-300" />
-                {openLabel}
+            <div className="absolute bottom-3 right-3 z-20 rounded-full bg-slate-900/75 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-100 shadow-[0_0_18px_rgba(15,23,42,0.65)]">
+              <span className="inline-flex items-center gap-2">
+                <Maximize2 size={12} className="text-slate-200" />
+                Open Stream
               </span>
             </div>
-          ) : null}
-          {lastUpdatedLabel ? (
-            <span className="absolute bottom-3 left-3 z-20 rounded-full bg-slate-900/70 px-2 py-1 text-[10px] font-medium text-slate-400 shadow-[0_0_12px_rgba(15,23,42,0.65)]">
-              {lastUpdatedLabel}
-            </span>
           ) : null}
         </div>
       </button>
@@ -252,6 +224,11 @@ interface SessionViewerDialogProps {
   liveStreams?: LiveStreamDescriptor[];
   onOpenStream?: (streamId: string) => void;
   onCloseStream?: (streamId: string) => void;
+  streamPreferences?: {
+    browser: boolean;
+    desktop: boolean;
+  };
+  onStreamPreferencesChange?: (prefs: { browser: boolean; desktop: boolean }) => void;
 }
 
 export function SessionViewerDialog({
@@ -293,6 +270,8 @@ export function SessionViewerDialog({
   liveStreams = [],
   onOpenStream,
   onCloseStream,
+  streamPreferences,
+  onStreamPreferencesChange,
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
@@ -540,6 +519,9 @@ export function SessionViewerDialog({
 
   const [liveStreamModalId, setLiveStreamModalId] = useState<string | null>(null);
   const [isLiveStreamModalOpen, setIsLiveStreamModalOpen] = useState(false);
+
+  const browserStreamEnabled = streamPreferences?.browser ?? false;
+  const desktopStreamEnabled = streamPreferences?.desktop ?? false;
 
   const handleSendClick = useCallback(() => {
     if (followUpDisabled || !onSendFollowUp) {
@@ -1042,6 +1024,36 @@ export function SessionViewerDialog({
     }
   }, [liveStreamModalId, modalStream]);
 
+  const handleStreamToggle = useCallback(
+    (target: 'browser' | 'desktop') => {
+      if (!onStreamPreferencesChange) {
+        return;
+      }
+      const nextBrowser = target === 'browser' ? !browserStreamEnabled : browserStreamEnabled;
+      const nextDesktop = target === 'desktop' ? !desktopStreamEnabled : desktopStreamEnabled;
+      onStreamPreferencesChange({
+        browser: nextBrowser,
+        desktop: nextDesktop,
+      });
+      if (!nextBrowser && target === 'browser') {
+        if (onCloseStream && storeLiveStream?.streamId) {
+          onCloseStream(storeLiveStream.streamId);
+        } else if (sessionId) {
+          clearLiveStream(sessionId);
+        }
+      }
+    },
+    [
+      onStreamPreferencesChange,
+      browserStreamEnabled,
+      desktopStreamEnabled,
+      sessionId,
+      clearLiveStream,
+      onCloseStream,
+      storeLiveStream?.streamId,
+    ]
+  );
+
   const handleOpenLiveStream = useCallback(
     (streamId?: string) => {
       const rawId = (streamId || '').trim();
@@ -1070,10 +1082,6 @@ export function SessionViewerDialog({
           ? rawId
           : `live:${rawId}`
         : liveStreamScreens[0]?.id;
-
-      if (cardId) {
-        setActiveScreenId(prev => (prev === cardId ? null : prev));
-      }
 
       if (onCloseStream) {
         const streamKey = rawId || cardId?.replace(/^live:/, '') || '';
@@ -1323,7 +1331,7 @@ export function SessionViewerDialog({
     const isRawJson = showRawJson.has(index);
     const isBrowserExecution = isBrowserToolExecution(execution);
     const rawToolName = execution.toolName || 'Unnamed tool';
-    const displayToolName = rawToolName.length > 36 ? `…${rawToolName.slice(-36)}` : rawToolName;
+    const displayToolName = rawToolName.length > 12 ? `…${rawToolName.slice(-12)}` : rawToolName;
     const fullArgsJson = JSON.stringify(execution.arguments ?? {}, null, 2);
     const hasDetailedArgs = fullArgsJson && fullArgsJson !== '{}' && fullArgsJson !== 'null';
     const isArgsExpanded = expandedArgs.has(index);
@@ -1336,9 +1344,12 @@ export function SessionViewerDialog({
     const toolContentItems = getToolResultContentItems(rawResultData);
     const displayContentItems = toolContentItems;
     const resultPreview = previewText;
+    const browserResourceItems = displayContentItems.filter(
+      (item: any) => item && typeof item === 'object' && item.type !== 'text'
+    );
     const browserContentBlock =
-      isBrowserExecution && displayContentItems.length > 0
-        ? renderToolContentBlocks(displayContentItems, resultPreview)
+      isBrowserExecution && browserResourceItems.length > 0
+        ? renderToolContentBlocks(browserResourceItems, null)
         : null;
     const renderedContentBlocks = renderToolContentBlocks(displayContentItems, resultPreview);
     const isRejected = execution.approvalStatus === 'rejected';
@@ -1985,6 +1996,57 @@ export function SessionViewerDialog({
               </div>
             </div>
             <div className="flex w-full flex-col gap-3 lg:w-1/5 lg:flex-shrink-0 lg:min-h-0 lg:h-full">
+              {onStreamPreferencesChange ? (
+                <div className="rounded-2xl border border-slate-700 bg-slate-900/85 p-4 shadow-inner">
+                  <div className="flex items-center justify-between gap-3 px-0.5">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                      Stream Sources
+                    </span>
+                    <span className="text-[10px] text-slate-500 flex-shrink-0 whitespace-nowrap">
+                      Toggle capture
+                    </span>
+                  </div>
+                  <div className="mt-3 flex flex-col gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleStreamToggle('browser')}
+                      className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-semibold uppercase tracking-wide transition ${
+                        browserStreamEnabled
+                          ? 'border-blue-400/60 bg-blue-500/15 text-blue-100 shadow-[0_0_18px_rgba(59,130,246,0.25)]'
+                          : 'border-slate-700 bg-slate-800/70 text-slate-300 hover:border-slate-600'
+                      }`}
+                    >
+                      <span>Browser</span>
+                      <span
+                        className={`h-2.5 w-2.5 rounded-full ${
+                          browserStreamEnabled ? 'bg-blue-300' : 'bg-slate-600'
+                        }`}
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleStreamToggle('desktop')}
+                      className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-semibold uppercase tracking-wide transition ${
+                        desktopStreamEnabled
+                          ? 'border-purple-400/60 bg-purple-500/15 text-purple-100 shadow-[0_0_18px_rgba(168,85,247,0.25)]'
+                          : 'border-slate-700 bg-slate-800/70 text-slate-300 hover:border-slate-600'
+                      }`}
+                    >
+                      <span>Desktop</span>
+                      <span
+                        className={`h-2.5 w-2.5 rounded-full ${
+                          desktopStreamEnabled ? 'bg-purple-300' : 'bg-slate-600'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  {desktopStreamEnabled ? (
+                    <p className="mt-2 text-[10px] text-slate-500">
+                      Desktop streaming support is currently in preview.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
               {primaryLiveStream ? (
                 <LiveStreamPreview
                   stream={primaryLiveStream}
@@ -1993,20 +2055,11 @@ export function SessionViewerDialog({
                 />
               ) : (
                 <div className="flex h-48 items-center justify-center rounded-2xl border border-slate-700 bg-slate-900/80 text-center text-xs text-slate-400">
-                  Live browser stream will appear here when the agent launches a browser session.
+                  {browserStreamEnabled
+                    ? 'Live browser stream will appear here when the agent launches a browser session.'
+                    : 'Browser streaming is disabled for this session.'}
                 </div>
               )}
-              {filteredToolScreens.length > 0 ? (
-                <div className="flex-1 min-h-0">
-                  <ToolActivityPanel
-                    screens={filteredToolScreens}
-                    activeScreenId={activeScreenId}
-                    onSelectScreen={handleSelectScreen}
-                    onClearActive={handleClearActiveScreen}
-                    onCloseStream={liveStreamScreens.length > 0 ? handleCloseLiveStream : undefined}
-                  />
-                </div>
-              ) : null}
               {shouldShowLiveTestPanel ? (
                 <div className="flex-shrink-0 rounded-2xl border border-slate-700 bg-slate-900/85 p-2">
                   <LiveTestPanel

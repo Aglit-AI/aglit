@@ -191,6 +191,13 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "resources/assets",
+        "to": "assets",
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "files": [
