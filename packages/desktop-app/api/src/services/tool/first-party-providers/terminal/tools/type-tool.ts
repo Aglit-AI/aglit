@@ -162,7 +162,15 @@ ${result.output}
           executionTime: result.duration,
           isHeadless: session.headless,
           hasOutput: !!result.output,
-          outputLength: result.output?.length || 0
+          outputLength: result.output?.length || 0,
+          terminal: {
+            sessionId,
+            agentId: session.agentId,
+            rawInput: inputToSend,
+            rawInputDisplay: text,
+            rawOutput: result.output ?? '',
+            durationMs: result.duration,
+          }
         }
       };
 
