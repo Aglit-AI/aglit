@@ -4147,6 +4147,100 @@ Remember: This data persists until the browser session is closed. Use it to unde
     return metadata;
   }
 
+  async buildQuickToolMetadata(
+    sessionId: string,
+    options?: { url?: string; title?: string; capturePath?: string }
+  ): Promise<BrowserToolMetadata> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+
+    const timestamp = new Date().toISOString();
+
+    let currentUrl = options?.url;
+    if (!currentUrl) {
+      try {
+        currentUrl = session.page.url();
+      } catch {
+        currentUrl = '';
+      }
+    }
+
+    let title = options?.title;
+    if (!title) {
+      try {
+        title = await session.page.title();
+      } catch {
+        title = '';
+      }
+    }
+
+    const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
+    const sessionPaths: BrowserSessionPathDetails = {
+      sessionPath,
+      screenshotPath: path.join(sessionPath, 'screenshot.png'),
+      networkRequestsPath: path.join(sessionPath, 'network-requests'),
+      consoleLogsPath: path.join(sessionPath, 'console-logs.json'),
+      pageMetadataPath: path.join(sessionPath, 'page-metadata.json'),
+      userActionsPath: path.join(sessionPath, 'user-actions.json'),
+    };
+
+    const capturePath = options?.capturePath;
+    const metadata: BrowserToolMetadata = {
+      sessionId,
+      agentId: session.agentId,
+      url: currentUrl,
+      title,
+      timestamp,
+      pageOverview: null,
+      humanReadableContent: undefined,
+      sessionStats: this.getSessionStats(sessionId),
+      pageMetadata: {
+        title,
+        url: currentUrl,
+        timestamp,
+        viewport: (() => {
+          try {
+            return session.page.viewportSize();
+          } catch {
+            return null;
+          }
+        })(),
+        sessionId,
+        agentId: session.agentId,
+      },
+      paths: {
+        session: sessionPaths,
+        capture: capturePath
+          ? {
+              capturePath,
+              screenshotPath: path.join(capturePath, 'screenshot.png'),
+              indexHtmlPath: path.join(capturePath, 'index.html'),
+              networkRequestsPath: path.join(capturePath, 'network-requests'),
+              consoleLogsPath: path.join(capturePath, 'console-logs.json'),
+              pageMetadataPath: path.join(capturePath, 'page-metadata.json'),
+            }
+          : undefined,
+      },
+      capturePath,
+      screenshotPath: sessionPaths.screenshotPath,
+      networkRequestsPath: sessionPaths.networkRequestsPath,
+      consoleLogsPath: sessionPaths.consoleLogsPath,
+    };
+
+    return metadata;
+  }
+
+  async getLightweightMetadata(
+    sessionId: string,
+    options?: { url?: string; title?: string; capturePath?: string }
+  ): Promise<{ metadata: BrowserToolMetadata; preview: string }> {
+    const metadata = await this.buildQuickToolMetadata(sessionId, options);
+    const preview = this.formatMetadataPreview(metadata);
+    return { metadata, preview };
+  }
+
   private sanitizeHumanReadableContent(value?: string | null): string | undefined {
     if (!value) {
       return undefined;
