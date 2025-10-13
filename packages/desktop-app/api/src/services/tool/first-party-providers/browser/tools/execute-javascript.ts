@@ -330,7 +330,10 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       let metadataPreview = '';
       let metadata;
       try {
-        const metadataResult = await this.browserService.getMetadataWithPreview(sessionId);
+        const metadataResult = await this.browserService.getLightweightMetadata(sessionId, {
+          url: session.page.url(),
+          title: await session.page.title(),
+        });
         metadata = metadataResult.metadata;
         metadataPreview = metadataResult.preview;
       } catch (metadataError) {

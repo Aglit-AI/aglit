@@ -792,15 +792,33 @@ export class PodmanContainerBackend implements ContainerBackend {
           }
 
           const labelVersionValue = labels[CONTAINER_LABEL_AGENT_VERSION];
-          const decodedVersion = labelVersionValue
-            ? this.decodeLabelValue(labelVersionValue)
-            : 'latest';
-          const normalizedDecoded = decodedVersion ? decodedVersion : 'latest';
-          const matchesVersion =
-            normalizedDecoded === expectedAgentVersionKey ||
-            (!labelVersionValue && expectedAgentVersionKey === 'latest');
-          if (!matchesVersion) {
-            continue;
+          let normalizedDecoded = 'latest';
+          if (labelVersionValue) {
+            const decodedVersion = this.decodeLabelValue(labelVersionValue);
+            normalizedDecoded = decodedVersion ? decodedVersion : 'latest';
+          }
+
+          const shouldUpdateVersionLabel =
+            agentVersion !== undefined &&
+            agentVersion !== null &&
+            normalizedDecoded !== expectedAgentVersionKey;
+
+          if (shouldUpdateVersionLabel) {
+            const encodedTargetVersion = this.encodeLabelValue(expectedAgentVersionKey);
+            try {
+              await execAsync(
+                `podman container update --label-add ${CONTAINER_LABEL_AGENT_VERSION}=${encodedTargetVersion} ${shellQuote(name)}`
+              );
+              normalizedDecoded = expectedAgentVersionKey;
+              console.log(
+                `🔁 [PodmanBackend] Updated agent version label for container ${name} from ${labelVersionValue ?? 'unset'} to ${expectedAgentVersionKey}`
+              );
+            } catch (versionUpdateError) {
+              console.warn(
+                `⚠️ [PodmanBackend] Failed to update agent version label for container ${name}:`,
+                versionUpdateError
+              );
+            }
           }
 
           const running = info.State?.Running === true;
@@ -818,10 +836,19 @@ export class PodmanContainerBackend implements ContainerBackend {
           }
 
           const startedAt = info.State?.StartedAt;
+          const agentVersionValue =
+            agentVersion !== undefined && agentVersion !== null
+              ? agentVersion
+              : normalizedDecoded === 'latest'
+                ? null
+                : normalizedDecoded;
           const record: AgentContainerRecord = {
             agentId,
-            agentVersion,
-            agentVersionKey: expectedAgentVersionKey,
+            agentVersion: agentVersionValue,
+            agentVersionKey:
+              agentVersion !== undefined && agentVersion !== null
+                ? expectedAgentVersionKey
+                : normalizedDecoded,
             containerId: name,
             runtime: this.name,
             createdAt: startedAt ? new Date(startedAt) : new Date(),
@@ -836,6 +863,15 @@ export class PodmanContainerBackend implements ContainerBackend {
 
           const agentKey = this.buildAgentKey(agentId, agentVersion);
           this.agentContainers.set(agentKey, record);
+          for (const [existingKey, existingRecord] of Array.from(this.agentContainers.entries())) {
+            if (
+              existingKey !== agentKey &&
+              existingRecord.agentId === agentId &&
+              existingRecord.containerId === name
+            ) {
+              this.agentContainers.delete(existingKey);
+            }
+          }
           await this.ensureContainerUserEnvironment(record.containerId, [containerSessionRoot]);
 
           const duplicates = containerNames.filter(candidate => candidate !== name).concat(extras);
