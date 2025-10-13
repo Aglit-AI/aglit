@@ -18,7 +18,6 @@ import {
   Zap,
 } from 'lucide-react';
 
-import { AgentSessionDialog } from '../../components/AgentSessionDialog';
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import {
   ActionConfig,
@@ -30,6 +29,7 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
+import { AgentSessionDialog } from '../../components/session-viewer/AgentSessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';

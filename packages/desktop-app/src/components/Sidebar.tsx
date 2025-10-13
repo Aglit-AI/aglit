@@ -30,9 +30,9 @@ import { View } from '../stores/pageStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useThemeStore } from '../stores/themeStore';
 import { ensureCliProviderLogin } from '../utils/cliAuth';
-import { AgentSessionDialog } from './AgentSessionDialog';
 import { Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
+import { AgentSessionDialog } from './session-viewer/AgentSessionDialog';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
 
 interface SidebarProps {
