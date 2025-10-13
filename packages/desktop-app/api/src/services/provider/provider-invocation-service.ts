@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'child_process';
-import { spawn, execSync } from 'child_process';
+import { spawn } from 'child_process';
 import { randomUUID } from 'crypto';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
@@ -15,12 +15,14 @@ import {
   type TerminalSecurityOptions,
   type TerminalSession,
 } from '../core/terminal-service';
+import type { ContainerUserContext } from '../core/container-service';
+import { CONTAINER_SESSION_ROOT } from '../core/container-paths';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { TerminalProfile, TerminalProfileService } from '../profile/terminal-profile-service';
-import { CodexAdapter } from './adapters/codex-adapter';
-import { ClaudeAdapter } from './adapters/claude-adapter';
 import type { ProviderAdapter } from './adapters/base-adapter';
+import { ClaudeAdapter } from './adapters/claude-adapter';
+import { CodexAdapter } from './adapters/codex-adapter';
 
 export type ProviderIdentifier = 'claude' | 'codex';
 
@@ -388,9 +390,6 @@ export class ProviderInvocationService {
 
     const adapter = this.getProviderAdapter(provider);
     const sanitized = adapter.sanitizeArgs(providerArgs, prompt);
-    if (requirement.useContainer && provider === 'claude') {
-      sanitized.cliArgs = this.removeInsecureClaudeArgsForContainer(sanitized.cliArgs);
-    }
     const commandSpec = adapter.getCommandSpec(requirement.useContainer, nodeExecutable, sanitized);
     const { commandExecutable, commandArgs } = commandSpec;
     const isInteractive = sanitized.isInteractive;
@@ -505,9 +504,19 @@ export class ProviderInvocationService {
 
         const containerRuntime = terminalSession.containerSession?.runtime ?? requirement.runtime;
         const containerId = terminalSession.containerSession!.containerId;
-
-        // Container working directory is /workspace (where session path is mounted)
-        const containerWorkingDir = '/workspace';
+        const containerSessionRoot = path.posix.join(CONTAINER_SESSION_ROOT, sessionId);
+        const hostWorkingDir =
+          terminalSession.containerSession?.hostWorkingDirectory ?? sessionPath;
+        const hasCustomHostDir = !this.pathsEqual(hostWorkingDir, sessionPath);
+        const containerWorkingDir = hasCustomHostDir
+          ? path.posix.join(containerSessionRoot, 'external', 'host-workspace')
+          : containerSessionRoot;
+        if (terminalSession.containerSession) {
+          terminalSession.containerSession.workingDirectory = containerWorkingDir;
+          terminalSession.containerSession.hostWorkingDirectory = hostWorkingDir;
+        }
+        const containerUser = terminalSession.containerSession?.user;
+        const containerUserSpec = containerUser?.userSpec;
         console.log(`📂 [DEBUG] Container working directory: ${containerWorkingDir}`);
 
         // Write provider config inside the container (after container is created)
@@ -547,10 +556,10 @@ export class ProviderInvocationService {
         const envForContainerBase: NodeJS.ProcessEnv = {
           ...terminalSession.environmentVariables,
           ...containerEnvBase,
-          AGLIT_SESSION_PATH: '/workspace',
-          AGLIT_SESSION_PATH_OVERRIDE: '/workspace',
+          AGLIT_SESSION_PATH: containerWorkingDir,
+          AGLIT_SESSION_PATH_OVERRIDE: containerWorkingDir,
           AGLIT_SESSION_PATH_HOST: sessionPath,
-          PWD: '/workspace',
+          PWD: containerWorkingDir,
         };
 
         // Add provider-specific environment variables
@@ -560,9 +569,12 @@ export class ProviderInvocationService {
           agentId,
           workingDirectory: cwd,
           useContainer: true,
-          containerSessionPath: '/workspace',
+          containerSessionPath: containerWorkingDir,
         });
         Object.assign(envForContainerBase, providerEnv);
+
+        envForContainerBase.CI = envForContainerBase.CI || '1';
+        envForContainerBase.CLAUDE_DISABLE_TUI = '1';
 
         if (requiresBridge) {
           if (envForContainerBase.AGLIT_MCP_BRIDGE_DEBUG_LOG) {
@@ -587,7 +599,10 @@ export class ProviderInvocationService {
           }
         }
 
-        const envForContainer = this.prepareContainerEnvironment(envForContainerBase);
+        const envForContainer = this.prepareContainerEnvironment(
+          envForContainerBase,
+          containerUser
+        );
 
         if (isInteractive && shouldLaunchTerminal) {
           const interactiveEnv = this.filterStringEnv(envForContainer);
@@ -597,34 +612,10 @@ export class ProviderInvocationService {
 
           if (isCliInvocation) {
             // Run the container exec command directly in the current terminal
-            const displayCommand = `${containerRuntime} exec -it ${containerId} ${terminalCommand}`;
+            const displayCommand = `${containerRuntime} exec -it${containerUserSpec ? ` --user ${containerUserSpec}` : ''} ${containerId} ${terminalCommand}`;
             console.log(`🌐 Terminal Profile: ${agentId} (Container)`);
             console.log(`⚡ Session: ${sessionId}`);
             console.log(`🫙 Container: ${containerId}`);
-
-            // Map the session's working directory to the container path
-            const sessionWorkingDir = terminalSession.workingDirectory;
-            let containerWorkingDir = '/workspace';
-
-            // If the session working directory is different from cwd, calculate the relative path
-            if (sessionWorkingDir && sessionWorkingDir !== cwd) {
-              try {
-                const relativePath = path.relative(cwd, sessionWorkingDir);
-                // Only use the relative path if it doesn't go outside cwd (no ../)
-                if (
-                  relativePath &&
-                  !relativePath.startsWith('..') &&
-                  !path.isAbsolute(relativePath)
-                ) {
-                  containerWorkingDir = path.posix.join('/workspace', relativePath);
-                }
-              } catch (err) {
-                console.warn(
-                  `⚠️  Could not map working directory ${sessionWorkingDir} to container path:`,
-                  err
-                );
-              }
-            }
 
             console.log(`📂 Working directory: ${containerWorkingDir}`);
 
@@ -637,9 +628,16 @@ export class ProviderInvocationService {
             const escapedWorkingDir = containerWorkingDir.replace(/'/g, "'\\''");
             const shellScript = `cd '${escapedWorkingDir}' && ${providerCommand}; exec /bin/sh`;
 
-            const execArgs = ['exec', '-it', ...envArgs, containerId, '/bin/sh', '-c', shellScript];
+            const execArgs: string[] = ['exec'];
+            execArgs.push('-it');
+            if (containerUserSpec) {
+              execArgs.push('--user', containerUserSpec);
+            }
+            execArgs.push(...envArgs);
+            execArgs.push('-w', containerWorkingDir);
+            execArgs.push(containerId, '/bin/sh', '-c', shellScript);
 
-            return this.startHostInteractiveSession({
+            const interactiveHandle = this.startHostInteractiveSession({
               provider,
               commandExecutable: containerRuntime,
               commandArgs: execArgs,
@@ -648,6 +646,14 @@ export class ProviderInvocationService {
               bridgeHandle,
               launchTerminal: false,
             });
+            this.scheduleCredentialCleanup({
+              provider,
+              adapter,
+              runtime: containerRuntime,
+              containerId,
+              handle: interactiveHandle,
+            });
+            return interactiveHandle;
           } else {
             // Non-CLI invocation: Open terminal window in the existing container
             const backend = await this.terminalService
@@ -663,11 +669,19 @@ export class ProviderInvocationService {
 
             process.env.AGLIT_INTERACTIVE_TERMINAL_LAUNCHED = '1';
 
-            return this.createInteractiveTerminalHandle({
+            const interactiveHandle = this.createInteractiveTerminalHandle({
               provider,
               displayCommand: `${containerRuntime} exec -it ${containerId} ${terminalCommand}`,
               bridgeHandle,
             });
+            this.scheduleCredentialCleanup({
+              provider,
+              adapter,
+              runtime: containerRuntime,
+              containerId,
+              handle: interactiveHandle,
+            });
+            return interactiveHandle;
           }
         }
 
@@ -677,8 +691,11 @@ export class ProviderInvocationService {
         if (isInteractive && shouldLaunchTerminal) {
           execArgs.push('-i');
         }
+        if (containerUserSpec) {
+          execArgs.push('--user', containerUserSpec);
+        }
         execArgs.push(...envArgs);
-        execArgs.push('-w', '/workspace');
+        execArgs.push('-w', containerWorkingDir);
         execArgs.push(containerId);
         execArgs.push(commandExecutable, ...commandArgs);
 
@@ -707,7 +724,7 @@ export class ProviderInvocationService {
 
         const terminate = async (_signal?: NodeJS.Signals) => {};
 
-        return this.spawnInvocation({
+        const handle = this.spawnInvocation({
           provider,
           command: containerRuntime,
           args: execArgs,
@@ -718,6 +735,14 @@ export class ProviderInvocationService {
           terminateFn: terminate,
           requiresContainer: true,
         });
+        this.scheduleCredentialCleanup({
+          provider,
+          adapter,
+          runtime: containerRuntime,
+          containerId,
+          handle,
+        });
+        return handle;
       } catch (error) {
         // Keep container/bridge alive even on error - it may be reusable
         // Only log the error and let the session remain for potential reuse
@@ -991,16 +1016,22 @@ export class ProviderInvocationService {
     return { session, bridgeHandle };
   }
 
-  private prepareContainerEnvironment(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  private prepareContainerEnvironment(
+    baseEnv: NodeJS.ProcessEnv,
+    user?: ContainerUserContext
+  ): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...baseEnv };
 
     env.TMPDIR = '/tmp';
     env.TMP = '/tmp';
     env.TEMP = '/tmp';
-    env.HOME = '/root';
-    env.USER = 'root';
-    env.XDG_CONFIG_HOME = path.posix.join('/root', '.config');
-    env.XDG_CACHE_HOME = path.posix.join('/root', '.cache');
+    const homeDir = user?.homeDir ?? '/root';
+    const username = user?.username ?? 'root';
+    env.HOME = homeDir;
+    env.USER = username;
+    env.LOGNAME = username;
+    env.XDG_CONFIG_HOME = path.posix.join(homeDir, '.config');
+    env.XDG_CACHE_HOME = path.posix.join(homeDir, '.cache');
 
     const defaultPathEntries = [
       '/usr/local/sbin',
@@ -1022,6 +1053,14 @@ export class ProviderInvocationService {
     env.PATH = Array.from(combined).join(':');
 
     return env;
+  }
+
+  private pathsEqual(a: string, b: string): boolean {
+    try {
+      return path.resolve(a) === path.resolve(b);
+    } catch {
+      return a === b;
+    }
   }
 
   private buildEnvArgs(env: NodeJS.ProcessEnv): string[] {
@@ -1274,6 +1313,71 @@ export class ProviderInvocationService {
       write,
       resize,
     };
+  }
+
+  private scheduleCredentialCleanup(params: {
+    provider: ProviderIdentifier;
+    adapter: ProviderAdapter;
+    runtime: 'podman' | 'docker';
+    containerId: string;
+    handle?: ProviderInvocationHandle;
+  }): void {
+    const { provider, adapter, runtime, containerId, handle } = params;
+    const delay = this.getCredentialCleanupDelay(provider);
+
+    if (delay < 0) {
+      return;
+    }
+
+    let timer: NodeJS.Timeout | null = setTimeout(() => {
+      timer = null;
+      void (async () => {
+        try {
+          await adapter.cleanupCredentials(runtime, containerId);
+          console.log(
+            `🧹 [ProviderInvocationService] Cleaned up ${provider} credentials for container ${containerId}`
+          );
+        } catch (error) {
+          console.warn(
+            `⚠️ [ProviderInvocationService] Failed to cleanup ${provider} credentials:`,
+            error instanceof Error ? error.message : error
+          );
+        }
+      })();
+    }, delay);
+
+    const clearTimer = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    if (handle) {
+      handle.onExit(() => {
+        clearTimer();
+      });
+      handle.onError(() => {
+        clearTimer();
+      });
+    }
+  }
+
+  private getCredentialCleanupDelay(provider: ProviderIdentifier): number {
+    const overrideRaw = process.env.AGLIT_PROVIDER_CREDENTIAL_GRACE_MS;
+    if (overrideRaw !== undefined) {
+      const parsed = Number(overrideRaw);
+      if (!Number.isNaN(parsed)) {
+        return parsed;
+      }
+    }
+
+    // Default grace periods allow the CLI enough time to ingest credentials before removal
+    if (provider === 'claude') {
+      return 7000;
+    }
+
+    return 5000;
   }
 
   private buildBaseEnv(
@@ -2021,40 +2125,6 @@ export class ProviderInvocationService {
 
   private stringifyArgs(args: string[]): string {
     return args.map(arg => (arg.includes(' ') ? this.escapeShellArg(arg) : arg)).join(' ');
-  }
-
-  private removeInsecureClaudeArgsForContainer(args: string[]): string[] {
-    if (args.length === 0) {
-      return args;
-    }
-
-    const filtered: string[] = [];
-    for (let index = 0; index < args.length; index += 1) {
-      const current = args[index];
-
-      if (
-        current === '--dangerously-skip-permissions' ||
-        current === '--dangerously-bypass-approvals-and-sandbox'
-      ) {
-        continue;
-      }
-
-      if (current === '--permission-mode') {
-        const next = args[index + 1];
-        if (typeof next === 'string') {
-          index += 1;
-        }
-        continue;
-      }
-
-      if (current.startsWith('--permission-mode=')) {
-        continue;
-      }
-
-      filtered.push(current);
-    }
-
-    return filtered;
   }
 
   private escapeShellArg(value: string): string {

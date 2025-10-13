@@ -514,17 +514,6 @@ async function initializeServices() {
       container.registerInstance('VMService', vmService);
       container.registerInstance('VMProfileService', vmProfileService);
 
-      // Prime container pool for faster first session creation
-      console.log('🔥 Priming container pool...');
-      const primingStart = Date.now();
-      await terminalService
-        .getContainerManager()
-        .primeContainers(os.homedir())
-        .catch(err => {
-          console.warn('⚠️ Failed to prime container pool (non-fatal):', err);
-        });
-      console.log(`✅ Container pool primed in ${Date.now() - primingStart}ms`);
-
       // Initialize and register BrowserProvider (depends on BrowserService and BrowserProfileService)
       const browserProvider = container.resolve<BrowserProvider>(BrowserProvider);
       container.registerInstance('BrowserProvider', browserProvider);

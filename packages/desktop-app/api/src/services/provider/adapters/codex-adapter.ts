@@ -10,7 +10,7 @@ import type {
   ConfigParams,
   HostConfigParams,
   ContainerConfigParams,
-  EnvironmentContext
+  EnvironmentContext,
 } from './base-adapter';
 import type { ProviderIdentifier } from '../provider-invocation-service';
 
@@ -38,13 +38,16 @@ export class CodexAdapter implements ProviderAdapter {
       sessionArgumentPrefixes.some(prefix => arg === prefix || arg.startsWith(`${prefix}=`))
     );
     if (sessionArgMatches.length > 0) {
-      console.warn('[CodexAdapter] Stripping session arguments from Codex provider args:', sessionArgMatches);
+      console.warn(
+        '[CodexAdapter] Stripping session arguments from Codex provider args:',
+        sessionArgMatches
+      );
     }
 
     for (let i = 0; i < providerArgs.length; i++) {
       const current = providerArgs[i];
-      const matchedPrefix = sessionArgumentPrefixes.find(prefix =>
-        current === prefix || current.startsWith(`${prefix}=`)
+      const matchedPrefix = sessionArgumentPrefixes.find(
+        prefix => current === prefix || current.startsWith(`${prefix}=`)
       );
       if (matchedPrefix) {
         if (!current.includes('=')) {
@@ -63,7 +66,7 @@ export class CodexAdapter implements ProviderAdapter {
           '--skip-git-repo-check',
           '--dangerously-bypass-approvals-and-sandbox',
           '--experimental-json',
-          ...sanitizedProviderArgs
+          ...sanitizedProviderArgs,
         ];
 
     if (!isInteractive && prompt !== undefined) {
@@ -73,21 +76,25 @@ export class CodexAdapter implements ProviderAdapter {
     return {
       cliArgs,
       isInteractive,
-      interactivePreferred: true
+      interactivePreferred: true,
     };
   }
 
-  getCommandSpec(useContainer: boolean, nodeExecutable: string, sanitized: SanitizedArgs): CommandSpec {
+  getCommandSpec(
+    useContainer: boolean,
+    nodeExecutable: string,
+    sanitized: SanitizedArgs
+  ): CommandSpec {
     if (useContainer) {
       return {
         commandExecutable: 'codex',
-        commandArgs: sanitized.cliArgs
+        commandArgs: sanitized.cliArgs,
       };
     }
 
     return {
       commandExecutable: nodeExecutable,
-      commandArgs: [this.cliPath, ...sanitized.cliArgs]
+      commandArgs: [this.cliPath, ...sanitized.cliArgs],
     };
   }
 
@@ -134,16 +141,14 @@ trust_level = "trusted"
     const codexConfigDir = path.join(params.hostHomeDir, '.config', 'codex');
 
     // Use bridge entry path if bridge environment is provided, otherwise use standalone
-    const commandPath = params.bridgeEnv
-      ? params.mcpBridgeEntryPath
-      : params.mcpStandalonePath;
+    const commandPath = params.bridgeEnv ? params.mcpBridgeEntryPath : params.mcpStandalonePath;
 
     const configContent = this.buildConfig({
       agentId: params.agentId,
       sessionId: params.sessionId,
       commandPath,
       projectPath: params.containerSessionPath,
-      bridgeEnv: params.bridgeEnv
+      bridgeEnv: params.bridgeEnv,
     });
 
     // Write to both locations for Codex
@@ -151,10 +156,7 @@ trust_level = "trusted"
     ensureFileWithContent(path.join(codexConfigDir, 'config.toml'), configContent);
   }
 
-  async copyCredentials(
-    runtime: 'podman' | 'docker',
-    containerId: string
-  ): Promise<void> {
+  async copyCredentials(runtime: 'podman' | 'docker', containerId: string): Promise<void> {
     const hostAuthPath = path.join(os.homedir(), '.codex', 'auth.json');
     if (fs.existsSync(hostAuthPath)) {
       const mkdirCmd = `${runtime} exec ${containerId} mkdir -p /root/.codex`;
@@ -168,6 +170,19 @@ trust_level = "trusted"
       }
     } else {
       console.log(`📝 [CodexAdapter] No auth.json found at ${hostAuthPath}, skipping`);
+    }
+  }
+
+  async cleanupCredentials(runtime: 'podman' | 'docker', containerId: string): Promise<void> {
+    const removeCmd = `${runtime} exec ${containerId} sh -c 'rm -f /root/.codex/auth.json'`;
+    try {
+      execSync(removeCmd, { stdio: 'pipe' });
+      console.log(`🧹 [CodexAdapter] Removed Codex credentials from container`);
+    } catch (error) {
+      console.warn(
+        `⚠️ [CodexAdapter] Failed to remove Codex credentials:`,
+        error instanceof Error ? error.message : error
+      );
     }
   }
 
@@ -193,7 +208,9 @@ trust_level = "trusted"
         // Copy the bridge entry file
         const copyBridgeCmd = `${runtime} cp "${params.hostBridgePaths.hostBridgeEntryPath}" "${containerId}:${params.bridgeEntryPath}"`;
         execSync(copyBridgeCmd, { encoding: 'utf8' });
-        console.log(`✅ [CodexAdapter] Copied MCP bridge entry to container: ${params.bridgeEntryPath}`);
+        console.log(
+          `✅ [CodexAdapter] Copied MCP bridge entry to container: ${params.bridgeEntryPath}`
+        );
 
         // Note: We don't need to copy the standalone path here since it's only used on the host
       } catch (error) {
@@ -250,13 +267,20 @@ EOF'`;
       try {
         const result = execSync(verifyCmd, { encoding: 'utf8' }).trim();
         if (result === 'MISSING') {
-          console.warn(`⚠️  [CodexAdapter] Bridge entry file MISSING in container: ${params.bridgeEntryPath}`);
+          console.warn(
+            `⚠️  [CodexAdapter] Bridge entry file MISSING in container: ${params.bridgeEntryPath}`
+          );
           console.warn(`⚠️  [CodexAdapter] This will cause MCP connection failures!`);
         } else {
-          console.log(`✅ [CodexAdapter] Bridge entry file exists in container: ${params.bridgeEntryPath}`);
+          console.log(
+            `✅ [CodexAdapter] Bridge entry file exists in container: ${params.bridgeEntryPath}`
+          );
         }
       } catch (verifyError) {
-        console.warn(`⚠️  [CodexAdapter] Could not verify bridge entry file in container:`, verifyError);
+        console.warn(
+          `⚠️  [CodexAdapter] Could not verify bridge entry file in container:`,
+          verifyError
+        );
       }
     } catch (error) {
       console.warn('⚠️  [CodexAdapter] Failed to write Codex MCP config to container:', error);
@@ -291,7 +315,12 @@ EOF'`;
     return env;
   }
 
-  prepareSession(agentId: string, sessionId: string, sessionPath: string, workingDirectory: string): void {
+  prepareSession(
+    agentId: string,
+    sessionId: string,
+    sessionPath: string,
+    workingDirectory: string
+  ): void {
     // Codex session preparation is minimal - most setup happens in config files
     // This method is called before invocation to do any pre-flight checks
     console.log(`[CodexAdapter] Preparing session for agent ${agentId}`);

@@ -4,6 +4,21 @@ import * as path from 'path';
 
 import { PathManager } from '@aglit-ai/types';
 
+export const CONTAINER_USERNAME = 'aglit';
+export const CONTAINER_HOME_DIR = '/home/aglit';
+export const CONTAINER_SESSION_ROOT = path.posix.join(CONTAINER_HOME_DIR, '.aglit-ai', 'sessions');
+export const CONTAINER_SANDBOX_BIN_DIR = path.posix.join(
+  CONTAINER_HOME_DIR,
+  '.aglit-sandbox',
+  'bin'
+);
+export const CONTAINER_CLAUDE_HOME_DIR = path.posix.join(CONTAINER_HOME_DIR, '.claude');
+export const CONTAINER_CLAUDE_CONFIG_PATH = path.posix.join(CONTAINER_HOME_DIR, '.claude.json');
+export const CONTAINER_ANTHROPIC_DIR = path.posix.join(CONTAINER_HOME_DIR, '.anthropic');
+export const CONTAINER_CODEX_HOME_DIR = path.posix.join(CONTAINER_HOME_DIR, '.codex');
+export const CONTAINER_CONFIG_ROOT_DIR = path.posix.join(CONTAINER_HOME_DIR, '.config');
+export const CONTAINER_CODEX_CONFIG_DIR = path.posix.join(CONTAINER_CONFIG_ROOT_DIR, 'codex');
+
 export interface SharedCliPaths {
   homeDir: string;
   codexCliPath: string;
