@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { AgentConfig, SessionConversation, SessionPausedAction } from '@aglit-ai/types';
+import {
+  AgentConfig,
+  SessionConversation,
+  SessionPausedAction,
+  ToolExecutionRecord,
+} from '@aglit-ai/types';
 import {
   Bot,
   Check,
@@ -33,6 +38,12 @@ import { EnhancementSummaryCard } from './EnhancementSummaryCard';
 import { GradientButton } from './GradientButton';
 import { BuilderHighlight, LiveTestPanel } from './LiveTestPanel';
 import MarkdownRenderer from './MarkdownRenderer';
+import {
+  SessionScreenCard,
+  SessionScreenMedia,
+  ToolActivityPanel,
+  normalizeExecutionToScreen,
+} from './ToolActivityPanel';
 
 const BUILDER_ACTION_KEYWORDS = ['create_tool', 'update_tool', 'create_agent', 'update_agent'];
 
@@ -137,6 +148,7 @@ export function SessionViewerDialog({
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
+  const [activeScreenId, setActiveScreenId] = useState<string | null>(null);
 
   // Audio recording
   const { recordingState, startRecording, stopRecording, cancelRecording, setProcessing, setIdle } =
@@ -570,6 +582,282 @@ export function SessionViewerDialog({
     return null;
   };
 
+  const getToolResultContentItems = (result: any): any[] => {
+    if (!result) {
+      return [];
+    }
+
+    if (Array.isArray(result)) {
+      return result;
+    }
+
+    if (typeof result === 'object') {
+      if (Array.isArray(result.content)) {
+        return result.content;
+      }
+      if (Array.isArray(result.result?.content)) {
+        return result.result.content;
+      }
+    }
+
+    return [];
+  };
+
+  const resolveToolId = (execution: ToolExecutionRecord): string => {
+    const resolvedId =
+      (typeof execution.metadata?.resolvedToolId === 'string'
+        ? execution.metadata.resolvedToolId
+        : '') || (typeof execution.toolName === 'string' ? execution.toolName : '');
+    return resolvedId.toLowerCase();
+  };
+
+  const isBrowserToolExecution = (execution: ToolExecutionRecord): boolean =>
+    resolveToolId(execution).includes('1p_browser_');
+
+  const isTerminalToolExecution = (execution: ToolExecutionRecord): boolean =>
+    resolveToolId(execution).includes('1p_terminal_');
+
+  const renderToolContentBlocks = (
+    contentItems: any[],
+    fallbackText: string | null
+  ): JSX.Element | null => {
+    if (!contentItems || contentItems.length === 0) {
+      if (!fallbackText) {
+        return null;
+      }
+      return (
+        <MarkdownRenderer
+          content={fallbackText}
+          className="prose prose-invert prose-sm max-w-none"
+          enableBreaks
+        />
+      );
+    }
+
+    const blocks: JSX.Element[] = [];
+
+    contentItems.forEach((item: any, index: number) => {
+      if (!item || typeof item !== 'object') {
+        return;
+      }
+
+      if (item.type === 'text' && typeof item.text === 'string') {
+        blocks.push(
+          <MarkdownRenderer
+            key={`tool-content-text-${index}`}
+            content={item.text}
+            className="prose prose-invert prose-sm max-w-none"
+            enableBreaks
+          />
+        );
+        return;
+      }
+
+      if (
+        item.type === 'image' &&
+        typeof item.data === 'string' &&
+        typeof item.mimeType === 'string'
+      ) {
+        const imageSrc = `data:${item.mimeType};base64,${item.data}`;
+        blocks.push(
+          <div key={`tool-content-image-${index}`} className="flex flex-col gap-2">
+            <span className="text-xs uppercase tracking-wide text-slate-400">Screenshot</span>
+            <img
+              src={imageSrc}
+              alt="Browser screenshot"
+              className="max-h-[28rem] w-full rounded-lg border border-slate-700/60 bg-slate-950/40 object-contain"
+              loading="lazy"
+            />
+            {item._meta?.screenshotPath ? (
+              <span className="text-[11px] text-slate-500 break-all">
+                {String(item._meta.screenshotPath)}
+              </span>
+            ) : null}
+          </div>
+        );
+        return;
+      }
+
+      if (item.type === 'resource' && item.resource && typeof item.resource === 'object') {
+        const resource = item.resource as { mimeType?: string; blob?: string; uri?: string };
+        if (
+          typeof resource.mimeType === 'string' &&
+          resource.mimeType.startsWith('video/') &&
+          typeof resource.blob === 'string'
+        ) {
+          const videoSrc = `data:${resource.mimeType};base64,${resource.blob}`;
+          blocks.push(
+            <div key={`tool-content-video-${index}`} className="flex flex-col gap-2">
+              <span className="text-xs uppercase tracking-wide text-slate-400">Recording</span>
+              <video
+                controls
+                className="w-full rounded-lg border border-slate-700/60 bg-slate-950/40"
+              >
+                <source src={videoSrc} type={resource.mimeType} />
+                Your browser does not support the video element.
+              </video>
+              {resource.uri ? (
+                <span className="text-[11px] text-slate-500 break-all">
+                  Saved to: {resource.uri}
+                </span>
+              ) : null}
+            </div>
+          );
+          return;
+        }
+      }
+    });
+
+    if (blocks.length === 0) {
+      if (!fallbackText) {
+        return null;
+      }
+      return (
+        <MarkdownRenderer
+          content={fallbackText}
+          className="prose prose-invert prose-sm max-w-none"
+          enableBreaks
+        />
+      );
+    }
+
+    return <div className="flex flex-col gap-4">{blocks}</div>;
+  };
+  const toolActivityScreens = useMemo<SessionScreenCard[]>(() => {
+    const screens: SessionScreenCard[] = [];
+
+    timelineItems.forEach(item => {
+      if (item.type !== 'tool') {
+        return;
+      }
+
+      const execution = item.data as ToolExecutionRecord;
+      const isBrowser = isBrowserToolExecution(execution);
+      const isTerminal = isTerminalToolExecution(execution);
+      if (!isBrowser && !isTerminal) {
+        return;
+      }
+
+      const timestamp =
+        item.timestamp instanceof Date ? item.timestamp : new Date(item.timestamp ?? Date.now());
+      const rawResultData = (execution as any).fullToolData || execution.result;
+      const description = getToolResultText(rawResultData);
+      const contentItems = getToolResultContentItems(rawResultData);
+
+      let imageMedia: SessionScreenMedia | undefined;
+      let videoMedia: SessionScreenMedia | undefined;
+
+      contentItems.forEach((contentItem: any) => {
+        if (
+          !imageMedia &&
+          contentItem?.type === 'image' &&
+          typeof contentItem.data === 'string' &&
+          typeof contentItem.mimeType === 'string'
+        ) {
+          imageMedia = {
+            kind: 'image',
+            src: `data:${contentItem.mimeType};base64,${contentItem.data}`,
+            mimeType: contentItem.mimeType,
+            label:
+              (typeof contentItem._meta?.screenshotPath === 'string'
+                ? contentItem._meta.screenshotPath
+                : execution.toolName) ?? undefined,
+          };
+        }
+
+        if (
+          !videoMedia &&
+          contentItem?.type === 'resource' &&
+          contentItem.resource &&
+          typeof contentItem.resource === 'object'
+        ) {
+          const resource = contentItem.resource as {
+            mimeType?: string;
+            blob?: string;
+            uri?: string;
+          };
+          if (
+            typeof resource.mimeType === 'string' &&
+            resource.mimeType.startsWith('video/') &&
+            typeof resource.blob === 'string'
+          ) {
+            videoMedia = {
+              kind: 'video',
+              src: `data:${resource.mimeType};base64,${resource.blob}`,
+              mimeType: resource.mimeType,
+              label: resource.uri || execution.toolName || undefined,
+            };
+          }
+        }
+      });
+
+      const isExecuting = Boolean((execution as any).metadata?.isExecuting);
+      const awaitingApproval = execution.approvalStatus === 'pending' || execution.requiresApproval;
+      const status: 'running' | 'pending' | 'done' | 'error' = execution.isError
+        ? 'error'
+        : isExecuting
+          ? 'running'
+          : awaitingApproval
+            ? 'pending'
+            : 'done';
+
+      screens.push(
+        normalizeExecutionToScreen(execution, {
+          status,
+          kind: isBrowser ? 'browser' : 'terminal',
+          timestamp,
+          description,
+          thumbnail: imageMedia ?? (videoMedia ? videoMedia : undefined),
+          media: videoMedia ?? imageMedia ?? undefined,
+        })
+      );
+    });
+
+    if (builderHighlights && builderHighlights.length > 0) {
+      builderHighlights.forEach(highlight => {
+        const timestamp = new Date(highlight.timestamp || Date.now());
+        const baseId =
+          (highlight.kind === 'agent'
+            ? highlight.agent?.id
+            : (highlight.tool as { id?: string } | undefined)?.id) ||
+          `highlight-${highlight.timestamp}`;
+        screens.push({
+          id: `builder-${highlight.kind}-${baseId}`,
+          title:
+            highlight.kind === 'agent'
+              ? highlight.agent?.name || 'Agent Proposal'
+              : highlight.tool?.name || 'Tool Proposal',
+          subtitle: highlight.changeType === 'created' ? 'New proposal' : 'Updated proposal',
+          kind: highlight.kind === 'agent' ? 'builder-agent' : 'builder-tool',
+          status: 'proposed',
+          timestamp,
+          description:
+            highlight.kind === 'agent'
+              ? highlight.agent?.description || null
+              : (highlight.tool?.description as string | undefined) || null,
+          builderHighlight: highlight,
+        });
+      });
+    }
+
+    screens.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
+    return screens;
+  }, [timelineItems, builderHighlights]);
+
+  useEffect(() => {
+    if (activeScreenId && !toolActivityScreens.some(screen => screen.id === activeScreenId)) {
+      setActiveScreenId(null);
+    }
+  }, [activeScreenId, toolActivityScreens]);
+
+  const handleSelectScreen = useCallback((id: string) => {
+    setActiveScreenId(prev => (prev === id ? prev : id));
+  }, []);
+
+  const handleClearActiveScreen = useCallback(() => {
+    setActiveScreenId(null);
+  }, []);
+
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
   const setCurrentView = usePageStore(state => state.setCurrentView);
 
@@ -803,6 +1091,8 @@ export function SessionViewerDialog({
       ? `${fullArgsJson.slice(0, 240)}${fullArgsJson.length > 240 ? '…' : ''}`
       : '';
     const rawResultData = (execution as any).fullToolData || execution.result;
+    const toolContentItems = getToolResultContentItems(rawResultData);
+    const renderedContentBlocks = renderToolContentBlocks(toolContentItems, resultPreview);
     const isRejected = execution.approvalStatus === 'rejected';
     const rejectionMessage = (() => {
       const result = execution.result as Record<string, unknown> | undefined;
@@ -843,6 +1133,9 @@ export function SessionViewerDialog({
       const { result } = execution;
       if (typeof result === 'string') {
         const trimmed = result.trim();
+        if (toolContentItems.length > 0) {
+          return true;
+        }
         return trimmed.length > 0 && trimmed.toUpperCase() !== 'PENDING_APPROVAL';
       }
       if (Array.isArray(result)) {
@@ -995,16 +1288,18 @@ export function SessionViewerDialog({
                       <pre className="max-h-60 overflow-x-auto overflow-y-auto whitespace-pre bg-slate-950/40 p-3 text-xs text-slate-200/80">
                         {JSON.stringify(rawResultData, null, 2)}
                       </pre>
+                    ) : isRejected ? (
+                      <span className="text-xs text-rose-300">
+                        {rejectionMessage ?? 'Tool execution was rejected by the user.'}
+                      </span>
+                    ) : renderedContentBlocks ? (
+                      renderedContentBlocks
                     ) : resultPreview ? (
                       <MarkdownRenderer
                         content={resultPreview}
                         className="prose prose-invert prose-sm max-w-none"
                         enableBreaks
                       />
-                    ) : isRejected ? (
-                      <span className="text-xs text-rose-300">
-                        {rejectionMessage ?? 'Tool execution was rejected by the user.'}
-                      </span>
                     ) : (
                       <span className="text-xs text-slate-500 italic">
                         No formatted content available. Switch to raw JSON to inspect the full
@@ -1028,6 +1323,10 @@ export function SessionViewerDialog({
                           ? `${rejectionMessage.slice(0, 360)}…`
                           : rejectionMessage
                         : 'Rejected'}
+                    </span>
+                  ) : toolContentItems.length > 0 ? (
+                    <span className="text-slate-400 italic">
+                      Result includes visual or multimedia content.
                     </span>
                   ) : (
                     <span className="text-slate-400 italic">No text result returned.</span>
@@ -1073,375 +1372,388 @@ export function SessionViewerDialog({
   const content = (
     <>
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-2 sm:p-4">
-        <div
-          className={`relative w-full ${builderType ? 'max-w-6xl' : 'max-w-4xl'} max-h-[95vh] sm:max-h-[90vh] ${builderType ? 'flex flex-col lg:flex-row lg:items-stretch gap-2 sm:gap-4' : ''}`}
-        >
-          {/* Main Dialog */}
-          <div
-            className={`bg-slate-900 rounded-2xl shadow-2xl border border-slate-700 flex flex-col overflow-hidden ${builderType ? 'order-1 lg:order-2 flex-1 min-h-0' : 'w-full max-h-[95vh] sm:max-h-[90vh]'}`}
-          >
-            {/* Header */}
-            <div className="p-4 sm:p-6 border-b border-slate-700 flex-shrink-0">
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                <div className="flex-1 min-w-0">
-                  <h2 className="text-xl font-semibold text-white truncate">{session.title}</h2>
-                  <div className="mt-1 text-xs text-slate-500 flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-slate-400">Session ID: {session.id}</span>
-                    <span>•</span>
-                    <span>{formatTimestamp(session.startTime)}</span>
-                  </div>
-                  <div className="flex items-center gap-3 mt-3 text-sm text-slate-400">
-                    <button
-                      onClick={handleAgentClick}
-                      className="text-blue-400 hover:text-blue-300 hover:underline transition-colors"
-                    >
-                      {session.agentName}
-                    </button>
-                    <span>•</span>
-                    <div className="flex items-center gap-1.5">
-                      {getProviderIcon(providerLabel)}
-                      <span className="capitalize">{providerLabel}</span>
+        <div className="relative w-full max-w-7xl max-h-[95vh] sm:max-h-[90vh]">
+          <div className="flex h-full flex-col gap-3 lg:flex-row lg:items-start lg:gap-4">
+            <div className="flex-1 min-h-0">
+              <div className="bg-slate-900 rounded-2xl shadow-2xl border border-slate-700 flex h-full flex-col overflow-hidden">
+                {/* Header */}
+                <div className="p-4 sm:p-6 border-b border-slate-700 flex-shrink-0">
+                  <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                    <div className="flex-1 min-w-0">
+                      <h2 className="text-xl font-semibold text-white truncate">{session.title}</h2>
+                      <div className="mt-1 text-xs text-slate-500 flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-slate-400">Session ID: {session.id}</span>
+                        <span>•</span>
+                        <span>{formatTimestamp(session.startTime)}</span>
+                      </div>
+                      <div className="flex items-center gap-3 mt-3 text-sm text-slate-400">
+                        <button
+                          onClick={handleAgentClick}
+                          className="text-blue-400 hover:text-blue-300 hover:underline transition-colors"
+                        >
+                          {session.agentName}
+                        </button>
+                        <span>•</span>
+                        <div className="flex items-center gap-1.5">
+                          {getProviderIcon(providerLabel)}
+                          <span className="capitalize">{providerLabel}</span>
+                        </div>
+                        <span>•</span>
+                        <span className="capitalize">{modelLabel}</span>
+                      </div>
                     </div>
-                    <span>•</span>
-                    <span className="capitalize">{modelLabel}</span>
-                  </div>
-                </div>
-                <div className="flex w-full flex-col gap-3 lg:w-72 lg:flex-shrink-0 lg:items-end">
-                  <div className="flex justify-end gap-2">
-                    {!hideActionButtons &&
-                    showImproveAgentButton &&
-                    !isDefaultAgent &&
-                    onRequestAgentImprovement ? (
-                      <GradientButton
-                        onClick={() => {
-                          void Promise.resolve(
-                            onRequestAgentImprovement({
-                              additionalNotes: '',
-                              startDirectory: computedDefaultImproveStartDirectory || null,
-                            })
-                          ).catch(() => undefined);
-                        }}
-                        variant="secondary"
-                        size="sm"
-                        className="min-w-[110px]"
-                      >
-                        <span className="inline-flex items-center gap-2">
-                          <Sparkles size={16} />
-                          <span>Enhance</span>
-                        </span>
-                      </GradientButton>
-                    ) : null}
-                    {!hideActionButtons && (
-                      <button
-                        type="button"
-                        onClick={() => setIsExportDialogOpen(true)}
-                        disabled={!exportJson}
-                        className={`inline-flex items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-800/40 px-3 py-2 text-xs font-semibold text-slate-200 transition-colors ${
-                          exportJson
-                            ? 'hover:bg-slate-800/70 focus:outline-none focus:ring-2 focus:ring-blue-500/40'
-                            : 'opacity-40 cursor-not-allowed'
-                        }`}
-                      >
-                        <Download size={16} />
-                        <span className="hidden sm:inline">Export</span>
-                      </button>
-                    )}
-                    <button
-                      onClick={onClose}
-                      className="p-2 rounded-lg hover:bg-slate-800 transition-colors"
-                      aria-label="Close"
-                    >
-                      <X size={20} className="text-slate-400" />
-                    </button>
-                  </div>
-                  {enhancementSummary ? (
-                    <EnhancementSummaryCard
-                      title={enhancementSummary.title ?? 'Enhancing Agent'}
-                      name={enhancementSummary.name}
-                      version={enhancementSummary.version}
-                      description={enhancementSummary.description}
-                      updatedAt={enhancementSummary.updatedAt}
-                      recentVersion={enhancementSummary.recentVersion}
-                      recentUpdateAt={enhancementSummary.recentUpdateAt}
-                      className="w-full"
-                    />
-                  ) : null}
-                </div>
-              </div>
-            </div>
-
-            {/* Content */}
-            <div
-              ref={scrollContainerRef}
-              className="flex-1 overflow-y-auto p-4 sm:p-6 min-h-0"
-              style={{
-                WebkitOverflowScrolling: 'touch',
-                backfaceVisibility: 'hidden',
-                transform: 'translateZ(0)',
-                willChange: 'transform',
-              }}
-            >
-              {/* System Prompt Section - Always show at top if present */}
-              {systemPrompt && (
-                <div className="flex justify-end mb-4">
-                  <div className="w-2/3 p-4 rounded-lg bg-slate-700/30 border border-slate-600/40">
-                    <div className="flex items-center gap-2 mb-2">
-                      <MessageCircle size={14} className="text-slate-400" />
-                      <span className="text-xs font-semibold uppercase text-slate-300">
-                        System Prompt
-                      </span>
-                    </div>
-                    <div className="text-sm text-slate-200 max-h-[10rem] overflow-y-auto leading-relaxed whitespace-pre-wrap">
-                      <MarkdownRenderer
-                        content={systemPrompt}
-                        className="text-sm text-slate-200 prose prose-invert prose-sm max-w-none"
-                        enableBreaks
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {delegationState && (
-                <div className="flex justify-start mb-4">
-                  <div
-                    className={`w-2/3 p-4 rounded-lg border flex items-center gap-3 ${
-                      delegationState.status === 'running'
-                        ? 'border-amber-400/40 bg-amber-500/10 text-amber-200'
-                        : 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200'
-                    }`}
-                  >
-                    <Bot
-                      size={16}
-                      className={
-                        delegationState.status === 'running' ? 'text-amber-300' : 'text-emerald-300'
-                      }
-                    />
-                    <div className="flex flex-col">
-                      <span className="text-sm font-semibold">
-                        {delegationState.status === 'running'
-                          ? 'Delegating to'
-                          : 'Delegation completed by'}{' '}
-                        {delegationState.targetAgentName}
-                      </span>
-                      <span className="text-xs opacity-80">
-                        {delegationState.status === 'running'
-                          ? 'Awaiting delegated agent results…'
-                          : 'Results received. Original agent resuming.'}
-                      </span>
-                      {delegationState.delegatedChatId && (
-                        <span className="text-[11px] opacity-70 font-mono">
-                          Chat ID: {delegationState.delegatedChatId}
-                        </span>
-                      )}
-                    </div>
-                    {delegationState.status === 'running' ? (
-                      <span className="ml-auto flex gap-1">
-                        <span className="w-2 h-2 rounded-full bg-amber-300 animate-ping" />
-                        <span
-                          className="w-2 h-2 rounded-full bg-amber-300 animate-ping"
-                          style={{ animationDelay: '150ms' }}
+                    <div className="flex w-full flex-col gap-3 lg:w-72 lg:flex-shrink-0 lg:items-end">
+                      <div className="flex justify-end gap-2">
+                        {!hideActionButtons &&
+                        showImproveAgentButton &&
+                        !isDefaultAgent &&
+                        onRequestAgentImprovement ? (
+                          <GradientButton
+                            onClick={() => {
+                              void Promise.resolve(
+                                onRequestAgentImprovement({
+                                  additionalNotes: '',
+                                  startDirectory: computedDefaultImproveStartDirectory || null,
+                                })
+                              ).catch(() => undefined);
+                            }}
+                            variant="secondary"
+                            size="sm"
+                            className="min-w-[110px]"
+                          >
+                            <span className="inline-flex items-center gap-2">
+                              <Sparkles size={16} />
+                              <span>Enhance</span>
+                            </span>
+                          </GradientButton>
+                        ) : null}
+                        {!hideActionButtons && (
+                          <button
+                            type="button"
+                            onClick={() => setIsExportDialogOpen(true)}
+                            disabled={!exportJson}
+                            className={`inline-flex items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-800/40 px-3 py-2 text-xs font-semibold text-slate-200 transition-colors ${
+                              exportJson
+                                ? 'hover:bg-slate-800/70 focus:outline-none focus:ring-2 focus:ring-blue-500/40'
+                                : 'opacity-40 cursor-not-allowed'
+                            }`}
+                          >
+                            <Download size={16} />
+                            <span className="hidden sm:inline">Export</span>
+                          </button>
+                        )}
+                        <button
+                          onClick={onClose}
+                          className="p-2 rounded-lg hover:bg-slate-800 transition-colors"
+                          aria-label="Close"
+                        >
+                          <X size={20} className="text-slate-400" />
+                        </button>
+                      </div>
+                      {enhancementSummary ? (
+                        <EnhancementSummaryCard
+                          title={enhancementSummary.title ?? 'Enhancing Agent'}
+                          name={enhancementSummary.name}
+                          version={enhancementSummary.version}
+                          description={enhancementSummary.description}
+                          updatedAt={enhancementSummary.updatedAt}
+                          recentVersion={enhancementSummary.recentVersion}
+                          recentUpdateAt={enhancementSummary.recentUpdateAt}
+                          className="w-full"
                         />
-                        <span
-                          className="w-2 h-2 rounded-full bg-amber-300 animate-ping"
-                          style={{ animationDelay: '300ms' }}
-                        />
-                      </span>
-                    ) : (
-                      <span className="ml-auto text-emerald-300">✓</span>
-                    )}
+                      ) : null}
+                    </div>
                   </div>
                 </div>
-              )}
 
-              {filteredTimeline.length > 0 ? (
-                <>
-                  <div>
-                    {filteredTimeline.map((item, index) => {
-                      const itemKey =
-                        item.type === 'message'
-                          ? `message-${index}-${item.timestamp.getTime()}`
-                          : `tool-${index}-${item.timestamp.getTime()}`;
-
-                      return <div key={itemKey}>{renderTimelineItem(item, index)}</div>;
-                    })}
-                  </div>
-
-                  {isStreaming && !pendingToolApproval && (
-                    <div className="flex justify-start mt-4">
-                      <div className="w-2/3 p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-                        <div className="flex items-center gap-2">
-                          <Bot size={14} className="text-emerald-400" />
-                          <span className="text-xs font-semibold uppercase text-emerald-300">
-                            {session.agentName}
+                {/* Content */}
+                <div
+                  ref={scrollContainerRef}
+                  className="flex-1 overflow-y-auto p-4 sm:p-6 min-h-0"
+                  style={{
+                    WebkitOverflowScrolling: 'touch',
+                    backfaceVisibility: 'hidden',
+                    transform: 'translateZ(0)',
+                    willChange: 'transform',
+                  }}
+                >
+                  {/* System Prompt Section - Always show at top if present */}
+                  {systemPrompt && (
+                    <div className="flex justify-end mb-4">
+                      <div className="w-2/3 p-4 rounded-lg bg-slate-700/30 border border-slate-600/40">
+                        <div className="flex items-center gap-2 mb-2">
+                          <MessageCircle size={14} className="text-slate-400" />
+                          <span className="text-xs font-semibold uppercase text-slate-300">
+                            System Prompt
                           </span>
-                          <span className="text-xs text-emerald-200/80">thinking…</span>
-                          <span className="flex gap-1 ml-auto">
-                            <span
-                              className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
-                              style={{ animationDelay: '0ms' }}
-                            />
-                            <span
-                              className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
-                              style={{ animationDelay: '150ms' }}
-                            />
-                            <span
-                              className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
-                              style={{ animationDelay: '300ms' }}
-                            />
-                          </span>
+                        </div>
+                        <div className="text-sm text-slate-200 max-h-[10rem] overflow-y-auto leading-relaxed whitespace-pre-wrap">
+                          <MarkdownRenderer
+                            content={systemPrompt}
+                            className="text-sm text-slate-200 prose prose-invert prose-sm max-w-none"
+                            enableBreaks
+                          />
                         </div>
                       </div>
                     </div>
                   )}
-                </>
-              ) : (
-                <div className="text-center py-12 text-slate-400">
-                  <MessageCircle size={48} className="mx-auto mb-4 opacity-50" />
-                  <p>No messages or tool executions recorded for this session.</p>
-                </div>
-              )}
-            </div>
 
-            {onSendFollowUp && onFollowUpMessageChange && (
-              <div className="border-t border-slate-700 bg-slate-900/80 p-4 sm:p-6 flex-shrink-0 space-y-4">
-                {onFollowUpProviderChange && followUpProvider && (
-                  <div className="flex flex-col gap-2">
-                    <span className="text-xs font-semibold text-slate-300 uppercase tracking-wide">
-                      Provider
-                    </span>
-                    <div className="flex gap-2 flex-wrap">
-                      {followUpProviderOptions.map(option => (
+                  {delegationState && (
+                    <div className="flex justify-start mb-4">
+                      <div
+                        className={`w-2/3 p-4 rounded-lg border flex items-center gap-3 ${
+                          delegationState.status === 'running'
+                            ? 'border-amber-400/40 bg-amber-500/10 text-amber-200'
+                            : 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200'
+                        }`}
+                      >
+                        <Bot
+                          size={16}
+                          className={
+                            delegationState.status === 'running'
+                              ? 'text-amber-300'
+                              : 'text-emerald-300'
+                          }
+                        />
+                        <div className="flex flex-col">
+                          <span className="text-sm font-semibold">
+                            {delegationState.status === 'running'
+                              ? 'Delegating to'
+                              : 'Delegation completed by'}{' '}
+                            {delegationState.targetAgentName}
+                          </span>
+                          <span className="text-xs opacity-80">
+                            {delegationState.status === 'running'
+                              ? 'Awaiting delegated agent results…'
+                              : 'Results received. Original agent resuming.'}
+                          </span>
+                          {delegationState.delegatedChatId && (
+                            <span className="text-[11px] opacity-70 font-mono">
+                              Chat ID: {delegationState.delegatedChatId}
+                            </span>
+                          )}
+                        </div>
+                        {delegationState.status === 'running' ? (
+                          <span className="ml-auto flex gap-1">
+                            <span className="w-2 h-2 rounded-full bg-amber-300 animate-ping" />
+                            <span
+                              className="w-2 h-2 rounded-full bg-amber-300 animate-ping"
+                              style={{ animationDelay: '150ms' }}
+                            />
+                            <span
+                              className="w-2 h-2 rounded-full bg-amber-300 animate-ping"
+                              style={{ animationDelay: '300ms' }}
+                            />
+                          </span>
+                        ) : (
+                          <span className="ml-auto text-emerald-300">✓</span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {filteredTimeline.length > 0 ? (
+                    <>
+                      <div>
+                        {filteredTimeline.map((item, index) => {
+                          const itemKey =
+                            item.type === 'message'
+                              ? `message-${index}-${item.timestamp.getTime()}`
+                              : `tool-${index}-${item.timestamp.getTime()}`;
+
+                          return <div key={itemKey}>{renderTimelineItem(item, index)}</div>;
+                        })}
+                      </div>
+
+                      {isStreaming && !pendingToolApproval && (
+                        <div className="flex justify-start mt-4">
+                          <div className="w-2/3 p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
+                            <div className="flex items-center gap-2">
+                              <Bot size={14} className="text-emerald-400" />
+                              <span className="text-xs font-semibold uppercase text-emerald-300">
+                                {session.agentName}
+                              </span>
+                              <span className="text-xs text-emerald-200/80">thinking…</span>
+                              <span className="flex gap-1 ml-auto">
+                                <span
+                                  className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
+                                  style={{ animationDelay: '0ms' }}
+                                />
+                                <span
+                                  className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
+                                  style={{ animationDelay: '150ms' }}
+                                />
+                                <span
+                                  className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
+                                  style={{ animationDelay: '300ms' }}
+                                />
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="text-center py-12 text-slate-400">
+                      <MessageCircle size={48} className="mx-auto mb-4 opacity-50" />
+                      <p>No messages or tool executions recorded for this session.</p>
+                    </div>
+                  )}
+                </div>
+
+                {onSendFollowUp && onFollowUpMessageChange && (
+                  <div className="border-t border-slate-700 bg-slate-900/80 p-4 sm:p-6 flex-shrink-0 space-y-4">
+                    {onFollowUpProviderChange && followUpProvider && (
+                      <div className="flex flex-col gap-2">
+                        <span className="text-xs font-semibold text-slate-300 uppercase tracking-wide">
+                          Provider
+                        </span>
+                        <div className="flex gap-2 flex-wrap">
+                          {followUpProviderOptions.map(option => (
+                            <button
+                              key={option.value}
+                              onClick={() => onFollowUpProviderChange(option.value)}
+                              className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
+                                followUpProvider === option.value
+                                  ? 'border-blue-400/70 bg-blue-500/20 text-blue-100 shadow-[0_0_14px_rgba(59,130,246,0.25)]'
+                                  : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:border-blue-400/40 hover:text-blue-100'
+                              }`}
+                              disabled={isSendingFollowUp || isStreaming}
+                              type="button"
+                            >
+                              {option.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-2">
+                      {showUnsafeMessageWarning && (
+                        <div className="px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-lg">
+                          <p className="text-xs text-amber-200/90">
+                            Please confirm that you are okay with sending this data to{' '}
+                            {followUpProvider === 'claude' ? 'Anthropic' : 'OpenAI'} before sending.
+                          </p>
+                        </div>
+                      )}
+                      <div className="relative">
+                        <textarea
+                          value={followUpMessage}
+                          onChange={event => onFollowUpMessageChange(event.target.value)}
+                          placeholder={placeholderText}
+                          className="w-full h-20 sm:h-28 pr-24 pl-4 py-3 bg-slate-800/60 border border-slate-600/50 rounded-lg text-slate-200 placeholder-slate-400/60 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
+                        />
+                        {/* Hidden file input for attachments */}
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          onChange={handleFileSelect}
+                          className="hidden"
+                          accept="*/*"
+                        />
+                        {/* Attachment button (bottom left) */}
                         <button
-                          key={option.value}
-                          onClick={() => onFollowUpProviderChange(option.value)}
-                          className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
-                            followUpProvider === option.value
-                              ? 'border-blue-400/70 bg-blue-500/20 text-blue-100 shadow-[0_0_14px_rgba(59,130,246,0.25)]'
-                              : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:border-blue-400/40 hover:text-blue-100'
-                          }`}
+                          onClick={handleAttachmentClick}
                           disabled={isSendingFollowUp || isStreaming}
+                          className="absolute bottom-4 left-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-700/60 text-slate-300 hover:bg-slate-600/80 hover:text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                           type="button"
+                          aria-label="Attach file"
+                          title="Attach file"
                         >
-                          {option.label}
+                          <Paperclip size={16} />
                         </button>
-                      ))}
+                        {onAbort ? (
+                          <button
+                            onClick={onAbort}
+                            className="absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
+                            type="button"
+                            aria-label="Terminate request"
+                          >
+                            <span className="h-3 w-3 rounded-sm bg-white" />
+                          </button>
+                        ) : (
+                          <>
+                            {/* Microphone button (to the left of send button) */}
+                            <button
+                              onClick={handleMicrophoneClick}
+                              disabled={
+                                isSendingFollowUp || isStreaming || recordingState === 'processing'
+                              }
+                              className={`absolute bottom-4 right-14 inline-flex h-9 w-9 items-center justify-center rounded-full transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+                                recordingState === 'recording'
+                                  ? 'bg-red-600 text-white animate-pulse shadow-[0_0_20px_rgba(220,38,38,0.5)]'
+                                  : 'bg-slate-700/60 text-slate-300 hover:bg-slate-600/80 hover:text-white'
+                              }`}
+                              type="button"
+                              aria-label={
+                                recordingState === 'recording'
+                                  ? 'Stop recording'
+                                  : 'Start voice input'
+                              }
+                              title={
+                                recordingState === 'recording'
+                                  ? 'Stop recording'
+                                  : 'Start voice input'
+                              }
+                            >
+                              {recordingState === 'recording' ? (
+                                <Square size={16} />
+                              ) : (
+                                <Mic size={16} />
+                              )}
+                            </button>
+                            {/* Send button */}
+                            <button
+                              onClick={handleSendClick}
+                              disabled={followUpDisabled}
+                              className={`absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
+                                followUpDisabled
+                                  ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
+                                  : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-900 ring-sky-300/60 animate-pulse-glow'
+                              }`}
+                              type="button"
+                              aria-label="Send follow-up"
+                            >
+                              <Send size={16} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                      {followUpHelperText && (
+                        <p className="text-xs text-slate-400">{followUpHelperText}</p>
+                      )}
                     </div>
                   </div>
                 )}
-
-                <div className="space-y-2">
-                  {showUnsafeMessageWarning && (
-                    <div className="px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-lg">
-                      <p className="text-xs text-amber-200/90">
-                        Please confirm that you are okay with sending this data to{' '}
-                        {followUpProvider === 'claude' ? 'Anthropic' : 'OpenAI'} before sending.
-                      </p>
-                    </div>
-                  )}
-                  <div className="relative">
-                    <textarea
-                      value={followUpMessage}
-                      onChange={event => onFollowUpMessageChange(event.target.value)}
-                      placeholder={placeholderText}
-                      className="w-full h-20 sm:h-28 pr-24 pl-4 py-3 bg-slate-800/60 border border-slate-600/50 rounded-lg text-slate-200 placeholder-slate-400/60 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
-                    />
-                    {/* Hidden file input for attachments */}
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      onChange={handleFileSelect}
-                      className="hidden"
-                      accept="*/*"
-                    />
-                    {/* Attachment button (bottom left) */}
-                    <button
-                      onClick={handleAttachmentClick}
-                      disabled={isSendingFollowUp || isStreaming}
-                      className="absolute bottom-4 left-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-700/60 text-slate-300 hover:bg-slate-600/80 hover:text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                      type="button"
-                      aria-label="Attach file"
-                      title="Attach file"
-                    >
-                      <Paperclip size={16} />
-                    </button>
-                    {onAbort ? (
-                      <button
-                        onClick={onAbort}
-                        className="absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
-                        type="button"
-                        aria-label="Terminate request"
-                      >
-                        <span className="h-3 w-3 rounded-sm bg-white" />
-                      </button>
-                    ) : (
-                      <>
-                        {/* Microphone button (to the left of send button) */}
-                        <button
-                          onClick={handleMicrophoneClick}
-                          disabled={
-                            isSendingFollowUp || isStreaming || recordingState === 'processing'
-                          }
-                          className={`absolute bottom-4 right-14 inline-flex h-9 w-9 items-center justify-center rounded-full transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
-                            recordingState === 'recording'
-                              ? 'bg-red-600 text-white animate-pulse shadow-[0_0_20px_rgba(220,38,38,0.5)]'
-                              : 'bg-slate-700/60 text-slate-300 hover:bg-slate-600/80 hover:text-white'
-                          }`}
-                          type="button"
-                          aria-label={
-                            recordingState === 'recording' ? 'Stop recording' : 'Start voice input'
-                          }
-                          title={
-                            recordingState === 'recording' ? 'Stop recording' : 'Start voice input'
-                          }
-                        >
-                          {recordingState === 'recording' ? (
-                            <Square size={16} />
-                          ) : (
-                            <Mic size={16} />
-                          )}
-                        </button>
-                        {/* Send button */}
-                        <button
-                          onClick={handleSendClick}
-                          disabled={followUpDisabled}
-                          className={`absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
-                            followUpDisabled
-                              ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
-                              : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-900 ring-sky-300/60 animate-pulse-glow'
-                          }`}
-                          type="button"
-                          aria-label="Send follow-up"
-                        >
-                          <Send size={16} />
-                        </button>
-                      </>
-                    )}
-                  </div>
-                  {followUpHelperText && (
-                    <p className="text-xs text-slate-400">{followUpHelperText}</p>
-                  )}
-                </div>
               </div>
-            )}
-          </div>
-
-          {/* Live Test Panel */}
-          {shouldShowLiveTestPanel && (
-            <div className="order-2 lg:order-1 w-full lg:w-[320px] xl:w-[360px] flex-shrink-0 max-h-[40vh] lg:max-h-none overflow-hidden">
-              <LiveTestPanel
-                highlights={builderHighlights}
-                isLoading={builderSyncing}
-                onTestTool={onTestTool}
-                onTestAgent={onTestAgent}
-                fallbackExamplePhrases={examplePhrases}
-                delegationConnections={delegationConnections}
-                currentSessionId={currentSessionId}
-                onNavigateToSession={onNavigateToSession}
-                onClose={onClose}
-              />
             </div>
-          )}
+            <div className="flex w-full flex-col gap-3 lg:w-[320px] xl:w-[360px] lg:h-full lg:min-h-0">
+              <div className="flex-1 min-h-0">
+                <ToolActivityPanel
+                  screens={toolActivityScreens}
+                  activeScreenId={activeScreenId}
+                  onSelectScreen={handleSelectScreen}
+                  onClearActive={handleClearActiveScreen}
+                />
+              </div>
+              {shouldShowLiveTestPanel ? (
+                <div className="flex-shrink-0 rounded-2xl border border-slate-700 bg-slate-900/85 p-2">
+                  <LiveTestPanel
+                    highlights={builderHighlights}
+                    isLoading={builderSyncing}
+                    onTestTool={onTestTool}
+                    onTestAgent={onTestAgent}
+                    fallbackExamplePhrases={examplePhrases}
+                    delegationConnections={delegationConnections}
+                    currentSessionId={currentSessionId}
+                    onNavigateToSession={onNavigateToSession}
+                    onClose={onClose}
+                  />
+                </div>
+              ) : null}
+            </div>
+          </div>
         </div>
       </div>
       <Dialog

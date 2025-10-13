@@ -388,6 +388,9 @@ export class ProviderInvocationService {
 
     const adapter = this.getProviderAdapter(provider);
     const sanitized = adapter.sanitizeArgs(providerArgs, prompt);
+    if (requirement.useContainer && provider === 'claude') {
+      sanitized.cliArgs = this.removeInsecureClaudeArgsForContainer(sanitized.cliArgs);
+    }
     const commandSpec = adapter.getCommandSpec(requirement.useContainer, nodeExecutable, sanitized);
     const { commandExecutable, commandArgs } = commandSpec;
     const isInteractive = sanitized.isInteractive;

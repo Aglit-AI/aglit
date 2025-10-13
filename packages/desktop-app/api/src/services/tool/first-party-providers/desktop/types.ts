@@ -1,0 +1,92 @@
+import { CallToolResult } from '@aglit-ai/types';
+
+/**
+ * Desktop tool interface - extends base tool with desktop-specific properties
+ */
+export interface DesktopTool {
+  id: string;
+  name: string;
+  displayName?: string;
+  description: string;
+  shortDescription?: string;
+  categories: string[];
+  providerId: string;
+  requiredApp?: string;
+  autoExecute: boolean;
+  inputSchema: {
+    type: 'object';
+    properties: Record<string, any>;
+    required?: string[];
+  };
+  validateArgs?: (args: any) => void;
+  execute(args: any): Promise<CallToolResult>;
+}
+
+/**
+ * Recording state for active screen recordings
+ */
+export interface RecordingState {
+  sessionId: string;
+  pid: number;
+  startTime: number;
+  outputPath: string;
+  display?: number;
+}
+
+/**
+ * Display information
+ */
+export interface DisplayInfo {
+  id: number;
+  resolution: string;
+  primary: boolean;
+  bounds: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+}
+
+/**
+ * Click types supported
+ */
+export type ClickType = 'left' | 'right' | 'double';
+
+/**
+ * Screenshot format options
+ */
+export type ScreenshotFormat = 'png' | 'jpg' | 'pdf';
+
+/**
+ * Region for partial screenshot
+ */
+export interface ScreenshotRegion {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Coordinate validation result
+ */
+export interface CoordinateValidation {
+  valid: boolean;
+  reason?: string;
+  suggestedBounds?: {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+  };
+}
+
+/**
+ * Desktop execution context
+ */
+export interface DesktopExecutionContext {
+  sessionId?: string;
+  agentId?: string;
+  workingDirectory?: string;
+}
