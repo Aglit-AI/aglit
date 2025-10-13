@@ -1113,12 +1113,10 @@ export function SessionViewerDialog({
       });
   }, [liveStreams]);
 
-  const filteredToolScreens = useMemo<SessionScreenCard[]>(() => {
-    if (liveStreamScreens.length === 0) {
-      return toolActivityScreens;
-    }
-    return toolActivityScreens.filter(screen => screen.kind !== 'browser');
-  }, [toolActivityScreens, liveStreamScreens]);
+  const filteredToolScreens = useMemo<SessionScreenCard[]>(
+    () => toolActivityScreens.filter(screen => screen.kind !== 'browser'),
+    [toolActivityScreens]
+  );
 
   useEffect(() => {
     if (activeScreenId && !filteredToolScreens.some(screen => screen.id === activeScreenId)) {
@@ -2079,7 +2077,11 @@ export function SessionViewerDialog({
                   onOpen={handleOpenLiveStream}
                   onClose={onCloseStream ? handleCloseLiveStream : undefined}
                 />
-              ) : null}
+              ) : (
+                <div className="flex h-48 items-center justify-center rounded-2xl border border-slate-700 bg-slate-900/80 text-center text-xs text-slate-400">
+                  Live browser stream will appear here when the agent launches a browser session.
+                </div>
+              )}
               {filteredToolScreens.length > 0 ? (
                 <div className="flex-1 min-h-0">
                   <ToolActivityPanel

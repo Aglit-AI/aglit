@@ -35,6 +35,9 @@ export interface SessionScreenCard {
   media?: SessionScreenMedia;
   rawExecution?: ToolExecutionRecord;
   builderHighlight?: BuilderHighlight;
+  streamId?: string;
+  isLive?: boolean;
+  lastUpdatedAt?: number;
 }
 
 interface ToolActivityPanelProps {

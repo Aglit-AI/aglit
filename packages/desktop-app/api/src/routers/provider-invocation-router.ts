@@ -1631,7 +1631,7 @@ export function createProviderInvocationRouter(
                   effectiveProvider,
                   event,
                   {
-                    sessionId: sessionToUse,
+                    sessionId: actualSessionId,
                     safeWrite,
                     logAssistantMessage,
                     appendAssistantOutput,
