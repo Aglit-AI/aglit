@@ -3,6 +3,12 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { PathManager } from '@aglit-ai/types';
+import {
+  CONTAINER_CODEX_CONFIG_DIR,
+  CONTAINER_CODEX_HOME_DIR,
+  CONTAINER_CODEX_USER,
+  CONTAINER_CODEX_USER_HOME_DIR,
+} from '../../core/container-paths';
 import type {
   ProviderAdapter,
   SanitizedArgs,
@@ -17,6 +23,74 @@ import type { ProviderIdentifier } from '../provider-invocation-service';
 function ensureFileWithContent(target: string, content: string) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, content, 'utf8');
+}
+
+const CODEX_OWNER = `${CONTAINER_CODEX_USER}:${CONTAINER_CODEX_USER}`;
+
+const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\''`)}'`;
+
+function runCodexRootScript(
+  runtime: 'podman' | 'docker',
+  containerId: string,
+  script: string,
+  input?: string | Buffer
+): void {
+  execSync(`${runtime} exec --user 0:0 ${containerId} /bin/sh -lc ${JSON.stringify(script)}`, {
+    input,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+}
+
+function writeSecureCodexFile(
+  runtime: 'podman' | 'docker',
+  containerId: string,
+  targetPath: string,
+  content: string | Buffer,
+  mode: string = '600'
+): void {
+  const dir = path.posix.dirname(targetPath);
+  const buffer = typeof content === 'string' ? Buffer.from(content, 'utf8') : content;
+  const base64Content = Buffer.from(`${buffer.toString('base64')}\n`, 'utf8');
+
+  const prepareDirScript = [
+    'set -e',
+    'umask 077',
+    `mkdir -p ${shellQuote(dir)}`,
+    `chown ${CODEX_OWNER} ${shellQuote(dir)} || true`,
+    `chmod 700 ${shellQuote(dir)} || true`,
+  ].join(' && ');
+
+  runCodexRootScript(runtime, containerId, prepareDirScript);
+
+  const writeCmd = `${runtime} exec -i ${containerId} sh -c 'umask 077; base64 -d > ${shellQuote(
+    `${targetPath}.tmp`
+  )}'`;
+  execSync(writeCmd, {
+    input: base64Content,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+
+  const finalizeScript = [
+    `chown ${CODEX_OWNER} ${shellQuote(`${targetPath}.tmp`)} || true`,
+    `chmod ${mode} ${shellQuote(`${targetPath}.tmp`)}`,
+    `mv ${shellQuote(`${targetPath}.tmp`)} ${shellQuote(targetPath)}`,
+  ].join(' && ');
+  runCodexRootScript(runtime, containerId, finalizeScript);
+}
+
+function secureCodexDirectory(
+  runtime: 'podman' | 'docker',
+  containerId: string,
+  directory: string
+): void {
+  const script = [
+    `if [ -d ${shellQuote(directory)} ]; then`,
+    `  chown -R ${CODEX_OWNER} ${shellQuote(directory)} || true`,
+    `  find ${shellQuote(directory)} -type d -exec chmod 700 {} +`,
+    `  find ${shellQuote(directory)} -type f -exec chmod 600 {} +`,
+    'fi',
+  ].join('; ');
+  runCodexRootScript(runtime, containerId, script);
 }
 
 /**
@@ -59,12 +133,19 @@ export class CodexAdapter implements ProviderAdapter {
     }
 
     const isInteractive = typeof prompt === 'undefined';
+    const shouldBypassSandbox = !sanitizedProviderArgs.some(
+      arg =>
+        arg === '--sandbox' ||
+        arg.startsWith('--sandbox=') ||
+        arg === '--dangerously-bypass-approvals-and-sandbox'
+    );
+
     const cliArgs = isInteractive
       ? [...sanitizedProviderArgs]
       : [
           'exec',
           '--skip-git-repo-check',
-          '--dangerously-bypass-approvals-and-sandbox',
+          ...(shouldBypassSandbox ? ['--dangerously-bypass-approvals-and-sandbox'] : []),
           '--experimental-json',
           ...sanitizedProviderArgs,
         ];
@@ -159,11 +240,16 @@ trust_level = "trusted"
   async copyCredentials(runtime: 'podman' | 'docker', containerId: string): Promise<void> {
     const hostAuthPath = path.join(os.homedir(), '.codex', 'auth.json');
     if (fs.existsSync(hostAuthPath)) {
-      const mkdirCmd = `${runtime} exec ${containerId} mkdir -p /root/.codex`;
-      const copyAuthCmd = `${runtime} cp "${hostAuthPath}" ${containerId}:/root/.codex/auth.json`;
       try {
-        execSync(mkdirCmd, { encoding: 'utf8' });
-        execSync(copyAuthCmd, { encoding: 'utf8' });
+        const buffer = fs.readFileSync(hostAuthPath);
+        writeSecureCodexFile(
+          runtime,
+          containerId,
+          path.posix.join(CONTAINER_CODEX_HOME_DIR, 'auth.json'),
+          buffer,
+          '600'
+        );
+        secureCodexDirectory(runtime, containerId, CONTAINER_CODEX_HOME_DIR);
         console.log(`✅ [CodexAdapter] Copied Codex auth.json to container`);
       } catch (copyError) {
         console.warn('⚠️  [CodexAdapter] Failed to copy auth.json (non-fatal):', copyError);
@@ -235,18 +321,23 @@ trust_level = "trusted"
     }
 
     // Write config to container using exec
-    const mkdirCmd = `${runtime} exec ${containerId} mkdir -p /root/.codex /root/.config/codex`;
-    const writeCmd1 = `${runtime} exec ${containerId} sh -c 'cat > /root/.codex/config.toml << "EOF"
-${configContent}
-EOF'`;
-    const writeCmd2 = `${runtime} exec ${containerId} sh -c 'cat > /root/.config/codex/config.toml << "EOF"
-${configContent}
-EOF'`;
-
     try {
-      execSync(mkdirCmd, { encoding: 'utf8' });
-      execSync(writeCmd1, { encoding: 'utf8' });
-      execSync(writeCmd2, { encoding: 'utf8' });
+      writeSecureCodexFile(
+        runtime,
+        containerId,
+        path.posix.join(CONTAINER_CODEX_HOME_DIR, 'config.toml'),
+        configContent,
+        '600'
+      );
+      writeSecureCodexFile(
+        runtime,
+        containerId,
+        path.posix.join(CONTAINER_CODEX_CONFIG_DIR, 'config.toml'),
+        configContent,
+        '600'
+      );
+      secureCodexDirectory(runtime, containerId, CONTAINER_CODEX_HOME_DIR);
+      secureCodexDirectory(runtime, containerId, CONTAINER_CODEX_CONFIG_DIR);
       console.log(`✅ [CodexAdapter] Successfully wrote Codex MCP config to container`);
 
       // Verify the bridge entry file exists in the container
@@ -289,9 +380,9 @@ EOF'`;
     const env: Record<string, string> = {};
 
     if (context.useContainer) {
-      env.CODEX_HOME = '/root/.codex';
-      env.XDG_CONFIG_HOME = '/root/.config';
-      env.CODEX_CONFIG_DIR = '/root/.config/codex';
+      env.CODEX_HOME = CONTAINER_CODEX_HOME_DIR;
+      env.XDG_CONFIG_HOME = path.posix.join(CONTAINER_CODEX_USER_HOME_DIR, '.config');
+      env.CODEX_CONFIG_DIR = CONTAINER_CODEX_CONFIG_DIR;
       env.CODEX_SESSION_PATH = context.containerSessionPath || '/workspace';
     } else {
       env.CODEX_SESSION_PATH = context.sessionPath;

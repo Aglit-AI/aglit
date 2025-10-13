@@ -12,12 +12,31 @@ export const CONTAINER_SANDBOX_BIN_DIR = path.posix.join(
   '.aglit-sandbox',
   'bin'
 );
-export const CONTAINER_CLAUDE_HOME_DIR = path.posix.join(CONTAINER_HOME_DIR, '.claude');
-export const CONTAINER_CLAUDE_CONFIG_PATH = path.posix.join(CONTAINER_HOME_DIR, '.claude.json');
-export const CONTAINER_ANTHROPIC_DIR = path.posix.join(CONTAINER_HOME_DIR, '.anthropic');
-export const CONTAINER_CODEX_HOME_DIR = path.posix.join(CONTAINER_HOME_DIR, '.codex');
+export const CONTAINER_CLAUDE_USER = 'claudecli';
+export const CONTAINER_CLAUDE_USER_HOME_DIR = path.posix.join('/home', CONTAINER_CLAUDE_USER);
+export const CONTAINER_CLAUDE_HOME_DIR = path.posix.join(CONTAINER_CLAUDE_USER_HOME_DIR, '.claude');
+export const CONTAINER_CLAUDE_CONFIG_PATH = path.posix.join(
+  CONTAINER_CLAUDE_USER_HOME_DIR,
+  '.claude.json'
+);
+export const CONTAINER_CLAUDE_CONFIG_DIR = path.posix.join(
+  CONTAINER_CLAUDE_USER_HOME_DIR,
+  '.config',
+  'claude'
+);
+export const CONTAINER_ANTHROPIC_DIR = path.posix.join(
+  CONTAINER_CLAUDE_USER_HOME_DIR,
+  '.anthropic'
+);
+export const CONTAINER_CODEX_USER = 'codexcli';
+export const CONTAINER_CODEX_USER_HOME_DIR = path.posix.join('/home', CONTAINER_CODEX_USER);
+export const CONTAINER_CODEX_HOME_DIR = path.posix.join(CONTAINER_CODEX_USER_HOME_DIR, '.codex');
 export const CONTAINER_CONFIG_ROOT_DIR = path.posix.join(CONTAINER_HOME_DIR, '.config');
-export const CONTAINER_CODEX_CONFIG_DIR = path.posix.join(CONTAINER_CONFIG_ROOT_DIR, 'codex');
+export const CONTAINER_CODEX_CONFIG_DIR = path.posix.join(
+  CONTAINER_CODEX_USER_HOME_DIR,
+  '.config',
+  'codex'
+);
 
 export interface SharedCliPaths {
   homeDir: string;

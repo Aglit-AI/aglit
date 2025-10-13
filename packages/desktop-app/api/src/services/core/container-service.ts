@@ -7,9 +7,15 @@ import { promisify } from 'util';
 
 import {
   CONTAINER_ANTHROPIC_DIR,
+  CONTAINER_CLAUDE_CONFIG_DIR,
   CONTAINER_CLAUDE_CONFIG_PATH,
   CONTAINER_CLAUDE_HOME_DIR,
+  CONTAINER_CLAUDE_USER,
+  CONTAINER_CLAUDE_USER_HOME_DIR,
   CONTAINER_CODEX_CONFIG_DIR,
+  CONTAINER_CODEX_HOME_DIR,
+  CONTAINER_CODEX_USER,
+  CONTAINER_CODEX_USER_HOME_DIR,
   CONTAINER_CONFIG_ROOT_DIR,
   CONTAINER_HOME_DIR,
   CONTAINER_SANDBOX_BIN_DIR,
@@ -35,7 +41,7 @@ export type ContainerRuntime = 'podman' | 'docker';
 
 // Bump this version whenever the container mount/config layout changes so pooled
 // containers are recycled automatically.
-const TERMINAL_CONTAINER_CONFIG_VERSION = '2025-01-10-aglit-writable-cli';
+const TERMINAL_CONTAINER_CONFIG_VERSION = '2025-01-17-provider-users';
 
 export interface ContainerUserContext {
   username: string;
@@ -153,35 +159,99 @@ export class PodmanContainerBackend implements ContainerBackend {
     extraPaths: string[] = []
   ): Promise<ContainerUserContext> {
     const context = this.buildContainerUserContext();
-    const directories = [
+    const baseDirectories = [
       CONTAINER_HOME_DIR,
       CONTAINER_SESSION_ROOT,
       CONTAINER_SANDBOX_BIN_DIR,
       CONTAINER_CONFIG_ROOT_DIR,
-      CONTAINER_CODEX_CONFIG_DIR,
-      CONTAINER_CLAUDE_HOME_DIR,
-      CONTAINER_ANTHROPIC_DIR,
       ...extraPaths,
     ]
       .map(dir => path.posix.normalize(dir))
       .filter(dir => dir.startsWith(CONTAINER_HOME_DIR));
 
-    const mkdirCommands = directories.map(dir => `mkdir -p ${shellQuote(dir)}`).join(' && ');
+    const providerDirectories: Array<{ dir: string; owner: string; mode: string }> = [
+      { dir: CONTAINER_CLAUDE_USER_HOME_DIR, owner: CONTAINER_CLAUDE_USER, mode: '700' },
+      {
+        dir: path.posix.join(CONTAINER_CLAUDE_USER_HOME_DIR, '.aglit-sandbox'),
+        owner: CONTAINER_CLAUDE_USER,
+        mode: '700',
+      },
+      {
+        dir: path.posix.join(CONTAINER_CLAUDE_USER_HOME_DIR, '.aglit-sandbox', 'bin'),
+        owner: CONTAINER_CLAUDE_USER,
+        mode: '700',
+      },
+      { dir: CONTAINER_CLAUDE_HOME_DIR, owner: CONTAINER_CLAUDE_USER, mode: '700' },
+      {
+        dir: path.posix.join(CONTAINER_CLAUDE_USER_HOME_DIR, '.config'),
+        owner: CONTAINER_CLAUDE_USER,
+        mode: '700',
+      },
+      { dir: CONTAINER_CLAUDE_CONFIG_DIR, owner: CONTAINER_CLAUDE_USER, mode: '700' },
+      { dir: CONTAINER_ANTHROPIC_DIR, owner: CONTAINER_CLAUDE_USER, mode: '700' },
+      { dir: CONTAINER_CODEX_USER_HOME_DIR, owner: CONTAINER_CODEX_USER, mode: '700' },
+      {
+        dir: path.posix.join(CONTAINER_CODEX_USER_HOME_DIR, '.aglit-sandbox'),
+        owner: CONTAINER_CODEX_USER,
+        mode: '700',
+      },
+      {
+        dir: path.posix.join(CONTAINER_CODEX_USER_HOME_DIR, '.aglit-sandbox', 'bin'),
+        owner: CONTAINER_CODEX_USER,
+        mode: '700',
+      },
+      { dir: CONTAINER_CODEX_HOME_DIR, owner: CONTAINER_CODEX_USER, mode: '700' },
+      {
+        dir: path.posix.join(CONTAINER_CODEX_USER_HOME_DIR, '.config'),
+        owner: CONTAINER_CODEX_USER,
+        mode: '700',
+      },
+      { dir: CONTAINER_CODEX_CONFIG_DIR, owner: CONTAINER_CODEX_USER, mode: '700' },
+    ];
 
-    const chownTargets = [...directories, CONTAINER_CLAUDE_CONFIG_PATH]
-      .map(dir => shellQuote(dir))
-      .join(' ');
+    const scriptParts: string[] = [
+      'set -e',
+      'umask 077',
+      'if ! command -v setfacl >/dev/null 2>&1; then apk add --no-cache acl >/dev/null 2>&1 || true; fi',
+      `if ! id -u ${CONTAINER_CLAUDE_USER} >/dev/null 2>&1; then adduser -D -h ${shellQuote(
+        CONTAINER_CLAUDE_USER_HOME_DIR
+      )} -s /bin/bash ${shellQuote(CONTAINER_CLAUDE_USER)}; fi`,
+      `if ! id -u ${CONTAINER_CODEX_USER} >/dev/null 2>&1; then adduser -D -h ${shellQuote(
+        CONTAINER_CODEX_USER_HOME_DIR
+      )} -s /bin/bash ${shellQuote(CONTAINER_CODEX_USER)}; fi`,
+    ];
 
-    const script = [
-      mkdirCommands,
-      `touch ${shellQuote(CONTAINER_CLAUDE_CONFIG_PATH)}`,
-      `chown ${context.userSpec} ${chownTargets} || true`,
-      `chmod 755 ${shellQuote(CONTAINER_HOME_DIR)} || true`,
-    ].join(' && ');
+    if (baseDirectories.length > 0) {
+      scriptParts.push(baseDirectories.map(dir => `mkdir -p ${shellQuote(dir)}`).join(' && '));
+      scriptParts.push(
+        baseDirectories
+          .map(dir => `chown ${context.userSpec} ${shellQuote(dir)} || true`)
+          .join(' && ')
+      );
+    }
+
+    for (const { dir, owner, mode } of providerDirectories) {
+      scriptParts.push(
+        [
+          `mkdir -p ${shellQuote(dir)}`,
+          `chown ${shellQuote(owner)}:${shellQuote(owner)} ${shellQuote(dir)} || true`,
+          `chmod ${mode} ${shellQuote(dir)} || true`,
+        ].join(' && ')
+      );
+    }
+
+    scriptParts.push(
+      `chown ${CONTAINER_CLAUDE_USER}:${CONTAINER_CLAUDE_USER} ${shellQuote(
+        path.posix.dirname(CONTAINER_CLAUDE_CONFIG_PATH)
+      )} || true`
+    );
+    scriptParts.push(`chmod 755 ${shellQuote(CONTAINER_HOME_DIR)} || true`);
 
     try {
       await execAsync(
-        `podman exec --user 0:0 ${containerId} /bin/sh -lc ${JSON.stringify(script)}`
+        `podman exec --user 0:0 ${containerId} /bin/sh -lc ${JSON.stringify(
+          scriptParts.join(' && ')
+        )}`
       );
     } catch (error) {
       console.warn(
@@ -640,6 +710,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     const projectSymlink = path.posix.join(sessionHome, 'project');
 
     const script = [
+      'umask 077',
       `mkdir -p ${shellQuote(sessionHome)}`,
       `chmod 700 ${shellQuote(sessionHome)}`,
       `if ! id -u ${username} >/dev/null 2>&1; then adduser -D -g '' -h ${shellQuote(sessionHome)} -s /bin/bash ${shellQuote(username)}; fi`,
@@ -649,6 +720,8 @@ export class PodmanContainerBackend implements ContainerBackend {
       `chmod -R 700 ${shellQuote(sandboxRoot)}`,
       `ln -sfn ${shellQuote(container.containerWorkspaceRoot)} ${shellQuote(projectSymlink)}`,
       `chown -h ${shellQuote(username)}:${shellQuote(username)} ${shellQuote(projectSymlink)} || true`,
+      `if command -v setfacl >/dev/null 2>&1; then setfacl -m u:${shellQuote(username)}:rwx ${shellQuote(sessionHome)} && setfacl -m u:${CONTAINER_CLAUDE_USER}:rwx ${shellQuote(sessionHome)} && setfacl -m u:${CONTAINER_CODEX_USER}:rwx ${shellQuote(sessionHome)} && setfacl -m d:u:${shellQuote(username)}:rwx ${shellQuote(sessionHome)} && setfacl -m d:u:${CONTAINER_CLAUDE_USER}:rwx ${shellQuote(sessionHome)} && setfacl -m d:u:${CONTAINER_CODEX_USER}:rwx ${shellQuote(sessionHome)}; fi`,
+      `if command -v setfacl >/dev/null 2>&1; then setfacl -R -m u:${shellQuote(username)}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m u:${CONTAINER_CLAUDE_USER}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m u:${CONTAINER_CODEX_USER}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m d:u:${shellQuote(username)}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m d:u:${CONTAINER_CLAUDE_USER}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m d:u:${CONTAINER_CODEX_USER}:rwx ${shellQuote(sandboxRoot)}; fi`,
     ].join(' && ');
 
     try {
