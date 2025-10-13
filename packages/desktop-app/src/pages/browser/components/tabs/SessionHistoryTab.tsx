@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Clock, Globe, Timer, X } from 'lucide-react';
 
@@ -90,91 +90,114 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
     [sessions]
   );
 
-  useEffect(() => {
-    loadSessionHistory();
-  }, [item.id, item.isActive]); // Reload when profile changes or becomes active
+  const loadSessionHistory = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const silent = options?.silent === true;
 
-  const loadSessionHistory = async () => {
-    try {
-      setLoading(true);
-
-      // Try to get real browser session data from the browser service
       try {
-        const response = await api.call<{ sessions: any[] }>({
-          method: 'GET',
-          path: `/browser-profiles/${item.id}/sessions`,
-        });
+        if (!silent) {
+          setLoading(true);
+        }
 
-        if (response.sessions) {
-          const sessionEntries: SessionHistoryEntry[] = response.sessions.map((session: any) => {
-            const status: 'active' | 'completed' =
-              session.status || (session.isActive ? 'active' : 'completed');
-            const startTime: string =
-              session.createdAt || session.startTime || new Date().toISOString();
-            const endTime: string | undefined = session.endedAt || session.endTime;
-            const currentUrl: string = session.currentUrl || session.url || 'https://google.com';
-
-            return {
-              id: session.sessionId || session.id,
-              status,
-              startTime,
-              endTime,
-              url: currentUrl,
-              profileId: item.id,
-              folder:
-                session.workingDirectory ||
-                session.folder ||
-                session.sessionPath ||
-                'Browser Sessions',
-              runtime: session.runtime,
-              duration: formatDuration(startTime, endTime, status === 'active'),
-            };
+        // Try to get real browser session data from the browser service
+        try {
+          const response = await api.call<{ sessions: any[] }>({
+            method: 'GET',
+            path: `/browser-profiles/${item.id}/sessions`,
           });
 
-          setSessions(sessionEntries);
-          return;
+          if (response.sessions) {
+            const sessionEntries: SessionHistoryEntry[] = response.sessions.map((session: any) => {
+              const status: 'active' | 'completed' =
+                session.status || (session.isActive ? 'active' : 'completed');
+              const startTime: string =
+                session.createdAt || session.startTime || new Date().toISOString();
+              const endTime: string | undefined = session.endedAt || session.endTime;
+              const currentUrl: string = session.currentUrl || session.url || 'https://google.com';
+
+              return {
+                id: session.sessionId || session.id,
+                status,
+                startTime,
+                endTime,
+                url: currentUrl,
+                profileId: item.id,
+                folder:
+                  session.workingDirectory ||
+                  session.folder ||
+                  session.sessionPath ||
+                  'Browser Sessions',
+                runtime: session.runtime,
+                duration: formatDuration(startTime, endTime, status === 'active'),
+              };
+            });
+
+            setSessions(sessionEntries);
+            return;
+          }
+        } catch (error) {
+          console.log('Browser session endpoint not available, using fallback data');
         }
+
+        // Fallback: create session entries based on profile state
+        const sessionEntries: SessionHistoryEntry[] = [];
+
+        // Add active session if profile is active
+        if (item.isActive) {
+          sessionEntries.push({
+            id: `${item.id}-current`,
+            status: 'active',
+            startTime: item.lastUsed || new Date().toISOString(),
+            url: 'https://google.com', // Default URL from launch
+            profileId: item.id,
+            folder: 'Browser Sessions',
+            duration: formatDuration(item.lastUsed || new Date().toISOString(), undefined, true),
+          });
+        }
+
+        // Add last used session if available and profile is not currently active
+        if (item.lastUsed && !item.isActive) {
+          sessionEntries.push({
+            id: `${item.id}-last`,
+            status: 'completed',
+            startTime: item.lastUsed,
+            url: 'Previously visited site',
+            profileId: item.id,
+            folder: 'Browser Sessions',
+            duration: formatDuration(item.lastUsed, item.lastUsed, false),
+          });
+        }
+
+        setSessions(sessionEntries);
       } catch (error) {
-        console.log('Browser session endpoint not available, using fallback data');
+        console.error('Failed to load session history:', error);
+        setSessions([]);
+      } finally {
+        if (!silent) {
+          setLoading(false);
+        }
       }
+    },
+    [item.id, item.isActive, item.lastUsed]
+  );
 
-      // Fallback: create session entries based on profile state
-      const sessionEntries: SessionHistoryEntry[] = [];
+  useEffect(() => {
+    void loadSessionHistory();
+  }, [loadSessionHistory]); // Reload when profile changes or becomes active
 
-      // Add active session if profile is active
-      if (item.isActive) {
-        sessionEntries.push({
-          id: `${item.id}-current`,
-          status: 'active',
-          startTime: item.lastUsed || new Date().toISOString(),
-          url: 'https://google.com', // Default URL from launch
-          profileId: item.id,
-          folder: 'Browser Sessions',
-          duration: formatDuration(item.lastUsed || new Date().toISOString(), undefined, true),
-        });
-      }
-
-      // Add last used session if available and profile is not currently active
-      if (item.lastUsed && !item.isActive) {
-        sessionEntries.push({
-          id: `${item.id}-last`,
-          status: 'completed',
-          startTime: item.lastUsed,
-          url: 'Previously visited site',
-          profileId: item.id,
-          folder: 'Browser Sessions',
-          duration: formatDuration(item.lastUsed, item.lastUsed, false),
-        });
-      }
-
-      setSessions(sessionEntries);
-    } catch (error) {
-      console.error('Failed to load session history:', error);
-      setSessions([]);
-    } finally {
-      setLoading(false);
+  useEffect(() => {
+    if (!item.isActive) {
+      return;
     }
-  };
+
+    const intervalId = window.setInterval(() => {
+      void loadSessionHistory({ silent: true });
+    }, 5000);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [item.id, item.isActive, loadSessionHistory]);
 
   const handleCloseAllBrowsers = async () => {
     try {
@@ -196,7 +219,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
       });
 
       console.log('✅ All browser sessions closed successfully');
-      await loadSessionHistory();
+      await loadSessionHistory({ silent: true });
     } catch (error) {
       console.error('Failed to close browsers:', error);
     } finally {
@@ -210,14 +233,17 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
   const totalPages = Math.ceil(Math.max(sessions.length, 1) / sessionsPerPage);
 
   const sessionsByFolder = useMemo(() => {
-    return currentSessions.reduce((acc, session) => {
-      const folder = session.folder || 'Browser sessions';
-      if (!acc[folder]) {
-        acc[folder] = [];
-      }
-      acc[folder].push(session);
-      return acc;
-    }, {} as Record<string, SessionHistoryEntry[]>);
+    return currentSessions.reduce(
+      (acc, session) => {
+        const folder = session.folder || 'Browser sessions';
+        if (!acc[folder]) {
+          acc[folder] = [];
+        }
+        acc[folder].push(session);
+        return acc;
+      },
+      {} as Record<string, SessionHistoryEntry[]>
+    );
   }, [currentSessions]);
 
   const headerActions = (

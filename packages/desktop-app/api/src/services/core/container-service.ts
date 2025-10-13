@@ -131,6 +131,7 @@ export class PodmanContainerBackend implements ContainerBackend {
   private readonly hostGid = typeof process.getgid === 'function' ? process.getgid() : 1000;
   private readonly containerHomeDir = CONTAINER_HOME_DIR;
   private readonly containerSessionRoot = CONTAINER_SESSION_ROOT;
+  private readonly cleanupThreshold = 100;
 
   private ensureCodexHome(): void {
     try {
@@ -1201,6 +1202,13 @@ export class PodmanContainerBackend implements ContainerBackend {
         'podman ps -a --filter "name=agent-" --format "{{.Names}}"'
       );
       const containerNames = stdout.trim().split('\n').filter(Boolean);
+
+      if (containerNames.length > 0 && containerNames.length <= this.cleanupThreshold) {
+        console.log(
+          `🫙 [PodmanBackend] Skipping cleanup; ${containerNames.length} container(s) active (threshold ${this.cleanupThreshold})`
+        );
+        return;
+      }
 
       await Promise.all(
         containerNames.map(async name => {
