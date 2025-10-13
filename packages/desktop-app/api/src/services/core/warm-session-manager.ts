@@ -33,6 +33,7 @@ interface WarmSessionRecord {
   expiresAt: number;
   runtime: ContainerRuntime;
   reserved: boolean;
+  providerReady: boolean;
 }
 
 @singleton()
@@ -228,7 +229,7 @@ export class WarmSessionManager {
     this.clearTimer(record.sessionId);
 
     this.reservations.set(record.sessionId, record);
-    this.prewarmProviderResources(record);
+    await this.ensureProviderResources(record);
     void this.ensureWarmSessions(agentId, resolvedAgentVersion);
     console.log(
       `🔥 [WarmSessionManager] Reserved warm session ${record.sessionId} for agent ${agentId} (version ${record.agentVersionKey}). Remaining pool: ${pool.length}`
@@ -266,6 +267,16 @@ export class WarmSessionManager {
     this.totalWarmSessions = Math.max(0, this.totalWarmSessions - 1);
 
     record.reserved = false;
+
+    try {
+      await this.releaseProviderResources(sessionId);
+    } catch (releaseError) {
+      console.warn(
+        `⚠️ [WarmSessionManager] Failed to release prewarmed resources for ${sessionId}:`,
+        releaseError
+      );
+    }
+    record.providerReady = false;
     await this.finalizeWarmSession(record).catch(error => {
       console.warn(`⚠️ [WarmSessionManager] Failed to finalize warm session ${sessionId}:`, error);
     });
@@ -533,6 +544,7 @@ export class WarmSessionManager {
         expiresAt: Date.now() + containerPrewarmConfig.idleTtlMs,
         runtime: containerSession.runtime,
         reserved: false,
+        providerReady: false,
       };
 
       this.enqueueRecord(record);
@@ -542,6 +554,7 @@ export class WarmSessionManager {
         prewarmed: true,
         agentVersion: agentVersionValue ?? null,
       });
+      record.providerReady = true;
     }
 
     if (hitGlobalLimit) {
@@ -580,14 +593,37 @@ export class WarmSessionManager {
     record.container.isActive = false;
     record.container.workingDirectory = record.container.user.sessionRoot;
     record.container.hostWorkingDirectory = undefined;
-    await this.releaseProviderResources(record.sessionId);
+
+    try {
+      await this.releaseProviderResources(record.sessionId);
+    } catch (releaseError) {
+      console.warn(
+        `⚠️ [WarmSessionManager] Failed to release provider resources for ${sessionId}:`,
+        releaseError
+      );
+    }
+
+    record.provider = 'claude';
+    record.model = null;
+    record.expiresAt = Date.now() + containerPrewarmConfig.idleTtlMs;
+
+    try {
+      await this.writeWarmSessionConfig(record, {
+        provider: null,
+        model: null,
+        prewarmed: true,
+        updatedAt: new Date().toISOString(),
+        agentVersion: record.agentVersion ?? null,
+      });
+    } catch (configError) {
+      console.warn(
+        `⚠️ [WarmSessionManager] Failed to reset warm session config for ${sessionId}:`,
+        configError
+      );
+    }
+
+    record.providerReady = true;
     this.enqueueRecord(record);
-    await this.writeWarmSessionConfig(record, {
-      provider: null,
-      model: null,
-      prewarmed: true,
-      agentVersion: record.agentVersion ?? null,
-    });
     void this.ensureWarmSessions(record.agentId, record.agentVersion);
     return true;
   }
@@ -729,6 +765,7 @@ export class WarmSessionManager {
       expiresAt: Date.now() + containerPrewarmConfig.idleTtlMs,
       runtime: containerSession.runtime,
       reserved: false,
+      providerReady: false,
     };
 
     await this.writeWarmSessionConfig(record, {
@@ -742,6 +779,8 @@ export class WarmSessionManager {
     console.log(
       `🧊 [WarmSessionManager] Prewarmed container ${containerSession.containerId} (runtime: ${containerSession.runtime}) for agent ${agentId} (version ${agentVersionKey})`
     );
+
+    await this.ensureProviderResources(record);
 
     return record;
   }
@@ -806,7 +845,9 @@ export class WarmSessionManager {
     const containerSession = record.container;
     const containerKey = `${containerSession.runtime}:${containerSession.containerId}`;
 
-    if (this.providerPrewarmTasks.has(containerKey)) {
+    const existingTask = this.providerPrewarmTasks.get(containerKey);
+    if (existingTask) {
+      await existingTask;
       return;
     }
 
@@ -836,6 +877,21 @@ export class WarmSessionManager {
     })();
 
     this.providerPrewarmTasks.set(containerKey, task);
+    await task;
+  }
+
+  private async ensureProviderResources(record: WarmSessionRecord): Promise<void> {
+    if (record.providerReady) {
+      const containerKey = `${record.container.runtime}:${record.container.containerId}`;
+      const existingTask = this.providerPrewarmTasks.get(containerKey);
+      if (existingTask) {
+        await existingTask;
+      }
+      return;
+    }
+
+    await this.prewarmProviderResources(record);
+    record.providerReady = true;
   }
 
   private async releaseProviderResources(sessionId: string): Promise<void> {
@@ -875,28 +931,36 @@ export class WarmSessionManager {
     }
 
     const sessionConfigPath = path.join(workingDirectory, 'session-config.json');
+    let existingConfig: Record<string, any> = {};
     let createdAtIso = new Date(createdAt).toISOString();
 
     try {
       const raw = await fs.readFile(sessionConfigPath, 'utf-8');
-      const parsed = JSON.parse(raw) as { createdAt?: string };
-      if (parsed.createdAt) {
-        createdAtIso = parsed.createdAt;
+      existingConfig = JSON.parse(raw) as Record<string, any>;
+      const parsedCreatedAt = existingConfig.createdAt;
+      if (typeof parsedCreatedAt === 'string' && parsedCreatedAt.trim().length > 0) {
+        createdAtIso = parsedCreatedAt;
       }
     } catch {
-      // ignore parse errors; we'll overwrite below
+      existingConfig = {};
     }
 
     const updatedAtIso = new Date().toISOString();
     const normalizedModel =
       typeof model === 'string' && model.trim().length > 0 ? model.trim() : null;
 
-    const finalizedConfig = {
+    const finalizedConfig: Record<string, unknown> = {
+      ...existingConfig,
       provider,
       model: normalizedModel,
       createdAt: createdAtIso,
       updatedAt: updatedAtIso,
+      prewarmed: false,
     };
+
+    if (record.agentVersion !== undefined) {
+      finalizedConfig.agentVersion = record.agentVersion ?? null;
+    }
 
     await fs.writeFile(sessionConfigPath, JSON.stringify(finalizedConfig, null, 2), 'utf-8');
   }
@@ -933,24 +997,35 @@ export class WarmSessionManager {
     const createdAtIso =
       overrides.createdAt ?? existing.createdAt ?? new Date(record.createdAt).toISOString();
 
-    const provider =
-      overrides.provider !== undefined ? overrides.provider : (existing.provider ?? null);
-    const model = overrides.model !== undefined ? overrides.model : (existing.model ?? null);
-    const prewarmed =
-      overrides.prewarmed !== undefined ? overrides.prewarmed : (existing.prewarmed ?? false);
-    const agentVersionValue =
-      overrides.agentVersion !== undefined
-        ? overrides.agentVersion
-        : (existing.agentVersion ?? record.agentVersion ?? null);
-
-    const config = {
-      provider,
-      model,
-      prewarmed,
+    const config: Record<string, unknown> = {
+      ...existing,
       createdAt: createdAtIso,
       updatedAt: nowIso,
-      agentVersion: agentVersionValue,
     };
+
+    if (overrides.provider !== undefined) {
+      config.provider = overrides.provider;
+    } else if (!('provider' in config)) {
+      config.provider = existing.provider ?? null;
+    }
+
+    if (overrides.model !== undefined) {
+      config.model = overrides.model;
+    } else if (!('model' in config)) {
+      config.model = existing.model ?? null;
+    }
+
+    if (overrides.prewarmed !== undefined) {
+      config.prewarmed = overrides.prewarmed;
+    } else if (!('prewarmed' in config)) {
+      config.prewarmed = existing.prewarmed ?? false;
+    }
+
+    if (overrides.agentVersion !== undefined) {
+      config.agentVersion = overrides.agentVersion;
+    } else if (!('agentVersion' in config)) {
+      config.agentVersion = record.agentVersion ?? null;
+    }
 
     await fs.writeFile(sessionConfigPath, JSON.stringify(config, null, 2), 'utf-8');
   }
