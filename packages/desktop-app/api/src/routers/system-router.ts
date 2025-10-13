@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
+import { execSync } from 'child_process';
 
 import {
   RateLimitError,
@@ -170,6 +171,31 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         }
       } catch (error) {
         console.warn(`⚠️ [System] Failed to parse ${claudeJsonPath}:`, error);
+      }
+    }
+
+    // Claude CLI 2.x stores credentials in the macOS Keychain instead of disk
+    if (process.platform === 'darwin') {
+      try {
+        const keychainResult = execSync(
+          'security find-generic-password -s "Claude Code-credentials" -w',
+          { stdio: 'pipe', encoding: 'utf8' }
+        ).trim();
+
+        if (keychainResult) {
+          evidencePaths.push('macOS Keychain: Claude Code-credentials');
+          console.log(
+            '✅ [System] Detected Claude CLI credentials in macOS Keychain (Claude Code-credentials)'
+          );
+        } else {
+          console.log('ℹ️ [System] No Claude CLI credentials returned from macOS Keychain lookup');
+        }
+      } catch (error) {
+        const errorMessage =
+          error instanceof Error ? error.message : 'Unknown keychain lookup failure';
+        console.warn(
+          `⚠️ [System] macOS Keychain lookup for Claude credentials failed: ${errorMessage}`
+        );
       }
     }
 

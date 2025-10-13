@@ -7,7 +7,7 @@ import {
   SessionMessage,
   SessionMetadata,
   SessionPausedAction,
-  ToolExecutionRecord
+  ToolExecutionRecord,
 } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -31,10 +31,7 @@ export class SessionsService {
   private agentNameCache: Map<string, string> = new Map();
   private userAgentCacheLoaded = false;
 
-  constructor(
-    @inject('StorageManager') private storageManager: FileStorageManager
-  ) {
-  }
+  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {}
 
   /**
    * Get recent conversations across all agents
@@ -46,7 +43,7 @@ export class SessionsService {
       sortBy = 'lastActivity',
       sortOrder = 'desc',
       includeMessages = false,
-      includeToolExecutions = false
+      includeToolExecutions = false,
     } = query;
 
     // Scan all sessions
@@ -58,13 +55,16 @@ export class SessionsService {
       try {
         const conversation = await this.reconstructConversation(session, {
           includeMessages,
-          includeToolExecutions
+          includeToolExecutions,
         });
         if (conversation) {
           conversations.push(conversation);
         }
       } catch (error) {
-        console.warn(`⚠️  [SessionHistoryService] Failed to reconstruct conversation for session ${session.sessionId}:`, error);
+        console.warn(
+          `⚠️  [SessionHistoryService] Failed to reconstruct conversation for session ${session.sessionId}:`,
+          error
+        );
       }
     }
 
@@ -81,21 +81,28 @@ export class SessionsService {
 
     this.lastScanTime = new Date();
 
-
     return {
       conversations: limitedConversations,
       totalCount: conversations.length,
       scannedPaths: sessions.map(s => s.sessionPath),
-      lastScanTime: this.lastScanTime
+      lastScanTime: this.lastScanTime,
     };
   }
 
   /**
    * Get a specific conversation by session ID
    */
-  async getConversationById(sessionId: string, agentId: string): Promise<SessionConversation | null> {
+  async getConversationById(
+    sessionId: string,
+    agentId: string
+  ): Promise<SessionConversation | null> {
     const cacheKey = `${agentId}:${sessionId}`;
-    const sessionPath = this.storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId]);
+    const sessionPath = this.storageManager.getFullFilePath([
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+    ]);
 
     if (!fs.existsSync(sessionPath)) {
       console.warn(`⚠️  [SessionHistoryService] Session not found: ${sessionPath}`);
@@ -113,7 +120,7 @@ export class SessionsService {
     const metadata = await this.parseSessionMetadata(sessionPath, agentId, sessionId);
     const conversation = await this.reconstructConversation(metadata, {
       includeMessages: true,
-      includeToolExecutions: true
+      includeToolExecutions: true,
     });
 
     if (conversation) {
@@ -145,7 +152,11 @@ export class SessionsService {
         });
 
     for (const currentAgentId of agents) {
-      const sessionsPath = this.storageManager.getFullFilePath(['agents', currentAgentId, 'sessions']);
+      const sessionsPath = this.storageManager.getFullFilePath([
+        'agents',
+        currentAgentId,
+        'sessions',
+      ]);
 
       if (!fs.existsSync(sessionsPath)) {
         continue;
@@ -193,7 +204,7 @@ export class SessionsService {
       hasBrowserData,
       hasTerminalData,
       hasToolUseData,
-      hasConversationLog
+      hasConversationLog,
     };
   }
 
@@ -252,7 +263,7 @@ export class SessionsService {
       createdAt,
       hasConversationLog,
       hasToolUseData,
-      hasTerminalData
+      hasTerminalData,
     } = metadata;
 
     // Skip storage-only folders that only contain captured browser artifacts
@@ -281,12 +292,12 @@ export class SessionsService {
           const executionResult = typeof execution.result === 'string' ? execution.result : '';
           if (executionResult === 'PENDING_APPROVAL' || executionResult === '') {
             const metadata = execution.metadata as Record<string, any> | undefined;
-            const resolvedId = metadata && typeof metadata.resolvedToolId === 'string'
-              ? metadata.resolvedToolId
-              : undefined;
-            const message = metadata && typeof metadata.message === 'string'
-              ? metadata.message
-              : undefined;
+            const resolvedId =
+              metadata && typeof metadata.resolvedToolId === 'string'
+                ? metadata.resolvedToolId
+                : undefined;
+            const message =
+              metadata && typeof metadata.message === 'string' ? metadata.message : undefined;
             pausedAction = {
               id: execution.id,
               type: 'tool',
@@ -297,9 +308,9 @@ export class SessionsService {
               tool: {
                 name: execution.toolName,
                 resolvedId,
-                arguments: execution.arguments || {}
+                arguments: execution.arguments || {},
               },
-              message
+              message,
             };
             break;
           }
@@ -329,8 +340,8 @@ export class SessionsService {
     // Load agent name
     const agentName = await this.loadAgentName(sessionPath, agentId);
 
-    // Extract provider/model from conversation messages
-    const { provider, model } = await this.extractLLMInfo(sessionPath);
+    // Extract provider/model/agentVersion from conversation messages
+    const { provider, model, agentVersion } = await this.extractLLMInfo(sessionPath);
 
     // Build metadata
     const hasPendingApproval = Boolean(pausedAction);
@@ -340,7 +351,8 @@ export class SessionsService {
       hasError: toolExecutions.some(t => t.isError),
       provider,
       ...(model ? { model } : {}),
-      hasPendingApproval
+      ...(agentVersion ? { agentVersion } : {}),
+      hasPendingApproval,
     };
 
     return {
@@ -354,7 +366,7 @@ export class SessionsService {
       messages,
       toolExecutions,
       pausedAction,
-      metadata: conversationMetadata
+      metadata: conversationMetadata,
     };
   }
 
@@ -373,7 +385,10 @@ export class SessionsService {
 
     try {
       const content = fs.readFileSync(conversationLogPath, 'utf-8');
-      const lines = content.trim().split('\n').filter(line => line.trim());
+      const lines = content
+        .trim()
+        .split('\n')
+        .filter(line => line.trim());
       const indexById = new Map<string, number>();
 
       for (const line of lines) {
@@ -381,7 +396,11 @@ export class SessionsService {
           const entry: ConversationLogEntry = JSON.parse(line);
           if (entry.role === 'tool') {
             const entryMetadata = entry.metadata as Record<string, any> | undefined;
-            const approvalStatus = entryMetadata?.approvalStatus as ('pending' | 'approved' | 'rejected' | undefined);
+            const approvalStatus = entryMetadata?.approvalStatus as
+              | 'pending'
+              | 'approved'
+              | 'rejected'
+              | undefined;
             const provider = (entryMetadata?.provider || '').toLowerCase();
             const isAglitSynthetic = provider === 'mcp';
             const toolRecord: ToolExecutionRecord = {
@@ -394,24 +413,30 @@ export class SessionsService {
               filePath: conversationLogPath,
               metadata: entry.metadata,
               provider,
-              approvalStatus: approvalStatus || (entry.content === 'PENDING_APPROVAL' ? 'pending' : undefined)
+              approvalStatus:
+                approvalStatus || (entry.content === 'PENDING_APPROVAL' ? 'pending' : undefined),
             };
 
             const executionId = toolRecord.id;
             const existingIndex = executionId ? indexById.get(executionId) : undefined;
-            const isFinalStatus = toolRecord.approvalStatus && toolRecord.approvalStatus !== 'pending';
+            const isFinalStatus =
+              toolRecord.approvalStatus && toolRecord.approvalStatus !== 'pending';
 
             if (existingIndex !== undefined) {
               const existing = executions[existingIndex];
-              const existingIsFinal = existing.approvalStatus && existing.approvalStatus !== 'pending';
+              const existingIsFinal =
+                existing.approvalStatus && existing.approvalStatus !== 'pending';
 
-              if (isFinalStatus || (!existingIsFinal && toolRecord.result && toolRecord.result !== 'PENDING_APPROVAL')) {
+              if (
+                isFinalStatus ||
+                (!existingIsFinal && toolRecord.result && toolRecord.result !== 'PENDING_APPROVAL')
+              ) {
                 executions[existingIndex] = {
                   ...existing,
                   ...toolRecord,
                   approvalStatus: toolRecord.approvalStatus ?? existing.approvalStatus,
                   result: toolRecord.result ?? existing.result,
-                  isError: toolRecord.isError
+                  isError: toolRecord.isError,
                 } as ToolExecutionRecord;
 
                 if (executionId) {
@@ -435,7 +460,9 @@ export class SessionsService {
       console.warn(`⚠️  [SessionHistoryService] Failed to read conversation.jsonl:`, error);
     }
 
-    console.log(`📊 [SessionHistoryService] Loaded ${executions.length} tool executions from ${conversationLogPath}`);
+    console.log(
+      `📊 [SessionHistoryService] Loaded ${executions.length} tool executions from ${conversationLogPath}`
+    );
 
     if (executions.length === 0) {
       const legacyExecutions = await this.loadLegacyToolExecutions(sessionPath);
@@ -461,7 +488,8 @@ export class SessionsService {
       return executions;
     }
 
-    const files = fs.readdirSync(toolUsePath)
+    const files = fs
+      .readdirSync(toolUsePath)
       .filter(f => f.endsWith('.json'))
       .sort(); // Sort chronologically by filename
 
@@ -479,8 +507,8 @@ export class SessionsService {
           // 2025-10-01T17-37-58Z -> 2025-10-01T17:37:58Z
           // 2025-09-30T21-34-12-678Z -> 2025-09-30T21:34:12.678Z
           const isoString = timestampMatch[1]
-            .replace(/T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z/, 'T$1:$2:$3.$4Z')  // With milliseconds
-            .replace(/T(\d{2})-(\d{2})-(\d{2})Z/, 'T$1:$2:$3Z');             // Without milliseconds
+            .replace(/T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z/, 'T$1:$2:$3.$4Z') // With milliseconds
+            .replace(/T(\d{2})-(\d{2})-(\d{2})Z/, 'T$1:$2:$3Z'); // Without milliseconds
           timestamp = new Date(isoString);
         } else {
           timestamp = new Date();
@@ -493,9 +521,7 @@ export class SessionsService {
             : rawResponse;
         const metadata = data.metadata || rawResponse?.metadata || rawResponse?._meta;
         const isError =
-          typeof rawResponse?.isError === 'boolean'
-            ? rawResponse.isError
-            : Boolean(data.isError);
+          typeof rawResponse?.isError === 'boolean' ? rawResponse.isError : Boolean(data.isError);
 
         executions.push({
           id: file.replace('.json', ''),
@@ -507,10 +533,13 @@ export class SessionsService {
           filePath,
           metadata,
           // Store full tool data (request + response) for raw JSON view
-          fullToolData: data
+          fullToolData: data,
         });
       } catch (error) {
-        console.warn(`⚠️  [SessionHistoryService] Failed to parse tool execution file ${file}:`, error);
+        console.warn(
+          `⚠️  [SessionHistoryService] Failed to parse tool execution file ${file}:`,
+          error
+        );
       }
     }
 
@@ -530,7 +559,10 @@ export class SessionsService {
     if (fs.existsSync(conversationLogPath)) {
       // Parse conversation.jsonl if it exists
       const content = fs.readFileSync(conversationLogPath, 'utf-8');
-      const lines = content.trim().split('\n').filter(line => line.trim());
+      const lines = content
+        .trim()
+        .split('\n')
+        .filter(line => line.trim());
 
       for (const line of lines) {
         try {
@@ -543,7 +575,7 @@ export class SessionsService {
             role: entry.role,
             content: entry.content,
             timestamp: new Date(entry.timestamp),
-            toolUseId: entry.metadata?.toolUse
+            toolUseId: entry.metadata?.toolUse,
           };
           messages.push(message);
         } catch (error) {
@@ -563,7 +595,7 @@ export class SessionsService {
           content: `Tool: ${execution.toolName}`,
           timestamp: execution.timestamp,
           toolUseId: execution.id,
-          hidden: true
+          hidden: true,
         });
       }
     }
@@ -670,26 +702,42 @@ export class SessionsService {
 
   /**
    * Extract provider from conversation.jsonl metadata
-  */
-  private async extractLLMInfo(sessionPath: string): Promise<{ provider: string; model?: string }> {
+   */
+  private async extractLLMInfo(
+    sessionPath: string
+  ): Promise<{ provider: string; model?: string; agentVersion?: number }> {
     const sessionConfigPath = path.join(sessionPath, 'session-config.json');
 
     if (fs.existsSync(sessionConfigPath)) {
       try {
         const configRaw = fs.readFileSync(sessionConfigPath, 'utf-8');
-        const config = JSON.parse(configRaw) as { provider?: string; model?: string | null };
+        const config = JSON.parse(configRaw) as {
+          provider?: string;
+          model?: string | null;
+          agentVersion?: number | null;
+        };
 
         if (config.provider && typeof config.provider === 'string') {
           const provider = config.provider.trim();
           if (provider === 'claude' || provider === 'codex') {
-            const model = typeof config.model === 'string' && config.model.trim().length > 0
-              ? config.model.trim()
-              : undefined;
-            return { provider, ...(model ? { model } : {}) };
+            const model =
+              typeof config.model === 'string' && config.model.trim().length > 0
+                ? config.model.trim()
+                : undefined;
+            const agentVersion =
+              typeof config.agentVersion === 'number' ? config.agentVersion : undefined;
+            return {
+              provider,
+              ...(model ? { model } : {}),
+              ...(agentVersion ? { agentVersion } : {}),
+            };
           }
         }
       } catch (configError) {
-        console.warn('⚠️  [SessionHistoryService] Failed to read session-config.json:', configError);
+        console.warn(
+          '⚠️  [SessionHistoryService] Failed to read session-config.json:',
+          configError
+        );
       }
     }
 
@@ -698,7 +746,10 @@ export class SessionsService {
     if (fs.existsSync(conversationLogPath)) {
       try {
         const content = fs.readFileSync(conversationLogPath, 'utf-8');
-        const lines = content.trim().split('\n').filter(line => line.trim());
+        const lines = content
+          .trim()
+          .split('\n')
+          .filter(line => line.trim());
 
         // Check entries for provider/model metadata
         for (const line of lines) {
@@ -707,7 +758,7 @@ export class SessionsService {
             if (entry.metadata?.provider || entry.metadata?.model) {
               return {
                 provider: entry.metadata.provider || 'unknown',
-                model: entry.metadata.model
+                model: entry.metadata.model,
               };
             }
           } catch (error) {
@@ -778,7 +829,10 @@ export class SessionsService {
           deletedCount++;
           console.log(`🗑️  [SessionHistoryService] Deleted session: ${agentId}/${sessionDir}`);
         } catch (error) {
-          console.error(`❌ [SessionHistoryService] Failed to delete session ${sessionDir}:`, error);
+          console.error(
+            `❌ [SessionHistoryService] Failed to delete session ${sessionDir}:`,
+            error
+          );
         }
       }
     }

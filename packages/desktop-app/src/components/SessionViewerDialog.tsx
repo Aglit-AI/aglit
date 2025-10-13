@@ -1372,9 +1372,9 @@ export function SessionViewerDialog({
   const content = (
     <>
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-2 sm:p-4">
-        <div className="relative w-full max-w-7xl h-[80vh] max-h-[80vh] overflow-hidden rounded-2xl">
+        <div className="relative w-[80vw] h-[80vh] max-h-[80vh] overflow-hidden rounded-2xl">
           <div className="flex h-full w-full flex-col gap-3 overflow-y-auto lg:flex-row lg:overflow-hidden">
-            <div className="flex flex-1 min-h-0">
+            <div className="flex w-full lg:w-4/5 min-h-0">
               <div className="rounded-2xl border border-slate-700 bg-slate-900/90 shadow-2xl flex flex-1 min-h-0 flex-col overflow-hidden">
                 {/* Header */}
                 <div className="p-4 sm:p-6 border-b border-slate-700 flex-shrink-0">
@@ -1478,7 +1478,7 @@ export function SessionViewerDialog({
                   }}
                 >
                   {/* System Prompt Section - Always show at top if present */}
-                  {systemPrompt && (
+                  {/* {systemPrompt && (
                     <div className="flex justify-end mb-4">
                       <div className="w-2/3 p-4 rounded-lg bg-slate-700/30 border border-slate-600/40">
                         <div className="flex items-center gap-2 mb-2">
@@ -1496,7 +1496,7 @@ export function SessionViewerDialog({
                         </div>
                       </div>
                     </div>
-                  )}
+                  )} */}
 
                   {delegationState && (
                     <div className="flex justify-start mb-4">
@@ -1728,7 +1728,7 @@ export function SessionViewerDialog({
                 )}
               </div>
             </div>
-            <div className="flex w-full flex-col gap-3 lg:w-[320px] xl:w-[360px] lg:flex-shrink-0 lg:min-h-0 lg:h-full">
+            <div className="flex w-full flex-col gap-3 lg:w-1/5 lg:flex-shrink-0 lg:min-h-0 lg:h-full">
               <div className="flex-1 min-h-0">
                 <ToolActivityPanel
                   screens={toolActivityScreens}
