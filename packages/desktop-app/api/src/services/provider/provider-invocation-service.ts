@@ -26,7 +26,11 @@ import {
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { TerminalProfile, TerminalProfileService } from '../profile/terminal-profile-service';
-import type { ProviderAdapter } from './adapters/base-adapter';
+import type {
+  ProviderAdapter,
+  StreamEventContext,
+  StreamEventResult,
+} from './adapters/base-adapter';
 import { ClaudeAdapter } from './adapters/claude-adapter';
 import { CodexAdapter } from './adapters/codex-adapter';
 
@@ -270,6 +274,27 @@ export class ProviderInvocationService {
     }
   }
 
+  handleStreamEvent(
+    provider: ProviderIdentifier,
+    event: any,
+    context: StreamEventContext
+  ): StreamEventResult | null {
+    const adapter = this.getProviderAdapter(provider);
+    if (typeof adapter.handleStreamEvent !== 'function') {
+      return null;
+    }
+
+    try {
+      return adapter.handleStreamEvent(event, context) ?? null;
+    } catch (error) {
+      console.warn(
+        `⚠️ [ProviderInvocationService] handleStreamEvent error for provider ${provider}:`,
+        error
+      );
+      return null;
+    }
+  }
+
   /**
    * Ensure MCP bridge exists for a session/agent
    * Called when opening interactive terminals or starting provider invocations
@@ -318,6 +343,111 @@ export class ProviderInvocationService {
     console.log(`📝 [DEBUG] Stored bridge handle for session ${sessionId} in registry`);
 
     return bridgeHandle;
+  }
+
+  async prewarmContainerResources(params: {
+    agentId: string;
+    sessionId: string;
+    sessionPath: string;
+    containerId: string;
+    containerRuntime: 'podman' | 'docker';
+    containerWorkingDirectory: string;
+    hostWorkingDirectory?: string;
+  }): Promise<void> {
+    const {
+      agentId,
+      sessionId,
+      sessionPath,
+      containerId,
+      containerRuntime,
+      containerWorkingDirectory,
+      hostWorkingDirectory,
+    } = params;
+
+    if (this.activeBridges.has(sessionId)) {
+      return;
+    }
+
+    try {
+      const baseEnv = this.buildBaseEnv(sessionPath, sessionId, {});
+      const nodeExecutable = PathManager.getNodeExecutablePath();
+      const mcpStandalonePath = PathManager.getMCPStandalonePath();
+      const mcpBridgeEntryPath = PathManager.getMCPBridgeEntryPath();
+      const bridgeHostList =
+        process.env.AGLIT_MCP_BRIDGE_HOSTS ||
+        'host.containers.internal,host.docker.internal,docker.for.mac.host.internal,gateway.containers.internal,127.0.0.1';
+
+      const stagedBridgePaths = this.ensureMcpBridgeAssets({
+        hostHomeDir: os.homedir(),
+        mcpStandalonePath,
+        mcpBridgeEntryPath,
+        cwd: hostWorkingDirectory ?? sessionPath,
+      });
+
+      const bridgeHandle = await this.startMcpBridge({
+        agentId,
+        sessionId,
+        sessionPath,
+        baseEnv,
+        nodeExecutable,
+        mcpServerPath: mcpStandalonePath,
+      });
+      this.activeBridges.set(sessionId, bridgeHandle);
+
+      const bridgeEnv: Record<string, string> = {
+        AGLIT_MCP_BRIDGE_PORT: String(bridgeHandle.port),
+        AGLIT_MCP_BRIDGE_TOKEN: bridgeHandle.token,
+        AGLIT_MCP_BRIDGE_ENABLED: '1',
+        AGLIT_MCP_BRIDGE_HOSTS: bridgeHostList,
+        SERVER_HOST: 'host.containers.internal',
+        AGLIT_NODE_PATH: 'node',
+      };
+
+      if (process.env.AGLIT_MCP_BRIDGE_EXTRA_HOSTS) {
+        bridgeEnv.AGLIT_MCP_BRIDGE_EXTRA_HOSTS = process.env.AGLIT_MCP_BRIDGE_EXTRA_HOSTS;
+      }
+
+      const hostBridgeEntryPath = stagedBridgePaths?.hostBridgeEntryPath ?? mcpBridgeEntryPath;
+      const hostStandalonePath = stagedBridgePaths?.hostStandalonePath ?? mcpStandalonePath;
+      const containerBridgeEntryPath =
+        stagedBridgePaths?.containerBridgeEntryPath ?? mcpBridgeEntryPath;
+
+      await this.claudeAdapter.writeConfigToContainer(containerRuntime, containerId, {
+        agentId,
+        sessionId,
+        containerSessionPath: containerWorkingDirectory,
+        bridgeEntryPath: containerBridgeEntryPath,
+        bridgeEnv,
+        hostBridgePaths: {
+          hostBridgeEntryPath,
+          hostStandalonePath,
+        },
+      });
+    } catch (error) {
+      console.warn(
+        `⚠️ [ProviderInvocationService] Failed to prewarm container resources for session ${sessionId}:`,
+        error
+      );
+    }
+  }
+
+  async cleanupPrewarmedResources(sessionId: string): Promise<void> {
+    const bridgeHandle = this.activeBridges.get(sessionId);
+    if (!bridgeHandle) {
+      return;
+    }
+
+    try {
+      console.log(`🧹 [DEBUG] Cleaning up prewarmed MCP bridge for session ${sessionId}`);
+      await bridgeHandle.cleanup();
+    } catch (error) {
+      console.warn(
+        `⚠️ [ProviderInvocationService] Failed to cleanup MCP bridge for session ${sessionId}:`,
+        error
+      );
+    } finally {
+      this.activeBridges.delete(sessionId);
+    }
   }
 
   async startInvocation(request: ProviderInvocationRequest): Promise<ProviderInvocationHandle> {

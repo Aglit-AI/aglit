@@ -20,6 +20,8 @@ import type {
   HostConfigParams,
   ProviderAdapter,
   SanitizedArgs,
+  StreamEventContext,
+  StreamEventResult,
 } from './base-adapter';
 
 function ensureFileWithContent(target: string, content: string) {
@@ -514,6 +516,14 @@ export class ClaudeAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'claude';
   private readonly cliPath = PathManager.getClaudeCliPath();
   private readonly credentialManager = new ClaudeCredentialManager();
+  private readonly streamSessions = new Map<
+    string,
+    {
+      messageId: string | null;
+      text: string;
+      logged: boolean;
+    }
+  >();
   private readonly containerPreparationState = new Map<
     string,
     {
@@ -924,6 +934,146 @@ export class ClaudeAdapter implements ProviderAdapter {
   ): void {
     // Claude session preparation is minimal
     console.log(`[ClaudeAdapter] Preparing session for agent ${agentId}`);
+  }
+
+  handleStreamEvent(event: any, context: StreamEventContext): StreamEventResult | null {
+    if (!event || typeof event !== 'object') {
+      return null;
+    }
+
+    const { sessionId, safeWrite, logAssistantMessage, appendAssistantOutput } = context;
+
+    const ensureState = () => {
+      let state = this.streamSessions.get(sessionId);
+      if (!state) {
+        state = { messageId: null, text: '', logged: false };
+        this.streamSessions.set(sessionId, state);
+      }
+      return state;
+    };
+
+    const finalizeState = (state: { text: string; logged: boolean }) => {
+      const trimmed = state.text.trim();
+      if (!trimmed) {
+        state.logged = false;
+        state.text = '';
+        return;
+      }
+
+      logAssistantMessage(trimmed);
+      appendAssistantOutput(trimmed.endsWith('\n') ? trimmed : `${trimmed}\n`);
+      safeWrite({
+        type: 'message_added',
+        message: {
+          role: 'assistant',
+          content: trimmed,
+          timestamp: new Date(),
+        },
+      });
+      state.logged = true;
+      state.text = trimmed;
+    };
+
+    if (event.type === 'stream_event' && event.event && typeof event.event === 'object') {
+      const inner = event.event as Record<string, any>;
+
+      if (inner.type === 'message_start') {
+        const state = ensureState();
+        state.messageId = typeof inner.message?.id === 'string' ? inner.message.id : null;
+        state.text = '';
+        state.logged = false;
+        return { handled: true, suppressDefault: true };
+      }
+
+      if (
+        inner.type === 'content_block_delta' &&
+        inner.delta &&
+        inner.delta.type === 'text_delta' &&
+        typeof inner.delta.text === 'string'
+      ) {
+        const state = ensureState();
+        state.text += inner.delta.text;
+        appendAssistantOutput(inner.delta.text);
+        safeWrite({ type: 'output', data: inner.delta.text });
+        return { handled: true, suppressDefault: true };
+      }
+
+      if (
+        inner.type === 'content_block_delta' &&
+        inner.delta &&
+        inner.delta.type === 'input_json_delta'
+      ) {
+        return { handled: true, suppressDefault: true };
+      }
+
+      if (inner.type === 'message_delta' && inner.delta && typeof inner.delta === 'object') {
+        return { handled: true, suppressDefault: true };
+      }
+
+      if (inner.type === 'message_stop') {
+        const state = ensureState();
+        finalizeState(state);
+        return { handled: true, suppressDefault: true };
+      }
+
+      return { handled: true, suppressDefault: true };
+    }
+
+    if (event.type === 'assistant' && event.message?.content) {
+      const state = this.streamSessions.get(sessionId);
+      if (!state) {
+        return null;
+      }
+
+      const messageId = typeof event.message?.id === 'string' ? event.message.id : null;
+      if (state.messageId && messageId && state.messageId !== messageId) {
+        this.streamSessions.delete(sessionId);
+        return null;
+      }
+
+      if (state.logged) {
+        if (Array.isArray(event.message.content)) {
+          event.message.content = event.message.content.filter(
+            (item: any) => !(item && item.type === 'text' && typeof item.text === 'string')
+          );
+        }
+
+        if (!event.message.content || event.message.content.length === 0) {
+          this.streamSessions.delete(sessionId);
+          return { handled: true, suppressDefault: true };
+        }
+
+        this.streamSessions.delete(sessionId);
+        return { handled: true, suppressDefault: false };
+      }
+
+      this.streamSessions.delete(sessionId);
+      return null;
+    }
+
+    if (
+      event.type === 'message_delta' &&
+      event.delta &&
+      typeof event.delta === 'object' &&
+      event.delta.stop_reason === 'end_turn'
+    ) {
+      const state = this.streamSessions.get(sessionId);
+      if (state && !state.logged) {
+        finalizeState(state);
+      }
+      return { handled: true, suppressDefault: true };
+    }
+
+    if (event.type === 'message_stop') {
+      const state = this.streamSessions.get(sessionId);
+      if (state && !state.logged) {
+        finalizeState(state);
+      }
+      this.streamSessions.delete(sessionId);
+      return { handled: true, suppressDefault: true };
+    }
+
+    return null;
   }
 
   /**
