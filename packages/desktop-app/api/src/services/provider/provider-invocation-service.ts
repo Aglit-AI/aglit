@@ -2023,6 +2023,40 @@ export class ProviderInvocationService {
     return args.map(arg => (arg.includes(' ') ? this.escapeShellArg(arg) : arg)).join(' ');
   }
 
+  private removeInsecureClaudeArgsForContainer(args: string[]): string[] {
+    if (args.length === 0) {
+      return args;
+    }
+
+    const filtered: string[] = [];
+    for (let index = 0; index < args.length; index += 1) {
+      const current = args[index];
+
+      if (
+        current === '--dangerously-skip-permissions' ||
+        current === '--dangerously-bypass-approvals-and-sandbox'
+      ) {
+        continue;
+      }
+
+      if (current === '--permission-mode') {
+        const next = args[index + 1];
+        if (typeof next === 'string') {
+          index += 1;
+        }
+        continue;
+      }
+
+      if (current.startsWith('--permission-mode=')) {
+        continue;
+      }
+
+      filtered.push(current);
+    }
+
+    return filtered;
+  }
+
   private escapeShellArg(value: string): string {
     return `'${value.replace(/'/g, "'\\''")}'`;
   }
