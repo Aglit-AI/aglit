@@ -341,7 +341,7 @@ interface ToolStreamUpdateParams {
   errorText?: string;
   updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => void;
   markSessionActive: (sessionId: string, metadata?: ActiveSessionMetadata) => void;
-  setShowStreamsPanel: (value: boolean) => void;
+  setShowStreamsPanel?: (value: boolean) => void;
 }
 
 const appendToolStreamUpdate = ({
@@ -416,6 +416,9 @@ const appendToolStreamUpdate = ({
   const status = phase === 'start' ? 'running' : phase === 'complete' ? 'ended' : 'error';
   const updatedAt = Date.now();
 
+  const ensurePanelVisible =
+    typeof setShowStreamsPanel === 'function' ? setShowStreamsPanel : () => {};
+
   updateLiveStream(sessionId, {
     streamId,
     title: friendlyName,
@@ -435,7 +438,7 @@ const appendToolStreamUpdate = ({
     lastActivity: updatedAt,
   });
 
-  setShowStreamsPanel(true);
+  ensurePanelVisible(true);
 
   return true;
 };
@@ -987,7 +990,6 @@ function AgentQuickTestModal({
             phase: 'start',
             updateLiveStream,
             markSessionActive,
-            setShowStreamsPanel,
           });
         }
         return;
@@ -1006,16 +1008,15 @@ function AgentQuickTestModal({
           }
         } else {
           const sessionKey = resolveStreamSessionId(payload);
-          if (sessionKey) {
-            appendToolStreamUpdate({
-              sessionId: sessionKey,
-              payload,
-              phase: 'complete',
-              result: payload.result ?? payload.fullToolData ?? payload,
-              updateLiveStream,
-              markSessionActive,
-              setShowStreamsPanel,
-            });
+        if (sessionKey) {
+          appendToolStreamUpdate({
+            sessionId: sessionKey,
+            payload,
+            phase: 'complete',
+            result: payload.result ?? payload.fullToolData ?? payload,
+            updateLiveStream,
+            markSessionActive,
+          });
           }
           const textSummary = extractTextFromToolEvent(payload);
           if (textSummary) {
@@ -1029,20 +1030,19 @@ function AgentQuickTestModal({
         const payload = event.data || {};
         if (!isBrowserToolEvent(payload)) {
           const sessionKey = resolveStreamSessionId(payload);
-          if (sessionKey) {
-            const message =
-              (typeof payload?.error === 'string' && payload.error) ||
-              (typeof event.error === 'string' && event.error) ||
-              'Tool execution failed.';
-            appendToolStreamUpdate({
-              sessionId: sessionKey,
-              payload,
-              phase: 'error',
-              errorText: message,
-              updateLiveStream,
-              markSessionActive,
-              setShowStreamsPanel,
-            });
+        if (sessionKey) {
+          const message =
+            (typeof payload?.error === 'string' && payload.error) ||
+            (typeof event.error === 'string' && event.error) ||
+            'Tool execution failed.';
+          appendToolStreamUpdate({
+            sessionId: sessionKey,
+            payload,
+            phase: 'error',
+            errorText: message,
+            updateLiveStream,
+            markSessionActive,
+          });
           }
         }
         return;
@@ -1399,6 +1399,7 @@ export function AgentSessionDialog({
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
   const persistedSessionRef = useRef<SessionConversation | null>(null);
   const [streamingOutput, setStreamingOutput] = useState('');
+  const [, setSessionStreamMedia] = useState<StreamMedia | null>(null);
   const [delegateSessionState, setDelegateSessionState] = useState<{
     status: 'running' | 'completed';
     targetAgentName: string;
@@ -3033,8 +3034,7 @@ export function AgentSessionDialog({
                 lastActivity: Date.now(),
               });
             }
-            setShowStreamsPanel(true);
-            setStreamMedia(null);
+            setSessionStreamMedia(null);
             return;
           }
 
@@ -3045,8 +3045,7 @@ export function AgentSessionDialog({
 
             if (parsedMedia && sessionKey) {
               const streamId = getBrowserStreamId(sessionKey);
-              setShowStreamsPanel(true);
-              setStreamMedia({
+              setSessionStreamMedia({
                 kind: parsedMedia.kind,
                 src: parsedMedia.src,
                 mimeType: parsedMedia.mimeType,
@@ -3083,8 +3082,7 @@ export function AgentSessionDialog({
 
             if (parsedMedia && sessionKey) {
               const streamId = `${sessionKey}:asset-image`;
-              setShowStreamsPanel(true);
-              setStreamMedia({
+              setSessionStreamMedia({
                 kind: parsedMedia.kind,
                 src: parsedMedia.src,
                 mimeType: parsedMedia.mimeType,
@@ -3945,7 +3943,6 @@ export function AgentSessionDialog({
                 phase: 'start',
                 updateLiveStream,
                 markSessionActive,
-                setShowStreamsPanel,
               });
             }
             setCurrentSession(prev => {
@@ -4148,7 +4145,6 @@ export function AgentSessionDialog({
                 result: event.data.result ?? event.data.fullToolData ?? event.data,
                 updateLiveStream,
                 markSessionActive,
-                setShowStreamsPanel,
               });
             }
 
@@ -4177,7 +4173,6 @@ export function AgentSessionDialog({
                   errorText: message,
                   updateLiveStream,
                   markSessionActive,
-                  setShowStreamsPanel,
                 });
               }
             }
@@ -4448,7 +4443,6 @@ export function AgentSessionDialog({
       markSessionActive,
       markSessionComplete,
       clearLiveStream,
-      setShowStreamsPanel,
       updateLiveStream,
       refreshSessionFromServer,
       refreshBuilderCatalog,
