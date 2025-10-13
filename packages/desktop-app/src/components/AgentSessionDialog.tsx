@@ -26,6 +26,7 @@ import { dedupeSessionToolExecutions, dedupeToolExecutions } from '../utils/tool
 import { Dialog } from './Dialog';
 import { AgentHighlight, BuilderHighlight, ToolHighlight } from './LiveTestPanel';
 import { SessionViewerDialog } from './SessionViewerDialog';
+import { SessionScreenMedia } from './ToolActivityPanel';
 
 type Provider = 'claude' | 'codex';
 
@@ -3900,6 +3901,58 @@ export function AgentSessionDialog({
         recentUpdateAt: recentTargetUpdate?.timestamp ?? null,
       }
     : null;
+  const liveStreamDescriptors = useMemo(() => {
+    if (!streamMedia) {
+      return [] as Array<{
+        id: string;
+        title?: string;
+        kind?: 'browser' | 'terminal' | 'builder-tool' | 'builder-agent' | 'other';
+        status?: 'running' | 'pending' | 'done' | 'error' | 'proposed';
+        media?: SessionScreenMedia | null;
+        lastUpdated?: number;
+      }>;
+    }
+
+    const sessionMedia: SessionScreenMedia = {
+      kind: streamMedia.kind,
+      src: streamMedia.src,
+      mimeType: streamMedia.mimeType,
+      label: streamMedia.label ?? undefined,
+    };
+
+    const lastUpdated =
+      typeof streamMedia.metadata?.receivedAt === 'number'
+        ? streamMedia.metadata.receivedAt
+        : typeof streamMedia.metadata?.timestamp === 'number'
+          ? streamMedia.metadata.timestamp
+          : Date.now();
+
+    return [
+      {
+        id: activeStreamId ?? 'browser-stream',
+        title: streamMedia.label ?? 'Browser',
+        kind: 'browser',
+        status: 'running' as const,
+        media: sessionMedia,
+        lastUpdated,
+      },
+    ];
+  }, [streamMedia, activeStreamId]);
+
+  const handleRequestOpenStream = useCallback(
+    (_streamId: string) => {
+      if (!streamMedia) {
+        return;
+      }
+      setShowStreamsPanel(true);
+      setIsStreamModalOpen(true);
+    },
+    [streamMedia]
+  );
+
+  const handleRequestCloseStream = useCallback((_streamId: string) => {
+    setIsStreamModalOpen(false);
+  }, []);
 
   // Always render SessionViewerDialog when dialog is open
   if (displayedSession) {
@@ -3946,6 +3999,9 @@ export function AgentSessionDialog({
         showImproveAgentButton={showImproveAgentButton && agentId !== 'agent-builder'}
         isDefaultAgent={agent?.isDefault ?? false}
         hideActionButtons={isPublicChatMode}
+        liveStreams={liveStreamDescriptors}
+        onOpenStream={handleRequestOpenStream}
+        onCloseStream={handleRequestCloseStream}
         onApproveTool={async (toolExecutionId: string) => {
           if (!pendingToolApproval) return;
 
