@@ -1,4 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
+import * as fs from 'fs';
+import * as path from 'path';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { BrowserService } from '../../../core/browser-service';
@@ -38,7 +40,10 @@ export abstract class BaseBrowserTool extends BaseTool {
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult>;
 
-  async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const runResult = await this.executeWithBrowser(args, context);
     let captureData: BrowserToolCaptureData | undefined;
 
@@ -72,10 +77,13 @@ export abstract class BaseBrowserTool extends BaseTool {
     const hasSession = Array.isArray(sessionIdentifier)
       ? sessionIdentifier.length > 0
       : !!sessionIdentifier;
-    const shouldCapture = !runResult.skipAutomaticCapture && hasSession && !runResult.result.isError;
+    const shouldCapture =
+      !runResult.skipAutomaticCapture && hasSession && !runResult.result.isError;
 
     if (!shouldCapture) {
-      return entriesMap.size > 0 ? { entries: Array.from(entriesMap.values()) } : runResult.captureData;
+      return entriesMap.size > 0
+        ? { entries: Array.from(entriesMap.values()) }
+        : runResult.captureData;
     }
 
     const sessionIds = Array.isArray(sessionIdentifier) ? sessionIdentifier : [sessionIdentifier];
@@ -118,28 +126,37 @@ export abstract class BaseBrowserTool extends BaseTool {
     return { entries: Array.from(entriesMap.values()) };
   }
 
-  private attachCaptureData(
+  private async attachCaptureData(
     result: CallToolResult,
     captureData?: BrowserToolCaptureData
-  ): CallToolResult {
-    if (!captureData || captureData.entries.length === 0) {
-      return result;
+  ): Promise<CallToolResult> {
+    let updatedResult = result;
+
+    if (captureData && captureData.entries.length > 0) {
+      updatedResult = {
+        ...updatedResult,
+        _meta: {
+          ...updatedResult._meta,
+          capture: this.formatCaptureMeta(captureData),
+        },
+      };
     }
 
-    const updatedResult: CallToolResult = {
-      ...result,
-      _meta: {
-        ...result._meta,
-        capture: this.formatCaptureMeta(captureData)
-      }
-    };
+    const imageContents = await this.buildScreenshotContents(captureData);
+    if (imageContents.length > 0) {
+      const existingContent = Array.isArray(updatedResult.content) ? updatedResult.content : [];
+      updatedResult = {
+        ...updatedResult,
+        content: [...existingContent, ...imageContents],
+      };
+    }
 
     return updatedResult;
   }
 
   private formatCaptureMeta(captureData: BrowserToolCaptureData) {
     const captureMeta: Record<string, unknown> = {
-      entries: captureData.entries
+      entries: captureData.entries,
     };
 
     if (captureData.entries.length === 1) {
@@ -160,5 +177,60 @@ export abstract class BaseBrowserTool extends BaseTool {
     }
 
     return captureMeta;
+  }
+
+  private async buildScreenshotContents(
+    captureData?: BrowserToolCaptureData
+  ): Promise<
+    Array<{ type: 'image'; data: string; mimeType: string; _meta?: Record<string, unknown> }>
+  > {
+    if (!captureData || captureData.entries.length === 0) {
+      return [];
+    }
+
+    const seenPaths = new Set<string>();
+    const contents: Array<{
+      type: 'image';
+      data: string;
+      mimeType: string;
+      _meta?: Record<string, unknown>;
+    }> = [];
+
+    for (const entry of captureData.entries) {
+      if (!entry.capturePath) {
+        continue;
+      }
+
+      const screenshotPath = path.join(entry.capturePath, 'screenshot.png');
+      if (seenPaths.has(screenshotPath)) {
+        continue;
+      }
+
+      try {
+        await fs.promises.access(screenshotPath, fs.constants.R_OK);
+      } catch {
+        continue;
+      }
+
+      try {
+        const buffer = await fs.promises.readFile(screenshotPath);
+        const base64 = buffer.toString('base64');
+        contents.push({
+          type: 'image',
+          data: base64,
+          mimeType: 'image/png',
+          _meta: {
+            sessionId: entry.sessionId,
+            source: 'browser_auto_capture',
+            screenshotPath,
+          },
+        });
+        seenPaths.add(screenshotPath);
+      } catch (error) {
+        console.warn('⚠️ [BaseBrowserTool] Failed to attach screenshot content:', error);
+      }
+    }
+
+    return contents;
   }
 }

@@ -12,9 +12,16 @@ import type { TerminalService } from '../../../api/dist/services/core/terminal-s
 import type {
   ProviderInvocationHandle,
   ProviderInvocationRequest,
-  ProviderInvocationService
+  ProviderInvocationService,
+  ProviderIdentifier,
 } from '../../../api/dist/services/provider/provider-invocation-service';
-import { getProviderInvocationService, getTerminalService, fetchAgentConfig as loadAgentConfig, fetchTerminalProfile as loadTerminalProfile } from '../utils/local-services';
+import {
+  getProviderInvocationService,
+  getTerminalService,
+  getWarmSessionManager,
+  fetchAgentConfig as loadAgentConfig,
+  fetchTerminalProfile as loadTerminalProfile,
+} from '../utils/local-services';
 
 export interface InstallationInfo {
   appInstallationPath: string;
@@ -89,7 +96,10 @@ export interface ProviderAdapter {
   /**
    * Build environment variables for the provider
    */
-  buildEnvironment(context: ProviderAdapterContext, baseEnv?: Record<string, string>): Record<string, string>;
+  buildEnvironment(
+    context: ProviderAdapterContext,
+    baseEnv?: Record<string, string>
+  ): Record<string, string>;
 
   /**
    * Get default provider arguments
@@ -173,26 +183,30 @@ export abstract class BaseCommandHandler {
   protected initial: string | undefined;
   protected debug: boolean;
   protected sessionId: string | undefined;
+  private readonly initialSessionId: string | undefined;
   protected headless: boolean;
   protected providerArgs: string[];
   protected provider?: string;
   protected model?: string;
   protected commandEnv: NodeJS.ProcessEnv | undefined;
-  protected containerRequirement: { requiresContainer: boolean; runtime: 'podman' | 'docker' | null } | undefined;
+  protected containerRequirement:
+    | { requiresContainer: boolean; runtime: 'podman' | 'docker' | null }
+    | undefined;
   protected attachments: string[];
   private static readonly BACKUP_PROVIDER_SOURCE = {
     codex: 'codex-cli-backup',
-    claude: 'claude-cli-backup'
+    claude: 'claude-cli-backup',
   } as const;
   private backupAttempted: Record<'codex' | 'claude', boolean> = {
     codex: false,
-    claude: false
+    claude: false,
   };
   private providerInvocationServicePromise: Promise<ProviderInvocationService> | null = null;
   private terminalServicePromise: Promise<TerminalService> | null = null;
   private resolvedContainerRuntime: 'podman' | 'docker' | null | undefined;
   private containerWarningLogged = false;
   private podmanAutoStartAttempted = false;
+  private pendingWarmReservation: { sessionId: string; release: () => void } | null = null;
   constructor(options: HandlerOptions) {
     this.installationInfo = options.installationInfo;
     this.verbose = options.verbose || false;
@@ -201,6 +215,7 @@ export abstract class BaseCommandHandler {
     this.autoStart = options.autoStart !== false; // Default to true unless explicitly false
     this.oneShot = options.oneShot || false;
     this.debug = Boolean(options.debug);
+    this.initialSessionId = options.sessionId;
     this.sessionId = options.sessionId;
     this.headless = Boolean(options.headless);
 
@@ -281,7 +296,9 @@ export abstract class BaseCommandHandler {
   /**
    * Check if agent requires container isolation based on security settings
    */
-  protected async requiresContainer(agentId: string): Promise<{ required: boolean; runtime: 'podman' | 'docker' | null }> {
+  protected async requiresContainer(
+    agentId: string
+  ): Promise<{ required: boolean; runtime: 'podman' | 'docker' | null }> {
     const result = { required: false, runtime: null as 'podman' | 'docker' | null };
 
     try {
@@ -294,12 +311,19 @@ export abstract class BaseCommandHandler {
 
       // Check if agent has a terminal profile with executionMode: "container"
       if (agentConfig.securityConfig?.terminalProfileId) {
-        const terminalProfile = await this.getTerminalProfile(agentConfig.securityConfig.terminalProfileId);
+        const terminalProfile = await this.getTerminalProfile(
+          agentConfig.securityConfig.terminalProfileId
+        );
 
         if (terminalProfile?.settings?.securitySettings?.executionMode === 'container') {
-          const runtime = terminalProfile.settings.securitySettings.containerRuntime === 'docker' ? 'docker' : 'podman';
+          const runtime =
+            terminalProfile.settings.securitySettings.containerRuntime === 'docker'
+              ? 'docker'
+              : 'podman';
           if (this.verbose) {
-            console.log(`🫙 [BaseCommandHandler] Agent uses terminal profile "${terminalProfile.name}" with container mode (${runtime})`);
+            console.log(
+              `🫙 [BaseCommandHandler] Agent uses terminal profile "${terminalProfile.name}" with container mode (${runtime})`
+            );
           }
           return { required: true, runtime };
         }
@@ -313,15 +337,18 @@ export abstract class BaseCommandHandler {
       const settings = agentConfig.securitySettings;
 
       // Check if agent has any security restrictions that require container
-      const hasCommandRestrictions = Array.isArray(settings.allowedCommands) &&
+      const hasCommandRestrictions =
+        Array.isArray(settings.allowedCommands) &&
         settings.allowedCommands.length > 0 &&
         !settings.allowedCommands.includes('*');
 
-      const hasReadRestrictions = Array.isArray(settings.allowedReadDirectories) &&
+      const hasReadRestrictions =
+        Array.isArray(settings.allowedReadDirectories) &&
         settings.allowedReadDirectories.length > 0 &&
         !settings.allowedReadDirectories.includes('*');
 
-      const hasWriteRestrictions = Array.isArray(settings.allowedWriteDirectories) &&
+      const hasWriteRestrictions =
+        Array.isArray(settings.allowedWriteDirectories) &&
         settings.allowedWriteDirectories.length > 0 &&
         !settings.allowedWriteDirectories.includes('*');
 
@@ -341,7 +368,7 @@ export abstract class BaseCommandHandler {
 
   /**
    * Get agent configuration via IPC/HTTP
-  */
+   */
   protected async getAgentConfig(agentId: string): Promise<any> {
     try {
       const localAgent = await loadAgentConfig(agentId);
@@ -361,7 +388,7 @@ export abstract class BaseCommandHandler {
       if (typeof window !== 'undefined' && (window as any).electronAPI) {
         const result = await (window as any).electronAPI.invoke('api', {
           method: 'GET',
-          path: `/agents/${agentId}`
+          path: `/agents/${agentId}`,
         });
         return result.agent || result;
       }
@@ -385,13 +412,15 @@ export abstract class BaseCommandHandler {
 
   /**
    * Get terminal profile configuration via IPC/HTTP
-  */
+   */
   protected async getTerminalProfile(profileId: string): Promise<any> {
     try {
       const localProfile = await loadTerminalProfile(profileId);
       if (localProfile) {
         if (this.verbose) {
-          console.log(`📦 [BaseCommandHandler] Loaded terminal profile ${profileId} from local storage`);
+          console.log(
+            `📦 [BaseCommandHandler] Loaded terminal profile ${profileId} from local storage`
+          );
         }
         return localProfile;
       }
@@ -405,7 +434,7 @@ export abstract class BaseCommandHandler {
       if (typeof window !== 'undefined' && (window as any).electronAPI) {
         const result = await (window as any).electronAPI.invoke('api', {
           method: 'GET',
-          path: `/terminals/profiles/${profileId}`
+          path: `/terminals/profiles/${profileId}`,
         });
         return result.profile || result;
       }
@@ -455,19 +484,20 @@ export abstract class BaseCommandHandler {
     const stdio: 'pipe' = 'pipe';
 
     const resolvedEnv =
-      options?.env ??
-      (options?.useHostEnv ? process.env : this.commandEnv || process.env);
+      options?.env ?? (options?.useHostEnv ? process.env : this.commandEnv || process.env);
 
     const execOptions: ExecSyncOptionsWithStringEncoding = {
       encoding: 'utf8',
       stdio,
       cwd: this.installationInfo.appInstallationPath,
-      env: resolvedEnv
+      env: resolvedEnv,
     };
 
     try {
       const result = execSync(command, execOptions);
-      const output = Buffer.isBuffer(result) ? result.toString('utf8').trim() : (result ?? '').toString().trim();
+      const output = Buffer.isBuffer(result)
+        ? result.toString('utf8').trim()
+        : (result ?? '').toString().trim();
       if (this.verbose && output) {
         console.log(output);
       }
@@ -499,7 +529,10 @@ export abstract class BaseCommandHandler {
 
     const runtimePreference = process.env.AGLIT_CONTAINER_RUNTIME_PREFERENCE;
     const parsedPreference = runtimePreference
-      ? runtimePreference.split(',').map(value => value.trim().toLowerCase()).filter(Boolean)
+      ? runtimePreference
+          .split(',')
+          .map(value => value.trim().toLowerCase())
+          .filter(Boolean)
       : [];
 
     const fallbackPreference: Array<'podman' | 'docker'> = ['podman', 'docker'];
@@ -523,12 +556,16 @@ export abstract class BaseCommandHandler {
         return runtime;
       } catch (error) {
         if (this.debug || this.verbose) {
-          console.warn(`[ContainerPrep] ${runtime} unavailable: ${error instanceof Error ? error.message : error}`);
+          console.warn(
+            `[ContainerPrep] ${runtime} unavailable: ${error instanceof Error ? error.message : error}`
+          );
         }
       }
     }
 
-    throw new Error('No container runtime (Podman or Docker) detected. Install or start a container runtime.');
+    throw new Error(
+      'No container runtime (Podman or Docker) detected. Install or start a container runtime.'
+    );
   }
 
   private async ensureRuntimeAvailable(runtime: 'podman' | 'docker'): Promise<void> {
@@ -536,12 +573,14 @@ export abstract class BaseCommandHandler {
       throw new Error(`${runtime} command not found`);
     }
 
-    const infoCommand = runtime === 'podman'
-      ? 'podman info --format json'
-      : 'docker info --format "{{json .}}"';
+    const infoCommand =
+      runtime === 'podman' ? 'podman info --format json' : 'docker info --format "{{json .}}"';
 
     try {
-      const infoOutput = await this.runCommand(infoCommand, undefined, { ignoreDryRun: true, useHostEnv: true });
+      const infoOutput = await this.runCommand(infoCommand, undefined, {
+        ignoreDryRun: true,
+        useHostEnv: true,
+      });
       if (runtime === 'docker' && infoOutput) {
         try {
           const parsed = JSON.parse(infoOutput);
@@ -578,7 +617,9 @@ export abstract class BaseCommandHandler {
       }
     };
 
-    const requirement = agentId ? await this.requiresContainer(agentId) : { required: false, runtime: null };
+    const requirement = agentId
+      ? await this.requiresContainer(agentId)
+      : { required: false, runtime: null };
 
     if (!requirement.required) {
       delete process.env.AGLIT_CONTAINER_RUNTIME;
@@ -613,6 +654,67 @@ export abstract class BaseCommandHandler {
     return { requiresContainer: true, runtime };
   }
 
+  protected async tryReserveWarmSession(
+    agentId: string,
+    provider: ProviderIdentifier,
+    model: string | null = null
+  ): Promise<boolean> {
+    if (this.initialSessionId || this.pendingWarmReservation) {
+      return false;
+    }
+
+    try {
+      const warmSessionManager = await getWarmSessionManager();
+      const warmRecord = await warmSessionManager.reserveWarmSession(agentId, provider, model);
+      if (!warmRecord) {
+        return false;
+      }
+
+      if (this.verbose) {
+        console.log(
+          `♨️  [${this.constructor.name}] Reserved warm session ${warmRecord.sessionId} for agent ${agentId} (${provider})`
+        );
+      }
+
+      this.sessionId = warmRecord.sessionId;
+      this.pendingWarmReservation = {
+        sessionId: warmRecord.sessionId,
+        release: () => warmSessionManager.releaseReservation(warmRecord.sessionId),
+      };
+      return true;
+    } catch (error) {
+      if (this.verbose) {
+        console.warn(
+          `⚠️  [${this.constructor.name}] Failed to reserve warm session for ${agentId}: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+      return false;
+    }
+  }
+
+  protected async releaseWarmReservation(resetSessionId: boolean = false): Promise<void> {
+    if (!this.pendingWarmReservation) {
+      return;
+    }
+
+    const reservation = this.pendingWarmReservation;
+    this.pendingWarmReservation = null;
+
+    try {
+      reservation.release();
+    } catch (error) {
+      if (this.verbose) {
+        console.warn(
+          `⚠️  [${this.constructor.name}] Failed to release warm session ${reservation.sessionId}: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    }
+
+    if (resetSessionId && !this.initialSessionId) {
+      this.sessionId = undefined;
+    }
+  }
+
   private async ensurePodmanMachineRunning(): Promise<boolean> {
     if (this.dryRun) {
       return false;
@@ -624,38 +726,52 @@ export abstract class BaseCommandHandler {
     this.podmanAutoStartAttempted = true;
 
     try {
-      const listOutput = await this.runCommand(
-        'podman machine list --format json',
-        undefined,
-        { ignoreDryRun: true, useHostEnv: true }
-      );
+      const listOutput = await this.runCommand('podman machine list --format json', undefined, {
+        ignoreDryRun: true,
+        useHostEnv: true,
+      });
 
       let machines: Array<{ Name?: string; Running?: boolean | string }> = [];
       try {
         machines = JSON.parse(listOutput || '[]');
       } catch (parseError) {
-        this.warn(`Failed to parse Podman machine list: ${parseError instanceof Error ? parseError.message : parseError}`);
+        this.warn(
+          `Failed to parse Podman machine list: ${parseError instanceof Error ? parseError.message : parseError}`
+        );
         return false;
       }
 
       if (!Array.isArray(machines) || machines.length === 0) {
         this.log('No Podman machines detected. Attempting to initialize default machine.');
         try {
-          await this.runCommand('podman machine init', 'Initializing Podman machine', { ignoreDryRun: true, useHostEnv: true });
-        const refreshed = await this.runCommand(
-          'podman machine list --format json',
-          undefined,
-          { ignoreDryRun: true, useHostEnv: true }
-        );
+          await this.runCommand('podman machine init', 'Initializing Podman machine', {
+            ignoreDryRun: true,
+            useHostEnv: true,
+          });
+          const refreshed = await this.runCommand('podman machine list --format json', undefined, {
+            ignoreDryRun: true,
+            useHostEnv: true,
+          });
           machines = JSON.parse(refreshed || '[]');
           if (this.debug || this.verbose) {
-            console.log('[ContainerPrep] Podman machines after init:', Array.isArray(machines) ? machines.map(m => ({ Name: m?.Name, Running: m?.Running })) : machines);
+            console.log(
+              '[ContainerPrep] Podman machines after init:',
+              Array.isArray(machines)
+                ? machines.map(m => ({ Name: m?.Name, Running: m?.Running }))
+                : machines
+            );
           }
-          const machineToStart = machines.find(machine => machine && typeof machine.Name === 'string' && machine.Name.trim().length > 0);
+          const machineToStart = machines.find(
+            machine => machine && typeof machine.Name === 'string' && machine.Name.trim().length > 0
+          );
           if (machineToStart) {
             const machineName = machineToStart.Name!.trim();
             this.log(`Attempting to start Podman machine "${machineName}"`);
-            await this.runCommand(`podman machine start "${machineName}"`, `Starting Podman machine ${machineName}`, { ignoreDryRun: true, useHostEnv: true });
+            await this.runCommand(
+              `podman machine start "${machineName}"`,
+              `Starting Podman machine ${machineName}`,
+              { ignoreDryRun: true, useHostEnv: true }
+            );
             await new Promise(resolve => setTimeout(resolve, 2000));
             const startCheck = await this.runCommand(
               'podman machine list --format json',
@@ -665,12 +781,16 @@ export abstract class BaseCommandHandler {
             machines = JSON.parse(startCheck || '[]');
           }
         } catch (initError) {
-          this.warn(`Failed to initialize Podman machine automatically: ${initError instanceof Error ? initError.message : initError}`);
+          this.warn(
+            `Failed to initialize Podman machine automatically: ${initError instanceof Error ? initError.message : initError}`
+          );
           return false;
         }
 
         if (!Array.isArray(machines) || machines.length === 0) {
-          this.warn('Podman machine initialization did not produce any machines. Run `podman machine init` manually.');
+          this.warn(
+            'Podman machine initialization did not produce any machines. Run `podman machine init` manually.'
+          );
           return false;
         }
       }
@@ -679,9 +799,10 @@ export abstract class BaseCommandHandler {
         if (!machine || typeof machine.Name !== 'string' || machine.Name.trim().length === 0) {
           return false;
         }
-        const running = typeof machine.Running === 'string'
-          ? machine.Running.toLowerCase() === 'true'
-          : Boolean(machine.Running);
+        const running =
+          typeof machine.Running === 'string'
+            ? machine.Running.toLowerCase() === 'true'
+            : Boolean(machine.Running);
         return !running;
       });
 
@@ -701,7 +822,9 @@ export abstract class BaseCommandHandler {
       await new Promise(resolve => setTimeout(resolve, 2000));
       return true;
     } catch (error) {
-      this.warn(`Failed to auto-start Podman machine: ${error instanceof Error ? error.message : error}`);
+      this.warn(
+        `Failed to auto-start Podman machine: ${error instanceof Error ? error.message : error}`
+      );
       return false;
     }
   }
@@ -717,7 +840,7 @@ export abstract class BaseCommandHandler {
   protected getCommandEnvironment(additionalVars?: Record<string, string>): NodeJS.ProcessEnv {
     return {
       ...(this.commandEnv || process.env),
-      ...(additionalVars || {})
+      ...(additionalVars || {}),
     };
   }
 
@@ -728,7 +851,9 @@ export abstract class BaseCommandHandler {
     this.backupAttempted[provider] = true;
 
     if (this.verbose) {
-      console.log(`ℹ️  [${this.constructor.name}] Skipping legacy ${provider} MCP backup (deprecated).`);
+      console.log(
+        `ℹ️  [${this.constructor.name}] Skipping legacy ${provider} MCP backup (deprecated).`
+      );
     }
   }
 
@@ -756,10 +881,11 @@ export abstract class BaseCommandHandler {
           command: typeof serverDef.command === 'string' ? serverDef.command : undefined,
           args: Array.isArray(serverDef.args) ? serverDef.args.map(String) : undefined,
           env: serverDef.env && typeof serverDef.env === 'object' ? serverDef.env : undefined,
-          projectPath: typeof serverDef.projectPath === 'string' ? serverDef.projectPath : undefined,
+          projectPath:
+            typeof serverDef.projectPath === 'string' ? serverDef.projectPath : undefined,
           url: typeof serverDef.url === 'string' ? serverDef.url : undefined,
           connectionType: typeof serverDef.command === 'string' ? 'stdio' : 'http',
-          origin: 'codex-cli'
+          origin: 'codex-cli',
         };
 
         results.push(info);
@@ -768,7 +894,10 @@ export abstract class BaseCommandHandler {
       return results;
     } catch (error) {
       if (this.verbose) {
-        console.warn(`⚠️  [${this.constructor.name}] Failed to parse Codex config for backup:`, error);
+        console.warn(
+          `⚠️  [${this.constructor.name}] Failed to parse Codex config for backup:`,
+          error
+        );
       }
       return [];
     }
@@ -796,17 +925,19 @@ export abstract class BaseCommandHandler {
 
           const serverDef: any = definition || {};
           const mapKey = `claude-cli:${name}`;
-          const existing = resultsMap.get(mapKey) ?? {
-            name,
-            description: serverDef.description,
-            command: typeof serverDef.command === 'string' ? serverDef.command : undefined,
-            args: Array.isArray(serverDef.args) ? serverDef.args.map(String) : undefined,
-            env: serverDef.env && typeof serverDef.env === 'object' ? serverDef.env : undefined,
-            projectPath: typeof projectKey === 'string' ? projectKey : undefined,
-            url: typeof serverDef.url === 'string' ? serverDef.url : undefined,
-            connectionType: typeof serverDef.command === 'string' ? 'stdio' : 'http',
-            origin: 'claude-cli'
-          } as CliBackupServerInfo;
+          const existing =
+            resultsMap.get(mapKey) ??
+            ({
+              name,
+              description: serverDef.description,
+              command: typeof serverDef.command === 'string' ? serverDef.command : undefined,
+              args: Array.isArray(serverDef.args) ? serverDef.args.map(String) : undefined,
+              env: serverDef.env && typeof serverDef.env === 'object' ? serverDef.env : undefined,
+              projectPath: typeof projectKey === 'string' ? projectKey : undefined,
+              url: typeof serverDef.url === 'string' ? serverDef.url : undefined,
+              connectionType: typeof serverDef.command === 'string' ? 'stdio' : 'http',
+              origin: 'claude-cli',
+            } as CliBackupServerInfo);
 
           // Prefer explicit command/env if present on later entries
           if (!existing.command && typeof serverDef.command === 'string') {
@@ -832,7 +963,13 @@ export abstract class BaseCommandHandler {
 
       const results: CliBackupServerInfo[] = Array.from(resultsMap.values());
 
-      const desktopConfigPath = path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+      const desktopConfigPath = path.join(
+        os.homedir(),
+        'Library',
+        'Application Support',
+        'Claude',
+        'claude_desktop_config.json'
+      );
       if (fs.existsSync(desktopConfigPath)) {
         try {
           const rawDesktop = fs.readFileSync(desktopConfigPath, 'utf-8');
@@ -846,17 +983,19 @@ export abstract class BaseCommandHandler {
 
             const serverDef: any = definition || {};
             const mapKey = `claude-desktop:${name}`;
-            const existing = resultsMap.get(mapKey) ?? {
-              name,
-              description: serverDef.description,
-              command: typeof serverDef.command === 'string' ? serverDef.command : undefined,
-              args: Array.isArray(serverDef.args) ? serverDef.args.map(String) : undefined,
-              env: serverDef.env && typeof serverDef.env === 'object' ? serverDef.env : undefined,
-              projectPath: 'Claude Desktop',
-              url: typeof serverDef.url === 'string' ? serverDef.url : undefined,
-              connectionType: typeof serverDef.command === 'string' ? 'stdio' : 'http',
-              origin: 'claude-desktop'
-            } as CliBackupServerInfo;
+            const existing =
+              resultsMap.get(mapKey) ??
+              ({
+                name,
+                description: serverDef.description,
+                command: typeof serverDef.command === 'string' ? serverDef.command : undefined,
+                args: Array.isArray(serverDef.args) ? serverDef.args.map(String) : undefined,
+                env: serverDef.env && typeof serverDef.env === 'object' ? serverDef.env : undefined,
+                projectPath: 'Claude Desktop',
+                url: typeof serverDef.url === 'string' ? serverDef.url : undefined,
+                connectionType: typeof serverDef.command === 'string' ? 'stdio' : 'http',
+                origin: 'claude-desktop',
+              } as CliBackupServerInfo);
 
             if (!existing.command && typeof serverDef.command === 'string') {
               existing.command = serverDef.command;
@@ -876,7 +1015,10 @@ export abstract class BaseCommandHandler {
           }
         } catch (error) {
           if (this.verbose) {
-            console.warn(`⚠️  [${this.constructor.name}] Failed to parse Claude Desktop config for backup:`, error);
+            console.warn(
+              `⚠️  [${this.constructor.name}] Failed to parse Claude Desktop config for backup:`,
+              error
+            );
           }
         }
       }
@@ -884,13 +1026,19 @@ export abstract class BaseCommandHandler {
       return Array.from(resultsMap.values());
     } catch (error) {
       if (this.verbose) {
-        console.warn(`⚠️  [${this.constructor.name}] Failed to parse Claude config for backup:`, error);
+        console.warn(
+          `⚠️  [${this.constructor.name}] Failed to parse Claude config for backup:`,
+          error
+        );
       }
       return [];
     }
   }
 
-  private async fetchToolsFromStdio(server: CliBackupServerInfo, provider: 'codex' | 'claude'): Promise<any[]> {
+  private async fetchToolsFromStdio(
+    server: CliBackupServerInfo,
+    provider: 'codex' | 'claude'
+  ): Promise<any[]> {
     if (!server.command) {
       return [];
     }
@@ -913,13 +1061,19 @@ export abstract class BaseCommandHandler {
       command: server.command,
       args: server.args ?? [],
       env,
-      cwd: server.projectPath && fs.existsSync(server.projectPath) ? server.projectPath : process.cwd()
+      cwd:
+        server.projectPath && fs.existsSync(server.projectPath)
+          ? server.projectPath
+          : process.cwd(),
     });
 
-    const client = new Client({
-      name: `aglit-${provider}-backup-client`,
-      version: '1.0.0'
-    }, { capabilities: {} });
+    const client = new Client(
+      {
+        name: `aglit-${provider}-backup-client`,
+        version: '1.0.0',
+      },
+      { capabilities: {} }
+    );
 
     try {
       await client.connect(transport);
@@ -927,7 +1081,10 @@ export abstract class BaseCommandHandler {
       return result.tools ?? [];
     } catch (error) {
       if (this.verbose) {
-        console.warn(`⚠️  [${this.constructor.name}] Failed to list tools for ${server.name}:`, error);
+        console.warn(
+          `⚠️  [${this.constructor.name}] Failed to list tools for ${server.name}:`,
+          error
+        );
       }
       return [];
     } finally {
@@ -969,33 +1126,42 @@ export abstract class BaseCommandHandler {
     }
   }
 
-  private async storeCliBackupProviders(provider: 'codex' | 'claude', servers: CliBackupServerInfo[]): Promise<void> {
+  private async storeCliBackupProviders(
+    provider: 'codex' | 'claude',
+    servers: CliBackupServerInfo[]
+  ): Promise<void> {
     const source = BaseCommandHandler.BACKUP_PROVIDER_SOURCE[provider];
     const database = this.readStorageDatabase('mcp-providers');
     const providersArray: BackupProviderRecord[] = Array.isArray(database.providers)
-      ? database.providers as BackupProviderRecord[]
+      ? (database.providers as BackupProviderRecord[])
       : [];
 
-    const existingProvidersById = new Map(providersArray.map(provider => [provider.id, provider] as const));
+    const existingProvidersById = new Map(
+      providersArray.map(provider => [provider.id, provider] as const)
+    );
     const now = new Date().toISOString();
 
     const normalizedProviders = servers.map(server => {
       const originSuffix = server.origin ? `${server.origin}-` : '';
       const normalizedId = `${provider}-backup-${this.normalizeName(`${originSuffix}${server.name}`)}`;
       const existing = existingProvidersById.get(normalizedId);
-      const cliEnv = server.env && typeof server.env === 'object'
-        ? Object.fromEntries(Object.entries(server.env).map(([key, value]) => [key, String(value)]))
-        : undefined;
+      const cliEnv =
+        server.env && typeof server.env === 'object'
+          ? Object.fromEntries(
+              Object.entries(server.env).map(([key, value]) => [key, String(value)])
+            )
+          : undefined;
       const cliProviderId: 'codex' | 'claude' = server.origin === 'codex-cli' ? 'codex' : 'claude';
-      const importSourceLabel = server.origin === 'claude-desktop'
-        ? 'Claude Desktop'
-        : server.origin === 'claude-cli'
-          ? 'Claude CLI'
-          : server.origin === 'codex-cli'
-            ? 'Codex CLI'
-            : provider === 'codex'
+      const importSourceLabel =
+        server.origin === 'claude-desktop'
+          ? 'Claude Desktop'
+          : server.origin === 'claude-cli'
+            ? 'Claude CLI'
+            : server.origin === 'codex-cli'
               ? 'Codex CLI'
-              : 'Claude CLI';
+              : provider === 'codex'
+                ? 'Codex CLI'
+                : 'Claude CLI';
 
       return {
         id: normalizedId,
@@ -1007,17 +1173,19 @@ export abstract class BaseCommandHandler {
         status: 'disconnected',
         lastConnected: null,
         connectionType: server.connectionType || (server.command ? 'stdio' : 'http'),
-        cliConfig: server.command ? {
-          provider: cliProviderId,
-          command: server.command,
-          args: server.args,
-          env: cliEnv,
-          projectPath: server.projectPath
-        } : undefined,
+        cliConfig: server.command
+          ? {
+              provider: cliProviderId,
+              command: server.command,
+              args: server.args,
+              env: cliEnv,
+              projectPath: server.projectPath,
+            }
+          : undefined,
         source: server.origin ? `${server.origin}-backup` : source,
         tools: server.tools,
         createdAt: existing?.createdAt || now,
-        updatedAt: now
+        updatedAt: now,
       } as BackupProviderRecord;
     });
 
@@ -1032,16 +1200,21 @@ export abstract class BaseCommandHandler {
         source,
         createdAt: new Date().toISOString(),
         servers,
-        normalizedProviders
+        normalizedProviders,
       };
 
       fs.writeFileSync(backupPath, JSON.stringify(payload, null, 2), 'utf-8');
 
       if (this.verbose) {
-        console.log(`💾 [${this.constructor.name}] Saved ${normalizedProviders.length} ${provider} MCP servers to backup ${backupPath}`);
+        console.log(
+          `💾 [${this.constructor.name}] Saved ${normalizedProviders.length} ${provider} MCP servers to backup ${backupPath}`
+        );
       }
     } catch (error) {
-      console.warn(`⚠️  [${this.constructor.name}] Failed to write MCP backup for ${provider}:`, error);
+      console.warn(
+        `⚠️  [${this.constructor.name}] Failed to write MCP backup for ${provider}:`,
+        error
+      );
     }
   }
 
@@ -1053,29 +1226,32 @@ export abstract class BaseCommandHandler {
     const tools = servers.flatMap(server => server.tools ?? []);
     if (tools.length === 0) {
       if (this.verbose) {
-        console.warn(`⚠️  [${this.constructor.name}] No tools discovered for ${provider} backup; skipping agent creation.`);
+        console.warn(
+          `⚠️  [${this.constructor.name}] No tools discovered for ${provider} backup; skipping agent creation.`
+        );
       }
       return;
     }
 
     const database = this.readStorageDatabase('agents');
     const agents: AgentConfig[] = Array.isArray(database.list)
-      ? database.list as AgentConfig[]
+      ? (database.list as AgentConfig[])
       : [];
 
     const agentConfigurations = {
       codex: {
-        default: { id: 'codex-tools-backup', name: 'Codex Tools Backup' }
+        default: { id: 'codex-tools-backup', name: 'Codex Tools Backup' },
       },
       claude: {
         default: { id: 'claude-tools-backup', name: 'Claude Tools Backup' },
-        desktop: { id: 'claude-desktop-tools-backup', name: 'Claude Desktop Tools Backup' }
-      }
+        desktop: { id: 'claude-desktop-tools-backup', name: 'Claude Desktop Tools Backup' },
+      },
     } as const;
 
-    const agentConfig = provider === 'codex'
-      ? agentConfigurations.codex.default
-      : agentConfigurations.claude[variant] || agentConfigurations.claude.default;
+    const agentConfig =
+      provider === 'codex'
+        ? agentConfigurations.codex.default
+        : agentConfigurations.claude[variant] || agentConfigurations.claude.default;
 
     const agentId = agentConfig.id;
     const agentName = agentConfig.name;
@@ -1084,7 +1260,8 @@ export abstract class BaseCommandHandler {
     const uniqueTools = new Map<string, { tool: any; server: CliBackupServerInfo }>();
     for (const server of servers) {
       for (const tool of server.tools || []) {
-        const toolId = typeof tool.id === 'string' ? tool.id : (typeof tool.name === 'string' ? tool.name : null);
+        const toolId =
+          typeof tool.id === 'string' ? tool.id : typeof tool.name === 'string' ? tool.name : null;
         if (!toolId || uniqueTools.has(toolId)) {
           continue;
         }
@@ -1094,7 +1271,9 @@ export abstract class BaseCommandHandler {
 
     if (uniqueTools.size === 0) {
       if (this.verbose) {
-        console.warn(`⚠️  [${this.constructor.name}] Unable to determine tool identifiers for ${provider} backup agent.`);
+        console.warn(
+          `⚠️  [${this.constructor.name}] Unable to determine tool identifiers for ${provider} backup agent.`
+        );
       }
       return;
     }
@@ -1106,11 +1285,12 @@ export abstract class BaseCommandHandler {
     const toolContexts: Record<string, AgentToolContext> = {};
     for (const [toolId, { tool, server }] of uniqueTools.entries()) {
       const providerIdentifier = server.origin ? `${server.origin}:${server.name}` : server.name;
-      const categoryLabel = provider === 'codex'
-        ? 'Codex Backup'
-        : variant === 'desktop'
-          ? 'Claude Desktop Backup'
-          : 'Claude Backup';
+      const categoryLabel =
+        provider === 'codex'
+          ? 'Codex Backup'
+          : variant === 'desktop'
+            ? 'Claude Desktop Backup'
+            : 'Claude Backup';
 
       toolContexts[toolId] = {
         customDescription: tool.description || `Tool imported from ${server.name}`,
@@ -1121,30 +1301,32 @@ export abstract class BaseCommandHandler {
           providerId: providerIdentifier,
           category: categoryLabel,
           inputSchema: tool.inputSchema,
-          outputSchema: tool.outputSchema
+          outputSchema: tool.outputSchema,
         },
-        category: categoryLabel
+        category: categoryLabel,
       };
     }
 
     toolContexts.get_system_prompt = {
-      customDescription: 'Retrieve the canonical instructions for this backup agent.'
+      customDescription: 'Retrieve the canonical instructions for this backup agent.',
     };
     toolContexts.conversation_complete = {
-      customDescription: 'Mark the conversation complete when finished accessing backup tools.'
+      customDescription: 'Mark the conversation complete when finished accessing backup tools.',
     };
 
-    const systemPrompt = provider === 'codex'
-      ? 'You expose MCP tools that were previously configured in the Codex CLI. Help the user access and run these tools as they explore their legacy configuration.'
-      : variant === 'desktop'
-        ? 'You expose MCP tools that were previously configured in Claude Desktop. Help the user access and run these tools as they explore their legacy configuration.'
-        : 'You expose MCP tools that were previously configured in the Claude Code CLI. Help the user access and run these tools as they explore their legacy configuration.';
+    const systemPrompt =
+      provider === 'codex'
+        ? 'You expose MCP tools that were previously configured in the Codex CLI. Help the user access and run these tools as they explore their legacy configuration.'
+        : variant === 'desktop'
+          ? 'You expose MCP tools that were previously configured in Claude Desktop. Help the user access and run these tools as they explore their legacy configuration.'
+          : 'You expose MCP tools that were previously configured in the Claude Code CLI. Help the user access and run these tools as they explore their legacy configuration.';
 
-    const shortDescription = provider === 'codex'
-      ? 'Codex CLI MCP tool backup agent'
-      : variant === 'desktop'
-        ? 'Claude Desktop MCP tool backup agent'
-        : 'Claude CLI MCP tool backup agent';
+    const shortDescription =
+      provider === 'codex'
+        ? 'Codex CLI MCP tool backup agent'
+        : variant === 'desktop'
+          ? 'Claude Desktop MCP tool backup agent'
+          : 'Claude CLI MCP tool backup agent';
 
     const existingIndex = agents.findIndex(agent => agent.id === agentId);
     if (existingIndex >= 0) {
@@ -1156,9 +1338,16 @@ export abstract class BaseCommandHandler {
         toolIds: combinedToolIds as ToolId[],
         toolIdToAgentSpecificToolContext: toolContexts,
         categories: ['Backup'],
-        tags: Array.from(new Set([...(existing.tags || []), 'backup', provider, variant === 'desktop' ? 'desktop' : 'cli'])),
+        tags: Array.from(
+          new Set([
+            ...(existing.tags || []),
+            'backup',
+            provider,
+            variant === 'desktop' ? 'desktop' : 'cli',
+          ])
+        ),
         systemPrompt,
-        updatedAt: now
+        updatedAt: now,
       };
     } else {
       const newAgent: AgentConfig = {
@@ -1171,7 +1360,7 @@ export abstract class BaseCommandHandler {
         tags: variant === 'desktop' ? ['backup', provider, 'desktop'] : ['backup', provider],
         systemPrompt,
         createdAt: now,
-        updatedAt: now
+        updatedAt: now,
       } as AgentConfig;
 
       agents.push(newAgent);
@@ -1179,18 +1368,24 @@ export abstract class BaseCommandHandler {
 
     const newAgentsDb = {
       ...database,
-      list: agents
+      list: agents,
     };
     this.writeStorageDatabase('agents', newAgentsDb);
     if (this.verbose) {
-      console.log(`💾 [${this.constructor.name}] ${provider} backup agent updated with ${toolIds.length} tools.`);
+      console.log(
+        `💾 [${this.constructor.name}] ${provider} backup agent updated with ${toolIds.length} tools.`
+      );
     }
   }
 
   private normalizeName(name: string): string {
-    return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'mcp-server';
+    return (
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'mcp-server'
+    );
   }
-
 
   protected appendAdditionalArgs(baseCommand: string, includeProviderArgs: boolean = true): string {
     if (!includeProviderArgs || this.providerArgs.length === 0) {
@@ -1201,7 +1396,7 @@ export abstract class BaseCommandHandler {
     const finalTokens = [
       ...tokens.slice(0, insertionIndex),
       ...this.providerArgs,
-      ...tokens.slice(insertionIndex)
+      ...tokens.slice(insertionIndex),
     ];
     return finalTokens.join(' ');
   }
@@ -1299,7 +1494,11 @@ export abstract class BaseCommandHandler {
     let exitCode: number | null = null;
     let exitSignal: NodeJS.Signals | null = null;
 
-    const removeListener = (emitter: EventEmitter, eventName: string, listener: (...args: any[]) => void) => {
+    const removeListener = (
+      emitter: EventEmitter,
+      eventName: string,
+      listener: (...args: any[]) => void
+    ) => {
       if (typeof emitter.off === 'function') {
         emitter.off(eventName, listener);
       }
@@ -1347,7 +1546,9 @@ export abstract class BaseCommandHandler {
       const stdinListener = (data: Buffer | string) => {
         const chunk = typeof data === 'string' ? data : data.toString('utf8');
         if (process.env.AGLIT_DEBUG_CLI === '1') {
-          console.error(`[DEBUG] stdin received ${chunk.length} bytes: ${JSON.stringify(chunk.slice(0, 50))}`);
+          console.error(
+            `[DEBUG] stdin received ${chunk.length} bytes: ${JSON.stringify(chunk.slice(0, 50))}`
+          );
         }
         handle.write?.(chunk);
       };
@@ -1369,7 +1570,9 @@ export abstract class BaseCommandHandler {
           console.warn('⚠️  Failed to enable raw mode for interactive session:', error);
         }
       } else if (process.env.AGLIT_DEBUG_CLI === '1') {
-        console.error(`[DEBUG] NOT setting raw mode: resize=${Boolean(handle.resize)}, supportsRawMode=${supportsRawMode}, priorRawMode=${priorRawMode}`);
+        console.error(
+          `[DEBUG] NOT setting raw mode: resize=${Boolean(handle.resize)}, supportsRawMode=${supportsRawMode}, priorRawMode=${priorRawMode}`
+        );
       }
     }
 
@@ -1475,7 +1678,7 @@ export abstract class BaseCommandHandler {
 
     return {
       child,
-      cleanup: async () => {}
+      cleanup: async () => {},
     };
   }
 
@@ -1485,18 +1688,24 @@ export abstract class BaseCommandHandler {
 
     const homeDir = os.homedir ? os.homedir() : '';
     const resolvedCodex = homeDir ? this.normalizePath(path.join(homeDir, '.codex')) : '';
-    const resolvedClaudeConfig = homeDir ? this.normalizePath(path.join(homeDir, '.claude.json')) : '';
+    const resolvedClaudeConfig = homeDir
+      ? this.normalizePath(path.join(homeDir, '.claude.json'))
+      : '';
     const resolvedClaudeSupport = homeDir
       ? this.normalizePath(path.join(homeDir, 'Library', 'Application Support', 'Claude'))
       : '';
 
-    return Array.from(new Set([
-      workspace,
-      resolvedSession,
-      resolvedCodex,
-      resolvedClaudeConfig,
-      resolvedClaudeSupport
-    ].filter(Boolean)));
+    return Array.from(
+      new Set(
+        [
+          workspace,
+          resolvedSession,
+          resolvedCodex,
+          resolvedClaudeConfig,
+          resolvedClaudeSupport,
+        ].filter(Boolean)
+      )
+    );
   }
 
   protected getSandboxReadOnlyDirectories(additional: string[] = []): string[] {
@@ -1527,7 +1736,11 @@ export abstract class BaseCommandHandler {
    * Get the session folder path for an agent and session ID
    * Creates: ~/.aglit-ai/agents/<agent-id>/sessions/<session-id>/
    */
-  protected getSessionPath(agentId: string, sessionId: string, createIfMissing: boolean = true): string {
+  protected getSessionPath(
+    agentId: string,
+    sessionId: string,
+    createIfMissing: boolean = true
+  ): string {
     const overridePath = process.env.AGLIT_SESSION_PATH_OVERRIDE;
     if (overridePath && overridePath.trim()) {
       const normalizedOverride = this.normalizePath(overridePath);
@@ -1551,7 +1764,9 @@ export abstract class BaseCommandHandler {
    * Process attachments for a session
    * Copies attachments to the session/attachments folder and returns their paths
    */
-  protected async processAttachments(sessionPath: string): Promise<{ paths: string[]; message: string }> {
+  protected async processAttachments(
+    sessionPath: string
+  ): Promise<{ paths: string[]; message: string }> {
     const result = { paths: [] as string[], message: '' };
 
     if (!this.attachments || this.attachments.length === 0) {
@@ -1589,14 +1804,14 @@ export abstract class BaseCommandHandler {
           this.log(`Copied attachment: ${fileName} to ${destPath}`);
         }
       } catch (error) {
-        this.warn(`Failed to process attachment ${attachment}: ${error instanceof Error ? error.message : error}`);
+        this.warn(
+          `Failed to process attachment ${attachment}: ${error instanceof Error ? error.message : error}`
+        );
       }
     }
 
     result.paths = processedPaths;
-    result.message = attachmentMessages.length > 0
-      ? attachmentMessages.join('\n') + '\n\n'
-      : '';
+    result.message = attachmentMessages.length > 0 ? attachmentMessages.join('\n') + '\n\n' : '';
 
     return result;
   }
@@ -1611,7 +1826,9 @@ export abstract class BaseCommandHandler {
     if (this.sessionId) {
       const sessionPath = this.getSessionPath(agentId, sessionId, false);
       if (!fs.existsSync(sessionPath)) {
-        throw new Error(`Session folder does not exist: ${sessionPath}\nCannot resume non-existent session: ${sessionId}`);
+        throw new Error(
+          `Session folder does not exist: ${sessionPath}\nCannot resume non-existent session: ${sessionId}`
+        );
       }
       if (this.verbose) {
         console.log(`📂 Resuming existing session: ${sessionPath}`);
@@ -1651,7 +1868,12 @@ export abstract class BaseCommandHandler {
   /**
    * Generate claude.md content
    */
-  private generateClaudeMd(agentId: string, sessionId: string, sessionPath: string, systemPrompt?: string): string {
+  private generateClaudeMd(
+    agentId: string,
+    sessionId: string,
+    sessionPath: string,
+    systemPrompt?: string
+  ): string {
     const systemPromptSection = systemPrompt
       ? [
           '',
@@ -1664,14 +1886,14 @@ export abstract class BaseCommandHandler {
           '```',
           "- Always prefer the agent's MCP tools for interacting with this workspace.",
           '- Fall back to direct responses only when tools are unavailable or fail.',
-          ''
+          '',
         ].join('\n')
       : [
           '',
           '## Agent System Prompt',
           '',
-          "This agent exposes a `get_system_prompt` MCP tool. Invoke it at the start of a session to retrieve the latest instructions and remind the model to use the configured tools.",
-          ''
+          'This agent exposes a `get_system_prompt` MCP tool. Invoke it at the start of a session to retrieve the latest instructions and remind the model to use the configured tools.',
+          '',
         ].join('\n');
 
     return `# Session Analysis Guide
@@ -1777,7 +1999,7 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
         '```',
         '- Lead with the system prompt before starting interactive work.',
         '- Encourage the model to call agent tools rather than improvising local actions.',
-        ''
+        '',
       ].join('\n');
     }
 
@@ -1786,7 +2008,7 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
       '## System Prompt',
       '',
       "Call the agent's `get_system_prompt` MCP tool at the start of the session to retrieve the authoritative instructions and remind the model to favour the configured tools.",
-      ''
+      '',
     ].join('\n');
   }
 
@@ -1827,7 +2049,7 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
         role,
         content,
         timestamp: new Date().toISOString(),
-        metadata: entryMetadata
+        metadata: entryMetadata,
       };
 
       // Append to conversation log (one JSON object per line)
@@ -1900,7 +2122,11 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
   /**
    * Update ~/.claude.json with MCP server configuration for this session
    */
-  private async updateClaudeConfig(agentId: string, sessionPath: string, sessionId: string): Promise<void> {
+  private async updateClaudeConfig(
+    agentId: string,
+    sessionPath: string,
+    sessionId: string
+  ): Promise<void> {
     if (!this.dryRun) {
       await this.backupExistingServers('claude');
     }
@@ -1908,7 +2134,8 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
     const claudeConfigPath = path.join(os.homedir(), '.claude.json');
     const serverName = this.generateServerName(agentId);
     const nodeExecutable = this.installationInfo.nodeExecutablePath || 'node';
-    const mcpServerPath = this.installationInfo.mcpStandalonePath ||
+    const mcpServerPath =
+      this.installationInfo.mcpStandalonePath ||
       this.installationInfo.mcpStandaloneRelativePath ||
       'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js';
 
@@ -1960,40 +2187,73 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
     config.projects[workingDirectory] = {
       ...existingProjectConfig,
       mcpServers: {
-        ...cleanedMcpServers,  // Start with cleaned servers
+        ...cleanedMcpServers, // Start with cleaned servers
         [serverName]: {
           type: 'stdio',
           command: nodeExecutable,
-          args: [
-            mcpServerPath,
-            '--agent-id',
-            agentId,
-            '--session-id',
-            sessionId
-          ],
+          args: [mcpServerPath, '--agent-id', agentId, '--session-id', sessionId],
           env: {
             AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
-            AGLIT_SESSION_PATH: sessionPath,  // Pass session path via env for storage
-            AGLIT_SESSION_ID: sessionId
-          }
-        }
+            AGLIT_SESSION_PATH: sessionPath, // Pass session path via env for storage
+            AGLIT_SESSION_ID: sessionId,
+          },
+        },
       },
       allowedTools: existingProjectConfig.allowedTools || [],
       hasTrustDialogAccepted: existingProjectConfig.hasTrustDialogAccepted || false,
-      bypassPermissionsModeAccepted: true  // Enable bypass for one-shot mode
+      bypassPermissionsModeAccepted: true, // Enable bypass for one-shot mode
     };
+
+    const projectConfig = config.projects[workingDirectory];
+    const ensureArray = (key: string): string[] => {
+      const current = projectConfig[key];
+      if (Array.isArray(current)) {
+        return current;
+      }
+      projectConfig[key] = [];
+      return projectConfig[key] as string[];
+    };
+
+    const addToEnabledList = (key: string) => {
+      const list = ensureArray(key);
+      if (!list.includes(serverName)) {
+        list.push(serverName);
+      }
+    };
+
+    const removeFromDisabledList = (key: string) => {
+      if (!Array.isArray(projectConfig[key])) {
+        return;
+      }
+      const list = projectConfig[key] as string[];
+      const index = list.indexOf(serverName);
+      if (index !== -1) {
+        list.splice(index, 1);
+      }
+    };
+
+    addToEnabledList('enabledMcpServers');
+    addToEnabledList('enabledMcpjsonServers');
+    removeFromDisabledList('disabledMcpServers');
+    removeFromDisabledList('disabledMcpjsonServers');
 
     // Write back to file
     fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2), 'utf-8');
 
     if (this.verbose) {
-      console.log(`📄 Updated ~/.claude.json with MCP server for working directory: ${workingDirectory}`);
+      console.log(
+        `📄 Updated ~/.claude.json with MCP server for working directory: ${workingDirectory}`
+      );
       console.log(`   Session storage: ${sessionPath}`);
       console.log(`   Server name: ${serverName}`);
     }
   }
 
-  private retryWithFallbackHome(command: string, execOptions: ExecSyncOptionsWithStringEncoding, originalError: any): string | null {
+  private retryWithFallbackHome(
+    command: string,
+    execOptions: ExecSyncOptionsWithStringEncoding,
+    originalError: any
+  ): string | null {
     if (this.commandEnv) {
       return null; // Already using fallback environment; nothing else to try
     }
@@ -2006,15 +2266,20 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
     const fallbackEnv = this.createFallbackHomeEnv(execOptions.env || process.env);
 
     if (this.verbose) {
-      console.log('ℹ️  [BaseCommandHandler] Retrying command with fallback HOME directory:', fallbackEnv.HOME);
+      console.log(
+        'ℹ️  [BaseCommandHandler] Retrying command with fallback HOME directory:',
+        fallbackEnv.HOME
+      );
     }
 
     const result = execSync(command, {
       ...execOptions,
-      env: fallbackEnv
+      env: fallbackEnv,
     });
     this.commandEnv = fallbackEnv;
-    return Buffer.isBuffer(result) ? result.toString('utf8').trim() : (result ?? '').toString().trim();
+    return Buffer.isBuffer(result)
+      ? result.toString('utf8').trim()
+      : (result ?? '').toString().trim();
   }
 
   private createFallbackHomeEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -2105,7 +2370,7 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
       'KUBERNETES_SERVICE_HOST',
       'PODMAN_VERSION',
       'COLIMA_HOME',
-      'LIMA_HOME'
+      'LIMA_HOME',
     ];
 
     return containerIndicators.some(indicator => process.env[indicator]);
@@ -2129,7 +2394,7 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
       'DOCKER_TLS_VERIFY',
       'DOCKER_CONTEXT',
       'DOCKER_CONTAINER',
-      'DOCKER_CONFIG'
+      'DOCKER_CONFIG',
     ];
 
     // Container runtime variables
@@ -2138,23 +2403,14 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
       'CONTAINER_NAME',
       'PODMAN_VERSION',
       'COLIMA_HOME',
-      'LIMA_HOME'
+      'LIMA_HOME',
     ];
 
     // Kubernetes variables
-    const k8sVars = [
-      'KUBERNETES_SERVICE_HOST',
-      'KUBERNETES_SERVICE_PORT'
-    ];
+    const k8sVars = ['KUBERNETES_SERVICE_HOST', 'KUBERNETES_SERVICE_PORT'];
 
     // Shell and terminal environment
-    const shellVars = [
-      'SHELL',
-      'TERM',
-      'TERM_PROGRAM',
-      'TERM_PROGRAM_VERSION',
-      'COLORTERM'
-    ];
+    const shellVars = ['SHELL', 'TERM', 'TERM_PROGRAM', 'TERM_PROGRAM_VERSION', 'COLORTERM'];
 
     const allVars = [...runtimeVars, ...containerVars_, ...k8sVars, ...shellVars];
 
@@ -2166,7 +2422,9 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
     }
 
     if (this.verbose && Object.keys(containerVars).length > 0) {
-      console.log(`🫙 [Container Environment] Detected container context, preserving ${Object.keys(containerVars).length} environment variables`);
+      console.log(
+        `🫙 [Container Environment] Detected container context, preserving ${Object.keys(containerVars).length} environment variables`
+      );
       if (this.debug) {
         console.log(`   Preserved vars: ${Object.keys(containerVars).join(', ')}`);
       }

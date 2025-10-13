@@ -5,12 +5,23 @@ import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
-import { AgentConfig, AgentExamplePhrase, AgentToolContext, ApiKey, CompareVersionsResponse, PathManager } from '@aglit-ai/types';
+import {
+  AgentConfig,
+  AgentExamplePhrase,
+  AgentToolContext,
+  ApiKey,
+  CompareVersionsResponse,
+  PathManager,
+} from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { EvaluationStorageService } from '../services/agent/evaluation-storage-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { ProviderInvocationHandle, ProviderInvocationService } from '../services/provider/provider-invocation-service';
+import { WarmSessionManager } from '../services/core/warm-session-manager';
+import {
+  ProviderInvocationHandle,
+  ProviderInvocationService,
+} from '../services/provider/provider-invocation-service';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
@@ -37,10 +48,13 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const baseRouter = new BaseRouter(config);
 
   // Initialize services - use provided services or resolve from container
-  const agentManagementService = deps.agentManagementService || container.resolve(AgentManagementService);
-  const remoteAccessService = deps.remoteAccessService || container.resolve<RemoteAccessService>('RemoteAccessService');
+  const agentManagementService =
+    deps.agentManagementService || container.resolve(AgentManagementService);
+  const remoteAccessService =
+    deps.remoteAccessService || container.resolve<RemoteAccessService>('RemoteAccessService');
   const apiKeyService = deps.apiKeyService || container.resolve<ApiKeyService>('ApiKeyService');
   const storageManager = container.resolve<FileStorageManager>('StorageManager');
+  const warmSessionManager = container.resolve(WarmSessionManager);
   const evaluationStorageService = container.resolve(EvaluationStorageService);
   const providerInvocationService = container.resolve(ProviderInvocationService);
 
@@ -50,15 +64,19 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       const agents = await agentManagementService.getAllAgents();
 
       // Enhance agents with remote access status from RemoteAccessService
-      const enhancedAgents = await Promise.all(agents.map(async (agent) => {
-        const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agent.id);
-        return {
-          ...agent,
-          remoteAccessEnabled: remoteMapping?.enabled || false,
-          remoteAccessDomain: remoteMapping?.domain || undefined,
-          remoteAccessPublicKey: remoteMapping?.enabled ? await remoteAccessService.getAppPublicKey() : undefined,
-        };
-      }));
+      const enhancedAgents = await Promise.all(
+        agents.map(async agent => {
+          const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agent.id);
+          return {
+            ...agent,
+            remoteAccessEnabled: remoteMapping?.enabled || false,
+            remoteAccessDomain: remoteMapping?.domain || undefined,
+            remoteAccessPublicKey: remoteMapping?.enabled
+              ? await remoteAccessService.getAppPublicKey()
+              : undefined,
+          };
+        })
+      );
 
       res.json({ agents: enhancedAgents });
     } catch (error) {
@@ -99,7 +117,9 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         toolIdToAgentSpecificToolContext,
         remoteAccessEnabled: remoteMapping?.enabled || false,
         remoteAccessDomain: remoteMapping?.domain || undefined,
-        remoteAccessPublicKey: remoteMapping?.enabled ? await remoteAccessService.getAppPublicKey() : undefined,
+        remoteAccessPublicKey: remoteMapping?.enabled
+          ? await remoteAccessService.getAppPublicKey()
+          : undefined,
         examplePhrases,
       };
 
@@ -130,9 +150,14 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
             );
 
             if (unregistrationResult.success) {
-              console.log(`✅ [DELETE-AGENT] Successfully unregistered DNS record for agent: ${agentId}`);
+              console.log(
+                `✅ [DELETE-AGENT] Successfully unregistered DNS record for agent: ${agentId}`
+              );
             } else {
-              console.warn(`⚠️ [DELETE-AGENT] Failed to unregister DNS record for ${agentId}:`, unregistrationResult.error);
+              console.warn(
+                `⚠️ [DELETE-AGENT] Failed to unregister DNS record for ${agentId}:`,
+                unregistrationResult.error
+              );
             }
           } catch (dnsError) {
             console.warn(`⚠️ [DELETE-AGENT] DNS unregistration error for ${agentId}:`, dnsError);
@@ -144,7 +169,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           console.log(`✅ [DELETE-AGENT] Remote access cleaned up for agent: ${agentId}`);
         }
       } catch (remoteError) {
-        console.warn(`⚠️ [DELETE-AGENT] Failed to clean up remote access for ${agentId}:`, remoteError);
+        console.warn(
+          `⚠️ [DELETE-AGENT] Failed to clean up remote access for ${agentId}:`,
+          remoteError
+        );
         // Don't fail the deletion if remote access cleanup fails, but log the warning
       }
 
@@ -165,7 +193,12 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     try {
       const { agentId } = req.params;
       const updateData = req.body;
-      console.log('🔧 [UPDATE-AGENT] Updating agent:', agentId, 'with data:', JSON.stringify(updateData, null, 2));
+      console.log(
+        '🔧 [UPDATE-AGENT] Updating agent:',
+        agentId,
+        'with data:',
+        JSON.stringify(updateData, null, 2)
+      );
 
       const updatedAgent = await agentManagementService.updateAgent(agentId, updateData);
 
@@ -186,7 +219,9 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       }
 
       if (errorMessage.includes('Cannot update default agent')) {
-        return res.status(403).json({ error: 'Cannot update default agent', details: errorMessage });
+        return res
+          .status(403)
+          .json({ error: 'Cannot update default agent', details: errorMessage });
       }
 
       if (errorMessage.includes('validation failed')) {
@@ -241,7 +276,12 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       res.json({ success: true, result });
     } catch (error: any) {
       console.error('Approve pending tool error:', error);
-      res.status(404).json({ success: false, error: error instanceof Error ? error.message : 'Pending approval not found' });
+      res
+        .status(404)
+        .json({
+          success: false,
+          error: error instanceof Error ? error.message : 'Pending approval not found',
+        });
     }
   };
 
@@ -249,11 +289,20 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     const { agentId, toolExecutionId } = req.params;
     const { reason } = req.body || {};
     try {
-      await agentManagementService.rejectPendingTool(agentId, toolExecutionId, typeof reason === 'string' ? reason : undefined);
+      await agentManagementService.rejectPendingTool(
+        agentId,
+        toolExecutionId,
+        typeof reason === 'string' ? reason : undefined
+      );
       res.json({ success: true });
     } catch (error: any) {
       console.error('Reject pending tool error:', error);
-      res.status(404).json({ success: false, error: error instanceof Error ? error.message : 'Pending approval not found' });
+      res
+        .status(404)
+        .json({
+          success: false,
+          error: error instanceof Error ? error.message : 'Pending approval not found',
+        });
     }
   };
 
@@ -272,7 +321,13 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       }
 
       // Read current Claude Desktop config
-      const claudeConfigPath = path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+      const claudeConfigPath = path.join(
+        os.homedir(),
+        'Library',
+        'Application Support',
+        'Claude',
+        'claude_desktop_config.json'
+      );
 
       let config: any = { mcpServers: {} };
 
@@ -294,7 +349,12 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
         const backupPath = path.join(backupDir, `claude_desktop_config.backup.${timestamp}.json`);
 
-        if (await fs.access(claudeConfigPath).then(() => true).catch(() => false)) {
+        if (
+          await fs
+            .access(claudeConfigPath)
+            .then(() => true)
+            .catch(() => false)
+        ) {
           await fs.mkdir(backupDir, { recursive: true });
           await fs.copyFile(claudeConfigPath, backupPath);
           console.log(`📦 [Configure Claude] Backed up existing config to: ${backupPath}`);
@@ -306,7 +366,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       // Remove all existing Aglit agents and legacy MCP server references
       const legacyScripts = [
         path.join(process.cwd(), 'scripts', 'mcp-server.js'),
-        path.join(process.cwd(), 'scripts', 'mcp-proxy.js')
+        path.join(process.cwd(), 'scripts', 'mcp-proxy.js'),
       ];
       const removedServers: string[] = [];
 
@@ -324,9 +384,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           }
 
           // Remove any existing Aglit agents (check for mcp-stdio-server.js with --agent-id)
-          const isAglitAgent = typedServerConfig.args.some((arg: string, index: number) =>
-            arg.includes('mcp-stdio-server.js') ||
-            (arg === '--agent-id' && index < typedServerConfig.args.length - 1)
+          const isAglitAgent = typedServerConfig.args.some(
+            (arg: string, index: number) =>
+              arg.includes('mcp-stdio-server.js') ||
+              (arg === '--agent-id' && index < typedServerConfig.args.length - 1)
           );
 
           if (isAglitAgent) {
@@ -345,17 +406,17 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       const serverName = `${agent.name || 'Unnamed Agent'}${versionSuffix}`;
       const standaloneMcp = PathManager.getMCPStandalonePath();
 
-      const serverArgs = ["--agent-id", agentId];
+      const serverArgs = ['--agent-id', agentId];
       if (version) {
-        serverArgs.push("--version", version);
+        serverArgs.push('--version', version);
       }
 
       config.mcpServers[serverName] = {
-        command: "node",
+        command: 'node',
         args: [standaloneMcp, ...serverArgs],
         env: {
-          "AGLIT_AI_PATH": PathManager.getAppInstallationPath()
-        }
+          AGLIT_AI_PATH: PathManager.getAppInstallationPath(),
+        },
       };
 
       // Ensure the directory exists and write config
@@ -371,7 +432,9 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       if (autoRestart) {
         console.log(`🔄 [Configure Claude] Auto-restart requested for ${serverName}`);
         try {
-          const { ClaudeDesktopAgentManager } = await import('../services/agent/claude-desktop-agent-manager');
+          const { ClaudeDesktopAgentManager } = await import(
+            '../services/agent/claude-desktop-agent-manager'
+          );
           const claudeDesktopManager = new ClaudeDesktopAgentManager(agentManagementService);
           restartResult = await claudeDesktopManager.restartClaudeDesktop();
 
@@ -401,15 +464,15 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         restartAttempted: autoRestart,
         restartSucceeded: restartResult?.success || false,
         restartMethod: restartResult?.method,
-        restartError: restartResult?.error
+        restartError: restartResult?.error,
       });
-
     } catch (error) {
       // Avoid console.error to prevent EPIPE issues
-      const errorMessage = error instanceof Error ? error.message : 'Failed to configure Claude Desktop';
+      const errorMessage =
+        error instanceof Error ? error.message : 'Failed to configure Claude Desktop';
       res.status(500).json({
         success: false,
-        error: errorMessage
+        error: errorMessage,
       });
     }
   };
@@ -427,7 +490,13 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       }
 
       // Read current Claude Desktop config
-      const claudeConfigPath = path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+      const claudeConfigPath = path.join(
+        os.homedir(),
+        'Library',
+        'Application Support',
+        'Claude',
+        'claude_desktop_config.json'
+      );
 
       let config: any = { mcpServers: {} };
       let configExists = false;
@@ -443,14 +512,14 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       } catch (readError) {
         return res.status(400).json({
           success: false,
-          error: 'Could not read Claude Desktop configuration'
+          error: 'Could not read Claude Desktop configuration',
         });
       }
 
       if (!configExists) {
         return res.status(404).json({
           success: false,
-          error: 'Claude Desktop configuration not found'
+          error: 'Claude Desktop configuration not found',
         });
       }
 
@@ -461,7 +530,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       if (!config.mcpServers[serverName]) {
         return res.status(404).json({
           success: false,
-          error: `Agent "${agent.name || agentId}" is not configured in Claude Desktop`
+          error: `Agent "${agent.name || agentId}" is not configured in Claude Desktop`,
         });
       }
 
@@ -476,7 +545,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       } catch (writeError) {
         return res.status(500).json({
           success: false,
-          error: 'Failed to update Claude Desktop configuration'
+          error: 'Failed to update Claude Desktop configuration',
         });
       }
 
@@ -486,7 +555,9 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       // Restart Claude Desktop if requested
       if (autoRestart) {
         try {
-          const { ClaudeDesktopAgentManager } = await import('../services/agent/claude-desktop-agent-manager');
+          const { ClaudeDesktopAgentManager } = await import(
+            '../services/agent/claude-desktop-agent-manager'
+          );
           const claudeDesktopManager = new ClaudeDesktopAgentManager(agentManagementService);
           restartResult = await claudeDesktopManager.restartClaudeDesktop();
           if (restartResult.success) {
@@ -509,14 +580,14 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         restartAttempted: autoRestart,
         restartSucceeded: restartResult?.success || false,
         restartMethod: restartResult?.method,
-        restartError: restartResult?.error
+        restartError: restartResult?.error,
       });
-
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Failed to remove agent from Claude Desktop';
+      const errorMessage =
+        error instanceof Error ? error.message : 'Failed to remove agent from Claude Desktop';
       res.status(500).json({
         success: false,
-        error: errorMessage
+        error: errorMessage,
       });
     }
   };
@@ -532,11 +603,17 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           success: false,
           configured: false,
           available: false,
-          error: `Agent not found: ${agentId}`
+          error: `Agent not found: ${agentId}`,
         });
       }
 
-      const claudeConfigPath = path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+      const claudeConfigPath = path.join(
+        os.homedir(),
+        'Library',
+        'Application Support',
+        'Claude',
+        'claude_desktop_config.json'
+      );
 
       // Try to read Claude Desktop config
       let config: any = {};
@@ -549,7 +626,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           success: true,
           configured: false,
           available: false,
-          reason: 'Claude Desktop configuration file not found'
+          reason: 'Claude Desktop configuration file not found',
         });
       }
 
@@ -559,7 +636,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           success: true,
           configured: false,
           available: false,
-          reason: 'Could not read Claude Desktop configuration'
+          reason: 'Could not read Claude Desktop configuration',
         });
       }
 
@@ -569,7 +646,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           success: true,
           configured: false,
           available: false,
-          reason: 'No MCP servers configured in Claude Desktop'
+          reason: 'No MCP servers configured in Claude Desktop',
         });
       }
 
@@ -590,16 +667,18 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         serverName: isConfigured ? serverName : undefined,
         totalServers: allServers.length,
         otherServers: otherServers.length > 0 ? otherServers : undefined,
-        reason: isConfigured ? 'Agent configured in Claude Desktop' : 'Agent not configured in Claude Desktop'
+        reason: isConfigured
+          ? 'Agent configured in Claude Desktop'
+          : 'Agent not configured in Claude Desktop',
       });
-
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Failed to check Claude Desktop status';
+      const errorMessage =
+        error instanceof Error ? error.message : 'Failed to check Claude Desktop status';
       res.status(500).json({
         success: false,
         configured: false,
         available: false,
-        error: errorMessage
+        error: errorMessage,
       });
     }
   };
@@ -615,7 +694,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       if (!agent) {
         return res.status(404).json({
           success: false,
-          error: `Agent with ID ${agentId} not found`
+          error: `Agent with ID ${agentId} not found`,
         });
       }
 
@@ -640,9 +719,9 @@ Instructions:
 - Provide clear, actionable responses based on your capabilities
 
 Agent Context:
-${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, context]) =>
-  `- ${tool}: ${(context as any)?.customDescription || 'Standard usage'}`
-).join('\n')}`;
+${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
+  .map(([tool, context]) => `- ${tool}: ${(context as any)?.customDescription || 'Standard usage'}`)
+  .join('\n')}`;
 
         configuration = {
           type: 'custom_gpt_instructions',
@@ -655,8 +734,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             '2. Create a new Custom GPT in ChatGPT',
             '3. Paste the instructions in the "Instructions" field',
             '4. Configure any additional settings as needed',
-            '5. Save your Custom GPT'
-          ]
+            '5. Save your Custom GPT',
+          ],
         };
       } else {
         // Generate OpenAI action configuration (for future use)
@@ -670,8 +749,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           },
           setup_guide: [
             '1. This feature is coming soon',
-            '2. OpenAI Actions integration will be available in a future update'
-          ]
+            '2. OpenAI Actions integration will be available in a future update',
+          ],
         };
       }
 
@@ -681,15 +760,14 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         configuration: configuration,
         type: type,
         agentId: agentId,
-        instructions: type === 'instruction' ? instructions : undefined
+        instructions: type === 'instruction' ? instructions : undefined,
       });
-
     } catch (error) {
       console.warn('Failed to configure ChatGPT:', error);
       const errorMessage = error instanceof Error ? error.message : 'Failed to configure ChatGPT';
       res.status(500).json({
         success: false,
-        error: errorMessage
+        error: errorMessage,
       });
     }
   };
@@ -790,7 +868,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       const accessControlConfig = {
         allowedEmails: [],
         allowedDomains: [],
-        ...agent.accessControl // Use existing config if available
+        ...agent.accessControl, // Use existing config if available
       };
 
       res.json(accessControlConfig);
@@ -813,7 +891,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
       // Update agent with access control configuration
       const updatedAgent = await agentManagementService.updateAgent(agentId, {
-        accessControl: accessControlConfig
+        accessControl: accessControlConfig,
       });
 
       if (!updatedAgent) {
@@ -823,14 +901,13 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       res.json({
         success: true,
         message: 'Access control configuration updated successfully',
-        accessControl: accessControlConfig
+        accessControl: accessControlConfig,
       });
     } catch (error) {
       console.error('Update access control error:', error);
       res.status(500).json({ error: 'Failed to update access control configuration' });
     }
   };
-
 
   // API Keys management endpoints
   const getApiKeysHandler = async (req: any, res: any) => {
@@ -856,7 +933,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         name: key.name,
         createdAt: key.createdAt,
         lastUsed: key.lastUsed,
-        key: apiKeyService.truncateApiKey(key.key) // Return truncated version for security
+        key: apiKeyService.truncateApiKey(key.key), // Return truncated version for security
       }));
 
       const response = { keys: safeApiKeys };
@@ -917,7 +994,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
       res.json({
         success: true,
-        message: 'API key deleted successfully'
+        message: 'API key deleted successfully',
       });
     } catch (error) {
       console.error('Delete API key error:', error);
@@ -966,7 +1043,11 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
   const compareVersionsHandler = async (req: any, res: any) => {
     try {
       const { agentId, fromVersion, toVersion } = req.params;
-      const delta = agentManagementService.compareAgentVersions(agentId, parseInt(fromVersion, 10), parseInt(toVersion, 10));
+      const delta = agentManagementService.compareAgentVersions(
+        agentId,
+        parseInt(fromVersion, 10),
+        parseInt(toVersion, 10)
+      );
 
       if (!delta) {
         return res.json({ agentId, delta: null });
@@ -974,7 +1055,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
       const response: CompareVersionsResponse = {
         agentId,
-        delta
+        delta,
       };
 
       res.json(response);
@@ -997,10 +1078,10 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       const agentStatus = await remoteAccessService.ensureAgentStatus(agentId);
 
       // Determine if agent has a domain/tunnel (needed for both MCP and chat)
-      const hasRemoteAccess = remoteAccessMapping?.enabled === true && (
-        (remoteAccessMapping.domain && remoteAccessMapping.domain.length > 0) || // Paid users with domain
-        (remoteAccessMapping.tunnelUrl && remoteAccessMapping.tunnelUrl.length > 0) // Free users with tunnel URL
-      );
+      const hasRemoteAccess =
+        remoteAccessMapping?.enabled === true &&
+        ((remoteAccessMapping.domain && remoteAccessMapping.domain.length > 0) || // Paid users with domain
+          (remoteAccessMapping.tunnelUrl && remoteAccessMapping.tunnelUrl.length > 0)); // Free users with tunnel URL
 
       const status = {
         isOnline: agentStatus?.isOnline ?? false,
@@ -1011,7 +1092,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         tunnelStatus: remoteAccessMapping?.tunnelStatus || null,
         isActive: remoteAccessMapping?.isActive || false,
         // Add try.cloudflare.com URL for non-premium users
-        tunnelUrl: remoteAccessMapping?.tunnelUrl || null
+        tunnelUrl: remoteAccessMapping?.tunnelUrl || null,
       };
 
       res.json(status);
@@ -1021,7 +1102,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
     }
   };
 
-
   // Agent evaluation handlers
   const getAgentEvaluationsHandler = async (req: Request, res: Response) => {
     try {
@@ -1030,13 +1110,17 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       const version = req.query.version as string | undefined;
 
       // Get agent evaluations (optionally filtered by version)
-      const evaluations = await evaluationStorageService.getEvaluations(agentId, includeAddressed, version);
+      const evaluations = await evaluationStorageService.getEvaluations(
+        agentId,
+        includeAddressed,
+        version
+      );
       const summary = await evaluationStorageService.getEvaluationSummary(agentId);
 
       res.json({
         success: true,
         evaluations,
-        summary
+        summary,
       });
     } catch (error) {
       console.error('Failed to get agent evaluations:', error);
@@ -1123,11 +1207,40 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       const { agentId } = req.params;
       const { provider, model } = (req.body ?? {}) as { provider?: string; model?: string };
 
-      const sessionId = crypto.randomUUID();
       const normalizedProvider = provider === 'codex' ? 'codex' : 'claude';
       const normalizedModel = typeof model === 'string' && model.trim() ? model.trim() : null;
 
-      const sessionPath = storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId]);
+      let warmRecord: any = null;
+      try {
+        warmRecord = await warmSessionManager.reserveWarmSession(
+          agentId,
+          normalizedProvider,
+          normalizedModel
+        );
+      } catch (warmError) {
+        console.warn(
+          '⚠️ [AgentRouter] Warm session reservation failed, falling back to cold start:',
+          warmError
+        );
+      }
+
+      if (warmRecord) {
+        res.json({
+          success: true,
+          sessionId: warmRecord.sessionId,
+          provider: warmRecord.provider,
+          model: warmRecord.model ?? null,
+        });
+        return;
+      }
+
+      const sessionId = crypto.randomUUID();
+      const sessionPath = storageManager.getFullFilePath([
+        'agents',
+        agentId,
+        'sessions',
+        sessionId,
+      ]);
       await fs.mkdir(sessionPath, { recursive: true });
 
       const sessionConfigPath = path.join(sessionPath, 'session-config.json');
@@ -1136,7 +1249,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         provider: normalizedProvider,
         model: normalizedModel,
         createdAt: now,
-        updatedAt: now
+        updatedAt: now,
       };
 
       await fs.writeFile(sessionConfigPath, JSON.stringify(sessionConfig, null, 2), 'utf-8');
@@ -1145,13 +1258,13 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         success: true,
         sessionId,
         provider: normalizedProvider,
-        model: normalizedModel
+        model: normalizedModel,
       });
     } catch (error) {
       console.error('❌ [AgentRouter] Failed to initialize session:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to initialize session'
+        error: error instanceof Error ? error.message : 'Failed to initialize session',
       });
     }
   };
@@ -1163,128 +1276,128 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
     {
       path: '/',
       method: 'GET',
-      handler: getAllAgentsHandler
+      handler: getAllAgentsHandler,
     },
     {
       path: '/',
       method: 'POST',
-      handler: createAgentHandler
+      handler: createAgentHandler,
     },
     {
       path: '/:agentId',
       method: 'GET',
-      handler: getAgentHandler
+      handler: getAgentHandler,
     },
     {
       path: '/:agentId',
       method: 'DELETE',
-      handler: deleteAgentHandler
+      handler: deleteAgentHandler,
     },
     {
       path: '/:agentId',
       method: 'PUT',
-      handler: updateAgentHandler
+      handler: updateAgentHandler,
     },
     {
       path: '/:agentId/tools/execute',
       method: 'POST',
-      handler: executeToolHandler
+      handler: executeToolHandler,
     },
     {
       path: '/:agentId/tools/approval/:toolExecutionId/approve',
       method: 'POST',
-      handler: approvePendingToolHandler
+      handler: approvePendingToolHandler,
     },
     {
       path: '/:agentId/tools/approval/:toolExecutionId/reject',
       method: 'POST',
-      handler: rejectPendingToolHandler
+      handler: rejectPendingToolHandler,
     },
     {
       path: '/:agentId/v:version/tools/execute',
       method: 'POST',
-      handler: executeVersionedToolHandler
+      handler: executeVersionedToolHandler,
     },
     {
       path: '/:agentId/latest/tools/execute',
       method: 'POST',
-      handler: executeLatestToolHandler
+      handler: executeLatestToolHandler,
     },
     {
       path: '/:agentId/sessions/init',
       method: 'POST',
-      handler: initializeSessionHandler
+      handler: initializeSessionHandler,
     },
     {
       path: '/:agentId/configure-claude',
       method: 'POST',
-      handler: configureClaudeHandler
+      handler: configureClaudeHandler,
     },
     {
       path: '/:agentId/configure-claude',
       method: 'DELETE',
-      handler: disableClaudeHandler
+      handler: disableClaudeHandler,
     },
     {
       path: '/:agentId/claude-status',
       method: 'GET',
-      handler: claudeStatusHandler
+      handler: claudeStatusHandler,
     },
     {
       path: '/:agentId/configure-chatgpt',
       method: 'POST',
-      handler: configureChatGPTHandler
+      handler: configureChatGPTHandler,
     },
     {
       path: '/:agentId/access-control',
       method: 'GET',
-      handler: getAccessControlHandler
+      handler: getAccessControlHandler,
     },
     {
       path: '/:agentId/access-control',
       method: 'PUT',
-      handler: updateAccessControlHandler
+      handler: updateAccessControlHandler,
     },
     {
       path: '/:agentId/api-keys',
       method: 'GET',
-      handler: getApiKeysHandler
+      handler: getApiKeysHandler,
     },
     {
       path: '/:agentId/api-keys',
       method: 'POST',
-      handler: createApiKeyHandler
+      handler: createApiKeyHandler,
     },
     {
       path: '/:agentId/api-keys/:keyId',
       method: 'DELETE',
-      handler: deleteApiKeyHandler
+      handler: deleteApiKeyHandler,
     },
     {
       path: '/:agentId/versions',
       method: 'GET',
-      handler: getVersionHistoryHandler
+      handler: getVersionHistoryHandler,
     },
     {
       path: '/:agentId/versions/:versionId',
       method: 'GET',
-      handler: getVersionHandler
+      handler: getVersionHandler,
     },
     {
       path: '/:agentId/compare/:fromVersion/:toVersion',
       method: 'GET',
-      handler: compareVersionsHandler
+      handler: compareVersionsHandler,
     },
     {
       path: '/:agentId/status',
       method: 'GET',
-      handler: getAgentStatusHandler
+      handler: getAgentStatusHandler,
     },
     {
       path: '/:agentId/evaluations',
       method: 'GET',
-      handler: getAgentEvaluationsHandler
-    }
+      handler: getAgentEvaluationsHandler,
+    },
   ]);
 
   return baseRouter.getRouter();

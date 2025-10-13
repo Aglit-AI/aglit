@@ -12,7 +12,7 @@ export type {
   CallToolResult,
   Tool,
   TextContent,
-  JSONRPCError
+  JSONRPCError,
 } from '@modelcontextprotocol/sdk/types.js';
 
 // Base response interface
@@ -53,15 +53,24 @@ export interface AudienceTextContent extends MCPTextContent {
   _meta?: MCPAudienceMetadata;
 }
 
+// Custom content type for opening URLs (e.g., OAuth flows)
+export interface OpenUrlContent {
+  type: 'open_url';
+  url: string;
+  title?: string;
+  description?: string;
+  _meta?: MCPAudienceMetadata;
+}
+
 // Create union type for JSON-RPC responses that can handle both success and error
-export type JSONRPCResponse = 
+export type JSONRPCResponse =
   | {
-      jsonrpc: "2.0";
+      jsonrpc: '2.0';
       id: string | number | null;
-      result: { [x: string]: unknown; _meta?: { [x: string]: unknown; }; };
+      result: { [x: string]: unknown; _meta?: { [x: string]: unknown } };
     }
   | {
-      jsonrpc: "2.0";
+      jsonrpc: '2.0';
       id: string | number | null;
       error: {
         code: number;

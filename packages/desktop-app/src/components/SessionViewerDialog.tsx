@@ -19,17 +19,20 @@ import {
   X,
 } from 'lucide-react';
 
+import api from '../hooks/api';
+import { useAudioRecorder } from '../hooks/useAudioRecorder';
+import { useAgentStore } from '../stores/agentStore';
 import { DelegationRecord } from '../stores/delegationStore';
+import { usePageStore } from '../stores/pageStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { MCPTool } from '../types/toolTypes';
+import { getAssetPath } from '../utils/assets';
 import { dedupeToolExecutions } from '../utils/toolExecutionUtils';
 import { Dialog } from './Dialog';
 import { EnhancementSummaryCard } from './EnhancementSummaryCard';
 import { GradientButton } from './GradientButton';
 import { BuilderHighlight, LiveTestPanel } from './LiveTestPanel';
 import MarkdownRenderer from './MarkdownRenderer';
-import { useAudioRecorder } from '../hooks/useAudioRecorder';
-import api from '../hooks/api';
 
 const BUILDER_ACTION_KEYWORDS = ['create_tool', 'update_tool', 'create_agent', 'update_agent'];
 
@@ -136,7 +139,8 @@ export function SessionViewerDialog({
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
 
   // Audio recording
-  const { recordingState, startRecording, stopRecording, cancelRecording, setProcessing, setIdle } = useAudioRecorder();
+  const { recordingState, startRecording, stopRecording, cancelRecording, setProcessing, setIdle } =
+    useAudioRecorder();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const wasAtBottomRef = useRef(true);
@@ -278,9 +282,9 @@ export function SessionViewerDialog({
     return () => cancelAnimationFrame(rafId);
   }, [isOpen]);
 
-  // Auto-scroll while streaming when the user stays near the bottom
+  // Auto-scroll when new content arrives and the user stays near the bottom
   useEffect(() => {
-    if (!isOpen || !isStreaming || !scrollContainerRef.current) {
+    if (!isOpen || !scrollContainerRef.current) {
       return undefined;
     }
 
@@ -427,9 +431,7 @@ export function SessionViewerDialog({
           console.log('✅ Transcription successful:', transcribedText);
           if (onFollowUpMessageChange) {
             const currentText = followUpMessage.trim();
-            const newText = currentText
-              ? `${currentText} ${transcribedText}`
-              : transcribedText;
+            const newText = currentText ? `${currentText} ${transcribedText}` : transcribedText;
             onFollowUpMessageChange(newText);
           }
           setIdle(); // Set back to idle after successful transcription
@@ -444,7 +446,16 @@ export function SessionViewerDialog({
         setIdle(); // Set back to idle on error
       }
     }
-  }, [recordingState, startRecording, stopRecording, cancelRecording, setProcessing, setIdle, followUpMessage, onFollowUpMessageChange]);
+  }, [
+    recordingState,
+    startRecording,
+    stopRecording,
+    cancelRecording,
+    setProcessing,
+    setIdle,
+    followUpMessage,
+    onFollowUpMessageChange,
+  ]);
 
   // Handle attachment button click
   const handleAttachmentClick = useCallback(() => {
@@ -559,13 +570,38 @@ export function SessionViewerDialog({
     return null;
   };
 
+  const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
+  const setCurrentView = usePageStore(state => state.setCurrentView);
+
+  const handleAgentClick = useCallback(() => {
+    if (!session?.agentId) {
+      return;
+    }
+    setCurrentAgent(session.agentId);
+    setCurrentView('agents');
+    onClose();
+  }, [session?.agentId, setCurrentAgent, setCurrentView, onClose]);
+
+  const getProviderIcon = useCallback((provider: string) => {
+    const lowerProvider = provider.toLowerCase();
+    if (lowerProvider.includes('claude') || lowerProvider === 'anthropic') {
+      return <img src={getAssetPath('claude.png')} alt={provider} className="w-4 h-4 rounded" />;
+    }
+    if (lowerProvider === 'codex' || lowerProvider === 'openai' || lowerProvider === 'chatgpt') {
+      return <img src={getAssetPath('chat-gpt.png')} alt={provider} className="w-4 h-4 rounded" />;
+    }
+    return null;
+  }, []);
+
   if (!isOpen || !session) {
     return null;
   }
 
   const providerLabel = session.metadata.provider || 'unknown';
   const isCodexProvider = providerLabel.toLowerCase() === 'codex';
-  const modelLabel = session.metadata.model ?? 'default';
+  const rawModelLabel = session.metadata.model ?? 'default';
+  const modelLabel =
+    rawModelLabel.toLowerCase() === 'default' ? `Model: ${rawModelLabel}` : rawModelLabel;
 
   const exportPayload = useMemo(() => {
     if (!session) {
@@ -1055,16 +1091,27 @@ export function SessionViewerDialog({
                     <span>{formatTimestamp(session.startTime)}</span>
                   </div>
                   <div className="flex items-center gap-3 mt-3 text-sm text-slate-400">
-                    <span>{session.agentName}</span>
+                    <button
+                      onClick={handleAgentClick}
+                      className="text-blue-400 hover:text-blue-300 hover:underline transition-colors"
+                    >
+                      {session.agentName}
+                    </button>
                     <span>•</span>
-                    <span className="capitalize">{providerLabel}</span>
+                    <div className="flex items-center gap-1.5">
+                      {getProviderIcon(providerLabel)}
+                      <span className="capitalize">{providerLabel}</span>
+                    </div>
                     <span>•</span>
                     <span className="capitalize">{modelLabel}</span>
                   </div>
                 </div>
                 <div className="flex w-full flex-col gap-3 lg:w-72 lg:flex-shrink-0 lg:items-end">
                   <div className="flex justify-end gap-2">
-                    {!hideActionButtons && showImproveAgentButton && !isDefaultAgent && onRequestAgentImprovement ? (
+                    {!hideActionButtons &&
+                    showImproveAgentButton &&
+                    !isDefaultAgent &&
+                    onRequestAgentImprovement ? (
                       <GradientButton
                         onClick={() => {
                           void Promise.resolve(
@@ -1332,17 +1379,27 @@ export function SessionViewerDialog({
                         {/* Microphone button (to the left of send button) */}
                         <button
                           onClick={handleMicrophoneClick}
-                          disabled={isSendingFollowUp || isStreaming || recordingState === 'processing'}
+                          disabled={
+                            isSendingFollowUp || isStreaming || recordingState === 'processing'
+                          }
                           className={`absolute bottom-4 right-14 inline-flex h-9 w-9 items-center justify-center rounded-full transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                             recordingState === 'recording'
                               ? 'bg-red-600 text-white animate-pulse shadow-[0_0_20px_rgba(220,38,38,0.5)]'
                               : 'bg-slate-700/60 text-slate-300 hover:bg-slate-600/80 hover:text-white'
                           }`}
                           type="button"
-                          aria-label={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
-                          title={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
+                          aria-label={
+                            recordingState === 'recording' ? 'Stop recording' : 'Start voice input'
+                          }
+                          title={
+                            recordingState === 'recording' ? 'Stop recording' : 'Start voice input'
+                          }
                         >
-                          {recordingState === 'recording' ? <Square size={16} /> : <Mic size={16} />}
+                          {recordingState === 'recording' ? (
+                            <Square size={16} />
+                          ) : (
+                            <Mic size={16} />
+                          )}
                         </button>
                         {/* Send button */}
                         <button

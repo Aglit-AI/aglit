@@ -9,6 +9,7 @@ import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
+import { WarmSessionManager } from './warm-session-manager';
 
 const execAsync = promisify(exec);
 
@@ -75,16 +76,35 @@ export class TerminalService {
   private storageManager: FileStorageManager;
   private defaultSessionId = 'default';
   private sessionSandboxes: Map<string, string> = new Map(); // sessionId -> sandbox path
-  private containerManager: ContainerBackendManager = new ContainerBackendManager();
 
   // Command history constants
   private static readonly MAX_COMMAND_HISTORY = 1000;
 
   // Default safe commands for LLM sandboxing
   private static readonly DEFAULT_SAFE_COMMANDS = [
-    'ls', 'cat', 'grep', 'find', 'mkdir', 'cp', 'mv', 'echo', 'pwd',
-    'head', 'tail', 'wc', 'sort', 'uniq', 'touch', 'file', 'du', 'df',
-    'node', 'npm', 'claude', 'codex', 'aglit'
+    'ls',
+    'cat',
+    'grep',
+    'find',
+    'mkdir',
+    'cp',
+    'mv',
+    'echo',
+    'pwd',
+    'head',
+    'tail',
+    'wc',
+    'sort',
+    'uniq',
+    'touch',
+    'file',
+    'du',
+    'df',
+    'node',
+    'npm',
+    'claude',
+    'codex',
+    'aglit',
   ];
 
   private static readonly SYSTEM_READONLY_PATHS: string[] = [
@@ -95,21 +115,22 @@ export class TerminalService {
     '/Library',
     '/Applications',
     '/private/var',
-    '/private/etc'
+    '/private/etc',
   ];
 
   private static readonly SYSTEM_DEVICE_PATHS: string[] = [
     '/dev/null',
     '/dev/urandom',
     '/dev/random',
-    '/dev/dtracehelper'
+    '/dev/dtracehelper',
   ];
 
   private static readonly SYSTEM_TMP_PATHS: string[] = ['/tmp', '/private/tmp'];
 
   private async resolveAgentName(agentId: string): Promise<string> {
     try {
-      const agentManagementService = container.resolve<AgentManagementService>('AgentManagementService');
+      const agentManagementService =
+        container.resolve<AgentManagementService>('AgentManagementService');
       const agent = await agentManagementService.getAgent(agentId);
       return agent?.name || agentId;
     } catch (error) {
@@ -126,10 +147,14 @@ export class TerminalService {
 
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager,
-    @inject('SessionManager') private sessionManager: SessionManager
+    @inject('SessionManager') private sessionManager: SessionManager,
+    @inject('ContainerBackendManager') private containerManager: ContainerBackendManager,
+    @inject('WarmSessionManager') private warmSessionManager: WarmSessionManager
   ) {
     this.storageManager = storageManager;
-    console.log('🔧 [TerminalService] Initialized with StorageManager integration and session support');
+    console.log(
+      '🔧 [TerminalService] Initialized with StorageManager integration and session support'
+    );
   }
 
   private runtimeEmoji(runtime: ContainerRuntime | undefined): string {
@@ -170,7 +195,9 @@ export class TerminalService {
     const readSet = new Set<string>();
     const writeSet = new Set<string>();
 
-    const sessionToolsPath = this.normalizePath(path.join(os.homedir(), '.aglit-ai', 'tools', sessionId));
+    const sessionToolsPath = this.normalizePath(
+      path.join(os.homedir(), '.aglit-ai', 'tools', sessionId)
+    );
 
     const expandPath = (candidate?: string): string | null => {
       if (!candidate) {
@@ -185,7 +212,11 @@ export class TerminalService {
         return agentSessionPath ? this.normalizePath(agentSessionPath) : null;
       }
 
-      if (candidate === '${session_tools}' || candidate === '${sessionTools}' || candidate === '${tool_builder_tools}') {
+      if (
+        candidate === '${session_tools}' ||
+        candidate === '${sessionTools}' ||
+        candidate === '${tool_builder_tools}'
+      ) {
         return sessionToolsPath;
       }
 
@@ -226,7 +257,7 @@ export class TerminalService {
       return {
         read: ['*'],
         write: hasWildcard(requestedWrite) ? ['*'] : Array.from(writeSet),
-        combined: ['*']
+        combined: ['*'],
       };
     }
 
@@ -243,7 +274,9 @@ export class TerminalService {
     return { read, write, combined };
   }
 
-  private getCombinedDirectories(session: Pick<TerminalSession, 'allowedReadDirectories' | 'allowedWriteDirectories'>): string[] {
+  private getCombinedDirectories(
+    session: Pick<TerminalSession, 'allowedReadDirectories' | 'allowedWriteDirectories'>
+  ): string[] {
     const combined = new Set<string>();
     (session.allowedReadDirectories || []).forEach(dir => combined.add(dir));
     (session.allowedWriteDirectories || []).forEach(dir => combined.add(dir));
@@ -313,7 +346,12 @@ export class TerminalService {
       return false;
     }
 
-    return value.startsWith('/') || value.startsWith('~') || value.startsWith('./') || value.startsWith('../');
+    return (
+      value.startsWith('/') ||
+      value.startsWith('~') ||
+      value.startsWith('./') ||
+      value.startsWith('../')
+    );
   }
 
   private validateCommandPaths(command: string, session: TerminalSession): void {
@@ -339,7 +377,9 @@ export class TerminalService {
       }
 
       if (!this.isPathWithinAllowed(resolvedPath, allowedDirectories)) {
-        throw new Error(`Directory access denied: ${resolvedPath}. Allowed directories: ${allowedDirectories.join(', ')}`);
+        throw new Error(
+          `Directory access denied: ${resolvedPath}. Allowed directories: ${allowedDirectories.join(', ')}`
+        );
       }
     }
   }
@@ -351,7 +391,9 @@ export class TerminalService {
     }
 
     if (!this.isPathWithinAllowed(session.workingDirectory, allowedDirectories)) {
-      throw new Error(`Working directory ${session.workingDirectory} is not within allowed directories.`);
+      throw new Error(
+        `Working directory ${session.workingDirectory} is not within allowed directories.`
+      );
     }
   }
 
@@ -392,10 +434,12 @@ export class TerminalService {
       cwd: session.workingDirectory,
       env: {
         ...session.environmentVariables,
-        AGLIT_SANDBOX_ALLOWED_READ_DIRECTORIES: session.allowedReadDirectories?.join(path.delimiter) || '',
-        AGLIT_SANDBOX_ALLOWED_WRITE_DIRECTORIES: session.allowedWriteDirectories?.join(path.delimiter) || '',
-        AGLIT_SANDBOX_ALLOWED_COMMANDS: session.allowedCommands?.join(',') || ''
-      }
+        AGLIT_SANDBOX_ALLOWED_READ_DIRECTORIES:
+          session.allowedReadDirectories?.join(path.delimiter) || '',
+        AGLIT_SANDBOX_ALLOWED_WRITE_DIRECTORIES:
+          session.allowedWriteDirectories?.join(path.delimiter) || '',
+        AGLIT_SANDBOX_ALLOWED_COMMANDS: session.allowedCommands?.join(',') || '',
+      },
     });
   }
 
@@ -409,8 +453,13 @@ export class TerminalService {
   /**
    * Create session-isolated sandbox directory with whitelisted commands
    */
-  private async createSessionSandbox(sessionId: string, allowedCommands?: string[]): Promise<string> {
-    const sandboxDir = this.storageManager.getFullFilePath(['tmp', `llm-sandbox-${sessionId}`], { ensureDirectory: true });
+  private async createSessionSandbox(
+    sessionId: string,
+    allowedCommands?: string[]
+  ): Promise<string> {
+    const sandboxDir = this.storageManager.getFullFilePath(['tmp', `llm-sandbox-${sessionId}`], {
+      ensureDirectory: true,
+    });
 
     try {
       // Directory already created by getFullFilePath with ensureDirectory: true
@@ -418,12 +467,14 @@ export class TerminalService {
       // Use provided commands or default safe commands
       const commands = allowedCommands?.includes('*')
         ? TerminalService.DEFAULT_SAFE_COMMANDS
-        : (allowedCommands || TerminalService.DEFAULT_SAFE_COMMANDS);
+        : allowedCommands || TerminalService.DEFAULT_SAFE_COMMANDS;
 
       // Always include bash itself so rbash can work properly
       const allCommands = [...commands, 'bash'];
 
-      console.log(`🛡️ [TerminalService] Creating sandbox for session ${sessionId} with commands: ${commands.join(', ')}`);
+      console.log(
+        `🛡️ [TerminalService] Creating sandbox for session ${sessionId} with commands: ${commands.join(', ')}`
+      );
 
       // Create symlinks for each allowed command
       for (const cmd of allCommands) {
@@ -447,7 +498,6 @@ export class TerminalService {
 
       console.log(`🔒 [TerminalService] Session sandbox created at: ${sandboxDir}`);
       return sandboxDir;
-
     } catch (error) {
       console.error(`❌ [TerminalService] Failed to create session sandbox: ${error}`);
       throw new Error(`Failed to create session sandbox: ${error}`);
@@ -497,17 +547,32 @@ export class TerminalService {
         if (options.profileId) {
           try {
             const { DEFAULT_TERMINAL_PROFILE_IDS } = require('@aglit-ai/types');
-            const { MANAGED_TERMINAL_PROFILE_DEFINITIONS } = require('../profile/defaults/terminal-profile-defaults');
-            const profileDef = MANAGED_TERMINAL_PROFILE_DEFINITIONS.find((p: any) => p.id === options.profileId);
+            const {
+              MANAGED_TERMINAL_PROFILE_DEFINITIONS,
+            } = require('../profile/defaults/terminal-profile-defaults');
+            const profileDef = MANAGED_TERMINAL_PROFILE_DEFINITIONS.find(
+              (p: any) => p.id === options.profileId
+            );
             profileVersion = profileDef?.version;
           } catch (error) {
-            console.warn(`⚠️ [TerminalService] Failed to get profile version for ${options.profileId}:`, error);
+            console.warn(
+              `⚠️ [TerminalService] Failed to get profile version for ${options.profileId}:`,
+              error
+            );
           }
         }
-        
-        session.containerSession = await backend.createSession(sessionId, session.workingDirectory, options, options.profileId, profileVersion);
+
+        session.containerSession = await backend.createSession(
+          sessionId,
+          session.workingDirectory,
+          options,
+          options.profileId,
+          profileVersion
+        );
         session.containerSession.runtime = backend.name;
-        console.log(`${this.runtimeEmoji(backend.name)} [TerminalService] Created container session: ${session.containerSession.containerId}`);
+        console.log(
+          `${this.runtimeEmoji(backend.name)} [TerminalService] Created container session: ${session.containerSession.containerId}`
+        );
       }
 
       const containerRuntime = session.containerSession.runtime || runtimePreference || 'podman';
@@ -524,7 +589,9 @@ export class TerminalService {
       const result = await backend.executeCommand(session.containerSession.containerId, command);
 
       const duration = Date.now() - startTime;
-      console.log(`✅ [TerminalService] Containerized command completed in ${duration}ms using ${containerRuntime}`);
+      console.log(
+        `✅ [TerminalService] Containerized command completed in ${duration}ms using ${containerRuntime}`
+      );
 
       return {
         sessionId,
@@ -533,9 +600,8 @@ export class TerminalService {
         output: result.output,
         error: result.error,
         exitCode: result.exitCode,
-        duration
+        duration,
       };
-
     } catch (error) {
       const duration = Date.now() - startTime;
       console.error(`❌ [TerminalService] Container execution failed: ${error}`);
@@ -547,7 +613,7 @@ export class TerminalService {
         error: error instanceof Error ? error.message : String(error),
         exitCode: 1,
         duration,
-        workingDirectory: options.workingDirectory || process.cwd()
+        workingDirectory: options.workingDirectory || process.cwd(),
       };
     }
   }
@@ -569,16 +635,14 @@ export class TerminalService {
         sandboxDir = await this.createSessionSandbox(sessionId, options.allowedCommands);
       }
 
-      const {
-        workingDirectory = process.cwd()
-      } = options;
+      const { workingDirectory = process.cwd() } = options;
 
       const timeoutMs = 20000; // Universal 20-second timeout
 
       // Build environment with restricted PATH
       const env = {
-        PATH: sandboxDir,  // Only our whitelisted commands
-        HOME: workingDirectory,  // Set HOME to working directory
+        PATH: sandboxDir, // Only our whitelisted commands
+        HOME: workingDirectory, // Set HOME to working directory
         PWD: workingDirectory,
         // Don't inherit other environment variables that could be exploited
       };
@@ -598,14 +662,10 @@ export class TerminalService {
 
       const sanitizedCommand = command.replace(/"/g, '\\"');
 
-      const result = await this.executeRaw(
-        `${shellBinary} -c "${sanitizedCommand}"`,
-        timeoutMs,
-        {
-          cwd: workingDirectory,
-          env
-        }
-      );
+      const result = await this.executeRaw(`${shellBinary} -c "${sanitizedCommand}"`, timeoutMs, {
+        cwd: workingDirectory,
+        env,
+      });
 
       const duration = Date.now() - startTime;
       console.log(`✅ [TerminalService] Sandboxed command completed in ${duration}ms`);
@@ -615,9 +675,8 @@ export class TerminalService {
         sessionId,
         command,
         workingDirectory,
-        duration
+        duration,
       };
-
     } catch (error) {
       const duration = Date.now() - startTime;
       console.error(`❌ [TerminalService] rbash execution failed: ${error}`);
@@ -629,7 +688,7 @@ export class TerminalService {
         error: error instanceof Error ? error.message : String(error),
         exitCode: 1,
         duration,
-        workingDirectory: options.workingDirectory || process.cwd()
+        workingDirectory: options.workingDirectory || process.cwd(),
       };
     }
   }
@@ -643,7 +702,6 @@ export class TerminalService {
     }
     return process.env.SHELL || '/bin/bash';
   }
-
 
   /**
    * Check if command is allowed based on security options
@@ -671,7 +729,6 @@ export class TerminalService {
     return true;
   }
 
-
   /**
    * Create or get existing terminal session
    */
@@ -684,7 +741,7 @@ export class TerminalService {
       environmentVariables = {},
       executionMode = 'unrestricted',
       headless = true,
-      profileId
+      profileId,
     } = options;
 
     const existingSession = this.sessions.get(sessionId);
@@ -695,7 +752,7 @@ export class TerminalService {
       if (options.environmentVariables) {
         existingSession.environmentVariables = {
           ...existingSession.environmentVariables,
-          ...options.environmentVariables
+          ...options.environmentVariables,
         };
       }
 
@@ -706,18 +763,29 @@ export class TerminalService {
       return existingSession;
     }
 
-    console.log(`🚀 [TerminalService] Creating new terminal session: ${sessionId} (agent: ${agentId || 'default'})`);
-    console.log(`🔍 [TerminalService] Session options - profileId: ${profileId}, executionMode: ${executionMode}`);
-    console.log(`🔍 [TerminalService] Expected Session Sandbox ID: ${DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX}`);
+    console.log(
+      `🚀 [TerminalService] Creating new terminal session: ${sessionId} (agent: ${agentId || 'default'})`
+    );
+    console.log(
+      `🔍 [TerminalService] Session options - profileId: ${profileId}, executionMode: ${executionMode}`
+    );
+    console.log(
+      `🔍 [TerminalService] Expected Session Sandbox ID: ${DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX}`
+    );
 
     // Security override: Force isolation for Session Sandbox profile
     let resolvedWorkingDirectory: string | undefined;
     let agentSessionDir: string | undefined;
 
     if (profileId === DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX) {
-      const sessionWorkspace = this.storageManager.getFullFilePath(['tmp', `session-workspace-${sessionId}`], { ensureDirectory: true });
+      const sessionWorkspace = this.storageManager.getFullFilePath(
+        ['tmp', `session-workspace-${sessionId}`],
+        { ensureDirectory: true }
+      );
       resolvedWorkingDirectory = this.normalizePath(sessionWorkspace);
-      console.log(`🔒 [TerminalService] Session Sandbox security override - using isolated workspace: ${resolvedWorkingDirectory}`);
+      console.log(
+        `🔒 [TerminalService] Session Sandbox security override - using isolated workspace: ${resolvedWorkingDirectory}`
+      );
     } else {
       // Normal working directory resolution for non-Session Sandbox profiles
       resolvedWorkingDirectory = options.workingDirectory
@@ -729,16 +797,21 @@ export class TerminalService {
 
         if (!resolvedWorkingDirectory) {
           try {
-            const agentManagementService = container.resolve<AgentManagementService>('AgentManagementService');
+            const agentManagementService =
+              container.resolve<AgentManagementService>('AgentManagementService');
             const agentConfig = await agentManagementService.getAgent(agentId);
             const startDirectory = agentConfig?.startDirectory;
             if (startDirectory) {
               resolvedWorkingDirectory = this.normalizePath(startDirectory, process.cwd());
-              console.log(`📁 [TerminalService] Using agent start directory for ${agentId}: ${resolvedWorkingDirectory}`);
+              console.log(
+                `📁 [TerminalService] Using agent start directory for ${agentId}: ${resolvedWorkingDirectory}`
+              );
             }
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            console.warn(`⚠️ [TerminalService] Unable to resolve start directory for ${agentId}: ${message}`);
+            console.warn(
+              `⚠️ [TerminalService] Unable to resolve start directory for ${agentId}: ${message}`
+            );
           }
         }
       }
@@ -750,9 +823,14 @@ export class TerminalService {
       if (!resolvedWorkingDirectory) {
         // For container execution mode, create an isolated session directory instead of using home
         if (executionMode === 'container') {
-          const sessionWorkspace = this.storageManager.getFullFilePath(['tmp', `session-workspace-${sessionId}`], { ensureDirectory: true });
+          const sessionWorkspace = this.storageManager.getFullFilePath(
+            ['tmp', `session-workspace-${sessionId}`],
+            { ensureDirectory: true }
+          );
           resolvedWorkingDirectory = this.normalizePath(sessionWorkspace);
-          console.log(`📁 [TerminalService] Created isolated session workspace for container: ${resolvedWorkingDirectory}`);
+          console.log(
+            `📁 [TerminalService] Created isolated session workspace for container: ${resolvedWorkingDirectory}`
+          );
         } else {
           resolvedWorkingDirectory = this.normalizePath(os.homedir());
         }
@@ -767,7 +845,10 @@ export class TerminalService {
     try {
       await fs.mkdir(resolvedWorkingDirectory, { recursive: true });
     } catch (mkdirError) {
-      console.warn(`⚠️ [TerminalService] Failed to ensure working directory ${resolvedWorkingDirectory}:`, mkdirError);
+      console.warn(
+        `⚠️ [TerminalService] Failed to ensure working directory ${resolvedWorkingDirectory}:`,
+        mkdirError
+      );
     }
 
     // Propagate resolved directory for downstream consumers
@@ -815,52 +896,83 @@ export class TerminalService {
         headless,
         allowedReadDirectories: directoryAllowLists.read,
         allowedWriteDirectories: directoryAllowLists.write,
-        allowedCommands: options.allowedCommands && options.allowedCommands.length
-          ? Array.from(new Set(options.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
-          : undefined
+        allowedCommands:
+          options.allowedCommands && options.allowedCommands.length
+            ? Array.from(new Set(options.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
+            : undefined,
       };
 
-      session.environmentVariables.AGLIT_ALLOWED_READ_DIRECTORIES = session.allowedReadDirectories.join(path.delimiter);
-      session.environmentVariables.AGLIT_ALLOWED_WRITE_DIRECTORIES = session.allowedWriteDirectories.join(path.delimiter);
+      session.environmentVariables.AGLIT_ALLOWED_READ_DIRECTORIES =
+        session.allowedReadDirectories.join(path.delimiter);
+      session.environmentVariables.AGLIT_ALLOWED_WRITE_DIRECTORIES =
+        session.allowedWriteDirectories.join(path.delimiter);
       if (session.allowedCommands?.length) {
         session.environmentVariables.AGLIT_ALLOWED_COMMANDS = session.allowedCommands.join(',');
       }
       options.allowedReadDirectories = session.allowedReadDirectories;
       options.allowedWriteDirectories = session.allowedWriteDirectories;
       options.allowedCommands = session.allowedCommands;
-      const runtimePreference: ContainerRuntime | undefined = options.containerRuntime;
-      if (runtimePreference) {
-        options.containerRuntime = runtimePreference;
-      }
 
       // Store session
       this.sessions.set(sessionId, session);
 
-      // If container mode, create container session immediately before opening terminal
       if (executionMode === 'container') {
         try {
-          const backend = await this.containerManager.getBackend(runtimePreference);
-          // Get profile version for container compatibility
-        let profileVersion: number | undefined;
-        if (options.profileId) {
-          try {
-            const { DEFAULT_TERMINAL_PROFILE_IDS } = require('@aglit-ai/types');
-            const { MANAGED_TERMINAL_PROFILE_DEFINITIONS } = require('../profile/defaults/terminal-profile-defaults');
-            const profileDef = MANAGED_TERMINAL_PROFILE_DEFINITIONS.find((p: any) => p.id === options.profileId);
-            profileVersion = profileDef?.version;
-          } catch (error) {
-            console.warn(`⚠️ [TerminalService] Failed to get profile version for ${options.profileId}:`, error);
+          const warmContainer = await this.warmSessionManager.claimSession(sessionId, agentId);
+          if (warmContainer) {
+            warmContainer.isActive = true;
+            warmContainer.workingDirectory = session.workingDirectory;
+            session.containerSession = warmContainer;
+            options.containerRuntime = warmContainer.runtime;
+            console.log(
+              `${this.runtimeEmoji(warmContainer.runtime)} [TerminalService] Adopted pre-warmed container ${warmContainer.containerId} for session ${sessionId}`
+            );
           }
+        } catch (error) {
+          console.warn('⚠️ [TerminalService] Failed to claim pre-warmed container:', error);
         }
-        
-        session.containerSession = await backend.createSession(sessionId, session.workingDirectory, options, options.profileId, profileVersion);
+      }
+
+      // If container mode, create container session immediately before opening terminal
+      if (executionMode === 'container' && !session.containerSession) {
+        try {
+          const backend = await this.containerManager.getBackend(options.containerRuntime);
+          // Get profile version for container compatibility
+          let profileVersion: number | undefined;
+          if (options.profileId) {
+            try {
+              const { DEFAULT_TERMINAL_PROFILE_IDS } = require('@aglit-ai/types');
+              const {
+                MANAGED_TERMINAL_PROFILE_DEFINITIONS,
+              } = require('../profile/defaults/terminal-profile-defaults');
+              const profileDef = MANAGED_TERMINAL_PROFILE_DEFINITIONS.find(
+                (p: any) => p.id === options.profileId
+              );
+              profileVersion = profileDef?.version;
+            } catch (error) {
+              console.warn(
+                `⚠️ [TerminalService] Failed to get profile version for ${options.profileId}:`,
+                error
+              );
+            }
+          }
+
+          session.containerSession = await backend.createSession(
+            sessionId,
+            session.workingDirectory,
+            options,
+            options.profileId,
+            profileVersion
+          );
           session.containerSession.runtime = backend.name;
           options.containerRuntime = backend.name;
-          console.log(`${this.runtimeEmoji(backend.name)} [TerminalService] Created container session: ${session.containerSession.containerId}`);
+          console.log(
+            `${this.runtimeEmoji(backend.name)} [TerminalService] Created container session: ${session.containerSession.containerId}`
+          );
         } catch (containerError) {
-          // Clean up the session we just created
           this.sessions.delete(sessionId);
-          const message = containerError instanceof Error ? containerError.message : String(containerError);
+          const message =
+            containerError instanceof Error ? containerError.message : String(containerError);
           console.error(`❌ [TerminalService] Failed to create container for session: ${message}`);
           throw new Error(`Failed to create container session: ${message}`);
         }
@@ -873,14 +985,17 @@ export class TerminalService {
       if (agentId) {
         const agentName = await this.resolveAgentName(agentId);
         asyncOperations.push(
-          this.sessionManager.initializeSession({
-            agentId,
-            sessionId,
-            agentName,
-            tools: ['terminal']
-          }).then(() => {}).catch(err => {
-            console.warn(`⚠️ [TerminalService] Session folder initialization failed:`, err);
-          })
+          this.sessionManager
+            .initializeSession({
+              agentId,
+              sessionId,
+              agentName,
+              tools: ['terminal'],
+            })
+            .then(() => {})
+            .catch(err => {
+              console.warn(`⚠️ [TerminalService] Session folder initialization failed:`, err);
+            })
         );
       }
 
@@ -893,7 +1008,9 @@ export class TerminalService {
 
       // Open visible terminal window if not headless
       if (!headless) {
-        console.log(`🖥️ [TerminalService] Opening visible terminal window for session: ${sessionId}`);
+        console.log(
+          `🖥️ [TerminalService] Opening visible terminal window for session: ${sessionId}`
+        );
         console.log(`🖥️ [TerminalService] Session headless setting: ${session.headless}`);
         console.log(`🖥️ [TerminalService] Execution mode: ${executionMode}`);
 
@@ -904,7 +1021,8 @@ export class TerminalService {
             throw new Error('Container session was not created - cannot open terminal');
           }
 
-          const containerRuntime = session.containerSession.runtime || runtimePreference || 'podman';
+          const containerRuntime =
+            session.containerSession.runtime || options.containerRuntime || 'podman';
           session.containerSession.runtime = containerRuntime;
 
           // Use the container backend's terminal opening method
@@ -920,11 +1038,14 @@ export class TerminalService {
                   options,
                   options.autoRunCommand
                 );
-                console.log(`✅ [TerminalService] Container terminal window opened for session: ${sessionId} using ${containerRuntime}`);
+                console.log(
+                  `✅ [TerminalService] Container terminal window opened for session: ${sessionId} using ${containerRuntime}`
+                );
               } catch (terminalError) {
                 // For container mode, terminal failure is critical - cleanup and rethrow
                 this.sessions.delete(sessionId);
-                const message = terminalError instanceof Error ? terminalError.message : String(terminalError);
+                const message =
+                  terminalError instanceof Error ? terminalError.message : String(terminalError);
                 console.error(`❌ [TerminalService] Failed to open container terminal: ${message}`);
                 throw new Error(`Failed to open container terminal: ${message}`);
               }
@@ -934,9 +1055,16 @@ export class TerminalService {
           // For unrestricted mode, use regular tmux terminal
           asyncOperations.push(
             this.openVisibleTerminal(session.workingDirectory, sessionId)
-              .then(() => console.log(`✅ [TerminalService] Visible terminal window opened for session: ${sessionId}`))
+              .then(() =>
+                console.log(
+                  `✅ [TerminalService] Visible terminal window opened for session: ${sessionId}`
+                )
+              )
               .catch(terminalError => {
-                console.warn(`⚠️ [TerminalService] Failed to open terminal window (session still created):`, terminalError);
+                console.warn(
+                  `⚠️ [TerminalService] Failed to open terminal window (session still created):`,
+                  terminalError
+                );
               })
           );
         } else {
@@ -953,13 +1081,14 @@ export class TerminalService {
       } else {
         // Fire and forget all async operations for other modes
         Promise.allSettled(asyncOperations).then(() => {
-          console.log(`✅ [TerminalService] All async session operations completed for: ${sessionId}`);
+          console.log(
+            `✅ [TerminalService] All async session operations completed for: ${sessionId}`
+          );
         });
       }
 
       console.log(`✅ [TerminalService] Terminal session ready: ${sessionId}`);
       return session;
-
     } catch (error) {
       console.error(`❌ [TerminalService] Failed to create session: ${error}`);
       throw error;
@@ -978,7 +1107,7 @@ export class TerminalService {
     if (options.environmentVariables) {
       session.environmentVariables = {
         ...session.environmentVariables,
-        ...options.environmentVariables
+        ...options.environmentVariables,
       };
     }
 
@@ -1001,7 +1130,7 @@ export class TerminalService {
         allowedCommands: session.allowedCommands,
         workingDirectory: session.workingDirectory,
         environmentVariables: session.environmentVariables,
-        headless: false
+        headless: false,
       };
 
       await backend.openTerminalWindow(
@@ -1011,10 +1140,14 @@ export class TerminalService {
         securityOptions,
         options.autoRunCommand
       );
-      console.log(`✅ [TerminalService] Container terminal window opened for upgraded session: ${sessionId}`);
+      console.log(
+        `✅ [TerminalService] Container terminal window opened for upgraded session: ${sessionId}`
+      );
     } else {
       await this.openVisibleTerminal(session.workingDirectory, sessionId);
-      console.log(`✅ [TerminalService] Visible terminal window opened for upgraded session: ${sessionId}`);
+      console.log(
+        `✅ [TerminalService] Visible terminal window opened for upgraded session: ${sessionId}`
+      );
     }
   }
 
@@ -1040,7 +1173,7 @@ export class TerminalService {
 
       // Check command security
       const commandSecurityOptions: TerminalSecurityOptions = {
-        allowedCommands: session.allowedCommands || options.allowedCommands
+        allowedCommands: session.allowedCommands || options.allowedCommands,
       };
 
       if (!this.isCommandAllowed(command, commandSecurityOptions)) {
@@ -1055,7 +1188,7 @@ export class TerminalService {
         id: `cmd_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
         timestamp: Date.now(),
         command,
-        workingDirectory: session.workingDirectory
+        workingDirectory: session.workingDirectory,
       };
 
       // Execute command based on execution mode
@@ -1071,7 +1204,9 @@ export class TerminalService {
           });
         } catch (containerError) {
           // If container execution fails due to backend unavailability, fail the entire request
-          throw new Error(`Container execution failed: ${containerError instanceof Error ? containerError.message : String(containerError)}`);
+          throw new Error(
+            `Container execution failed: ${containerError instanceof Error ? containerError.message : String(containerError)}`
+          );
         }
       } else {
         // Unrestricted mode - check if session has visible terminal
@@ -1117,9 +1252,8 @@ export class TerminalService {
         exitCode: execResult.exitCode,
         workingDirectory: session.workingDirectory,
         duration,
-        sessionPath: storageNamespace
+        sessionPath: storageNamespace,
       };
-
     } catch (error) {
       const duration = Date.now() - startTime;
       console.error(`❌ [TerminalService] Command execution failed: ${error}`);
@@ -1134,7 +1268,7 @@ export class TerminalService {
           workingDirectory: session.workingDirectory,
           error: error instanceof Error ? error.message : String(error),
           exitCode: (error as any).code || 1,
-          duration
+          duration,
         };
 
         session.commandHistory.push(commandEntry);
@@ -1144,7 +1278,10 @@ export class TerminalService {
         await this.saveCommandExecution(session, commandEntry);
       }
 
-      const fallbackNamespace = this.getSessionStorageBase(session?.agentId, session?.sessionId ?? sessionId);
+      const fallbackNamespace = this.getSessionStorageBase(
+        session?.agentId,
+        session?.sessionId ?? sessionId
+      );
 
       return {
         sessionId,
@@ -1155,7 +1292,7 @@ export class TerminalService {
         exitCode: (error as any).code || 1,
         workingDirectory: session?.workingDirectory || process.cwd(),
         duration,
-        sessionPath: fallbackNamespace
+        sessionPath: fallbackNamespace,
       };
     }
   }
@@ -1182,9 +1319,10 @@ export class TerminalService {
       options.allowedWriteDirectories
     );
 
-    const allowedCommands = options.allowedCommands && options.allowedCommands.length
-      ? Array.from(new Set(options.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
-      : undefined;
+    const allowedCommands =
+      options.allowedCommands && options.allowedCommands.length
+        ? Array.from(new Set(options.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
+        : undefined;
 
     const pseudoSession: TerminalSession = {
       sessionId: pseudoSessionId,
@@ -1198,7 +1336,7 @@ export class TerminalService {
         PWD: resolvedWorkingDirectory,
         AGLIT_ALLOWED_READ_DIRECTORIES: directoryAllowLists.read.join(path.delimiter),
         AGLIT_ALLOWED_WRITE_DIRECTORIES: directoryAllowLists.write.join(path.delimiter),
-        AGLIT_ALLOWED_COMMANDS: allowedCommands?.join(',') || ''
+        AGLIT_ALLOWED_COMMANDS: allowedCommands?.join(',') || '',
       },
       agentId: undefined,
       createdAt: new Date(),
@@ -1209,14 +1347,14 @@ export class TerminalService {
       allowedReadDirectories: directoryAllowLists.read,
       allowedWriteDirectories: directoryAllowLists.write,
       allowedCommands,
-      sandboxProfilePath: undefined
+      sandboxProfilePath: undefined,
     };
 
     this.ensureWorkingDirectoryAllowed(pseudoSession);
     this.validateCommandPaths(command, pseudoSession);
 
     const commandSecurityOptions: TerminalSecurityOptions = {
-      allowedCommands: allowedCommands
+      allowedCommands: allowedCommands,
     };
 
     if (!this.isCommandAllowed(command, commandSecurityOptions)) {
@@ -1234,7 +1372,7 @@ export class TerminalService {
         const basicExecutionOptions: TerminalSecurityOptions = {
           ...options,
           workingDirectory: resolvedWorkingDirectory,
-          environmentVariables: pseudoSession.environmentVariables
+          environmentVariables: pseudoSession.environmentVariables,
         };
 
         return await this.executeBasic(command, basicExecutionOptions);
@@ -1252,7 +1390,6 @@ export class TerminalService {
     }
   }
 
-
   /**
    * Execute command without sandboxing (fallback)
    */
@@ -1269,7 +1406,7 @@ export class TerminalService {
 
     const execOptions: any = {
       timeout: timeoutMs,
-      maxBuffer: 10 * 1024 * 1024 // 10MB buffer (increased for large browser analysis output)
+      maxBuffer: 10 * 1024 * 1024, // 10MB buffer (increased for large browser analysis output)
     };
 
     if (workingDirectory) {
@@ -1289,7 +1426,7 @@ export class TerminalService {
     }
     execOptions.env = env;
 
-    return new Promise((resolve) => {
+    return new Promise(resolve => {
       const startTime = Date.now();
 
       exec(command, execOptions, (error, stdout, stderr) => {
@@ -1302,7 +1439,9 @@ export class TerminalService {
         console.log(`📤 [TerminalService] exitCode: ${error ? error.code || 1 : 0}`);
 
         if (stdout && stdout.length > 100) {
-          console.log(`📤 [TerminalService] stdout preview: ${String(stdout).substring(0, 200)}...`);
+          console.log(
+            `📤 [TerminalService] stdout preview: ${String(stdout).substring(0, 200)}...`
+          );
         } else {
           console.log(`📤 [TerminalService] stdout full: ${String(stdout)}`);
         }
@@ -1312,14 +1451,14 @@ export class TerminalService {
             output: String(stdout || ''),
             error: String(stderr || error.message),
             exitCode: error.code || 1,
-            duration
+            duration,
           });
         } else {
           resolve({
             output: String(stdout || ''),
             error: stderr ? String(stderr) : undefined,
             exitCode: 0,
-            duration
+            duration,
           });
         }
       });
@@ -1329,33 +1468,41 @@ export class TerminalService {
   /**
    * Execute raw command (used internally)
    */
-  private async executeRaw(command: string, timeoutMs: number, execOptions: any = {}): Promise<TerminalExecutionResult> {
-    return new Promise((resolve) => {
+  private async executeRaw(
+    command: string,
+    timeoutMs: number,
+    execOptions: any = {}
+  ): Promise<TerminalExecutionResult> {
+    return new Promise(resolve => {
       const startTime = Date.now();
 
-      exec(command, {
-        timeout: timeoutMs,
-        maxBuffer: 1024 * 1024, // 1MB buffer
-        ...execOptions
-      }, (error, stdout, stderr) => {
-        const duration = Date.now() - startTime;
+      exec(
+        command,
+        {
+          timeout: timeoutMs,
+          maxBuffer: 1024 * 1024, // 1MB buffer
+          ...execOptions,
+        },
+        (error, stdout, stderr) => {
+          const duration = Date.now() - startTime;
 
-        if (error) {
-          resolve({
-            output: String(stdout || ''),
-            error: String(stderr || error.message),
-            exitCode: error.code || 1,
-            duration
-          });
-        } else {
-          resolve({
-            output: String(stdout || ''),
-            error: stderr ? String(stderr) : undefined,
-            exitCode: 0,
-            duration
-          });
+          if (error) {
+            resolve({
+              output: String(stdout || ''),
+              error: String(stderr || error.message),
+              exitCode: error.code || 1,
+              duration,
+            });
+          } else {
+            resolve({
+              output: String(stdout || ''),
+              error: stderr ? String(stderr) : undefined,
+              exitCode: 0,
+              duration,
+            });
+          }
         }
-      });
+      );
     });
   }
 
@@ -1380,8 +1527,16 @@ export class TerminalService {
       // Basic security checks - prevent access to sensitive system directories
       const normalizedPath = path.normalize(expandedPath);
       const sensitiveDirectories = [
-        '/etc', '/usr/bin', '/usr/sbin', '/sbin', '/bin',
-        '/sys', '/proc', '/dev', '/root', '/boot'
+        '/etc',
+        '/usr/bin',
+        '/usr/sbin',
+        '/sbin',
+        '/bin',
+        '/sys',
+        '/proc',
+        '/dev',
+        '/root',
+        '/boot',
       ];
 
       for (const sensitive of sensitiveDirectories) {
@@ -1395,7 +1550,6 @@ export class TerminalService {
       return { valid: false, reason: `Path does not exist or is not accessible: ${error}` };
     }
   }
-
 
   /**
    * Change working directory for session
@@ -1462,7 +1616,7 @@ export class TerminalService {
         headless: session.headless,
         allowedReadDirectories: session.allowedReadDirectories,
         allowedWriteDirectories: session.allowedWriteDirectories,
-        allowedCommands: session.allowedCommands
+        allowedCommands: session.allowedCommands,
       };
 
       const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
@@ -1475,13 +1629,16 @@ export class TerminalService {
   /**
    * Save command execution details
    */
-  private async saveCommandExecution(session: TerminalSession, commandEntry: CommandHistoryEntry): Promise<void> {
+  private async saveCommandExecution(
+    session: TerminalSession,
+    commandEntry: CommandHistoryEntry
+  ): Promise<void> {
     try {
       const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
 
       await this.storageManager.put(`${baseKey}/commands`, commandEntry.id, {
         ...commandEntry,
-        savedAt: new Date().toISOString()
+        savedAt: new Date().toISOString(),
       });
 
       await this.storageManager.put(baseKey, 'commandHistory', session.commandHistory);
@@ -1498,12 +1655,20 @@ export class TerminalService {
    */
   private async generateClaudeAnalysisGuide(session: TerminalSession): Promise<void> {
     try {
-      const sessionPath = this.sessionManager.getSessionPath(session.agentId || 'default', session.sessionId);
+      const sessionPath = this.sessionManager.getSessionPath(
+        session.agentId || 'default',
+        session.sessionId
+      );
       const terminalPath = path.join(sessionPath, 'terminal');
       const readmePath = path.join(terminalPath, 'README.md');
 
       // Only generate if it doesn't exist
-      if (await fs.access(readmePath).then(() => true).catch(() => false)) {
+      if (
+        await fs
+          .access(readmePath)
+          .then(() => true)
+          .catch(() => false)
+      ) {
         return;
       }
 
@@ -1702,8 +1867,12 @@ This README is generated once per session and provides guidance for analyzing te
         const containerRuntime = session.containerSession.runtime ?? 'podman';
         const backend = await this.containerManager.getBackend(containerRuntime);
         await backend.destroySession(session.containerSession.containerId);
-        console.log(`${this.runtimeEmoji(containerRuntime)} [TerminalService] Destroyed container: ${session.containerSession.containerId}`);
+        console.log(
+          `${this.runtimeEmoji(containerRuntime)} [TerminalService] Destroyed container: ${session.containerSession.containerId}`
+        );
       }
+
+      await this.warmSessionManager.notifySessionDestroyed(session.agentId);
 
       // Clean up session sandbox (legacy)
       await this.cleanupSessionSandbox(sessionId);
@@ -1712,7 +1881,10 @@ This README is generated once per session and provides guidance for analyzing te
         try {
           await fs.unlink(session.sandboxProfilePath);
         } catch (profileError) {
-          console.warn(`⚠️ [TerminalService] Failed to remove sandbox profile for ${sessionId}:`, profileError);
+          console.warn(
+            `⚠️ [TerminalService] Failed to remove sandbox profile for ${sessionId}:`,
+            profileError
+          );
         }
       }
 
@@ -1765,7 +1937,7 @@ This README is generated once per session and provides guidance for analyzing te
       commandCount: session.commandHistory.length,
       successfulCommands: session.commandHistory.filter(cmd => cmd.exitCode === 0).length,
       failedCommands: session.commandHistory.filter(cmd => cmd.exitCode !== 0).length,
-      hasContainer: !!session.containerSession
+      hasContainer: !!session.containerSession,
     };
   }
 
@@ -1800,15 +1972,18 @@ This README is generated once per session and provides guidance for analyzing te
 
     // Send the command to the tmux session
     await new Promise((resolve, reject) => {
-      exec(`tmux send-keys -t "${tmuxSessionName}" "${command}" Enter`, (error: any, stdout: string, stderr: string) => {
-        if (error) {
-          console.error(`❌ [TerminalService] Failed to send command to tmux:`, error.message);
-          reject(new Error(`Failed to send command to visible terminal: ${error.message}`));
-        } else {
-          console.log(`✅ [TerminalService] Command sent to tmux session successfully`);
-          resolve(stdout);
+      exec(
+        `tmux send-keys -t "${tmuxSessionName}" "${command}" Enter`,
+        (error: any, stdout: string, stderr: string) => {
+          if (error) {
+            console.error(`❌ [TerminalService] Failed to send command to tmux:`, error.message);
+            reject(new Error(`Failed to send command to visible terminal: ${error.message}`));
+          } else {
+            console.log(`✅ [TerminalService] Command sent to tmux session successfully`);
+            resolve(stdout);
+          }
         }
-      });
+      );
     });
 
     // Wait 2 seconds for command to execute, then capture output
@@ -1816,18 +1991,21 @@ This README is generated once per session and provides guidance for analyzing te
 
     // Capture the actual command output from tmux session
     let commandOutput = '';
-    let exitCode = 0;
+    const exitCode = 0;
 
     try {
       // Get the tmux session content
       const { stdout } = await new Promise<{ stdout: string }>((resolve, reject) => {
-        exec(`tmux capture-pane -t "${tmuxSessionName}" -p`, (error: any, stdout: string, stderr: string) => {
-          if (error) {
-            reject(error);
-          } else {
-            resolve({ stdout });
+        exec(
+          `tmux capture-pane -t "${tmuxSessionName}" -p`,
+          (error: any, stdout: string, stderr: string) => {
+            if (error) {
+              reject(error);
+            } else {
+              resolve({ stdout });
+            }
           }
-        });
+        );
       });
 
       // Parse the output to extract just the command result
@@ -1848,7 +2026,12 @@ This README is generated once per session and provides guidance for analyzing te
         for (let i = commandLineIndex + 1; i < lines.length; i++) {
           const line = lines[i].trim();
           // Stop at next prompt (contains $ or ➜ or similar prompt indicators)
-          if (line.includes('$') || line.includes('➜') || line.includes('#') || line.match(/^\w+@\w+:/)) {
+          if (
+            line.includes('$') ||
+            line.includes('➜') ||
+            line.includes('#') ||
+            line.match(/^\w+@\w+:/)
+          ) {
             break;
           }
           if (line) {
@@ -1862,7 +2045,6 @@ This README is generated once per session and provides guidance for analyzing te
       if (!commandOutput.trim()) {
         commandOutput = '(command executed in visible terminal - check terminal window for output)';
       }
-
     } catch (captureError) {
       console.warn(`⚠️ [TerminalService] Failed to capture command output:`, captureError);
       commandOutput = '(command executed in visible terminal - unable to capture output)';
@@ -1877,7 +2059,7 @@ This README is generated once per session and provides guidance for analyzing te
       duration,
       sessionId,
       command,
-      workingDirectory: session.workingDirectory
+      workingDirectory: session.workingDirectory,
     };
   }
 
@@ -1901,29 +2083,36 @@ This README is generated once per session and provides guidance for analyzing te
       let sessionAlreadyExists = false;
       let tmuxAvailable = true;
       await new Promise<void>((resolve, reject) => {
-        exec(`tmux new-session -d -s "${tmuxSessionName}" -c "${workingDirectory}"`, (error: any, stdout: string, stderr: string) => {
-          if (error) {
-            const message = typeof error.message === 'string' ? error.message : String(error);
-            const combined = `${message}\n${stderr || ''}`;
-            if (combined.includes('command not found') || combined.includes('not found: tmux')) {
-              console.warn('⚠️ [TerminalService] tmux not available, falling back to bundled terminal launcher');
-              tmuxAvailable = false;
+        exec(
+          `tmux new-session -d -s "${tmuxSessionName}" -c "${workingDirectory}"`,
+          (error: any, stdout: string, stderr: string) => {
+            if (error) {
+              const message = typeof error.message === 'string' ? error.message : String(error);
+              const combined = `${message}\n${stderr || ''}`;
+              if (combined.includes('command not found') || combined.includes('not found: tmux')) {
+                console.warn(
+                  '⚠️ [TerminalService] tmux not available, falling back to bundled terminal launcher'
+                );
+                tmuxAvailable = false;
+                resolve();
+                return;
+              }
+              if (message.includes('duplicate session')) {
+                console.log(
+                  `ℹ️  [TerminalService] tmux session already exists, reusing: ${tmuxSessionName}`
+                );
+                sessionAlreadyExists = true;
+                resolve();
+                return;
+              }
+              console.error(`❌ [TerminalService] tmux session creation failed:`, message);
+              reject(error);
+            } else {
+              console.log(`✅ [TerminalService] tmux session created successfully`);
               resolve();
-              return;
             }
-            if (message.includes('duplicate session')) {
-              console.log(`ℹ️  [TerminalService] tmux session already exists, reusing: ${tmuxSessionName}`);
-              sessionAlreadyExists = true;
-              resolve();
-              return;
-            }
-            console.error(`❌ [TerminalService] tmux session creation failed:`, message);
-            reject(error);
-          } else {
-            console.log(`✅ [TerminalService] tmux session created successfully`);
-            resolve();
           }
-        });
+        );
       });
 
       if (!tmuxAvailable) {
@@ -1934,7 +2123,9 @@ This README is generated once per session and provides guidance for analyzing te
       // Only open a new Terminal.app window if this is a new tmux session
       // If the session already existed, assume a terminal window is already attached
       if (sessionAlreadyExists) {
-        console.log(`ℹ️  [TerminalService] Skipping terminal window creation - session already has a window attached`);
+        console.log(
+          `ℹ️  [TerminalService] Skipping terminal window creation - session already has a window attached`
+        );
         return;
       }
 
@@ -1953,8 +2144,9 @@ This README is generated once per session and provides guidance for analyzing te
         });
       });
 
-      console.log(`🎉 [TerminalService] Terminal window opened successfully for session: ${sessionId}`);
-
+      console.log(
+        `🎉 [TerminalService] Terminal window opened successfully for session: ${sessionId}`
+      );
     } catch (error: any) {
       console.error(`❌ [TerminalService] Failed to open visible terminal:`, error);
       throw new Error(`Failed to open terminal window: ${error.message}`);
@@ -2035,7 +2227,11 @@ This README is generated once per session and provides guidance for analyzing te
   /**
    * Send input to a terminal session (like typing)
    */
-  async sendInput(sessionId: string, input: string, waitForOutput: boolean = false): Promise<{ output?: string; duration: number }> {
+  async sendInput(
+    sessionId: string,
+    input: string,
+    waitForOutput: boolean = false
+  ): Promise<{ output?: string; duration: number }> {
     const startTime = Date.now();
     const session = this.getSession(sessionId);
 
@@ -2047,7 +2243,9 @@ This README is generated once per session and provides guidance for analyzing te
       throw new Error(`Session ${sessionId} is not active`);
     }
 
-    console.log(`⌨️ [TerminalService] Sending input to session ${sessionId}: ${JSON.stringify(input)}`);
+    console.log(
+      `⌨️ [TerminalService] Sending input to session ${sessionId}: ${JSON.stringify(input)}`
+    );
 
     if (session.headless) {
       // For headless sessions, handle stdin input
@@ -2088,7 +2286,9 @@ This README is generated once per session and provides guidance for analyzing te
           const combinedOutput = outputBuffer + (errorBuffer ? '\n' + errorBuffer : '');
           output = combinedOutput.trim();
 
-          console.log(`📊 [TerminalService] Captured from existing process (${output.length} chars): ${JSON.stringify(output)}`);
+          console.log(
+            `📊 [TerminalService] Captured from existing process (${output.length} chars): ${JSON.stringify(output)}`
+          );
         }
 
         // Remove temporary listeners
@@ -2100,16 +2300,18 @@ This README is generated once per session and provides guidance for analyzing te
 
         return {
           output,
-          duration: Date.now() - startTime
+          duration: Date.now() - startTime,
         };
       } else {
         // No active process - start a new shell process to handle the input
-        console.log(`🔄 [TerminalService] Starting shell process for input in headless session ${sessionId}`);
+        console.log(
+          `🔄 [TerminalService] Starting shell process for input in headless session ${sessionId}`
+        );
 
         const { spawn } = require('child_process');
 
-        let spawnCommand = session.shell || '/bin/bash';
-        let spawnArgs = ['-l'];
+        const spawnCommand = session.shell || '/bin/bash';
+        const spawnArgs = ['-l'];
 
         // Use non-interactive shell for better output capture
         const shellProcess = spawn(spawnCommand, spawnArgs, {
@@ -2117,12 +2319,14 @@ This README is generated once per session and provides guidance for analyzing te
           env: {
             ...process.env,
             ...session.environmentVariables,
-            PS1: '$ ',  // Simple prompt
+            PS1: '$ ', // Simple prompt
             TERM: 'xterm-256color',
-            AGLIT_SANDBOX_ALLOWED_READ_DIRECTORIES: session.allowedReadDirectories?.join(path.delimiter) || '',
-            AGLIT_SANDBOX_ALLOWED_WRITE_DIRECTORIES: session.allowedWriteDirectories?.join(path.delimiter) || ''
+            AGLIT_SANDBOX_ALLOWED_READ_DIRECTORIES:
+              session.allowedReadDirectories?.join(path.delimiter) || '',
+            AGLIT_SANDBOX_ALLOWED_WRITE_DIRECTORIES:
+              session.allowedWriteDirectories?.join(path.delimiter) || '',
           },
-          stdio: ['pipe', 'pipe', 'pipe']
+          stdio: ['pipe', 'pipe', 'pipe'],
         });
 
         // Store the process in the session
@@ -2146,12 +2350,17 @@ This README is generated once per session and provides guidance for analyzing te
 
         // Set up event handlers
         shellProcess.on('exit', (code: number | null) => {
-          console.log(`🏁 [TerminalService] Shell process for session ${sessionId} exited with code ${code}`);
+          console.log(
+            `🏁 [TerminalService] Shell process for session ${sessionId} exited with code ${code}`
+          );
           session.process = undefined;
         });
 
         shellProcess.on('error', (error: Error) => {
-          console.error(`❌ [TerminalService] Shell process error for session ${sessionId}:`, error);
+          console.error(
+            `❌ [TerminalService] Shell process error for session ${sessionId}:`,
+            error
+          );
         });
 
         // Send the input immediately
@@ -2170,7 +2379,9 @@ This README is generated once per session and provides guidance for analyzing te
           const combinedOutput = outputBuffer + (errorBuffer ? '\n' + errorBuffer : '');
           output = combinedOutput.trim();
 
-          console.log(`📊 [TerminalService] Captured output (${output.length} chars): ${JSON.stringify(output)}`);
+          console.log(
+            `📊 [TerminalService] Captured output (${output.length} chars): ${JSON.stringify(output)}`
+          );
         }
 
         // Add to history
@@ -2178,7 +2389,7 @@ This README is generated once per session and provides guidance for analyzing te
 
         return {
           output,
-          duration: Date.now() - startTime
+          duration: Date.now() - startTime,
         };
       }
     } else {
@@ -2217,20 +2428,26 @@ This README is generated once per session and provides guidance for analyzing te
             // Wait a bit then capture the terminal buffer
             await new Promise(resolve => setTimeout(resolve, 100));
             try {
-              const captureResult = await new Promise<string>((captureResolve) => {
-                exec(`tmux capture-pane -t "${tmuxSessionName}" -p`, (captureError: any, stdout: string) => {
-                  captureResolve(captureError ? '' : stdout);
-                });
+              const captureResult = await new Promise<string>(captureResolve => {
+                exec(
+                  `tmux capture-pane -t "${tmuxSessionName}" -p`,
+                  (captureError: any, stdout: string) => {
+                    captureResolve(captureError ? '' : stdout);
+                  }
+                );
               });
               output = captureResult;
             } catch (captureError) {
-              console.warn(`⚠️ [TerminalService] Could not capture output after input:`, captureError);
+              console.warn(
+                `⚠️ [TerminalService] Could not capture output after input:`,
+                captureError
+              );
             }
           }
 
           resolve({
             output,
-            duration: Date.now() - startTime
+            duration: Date.now() - startTime,
           });
         });
       });
@@ -2241,7 +2458,7 @@ This README is generated once per session and provides guidance for analyzing te
    * Wait for output from a headless process
    */
   private async waitForProcessOutput(session: TerminalSession, timeoutMs: number): Promise<string> {
-    return new Promise((resolve) => {
+    return new Promise(resolve => {
       let output = '';
       let resolved = false;
 
@@ -2292,7 +2509,7 @@ This README is generated once per session and provides guidance for analyzing te
       command: input, // Store the input
       output: output, // Store any output
       workingDirectory: session.workingDirectory,
-      duration: 0
+      duration: 0,
     };
 
     session.commandHistory.push(entry);
@@ -2315,12 +2532,15 @@ This README is generated once per session and provides guidance for analyzing te
   /**
    * Save terminal buffer entry to individual file
    */
-  private async saveTerminalBufferEntry(session: TerminalSession, entry: CommandHistoryEntry): Promise<void> {
+  private async saveTerminalBufferEntry(
+    session: TerminalSession,
+    entry: CommandHistoryEntry
+  ): Promise<void> {
     try {
       const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
       await this.storageManager.put(`${baseKey}/terminalBuffer`, entry.id, {
         ...entry,
-        savedAt: new Date().toISOString()
+        savedAt: new Date().toISOString(),
       });
     } catch (error) {
       console.error(`❌ [TerminalService] Failed to save terminal buffer entry:`, error);
@@ -2330,14 +2550,18 @@ This README is generated once per session and provides guidance for analyzing te
   /**
    * Update continuous terminal log file (like a real terminal session)
    */
-  private async updateTerminalLog(session: TerminalSession, input: string, output: string): Promise<void> {
+  private async updateTerminalLog(
+    session: TerminalSession,
+    input: string,
+    output: string
+  ): Promise<void> {
     try {
       const timestamp = new Date().toISOString();
       const logEntry = {
         id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
         timestamp,
         input,
-        output
+        output,
       };
 
       const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);

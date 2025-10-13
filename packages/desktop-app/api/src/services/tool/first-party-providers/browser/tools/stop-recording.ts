@@ -1,4 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
+import * as fs from 'fs';
+import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
@@ -9,9 +11,7 @@ import { BrowserService } from '../../../../core/browser-service';
  */
 @injectable()
 export class StopRecordingTool extends BaseBrowserTool {
-  constructor(
-    @inject('BrowserService') browserService: BrowserService
-  ) {
+  constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
@@ -39,13 +39,11 @@ export class StopRecordingTool extends BaseBrowserTool {
     return 'browser';
   }
 
-
   get inputSchema() {
     return {
       type: 'object' as const,
-      properties: {
-      },
-      required: []
+      properties: {},
+      required: [],
     };
   }
 
@@ -53,7 +51,10 @@ export class StopRecordingTool extends BaseBrowserTool {
     // sessionId is optional, will use default if not provided
   }
 
-  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+  protected async executeWithBrowser(
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<BrowserToolRunResult> {
     let sessionId: string | undefined;
 
     try {
@@ -65,7 +66,9 @@ export class StopRecordingTool extends BaseBrowserTool {
       const requestedSessionId = args.sessionId || context?.sessionId;
       sessionId = this.browserService.resolveSessionIdForAgent(agentId, requestedSessionId);
       if (!sessionId) {
-        throw new Error('No active browser session found to stop recording. Use start_recording first.');
+        throw new Error(
+          'No active browser session found to stop recording. Use start_recording first.'
+        );
       }
 
       console.log(`🛑 [StopRecording] Stopping video recording for session: ${sessionId}`);
@@ -75,34 +78,33 @@ export class StopRecordingTool extends BaseBrowserTool {
 
       if (!recordingInfo || !recordingInfo.recordingPath) {
         const result: CallToolResult = {
-          content: [{
-            type: 'text',
-            text: `⚠️ No active recording found for session: ${sessionId}
+          content: [
+            {
+              type: 'text',
+              text: `⚠️ No active recording found for session: ${sessionId}
 
-Please start recording first using the \`start_recording\` tool before attempting to stop recording.`
-          }],
+Please start recording first using the \`start_recording\` tool before attempting to stop recording.`,
+            },
+          ],
           isError: false,
           _meta: {
             sessionId,
-            wasRecording: false
-          }
+            wasRecording: false,
+          },
         };
         return {
           result,
           sessionId,
-          skipAutomaticCapture: true
+          skipAutomaticCapture: true,
         };
       }
 
-      const duration = recordingInfo.startTime
-        ? Date.now() - recordingInfo.startTime
-        : 0;
-      const durationText = duration > 0
-        ? `${Math.round(duration / 1000)} seconds`
-        : 'unknown duration';
+      const duration = recordingInfo.startTime ? Date.now() - recordingInfo.startTime : 0;
+      const durationText =
+        duration > 0 ? `${Math.round(duration / 1000)} seconds` : 'unknown duration';
 
-      const result: CallToolResult = {
-        content: [{
+      const contents: NonNullable<CallToolResult['content']> = [
+        {
           type: 'text',
           text: `✅ Video recording stopped successfully!
 
@@ -113,19 +115,46 @@ Please start recording first using the \`start_recording\` tool before attemptin
 
 The video file has been saved and contains all browser interactions from the recording session. You can now play back the video to review the browser session activities.
 
-**Video File**: \`${recordingInfo.recordingPath.split('/').pop()}\``
-        }],
+**Video File**: \`${path.basename(recordingInfo.recordingPath)}\``,
+        },
+      ];
+
+      try {
+        const videoBuffer = await fs.promises.readFile(recordingInfo.recordingPath);
+        const ext = path.extname(recordingInfo.recordingPath).toLowerCase();
+        const mimeType =
+          ext === '.mp4' ? 'video/mp4' : ext === '.mov' ? 'video/quicktime' : 'video/webm';
+
+        contents.push({
+          type: 'resource',
+          resource: {
+            uri: recordingInfo.recordingPath,
+            mimeType,
+            blob: videoBuffer.toString('base64'),
+          },
+          _meta: {
+            sessionId,
+            source: 'browser_recording',
+            recordingPath: recordingInfo.recordingPath,
+          },
+        } as const);
+      } catch (error) {
+        console.warn('⚠️ [StopRecording] Failed to attach recording preview:', error);
+      }
+
+      const result: CallToolResult = {
+        content: contents,
         isError: false,
         _meta: {
           sessionId,
           recordingInfo: {
             isRecording: recordingInfo.isRecording,
             recordingPath: recordingInfo.recordingPath,
-            startTime: recordingInfo.startTime
+            startTime: recordingInfo.startTime,
           },
           duration,
-          isRecording: false
-        }
+          isRecording: false,
+        },
       };
       return {
         result,
@@ -137,22 +166,23 @@ The video file has been saved and contains all browser interactions from the rec
           } catch {
             return undefined;
           }
-        })()
+        })(),
       };
-
     } catch (error) {
       console.error(`❌ [StopRecording] Error: ${error}`);
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `Error stopping video recording: ${error instanceof Error ? error.message : error}`
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `Error stopping video recording: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
+        isError: true,
       };
       return {
         result,
         sessionId,
-        skipAutomaticCapture: true
+        skipAutomaticCapture: true,
       };
     }
   }

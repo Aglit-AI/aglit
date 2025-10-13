@@ -8,16 +8,12 @@ import * as os from 'os';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 
-import {
-  AgentConfig,
-  PathManager,
-  TerminalSecuritySettings
-} from '@aglit-ai/types';
+import { AgentConfig, PathManager, TerminalSecuritySettings } from '@aglit-ai/types';
 
 import {
   TerminalService,
   type TerminalSecurityOptions,
-  type TerminalSession
+  type TerminalSession,
 } from '../core/terminal-service';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
@@ -87,7 +83,6 @@ interface McpBridgePaths {
   containerNodePath?: string;
 }
 
-
 interface SanitizedArgs {
   cliArgs: string[];
   isInteractive: boolean;
@@ -116,7 +111,10 @@ interface ProviderInvocationRegistryEntry {
 
 const activeProviderInvocations = new Map<string, ProviderInvocationRegistryEntry>();
 
-export function registerProviderInvocation(streamId: string, entry: ProviderInvocationRegistryEntry): void {
+export function registerProviderInvocation(
+  streamId: string,
+  entry: ProviderInvocationRegistryEntry
+): void {
   if (!streamId) {
     return;
   }
@@ -130,17 +128,24 @@ export function unregisterProviderInvocation(streamId: string): void {
   activeProviderInvocations.delete(streamId);
 }
 
-export function killProviderInvocation(streamId: string, signal: NodeJS.Signals = 'SIGTERM'): boolean {
+export function killProviderInvocation(
+  streamId: string,
+  signal: NodeJS.Signals = 'SIGTERM'
+): boolean {
   const entry = activeProviderInvocations.get(streamId);
   if (!entry) {
-    console.log(`⚠️ [ProviderInvocationRegistry] No active process found for streamId: ${streamId}`);
+    console.log(
+      `⚠️ [ProviderInvocationRegistry] No active process found for streamId: ${streamId}`
+    );
     return false;
   }
 
   const { process, agentId, terminate } = entry;
 
   try {
-    console.log(`🛑 [ProviderInvocationRegistry] Killing CLI process for agent ${agentId}, streamId: ${streamId}`);
+    console.log(
+      `🛑 [ProviderInvocationRegistry] Killing CLI process for agent ${agentId}, streamId: ${streamId}`
+    );
 
     if (typeof terminate === 'function') {
       terminate(signal);
@@ -150,11 +155,16 @@ export function killProviderInvocation(streamId: string, signal: NodeJS.Signals 
       process.kill(signal);
       setTimeout(() => {
         if (activeProviderInvocations.has(streamId)) {
-          console.log(`⚠️ [ProviderInvocationRegistry] Force killing process for streamId: ${streamId}`);
+          console.log(
+            `⚠️ [ProviderInvocationRegistry] Force killing process for streamId: ${streamId}`
+          );
           try {
             process.kill('SIGKILL');
           } catch (killError) {
-            console.warn('⚠️ [ProviderInvocationRegistry] Failed to force kill process:', killError);
+            console.warn(
+              '⚠️ [ProviderInvocationRegistry] Failed to force kill process:',
+              killError
+            );
           }
         }
       }, 2000);
@@ -162,12 +172,17 @@ export function killProviderInvocation(streamId: string, signal: NodeJS.Signals 
 
     return true;
   } catch (error) {
-    console.error(`❌ [ProviderInvocationRegistry] Failed to kill process for streamId ${streamId}:`, error);
+    console.error(
+      `❌ [ProviderInvocationRegistry] Failed to kill process for streamId ${streamId}:`,
+      error
+    );
     return false;
   }
 }
 
-export function findInvocationBySessionId(sessionId: string | undefined): { streamId: string; entry: ProviderInvocationRegistryEntry } | undefined {
+export function findInvocationBySessionId(
+  sessionId: string | undefined
+): { streamId: string; entry: ProviderInvocationRegistryEntry } | undefined {
   if (!sessionId) {
     return undefined;
   }
@@ -195,7 +210,10 @@ export function emitEventToProcess(streamId: string, event: Record<string, unkno
   }
 }
 
-export function emitEventToSession(sessionId: string | undefined, event: Record<string, unknown>): boolean {
+export function emitEventToSession(
+  sessionId: string | undefined,
+  event: Record<string, unknown>
+): boolean {
   const result = findInvocationBySessionId(sessionId);
   if (!result) {
     return false;
@@ -203,7 +221,10 @@ export function emitEventToSession(sessionId: string | undefined, event: Record<
   return emitEventToProcess(result.streamId, event);
 }
 
-export function killProcessBySessionId(sessionId: string | undefined, signal: NodeJS.Signals = 'SIGTERM'): boolean {
+export function killProcessBySessionId(
+  sessionId: string | undefined,
+  signal: NodeJS.Signals = 'SIGTERM'
+): boolean {
   const result = findInvocationBySessionId(sessionId);
   if (!result) {
     return false;
@@ -220,8 +241,10 @@ export class ProviderInvocationService {
   private readonly activeBridges = new Map<string, McpBridgeHandle>();
 
   constructor(
-    @inject('AgentManagementService') private readonly agentManagementService: AgentManagementService,
-    @inject('TerminalProfileService') private readonly terminalProfileService: TerminalProfileService,
+    @inject('AgentManagementService')
+    private readonly agentManagementService: AgentManagementService,
+    @inject('TerminalProfileService')
+    private readonly terminalProfileService: TerminalProfileService,
     @inject('TerminalService') private readonly terminalService: TerminalService
   ) {
     this.codexAdapter = new CodexAdapter();
@@ -255,7 +278,9 @@ export class ProviderInvocationService {
     // Check if bridge already exists
     const existing = this.activeBridges.get(sessionId);
     if (existing) {
-      console.log(`♻️  [DEBUG] Reusing existing MCP bridge for session ${sessionId} on port ${existing.port}`);
+      console.log(
+        `♻️  [DEBUG] Reusing existing MCP bridge for session ${sessionId} on port ${existing.port}`
+      );
       return existing;
     }
 
@@ -267,7 +292,9 @@ export class ProviderInvocationService {
       process.env.AGLIT_MCP_BRIDGE_HOSTS ||
       'host.containers.internal,host.docker.internal,docker.for.mac.host.internal,gateway.containers.internal,127.0.0.1';
 
-    console.log(`🔍 [DEBUG] Creating MCP bridge for ${provider} session ${sessionId}, agent ${agentId}...`);
+    console.log(
+      `🔍 [DEBUG] Creating MCP bridge for ${provider} session ${sessionId}, agent ${agentId}...`
+    );
     const bridgeHandle = await this.startMcpBridge({
       agentId,
       sessionId,
@@ -297,7 +324,7 @@ export class ProviderInvocationService {
       additionalEnv,
     } = request;
 
-    const agentConfig = request.agentConfig ?? await this.safeFetchAgent(agentId);
+    const agentConfig = request.agentConfig ?? (await this.safeFetchAgent(agentId));
     const requirement = await this.resolveContainerRequirement(agentConfig);
     const cwd = workingDirectory ? path.resolve(workingDirectory) : path.resolve(sessionPath);
 
@@ -327,7 +354,7 @@ export class ProviderInvocationService {
       appPath,
       mcpStandalonePath,
       mcpBridgeEntryPath,
-      bridgeHostList
+      bridgeHostList,
     });
   }
 
@@ -352,10 +379,11 @@ export class ProviderInvocationService {
       appPath,
       mcpStandalonePath,
       mcpBridgeEntryPath,
-      bridgeHostList
+      bridgeHostList,
     } = params;
 
-    const { provider, agentId, sessionId, sessionPath, prompt, launchInteractiveTerminal } = request;
+    const { provider, agentId, sessionId, sessionPath, prompt, launchInteractiveTerminal } =
+      request;
     const providerArgs = request.providerArgs ?? [];
 
     const adapter = this.getProviderAdapter(provider);
@@ -376,7 +404,7 @@ export class ProviderInvocationService {
         hostHomeDir,
         mcpStandalonePath,
         mcpBridgeEntryPath,
-        cwd
+        cwd,
       });
       if (process.env.AGLIT_DEBUG_CLI === '1') {
         console.log('[ProviderInvocationService] Staged MCP assets:', stagedBridgePaths);
@@ -400,10 +428,10 @@ export class ProviderInvocationService {
       const hostStandalonePath = mcpStandalonePath;
       const hostBridgeEntryPath = mcpBridgeEntryPath;
       const containerStandalonePath = requirement.useContainer
-        ? stagedBridgePaths?.containerStandalonePath ?? hostStandalonePath
+        ? (stagedBridgePaths?.containerStandalonePath ?? hostStandalonePath)
         : hostStandalonePath;
       const containerBridgeEntryPath = requirement.useContainer
-        ? stagedBridgePaths?.containerBridgeEntryPath ?? hostBridgeEntryPath
+        ? (stagedBridgePaths?.containerBridgeEntryPath ?? hostBridgeEntryPath)
         : hostBridgeEntryPath;
 
       invocationEnv.AGLIT_MCP_ORIGINAL_PATH = hostStandalonePath;
@@ -423,7 +451,8 @@ export class ProviderInvocationService {
       // It will be created there if requiresBridge is true
     }
 
-    const shouldLaunchTerminal = Boolean(launchInteractiveTerminal) && process.env.AGLIT_INTERACTIVE_TERMINAL_LAUNCHED !== '1';
+    const shouldLaunchTerminal =
+      Boolean(launchInteractiveTerminal) && process.env.AGLIT_INTERACTIVE_TERMINAL_LAUNCHED !== '1';
 
     if (isInteractive && !requirement.useContainer) {
       const hostHandle = this.startHostInteractiveSession({
@@ -433,7 +462,7 @@ export class ProviderInvocationService {
         cwd,
         env: invocationEnv,
         bridgeHandle,
-        launchTerminal: shouldLaunchTerminal
+        launchTerminal: shouldLaunchTerminal,
       });
       return hostHandle;
     }
@@ -445,19 +474,28 @@ export class ProviderInvocationService {
 
       try {
         // Create terminal session with MCP bridge if needed
-        const result = await this.ensureTerminalContainerSession({
-          sessionId,
-          agentId,
-          cwd,
-          requirement
-        }, undefined, true, undefined, requiresBridge, requiresBridge ? {
-          provider,
-          sessionPath,
-          baseEnv: { ...invocationEnv },
-          nodeExecutable,
-          mcpServerPath: mcpStandalonePath,
-          bridgeHostList
-        } : undefined);
+        const result = await this.ensureTerminalContainerSession(
+          {
+            sessionId,
+            agentId,
+            cwd,
+            requirement,
+          },
+          undefined,
+          true,
+          undefined,
+          requiresBridge,
+          requiresBridge
+            ? {
+                provider,
+                sessionPath,
+                baseEnv: { ...invocationEnv },
+                nodeExecutable,
+                mcpServerPath: mcpStandalonePath,
+                bridgeHostList,
+              }
+            : undefined
+        );
 
         const terminalSession = result.session;
         bridgeHandle = result.bridgeHandle;
@@ -474,32 +512,34 @@ export class ProviderInvocationService {
         const adapter = this.getProviderAdapter(provider);
 
         // Prepare bridge env if needed (for Codex)
-        const bridgeEnv = (requiresBridge && bridgeHandle) ? {
-          AGLIT_MCP_BRIDGE_PORT: String(bridgeHandle.port),
-          AGLIT_MCP_BRIDGE_TOKEN: bridgeHandle.token,
-          AGLIT_MCP_BRIDGE_ENABLED: '1',
-          AGLIT_MCP_BRIDGE_HOSTS: bridgeHostList,
-          SERVER_HOST: 'host.containers.internal',
-          AGLIT_NODE_PATH: 'node',
-          AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER: invocationEnv.AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER,
-          AGLIT_MCP_BRIDGE_TIMEOUT_MS: invocationEnv.AGLIT_MCP_BRIDGE_TIMEOUT_MS
-        } : {};
+        const bridgeEnv =
+          requiresBridge && bridgeHandle
+            ? {
+                AGLIT_MCP_BRIDGE_PORT: String(bridgeHandle.port),
+                AGLIT_MCP_BRIDGE_TOKEN: bridgeHandle.token,
+                AGLIT_MCP_BRIDGE_ENABLED: '1',
+                AGLIT_MCP_BRIDGE_HOSTS: bridgeHostList,
+                SERVER_HOST: 'host.containers.internal',
+                AGLIT_NODE_PATH: 'node',
+                AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER:
+                  invocationEnv.AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER,
+                AGLIT_MCP_BRIDGE_TIMEOUT_MS: invocationEnv.AGLIT_MCP_BRIDGE_TIMEOUT_MS,
+              }
+            : {};
 
-        await adapter.writeConfigToContainer(
-          containerRuntime,
-          containerId,
-          {
-            agentId,
-            sessionId,
-            containerSessionPath: containerWorkingDir,
-            bridgeEntryPath: stagedBridgePaths?.containerBridgeEntryPath ?? mcpBridgeEntryPath,
-            bridgeEnv,
-            hostBridgePaths: stagedBridgePaths ? {
-              hostBridgeEntryPath: stagedBridgePaths.hostBridgeEntryPath,
-              hostStandalonePath: stagedBridgePaths.hostStandalonePath
-            } : undefined
-          }
-        );
+        await adapter.writeConfigToContainer(containerRuntime, containerId, {
+          agentId,
+          sessionId,
+          containerSessionPath: containerWorkingDir,
+          bridgeEntryPath: stagedBridgePaths?.containerBridgeEntryPath ?? mcpBridgeEntryPath,
+          bridgeEnv,
+          hostBridgePaths: stagedBridgePaths
+            ? {
+                hostBridgeEntryPath: stagedBridgePaths.hostBridgeEntryPath,
+                hostStandalonePath: stagedBridgePaths.hostStandalonePath,
+              }
+            : undefined,
+        });
 
         const envForContainerBase: NodeJS.ProcessEnv = {
           ...terminalSession.environmentVariables,
@@ -507,7 +547,7 @@ export class ProviderInvocationService {
           AGLIT_SESSION_PATH: '/workspace',
           AGLIT_SESSION_PATH_OVERRIDE: '/workspace',
           AGLIT_SESSION_PATH_HOST: sessionPath,
-          PWD: '/workspace'
+          PWD: '/workspace',
         };
 
         // Add provider-specific environment variables
@@ -517,7 +557,7 @@ export class ProviderInvocationService {
           agentId,
           workingDirectory: cwd,
           useContainer: true,
-          containerSessionPath: '/workspace'
+          containerSessionPath: '/workspace',
         });
         Object.assign(envForContainerBase, providerEnv);
 
@@ -526,17 +566,20 @@ export class ProviderInvocationService {
             delete envForContainerBase.AGLIT_MCP_BRIDGE_DEBUG_LOG;
           }
           if (invocationEnv.AGLIT_MCP_BRIDGE_ENTRY_CONTAINER_PATH) {
-            envForContainerBase.AGLIT_MCP_BRIDGE_ENTRY_PATH = invocationEnv.AGLIT_MCP_BRIDGE_ENTRY_CONTAINER_PATH;
+            envForContainerBase.AGLIT_MCP_BRIDGE_ENTRY_PATH =
+              invocationEnv.AGLIT_MCP_BRIDGE_ENTRY_CONTAINER_PATH;
           }
           if (invocationEnv.AGLIT_MCP_ORIGINAL_CONTAINER_PATH) {
-            envForContainerBase.AGLIT_MCP_ORIGINAL_PATH = invocationEnv.AGLIT_MCP_ORIGINAL_CONTAINER_PATH;
+            envForContainerBase.AGLIT_MCP_ORIGINAL_PATH =
+              invocationEnv.AGLIT_MCP_ORIGINAL_CONTAINER_PATH;
           }
-          envForContainerBase.NODE_PATH = stagedBridgePaths?.containerNodePath ?? '/workspace/node_modules';
+          envForContainerBase.NODE_PATH =
+            stagedBridgePaths?.containerNodePath ?? '/workspace/node_modules';
           envForContainerBase.SERVER_HOST = 'host.containers.internal';
           if (process.env.AGLIT_DEBUG_CLI === '1') {
             console.log('[ProviderInvocationService] Container bridge env:', {
               entry: envForContainerBase.AGLIT_MCP_BRIDGE_ENTRY_PATH,
-              original: envForContainerBase.AGLIT_MCP_ORIGINAL_PATH
+              original: envForContainerBase.AGLIT_MCP_ORIGINAL_PATH,
             });
           }
         }
@@ -565,11 +608,18 @@ export class ProviderInvocationService {
               try {
                 const relativePath = path.relative(cwd, sessionWorkingDir);
                 // Only use the relative path if it doesn't go outside cwd (no ../)
-                if (relativePath && !relativePath.startsWith('..') && !path.isAbsolute(relativePath)) {
+                if (
+                  relativePath &&
+                  !relativePath.startsWith('..') &&
+                  !path.isAbsolute(relativePath)
+                ) {
                   containerWorkingDir = path.posix.join('/workspace', relativePath);
                 }
               } catch (err) {
-                console.warn(`⚠️  Could not map working directory ${sessionWorkingDir} to container path:`, err);
+                console.warn(
+                  `⚠️  Could not map working directory ${sessionWorkingDir} to container path:`,
+                  err
+                );
               }
             }
 
@@ -593,11 +643,13 @@ export class ProviderInvocationService {
               cwd,
               env: process.env,
               bridgeHandle,
-              launchTerminal: false
+              launchTerminal: false,
             });
           } else {
             // Non-CLI invocation: Open terminal window in the existing container
-            const backend = await this.terminalService.getContainerManager().getBackend(containerRuntime);
+            const backend = await this.terminalService
+              .getContainerManager()
+              .getBackend(containerRuntime);
             await backend.openTerminalWindow(
               containerId,
               agentId,
@@ -611,7 +663,7 @@ export class ProviderInvocationService {
             return this.createInteractiveTerminalHandle({
               provider,
               displayCommand: `${containerRuntime} exec -it ${containerId} ${terminalCommand}`,
-              bridgeHandle
+              bridgeHandle,
             });
           }
         }
@@ -642,8 +694,12 @@ export class ProviderInvocationService {
 
         // Verify bridge is still alive before starting Codex
         if (bridgeHandle) {
-          console.log(`🔍 [DEBUG] About to execute Codex in container. Bridge should be listening on port ${bridgeHandle.port}`);
-          console.log(`🔍 [DEBUG] Codex will try to connect to host.containers.internal:${bridgeHandle.port}`);
+          console.log(
+            `🔍 [DEBUG] About to execute Codex in container. Bridge should be listening on port ${bridgeHandle.port}`
+          );
+          console.log(
+            `🔍 [DEBUG] Codex will try to connect to host.containers.internal:${bridgeHandle.port}`
+          );
         }
 
         const terminate = async (_signal?: NodeJS.Signals) => {};
@@ -657,12 +713,15 @@ export class ProviderInvocationService {
           displayCommand,
           cleanupFn: cleanup,
           terminateFn: terminate,
-          requiresContainer: true
+          requiresContainer: true,
         });
       } catch (error) {
-        // Don't cleanup bridge for container sessions - it may be needed by the container
-        // Bridge cleanup is handled by container lifecycle
-        await this.closeTerminalSession(sessionId);
+        // Keep container/bridge alive even on error - it may be reusable
+        // Only log the error and let the session remain for potential reuse
+        console.error(
+          `❌ [ProviderInvocationService] Error in container invocation (session ${sessionId} kept alive):`,
+          error
+        );
         throw error;
       }
     }
@@ -673,7 +732,7 @@ export class ProviderInvocationService {
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_SESSION_PATH_OVERRIDE: sessionPath,
       AGLIT_SESSION_PATH_HOST: sessionPath,
-      PWD: cwd
+      PWD: cwd,
     };
 
     // Add provider-specific environment variables
@@ -682,7 +741,7 @@ export class ProviderInvocationService {
       sessionId,
       agentId,
       workingDirectory: cwd,
-      useContainer: false
+      useContainer: false,
     });
     Object.assign(hostEnv, providerEnv);
 
@@ -699,14 +758,16 @@ export class ProviderInvocationService {
       mcpBridgeEntryPath,
       appPath,
       hostHomeDir: os.homedir(),
-      bridgePaths: stagedBridgePaths ? {
-        hostBridgeEntryPath: stagedBridgePaths.hostBridgeEntryPath,
-        containerBridgeEntryPath: stagedBridgePaths.containerBridgeEntryPath,
-        hostStandalonePath: stagedBridgePaths.hostStandalonePath,
-        containerStandalonePath: stagedBridgePaths.containerStandalonePath,
-        containerNodePath: stagedBridgePaths.containerNodePath
-      } : undefined,
-      bridgeEnv: hostBridgeEnv
+      bridgePaths: stagedBridgePaths
+        ? {
+            hostBridgeEntryPath: stagedBridgePaths.hostBridgeEntryPath,
+            containerBridgeEntryPath: stagedBridgePaths.containerBridgeEntryPath,
+            hostStandalonePath: stagedBridgePaths.hostStandalonePath,
+            containerStandalonePath: stagedBridgePaths.containerStandalonePath,
+            containerNodePath: stagedBridgePaths.containerNodePath,
+          }
+        : undefined,
+      bridgeEnv: hostBridgeEnv,
     });
 
     return this.spawnInvocation({
@@ -721,7 +782,7 @@ export class ProviderInvocationService {
         // Bridge cleanup is handled by container lifecycle
       },
       terminateFn: async () => {},
-      requiresContainer: false
+      requiresContainer: false,
     });
   }
 
@@ -739,7 +800,7 @@ export class ProviderInvocationService {
       'AGLIT_MCP_ORIGINAL_NODE',
       'AGLIT_MCP_BRIDGE_DEBUG_LOG_CONTAINER',
       'SERVER_HOST',
-      'AGLIT_NODE_PATH'
+      'AGLIT_NODE_PATH',
     ];
 
     const result: Record<string, string> = {};
@@ -776,12 +837,15 @@ export class ProviderInvocationService {
       allowedReadDirectories: clone(settings?.allowedReadDirectories),
       allowedWriteDirectories: clone(settings?.allowedWriteDirectories),
       environmentVariables: undefined,
-      headless
+      headless,
     };
 
     const userDataDir = PathManager.getUserDataPath();
     const codexHomeDir = path.join(os.homedir(), '.codex');
-    const ensureAllowedPath = (key: 'allowedReadDirectories' | 'allowedWriteDirectories', targetPath: string) => {
+    const ensureAllowedPath = (
+      key: 'allowedReadDirectories' | 'allowedWriteDirectories',
+      targetPath: string
+    ) => {
       if (!targetPath) {
         return;
       }
@@ -799,7 +863,9 @@ export class ProviderInvocationService {
     ensureAllowedPath('allowedReadDirectories', cwd);
     ensureAllowedPath('allowedWriteDirectories', cwd);
 
-    const envVars: Record<string, string> = settings?.environmentVariables ? { ...settings.environmentVariables } : {};
+    const envVars: Record<string, string> = settings?.environmentVariables
+      ? { ...settings.environmentVariables }
+      : {};
     if (extraEnv) {
       for (const [key, value] of Object.entries(extraEnv)) {
         if (typeof value === 'string' && value.length > 0) {
@@ -832,19 +898,26 @@ export class ProviderInvocationService {
     return options;
   }
 
-  private async ensureTerminalContainerSession(params: {
-    sessionId: string;
-    agentId: string;
-    cwd: string;
-    requirement: ContainerRequirement;
-  }, extraEnv?: Record<string, string>, headless = true, overrides?: Partial<TerminalSecurityOptions>, createBridge: boolean = false, bridgeParams?: {
-    provider: ProviderIdentifier;
-    sessionPath: string;
-    baseEnv: NodeJS.ProcessEnv;
-    nodeExecutable: string;
-    mcpServerPath: string;
-    bridgeHostList: string;
-  }): Promise<{ session: TerminalSession; bridgeHandle: McpBridgeHandle | null }> {
+  private async ensureTerminalContainerSession(
+    params: {
+      sessionId: string;
+      agentId: string;
+      cwd: string;
+      requirement: ContainerRequirement;
+    },
+    extraEnv?: Record<string, string>,
+    headless = true,
+    overrides?: Partial<TerminalSecurityOptions>,
+    createBridge: boolean = false,
+    bridgeParams?: {
+      provider: ProviderIdentifier;
+      sessionPath: string;
+      baseEnv: NodeJS.ProcessEnv;
+      nodeExecutable: string;
+      mcpServerPath: string;
+      bridgeHostList: string;
+    }
+  ): Promise<{ session: TerminalSession; bridgeHandle: McpBridgeHandle | null }> {
     const { sessionId, agentId, cwd, requirement } = params;
 
     // Create MCP bridge if requested and not already exists
@@ -871,7 +944,9 @@ export class ProviderInvocationService {
         this.activeBridges.set(sessionId, bridgeHandle);
         console.log(`📝 [DEBUG] Stored bridge handle for session ${sessionId} in registry`);
       } else {
-        console.log(`♻️  [DEBUG] Reusing existing MCP bridge for session ${sessionId} on port ${bridgeHandle.port}`);
+        console.log(
+          `♻️  [DEBUG] Reusing existing MCP bridge for session ${sessionId} on port ${bridgeHandle.port}`
+        );
       }
 
       // Build bridge environment variables
@@ -884,17 +959,29 @@ export class ProviderInvocationService {
         AGLIT_NODE_PATH: 'node',
       };
 
-      console.log(`🔍 [DEBUG] Bridge environment configured: PORT=${bridgeHandle.port}, HOSTS=${bridgeParams.bridgeHostList}`);
+      console.log(
+        `🔍 [DEBUG] Bridge environment configured: PORT=${bridgeHandle.port}, HOSTS=${bridgeParams.bridgeHostList}`
+      );
     }
 
     // Merge bridge env with extra env
     const mergedEnv = { ...extraEnv, ...bridgeEnv };
 
-    const terminalOptions = this.buildTerminalSecurityOptions(requirement, cwd, sessionId, mergedEnv, headless);
+    const terminalOptions = this.buildTerminalSecurityOptions(
+      requirement,
+      cwd,
+      sessionId,
+      mergedEnv,
+      headless
+    );
     if (overrides) {
       Object.assign(terminalOptions, overrides);
     }
-    const session = await this.terminalService.getOrCreateSession(sessionId, terminalOptions, agentId);
+    const session = await this.terminalService.getOrCreateSession(
+      sessionId,
+      terminalOptions,
+      agentId
+    );
     if (!session.containerSession) {
       throw new Error('Failed to acquire container session from TerminalService.');
     }
@@ -920,7 +1007,7 @@ export class ProviderInvocationService {
       '/usr/sbin',
       '/usr/bin',
       '/sbin',
-      '/bin'
+      '/bin',
     ];
 
     const existingEntries = (env.PATH || '')
@@ -957,7 +1044,10 @@ export class ProviderInvocationService {
 
       await this.terminalService.closeSession(sessionId);
     } catch (error) {
-      console.warn(`⚠️ [ProviderInvocationService] Failed to close terminal session ${sessionId}:`, error);
+      console.warn(
+        `⚠️ [ProviderInvocationService] Failed to close terminal session ${sessionId}:`,
+        error
+      );
     }
   }
 
@@ -1072,18 +1162,18 @@ export class ProviderInvocationService {
     const pid = child.pid ?? undefined;
 
     const respondToCursor = child.stdin
-      ? createCursorResponder(
-          (payload: string) => {
-            try {
-              child.stdin!.write(payload);
-            } catch (error) {
-              if (process.env.AGLIT_DEBUG_CLI === '1') {
-                console.warn('⚠️ [ProviderInvocationService] Failed to write stdio cursor reply:', error);
-              }
+      ? createCursorResponder((payload: string) => {
+          try {
+            child.stdin!.write(payload);
+          } catch (error) {
+            if (process.env.AGLIT_DEBUG_CLI === '1') {
+              console.warn(
+                '⚠️ [ProviderInvocationService] Failed to write stdio cursor reply:',
+                error
+              );
             }
-          },
-          'stdio'
-        )
+          }
+        }, 'stdio')
       : (_chunk: string | Buffer) => {};
 
     if (child.stdout) {
@@ -1109,7 +1199,10 @@ export class ProviderInvocationService {
         respondToCursor(chunk);
 
         // Emit data, check if consumers need us to slow down
-        const shouldPause = !stdoutEmitter.emit('data', typeof chunk === 'string' ? chunk : chunk.toString());
+        const shouldPause = !stdoutEmitter.emit(
+          'data',
+          typeof chunk === 'string' ? chunk : chunk.toString()
+        );
         if (shouldPause) {
           pauseStdout();
         }
@@ -1194,7 +1287,7 @@ export class ProviderInvocationService {
       AGLIT_CLI_EMBEDDED: '1',
       IS_AGLIT_DESKTOP_APP_SESSION: 'true',
       PYTHONUNBUFFERED: '1',
-      NODE_NO_READLINE: '1'
+      NODE_NO_READLINE: '1',
     };
 
     if (!base.TERM) {
@@ -1215,17 +1308,23 @@ export class ProviderInvocationService {
     return base;
   }
 
-  private async resolveContainerRequirement(agentConfig?: AgentConfig | null): Promise<ContainerRequirement> {
-    const runtimeOverride = this.normalizeRuntime(process.env.AGLIT_CONTAINER_RUNTIME as string | undefined);
+  private async resolveContainerRequirement(
+    agentConfig?: AgentConfig | null
+  ): Promise<ContainerRequirement> {
+    const runtimeOverride = this.normalizeRuntime(
+      process.env.AGLIT_CONTAINER_RUNTIME as string | undefined
+    );
 
     const fallback: ContainerRequirement = {
       useContainer: false,
-      runtime: runtimeOverride ?? 'podman'
+      runtime: runtimeOverride ?? 'podman',
     };
 
     if (process.env.AGLIT_FORCE_NO_CONTAINER === '1') {
       if (!this.containerOverrideLogged) {
-        console.warn('⚠️ [ProviderInvocationService] Container enforcement disabled via AGLIT_FORCE_NO_CONTAINER environment variable.');
+        console.warn(
+          '⚠️ [ProviderInvocationService] Container enforcement disabled via AGLIT_FORCE_NO_CONTAINER environment variable.'
+        );
         this.containerOverrideLogged = true;
       }
       return fallback;
@@ -1244,12 +1343,14 @@ export class ProviderInvocationService {
     if (security?.terminalProfileId) {
       const profile = await this.safeGetTerminalProfile(security.terminalProfileId);
       if (profile?.settings?.securitySettings?.executionMode === 'container') {
-        const runtime = runtimeOverride ?? this.normalizeRuntime(profile.settings.securitySettings.containerRuntime);
+        const runtime =
+          runtimeOverride ??
+          this.normalizeRuntime(profile.settings.securitySettings.containerRuntime);
         return {
           useContainer: true,
           runtime,
           profileId: profile.id,
-          settings: profile.settings.securitySettings
+          settings: profile.settings.securitySettings,
         };
       }
     }
@@ -1259,7 +1360,7 @@ export class ProviderInvocationService {
       return {
         useContainer: true,
         runtime,
-        settings
+        settings,
       };
     }
 
@@ -1270,7 +1371,10 @@ export class ProviderInvocationService {
     try {
       return await this.terminalProfileService.getProfile(profileId);
     } catch (error) {
-      console.warn(`⚠️ [ProviderInvocationService] Failed to load terminal profile ${profileId}:`, error);
+      console.warn(
+        `⚠️ [ProviderInvocationService] Failed to load terminal profile ${profileId}:`,
+        error
+      );
       return null;
     }
   }
@@ -1291,7 +1395,6 @@ export class ProviderInvocationService {
       console.warn('⚠️ [ProviderInvocationService] Failed to ensure Codex config:', error);
     }
   }
-
 
   private ensureFileCopied(source: string, target: string): void {
     if (path.resolve(source) === path.resolve(target)) {
@@ -1331,7 +1434,7 @@ export class ProviderInvocationService {
           hostStandalonePath,
           containerBridgeEntryPath: mappedBridgeEntry,
           containerStandalonePath: mappedStandalone,
-          containerNodePath: '/workspace/node_modules'
+          containerNodePath: '/workspace/node_modules',
         };
       }
 
@@ -1365,7 +1468,7 @@ export class ProviderInvocationService {
         hostStandalonePath,
         containerBridgeEntryPath,
         containerStandalonePath,
-        containerNodePath
+        containerNodePath,
       };
     } catch (error) {
       console.warn('⚠️ [ProviderInvocationService] Failed to prepare MCP bridge assets:', error);
@@ -1398,9 +1501,7 @@ export class ProviderInvocationService {
           return null;
         }
 
-        return segments.length > 0
-          ? path.posix.join('/workspace', ...segments)
-          : '/workspace';
+        return segments.length > 0 ? path.posix.join('/workspace', ...segments) : '/workspace';
       };
 
       // Prioritize cwd (actual mounted directory) over workspaceRoot
@@ -1464,11 +1565,9 @@ export class ProviderInvocationService {
             })
             .join(' ');
           fs.mkdirSync(path.dirname(hostBridgeLogPath), { recursive: true });
-          fs.appendFileSync(
-            hostBridgeLogPath,
-            `${new Date().toISOString()} ${serialized}\n`,
-            { encoding: 'utf8' }
-          );
+          fs.appendFileSync(hostBridgeLogPath, `${new Date().toISOString()} ${serialized}\n`, {
+            encoding: 'utf8',
+          });
         } catch {
           /* ignore logging errors */
         }
@@ -1482,7 +1581,7 @@ export class ProviderInvocationService {
       agentId,
       sessionId,
       nodeExecutable,
-      mcpServerPath
+      mcpServerPath,
     });
 
     const bridgeToken = randomUUID();
@@ -1514,14 +1613,18 @@ export class ProviderInvocationService {
     console.log(
       `🔌 [MCP Bridge] Listening on host ${address.address}:${port} for agent ${agentId} (session ${sessionId})`
     );
-    console.log(`🔍 [MCP Bridge DEBUG] Server is listening on ALL interfaces (0.0.0.0) at port ${port}`);
-    console.log(`🔍 [MCP Bridge DEBUG] Container should connect to host.containers.internal:${port}`);
+    console.log(
+      `🔍 [MCP Bridge DEBUG] Server is listening on ALL interfaces (0.0.0.0) at port ${port}`
+    );
+    console.log(
+      `🔍 [MCP Bridge DEBUG] Container should connect to host.containers.internal:${port}`
+    );
     console.log(`🔍 [MCP Bridge DEBUG] Bridge token: ${bridgeToken}`);
     logHostBridge('🔌 [MCP Bridge] Host listening', {
       address: address.address,
       port,
       agentId,
-      sessionId
+      sessionId,
     });
     let child: ChildProcess | null = null;
     let activeSocket: net.Socket | null = null;
@@ -1534,19 +1637,23 @@ export class ProviderInvocationService {
       }
       connectionHandled = true;
       const remoteAddress = `${socket.remoteAddress ?? 'unknown'}:${socket.remotePort ?? '??'}`;
-      console.log(`🔗 [MCP Bridge] Connection established from ${remoteAddress} for agent ${agentId}`);
-       logHostBridge('🔗 [MCP Bridge] Host connection established', {
+      console.log(
+        `🔗 [MCP Bridge] Connection established from ${remoteAddress} for agent ${agentId}`
+      );
+      logHostBridge('🔗 [MCP Bridge] Host connection established', {
         remoteAddress,
         agentId,
-        sessionId
+        sessionId,
       });
       activeSocket = socket;
       socket.setNoDelay(true);
 
-      console.log(`🔌 [MCP Bridge] Connection received for agent ${agentId} (session ${sessionId})`);
+      console.log(
+        `🔌 [MCP Bridge] Connection received for agent ${agentId} (session ${sessionId})`
+      );
       logHostBridge('🔌 [MCP Bridge] Host connection received', {
         agentId,
-        sessionId
+        sessionId,
       });
 
       const cleanupChild = () => {
@@ -1554,7 +1661,10 @@ export class ProviderInvocationService {
           try {
             child.kill('SIGTERM');
           } catch (error) {
-            console.warn('⚠️ [MCP Bridge] Failed to terminate MCP server process gracefully:', error);
+            console.warn(
+              '⚠️ [MCP Bridge] Failed to terminate MCP server process gracefully:',
+              error
+            );
           }
         }
         child = null;
@@ -1604,21 +1714,21 @@ export class ProviderInvocationService {
           logHostBridge('❌ [MCP Bridge] Received bridge handshake with invalid token', {
             agentId,
             sessionId,
-            receivedToken: metadata?.token ?? null
+            receivedToken: metadata?.token ?? null,
           });
           cleanupSocket();
           return;
         }
 
-        const argv = Array.isArray(metadata.argv)
-          ? metadata.argv.map(value => String(value))
-          : [];
+        const argv = Array.isArray(metadata.argv) ? metadata.argv.map(value => String(value)) : [];
 
-        console.log(`[MCP Bridge] Handshake accepted for agent ${agentId} with argv: ${JSON.stringify(argv)}`);
+        console.log(
+          `[MCP Bridge] Handshake accepted for agent ${agentId} with argv: ${JSON.stringify(argv)}`
+        );
         logHostBridge('[MCP Bridge] Handshake accepted', {
           agentId,
           sessionId,
-          argv
+          argv,
         });
 
         try {
@@ -1626,19 +1736,21 @@ export class ProviderInvocationService {
             env: { ...process.env, ...baseEnv },
             stdio: ['pipe', 'pipe', 'pipe'],
           });
-          console.log(`🔄 [MCP Bridge] Spawned MCP server process (pid ${child.pid ?? 'unknown'}) for agent ${agentId}`);
+          console.log(
+            `🔄 [MCP Bridge] Spawned MCP server process (pid ${child.pid ?? 'unknown'}) for agent ${agentId}`
+          );
           logHostBridge('🔄 [MCP Bridge] Spawned MCP server process', {
             pid: child.pid ?? 'unknown',
             agentId,
             sessionId,
-            argv
+            argv,
           });
         } catch (error) {
           console.error('❌ [MCP Bridge] Failed to start MCP server process:', error);
           logHostBridge('❌ [MCP Bridge] Failed to start MCP server process', {
             agentId,
             sessionId,
-            error: (error as Error)?.message ?? String(error)
+            error: (error as Error)?.message ?? String(error),
           });
           cleanupSocket();
           return;
@@ -1658,7 +1770,7 @@ export class ProviderInvocationService {
           logHostBridge('❌ [MCP Bridge] MCP server process error', {
             agentId,
             sessionId,
-            error: (error as Error)?.message ?? String(error)
+            error: (error as Error)?.message ?? String(error),
           });
           cleanupSocket();
         });
@@ -1670,7 +1782,7 @@ export class ProviderInvocationService {
             logHostBridge('⚠️ [MCP Bridge] MCP server stderr', {
               agentId,
               sessionId,
-              message
+              message,
             });
           }
         });
@@ -1682,7 +1794,7 @@ export class ProviderInvocationService {
             logHostBridge('⚠️ [MCP Bridge] MCP server stdin error', {
               agentId,
               sessionId,
-              error: (error as Error)?.message ?? String(error)
+              error: (error as Error)?.message ?? String(error),
             });
           }
         });
@@ -1691,11 +1803,14 @@ export class ProviderInvocationService {
           try {
             child.stdin.write(remainder);
           } catch (error) {
-            console.warn('⚠️ [MCP Bridge] Failed to forward buffered payload to MCP server:', error);
+            console.warn(
+              '⚠️ [MCP Bridge] Failed to forward buffered payload to MCP server:',
+              error
+            );
             logHostBridge('⚠️ [MCP Bridge] Failed to forward buffered payload to MCP server', {
               agentId,
               sessionId,
-              error: (error as Error)?.message ?? String(error)
+              error: (error as Error)?.message ?? String(error),
             });
           }
         }
@@ -1740,12 +1855,14 @@ export class ProviderInvocationService {
       }
       logHostBridge('🧹 [MCP Bridge] Host bridge cleanup complete', {
         agentId,
-        sessionId
+        sessionId,
       });
     };
 
     // Verify server is listening before returning
-    console.log(`🔍 [MCP Bridge DEBUG] Returning bridge handle with port ${port}, server is ${server.listening ? 'LISTENING' : 'NOT LISTENING'}`);
+    console.log(
+      `🔍 [MCP Bridge DEBUG] Returning bridge handle with port ${port}, server is ${server.listening ? 'LISTENING' : 'NOT LISTENING'}`
+    );
 
     return {
       port,
@@ -1786,8 +1903,12 @@ export class ProviderInvocationService {
 
     // DON'T emit exit for interactive sessions - keep the process alive
     // so the MCP bridge TCP server stays running
-    console.log(`📌 [DEBUG] Interactive terminal launched. CLI process will stay alive to keep MCP bridge running.`);
-    console.log(`📌 [DEBUG] Press Ctrl+C to exit the CLI process (terminal window will remain open).`);
+    console.log(
+      `📌 [DEBUG] Interactive terminal launched. CLI process will stay alive to keep MCP bridge running.`
+    );
+    console.log(
+      `📌 [DEBUG] Press Ctrl+C to exit the CLI process (terminal window will remain open).`
+    );
 
     // Listen for process termination to cleanup bridge
     const handleSignal = async (signal: NodeJS.Signals) => {
@@ -1805,10 +1926,10 @@ export class ProviderInvocationService {
       provider,
       stdout: stdoutEmitter,
       stderr: stderrEmitter,
-      onExit: (listener) => {
+      onExit: listener => {
         exitEmitter.on('exit', listener);
       },
-      onError: (listener) => {
+      onError: listener => {
         exitEmitter.on('error', listener);
       },
       kill: () => {
@@ -1819,7 +1940,7 @@ export class ProviderInvocationService {
       displayCommand,
       requiresContainer: true,
       write: undefined,
-      resize: undefined
+      resize: undefined,
     };
   }
 
@@ -1832,14 +1953,15 @@ export class ProviderInvocationService {
     bridgeHandle: McpBridgeHandle | null;
     launchTerminal: boolean;
   }): ProviderInvocationHandle {
-    const { provider, commandExecutable, commandArgs, cwd, env, bridgeHandle, launchTerminal } = params;
+    const { provider, commandExecutable, commandArgs, cwd, env, bridgeHandle, launchTerminal } =
+      params;
     const { spawn } = require('child_process');
     const filteredEnv = this.filterStringEnv(env);
 
     const child = spawn(commandExecutable, commandArgs, {
       cwd,
       env: filteredEnv,
-      stdio: 'inherit'
+      stdio: 'inherit',
     });
 
     const stdoutEmitter = new EventEmitter();
@@ -1872,10 +1994,10 @@ export class ProviderInvocationService {
       provider,
       stdout: stdoutEmitter,
       stderr: stderrEmitter,
-      onExit: (listener) => {
+      onExit: listener => {
         exitEmitter.on('exit', listener);
       },
-      onError: (listener) => {
+      onError: listener => {
         exitEmitter.on('error', listener);
       },
       kill: (signal?: NodeJS.Signals) => {
@@ -1890,7 +2012,7 @@ export class ProviderInvocationService {
       displayCommand: `${commandExecutable} ${this.stringifyArgs(commandArgs)}`,
       requiresContainer: false,
       write: undefined,
-      resize: undefined
+      resize: undefined,
     };
   }
 

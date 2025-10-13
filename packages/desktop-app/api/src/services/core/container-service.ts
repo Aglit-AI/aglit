@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
+import { singleton } from 'tsyringe';
 
 import { resolveSharedCliPaths } from './container-paths';
 import { TerminalSecurityOptions } from './terminal-service';
@@ -38,6 +39,7 @@ export interface ContainerExecutionResult {
 export interface ContainerBackend {
   name: ContainerRuntime;
   isAvailable(): Promise<boolean>;
+  configurePooling?(config: ContainerPoolingConfig): void;
   createSession(
     sessionId: string,
     workingDirectory: string,
@@ -59,6 +61,15 @@ export interface ContainerBackend {
   start?(): Promise<void>;
 }
 
+export interface ContainerPoolingConfig {
+  enabled: boolean;
+  globalPoolSize: number;
+  maxGlobalWarmContainers: number;
+  idleTtlMs: number;
+  memoryLimitMb: number;
+  cpuLimit: number;
+}
+
 /**
  * Podman backend implementation
  * Provides container isolation using Podman
@@ -67,7 +78,7 @@ export class PodmanContainerBackend implements ContainerBackend {
   public readonly name: ContainerRuntime = 'podman';
   private containerPool: Map<string, ContainerSession> = new Map(); // Available containers
   private assignedContainers: Map<string, string> = new Map(); // sessionId -> containerId
-  private poolSize = 0; // Disabled container pooling for security
+  private poolSize = 0;
   private cleanupTimeout = 300000; // 5 minutes
   private retentionLimit = 5; // Maximum number of inactive containers to keep around
   private cleanupTimers: Map<string, NodeJS.Timeout> = new Map();
@@ -77,6 +88,19 @@ export class PodmanContainerBackend implements ContainerBackend {
   private startPromise: Promise<void> | null = null;
   private readonly codexHomeDir = path.join(os.homedir(), '.codex');
   private readonly customImage = 'aglit-alpine:latest';
+  private containerMemoryLimitMb = 256;
+  private containerCpuLimit = 0.5;
+
+  private getSessionsRoot(): string {
+    const { userDataDir } = resolveSharedCliPaths();
+    const sessionsRoot = path.join(userDataDir, 'sessions');
+    try {
+      fs.mkdirSync(sessionsRoot, { recursive: true });
+    } catch {
+      // ignore mkdir errors (directory may already exist)
+    }
+    return sessionsRoot;
+  }
 
   /**
    * Generate pool key for profile-specific container pools
@@ -205,6 +229,29 @@ export class PodmanContainerBackend implements ContainerBackend {
     throw new Error(`Timed out creating ${bin} symlink inside container sandbox`);
   }
 
+  /**
+   * Remove an existing container if it is already present.
+   * This prevents podman name conflicts when retrying failed starts.
+   */
+  private async removeExistingContainer(containerId: string): Promise<void> {
+    try {
+      await execAsync(`podman rm -f ${containerId}`);
+      console.log(`♻️ [PodmanBackend] Removed stale container ${containerId} before recreation`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (
+        !message.includes('no such container') &&
+        !message.includes('No such container') &&
+        !message.includes('exist')
+      ) {
+        console.warn(
+          `⚠️ [PodmanBackend] Failed to remove existing container ${containerId}:`,
+          error
+        );
+      }
+    }
+  }
+
   async isAvailable(): Promise<boolean> {
     try {
       await execAsync('podman info --format "{{json .}}"');
@@ -284,6 +331,20 @@ export class PodmanContainerBackend implements ContainerBackend {
     }
   }
 
+  configurePooling(config: ContainerPoolingConfig): void {
+    this.containerMemoryLimitMb = Math.max(64, config.memoryLimitMb);
+    this.containerCpuLimit = Math.max(0.1, config.cpuLimit);
+
+    if (!config.enabled) {
+      this.poolSize = 0;
+      return;
+    }
+
+    this.poolSize = Math.max(0, Math.min(config.globalPoolSize, config.maxGlobalWarmContainers));
+    this.cleanupTimeout = Math.max(60_000, config.idleTtlMs);
+    this.retentionLimit = Math.max(this.retentionLimit, this.poolSize);
+  }
+
   /**
    * Prime containers for the pool
    */
@@ -315,6 +376,8 @@ export class PodmanContainerBackend implements ContainerBackend {
     const containerId = `terminal-pool-${poolId}`;
 
     try {
+      await this.removeExistingContainer(containerId);
+
       const shared = resolveSharedCliPaths();
       const {
         homeDir,
@@ -361,12 +424,17 @@ export class PodmanContainerBackend implements ContainerBackend {
       const claudeCliBasename = path.basename(claudeCliPath);
       const codexCliBasename = path.basename(codexCliPath);
 
+      const sessionsRoot = this.getSessionsRoot();
+
       // Pool containers should have minimal mounts for security
-      // Sessions will be mounted individually when containers are assigned
       const podmanCommand = [
         'podman run -d',
         '--name',
         containerId,
+        '--memory',
+        `${this.containerMemoryLimitMb}m`,
+        '--cpus',
+        `${this.containerCpuLimit}`,
         '-v',
         `${anthropicDir}:/root/.anthropic:rw`,
         // Don't mount Codex config dirs - containers should have isolated Codex configs
@@ -377,6 +445,8 @@ export class PodmanContainerBackend implements ContainerBackend {
         `${claudeCliDir}:/usr/local/claude-cli:rw`,
         '-v',
         `${codexCliDir}:/usr/local/codex-cli:rw`,
+        '-v',
+        `${sessionsRoot}:/root/.aglit-ai/sessions:rw`,
         '--tmpfs',
         '/tmp:rw,size=50m',
         '-w /root',
@@ -509,6 +579,8 @@ export class PodmanContainerBackend implements ContainerBackend {
   ): Promise<ContainerSession> {
     const containerId = `terminal-${sessionId}`;
 
+    await this.removeExistingContainer(containerId);
+
     const shared = resolveSharedCliPaths();
     const {
       homeDir,
@@ -544,11 +616,9 @@ export class PodmanContainerBackend implements ContainerBackend {
 
     const resolvedApiUrl = resolveApiUrlForContainer();
 
-    // Mount ONLY the specific session directory for security isolation
-    const hostSessionPath = path.join(userDataDir, 'sessions', sessionId);
+    const sessionsRoot = this.getSessionsRoot();
+    const hostSessionPath = path.join(sessionsRoot, sessionId);
     const containerSessionPath = `/root/.aglit-ai/sessions/${sessionId}`;
-
-    // Ensure the session directory exists on the host
     try {
       await fs.promises.mkdir(hostSessionPath, { recursive: true });
     } catch (error) {
@@ -559,6 +629,10 @@ export class PodmanContainerBackend implements ContainerBackend {
       'podman run -d',
       '--name',
       containerId,
+      '--memory',
+      `${this.containerMemoryLimitMb}m`,
+      '--cpus',
+      `${this.containerCpuLimit}`,
       '--add-host',
       'host.containers.internal:host-gateway',
       '-e',
@@ -1125,6 +1199,8 @@ export class DockerContainerBackend implements ContainerBackend {
   private startPromise: Promise<void> | null = null;
   private readonly codexHomeDir = path.join(os.homedir(), '.codex');
   private readonly customImage = 'aglit-alpine:latest';
+  private containerMemoryLimitMb = 256;
+  private containerCpuLimit = 0.5;
 
   private ensureCodexHome(): void {
     try {
@@ -1242,6 +1318,28 @@ export class DockerContainerBackend implements ContainerBackend {
     throw new Error(`Timed out creating ${bin} symlink inside container sandbox`);
   }
 
+  /**
+   * Remove an existing container if present to avoid Docker name collisions.
+   */
+  private async removeExistingContainer(containerId: string): Promise<void> {
+    try {
+      await execAsync(`docker rm -f ${containerId}`);
+      console.log(`♻️ [DockerBackend] Removed stale container ${containerId} before recreation`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (
+        !message.includes('No such container') &&
+        !message.includes('no such container') &&
+        !message.includes('exist')
+      ) {
+        console.warn(
+          `⚠️ [DockerBackend] Failed to remove existing container ${containerId}:`,
+          error
+        );
+      }
+    }
+  }
+
   async isAvailable(): Promise<boolean> {
     try {
       await execAsync('docker info --format "{{json .}}"');
@@ -1305,6 +1403,20 @@ export class DockerContainerBackend implements ContainerBackend {
     }
   }
 
+  configurePooling(config: ContainerPoolingConfig): void {
+    this.containerMemoryLimitMb = Math.max(64, config.memoryLimitMb);
+    this.containerCpuLimit = Math.max(0.1, config.cpuLimit);
+
+    if (!config.enabled) {
+      this.poolSize = 0;
+      return;
+    }
+
+    this.poolSize = Math.max(0, Math.min(config.globalPoolSize, config.maxGlobalWarmContainers));
+    this.cleanupTimeout = Math.max(60_000, config.idleTtlMs);
+    this.retentionLimit = Math.max(this.retentionLimit, this.poolSize);
+  }
+
   public async primeContainers(workingDirectory: string): Promise<void> {
     // Ensure backend is started and custom image is built
     await this.start();
@@ -1325,6 +1437,8 @@ export class DockerContainerBackend implements ContainerBackend {
     const containerId = `terminal-pool-${poolId}`;
 
     try {
+      await this.removeExistingContainer(containerId);
+
       const shared = resolveSharedCliPaths();
       const {
         homeDir,
@@ -1488,6 +1602,7 @@ export class DockerContainerBackend implements ContainerBackend {
     workingDirectory: string
   ): Promise<ContainerSession> {
     const containerId = `terminal-${sessionId}`;
+    await this.removeExistingContainer(containerId);
     const shared = resolveSharedCliPaths();
     const {
       homeDir,
@@ -1550,6 +1665,10 @@ export class DockerContainerBackend implements ContainerBackend {
       'docker run -d',
       '--name',
       containerId,
+      '--memory',
+      `${this.containerMemoryLimitMb}m`,
+      '--cpus',
+      `${this.containerCpuLimit}`,
       '--add-host',
       'host.docker.internal:host-gateway',
       '-e',
@@ -1945,6 +2064,7 @@ export class DockerContainerBackend implements ContainerBackend {
 /**
  * Container backend manager supporting multiple runtimes (Podman & Docker)
  */
+@singleton()
 export class ContainerBackendManager {
   private readonly backends: Record<ContainerRuntime, ContainerBackend> = {
     podman: new PodmanContainerBackend(),
@@ -1953,6 +2073,7 @@ export class ContainerBackendManager {
 
   private readonly readyBackends = new Map<ContainerRuntime, ContainerBackend>();
   private readonly availabilityPromises = new Map<ContainerRuntime, Promise<ContainerBackend>>();
+  private poolingConfig: ContainerPoolingConfig | null = null;
 
   private emojiFor(runtime: ContainerRuntime): string {
     return runtime === 'podman' ? '🫙' : '🐋';
@@ -1978,6 +2099,13 @@ export class ContainerBackendManager {
     pushUnique('docker');
 
     return order;
+  }
+
+  configurePooling(config: ContainerPoolingConfig): void {
+    this.poolingConfig = config;
+    Object.values(this.backends).forEach(backend => {
+      backend.configurePooling?.(config);
+    });
   }
 
   private async tryEnsureBackend(runtime: ContainerRuntime): Promise<ContainerBackend> {
