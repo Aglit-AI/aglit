@@ -183,7 +183,7 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
       const systemPromptForSession = agentConfig?.systemPrompt?.trim();
 
       // Execute CLI with streaming output
-      await new Promise<void>(async (resolve) => {
+      await new Promise<void>((resolve) => {
         const { spawn } = require('child_process');
         const nodeExecutable = PathManager.getNodeExecutablePath();
         const fs = require('fs');
@@ -393,22 +393,21 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
           throw new Error(`Unknown provider: ${effectiveProvider}`);
         }
 
-        let invocationHandle: ProviderInvocationHandle;
-        try {
-          // Use actual project directory for working directory, not sessionPath
-          // This ensures MCP bridge paths map correctly to container mounts
-          const workingDir = PathManager.getAppInstallationPath?.() || process.cwd();
+        // Use actual project directory for working directory, not sessionPath
+        // This ensures MCP bridge paths map correctly to container mounts
+        const workingDir = PathManager.getAppInstallationPath?.() || process.cwd();
 
-          invocationHandle = await providerInvocationService.startInvocation({
-            provider: effectiveProvider,
-            agentId,
-            sessionId: actualSessionId,
-            sessionPath,
-            prompt: effectiveQuery,
-            agentConfig,
-            workingDirectory: workingDir
-          });
-        } catch (specError) {
+        providerInvocationService.startInvocation({
+          provider: effectiveProvider,
+          agentId,
+          sessionId: actualSessionId,
+          sessionPath,
+          prompt: effectiveQuery,
+          agentConfig,
+          workingDirectory: workingDir
+        }).then((invocationHandle) => {
+          startProviderInvocation(invocationHandle);
+        }).catch((specError) => {
           console.error('❌ [ProviderInvocationRouter] Failed to create provider invocation spec:', specError);
           const errorPayload = {
             type: 'error',
@@ -428,8 +427,9 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
           }
 
           resolve();
-          return;
-        }
+        });
+
+        const startProviderInvocation = (invocationHandle: ProviderInvocationHandle) => {
 
         const appPath = PathManager.getAppInstallationPath();
 
@@ -1190,6 +1190,30 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
         // Stream stdout chunks in real-time (now parsing JSON events)
         const shouldEmitCodexOutput = (value: string) => Boolean(value.trim());
 
+        // Buffer for accumulating plain text before sending to UI
+        let plainTextBuffer = '';
+        let plainTextTimestamp: Date | null = null;
+
+        const flushPlainTextBuffer = () => {
+          if (plainTextBuffer.length > 0) {
+            // Log to conversation.jsonl
+            logAssistantMessage(plainTextBuffer);
+
+            // Send as single message to UI
+            safeWrite({
+              type: 'message_added',
+              message: {
+                role: 'assistant',
+                content: plainTextBuffer,
+                timestamp: plainTextTimestamp || new Date(),
+              },
+            });
+
+            plainTextBuffer = '';
+            plainTextTimestamp = null;
+          }
+        };
+
         const handleStdoutChunk = (rawChunk: string) => {
           const strippedChunk = stripAnsi(rawChunk);
           if (isCodexProvider) {
@@ -1211,29 +1235,33 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
 
             const line = rawLine.trim();
 
-            // Skip non-JSON lines (stderr debug messages, etc)
+            // Handle non-JSON lines (plain text output from Claude/Codex)
             if (!line.startsWith('{')) {
-              // console.warn('📤 [Skipping Non-JSON output]', line);
+              // Plain text fallback - accumulate before sending
+              if (line.length > 0) {
+                const normalizedLine = stripAnsi(line);
 
-              // if (isCodexProvider && shouldEmitCodexOutput(line)) {
-              //   const normalizedLine = line.replace(/\u001b\[[0-9;]*m/g, '');
-              //   assistantOutput = assistantOutput
-              //     ? `${assistantOutput}${assistantOutput.endsWith('\n') ? '' : '\n'}${normalizedLine}`
-              //     : normalizedLine;
+                // Track timestamp of first line
+                if (!plainTextTimestamp) {
+                  plainTextTimestamp = new Date();
+                }
 
-              //   safeWrite({
-              //     type: 'message_added',
-              //     message: {
-              //       role: 'assistant',
-              //       content: normalizedLine,
-              //       timestamp: new Date(),
-              //     },
-              //   });
-              // }
+                // Accumulate plain text
+                if (plainTextBuffer.length > 0) {
+                  plainTextBuffer += '\n';
+                }
+                plainTextBuffer += normalizedLine;
 
-              // newlineIndex = jsonLineBuffer.indexOf('\n');
+                // Also accumulate in assistantOutput
+                assistantOutput += normalizedLine + '\n';
+              }
+
+              newlineIndex = jsonLineBuffer.indexOf('\n');
               continue;
             }
+
+            // When we hit a JSON line, flush any accumulated plain text first
+            flushPlainTextBuffer();
 
             // Parse JSON event
             try {
@@ -1483,6 +1511,24 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
             console.log(`[ProviderInvocationRouter][stdout:${effectiveProvider}]`, preview);
           }
           handleStdoutChunk(chunk);
+
+          // Handle backpressure: if response buffer is full, pause the stdout stream
+          if (res.writableLength > 1024 * 1024) { // 1MB buffer threshold
+            if (typeof (invocationHandle.stdout as any).pause === 'function') {
+              (invocationHandle.stdout as any).pause();
+              console.log('⏸️ [ProviderInvocationRouter] Paused stdout due to backpressure');
+
+              // Resume when response drains
+              const onDrain = () => {
+                if (typeof (invocationHandle.stdout as any).resume === 'function') {
+                  (invocationHandle.stdout as any).resume();
+                  console.log('▶️ [ProviderInvocationRouter] Resumed stdout after drain');
+                }
+                res.off('drain', onDrain);
+              };
+              res.once('drain', onDrain);
+            }
+          }
         });
 
         // Stream stderr chunks in real-time
@@ -1548,6 +1594,9 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
 
         // Handle completion
         invocationHandle.onExit((code: number | null, signal: NodeJS.Signals | null) => {
+          // Flush any remaining plain text before processing exit
+          flushPlainTextBuffer();
+
           unregisterProviderInvocation(registryStreamId);
           console.log(`🧹 [ProviderInvocationRouter] Cleaned up CLI process for streamId: ${registryStreamId}`);
 
@@ -1660,6 +1709,7 @@ const executeInvocationHandler = async (req: Request, res: Response) => {
 
           resolve();
         });
+        };
       });
 
     } catch (error) {

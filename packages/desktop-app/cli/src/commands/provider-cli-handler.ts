@@ -193,7 +193,9 @@ export class ProviderCliHandler extends BaseCommandHandler {
       AGLIT_SESSION_ID: sessionId,
       AGLIT_SESSION_PATH: sessionPath,
       AGLIT_SESSION_PATH_OVERRIDE: sessionPath,
-      AGLIT_CLI_SOURCE: 'aglit-cli'
+      AGLIT_CLI_SOURCE: 'aglit-cli',
+      // Run terminal commands inline (in the same terminal) instead of opening a new window
+      AGLIT_CLI_INLINE: '1'
     };
 
     // Provider-specific environment is now built by adapters in the service layer
