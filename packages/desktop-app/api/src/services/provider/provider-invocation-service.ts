@@ -646,13 +646,6 @@ export class ProviderInvocationService {
               bridgeHandle,
               launchTerminal: false,
             });
-            this.scheduleCredentialCleanup({
-              provider,
-              adapter,
-              runtime: containerRuntime,
-              containerId,
-              handle: interactiveHandle,
-            });
             return interactiveHandle;
           } else {
             // Non-CLI invocation: Open terminal window in the existing container
@@ -673,13 +666,6 @@ export class ProviderInvocationService {
               provider,
               displayCommand: `${containerRuntime} exec -it ${containerId} ${terminalCommand}`,
               bridgeHandle,
-            });
-            this.scheduleCredentialCleanup({
-              provider,
-              adapter,
-              runtime: containerRuntime,
-              containerId,
-              handle: interactiveHandle,
             });
             return interactiveHandle;
           }
@@ -734,13 +720,6 @@ export class ProviderInvocationService {
           cleanupFn: cleanup,
           terminateFn: terminate,
           requiresContainer: true,
-        });
-        this.scheduleCredentialCleanup({
-          provider,
-          adapter,
-          runtime: containerRuntime,
-          containerId,
-          handle,
         });
         return handle;
       } catch (error) {
@@ -1313,71 +1292,6 @@ export class ProviderInvocationService {
       write,
       resize,
     };
-  }
-
-  private scheduleCredentialCleanup(params: {
-    provider: ProviderIdentifier;
-    adapter: ProviderAdapter;
-    runtime: 'podman' | 'docker';
-    containerId: string;
-    handle?: ProviderInvocationHandle;
-  }): void {
-    const { provider, adapter, runtime, containerId, handle } = params;
-    const delay = this.getCredentialCleanupDelay(provider);
-
-    if (delay < 0) {
-      return;
-    }
-
-    let timer: NodeJS.Timeout | null = setTimeout(() => {
-      timer = null;
-      void (async () => {
-        try {
-          await adapter.cleanupCredentials(runtime, containerId);
-          console.log(
-            `🧹 [ProviderInvocationService] Cleaned up ${provider} credentials for container ${containerId}`
-          );
-        } catch (error) {
-          console.warn(
-            `⚠️ [ProviderInvocationService] Failed to cleanup ${provider} credentials:`,
-            error instanceof Error ? error.message : error
-          );
-        }
-      })();
-    }, delay);
-
-    const clearTimer = () => {
-      if (timer) {
-        clearTimeout(timer);
-        timer = null;
-      }
-    };
-
-    if (handle) {
-      handle.onExit(() => {
-        clearTimer();
-      });
-      handle.onError(() => {
-        clearTimer();
-      });
-    }
-  }
-
-  private getCredentialCleanupDelay(provider: ProviderIdentifier): number {
-    const overrideRaw = process.env.AGLIT_PROVIDER_CREDENTIAL_GRACE_MS;
-    if (overrideRaw !== undefined) {
-      const parsed = Number(overrideRaw);
-      if (!Number.isNaN(parsed)) {
-        return parsed;
-      }
-    }
-
-    // Default grace periods allow the CLI enough time to ingest credentials before removal
-    if (provider === 'claude') {
-      return 7000;
-    }
-
-    return 5000;
   }
 
   private buildBaseEnv(
