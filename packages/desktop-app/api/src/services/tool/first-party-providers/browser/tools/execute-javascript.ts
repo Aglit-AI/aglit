@@ -320,21 +320,12 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       }
 
       const summaryText = summaryLines.join('\n');
-      const resultText = `Return Value:\n${resultPreview}`;
-      const logText = logs.length > 0 ? `Console Logs:\n${logs.join('\n')}` : undefined;
 
       console.log('🔧 [EXECUTE-JAVASCRIPT] Browser execution completed:', {
         success,
         executionTime,
         logCount: logs.length,
       });
-
-      const responseSections = [summaryText, resultText];
-      if (logText) {
-        responseSections.push(logText);
-      }
-
-      const combinedText = responseSections.join('\n\n');
 
       let metadataPreview = '';
       let metadata;
@@ -358,11 +349,6 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
             pageInfoError
           );
         }
-      }
-
-      let responseText = combinedText;
-      if (metadataPreview) {
-        responseText = `${combinedText}\n\n${metadataPreview}`;
       }
 
       const sanitizeForJson = (value: any) => {
@@ -408,7 +394,9 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           pageText: metadata?.pageOverview?.pageText,
           stats: metadata?.sessionStats,
           paths: metadata?.paths,
-          responseText,
+          responsePayload,
+          suppressSummary: true,
+          suppressScreenshot: true,
         },
       };
 

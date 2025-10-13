@@ -1,4 +1,5 @@
 import {
+  AgentAsset,
   AgentConfig,
   AgentExamplePhrase,
   AgentSecurityConfig,
@@ -52,6 +53,7 @@ export interface Agent extends Omit<AgentConfig, 'toolIds' | 'toolIdToAgentSpeci
   disabled?: boolean;
 
   examplePhrases?: AgentExamplePhrase[];
+  assets?: AgentAsset[];
 
   // UI-specific fields not in AgentConfig
   description?: string;
@@ -83,6 +85,7 @@ interface AgentState {
   setAgentStartDirectory: (id: string, startDirectory?: string) => void;
   setAgentSecurityConfig: (id: string, securityConfig: AgentSecurityConfig) => void;
   setAgentRemoteAccess: (id: string, enabled: boolean, domain?: string, publicKey?: string) => void;
+  setAgentAssets: (id: string, assets: AgentAsset[]) => void;
   refreshAgents: () => Promise<void>;
   // Filter methods
   getAgentsByScope: (scope: AgentScope) => Agent[];
@@ -119,6 +122,48 @@ const normalizeExamplePhrases = (
   return phrases.map(toExamplePhrase).filter(item => Boolean(item.phrase));
 };
 
+const normalizeAgentAssets = (assets: AgentAsset[] | undefined | null): AgentAsset[] => {
+  if (!Array.isArray(assets)) {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const normalized: AgentAsset[] = [];
+
+  for (const entry of assets) {
+    if (!entry || typeof entry !== 'object') {
+      continue;
+    }
+
+    const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+    const label = typeof entry.label === 'string' ? entry.label.trim() : '';
+    const uri = typeof entry.uri === 'string' ? entry.uri.trim() : '';
+    const type = entry.type === 'url' ? 'url' : entry.type === 'file' ? 'file' : null;
+
+    if (!id || !label || !uri || !type) {
+      continue;
+    }
+
+    if (seen.has(id)) {
+      continue;
+    }
+    seen.add(id);
+
+    const description =
+      typeof entry.description === 'string' ? entry.description.trim() : undefined;
+
+    normalized.push({
+      id,
+      label,
+      type,
+      uri,
+      ...(description ? { description } : {}),
+    });
+  }
+
+  return normalized;
+};
+
 // Load agents from backend unified API with fallback
 const loadAgentsFromBackend = async (): Promise<Agent[]> => {
   // Skip loading in public chat mode - agent config is injected
@@ -133,6 +178,7 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
     const agents: Agent[] = (data.agents || []).map((agent: Agent) => ({
       ...agent,
       examplePhrases: normalizeExamplePhrases(agent.examplePhrases),
+      assets: normalizeAgentAssets(agent.assets),
     }));
     // Deduplicate by id to avoid duplicates after migrations
     const seen = new Set<string>();
@@ -161,6 +207,7 @@ export const useAgentStore = create<AgentState>()(
           toolIds: [],
           toolIdToAgentSpecificToolContext: {},
           examplePhrases: [],
+          assets: [],
           scope,
         };
         set(state => ({ agents: [agent, ...state.agents], currentAgentId: id }));
@@ -267,6 +314,12 @@ export const useAgentStore = create<AgentState>()(
                 }
               : a
           ),
+        }));
+      },
+      setAgentAssets: (id: string, assets: AgentAsset[]) => {
+        const normalized = normalizeAgentAssets(assets);
+        set(state => ({
+          agents: state.agents.map(a => (a.id === id ? { ...a, assets: normalized } : a)),
         }));
       },
       // Filter methods

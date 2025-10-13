@@ -57,6 +57,13 @@
         "oneOf": [{ "$ref": "#/definitions/AgentExamplePhrase" }, { "type": "string" }]
       }
     },
+    "assets": {
+      "type": "array",
+      "description": "Supporting assets (files or URLs) associated with this agent and referenced in prompts.",
+      "items": {
+        "$ref": "#/definitions/AgentAsset"
+      }
+    },
     "startDirectory": {
       "type": "string",
       "description": "Default working directory for filesystem-aware tools."
@@ -116,6 +123,35 @@
         }
       },
       "required": ["phrase"]
+    },
+    "AgentAsset": {
+      "type": "object",
+      "description": "Metadata describing a supporting file or URL that should be referenced when the agent is initialized.",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable identifier for the asset."
+        },
+        "label": {
+          "type": "string",
+          "description": "Human readable label shown in the UI."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["file", "url"],
+          "description": "Indicates whether the asset is a local file path or a web URL."
+        },
+        "uri": {
+          "type": "string",
+          "description": "Filesystem path or URL pointing to the asset."
+        },
+        "description": {
+          "type": "string",
+          "description": "Contextual notes describing how this asset should be used by the agent."
+        }
+      },
+      "required": ["id", "label", "type", "uri"]
     }
   }
 }

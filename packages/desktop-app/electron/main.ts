@@ -809,6 +809,7 @@ async function initializeServices() {
           agentManagementService,
           providerInvocationService,
           storageManager,
+          browserService,
         },
         {
           prefix: 'provider-invocations',

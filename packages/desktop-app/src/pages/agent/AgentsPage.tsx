@@ -2,6 +2,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+  AgentAsset,
   AgentExamplePhrase,
   AgentSecurityConfig,
   AgentToolContext,
@@ -20,7 +21,7 @@ import {
   Shield,
   Sparkles,
   Trash2,
-  Wrench
+  Wrench,
 } from 'lucide-react';
 
 import { AgentSessionDialog } from '../../components/AgentSessionDialog';
@@ -142,6 +143,48 @@ const sanitizeExamplePhrases = (
     }));
 };
 
+const sanitizeAgentAssets = (assets: AgentAsset[] | undefined | null): AgentAsset[] => {
+  if (!Array.isArray(assets)) {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const normalized: AgentAsset[] = [];
+
+  for (const entry of assets) {
+    if (!entry || typeof entry !== 'object') {
+      continue;
+    }
+
+    const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+    const label = typeof entry.label === 'string' ? entry.label.trim() : '';
+    const uri = typeof entry.uri === 'string' ? entry.uri.trim() : '';
+    const type = entry.type === 'url' ? 'url' : entry.type === 'file' ? 'file' : null;
+
+    if (!id || !label || !uri || !type) {
+      continue;
+    }
+
+    if (seen.has(id)) {
+      continue;
+    }
+    seen.add(id);
+
+    const description =
+      typeof entry.description === 'string' ? entry.description.trim() : undefined;
+
+    normalized.push({
+      id,
+      label,
+      type,
+      uri,
+      ...(description ? { description } : {}),
+    });
+  }
+
+  return normalized;
+};
+
 const prettyJson = (value: unknown) => {
   try {
     return JSON.stringify(value, null, 2);
@@ -173,7 +216,9 @@ const serializeSecurityConfig = (config: AgentSecurityConfig | null | undefined)
   );
 };
 
-const normalizeSecurityConfig = (config: AgentSecurityConfig | null | undefined): AgentSecurityConfig | null => {
+const normalizeSecurityConfig = (
+  config: AgentSecurityConfig | null | undefined
+): AgentSecurityConfig | null => {
   if (!config) {
     return null;
   }
@@ -232,6 +277,7 @@ const buildAgentEnhancementPrompt = ({
       categories: formData.categories,
       systemPrompt: formData.systemPrompt,
       picture: formData.picture,
+      assets: sanitizeAgentAssets(formData.assets),
     },
     savedConfiguration: {
       name: agent.name,
@@ -239,6 +285,7 @@ const buildAgentEnhancementPrompt = ({
       categories: agent.categories,
       systemPrompt: agent.systemPrompt,
       picture: agent.picture,
+      assets: sanitizeAgentAssets(agent.assets),
     },
     securityConfig: securityConfig ?? agent.securityConfig,
     remoteAccess: {
@@ -282,10 +329,11 @@ type AgentDetailsFormData = {
   categories: string[];
   startDirectory: string;
   examplePhrases: AgentExamplePhrase[];
+  assets: AgentAsset[];
 };
 
 type AgentDetailsFormField = keyof AgentDetailsFormData;
-type AgentDetailsFormValue = string | string[] | AgentExamplePhrase[];
+type AgentDetailsFormValue = string | string[] | AgentExamplePhrase[] | AgentAsset[];
 type AgentDetailsChangeHandler = (
   field: AgentDetailsFormField,
   value: AgentDetailsFormValue
@@ -411,9 +459,7 @@ const ConnectorsTabContent = ({ item, onLaunchAgent }: ConnectorsTabContentProps
   <ConnectorsTab item={item as any} onLaunchAgent={onLaunchAgent} />
 );
 
-const ChatTabContent = ({ item }: { item: Agent }) => (
-  <ChatTab item={item as any} />
-);
+const ChatTabContent = ({ item }: { item: Agent }) => <ChatTab item={item as any} />;
 
 // For the frontend, we'll use a different approach - let the shell handle path expansion
 // The AGLIT_AI_PATH environment variable will be set by the backend/Electron app
@@ -490,6 +536,7 @@ export function AgentsPage() {
   const setAgentStartDirectory = useAgentStore(state => state.setAgentStartDirectory);
   const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConfig);
   const setAgentRemoteAccess = useAgentStore(state => state.setAgentRemoteAccess);
+  const setAgentAssets = useAgentStore(state => state.setAgentAssets);
 
   // Count agents by category
   const categoryCounts = useMemo(() => {
@@ -664,7 +711,8 @@ export function AgentsPage() {
   const currentAgentStatus = useAgentStatusStore(state =>
     currentAgentId ? state.getAgentStatus(currentAgentId) : null
   );
-  const remoteAccessEnabled = (currentAgentStatus?.remoteMcpEnabled || currentAgentStatus?.remoteChatEnabled) || false;
+  const remoteAccessEnabled =
+    currentAgentStatus?.remoteMcpEnabled || currentAgentStatus?.remoteChatEnabled || false;
 
   // Refresh status when current agent changes
   useEffect(() => {
@@ -758,7 +806,9 @@ export function AgentsPage() {
 
   const hasSecurityChanges = useMemo(() => {
     const persistedConfig = normalizeSecurityConfig(agentConfig?.securityConfig);
-    return serializeSecurityConfig(securityConfigDraft) !== serializeSecurityConfig(persistedConfig);
+    return (
+      serializeSecurityConfig(securityConfigDraft) !== serializeSecurityConfig(persistedConfig)
+    );
   }, [agentConfig?.securityConfig, securityConfigDraft]);
 
   // Settings modal state
@@ -830,6 +880,7 @@ export function AgentsPage() {
     categories: [] as string[],
     startDirectory: '',
     examplePhrases: [] as AgentExamplePhrase[],
+    assets: [] as AgentAsset[],
   });
 
   const handleDetailsFormChange = useCallback<AgentDetailsChangeHandler>((field, value) => {
@@ -876,6 +927,8 @@ export function AgentsPage() {
       detailsComparisonSource.examplePhrases || []
     );
     const sanitizedResolvedExamplePhrases = sanitizeExamplePhrases(resolvedExamplePhrases || []);
+    const sanitizedCurrentAssets = sanitizeAgentAssets(detailsFormData.assets);
+    const sanitizedSavedAssets = sanitizeAgentAssets(detailsComparisonSource.assets);
 
     const currentSnapshot = {
       name: detailsFormData.name || '',
@@ -885,6 +938,7 @@ export function AgentsPage() {
       categories: [...(detailsFormData.categories || [])],
       startDirectory: detailsFormData.startDirectory.trim(),
       examplePhrases: sanitizedCurrentExamplePhrases,
+      assets: sanitizedCurrentAssets,
     };
 
     const savedSnapshot = {
@@ -897,6 +951,7 @@ export function AgentsPage() {
         ? detailsComparisonSource.startDirectory.trim()
         : '',
       examplePhrases: sanitizedSavedExamplePhrases,
+      assets: sanitizedSavedAssets,
     };
 
     const usesDefaultExamplePhraseFallback =
@@ -955,6 +1010,7 @@ export function AgentsPage() {
         categories: source.categories || [],
         startDirectory: source.startDirectory || '',
         examplePhrases: resolvedExamplePhrases,
+        assets: sanitizeAgentAssets(source.assets),
       });
     }
   }, [agentConfig, currentAgentId, backendAgents, current, resolvedExamplePhrases]);
@@ -1017,6 +1073,7 @@ export function AgentsPage() {
       categories: agentConfig.categories || [],
       startDirectory: agentConfig.startDirectory || '',
       examplePhrases: resolvedExamplePhrases,
+      assets: sanitizeAgentAssets(agentConfig.assets),
     });
 
     // Update the agent in the store with the loaded data
@@ -1137,7 +1194,7 @@ export function AgentsPage() {
     setToolTestModalState({ isOpen: false });
   };
 
-const handleCombinedSave = async () => {
+  const handleCombinedSave = async () => {
     // Save details if there are changes
     if (hasDetailsChanges) {
       await handleDetailsSave();
@@ -1154,7 +1211,7 @@ const handleCombinedSave = async () => {
     }
   };
 
-const handleCombinedRevert = async () => {
+  const handleCombinedRevert = async () => {
     // Revert details if there are changes
     if (hasDetailsChanges) {
       if (current) {
@@ -1166,6 +1223,7 @@ const handleCombinedRevert = async () => {
           categories: current.categories || [],
           startDirectory: current.startDirectory || '',
           examplePhrases: current.examplePhrases || [],
+          assets: sanitizeAgentAssets(current.assets),
         });
       }
       setDetailsSaveStatus('idle');
@@ -1188,6 +1246,7 @@ const handleCombinedRevert = async () => {
     try {
       const trimmedStartDirectory = detailsFormData.startDirectory.trim();
       const sanitizedExamplePhrases = sanitizeExamplePhrases(detailsFormData.examplePhrases);
+      const sanitizedAssets = sanitizeAgentAssets(detailsFormData.assets);
       const updates = {
         name: detailsFormData.name.trim() || current.name,
         systemPrompt: detailsFormData.systemPrompt,
@@ -1196,6 +1255,7 @@ const handleCombinedRevert = async () => {
         categories: detailsFormData.categories,
         startDirectory: trimmedStartDirectory || undefined,
         examplePhrases: sanitizedExamplePhrases,
+        assets: sanitizedAssets,
       };
 
       const updatedAgent = await updateAgentMutation.mutateAsync({
@@ -1215,8 +1275,10 @@ const handleCombinedRevert = async () => {
       const persistedExamplePhrases = sanitizeExamplePhrases(
         updatedAgent.examplePhrases || updates.examplePhrases || []
       );
+      const persistedAssets = sanitizeAgentAssets(updatedAgent.assets || updates.assets || []);
       setAgentExamplePhrases(current.id, persistedExamplePhrases);
       setAgentStartDirectory(current.id, updatedAgent.startDirectory ?? updates.startDirectory);
+      setAgentAssets(current.id, persistedAssets);
 
       setDetailsFormData({
         name: updatedAgent.name || updates.name || '',
@@ -1226,6 +1288,7 @@ const handleCombinedRevert = async () => {
         categories: updatedAgent.categories || updates.categories || [],
         startDirectory: updatedAgent.startDirectory ?? updates.startDirectory ?? '',
         examplePhrases: persistedExamplePhrases,
+        assets: persistedAssets,
       });
 
       // Refresh cached agent data to keep derived state in sync
@@ -1247,6 +1310,7 @@ const handleCombinedRevert = async () => {
     setAgentCategories,
     setAgentExamplePhrases,
     setAgentStartDirectory,
+    setAgentAssets,
     updateAgentMutation,
     refetchAgentConfig,
   ]);
@@ -1261,6 +1325,7 @@ const handleCombinedRevert = async () => {
       categories: agentConfig.categories || [],
       startDirectory: agentConfig.startDirectory || '',
       examplePhrases: resolvedExamplePhrases,
+      assets: sanitizeAgentAssets(agentConfig.assets),
     });
     setDetailsSaveStatus('idle');
   }, [current, agentConfig, resolvedExamplePhrases]);
@@ -1279,7 +1344,7 @@ const handleCombinedRevert = async () => {
       });
 
       const persistedConfig = normalizeSecurityConfig(
-        updatedAgent.securityConfig ?? (payloadConfig ?? null)
+        updatedAgent.securityConfig ?? payloadConfig ?? null
       );
 
       setSecurityConfigDraft(persistedConfig ? { ...persistedConfig } : null);
@@ -1423,7 +1488,9 @@ const handleCombinedRevert = async () => {
           securityConfig:
             securityConfigDraft ??
             normalizeSecurityConfig(agentConfig?.securityConfig) ??
-            normalizeSecurityConfig(current.securityConfig as AgentSecurityConfig | null | undefined) ??
+            normalizeSecurityConfig(
+              current.securityConfig as AgentSecurityConfig | null | undefined
+            ) ??
             undefined,
           userQuery: userPrompt,
         });
@@ -1551,7 +1618,8 @@ const handleCombinedRevert = async () => {
   }, [current, handleLaunchAgent, handleEnhanceAgent, resolvedExamplePhrases, hasEvaluations]);
 
   // Footer actions configuration
-  const isAnySaving = saveLoading || detailsSaveStatus === 'saving' || securitySaveStatus === 'saving';
+  const isAnySaving =
+    saveLoading || detailsSaveStatus === 'saving' || securitySaveStatus === 'saving';
 
   const leftFooterActions: FooterAction[] = current
     ? [
@@ -1916,7 +1984,9 @@ const handleCombinedRevert = async () => {
                       securityConfig:
                         securityConfigDraft ??
                         normalizeSecurityConfig(agentConfig?.securityConfig) ??
-                        normalizeSecurityConfig(current.securityConfig as AgentSecurityConfig | null | undefined) ??
+                        normalizeSecurityConfig(
+                          current.securityConfig as AgentSecurityConfig | null | undefined
+                        ) ??
                         {},
                       examplePhrases: current.examplePhrases || [],
                     });

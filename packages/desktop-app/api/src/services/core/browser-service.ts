@@ -4,7 +4,7 @@ import { screen } from 'electron';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
-import type { Browser, BrowserContext, ElectronApplication, Page } from 'playwright';
+import type { Browser, BrowserContext, CDPSession, ElectronApplication, Page } from 'playwright';
 import { container, inject, injectable } from 'tsyringe';
 import { promisify } from 'util';
 import { AgentManagementService } from '../agent/agent-management-service';
@@ -169,6 +169,18 @@ export class BrowserService {
   private sessionPorts: Map<string, number> = new Map();
   private profileSessionHistory: Map<string, Map<string, BrowserProfileSessionRecord>> = new Map();
   private agentActiveSessions: Map<string, string> = new Map();
+  private screencastSessions: Map<
+    string,
+    {
+      cdpSession: CDPSession;
+      handler: (payload: any) => void;
+      listeners: Set<
+        (frame: { data: string; metadata: Record<string, any>; format: string }) => void
+      >;
+      format: string;
+      quality: number;
+    }
+  > = new Map();
 
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager,
@@ -3095,6 +3107,131 @@ Remember: This data persists until the browser session is closed. Use it to unde
     return Array.from(this.sessions.values());
   }
 
+  async startScreencast(
+    sessionId: string,
+    listener: (frame: { data: string; metadata: Record<string, any>; format: string }) => void,
+    options?: { format?: 'jpeg' | 'png'; quality?: number; everyNthFrame?: number }
+  ): Promise<() => Promise<void>> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Browser session not found: ${sessionId}`);
+    }
+
+    if (session.runtime !== 'chromium') {
+      throw new Error(`Screencast is only supported for chromium sessions (session: ${sessionId})`);
+    }
+
+    const format = options?.format ?? 'jpeg';
+    const quality = format === 'jpeg' ? (options?.quality ?? 70) : undefined;
+    const everyNthFrame = Math.max(1, options?.everyNthFrame ?? 3);
+
+    let screencast = this.screencastSessions.get(sessionId);
+
+    if (!screencast) {
+      const cdpSession = await session.context.newCDPSession(session.page);
+
+      const listeners = new Set<typeof listener>();
+      const handler = async (payload: any) => {
+        if (!payload) {
+          return;
+        }
+
+        try {
+          const frameData = payload.data;
+          if (typeof frameData === 'string' && frameData.length > 0) {
+            const metadata = {
+              timestamp: Date.now(),
+              ...payload.metadata,
+            };
+
+            listeners.forEach(cb => {
+              try {
+                cb({ data: frameData, metadata, format });
+              } catch (error) {
+                console.warn('⚠️ [BrowserService] Screencast listener error:', error);
+              }
+            });
+          }
+
+          if (payload.sessionId) {
+            try {
+              await cdpSession.send('Page.screencastFrameAck', { sessionId: payload.sessionId });
+            } catch (ackError) {
+              console.warn('⚠️ [BrowserService] Failed to ACK screencast frame:', ackError);
+            }
+          }
+        } catch (handlerError) {
+          console.warn('⚠️ [BrowserService] Screencast handler failure:', handlerError);
+        }
+      };
+
+      cdpSession.on('Page.screencastFrame', handler);
+
+      try {
+        await cdpSession.send('Page.startScreencast', {
+          format,
+          quality,
+          everyNthFrame,
+        });
+      } catch (startError) {
+        cdpSession.removeListener('Page.screencastFrame', handler);
+        throw startError;
+      }
+
+      screencast = {
+        cdpSession,
+        handler,
+        listeners,
+        format,
+        quality: quality ?? 0,
+      };
+
+      this.screencastSessions.set(sessionId, screencast);
+    }
+
+    screencast.listeners.add(listener);
+
+    const unsubscribe = async () => {
+      const existing = this.screencastSessions.get(sessionId);
+      if (!existing) {
+        return;
+      }
+      existing.listeners.delete(listener);
+      if (existing.listeners.size === 0) {
+        await this.stopScreencast(sessionId).catch(error =>
+          console.warn(`⚠️ [BrowserService] Failed to stop screencast for ${sessionId}:`, error)
+        );
+      }
+    };
+
+    return unsubscribe;
+  }
+
+  async stopScreencast(sessionId: string): Promise<void> {
+    const screencast = this.screencastSessions.get(sessionId);
+    if (!screencast) {
+      return;
+    }
+
+    try {
+      await screencast.cdpSession.send('Page.stopScreencast');
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to stop screencast for ${sessionId}:`, error);
+    }
+
+    try {
+      screencast.cdpSession.removeListener('Page.screencastFrame', screencast.handler);
+    } catch (removeError) {
+      console.warn(
+        `⚠️ [BrowserService] Failed to remove screencast listener for ${sessionId}:`,
+        removeError
+      );
+    }
+
+    screencast.listeners.clear();
+    this.screencastSessions.delete(sessionId);
+  }
+
   /**
    * Get sessions for a specific profile
    */
@@ -3182,6 +3319,13 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     try {
+      await this.stopScreencast(sessionId).catch(error => {
+        console.warn(
+          `⚠️ [BrowserService] Failed to stop screencast during close for ${sessionId}:`,
+          error
+        );
+      });
+
       this.finalizeProfileSession(session);
 
       // Clear periodic trace dump timer
