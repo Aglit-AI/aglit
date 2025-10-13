@@ -195,6 +195,7 @@ export function createProviderInvocationRouter(
         );
       }
       const systemPromptForSession = agentConfig?.systemPrompt?.trim();
+      const agentVersion = agentConfig?.version ?? null;
 
       // Execute CLI with streaming output
       await new Promise<void>(resolve => {
@@ -221,6 +222,7 @@ export function createProviderInvocationRouter(
         type SessionConfig = {
           provider: 'claude' | 'codex';
           model?: string | null;
+          agentVersion?: number | null;
           createdAt: string;
           updatedAt: string;
         };
@@ -275,6 +277,7 @@ export function createProviderInvocationRouter(
             sessionConfig = persistSessionConfig({
               provider: effectiveProvider,
               model: parsed.model ?? null,
+              agentVersion,
               createdAt,
               updatedAt: createdAt,
             });
@@ -287,6 +290,7 @@ export function createProviderInvocationRouter(
             sessionConfig = persistSessionConfig({
               provider: effectiveProvider,
               model: effectiveModel ?? null,
+              agentVersion,
               createdAt,
               updatedAt: createdAt,
             });
@@ -296,6 +300,7 @@ export function createProviderInvocationRouter(
           sessionConfig = persistSessionConfig({
             provider: effectiveProvider,
             model: effectiveModel ?? null,
+            agentVersion,
             createdAt,
             updatedAt: createdAt,
           });

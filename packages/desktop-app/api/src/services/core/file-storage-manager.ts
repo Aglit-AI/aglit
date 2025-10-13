@@ -16,7 +16,8 @@ export class FileStorageManager implements StorageInterface {
     // Detect environment
     this.isElectronContext = this.detectElectronContext();
     this.isDevelopment = process.env.NODE_ENV !== 'production';
-    this.suppressLogs = process.env.AGLIT_SUPPRESS_STORAGE_LOGS === '1' || process.env.AGLIT_CLI_EMBEDDED === '1';
+    this.suppressLogs =
+      process.env.AGLIT_SUPPRESS_STORAGE_LOGS === '1' || process.env.AGLIT_CLI_EMBEDDED === '1';
 
     // Initialize storage root path
     this.userDataRoot = this.initializeUserDataPath();
@@ -26,7 +27,7 @@ export class FileStorageManager implements StorageInterface {
       console.log('🗄️ [FileStorageManager] Initialized with paths:', {
         isElectronContext: this.isElectronContext,
         isDevelopment: this.isDevelopment,
-        userData: this.userDataRoot
+        userData: this.userDataRoot,
       });
     }
   }
@@ -46,7 +47,10 @@ export class FileStorageManager implements StorageInterface {
     try {
       return PathManager.getUserDataPath();
     } catch (error) {
-      console.warn('⚠️ [StorageManager] PathManager.getUserDataPath() failed, falling back:', error);
+      console.warn(
+        '⚠️ [StorageManager] PathManager.getUserDataPath() failed, falling back:',
+        error
+      );
 
       if (this.isElectronContext && !this.isDevelopment) {
         try {
@@ -74,15 +78,12 @@ export class FileStorageManager implements StorageInterface {
     }
   }
 
-
-
   /**
    * Get the base userData directory for file operations that need direct filesystem access
    */
   get userDataPath(): string {
     return this.userDataRoot;
   }
-
 
   // ===============================
   // DATABASE-STYLE ASYNC STORAGE METHODS
@@ -99,7 +100,7 @@ export class FileStorageManager implements StorageInterface {
       const dbPath = path.join(this.userDataRoot, `${database}.json`);
 
       // Return null if database file doesn't exist
-      if (!await this.fileExists(dbPath)) {
+      if (!(await this.fileExists(dbPath))) {
         return null;
       }
 
@@ -143,7 +144,10 @@ export class FileStorageManager implements StorageInterface {
           const data = await fsPromises.readFile(dbPath, 'utf8');
           dbContent = JSON.parse(data);
         } catch (parseError) {
-          console.warn(`🗄️ [StorageManager] Failed to parse ${database}.json, creating new:`, parseError);
+          console.warn(
+            `🗄️ [StorageManager] Failed to parse ${database}.json, creating new:`,
+            parseError
+          );
           dbContent = {};
         }
       }
@@ -151,8 +155,19 @@ export class FileStorageManager implements StorageInterface {
       // Update the key
       dbContent[key] = value;
 
-      // Write directly to target file
-      await fsPromises.writeFile(dbPath, JSON.stringify(dbContent, null, 2), 'utf8');
+      // Write to a temporary file first to avoid readers seeing partial content
+      const tempPath = `${dbPath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
+      const serialized = JSON.stringify(dbContent, null, 2);
+
+      try {
+        await fsPromises.writeFile(tempPath, serialized, 'utf8');
+        await fsPromises.rename(tempPath, dbPath);
+      } catch (writeError) {
+        await fsPromises.rm(tempPath, { force: true }).catch(() => {
+          // Ignore cleanup errors
+        });
+        throw writeError;
+      }
 
       if (!this.suppressLogs) {
         console.log(`✅ [FileStorageManager] Successfully saved ${database}.${key} to ${dbPath}`);
@@ -176,7 +191,9 @@ export class FileStorageManager implements StorageInterface {
       // Read existing database content
       if (!(await this.fileExists(dbPath))) {
         if (!this.suppressLogs) {
-          console.log(`🗄️ [FileStorageManager] Database ${database} does not exist, delete is no-op`);
+          console.log(
+            `🗄️ [FileStorageManager] Database ${database} does not exist, delete is no-op`
+          );
         }
         return;
       }
@@ -186,7 +203,10 @@ export class FileStorageManager implements StorageInterface {
         const data = await fsPromises.readFile(dbPath, 'utf8');
         dbContent = JSON.parse(data);
       } catch (parseError) {
-        console.warn(`🗄️ [FileStorageManager] Failed to parse ${database}.json for delete:`, parseError);
+        console.warn(
+          `🗄️ [FileStorageManager] Failed to parse ${database}.json for delete:`,
+          parseError
+        );
         return;
       }
 
@@ -205,7 +225,6 @@ export class FileStorageManager implements StorageInterface {
     }
   }
 
-
   /**
    * List keys with optional prefix
    * @param database Database name (becomes filename: {database}.json)
@@ -217,7 +236,7 @@ export class FileStorageManager implements StorageInterface {
       const dbPath = path.join(this.userDataRoot, `${database}.json`);
 
       // Return empty array if database file doesn't exist
-      if (!await this.fileExists(dbPath)) {
+      if (!(await this.fileExists(dbPath))) {
         return [];
       }
 
@@ -268,7 +287,10 @@ export class FileStorageManager implements StorageInterface {
    * Resolve a full path inside the user data directory and optionally ensure it exists.
    * Intended for components like Playwright that require filesystem access.
    */
-  getFullFilePath(pathSegments: string[], options: { ensureDirectory?: boolean; ensureParent?: boolean } = {}): string {
+  getFullFilePath(
+    pathSegments: string[],
+    options: { ensureDirectory?: boolean; ensureParent?: boolean } = {}
+  ): string {
     const sanitizedSegments = pathSegments.filter(segment => segment && segment.trim().length > 0);
     const fullPath = path.join(this.userDataRoot, ...sanitizedSegments);
 

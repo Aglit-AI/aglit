@@ -1,4 +1,5 @@
 import analyticsService from '@/analytics';
+import { normalizeSessionProvider } from '@/utils/provider';
 
 import { useCallback, useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
@@ -122,8 +123,8 @@ export function OneShotDialog({
         }
 
         initializedSessionId = init.sessionId.trim();
-        if (init.provider === 'claude' || init.provider === 'codex') {
-          initializedProvider = init.provider;
+        if (init.provider) {
+          initializedProvider = normalizeSessionProvider(init.provider);
         }
         if (typeof init.model === 'string' && init.model.trim()) {
           initializedModel = init.model.trim();
@@ -177,7 +178,12 @@ export function OneShotDialog({
 
         const eventType = typeof event.type === 'string' ? event.type : '';
 
-        if (eventType === 'output' || eventType === 'error_output' || eventType === 'stdout' || eventType === 'stderr') {
+        if (
+          eventType === 'output' ||
+          eventType === 'error_output' ||
+          eventType === 'stdout' ||
+          eventType === 'stderr'
+        ) {
           const chunk =
             typeof event.data === 'string'
               ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
@@ -247,9 +253,10 @@ export function OneShotDialog({
         }
 
         if (eventType === 'complete') {
-          completedSessionId = typeof event.sessionId === 'string' && event.sessionId
-            ? event.sessionId
-            : initializedSessionId;
+          completedSessionId =
+            typeof event.sessionId === 'string' && event.sessionId
+              ? event.sessionId
+              : initializedSessionId;
           console.log('✅ [OneShotDialog] One-shot execution completed', event);
           if (provider === 'codex') {
             setStreamingOutput('');
