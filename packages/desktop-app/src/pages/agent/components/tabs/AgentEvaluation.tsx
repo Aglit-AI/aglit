@@ -12,11 +12,11 @@ import {
   YAxis,
 } from 'recharts';
 
-import { AgentSessionDialog } from '../../../../components/AgentSessionDialog';
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
-import { SessionViewerDialog } from '../../../../components/SessionViewerDialog';
 import { FlexibleTabs } from '../../../../components/layouts/FlexibleTabs';
+import { AgentSessionDialog } from '../../../../components/session-viewer/AgentSessionDialog';
+import { SessionViewerDialog } from '../../../../components/session-viewer/SessionViewerDialog';
 import api from '../../../../hooks/api';
 import { Agent } from '../../../../stores/agentStore';
 import { useSessionNavigationStore } from '../../../../stores/sessionNavigationStore';

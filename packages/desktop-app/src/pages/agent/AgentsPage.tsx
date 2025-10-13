@@ -24,7 +24,6 @@ import {
   Wrench,
 } from 'lucide-react';
 
-import { AgentSessionDialog } from '../../components/AgentSessionDialog';
 import { GradientButton } from '../../components/GradientButton';
 import {
   ActionConfig,
@@ -36,6 +35,7 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
+import { AgentSessionDialog } from '../../components/session-viewer/AgentSessionDialog';
 import api from '../../hooks/api';
 import {
   useAgents,

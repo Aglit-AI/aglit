@@ -12,22 +12,22 @@ import {
 } from '@aglit-ai/types';
 import { Play, X } from 'lucide-react';
 
-import api from '../hooks/api';
-import { streamProviderInvocation } from '../hooks/useProviderInvocationStream';
-import { useToast } from '../hooks/useToast';
-import { ToolTestModal } from '../pages/tools/ToolTestModal';
-import { useAgentStore } from '../stores/agentStore';
-import { DelegationRecord, useDelegationStore } from '../stores/delegationStore';
-import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
+import api from '../../hooks/api';
+import { streamProviderInvocation } from '../../hooks/useProviderInvocationStream';
+import { useToast } from '../../hooks/useToast';
+import { ToolTestModal } from '../../pages/tools/ToolTestModal';
+import { useAgentStore } from '../../stores/agentStore';
+import { DelegationRecord, useDelegationStore } from '../../stores/delegationStore';
+import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import {
   type LiveStreamMedia as StoreLiveStreamMedia,
   useSessionStreamingStore,
-} from '../stores/sessionStreamingStore';
-import { MCPTool } from '../types/toolTypes';
-import { ensureAskPrefix } from '../utils/messagePrefix';
-import { dedupeSessionToolExecutions, dedupeToolExecutions } from '../utils/toolExecutionUtils';
-import { Dialog } from './Dialog';
-import { AgentHighlight, BuilderHighlight, ToolHighlight } from './LiveTestPanel';
+} from '../../stores/sessionStreamingStore';
+import { MCPTool } from '../../types/toolTypes';
+import { ensureAskPrefix } from '../../utils/messagePrefix';
+import { dedupeSessionToolExecutions, dedupeToolExecutions } from '../../utils/toolExecutionUtils';
+import { Dialog } from '../Dialog';
+import { AgentHighlight, BuilderHighlight, ToolHighlight } from '../LiveTestPanel';
 import { SessionViewerDialog } from './SessionViewerDialog';
 
 type Provider = 'claude' | 'codex';

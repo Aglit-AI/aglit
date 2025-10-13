@@ -4,36 +4,30 @@ import ReactDOM from 'react-dom';
 import {
   AgentConfig,
   SessionConversation,
-  SessionPausedAction,
-  ToolExecutionRecord,
+  SessionPausedAction
 } from '@aglit-ai/types';
 import {
   Bot,
-  ChevronDown,
-  ChevronUp,
-  MessageCircle,
-  X,
+  X
 } from 'lucide-react';
 
-import api from '../hooks/api';
-import { useAudioRecorder } from '../hooks/useAudioRecorder';
-import { useAgentStore } from '../stores/agentStore';
-import { DelegationRecord } from '../stores/delegationStore';
-import { usePageStore } from '../stores/pageStore';
-import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
-import { MCPTool } from '../types/toolTypes';
-import { getAssetPath } from '../utils/assets';
-import { dedupeToolExecutions } from '../utils/toolExecutionUtils';
-import { Dialog } from './Dialog';
-import type { BuilderHighlight } from './LiveTestPanel';
-import MarkdownRenderer from './MarkdownRenderer';
-import { SessionScreenCard, SessionScreenMedia } from './ToolActivityPanel';
-import { SessionFollowUpPanel } from './session-viewer/SessionFollowUpPanel';
-import { SessionViewerHeader } from './session-viewer/SessionViewerHeader';
-import { SessionTimelineItem, SessionViewerTimeline } from './session-viewer/SessionViewerTimeline';
-import { SessionViewerSidebar } from './session-viewer/SessionViewerSidebar';
-import { SessionViewerLiveStreamModal } from './session-viewer/SessionViewerLiveStreamModal';
-import { SessionViewerExportDialog } from './session-viewer/SessionViewerExportDialog';
+import api from '../../hooks/api';
+import { useAudioRecorder } from '../../hooks/useAudioRecorder';
+import { useAgentStore } from '../../stores/agentStore';
+import { DelegationRecord } from '../../stores/delegationStore';
+import { usePageStore } from '../../stores/pageStore';
+import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
+import { MCPTool } from '../../types/toolTypes';
+import { getAssetPath } from '../../utils/assets';
+import { dedupeToolExecutions } from '../../utils/toolExecutionUtils';
+import type { BuilderHighlight } from '../LiveTestPanel';
+import { SessionScreenCard, SessionScreenMedia } from '../ToolActivityPanel';
+import { SessionFollowUpPanel } from './SessionFollowUpPanel';
+import { SessionViewerExportDialog } from './SessionViewerExportDialog';
+import { SessionViewerHeader } from './SessionViewerHeader';
+import { SessionViewerLiveStreamModal } from './SessionViewerLiveStreamModal';
+import { SessionViewerSidebar } from './SessionViewerSidebar';
+import { SessionTimelineItem, SessionViewerTimeline } from './SessionViewerTimeline';
 
 const BUILDER_ACTION_KEYWORDS = ['create_tool', 'update_tool', 'create_agent', 'update_agent'];
 
@@ -134,11 +128,6 @@ interface SessionViewerDialogProps {
   liveStreams?: LiveStreamDescriptor[];
   onOpenStream?: (streamId: string) => void;
   onCloseStream?: (streamId: string) => void;
-  streamPreferences?: {
-    browser: boolean;
-    desktop: boolean;
-  };
-  onStreamPreferencesChange?: (prefs: { browser: boolean; desktop: boolean }) => void;
 }
 
 export function SessionViewerDialog({
@@ -180,8 +169,6 @@ export function SessionViewerDialog({
   liveStreams = [],
   onOpenStream,
   onCloseStream,
-  streamPreferences,
-  onStreamPreferencesChange,
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
@@ -737,38 +724,6 @@ export function SessionViewerDialog({
     setLiveStreamModalId(null);
   }, []);
 
-  const handleStreamToggle = useCallback(
-    (target: 'browser' | 'desktop') => {
-      if (!onStreamPreferencesChange) {
-        return;
-      }
-      const nextBrowser = target === 'browser' ? !browserStreamEnabled : browserStreamEnabled;
-      const nextDesktop = target === 'desktop' ? !desktopStreamEnabled : desktopStreamEnabled;
-      onStreamPreferencesChange({
-        browser: nextBrowser,
-        desktop: nextDesktop,
-      });
-      if (!nextBrowser && target === 'browser') {
-        if (onCloseStream && storeLiveStream?.streamId) {
-          onCloseStream(storeLiveStream.streamId);
-        } else if (sessionId) {
-          clearLiveStream(sessionId);
-        }
-      }
-    },
-    [
-      onStreamPreferencesChange,
-      browserStreamEnabled,
-      desktopStreamEnabled,
-      sessionId,
-      clearLiveStream,
-      onCloseStream,
-      storeLiveStream?.streamId,
-    ]
-  );
-
-  const primaryLiveStream = liveStreamScreens.length > 0 ? liveStreamScreens[0] : null;
-
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
   const setCurrentView = usePageStore(state => state.setCurrentView);
 
@@ -1044,13 +999,9 @@ export function SessionViewerDialog({
                     followUpHelperText={followUpHelperText}
                   />
                 ) : null}
-              </div>
             </div>
             <SessionViewerSidebar
-              browserStreamEnabled={browserStreamEnabled}
-              desktopStreamEnabled={desktopStreamEnabled}
-              onToggleStream={handleStreamToggle}
-              primaryLiveStream={primaryLiveStream}
+              streams={liveStreamScreens}
               onOpenLiveStream={handleOpenLiveStream}
               onCloseLiveStream={handleCloseLiveStream}
               shouldShowLiveTestPanel={shouldShowLiveTestPanel}
@@ -1064,24 +1015,24 @@ export function SessionViewerDialog({
               onNavigateToSession={onNavigateToSession}
               onClose={onClose}
             />
-          </div>            </div>
           </div>
         </div>
       </div>
-      <SessionViewerLiveStreamModal
-        isOpen={isLiveStreamModalOpen}
-        modalStream={modalStream}
-        onClose={handleCloseLiveStreamModal}
-        formatRelativeTime={formatLiveRelativeTime}
-      />
-      <SessionViewerExportDialog
-        isOpen={isExportDialogOpen}
-        onClose={() => setIsExportDialogOpen(false)}
-        exportJson={exportJson ?? null}
-        copyStatus={copyStatus}
-        onDownload={handleDownloadExport}
-        onCopy={handleCopyExport}
-      />
+    </div>
+    <SessionViewerLiveStreamModal
+      isOpen={isLiveStreamModalOpen}
+      modalStream={modalStream}
+      onClose={handleCloseLiveStreamModal}
+      formatRelativeTime={formatLiveRelativeTime}
+    />
+    <SessionViewerExportDialog
+      isOpen={isExportDialogOpen}
+      onClose={() => setIsExportDialogOpen(false)}
+      exportJson={exportJson ?? null}
+      copyStatus={copyStatus}
+      onDownload={handleDownloadExport}
+      onCopy={handleCopyExport}
+    />
     </>
   );
 
