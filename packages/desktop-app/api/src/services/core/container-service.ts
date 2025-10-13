@@ -83,6 +83,7 @@ export class PodmanContainerBackend implements ContainerBackend {
   private retentionLimit = 5; // Maximum number of inactive containers to keep around
   private cleanupTimers: Map<string, NodeJS.Timeout> = new Map();
   private restrictedContainers: Set<string> = new Set();
+  private destroyingContainers: Set<string> = new Set();
   // Sandbox directory inside container (mounted from ~/.aglit-ai/container-sandboxes)
   private readonly sandboxBinDir = '/root/.aglit-sandbox/bin';
   private startPromise: Promise<void> | null = null;
@@ -1063,7 +1064,6 @@ export class PodmanContainerBackend implements ContainerBackend {
     // Always immediately cleanup containers for security (no delayed cleanup)
     console.log(`🗑️ [PodmanBackend] Immediately cleaning up container ${containerId} for security`);
     await this.immediateCleanup(containerId);
-    void this.enforceContainerRetentionLimit();
   }
 
   /**
@@ -1086,7 +1086,12 @@ export class PodmanContainerBackend implements ContainerBackend {
   /**
    * Immediately cleanup a container
    */
-  private async immediateCleanup(containerId: string): Promise<void> {
+  private async immediateCleanup(containerId: string): Promise<boolean> {
+    if (this.destroyingContainers.has(containerId)) {
+      return false;
+    }
+    this.destroyingContainers.add(containerId);
+    let cleaned = false;
     try {
       const timer = this.cleanupTimers.get(containerId);
       if (timer) {
@@ -1104,11 +1109,14 @@ export class PodmanContainerBackend implements ContainerBackend {
       await this.execIgnoringMissing(`podman stop ${containerId}`);
       await this.execIgnoringMissing(`podman rm ${containerId}`);
       console.error(`🗑️ [PodmanBackend] Destroyed container: ${containerId}`);
+      cleaned = true;
     } catch (error) {
       console.warn(`⚠️ [PodmanBackend] Failed to cleanup container ${containerId}:`, error);
     } finally {
       this.restrictedContainers.delete(containerId);
+      this.destroyingContainers.delete(containerId);
     }
+    return cleaned;
   }
 
   private async execIgnoringMissing(command: string): Promise<void> {
@@ -1134,14 +1142,6 @@ export class PodmanContainerBackend implements ContainerBackend {
   }
 
   private async enforceContainerRetentionLimit(): Promise<void> {
-    // Skip retention limit enforcement when pooling is disabled for security
-    if (this.poolSize === 0) {
-      console.log(
-        '🔒 [Backend] Skipping retention limit enforcement - pooling disabled for security'
-      );
-      return;
-    }
-
     const limit = Math.max(this.poolSize, this.retentionLimit);
     if (limit <= 0) {
       return;
@@ -1166,10 +1166,16 @@ export class PodmanContainerBackend implements ContainerBackend {
       }
 
       const toRemove = removable.slice(0, excess);
+      const evicted: string[] = [];
       for (const containerName of toRemove) {
-        await this.immediateCleanup(containerName);
+        const removed = await this.immediateCleanup(containerName);
+        if (removed) {
+          evicted.push(containerName);
+        }
+      }
+      if (evicted.length > 0) {
         console.error(
-          `♻️ [PodmanBackend] Evicted container ${containerName} to maintain retention limit (${limit})`
+          `♻️ [PodmanBackend] Evicted ${evicted.length} container(s) to maintain retention limit (${limit}): ${evicted.join(', ')}`
         );
       }
     } catch (error) {
@@ -1189,7 +1195,11 @@ export class PodmanContainerBackend implements ContainerBackend {
       );
       const containerNames = stdout.trim().split('\n').filter(Boolean);
 
-      await Promise.all(containerNames.map(name => this.immediateCleanup(name)));
+      await Promise.all(
+        containerNames.map(async name => {
+          await this.immediateCleanup(name);
+        })
+      );
 
       this.containerPool.clear();
       this.assignedContainers.clear();
@@ -1217,6 +1227,7 @@ export class DockerContainerBackend implements ContainerBackend {
   private retentionLimit = 5;
   private cleanupTimers: Map<string, NodeJS.Timeout> = new Map();
   private restrictedContainers: Set<string> = new Set();
+  private destroyingContainers: Set<string> = new Set();
   private readonly sandboxBinDir = '/root/.aglit-sandbox/bin';
   private startPromise: Promise<void> | null = null;
   private readonly codexHomeDir = path.join(os.homedir(), '.codex');
@@ -1970,7 +1981,6 @@ export class DockerContainerBackend implements ContainerBackend {
     // Always immediately cleanup containers for security (no delayed cleanup)
     console.log(`🗑️ [DockerBackend] Immediately cleaning up container ${containerId} for security`);
     await this.immediateCleanup(containerId);
-    void this.enforceContainerRetentionLimit();
   }
 
   private scheduleContainerCleanup(containerId: string): void {
@@ -1987,7 +1997,12 @@ export class DockerContainerBackend implements ContainerBackend {
     this.cleanupTimers.set(containerId, timer);
   }
 
-  private async immediateCleanup(containerId: string): Promise<void> {
+  private async immediateCleanup(containerId: string): Promise<boolean> {
+    if (this.destroyingContainers.has(containerId)) {
+      return false;
+    }
+    this.destroyingContainers.add(containerId);
+    let cleaned = false;
     try {
       const timer = this.cleanupTimers.get(containerId);
       if (timer) {
@@ -2005,11 +2020,14 @@ export class DockerContainerBackend implements ContainerBackend {
       await this.execIgnoringMissingDocker(`docker stop ${containerId}`);
       await this.execIgnoringMissingDocker(`docker rm ${containerId}`);
       console.log(`🗑️ [DockerBackend] Destroyed container: ${containerId}`);
+      cleaned = true;
     } catch (error) {
       console.warn(`⚠️ [DockerBackend] Failed to cleanup container ${containerId}:`, error);
     } finally {
       this.restrictedContainers.delete(containerId);
+      this.destroyingContainers.delete(containerId);
     }
+    return cleaned;
   }
 
   private async execIgnoringMissingDocker(command: string): Promise<void> {
@@ -2069,10 +2087,16 @@ export class DockerContainerBackend implements ContainerBackend {
       }
 
       const toRemove = removable.slice(0, excess);
+      const evicted: string[] = [];
       for (const containerName of toRemove) {
-        await this.immediateCleanup(containerName);
+        const removed = await this.immediateCleanup(containerName);
+        if (removed) {
+          evicted.push(containerName);
+        }
+      }
+      if (evicted.length > 0) {
         console.log(
-          `♻️ [DockerBackend] Evicted container ${containerName} to maintain retention limit (${limit})`
+          `♻️ [DockerBackend] Evicted ${evicted.length} container(s) to maintain retention limit (${limit}): ${evicted.join(', ')}`
         );
       }
     } catch (error) {
@@ -2092,7 +2116,11 @@ export class DockerContainerBackend implements ContainerBackend {
       );
       const containerNames = stdout.trim().split('\n').filter(Boolean);
 
-      await Promise.all(containerNames.map(name => this.immediateCleanup(name)));
+      await Promise.all(
+        containerNames.map(async name => {
+          await this.immediateCleanup(name);
+        })
+      );
 
       this.containerPool.clear();
       this.assignedContainers.clear();

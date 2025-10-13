@@ -1372,10 +1372,10 @@ export function SessionViewerDialog({
   const content = (
     <>
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-2 sm:p-4">
-        <div className="relative w-full max-w-7xl max-h-[95vh] sm:max-h-[90vh]">
-          <div className="flex h-full flex-col gap-3 lg:flex-row lg:items-start lg:gap-4">
-            <div className="flex-1 min-h-0">
-              <div className="bg-slate-900 rounded-2xl shadow-2xl border border-slate-700 flex h-full flex-col overflow-hidden">
+        <div className="relative w-full max-w-7xl h-[80vh] max-h-[80vh] overflow-hidden rounded-2xl">
+          <div className="flex h-full w-full flex-col gap-3 overflow-y-auto lg:flex-row lg:overflow-hidden">
+            <div className="flex flex-1 min-h-0">
+              <div className="rounded-2xl border border-slate-700 bg-slate-900/90 shadow-2xl flex flex-1 min-h-0 flex-col overflow-hidden">
                 {/* Header */}
                 <div className="p-4 sm:p-6 border-b border-slate-700 flex-shrink-0">
                   <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
@@ -1728,7 +1728,7 @@ export function SessionViewerDialog({
                 )}
               </div>
             </div>
-            <div className="flex w-full flex-col gap-3 lg:w-[320px] xl:w-[360px] lg:h-full lg:min-h-0">
+            <div className="flex w-full flex-col gap-3 lg:w-[320px] xl:w-[360px] lg:flex-shrink-0 lg:min-h-0 lg:h-full">
               <div className="flex-1 min-h-0">
                 <ToolActivityPanel
                   screens={toolActivityScreens}
