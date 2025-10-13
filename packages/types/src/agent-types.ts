@@ -1,6 +1,7 @@
 import { ExtendedJSONSchema } from './api';
 import type {
   AgentConfigReference,
+  AgentAsset,
   AgentExamplePhrase,
   AgentToolSettings,
 } from './generated/agent-interface';
@@ -189,6 +190,9 @@ export interface AgentConfig
 
   /** Current version number of the agent configuration. */
   version?: number;
+
+  /** Supporting resources associated with this agent. */
+  assets?: AgentAsset[];
 
   /** Security policy controlling what the agent is permitted to do. */
   securityConfig?: AgentSecurityConfig;

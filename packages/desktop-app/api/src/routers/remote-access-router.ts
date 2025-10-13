@@ -27,6 +27,7 @@ import {
   TunnelError,
 } from '../services/remote/remote-access-service.js';
 import { BaseRouter } from '../utils/base-router.js';
+import { resolveDesktopIndexHtmlPath } from '../utils/dist-path-resolver.js';
 
 export interface RemoteAccessRouterConfig {
   enableMCP?: boolean;
@@ -467,13 +468,16 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
       '/.well-known/oauth-authorization-server',
     ];
 
-    router.use(
-      '/',
-      mcpSecurityMiddleware,
-      async (req: RemoteAccessRequest, res: any, next: any) => {
-        // Only handle MCP protocol requests
-        if (!mcpRoutes.includes(req.path)) {
-          return next(); // Let other routes pass through
+    router.use('/', async (req: RemoteAccessRequest, res: any, next: any) => {
+      // Only handle MCP protocol requests – everything else (e.g. /chat) should bypass MCP auth
+      if (!mcpRoutes.includes(req.path)) {
+        return next();
+      }
+
+      // Run MCP security middleware just-in-time so chat/public routes avoid API key enforcement
+      mcpSecurityMiddleware(req, res, async (securityError?: any) => {
+        if (securityError) {
+          return next(securityError);
         }
 
         const agentId = req.agentId;
@@ -492,8 +496,8 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
 
         // Route to agent-specific MCP router
         mcpRouter(req, res, next);
-      }
-    );
+      });
+    });
   }
 
   // ============================================================================
@@ -532,14 +536,11 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
 
         // Serve the HTML that loads the React app in public chat mode
         const fs = await import('fs');
-        const path = await import('path');
-
-        // Find the dist directory (relative to the API package)
-        const distPath = path.join(__dirname, '../../../dist/index.html');
+        const distIndexPath = resolveDesktopIndexHtmlPath();
 
         let html: string;
         try {
-          html = fs.readFileSync(distPath, 'utf-8');
+          html = fs.readFileSync(distIndexPath, 'utf-8');
 
           // Inject agent-specific data before the closing body tag
           const injectedScript = `
@@ -575,6 +576,7 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
           }
         } catch (readError) {
           console.error('❌ [ChatPage] Failed to read dist/index.html:', readError);
+          console.error('❌ [ChatPage] Attempted path:', distIndexPath);
           return res.status(500).send('Failed to load chat interface');
         }
 

@@ -22,6 +22,7 @@ import { container } from 'tsyringe';
 import { createSubdomainResolver } from './middleware/subdomain-resolver.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
 import { RemoteAccessService } from './services/remote/remote-access-service.js';
+import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
 
 export interface RemoteAccessServerConfig {
   port?: number;
@@ -43,9 +44,10 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     res.set({
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, mcp-protocol-version, Mcp-Session-Id, x-requested-with, accept',
+      'Access-Control-Allow-Headers':
+        'Content-Type, Authorization, mcp-protocol-version, Mcp-Session-Id, x-requested-with, accept',
       'Access-Control-Expose-Headers': 'Mcp-Session-Id, mcp-protocol-version',
-      'Access-Control-Allow-Credentials': 'false'
+      'Access-Control-Allow-Credentials': 'false',
     });
     if (req.method === 'OPTIONS') {
       return res.sendStatus(200);
@@ -56,7 +58,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   // Mount subdomain resolver middleware at app level BEFORE all routes
   console.log('🔧 [RemoteAccess] Mounting subdomain resolver middleware...');
   const subdomainResolver = createSubdomainResolver({
-    allowLocalhost: true
+    allowLocalhost: true,
   });
   app.use(subdomainResolver);
   console.log('✅ [RemoteAccess] Subdomain resolver middleware mounted');
@@ -72,7 +74,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     if (!agentId) {
       return res.status(400).json({
         error: 'Bad Request',
-        message: 'Agent ID could not be determined from subdomain'
+        message: 'Agent ID could not be determined from subdomain',
       });
     }
 
@@ -82,7 +84,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     if (!apiKey) {
       return res.status(401).json({
         error: 'Unauthorized',
-        message: 'API key is required. Please provide an x-api-key header.'
+        message: 'API key is required. Please provide an x-api-key header.',
       });
     }
 
@@ -94,7 +96,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         console.log(`❌ [RemoteAccess] Invalid API key for agent: ${agentId}`);
         return res.status(401).json({
           error: 'Unauthorized',
-          message: 'Invalid API key'
+          message: 'Invalid API key',
         });
       }
 
@@ -104,10 +106,181 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       console.error('❌ [RemoteAccess] API key validation error:', error);
       return res.status(500).json({
         error: 'Internal Server Error',
-        message: 'Failed to validate API key'
+        message: 'Failed to validate API key',
       });
     }
   };
+
+  // Serve static assets BEFORE mounting application routers so hashed bundles never hit API routes
+  const screenshotDir = path.join(os.tmpdir(), 'aglit-ai-screenshots');
+  app.use(
+    '/screenshots',
+    express.static(screenshotDir, {
+      maxAge: '1h',
+      setHeaders: (res: any) => {
+        res.set('Access-Control-Allow-Origin', '*');
+        res.set('Access-Control-Allow-Methods', 'GET');
+        res.set('Access-Control-Allow-Headers', 'Content-Type');
+      },
+    })
+  );
+
+  const distDir = resolveDesktopDistDir();
+  console.log(`📁 [RemoteAccess] Serving static assets from: ${distDir}`);
+  app.use(
+    '/',
+    express.static(distDir, {
+      maxAge: '1h',
+      setHeaders: (res: any) => {
+        res.set('Access-Control-Allow-Origin', '*');
+        res.set('Access-Control-Allow-Methods', 'GET');
+        res.set('Access-Control-Allow-Headers', 'Content-Type');
+      },
+    })
+  );
+
+  // Proxy agent session and provider invocation endpoints to main server for published chat agents
+  // These endpoints are required before the unified router so API routes short-circuit correctly
+  const MAIN_SERVER_PORT = process.env.SERVER_PORT || '49117';
+  const MAIN_SERVER_URL = `http://localhost:${MAIN_SERVER_PORT}`;
+
+  // Proxy /provider-invocations/* endpoints (agent ID derived from subdomain)
+  // Requires API key authentication
+  app.use('/provider-invocations', requireApiKey, async (req: any, res: any) => {
+    const agentId = req.resolvedAgent?.agentId;
+
+    if (!agentId) {
+      return res.status(400).json({
+        error: 'Bad Request',
+        message: 'Agent ID could not be determined from subdomain',
+      });
+    }
+
+    const path = req.path;
+    const fullPath = `/provider-invocations/${agentId}${path}`;
+
+    console.log(
+      `🔄 [RemoteAccess] Proxying provider invocation for ${agentId}: ${req.method} ${fullPath}`
+    );
+
+    try {
+      const url = `${MAIN_SERVER_URL}${fullPath}`;
+      const response = await fetch(url, {
+        method: req.method,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+        },
+        body: req.method !== 'GET' && req.method !== 'HEAD' ? JSON.stringify(req.body) : undefined,
+      });
+
+      const contentType = response.headers.get('content-type');
+      response.headers.forEach((value, key) => {
+        res.setHeader(key, value);
+      });
+
+      res.status(response.status);
+
+      if (contentType?.includes('application/json')) {
+        const data = await response.json();
+        res.json(data);
+      } else if (contentType?.includes('text/event-stream')) {
+        const reader = response.body?.getReader();
+        if (reader) {
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              res.write(value);
+            }
+            res.end();
+          } catch (streamError) {
+            console.error('Stream error:', streamError);
+            res.end();
+          }
+        } else {
+          res.end();
+        }
+      } else {
+        const text = await response.text();
+        res.send(text);
+      }
+    } catch (error) {
+      console.error(`❌ [RemoteAccess] Proxy error for ${fullPath}:`, error);
+      res.status(500).json({
+        error: 'Proxy Error',
+        message: error instanceof Error ? error.message : 'Failed to proxy request',
+      });
+    }
+  });
+
+  // Proxy /sessions/* endpoints (agent ID derived from subdomain)
+  // Requires API key authentication
+  app.use('/sessions', requireApiKey, async (req: any, res: any) => {
+    const agentId = req.resolvedAgent?.agentId;
+
+    if (!agentId) {
+      return res.status(400).json({
+        error: 'Bad Request',
+        message: 'Agent ID could not be determined from subdomain',
+      });
+    }
+
+    const path = req.path;
+    const fullPath = `/agents/${agentId}/sessions${path}`;
+
+    console.log(
+      `🔄 [RemoteAccess] Proxying session request for ${agentId}: ${req.method} ${fullPath}`
+    );
+
+    try {
+      const url = `${MAIN_SERVER_URL}${fullPath}`;
+      const response = await fetch(url, {
+        method: req.method,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+        },
+        body: req.method !== 'GET' && req.method !== 'HEAD' ? JSON.stringify(req.body) : undefined,
+      });
+
+      const contentType = response.headers.get('content-type');
+      response.headers.forEach((value, key) => {
+        res.setHeader(key, value);
+      });
+
+      res.status(response.status);
+
+      if (contentType?.includes('application/json')) {
+        const data = await response.json();
+        res.json(data);
+      } else if (contentType?.includes('text/event-stream')) {
+        response.body?.pipeTo(
+          new WritableStream({
+            write(chunk) {
+              res.write(chunk);
+            },
+            close() {
+              res.end();
+            },
+            abort(err) {
+              console.error('Stream aborted:', err);
+              res.end();
+            },
+          })
+        );
+      } else {
+        const text = await response.text();
+        res.send(text);
+      }
+    } catch (error) {
+      console.error(`❌ [RemoteAccess] Proxy error for ${fullPath}:`, error);
+      res.status(500).json({
+        error: 'Proxy Error',
+        message: error instanceof Error ? error.message : 'Failed to proxy request',
+      });
+    }
+  });
 
   // Mount unified remote access router (handles MCP, OAuth, and Chat)
   // This consolidates all remote access routing with consistent security enforcement
@@ -115,7 +288,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   const { createRemoteAccessRouter } = require('./routers/remote-access-router.js');
   const remoteAccessRouter = createRemoteAccessRouter({
     enableMCP: true,
-    enableChat: true
+    enableChat: true,
   });
   app.use('/', remoteAccessRouter);
   console.log('✅ [RemoteAccess] Unified remote access router mounted');
@@ -140,179 +313,12 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     res.json({
       status: 'ok',
       server: 'remote-access',
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
     });
   });
 
   // Chat endpoint is now handled by the unified remote access router above
   // (no separate mounting needed)
-
-  // Proxy agent session and provider invocation endpoints to main server for published chat agents
-  // These endpoints are needed for the chat to function
-  const MAIN_SERVER_PORT = process.env.SERVER_PORT || '49117';
-  const MAIN_SERVER_URL = `http://localhost:${MAIN_SERVER_PORT}`;
-
-  // Proxy /provider-invocations/* endpoints (agent ID derived from subdomain)
-  // Requires API key authentication
-  app.use('/provider-invocations', requireApiKey, async (req: any, res: any) => {
-    // Get agent ID from resolved subdomain (set by subdomain resolver middleware)
-    const agentId = req.resolvedAgent?.agentId;
-
-    if (!agentId) {
-      return res.status(400).json({
-        error: 'Bad Request',
-        message: 'Agent ID could not be determined from subdomain'
-      });
-    }
-
-    const path = req.path;
-    const fullPath = `/provider-invocations/${agentId}${path}`;
-
-    console.log(`🔄 [RemoteAccess] Proxying provider invocation for ${agentId}: ${req.method} ${fullPath}`);
-
-    try {
-      const url = `${MAIN_SERVER_URL}${fullPath}`;
-      const response = await fetch(url, {
-        method: req.method,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(req.headers.authorization ? { 'Authorization': req.headers.authorization } : {}),
-        },
-        body: req.method !== 'GET' && req.method !== 'HEAD' ? JSON.stringify(req.body) : undefined,
-      });
-
-      const contentType = response.headers.get('content-type');
-
-      // Copy response headers
-      response.headers.forEach((value, key) => {
-        res.setHeader(key, value);
-      });
-
-      res.status(response.status);
-
-      if (contentType?.includes('application/json')) {
-        const data = await response.json();
-        res.json(data);
-      } else if (contentType?.includes('text/event-stream')) {
-        // Stream SSE responses
-        const reader = response.body?.getReader();
-        if (reader) {
-          try {
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              res.write(value);
-            }
-            res.end();
-          } catch (streamError) {
-            console.error('Stream error:', streamError);
-            res.end();
-          }
-        }
-      } else {
-        const text = await response.text();
-        res.send(text);
-      }
-    } catch (error) {
-      console.error(`❌ [RemoteAccess] Proxy error for ${fullPath}:`, error);
-      res.status(500).json({
-        error: 'Proxy Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy request'
-      });
-    }
-  });
-
-  // Proxy /sessions/* endpoints (agent ID derived from subdomain)
-  // Requires API key authentication
-  app.use('/sessions', requireApiKey, async (req: any, res: any) => {
-    // Get agent ID from resolved subdomain (set by subdomain resolver middleware)
-    const agentId = req.resolvedAgent?.agentId;
-
-    if (!agentId) {
-      return res.status(400).json({
-        error: 'Bad Request',
-        message: 'Agent ID could not be determined from subdomain'
-      });
-    }
-
-    const path = req.path;
-    const fullPath = `/agents/${agentId}/sessions${path}`;
-
-    console.log(`🔄 [RemoteAccess] Proxying session request for ${agentId}: ${req.method} ${fullPath}`);
-
-    try {
-      const url = `${MAIN_SERVER_URL}${fullPath}`;
-      const response = await fetch(url, {
-        method: req.method,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(req.headers.authorization ? { 'Authorization': req.headers.authorization } : {}),
-        },
-        body: req.method !== 'GET' && req.method !== 'HEAD' ? JSON.stringify(req.body) : undefined,
-      });
-
-      const contentType = response.headers.get('content-type');
-
-      // Copy response headers
-      response.headers.forEach((value, key) => {
-        res.setHeader(key, value);
-      });
-
-      res.status(response.status);
-
-      if (contentType?.includes('application/json')) {
-        const data = await response.json();
-        res.json(data);
-      } else if (contentType?.includes('text/event-stream')) {
-        // Stream SSE responses
-        response.body?.pipeTo(new WritableStream({
-          write(chunk) {
-            res.write(chunk);
-          },
-          close() {
-            res.end();
-          },
-          abort(err) {
-            console.error('Stream aborted:', err);
-            res.end();
-          }
-        }));
-      } else {
-        const text = await response.text();
-        res.send(text);
-      }
-    } catch (error) {
-      console.error(`❌ [RemoteAccess] Proxy error for ${fullPath}:`, error);
-      res.status(500).json({
-        error: 'Proxy Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy request'
-      });
-    }
-  });
-
-  // Serve screenshots statically
-  const screenshotDir = path.join(os.tmpdir(), 'aglit-ai-screenshots');
-  app.use('/screenshots', express.static(screenshotDir, {
-    maxAge: '1h',
-    setHeaders: (res: any) => {
-      res.set('Access-Control-Allow-Origin', '*');
-      res.set('Access-Control-Allow-Methods', 'GET');
-      res.set('Access-Control-Allow-Headers', 'Content-Type');
-    }
-  }));
-
-  // Serve built frontend assets statically (images, CSS, JS)
-  // Always serve static files - needed for published chat pages
-  const distDir = path.join(__dirname, '../../../dist');
-  console.log(`📁 [RemoteAccess] Serving static assets from: ${distDir}`);
-  app.use('/', express.static(distDir, {
-    maxAge: '1h',
-    setHeaders: (res: any) => {
-      res.set('Access-Control-Allow-Origin', '*');
-      res.set('Access-Control-Allow-Methods', 'GET');
-      res.set('Access-Control-Allow-Headers', 'Content-Type');
-    }
-  }));
 
   // 404 handler for unknown routes
   app.use((req, res) => {
@@ -320,7 +326,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     res.status(404).json({
       error: 'Not Found',
       message: 'This endpoint is not available on the remote access server',
-      path: req.path
+      path: req.path,
     });
   });
 
@@ -346,7 +352,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
       resolve(server);
     });
 
-    server.on('error', (error) => {
+    server.on('error', error => {
       console.error(`❌ Remote Access Server failed to start:`, error);
       reject(error);
     });

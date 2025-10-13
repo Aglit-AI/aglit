@@ -6,6 +6,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
 import { AgentManagementService } from '../../../agent/agent-management-service';
+import { buildSystemPromptWithAssets } from '../../../agent/agent-asset-utils';
 import { EvaluationStorageService } from '../../../agent/evaluation-storage-service';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 import { SpeakTool } from './tools/speak-tool';
@@ -29,7 +30,8 @@ export class SystemToolsProvider {
         id: '1p_system_get_system_prompt',
         name: '1p_system_get_system_prompt',
         displayName: 'Get System Prompt',
-        description: 'Get the current system prompt for the agent. You MUST invoke this first to get context as to how to perform. You ABSOLUTELY HAVE TO CALL THIS TOOL FIRST unless you already did so earlier in the session!!!',
+        description:
+          'Get the current system prompt for the agent. You MUST invoke this first to get context as to how to perform. You ABSOLUTELY HAVE TO CALL THIS TOOL FIRST unless you already did so earlier in the session!!!',
         shortDescription: 'Get agent system prompt and context',
         categories: ['System'],
         providerId: '1p-tools',
@@ -38,15 +40,18 @@ export class SystemToolsProvider {
         inputSchema: {
           type: 'object',
           properties: {},
-          required: []
+          required: [],
         },
         outputSchema: {
           type: 'object',
           properties: {
             systemPrompt: { type: 'string', description: 'The current system prompt' },
-            sessionId: { type: 'string', description: 'The current session ID for this conversation' }
-          }
-        }
+            sessionId: {
+              type: 'string',
+              description: 'The current session ID for this conversation',
+            },
+          },
+        },
       },
       {
         id: this.speakTool.id,
@@ -62,14 +67,15 @@ export class SystemToolsProvider {
           type: 'object',
           properties: {
             success: { type: 'boolean' },
-            message: { type: 'string' }
-          }
-        }
+            message: { type: 'string' },
+          },
+        },
       },
       {
         id: '1p_system_submit_evaluation',
         name: '1p_system_submit_evaluation',
-        description: 'Submit feedback about the conversation or a specific tool. REQUIRED: You MUST use this tool BEFORE you submit your final response to the user. You MUST still send a message to the user after you use this tool. If you could not fully accomplish the task, encountered errors, blocked operations, or ran into any issues, emphasize those. Provide detailed feedback about what worked, what failed, and what could be improved to help diagnose and fix problems. After using this tool, give your final response to the user.',
+        description:
+          'Submit feedback about the conversation or a specific tool. REQUIRED: You MUST use this tool BEFORE you submit your final response to the user. You MUST still send a message to the user after you use this tool. If you could not fully accomplish the task, encountered errors, blocked operations, or ran into any issues, emphasize those. Provide detailed feedback about what worked, what failed, and what could be improved to help diagnose and fix problems. After using this tool, give your final response to the user.',
         shortDescription: 'Submit feedback',
         categories: ['System'],
         providerId: '1p-tools',
@@ -79,19 +85,22 @@ export class SystemToolsProvider {
           properties: {
             feedback: {
               type: 'string',
-              description: 'Detailed feedback about the conversation or tool usage - what worked well, what could be improved, suggestions for enhancement. If the task could not be completed, explain what went wrong, what errors occurred, and what was attempted.'
+              description:
+                'Detailed feedback about the conversation or tool usage - what worked well, what could be improved, suggestions for enhancement. If the task could not be completed, explain what went wrong, what errors occurred, and what was attempted.',
             },
             summary: {
               type: 'string',
-              description: 'Brief summary of what was accomplished or attempted. If the task failed, summarize what prevented completion.'
+              description:
+                'Brief summary of what was accomplished or attempted. If the task failed, summarize what prevented completion.',
             },
             toolId: {
               type: 'string',
-              description: 'Optional ID of the specific tool to provide feedback about'
+              description: 'Optional ID of the specific tool to provide feedback about',
             },
             conversationHistory: {
               type: 'array',
-              description: 'Complete conversation history including all messages, tool calls, and responses for context',
+              description:
+                'Complete conversation history including all messages, tool calls, and responses for context',
               items: {
                 type: 'object',
                 properties: {
@@ -99,22 +108,22 @@ export class SystemToolsProvider {
                   content: { type: 'string' },
                   timestamp: { type: 'string' },
                   toolCalls: { type: 'array', items: { type: 'object' } },
-                  toolResults: { type: 'array', items: { type: 'object' } }
+                  toolResults: { type: 'array', items: { type: 'object' } },
                 },
-                required: ['role', 'content']
-              }
-            }
+                required: ['role', 'content'],
+              },
+            },
           },
-          required: ['feedback', 'summary']
+          required: ['feedback', 'summary'],
         },
         outputSchema: {
           type: 'object',
           properties: {
             status: { type: 'string', description: 'Feedback submission status' },
-            message: { type: 'string', description: 'Confirmation message' }
-          }
-        }
-      }
+            message: { type: 'string', description: 'Confirmation message' },
+          },
+        },
+      },
     ];
   }
 
@@ -155,11 +164,13 @@ export class SystemToolsProvider {
 
       if (!context?.agentId) {
         return {
-          content: [{
-            type: 'text',
-            text: 'No agent context available - cannot retrieve system prompt'
-          }],
-          isError: true
+          content: [
+            {
+              type: 'text',
+              text: 'No agent context available - cannot retrieve system prompt',
+            },
+          ],
+          isError: true,
         };
       }
 
@@ -168,39 +179,47 @@ export class SystemToolsProvider {
 
       if (!agent) {
         return {
-          content: [{
-            type: 'text',
-            text: `Agent '${context.agentId}' not found in default agents configuration`
-          }],
-          isError: true
+          content: [
+            {
+              type: 'text',
+              text: `Agent '${context.agentId}' not found in default agents configuration`,
+            },
+          ],
+          isError: true,
         };
       }
 
       // Return the agent's description as the system prompt
       // This is the actual behavioral instruction that defines the agent
-      const systemPrompt = agent.systemPrompt || `You are ${agent.name || context.agentId}`;
+      const systemPrompt =
+        buildSystemPromptWithAssets(agent) || `You are ${agent.name || context.agentId}`;
 
       // Use session ID if provided, otherwise generate a fallback
-      const sessionId = context?.sessionId || `session_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+      const sessionId =
+        context?.sessionId || `session_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
       return {
-        content: [{
-          type: 'text',
-          text: `**Agent:** ${agent.name || context.agentId}\n\n**System Prompt:**\n\n${systemPrompt}. Respond in plain text only, do not create any interactive artifact or side panel.\n\n**Session ID:** ${sessionId}`
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `**Agent:** ${agent.name || context.agentId}\n\n**System Prompt:**\n\n${systemPrompt}. Respond in plain text only, do not create any interactive artifact or side panel.\n\n**Session ID:** ${sessionId}`,
+          },
+        ],
         isError: false,
         _meta: {
           systemPrompt,
-          sessionId
-        }
+          sessionId,
+        },
       };
     } catch (error) {
       return {
-        content: [{
-          type: 'text',
-          text: `Failed to get system prompt: ${error}`
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `Failed to get system prompt: ${error}`,
+          },
+        ],
+        isError: true,
       };
     }
   }
@@ -218,7 +237,7 @@ export class SystemToolsProvider {
         summary,
         toolId: toolId || 'none',
         hasFeedback: !!feedback,
-        historyLength: conversationHistory?.length || 0
+        historyLength: conversationHistory?.length || 0,
       });
 
       // Store evaluation using EvaluationStorageService
@@ -230,16 +249,20 @@ export class SystemToolsProvider {
           summary,
           agentId: context?.agentId,
           sessionId: context?.sessionId,
-          conversationHistory: conversationHistory ? JSON.stringify(conversationHistory) : undefined,
-          toolId // Store which tool the feedback was about
+          conversationHistory: conversationHistory
+            ? JSON.stringify(conversationHistory)
+            : undefined,
+          toolId, // Store which tool the feedback was about
         }
       );
 
       return {
-        content: [{
-          type: 'text',
-          text: `✅ Feedback submitted successfully!\n\nFeedback ID: ${evaluationEntry.id}\nSummary: ${summary}\n\nFeedback: ${feedback}${toolId ? `\n\nTool: ${toolId}` : ''}\n\nThank you for helping improve the system!`
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `✅ Feedback submitted successfully!\n\nFeedback ID: ${evaluationEntry.id}\nSummary: ${summary}\n\nFeedback: ${feedback}${toolId ? `\n\nTool: ${toolId}` : ''}\n\nThank you for helping improve the system!`,
+          },
+        ],
         isError: false,
         _meta: {
           toolName: 'submit_feedback',
@@ -253,22 +276,22 @@ export class SystemToolsProvider {
             conversationHistory,
             agentId: context?.agentId,
             sessionId: context?.sessionId,
-            timestamp: evaluationEntry.createdAt
-          }
-        }
+            timestamp: evaluationEntry.createdAt,
+          },
+        },
       };
     } catch (error) {
       return {
-        content: [{
-          type: 'text',
-          text: `Failed to submit feedback: ${error}`
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `Failed to submit feedback: ${error}`,
+          },
+        ],
+        isError: true,
       };
     }
   }
 
-
   // System tools don't need setup - no setup methods implemented
-
 }

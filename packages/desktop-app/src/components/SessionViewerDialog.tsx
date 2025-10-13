@@ -769,13 +769,17 @@ export function SessionViewerDialog({
       const timestamp =
         item.timestamp instanceof Date ? item.timestamp : new Date(item.timestamp ?? Date.now());
       const rawResultData = (execution as any).fullToolData || execution.result;
-      const description = getToolResultText(rawResultData);
+      const description = isBrowser ? null : getToolResultText(rawResultData);
       const contentItems = getToolResultContentItems(rawResultData);
+      const displayContentItems =
+        isBrowser && contentItems.length > 0
+          ? [contentItems[contentItems.length - 1]]
+          : contentItems;
 
       let imageMedia: SessionScreenMedia | undefined;
       let videoMedia: SessionScreenMedia | undefined;
 
-      contentItems.forEach((contentItem: any) => {
+      displayContentItems.forEach((contentItem: any) => {
         if (
           !imageMedia &&
           contentItem?.type === 'image' &&
@@ -1108,7 +1112,8 @@ export function SessionViewerDialog({
     const execution = item.data;
     const isToolExpanded = expandedTools.has(index);
     const isRawJson = showRawJson.has(index);
-    const resultPreview = getToolResultText(execution.result);
+    const isBrowserExecution = isBrowserToolExecution(execution);
+    const resultPreview = isBrowserExecution ? null : getToolResultText(execution.result);
     const rawToolName = execution.toolName || 'Unnamed tool';
     const displayToolName = rawToolName.length > 36 ? `…${rawToolName.slice(-36)}` : rawToolName;
     const fullArgsJson = JSON.stringify(execution.arguments ?? {}, null, 2);
@@ -1120,7 +1125,17 @@ export function SessionViewerDialog({
       : '';
     const rawResultData = (execution as any).fullToolData || execution.result;
     const toolContentItems = getToolResultContentItems(rawResultData);
-    const renderedContentBlocks = renderToolContentBlocks(toolContentItems, resultPreview);
+    const displayContentItems = toolContentItems;
+    const browserCollapsedItems = isBrowserExecution
+      ? displayContentItems.filter(
+          (item: any) => item && typeof item === 'object' && item.type !== 'text'
+        )
+      : [];
+    const browserContentBlock =
+      isBrowserExecution && browserCollapsedItems.length > 0
+        ? renderToolContentBlocks(browserCollapsedItems, null)
+        : null;
+    const renderedContentBlocks = renderToolContentBlocks(displayContentItems, resultPreview);
     const isRejected = execution.approvalStatus === 'rejected';
     const rejectionMessage = (() => {
       const result = execution.result as Record<string, unknown> | undefined;
@@ -1152,6 +1167,9 @@ export function SessionViewerDialog({
     const showApprovalControls = Boolean(pendingMatches && onApproveTool && onRejectTool);
 
     const hasResult = (() => {
+      if (displayContentItems.length > 0) {
+        return true;
+      }
       if (isRejected) {
         return Boolean(resultPreview || rejectionMessage);
       }
@@ -1334,30 +1352,35 @@ export function SessionViewerDialog({
                         payload.
                       </span>
                     )
-                  ) : resultPreview ? (
-                    <MarkdownRenderer
-                      content={
-                        resultPreview.length > 360
-                          ? `${resultPreview.slice(0, 360)}…`
-                          : resultPreview
-                      }
-                      className="prose prose-invert prose-sm max-w-none"
-                      enableBreaks
-                    />
-                  ) : isRejected ? (
-                    <span className="text-rose-300 font-semibold">
-                      {rejectionMessage
-                        ? rejectionMessage.length > 360
-                          ? `${rejectionMessage.slice(0, 360)}…`
-                          : rejectionMessage
-                        : 'Rejected'}
-                    </span>
-                  ) : toolContentItems.length > 0 ? (
-                    <span className="text-slate-400 italic">
-                      Result includes visual or multimedia content.
-                    </span>
                   ) : (
-                    <span className="text-slate-400 italic">No text result returned.</span>
+                    <>
+                      {resultPreview ? (
+                        <MarkdownRenderer
+                          content={
+                            resultPreview.length > 360
+                              ? `${resultPreview.slice(0, 360)}…`
+                              : resultPreview
+                          }
+                          className="prose prose-invert prose-sm max-w-none"
+                          enableBreaks
+                        />
+                      ) : isRejected ? (
+                        <span className="text-rose-300 font-semibold">
+                          {rejectionMessage
+                            ? rejectionMessage.length > 360
+                              ? `${rejectionMessage.slice(0, 360)}…`
+                              : rejectionMessage
+                            : 'Rejected'}
+                        </span>
+                      ) : displayContentItems.length > 0 ? (
+                        browserContentBlock
+                      ) : (
+                        <span className="text-slate-400 italic">No text result returned.</span>
+                      )}
+                      {resultPreview && browserContentBlock ? (
+                        <div className="mt-3">{browserContentBlock}</div>
+                      ) : null}
+                    </>
                   )}
                 </div>
               </div>
