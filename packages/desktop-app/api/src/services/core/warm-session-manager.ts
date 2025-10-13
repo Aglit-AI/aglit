@@ -267,16 +267,6 @@ export class WarmSessionManager {
     this.totalWarmSessions = Math.max(0, this.totalWarmSessions - 1);
 
     record.reserved = false;
-
-    try {
-      await this.releaseProviderResources(sessionId);
-    } catch (releaseError) {
-      console.warn(
-        `⚠️ [WarmSessionManager] Failed to release prewarmed resources for ${sessionId}:`,
-        releaseError
-      );
-    }
-    record.providerReady = false;
     await this.finalizeWarmSession(record).catch(error => {
       console.warn(`⚠️ [WarmSessionManager] Failed to finalize warm session ${sessionId}:`, error);
     });
