@@ -156,9 +156,9 @@ export function ToolActivityPanel({
     <div className="flex h-full flex-col gap-3 rounded-2xl border border-slate-700 bg-slate-900/90 p-4 shadow-xl">
       <div className="relative">
         <div className="pr-6">
-          <h3 className="text-sm font-semibold text-slate-100 uppercase tracking-wide">Activity</h3>
+          <h3 className="text-sm font-semibold text-slate-100 uppercase tracking-wide">Streams</h3>
           <p className="text-xs text-slate-400">
-            Browser, terminal, and builder previews appear here.
+            Watch live browser, terminal, and builder streams as they run.
           </p>
         </div>
         <button
@@ -175,8 +175,7 @@ export function ToolActivityPanel({
       <div className="flex-1 min-h-0 overflow-y-auto pr-1 scrollbar-thin scrollbar-track-transparent scrollbar-thumb-slate-700/40 flex flex-col gap-3">
         {screens.length === 0 ? (
           <div className="rounded-lg border border-dashed border-slate-700/70 bg-slate-900/80 p-4 text-center text-xs text-slate-500">
-            Tool screens will appear here when browser or terminal tools run, or when proposals are
-            generated.
+            Live streams will appear here once browser, terminal, or builder activity starts.
           </div>
         ) : (
           screens.map(screen => {
