@@ -1,0 +1,90 @@
+import type { MouseEvent } from 'react';
+
+import { Maximize2, X } from 'lucide-react';
+
+import type { SessionScreenCard } from '../ToolActivityPanel';
+
+interface LiveStreamPreviewProps {
+  stream: SessionScreenCard;
+  onOpen?: (streamId?: string) => void;
+  onClose?: (streamId?: string) => void;
+}
+
+export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStreamPreviewProps) {
+  const isVideo = stream.media?.kind === 'video';
+  const streamKey = stream.streamId ?? stream.id.replace(/^live:/, '');
+  const mediaKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
+  const isInteractive = typeof onOpen === 'function';
+
+  const handleOpen = () => {
+    if (!isInteractive) {
+      return;
+    }
+    onOpen?.(streamKey);
+  };
+
+  const handleClose = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    onClose?.(streamKey);
+  };
+
+  return (
+    <div className="relative overflow-hidden rounded-2xl border border-slate-700 bg-slate-900/85 shadow-xl">
+      {onClose ? (
+        <button
+          type="button"
+          aria-label="Close live stream"
+          onClick={handleClose}
+          className="absolute top-3 right-3 z-30 rounded-full border border-slate-600/60 bg-slate-900/80 p-1 text-slate-300 transition hover:bg-slate-800"
+        >
+          <X size={14} />
+        </button>
+      ) : null}
+      <button
+        type="button"
+        onClick={handleOpen}
+        className={`block w-full focus:outline-none ${
+          isInteractive ? 'cursor-pointer' : 'cursor-default'
+        }`}
+        disabled={!isInteractive}
+        aria-label="Open stream preview"
+      >
+        <div className="relative">
+          {isVideo ? (
+            <video
+              key={mediaKey}
+              className="w-full rounded-2xl border border-slate-800/70 bg-black object-contain"
+              src={stream.media?.src}
+              autoPlay
+              muted
+              loop
+              playsInline
+            >
+              <source src={stream.media?.src} type={stream.media?.mimeType} />
+              Your browser does not support live video playback.
+            </video>
+          ) : stream.media?.kind === 'image' ? (
+            <img
+              key={mediaKey}
+              src={stream.media.src}
+              alt={stream.media.label ?? 'Browser stream preview'}
+              className="w-full rounded-2xl border border-slate-800/70 bg-slate-950 object-contain"
+            />
+          ) : (
+            <div className="flex h-48 w-full items-center justify-center rounded-2xl border border-dashed border-slate-700 bg-slate-950/80 text-sm text-slate-400">
+              Live preview unavailable.
+            </div>
+          )}
+          {isInteractive ? (
+            <div className="absolute bottom-3 right-3 z-20 rounded-full bg-slate-900/75 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-100 shadow-[0_0_18px_rgba(15,23,42,0.65)]">
+              <span className="inline-flex items-center gap-2">
+                <Maximize2 size={12} className="text-slate-200" />
+                Open Stream
+              </span>
+            </div>
+          ) : null}
+        </div>
+      </button>
+    </div>
+  );
+}

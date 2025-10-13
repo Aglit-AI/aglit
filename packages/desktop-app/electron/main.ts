@@ -2059,11 +2059,13 @@ if (isElectronContext) {
 
             // Get the payload from uploadData
             const uploadData = details.uploadData[0];
+            const debugPayload = process.env.AGLIT_DEBUG_CLOUDFLARE === '1';
             if (uploadData && uploadData.bytes) {
               let payloadStr = uploadData.bytes.toString('utf8');
 
-              // Log original payload for debugging
-              console.log('📊 Original RUM payload:', payloadStr.substring(0, 500) + '...');
+              if (debugPayload) {
+                console.log('📊 Original RUM payload:', payloadStr.substring(0, 500) + '...');
+              }
 
               // Replace localhost URLs with aglit.ai URLs, preserving the path structure
               // Replace desktop-app localhost URL with aglit.ai URL
@@ -2085,8 +2087,9 @@ if (isElectronContext) {
               try {
                 const payload = JSON.parse(payloadStr);
 
-                // Log the structure to understand what Cloudflare expects
-                console.log('📊 Payload structure:', Object.keys(payload));
+                if (debugPayload) {
+                  console.log('📊 Payload structure:', Object.keys(payload));
+                }
 
                 // Ensure url field is properly set for path tracking
                 if (payload.url && payload.url.includes('localhost')) {
@@ -2095,7 +2098,9 @@ if (isElectronContext) {
                     new RegExp(`http://localhost:${desktopPort}`, 'g'),
                     'https://aglit.ai'
                   );
-                  console.log('📊 Updated payload.url to:', payload.url);
+                  if (debugPayload) {
+                    console.log('📊 Updated payload.url to:', payload.url);
+                  }
                 }
 
                 // Also check for any other URL fields
@@ -2105,7 +2110,9 @@ if (isElectronContext) {
                     new RegExp(`http://localhost:${desktopPort}`, 'g'),
                     'https://aglit.ai'
                   );
-                  console.log('📊 Updated payload.referrer to:', payload.referrer);
+                  if (debugPayload) {
+                    console.log('📊 Updated payload.referrer to:', payload.referrer);
+                  }
                 }
 
                 // Convert back to string
