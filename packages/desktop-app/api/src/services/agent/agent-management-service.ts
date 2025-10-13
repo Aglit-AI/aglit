@@ -5,22 +5,31 @@ import { inject, injectable } from 'tsyringe';
 import type { ToolId } from '@aglit-ai/types';
 import {
   AgentConfig,
+  AgentAsset,
   AgentToolContext,
   AgentVersion,
   AgentVersionDelta,
   AgentVersionHistory,
   CallToolResult,
   JSONRPCResponse,
-  VersionChange
+  VersionChange,
 } from '@aglit-ai/types';
 import os from 'os';
 import path from 'path';
-import { emitEventToSession, killProcessBySessionId } from '../provider/provider-invocation-service';
+import {
+  emitEventToSession,
+  killProcessBySessionId,
+} from '../provider/provider-invocation-service';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
-import { consumePendingApproval, PendingApprovalEntry, registerPendingApproval, toSessionPausedAction } from './pending-approval-registry';
+import {
+  consumePendingApproval,
+  PendingApprovalEntry,
+  registerPendingApproval,
+  toSessionPausedAction,
+} from './pending-approval-registry';
 
 import { AGENT_BUILDER } from './system/agent-builder-agent';
 import { AGLIT_AI_DEVELOPER_AGENT } from './defaults/aglit-ai-developer-agent';
@@ -33,7 +42,6 @@ import { TOOL_BUILDER } from './system/tool-builder-agent';
 import { WEB_DEVELOPMENT_AGENT } from './defaults/web-development-agent';
 import { TERMINAL_PROFILE_BUILDER_AGENT } from './system/terminal-profile-builder-agent';
 
-
 const DEFAULT_AGENTS: AgentConfig[] = [
   AGENT_BUILDER,
   WEB_DEVELOPMENT_AGENT,
@@ -44,12 +52,11 @@ const DEFAULT_AGENTS: AgentConfig[] = [
   TERMINAL_PROFILE_BUILDER_AGENT,
   ROOT_AGENT,
   EXECUTIVE_ASSISTANT,
-  FILE_EXPLORER
+  FILE_EXPLORER,
 ];
 
 @injectable()
 export class AgentManagementService {
-
   private userCreatedAgents: Map<string, AgentConfig> = new Map();
   private ephemeralAgents: Map<string, { agent: AgentConfig; expiresAt?: number }> = new Map();
   private agentVersions: Map<string, AgentVersionHistory> = new Map();
@@ -59,18 +66,61 @@ export class AgentManagementService {
     private toolsProviderService: ToolsProviderService | null,
     @inject('StorageManager') private storageManager: FileStorageManager
   ) {
-
     // Initialize background execution manager
     this.backgroundManager = new BackgroundExecutionManager({
       defaultTimeout: 300000, // 5 minutes default for agent tools
       maxConcurrentExecutions: 10, // Allow more concurrent operations for agents
-      cleanupInterval: 600000 // 10 minutes cleanup interval
+      cleanupInterval: 600000, // 10 minutes cleanup interval
     });
 
     // Note: initializeAsync() must be called explicitly after construction
 
     // Initialize version history for default agents
-    this.initializeDefaultAgentVersions().catch(err => console.error('Failed to initialize default agent versions:', err));
+    this.initializeDefaultAgentVersions().catch(err =>
+      console.error('Failed to initialize default agent versions:', err)
+    );
+  }
+
+  private normalizeAgentAssets(assets?: AgentAsset[] | null): AgentAsset[] {
+    if (!Array.isArray(assets)) {
+      return [];
+    }
+
+    const seenIds = new Set<string>();
+    const normalized: AgentAsset[] = [];
+
+    for (const entry of assets) {
+      if (!entry || typeof entry !== 'object') {
+        continue;
+      }
+
+      const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+      const label = typeof entry.label === 'string' ? entry.label.trim() : '';
+      const uri = typeof entry.uri === 'string' ? entry.uri.trim() : '';
+      const type = entry.type === 'url' ? 'url' : entry.type === 'file' ? 'file' : null;
+
+      if (!id || !label || !uri || !type) {
+        continue;
+      }
+
+      if (seenIds.has(id)) {
+        continue;
+      }
+      seenIds.add(id);
+
+      const description =
+        typeof entry.description === 'string' ? entry.description.trim() : undefined;
+
+      normalized.push({
+        id,
+        label,
+        type,
+        uri,
+        ...(description ? { description } : {}),
+      });
+    }
+
+    return normalized;
   }
 
   setToolsProviderService(service: ToolsProviderService): void {
@@ -103,7 +153,11 @@ export class AgentManagementService {
 
     if (meta.toolContext && typeof meta.toolContext === 'object') {
       const context = meta.toolContext as AgentToolContext;
-      if (!context.securitySettings && meta.securitySettings && typeof meta.securitySettings === 'object') {
+      if (
+        !context.securitySettings &&
+        meta.securitySettings &&
+        typeof meta.securitySettings === 'object'
+      ) {
         context.securitySettings = meta.securitySettings;
       }
       return context;
@@ -118,11 +172,14 @@ export class AgentManagementService {
 
   private async loadAgentsFromDisk(): Promise<void> {
     try {
-      const agentsArray = await this.storageManager.get<AgentConfig[]>('agents', 'list') || [];
+      const agentsArray = (await this.storageManager.get<AgentConfig[]>('agents', 'list')) || [];
 
       console.log(`📂 [AgentManagement] Loading ${agentsArray.length} agents from storage...`);
       if (agentsArray.length > 0) {
-        console.log(`📂 [AgentManagement] Agent IDs in storage:`, agentsArray.map(a => a.id).join(', '));
+        console.log(
+          `📂 [AgentManagement] Agent IDs in storage:`,
+          agentsArray.map(a => a.id).join(', ')
+        );
       }
 
       // Clear existing and load from storage
@@ -131,12 +188,17 @@ export class AgentManagementService {
         const agentWithContext = {
           ...agent,
           toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
+          assets: this.normalizeAgentAssets(agent.assets),
         };
         this.userCreatedAgents.set(agentWithContext.id, agentWithContext);
       });
 
-      console.log(`✅ [AgentManagement] Loaded ${agentsArray.length} user-created agents from storage`);
-      console.log(`✅ [AgentManagement] userCreatedAgents Map size: ${this.userCreatedAgents.size}`);
+      console.log(
+        `✅ [AgentManagement] Loaded ${agentsArray.length} user-created agents from storage`
+      );
+      console.log(
+        `✅ [AgentManagement] userCreatedAgents Map size: ${this.userCreatedAgents.size}`
+      );
     } catch (error) {
       console.error('⚠️ [AgentManagement] Failed to load agents from storage:', error);
     }
@@ -148,11 +210,14 @@ export class AgentManagementService {
       const agentsArray = Array.from(this.userCreatedAgents.values()).map(agent => ({
         ...agent,
         toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
+        assets: this.normalizeAgentAssets(agent.assets),
       }));
 
       // Save to storage
       await this.storageManager.put('agents', 'list', agentsArray);
-      console.log(`💾 [AgentManagement] Saved ${agentsArray.length} user-created agents to storage`);
+      console.log(
+        `💾 [AgentManagement] Saved ${agentsArray.length} user-created agents to storage`
+      );
     } catch (error) {
       console.error('⚠️ [AgentManagement] Failed to save agents to storage:', error);
     }
@@ -161,7 +226,7 @@ export class AgentManagementService {
   private async loadVersionsFromDisk(): Promise<void> {
     try {
       // Get list of agent databases (each agent has its own database namespace)
-      const agentDatabases = await this.storageManager.list?.('agent-versions') || [];
+      const agentDatabases = (await this.storageManager.list?.('agent-versions')) || [];
 
       this.agentVersions.clear();
       for (const agentId of agentDatabases) {
@@ -170,20 +235,27 @@ export class AgentManagementService {
           const agentDbName = `agent-versions/${agentId}`;
 
           // Load metadata
-          const metadata = await this.storageManager.get<{agentId: string, currentVersion: number}>(agentDbName, 'metadata');
+          const metadata = await this.storageManager.get<{
+            agentId: string;
+            currentVersion: number;
+          }>(agentDbName, 'metadata');
           if (!metadata) continue;
 
           // Get all version keys for this agent
-          const versionKeys = await this.storageManager.list?.(agentDbName) || [];
+          const versionKeys = (await this.storageManager.list?.(agentDbName)) || [];
           const versions: AgentVersion[] = [];
 
           for (const versionKey of versionKeys) {
             if (versionKey.startsWith('v') && versionKey !== 'metadata') {
-              const versionData = await this.storageManager.get<AgentVersion>(agentDbName, versionKey);
+              const versionData = await this.storageManager.get<AgentVersion>(
+                agentDbName,
+                versionKey
+              );
               if (versionData) {
                 versions.push({
                   ...versionData,
-                  toolIdToAgentSpecificToolContext: versionData.toolIdToAgentSpecificToolContext || {},
+                  toolIdToAgentSpecificToolContext:
+                    versionData.toolIdToAgentSpecificToolContext || {},
                 });
               }
             }
@@ -195,16 +267,21 @@ export class AgentManagementService {
           const versionHistory: AgentVersionHistory = {
             agentId: metadata.agentId,
             versions,
-            currentVersion: metadata.currentVersion
+            currentVersion: metadata.currentVersion,
           };
 
           this.agentVersions.set(agentId, versionHistory);
         } catch (error) {
-          console.error(`⚠️ [AgentManagement] Failed to load versions for agent ${agentId}:`, error);
+          console.error(
+            `⚠️ [AgentManagement] Failed to load versions for agent ${agentId}:`,
+            error
+          );
         }
       }
 
-      console.log(`✅ [AgentManagement] Loaded ${agentDatabases.length} agent version histories from folder structure`);
+      console.log(
+        `✅ [AgentManagement] Loaded ${agentDatabases.length} agent version histories from folder structure`
+      );
     } catch (error) {
       console.error('⚠️ [AgentManagement] Failed to load versions from storage:', error);
     }
@@ -221,7 +298,7 @@ export class AgentManagementService {
         // Save metadata to agent-versions/<agent-id>/metadata
         const metadata = {
           agentId: history.agentId,
-          currentVersion: history.currentVersion
+          currentVersion: history.currentVersion,
         };
         await this.storageManager.put(agentDbName, 'metadata', metadata);
 
@@ -235,7 +312,9 @@ export class AgentManagementService {
         }
       }
 
-      console.log(`💾 [AgentManagement] Saved ${versionHistories.length} agent version histories to folder structure`);
+      console.log(
+        `💾 [AgentManagement] Saved ${versionHistories.length} agent version histories to folder structure`
+      );
     } catch (error) {
       console.error('⚠️ [AgentManagement] Failed to save versions to storage:', error);
     }
@@ -257,7 +336,11 @@ export class AgentManagementService {
     return maxVersion + 1;
   }
 
-  private createVersionFromAgent(agent: AgentConfig, changelog?: string, parentVersion?: number): AgentVersion {
+  private createVersionFromAgent(
+    agent: AgentConfig,
+    changelog?: string,
+    parentVersion?: number
+  ): AgentVersion {
     const now = new Date().toISOString();
     return {
       ...agent,
@@ -265,7 +348,7 @@ export class AgentManagementService {
       createdAt: agent.createdAt || now,
       changelog: changelog || 'Agent created',
       parentVersion: parentVersion,
-      createdBy: 'system' // TODO: Replace with actual user ID when auth context available
+      createdBy: 'system', // TODO: Replace with actual user ID when auth context available
     };
   }
 
@@ -276,7 +359,7 @@ export class AgentManagementService {
       versionHistory = {
         agentId: agentId,
         versions: [],
-        currentVersion: version.version || 1
+        currentVersion: version.version || 1,
       };
     }
 
@@ -292,7 +375,11 @@ export class AgentManagementService {
     await this.saveVersionsToDisk();
   }
 
-  compareAgentVersions(agentId: string, fromVersion: number, toVersion: number): AgentVersionDelta | null {
+  compareAgentVersions(
+    agentId: string,
+    fromVersion: number,
+    toVersion: number
+  ): AgentVersionDelta | null {
     const versionHistory = this.agentVersions.get(agentId);
     if (!versionHistory) return null;
 
@@ -302,14 +389,17 @@ export class AgentManagementService {
     if (!fromVersionAgent || !toVersionAgent) return null;
 
     const changes: VersionChange[] = [];
-    let added = 0, removed = 0, modified = 0, unchanged = 0;
+    let added = 0,
+      removed = 0,
+      modified = 0,
+      unchanged = 0;
 
     // Compare each field
     const fieldsToCompare: (keyof AgentConfig)[] = [
       'name',
       'systemPrompt',
       'toolIds',
-      'toolIdToAgentSpecificToolContext'
+      'toolIdToAgentSpecificToolContext',
     ];
 
     fieldsToCompare.forEach(field => {
@@ -329,7 +419,7 @@ export class AgentManagementService {
             field,
             type: 'added',
             newValue: addedTools,
-            description: `Added tools: ${addedTools.join(', ')}`
+            description: `Added tools: ${addedTools.join(', ')}`,
           });
           added += addedTools.length;
         }
@@ -339,7 +429,7 @@ export class AgentManagementService {
             field,
             type: 'removed',
             oldValue: removedTools,
-            description: `Removed tools: ${removedTools.join(', ')}`
+            description: `Removed tools: ${removedTools.join(', ')}`,
           });
           removed += removedTools.length;
         }
@@ -356,7 +446,7 @@ export class AgentManagementService {
             type: changeType,
             oldValue,
             newValue,
-            description: `${field} ${changeType}: ${oldValue || 'none'} → ${newValue || 'none'}`
+            description: `${field} ${changeType}: ${oldValue || 'none'} → ${newValue || 'none'}`,
           });
 
           if (changeType === 'added') added++;
@@ -372,7 +462,7 @@ export class AgentManagementService {
       fromVersion,
       toVersion,
       changes,
-      summary: { added, removed, modified, unchanged }
+      summary: { added, removed, modified, unchanged },
     };
   }
 
@@ -397,13 +487,13 @@ export class AgentManagementService {
           createdBy: 'system',
           changelog: 'Initial default agent configuration',
           // Spread agent properties directly since AgentVersion extends AgentConfig
-          ...agent
+          ...agent,
         };
 
         const versionHistory: AgentVersionHistory = {
           agentId: agent.id,
           versions: [initialVersion],
-          currentVersion: 1
+          currentVersion: 1,
         };
 
         this.agentVersions.set(agent.id, versionHistory);
@@ -435,12 +525,21 @@ export class AgentManagementService {
 
   // Get all agents (excludes hidden agents by default)
   async getAllAgents(includeHidden: boolean = false): Promise<AgentConfig[]> {
-    // Combine default agents with user-created agents
-    const userAgents = Array.from(this.userCreatedAgents.values());
-    const allAgents = [...DEFAULT_AGENTS, ...userAgents];
+    // Merge defaults with user-specific overrides; prefer overrides when IDs collide
+    const agentMap = new Map<string, AgentConfig>();
+    DEFAULT_AGENTS.forEach(agent => {
+      agentMap.set(agent.id, agent);
+    });
+    Array.from(this.userCreatedAgents.values()).forEach(agent => {
+      agentMap.set(agent.id, agent);
+    });
+
+    const mergedAgents = Array.from(agentMap.values());
 
     // Filter out hidden agents unless explicitly requested
-    const filteredAgents = includeHidden ? allAgents : allAgents.filter(agent => !agent.hidden);
+    const filteredAgents = includeHidden
+      ? mergedAgents
+      : mergedAgents.filter(agent => !agent.hidden);
 
     return filteredAgents.map(agent => ({
       ...agent,
@@ -452,38 +551,38 @@ export class AgentManagementService {
   async getAgent(agentId: string): Promise<AgentConfig | null> {
     const ephemeral = this.getEphemeralAgent(agentId);
     if (ephemeral) {
-      const agentWithContext = ({
+      const agentWithContext = {
         ...ephemeral,
         toolIdToAgentSpecificToolContext: ephemeral.toolIdToAgentSpecificToolContext || {},
-      });
+      };
       return agentWithContext;
     }
 
+    // Check for user-specific overrides (also covers default agents that were updated)
+    const persistedAgent = this.userCreatedAgents.get(agentId);
+    if (persistedAgent) {
+      const agentWithContext = {
+        ...persistedAgent,
+        toolIdToAgentSpecificToolContext: persistedAgent.toolIdToAgentSpecificToolContext || {},
+      };
+      return agentWithContext;
+    }
     const defaultAgent = this.getDefaultAgent(agentId);
     if (defaultAgent) {
-      const agent = ({
+      const agent = {
         ...defaultAgent,
         toolIdToAgentSpecificToolContext: defaultAgent.toolIdToAgentSpecificToolContext || {},
-      });
+      };
       return agent;
-    }
-    // Check user-created agents
-    const agent = this.userCreatedAgents.get(agentId);
-    if (agent) {
-      const agentWithContext = ({
-        ...agent,
-        toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
-      });
-      return agentWithContext;
     }
     return null;
   }
 
   registerEphemeralAgent(agentConfig: AgentConfig, options?: { ttlMs?: number }): AgentConfig {
-    const normalized: AgentConfig = ({
+    const normalized: AgentConfig = {
       ...agentConfig,
       toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext || {},
-    });
+    };
 
     const ttl = options?.ttlMs && options.ttlMs > 0 ? options.ttlMs : undefined;
     const expiresAt = ttl ? Date.now() + ttl : undefined;
@@ -542,10 +641,10 @@ export class AgentManagementService {
     // Find specific version
     const agentVersion = versionHistory.versions.find(v => v.version === versionNum);
     if (agentVersion) {
-      const agent = ({
+      const agent = {
         ...agentVersion,
         toolIdToAgentSpecificToolContext: agentVersion.toolIdToAgentSpecificToolContext || {},
-      });
+      };
       return agent;
     }
 
@@ -564,10 +663,10 @@ export class AgentManagementService {
 
     // Get the most recent version
     const latestVersion = versionHistory.versions[versionHistory.versions.length - 1];
-    const agent = ({
+    const agent = {
       ...latestVersion,
       toolIdToAgentSpecificToolContext: latestVersion.toolIdToAgentSpecificToolContext || {},
-    });
+    };
     return agent;
   }
 
@@ -589,7 +688,9 @@ export class AgentManagementService {
     }
 
     // Fallback to latest
-    console.warn(`⚠️ Version ${requestedVersion} not found for agent ${agentId}, resolving to latest`);
+    console.warn(
+      `⚠️ Version ${requestedVersion} not found for agent ${agentId}, resolving to latest`
+    );
     return String(versionHistory?.currentVersion || 'latest');
   }
 
@@ -605,10 +706,10 @@ export class AgentManagementService {
   private normalizeNameToId(name: string): string {
     return name
       .toLowerCase()
-      .replace(/\s+/g, '_')           // Replace spaces with underscores
-      .replace(/[^a-z0-9_-]/g, '')    // Remove non-alphanumeric except _ and -
-      .replace(/[-_]+/g, '_')         // Replace multiple _/- with single _
-      .replace(/^_+|_+$/g, '');       // Remove leading/trailing underscores
+      .replace(/\s+/g, '_') // Replace spaces with underscores
+      .replace(/[^a-z0-9_-]/g, '') // Remove non-alphanumeric except _ and -
+      .replace(/[-_]+/g, '_') // Replace multiple _/- with single _
+      .replace(/^_+|_+$/g, ''); // Remove leading/trailing underscores
   }
 
   /**
@@ -676,19 +777,21 @@ export class AgentManagementService {
     const uniqueName = await this.generateUniqueName(agentConfig.name);
 
     // Generate ID from name if not provided
-    const agentId = agentConfig.id || await this.generateUniqueIdFromName(uniqueName);
+    const agentId = agentConfig.id || (await this.generateUniqueIdFromName(uniqueName));
     const now = new Date().toISOString();
     const version = this.generateVersion(agentId);
+    const normalizedAssets = this.normalizeAgentAssets(agentConfig.assets);
 
-    const newAgent: AgentConfig = ({
+    const newAgent: AgentConfig = {
       ...agentConfig,
       id: agentId,
       name: uniqueName,
       toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext || {},
+      assets: normalizedAssets,
       version,
       createdAt: now,
       updatedAt: now,
-    });
+    };
 
     // Validate the agent configuration
     const validationResult = await this.validateAgentConfig(newAgent);
@@ -720,12 +823,20 @@ export class AgentManagementService {
     // Prevent editing of default agents, except for remote access configuration
     if (existingAgent.isDefault) {
       // Allow only remote access and publication-related updates for default agents
-      const allowedFields = ['remoteMcpEnabled', 'remoteChatEnabled', 'remoteAccessDomain', 'remoteAccessPublicKey', 'publicationStatus'];
+      const allowedFields = [
+        'remoteMcpEnabled',
+        'remoteChatEnabled',
+        'remoteAccessDomain',
+        'remoteAccessPublicKey',
+        'publicationStatus',
+      ];
       const updateKeys = Object.keys(updates);
       const hasDisallowedUpdates = updateKeys.some(key => !allowedFields.includes(key));
 
       if (hasDisallowedUpdates) {
-        throw new Error(`Cannot update default agent: ${agentId}. Only remote access configuration can be updated for default agents.`);
+        throw new Error(
+          `Cannot update default agent: ${agentId}. Only remote access configuration can be updated for default agents.`
+        );
       }
     }
 
@@ -744,21 +855,37 @@ export class AgentManagementService {
     const previousVersion = existingAgent.version;
     const newVersion = this.generateVersion(agentId);
     const now = new Date().toISOString();
+    const normalizedAssets =
+      updates.assets !== undefined
+        ? this.normalizeAgentAssets(updates.assets)
+        : this.normalizeAgentAssets(existingAgent.assets);
 
     // Apply updates while preserving the ID and updating version info
-    const updatedAgent: AgentConfig = ({
+    const updatedAgent: AgentConfig = {
       ...existingAgent,
       ...updates,
       id: agentId, // Always preserve the original ID
       version: newVersion,
       updatedAt: now,
       toolIdToAgentSpecificToolContext:
-        updates.toolIdToAgentSpecificToolContext ?? existingAgent.toolIdToAgentSpecificToolContext ?? {},
-    });
+        updates.toolIdToAgentSpecificToolContext ??
+        existingAgent.toolIdToAgentSpecificToolContext ??
+        {},
+      assets: normalizedAssets,
+    };
 
     // Skip validation for remote access only updates on default agents
-    const isRemoteAccessOnlyUpdate = existingAgent.isDefault &&
-      Object.keys(updates).every(key => ['remoteMcpEnabled', 'remoteChatEnabled', 'remoteAccessDomain', 'remoteAccessPublicKey', 'publicationStatus'].includes(key));
+    const isRemoteAccessOnlyUpdate =
+      existingAgent.isDefault &&
+      Object.keys(updates).every(key =>
+        [
+          'remoteMcpEnabled',
+          'remoteChatEnabled',
+          'remoteAccessDomain',
+          'remoteAccessPublicKey',
+          'publicationStatus',
+        ].includes(key)
+      );
 
     if (!isRemoteAccessOnlyUpdate) {
       // Validate the updated configuration
@@ -777,7 +904,7 @@ export class AgentManagementService {
       isDefaultAgent: existingAgent.isDefault,
       isRemoteAccessOnlyUpdate,
       isDefaultAgentWithAllowedUpdates,
-      updateKeys: Object.keys(updates)
+      updateKeys: Object.keys(updates),
     });
 
     if (isUserCreatedAgent || isDefaultAgentWithAllowedUpdates) {
@@ -792,10 +919,16 @@ export class AgentManagementService {
       await this.saveAgentsToDisk();
 
       if (isDefaultAgentWithAllowedUpdates) {
-        console.log(`🔧 [AGENT-MANAGEMENT] Default agent ${agentId} updated with allowed configuration changes and persisted to disk`);
+        console.log(
+          `🔧 [AGENT-MANAGEMENT] Default agent ${agentId} updated with allowed configuration changes and persisted to disk`
+        );
       }
     }
-    console.log('🔧 [AGENT-MANAGEMENT] Updated agent:', { agentId, updates: Object.keys(updates), newVersion });
+    console.log('🔧 [AGENT-MANAGEMENT] Updated agent:', {
+      agentId,
+      updates: Object.keys(updates),
+      newVersion,
+    });
 
     return updatedAgent;
   }
@@ -864,12 +997,24 @@ export class AgentManagementService {
       }
 
       if (invalidToolIds.length > 0) {
-        console.warn(`⚠️ [AGENT-VALIDATION] Removing invalid tool IDs from agent ${agentConfig.id || 'unknown'}:`, invalidToolIds.join(', '));
+        console.warn(
+          `⚠️ [AGENT-VALIDATION] Removing invalid tool IDs from agent ${agentConfig.id || 'unknown'}:`,
+          invalidToolIds.join(', ')
+        );
         // Auto-fix by removing invalid tools
         agentConfig.toolIds = validToolIds;
         warnings.push(`Removed invalid tool IDs: ${invalidToolIds.join(', ')}`);
       }
     }
+
+    const normalizedAssets = this.normalizeAgentAssets(agentConfig.assets);
+    if (
+      Array.isArray(agentConfig.assets) &&
+      normalizedAssets.length !== agentConfig.assets.length
+    ) {
+      warnings.push('Removed invalid or duplicate asset entries');
+    }
+    agentConfig.assets = normalizedAssets;
 
     if (agentConfig.startDirectory !== undefined) {
       if (typeof agentConfig.startDirectory !== 'string') {
@@ -879,43 +1024,66 @@ export class AgentManagementService {
       } else {
         const startDir = agentConfig.startDirectory.trim();
         const homeDir = require('os').homedir();
-        
+
         // Security validation: warn about sensitive directory usage
         if (startDir === homeDir) {
-          warnings.push('startDirectory set to home directory - this may expose personal files. Consider using a project-specific directory instead.');
-        } else if (startDir.startsWith(homeDir + '/') && !startDir.includes('/.aglit-ai/') && !startDir.includes('/Projects/')) {
-          warnings.push('startDirectory points to a subdirectory of home directory - ensure this is intentional and necessary.');
+          warnings.push(
+            'startDirectory set to home directory - this may expose personal files. Consider using a project-specific directory instead.'
+          );
+        } else if (
+          startDir.startsWith(homeDir + '/') &&
+          !startDir.includes('/.aglit-ai/') &&
+          !startDir.includes('/Projects/')
+        ) {
+          warnings.push(
+            'startDirectory points to a subdirectory of home directory - ensure this is intentional and necessary.'
+          );
         }
-        
+
         // Check for root or system directories
         const systemPaths = ['/', '/bin', '/usr', '/System', '/Library', '/Applications'];
-        if (systemPaths.some(sysPath => startDir === sysPath || startDir.startsWith(sysPath + '/'))) {
-          warnings.push('startDirectory points to a system directory - this may have security implications.');
+        if (
+          systemPaths.some(sysPath => startDir === sysPath || startDir.startsWith(sysPath + '/'))
+        ) {
+          warnings.push(
+            'startDirectory points to a system directory - this may have security implications.'
+          );
         }
       }
     }
 
     // Validate toolIdToAgentSpecificToolContext configuration
     if (agentConfig.toolIdToAgentSpecificToolContext) {
-      for (const [toolId, toolContext] of Object.entries(agentConfig.toolIdToAgentSpecificToolContext)) {
+      for (const [toolId, toolContext] of Object.entries(
+        agentConfig.toolIdToAgentSpecificToolContext
+      )) {
         if (!agentConfig.toolIds.includes(toolId as any)) {
-          warnings.push(`toolIdToAgentSpecificToolContext contains tool '${toolId}' not in toolIds`);
+          warnings.push(
+            `toolIdToAgentSpecificToolContext contains tool '${toolId}' not in toolIds`
+          );
         }
 
         if (toolContext) {
           // Validate custom description
           if (toolContext.customDescription && typeof toolContext.customDescription !== 'string') {
-            errors.push(`toolIdToAgentSpecificToolContext.${toolId}.customDescription must be string`);
+            errors.push(
+              `toolIdToAgentSpecificToolContext.${toolId}.customDescription must be string`
+            );
           }
 
           // Validate auto-execute setting
-          if (toolContext.autoExecute !== undefined && typeof toolContext.autoExecute !== 'boolean') {
+          if (
+            toolContext.autoExecute !== undefined &&
+            typeof toolContext.autoExecute !== 'boolean'
+          ) {
             errors.push(`toolIdToAgentSpecificToolContext.${toolId}.autoExecute must be boolean`);
           }
 
           // Validate security settings
           if (toolContext.securitySettings && typeof toolContext.securitySettings !== 'object') {
-            errors.push(`toolIdToAgentSpecificToolContext.${toolId}.securitySettings must be object`);
+            errors.push(
+              `toolIdToAgentSpecificToolContext.${toolId}.securitySettings must be object`
+            );
           }
         }
       }
@@ -925,13 +1093,13 @@ export class AgentManagementService {
       agentId: agentConfig.id,
       isValid: errors.length === 0,
       errorCount: errors.length,
-      warningCount: warnings.length
+      warningCount: warnings.length,
     });
 
     return {
       isValid: errors.length === 0,
       errors,
-      warnings
+      warnings,
     };
   }
 
@@ -945,7 +1113,7 @@ export class AgentManagementService {
       // Handle case where params might be undefined
       if (!params) {
         return res.status(400).json({
-          error: 'Invalid request format: params is required in MCP format'
+          error: 'Invalid request format: params is required in MCP format',
         });
       }
 
@@ -965,20 +1133,23 @@ export class AgentManagementService {
       }
       const progressToken = _meta.progressToken; // MCP progress token for notifications
       const requestToolContext = this.extractToolContext(_meta) || {};
-      const sessionIdFromConversationMeta = typeof _meta.conversationSessionId === 'string'
-        ? _meta.conversationSessionId
-        : undefined;
+      const sessionIdFromConversationMeta =
+        typeof _meta.conversationSessionId === 'string' ? _meta.conversationSessionId : undefined;
       const sessionIdFromMeta = typeof _meta.sessionId === 'string' ? _meta.sessionId : undefined;
-      const sessionIdFromParamsContext = typeof params?.context?.sessionId === 'string' ? params.context.sessionId : undefined;
-      const sessionIdFromBodyContext = typeof (req.body as any)?.context?.sessionId === 'string' ? (req.body as any).context.sessionId : undefined;
+      const sessionIdFromParamsContext =
+        typeof params?.context?.sessionId === 'string' ? params.context.sessionId : undefined;
+      const sessionIdFromBodyContext =
+        typeof (req.body as any)?.context?.sessionId === 'string'
+          ? (req.body as any).context.sessionId
+          : undefined;
       const conversationSessionId = sessionIdFromConversationMeta || sessionIdFromMeta;
 
-      let requestSessionId = conversationSessionId
-        || sessionIdFromParamsContext
-        || sessionIdFromBodyContext;
+      let requestSessionId =
+        conversationSessionId || sessionIdFromParamsContext || sessionIdFromBodyContext;
 
       if (!requestSessionId) {
-        const sessionPathHint = typeof _meta.sessionPath === 'string' ? _meta.sessionPath.trim() : '';
+        const sessionPathHint =
+          typeof _meta.sessionPath === 'string' ? _meta.sessionPath.trim() : '';
         if (sessionPathHint) {
           const normalized = path.basename(sessionPathHint);
           if (normalized && normalized !== '.' && normalized !== '..') {
@@ -993,8 +1164,8 @@ export class AgentManagementService {
           id: req.body.id || null,
           error: {
             code: -32602,
-            message: 'Tool name is required'
-          }
+            message: 'Tool name is required',
+          },
         };
         res.status(400).json(errorResponse);
         return;
@@ -1013,8 +1184,8 @@ export class AgentManagementService {
           id: req.body.id || null,
           error: {
             code: -32001,
-            message: `Agent${versionInfo} not found`
-          }
+            message: `Agent${versionInfo} not found`,
+          },
         };
         res.status(404).json(errorResponse);
         return;
@@ -1032,8 +1203,8 @@ export class AgentManagementService {
           id: req.body.id || null,
           error: {
             code: -32000,
-            message: `Tool not found: ${toolName}`
-          }
+            message: `Tool not found: ${toolName}`,
+          },
         };
         res.status(404).json(errorResponse);
         return;
@@ -1043,7 +1214,8 @@ export class AgentManagementService {
       const stableId = tool.id;
 
       // Check if tool is in agent's static configuration (bypass for root-agent)
-      const hasStaticAccess = agenttoolIds.includes(stableId as ToolId) || agentId === ROOT_AGENT_ID;
+      const hasStaticAccess =
+        agenttoolIds.includes(stableId as ToolId) || agentId === ROOT_AGENT_ID;
 
       if (!hasStaticAccess) {
         const errorResponse = {
@@ -1052,8 +1224,8 @@ export class AgentManagementService {
           error: {
             code: -32003,
             message: `Agent ${agentId} does not have access to tool: ${toolName} (stable ID: ${stableId})`,
-            data: { availableTools: agenttoolIds }
-          }
+            data: { availableTools: agenttoolIds },
+          },
         };
         res.status(403).json(errorResponse);
         return;
@@ -1067,15 +1239,21 @@ export class AgentManagementService {
       requestSessionId = effectiveSessionId;
 
       if (effectiveSessionId) {
-        const agentSessionsPath = path.join(os.homedir(), '.aglit-ai', 'agents', agentId, 'sessions');
+        const agentSessionsPath = path.join(
+          os.homedir(),
+          '.aglit-ai',
+          'agents',
+          agentId,
+          'sessions'
+        );
         sessionPath = path.join(agentSessionsPath, effectiveSessionId);
       } else {
-        const conversationSessionPathHint = typeof _meta?.conversationSessionPath === 'string'
-          ? _meta.conversationSessionPath.trim()
-          : '';
-        const sessionPathFromMeta = typeof _meta?.sessionPath === 'string'
-          ? _meta.sessionPath.trim()
-          : '';
+        const conversationSessionPathHint =
+          typeof _meta?.conversationSessionPath === 'string'
+            ? _meta.conversationSessionPath.trim()
+            : '';
+        const sessionPathFromMeta =
+          typeof _meta?.sessionPath === 'string' ? _meta.sessionPath.trim() : '';
 
         if (conversationSessionPathHint) {
           sessionPath = conversationSessionPathHint;
@@ -1084,9 +1262,10 @@ export class AgentManagementService {
         }
       }
 
-      const effectiveContext = typeof params.context === 'object' && params.context !== null
-        ? (params.context as Record<string, any>)
-        : {};
+      const effectiveContext =
+        typeof params.context === 'object' && params.context !== null
+          ? (params.context as Record<string, any>)
+          : {};
       effectiveContext.agentId = agentId;
       if (effectiveSessionId) {
         effectiveContext.sessionId = effectiveSessionId;
@@ -1102,7 +1281,7 @@ export class AgentManagementService {
         res.writeHead(200, {
           'Content-Type': 'text/event-stream',
           'Cache-Control': 'no-cache',
-          'Connection': 'keep-alive',
+          Connection: 'keep-alive',
           'Access-Control-Allow-Origin': '*',
           'Access-Control-Allow-Headers': 'Cache-Control',
         });
@@ -1118,7 +1297,7 @@ export class AgentManagementService {
             sessionId: requestSessionId,
             sessionPath,
             requestedAt: new Date().toISOString(),
-            status: 'pending'
+            status: 'pending',
           };
 
           if (sessionPath) {
@@ -1131,30 +1310,41 @@ export class AgentManagementService {
           if (requestSessionId) {
             const emitted = emitEventToSession(requestSessionId, {
               type: 'paused_action_created',
-              data: pausedAction
+              data: pausedAction,
             });
             if (!emitted) {
-              console.warn('⚠️ [AgentManagementService] Failed to emit paused action event to session:', requestSessionId);
+              console.warn(
+                '⚠️ [AgentManagementService] Failed to emit paused action event to session:',
+                requestSessionId
+              );
             }
 
             const killed = killProcessBySessionId(requestSessionId);
             if (!killed) {
-              console.warn('⚠️ [AgentManagementService] Failed to terminate CLI process for approval pause:', {
-                agentId,
-                sessionId: requestSessionId
-              });
+              console.warn(
+                '⚠️ [AgentManagementService] Failed to terminate CLI process for approval pause:',
+                {
+                  agentId,
+                  sessionId: requestSessionId,
+                }
+              );
             }
           }
 
-          console.log('⏸️ [AgentManagementService] Tool execution paused pending approval (stream):', {
-            toolName,
-            agentId,
-            sessionId: requestSessionId,
-            toolExecutionId: pendingEntry.toolExecutionId
-          });
+          console.log(
+            '⏸️ [AgentManagementService] Tool execution paused pending approval (stream):',
+            {
+              toolName,
+              agentId,
+              sessionId: requestSessionId,
+              toolExecutionId: pendingEntry.toolExecutionId,
+            }
+          );
 
           // Notify SSE client that execution is paused awaiting approval
-          res.write(`data: ${JSON.stringify({ type: 'paused_action_created', data: pausedAction })}\n\n`);
+          res.write(
+            `data: ${JSON.stringify({ type: 'paused_action_created', data: pausedAction })}\n\n`
+          );
           res.end();
           return;
         }
@@ -1162,7 +1352,7 @@ export class AgentManagementService {
         try {
           // Execute tool with streaming callback using typed method
           const result = await toolsProviderService.executeTool(
-            toolName,  // Use toolName which is the full tool ID
+            toolName, // Use toolName which is the full tool ID
             args,
             {
               agentId,
@@ -1179,14 +1369,16 @@ export class AgentManagementService {
                     method: 'notifications/progress',
                     params: {
                       progressToken,
-                      progress: data?.progress ?? ((data?.completedFiles || 0) / (data?.totalFiles || 1)) * 100,
+                      progress:
+                        data?.progress ??
+                        ((data?.completedFiles || 0) / (data?.totalFiles || 1)) * 100,
                       total: data?.totalFiles || 100,
-                      message: data?.status || data?.message || `${type}: Processing...`
-                    }
+                      message: data?.status || data?.message || `${type}: Processing...`,
+                    },
                   };
                   res.write(`data: ${JSON.stringify(progressNotification)}\n\n`);
                 }
-              }
+              },
             }
           );
 
@@ -1196,21 +1388,20 @@ export class AgentManagementService {
           const finalResponse: JSONRPCResponse = {
             jsonrpc: '2.0',
             id: req.body.id || null,
-            result: mcpResult
+            result: mcpResult,
           };
 
           // Send final JSON-RPC response in SSE format
           res.write(`data: ${JSON.stringify(finalResponse)}\n\n`);
           res.end();
-
         } catch (error: any) {
           const errorResponse = {
             jsonrpc: '2.0',
             id: req.body.id || null,
             error: {
               code: -32000,
-              message: error.message || 'Tool execution failed'
-            }
+              message: error.message || 'Tool execution failed',
+            },
           };
           // Send final JSON-RPC error response in SSE format
           res.write(`data: ${JSON.stringify(errorResponse)}\n\n`);
@@ -1228,7 +1419,7 @@ export class AgentManagementService {
             sessionId: requestSessionId,
             sessionPath,
             requestedAt: new Date().toISOString(),
-            status: 'pending'
+            status: 'pending',
           };
 
           if (sessionPath) {
@@ -1241,18 +1432,24 @@ export class AgentManagementService {
           if (requestSessionId) {
             const emitted = emitEventToSession(requestSessionId, {
               type: 'paused_action_created',
-              data: pausedAction
+              data: pausedAction,
             });
             if (!emitted) {
-              console.warn('⚠️ [AgentManagementService] Failed to emit paused action event to session:', requestSessionId);
+              console.warn(
+                '⚠️ [AgentManagementService] Failed to emit paused action event to session:',
+                requestSessionId
+              );
             }
 
             const killed = killProcessBySessionId(requestSessionId);
             if (!killed) {
-              console.warn('⚠️ [AgentManagementService] Failed to terminate CLI process for approval pause:', {
-                agentId,
-                sessionId: requestSessionId
-              });
+              console.warn(
+                '⚠️ [AgentManagementService] Failed to terminate CLI process for approval pause:',
+                {
+                  agentId,
+                  sessionId: requestSessionId,
+                }
+              );
             }
           }
 
@@ -1260,7 +1457,7 @@ export class AgentManagementService {
             toolName,
             agentId,
             sessionId: requestSessionId,
-            toolExecutionId: pendingEntry.toolExecutionId
+            toolExecutionId: pendingEntry.toolExecutionId,
           });
 
           const pendingResponse: JSONRPCResponse = {
@@ -1276,10 +1473,10 @@ export class AgentManagementService {
                 requestedAt: pendingEntry.requestedAt,
                 toolExecutionId: pendingEntry.toolExecutionId,
                 arguments: args,
-                resolvedToolId
+                resolvedToolId,
               },
-              pausedAction
-            }
+              pausedAction,
+            },
           };
 
           res.status(202).json(pendingResponse);
@@ -1288,12 +1485,12 @@ export class AgentManagementService {
 
         // Non-streaming execution using typed method
         const result = await toolsProviderService.executeTool(
-          toolName,  // Use toolName which is the full tool ID
+          toolName, // Use toolName which is the full tool ID
           args,
           {
             agentId,
             toolContext: requestToolContext,
-            sessionId: requestSessionId
+            sessionId: requestSessionId,
           }
         );
 
@@ -1307,16 +1504,19 @@ export class AgentManagementService {
           hasMeta: !!_meta,
           requestSessionId,
           sessionPath,
-          willLog: !!sessionPath
+          willLog: !!sessionPath,
         });
         if (sessionPath) {
           await this.logToolExecution(agentId, toolName, args, mcpResult, sessionPath);
         } else {
-          console.warn('⚠️ [AgentManagementService] Missing session path for tool logging (non-streaming).', {
-            agentId,
-            toolName,
-            sessionId: requestSessionId
-          });
+          console.warn(
+            '⚠️ [AgentManagementService] Missing session path for tool logging (non-streaming).',
+            {
+              agentId,
+              toolName,
+              sessionId: requestSessionId,
+            }
+          );
         }
 
         // updatedContext handling removed - no longer needed in _meta response
@@ -1324,12 +1524,11 @@ export class AgentManagementService {
         const response: JSONRPCResponse = {
           jsonrpc: '2.0',
           id: req.body.id || null,
-          result: mcpResult
+          result: mcpResult,
         };
 
         res.json(response);
       }
-
     } catch (error: any) {
       console.error('Execute tool error:', error);
 
@@ -1349,9 +1548,9 @@ export class AgentManagementService {
             data: {
               requiredScope: scopeError.requiredScope,
               providerId: scopeError.providerId,
-              authUrl: scopeError.authUrl
-            }
-          }
+              authUrl: scopeError.authUrl,
+            },
+          },
         };
         res.status(200).json(errorResponse);
         return;
@@ -1362,8 +1561,8 @@ export class AgentManagementService {
         id: req.body.id || null,
         error: {
           code: -32000,
-          message: error instanceof Error ? error.message : 'Failed to execute tool'
-        }
+          message: error instanceof Error ? error.message : 'Failed to execute tool',
+        },
       };
       res.status(500).json(errorResponse);
     }
@@ -1385,13 +1584,15 @@ export class AgentManagementService {
     return false;
   }
 
-  private toolRequiresApproval(agentConfig: AgentConfig, tool: ProviderTool, requestedToolName: string): boolean {
-    const contexts: Record<string, AgentToolContext | undefined> = agentConfig.toolIdToAgentSpecificToolContext || {};
+  private toolRequiresApproval(
+    agentConfig: AgentConfig,
+    tool: ProviderTool,
+    requestedToolName: string
+  ): boolean {
+    const contexts: Record<string, AgentToolContext | undefined> =
+      agentConfig.toolIdToAgentSpecificToolContext || {};
 
-    const override =
-      contexts[tool.id] ||
-      contexts[tool.name || ''] ||
-      contexts[requestedToolName];
+    const override = contexts[tool.id] || contexts[tool.name || ''] || contexts[requestedToolName];
 
     if (override && typeof override.autoExecute === 'boolean') {
       return override.autoExecute === false;
@@ -1416,7 +1617,7 @@ export class AgentManagementService {
         name: agent.name || agent.id,
         userId,
         systemPrompt: agent.systemPrompt,
-        tools: agent.toolIds || []
+        tools: agent.toolIds || [],
       }));
 
       res.json({ agents });
@@ -1465,14 +1666,15 @@ export class AgentManagementService {
       }
 
       // Create log entry matching conversation.jsonl format (same as Bash tools)
-      const toolUseId = options?.toolExecutionId
-        || `mcp-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
+      const toolUseId =
+        options?.toolExecutionId ||
+        `mcp-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
       const metadata = {
         provider: 'mcp',
         agentId: agentId,
         mode: 'one-shot',
         ...(options?.approvalStatus ? { approvalStatus: options.approvalStatus } : {}),
-        ...(options?.message ? { message: options.message } : {})
+        ...(options?.message ? { message: options.message } : {}),
       };
 
       const toolLogEntry = {
@@ -1483,7 +1685,7 @@ export class AgentManagementService {
         arguments: args,
         is_error: result?.isError || false,
         timestamp: new Date().toISOString(),
-        metadata
+        metadata,
       };
 
       // Append to conversation.jsonl
@@ -1497,19 +1699,22 @@ export class AgentManagementService {
         fs.mkdirSync(toolUseDir, { recursive: true });
       }
 
-      const timestamp = new Date().toISOString().replace(/:/g, '-').replace(/\.\d+Z$/, 'Z');
+      const timestamp = new Date()
+        .toISOString()
+        .replace(/:/g, '-')
+        .replace(/\.\d+Z$/, 'Z');
       const toolFileName = `${timestamp}_${toolLogEntry.tool_use_id}.json`;
       const toolFilePath = path.join(toolUseDir, toolFileName);
 
       const toolFileData = {
         request: {
           toolName: toolName,
-          arguments: args
+          arguments: args,
         },
         response: resultContent,
         isError: result?.isError || false,
         timestamp: new Date().toISOString(),
-        metadata: toolLogEntry.metadata
+        metadata: toolLogEntry.metadata,
       };
 
       fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
@@ -1547,8 +1752,8 @@ export class AgentManagementService {
           provider: 'mcp',
           agentId,
           mode: 'one-shot',
-          approvalStatus: pendingEntry.status
-        }
+          approvalStatus: pendingEntry.status,
+        },
       };
 
       fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
@@ -1565,19 +1770,21 @@ export class AgentManagementService {
       const toolFileData = {
         request: {
           toolName,
-          arguments: args
+          arguments: args,
         },
         response: {
           status: 'pending_approval',
-          approvalRequired: true
+          approvalRequired: true,
         },
         isError: false,
         approvalRequired: true,
-        metadata: pendingEntry
+        metadata: pendingEntry,
       };
 
       fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
-      console.log(`📝 [AgentManagementService] Logged pending approval to tool-use: ${toolFileName}`);
+      console.log(
+        `📝 [AgentManagementService] Logged pending approval to tool-use: ${toolFileName}`
+      );
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to log pending approval:', error);
     }
@@ -1586,7 +1793,7 @@ export class AgentManagementService {
   async approvePendingTool(agentId: string, toolExecutionId: string): Promise<CallToolResult> {
     const entry = consumePendingApproval(toolExecutionId, {
       status: 'approved',
-      resolvedAt: new Date().toISOString()
+      resolvedAt: new Date().toISOString(),
     });
     if (!entry || entry.agentId !== agentId) {
       throw new Error(`Pending approval not found for toolExecutionId ${toolExecutionId}`);
@@ -1597,12 +1804,15 @@ export class AgentManagementService {
 
     const pausedAction = toSessionPausedAction(entry);
 
-    console.log('▶️ [AgentManagementService] Paused action approved, executing tool in background:', {
-      toolExecutionId,
-      agentId,
-      sessionId,
-      toolName: resolvedToolId
-    });
+    console.log(
+      '▶️ [AgentManagementService] Paused action approved, executing tool in background:',
+      {
+        toolExecutionId,
+        agentId,
+        sessionId,
+        toolName: resolvedToolId,
+      }
+    );
 
     // Execute tool asynchronously in background - don't block the approval response
     void (async () => {
@@ -1610,20 +1820,20 @@ export class AgentManagementService {
         const result = await toolsProviderService.executeTool(resolvedToolId, toolArgs, {
           agentId,
           sessionId,
-          toolContext: { autoExecute: true }
+          toolContext: { autoExecute: true },
         });
 
         if (sessionPath) {
           await this.logToolExecution(agentId, resolvedToolId, toolArgs, result, sessionPath, {
             toolExecutionId,
             approvalStatus: 'approved',
-            message: entry.message
+            message: entry.message,
           });
         }
 
         console.log('✅ [AgentManagementService] Tool execution completed:', {
           toolExecutionId,
-          toolName: resolvedToolId
+          toolName: resolvedToolId,
         });
 
         if (sessionId) {
@@ -1631,8 +1841,8 @@ export class AgentManagementService {
             type: 'paused_action_resolved',
             data: {
               action: pausedAction,
-              result
-            }
+              result,
+            },
           });
         }
       } catch (error) {
@@ -1645,16 +1855,23 @@ export class AgentManagementService {
             content: [
               {
                 type: 'text' as const,
-                text: `Error: ${errorMessage}`
-              }
-            ]
+                text: `Error: ${errorMessage}`,
+              },
+            ],
           };
 
-          await this.logToolExecution(agentId, resolvedToolId, toolArgs, failureResult, sessionPath, {
-            toolExecutionId,
-            approvalStatus: 'approved',
-            message: entry.message ?? `Error: ${errorMessage}`
-          });
+          await this.logToolExecution(
+            agentId,
+            resolvedToolId,
+            toolArgs,
+            failureResult,
+            sessionPath,
+            {
+              toolExecutionId,
+              approvalStatus: 'approved',
+              message: entry.message ?? `Error: ${errorMessage}`,
+            }
+          );
         }
 
         if (sessionId) {
@@ -1664,9 +1881,9 @@ export class AgentManagementService {
               action: pausedAction,
               result: {
                 content: [{ type: 'text' as const, text: `Error: ${errorMessage}` }],
-                isError: true
-              }
-            }
+                isError: true,
+              },
+            },
           });
         }
       }
@@ -1674,15 +1891,19 @@ export class AgentManagementService {
 
     // Return immediately with a placeholder result
     return {
-      content: [{ type: 'text' as const, text: 'Tool execution started in background...' }]
+      content: [{ type: 'text' as const, text: 'Tool execution started in background...' }],
     };
   }
 
-  async rejectPendingTool(agentId: string, toolExecutionId: string, reason?: string): Promise<void> {
+  async rejectPendingTool(
+    agentId: string,
+    toolExecutionId: string,
+    reason?: string
+  ): Promise<void> {
     const entry = consumePendingApproval(toolExecutionId, {
       status: 'rejected',
       resolvedAt: new Date().toISOString(),
-      message: reason
+      message: reason,
     });
     if (!entry || entry.agentId !== agentId) {
       throw new Error(`Pending approval not found for toolExecutionId ${toolExecutionId}`);
@@ -1691,12 +1912,18 @@ export class AgentManagementService {
     const { resolvedToolId, arguments: toolArgs, sessionId, sessionPath, requestedAt } = entry;
 
     if (sessionPath) {
-      await this.logToolRejection(agentId, resolvedToolId, toolArgs, {
-        toolExecutionId,
-        rejectedAt: new Date().toISOString(),
-        requestedAt,
-        reason
-      }, sessionPath);
+      await this.logToolRejection(
+        agentId,
+        resolvedToolId,
+        toolArgs,
+        {
+          toolExecutionId,
+          rejectedAt: new Date().toISOString(),
+          requestedAt,
+          reason,
+        },
+        sessionPath
+      );
     }
 
     const pausedAction = toSessionPausedAction(entry);
@@ -1706,7 +1933,7 @@ export class AgentManagementService {
       agentId,
       sessionId,
       toolName: resolvedToolId,
-      reason: reason || 'User rejected the request.'
+      reason: reason || 'User rejected the request.',
     });
 
     if (sessionId) {
@@ -1714,8 +1941,8 @@ export class AgentManagementService {
         type: 'paused_action_resolved',
         data: {
           action: pausedAction,
-          reason: reason || 'User rejected the request.'
-        }
+          reason: reason || 'User rejected the request.',
+        },
       });
     }
   }
@@ -1751,8 +1978,8 @@ export class AgentManagementService {
           agentId,
           mode: 'one-shot',
           approvalStatus: 'rejected',
-          reason: rejection.reason
-        }
+          reason: rejection.reason,
+        },
       };
 
       fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
@@ -1769,19 +1996,19 @@ export class AgentManagementService {
       const toolFileData = {
         request: {
           toolName,
-          arguments: args
+          arguments: args,
         },
         response: {
           status: 'rejected',
           approvalRequired: true,
-          reason: rejection.reason || 'User rejected the request.'
+          reason: rejection.reason || 'User rejected the request.',
         },
         isError: true,
         metadata: {
           agentId,
           rejectedAt: rejection.rejectedAt,
-          requestedAt: rejection.requestedAt
-        }
+          requestedAt: rejection.requestedAt,
+        },
       };
 
       fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');

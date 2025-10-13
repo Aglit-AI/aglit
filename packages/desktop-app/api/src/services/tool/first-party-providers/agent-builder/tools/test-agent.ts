@@ -4,6 +4,7 @@ import { EventEmitter } from 'events';
 import { createProviderInvocationRouter } from '../../../../../routers/provider-invocation-router';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
+import { buildSystemPromptWithAssets } from '../../../../agent/agent-asset-utils';
 
 type ProviderOption = 'codex' | 'claude';
 
@@ -33,7 +34,9 @@ interface ParsedEvent {
 }
 
 export class TestAgentTool extends BaseAgentBuilderTool {
-  private cachedExecuteHandler: ((req: any, res: any, next: (err?: any) => void) => Promise<void> | void) | null = null;
+  private cachedExecuteHandler:
+    | ((req: any, res: any, next: (err?: any) => void) => Promise<void> | void)
+    | null = null;
 
   get id(): string {
     return '1p_agent_builder_test_agent';
@@ -69,42 +72,44 @@ export class TestAgentTool extends BaseAgentBuilderTool {
       properties: {
         agentId: {
           type: 'string',
-          description: 'Existing agent ID to test'
+          description: 'Existing agent ID to test',
         },
         agentConfig: {
           type: 'object',
-          description: 'Full agent configuration to test without persisting'
+          description: 'Full agent configuration to test without persisting',
         },
         updates: {
           type: 'object',
-          description: 'Partial updates to apply on top of the referenced agent before testing'
+          description: 'Partial updates to apply on top of the referenced agent before testing',
         },
         prompts: {
           type: 'array',
-          description: 'Explicit list of prompts to test. Defaults to example phrases on the agent.',
-          items: { type: 'string' }
+          description:
+            'Explicit list of prompts to test. Defaults to example phrases on the agent.',
+          items: { type: 'string' },
         },
         provider: {
           type: 'string',
           enum: ['codex', 'claude'],
-          description: 'Provider to run the test against (defaults to codex).'
+          description: 'Provider to run the test against (defaults to codex).',
         },
         sessionId: {
           type: 'string',
-          description: 'Optional session ID to reuse. A new session is generated when omitted.'
+          description: 'Optional session ID to reuse. A new session is generated when omitted.',
         },
         maxPrompts: {
           type: 'number',
           minimum: 1,
           maximum: 5,
-          description: 'Maximum number of prompts to execute (defaults to 1).'
+          description: 'Maximum number of prompts to execute (defaults to 1).',
         },
         waitSeconds: {
           type: 'number',
           minimum: 10,
-          description: 'Suggest how long the LLM should sleep before checking results (defaults to 45 seconds).'
-        }
-      }
+          description:
+            'Suggest how long the LLM should sleep before checking results (defaults to 45 seconds).',
+        },
+      },
     };
   }
 
@@ -120,13 +125,16 @@ export class TestAgentTool extends BaseAgentBuilderTool {
         exitCode: { type: 'number' },
         duration: { type: 'number' },
         outputPreview: { type: 'string' },
-        events: { type: 'array', items: { type: 'object' } }
+        events: { type: 'array', items: { type: 'object' } },
       },
-      required: ['success', 'agentId', 'sessionId', 'provider', 'promptsTested']
+      required: ['success', 'agentId', 'sessionId', 'provider', 'promptsTested'],
     };
   }
 
-  async execute(rawArgs: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    rawArgs: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       const args = rawArgs as TestAgentArgs;
 
@@ -144,11 +152,13 @@ export class TestAgentTool extends BaseAgentBuilderTool {
         provider,
         waitSeconds,
         sessionId: requestedSessionId,
-        agentName
+        agentName,
       } = agentResolution;
 
       if (!prompts.length) {
-        return this.createErrorResult('No prompts available to test. Provide prompts explicitly or add example phrases to the agent.');
+        return this.createErrorResult(
+          'No prompts available to test. Provide prompts explicitly or add example phrases to the agent.'
+        );
       }
 
       const promptsToRun = prompts.slice(0, agentResolution.maxPrompts);
@@ -162,7 +172,7 @@ export class TestAgentTool extends BaseAgentBuilderTool {
         for (const prompt of promptsToRun) {
           this.emitStreamUpdate(context, 'agent_test:start_prompt', {
             agentId,
-            prompt
+            prompt,
           });
 
           const run = await this.runOneShot(agentId, provider, prompt, requestedSessionId, context);
@@ -180,7 +190,7 @@ export class TestAgentTool extends BaseAgentBuilderTool {
             agentId,
             prompt,
             exitCode: run.exitCode,
-            duration: run.duration
+            duration: run.duration,
           });
         }
       } finally {
@@ -211,31 +221,37 @@ export class TestAgentTool extends BaseAgentBuilderTool {
         exitCode: exitCode ?? null,
         duration: duration ?? null,
         outputPreview,
-        events: results
+        events: results,
       };
 
       this.emitStreamUpdate(context, 'agent_test:completed', resultPayload);
 
-      return this.createSuccessResult(
-        resultPayload,
-        messageLines.join('\n')
-      );
+      return this.createSuccessResult(resultPayload, messageLines.join('\n'));
     } catch (error) {
       this.emitStreamUpdate(context, 'agent_test:error', {
-        message: error instanceof Error ? error.message : String(error)
+        message: error instanceof Error ? error.message : String(error),
       });
-      return this.createErrorResult(`Failed to test agent: ${error instanceof Error ? error.message : String(error)}`);
+      return this.createErrorResult(
+        `Failed to test agent: ${error instanceof Error ? error.message : String(error)}`
+      );
     }
   }
 
-  private getExecuteOneShotHandler(): (req: any, res: any, next: (err?: any) => void) => Promise<void> | void {
+  private getExecuteOneShotHandler(): (
+    req: any,
+    res: any,
+    next: (err?: any) => void
+  ) => Promise<void> | void {
     if (this.cachedExecuteHandler) {
       return this.cachedExecuteHandler;
     }
 
-    const router = createProviderInvocationRouter({
-      agentManagementService: this.agentManagementService,
-    }, { prefix: 'provider-invocations' });
+    const router = createProviderInvocationRouter(
+      {
+        agentManagementService: this.agentManagementService,
+      },
+      { prefix: 'provider-invocations' }
+    );
 
     const stack: any[] = (router as any)?.stack || [];
     const layer = stack.find(entry => entry?.route?.path === '/:agentId/stream');
@@ -249,7 +265,11 @@ export class TestAgentTool extends BaseAgentBuilderTool {
     }
 
     this.cachedExecuteHandler = handler.handle;
-    return this.cachedExecuteHandler as (req: any, res: any, next: (err?: any) => void) => Promise<void> | void;
+    return this.cachedExecuteHandler as (
+      req: any,
+      res: any,
+      next: (err?: any) => void
+    ) => Promise<void> | void;
   }
 
   private async resolveAgentPayload(args: TestAgentArgs) {
@@ -261,7 +281,7 @@ export class TestAgentTool extends BaseAgentBuilderTool {
       provider = 'codex',
       sessionId,
       maxPrompts = 1,
-      waitSeconds
+      waitSeconds,
     } = args;
 
     const resolvedProvider: ProviderOption = provider === 'claude' ? 'claude' : 'codex';
@@ -293,7 +313,10 @@ export class TestAgentTool extends BaseAgentBuilderTool {
     }
 
     if (!resolvedConfig) {
-      return { isError: true as const, error: 'Unable to resolve agent configuration for testing.' };
+      return {
+        isError: true as const,
+        error: 'Unable to resolve agent configuration for testing.',
+      };
     }
 
     const collectedPrompts = this.collectPrompts(prompts, resolvedConfig);
@@ -310,7 +333,7 @@ export class TestAgentTool extends BaseAgentBuilderTool {
       sessionId,
       agentName: resolvedConfig.name || resolvedConfig.id,
       maxPrompts: Math.max(1, Math.min(maxPrompts || 1, collectedPrompts.length)),
-      waitSeconds
+      waitSeconds,
     };
   }
 
@@ -319,10 +342,10 @@ export class TestAgentTool extends BaseAgentBuilderTool {
       ...agentConfig,
       id: agentConfig.id,
       name: agentConfig.name || agentConfig.id || `agent-${randomUUID()}`,
-      systemPrompt: agentConfig.systemPrompt || agentConfig.description || '',
+      systemPrompt: buildSystemPromptWithAssets(agentConfig) || agentConfig.description || '',
       toolIds: Array.isArray(agentConfig.toolIds) ? agentConfig.toolIds.slice() : [],
       toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext || {},
-      examplePhrases: agentConfig.examplePhrases || []
+      examplePhrases: agentConfig.examplePhrases || [],
     } as AgentConfig;
 
     if (!cloned.systemPrompt || cloned.systemPrompt.trim().length === 0) {
@@ -334,7 +357,7 @@ export class TestAgentTool extends BaseAgentBuilderTool {
 
   private applyAgentUpdates(baseAgent: AgentConfig, updates: Partial<AgentConfig>): AgentConfig {
     const mergedContext = {
-      ...(baseAgent.toolIdToAgentSpecificToolContext || {})
+      ...(baseAgent.toolIdToAgentSpecificToolContext || {}),
     } as AgentConfig['toolIdToAgentSpecificToolContext'];
 
     if (updates.toolIdToAgentSpecificToolContext) {
@@ -344,7 +367,7 @@ export class TestAgentTool extends BaseAgentBuilderTool {
         }
         mergedContext[toolId] = {
           ...(mergedContext?.[toolId] || {}),
-          ...(ctx || {})
+          ...(ctx || {}),
         };
       });
     }
@@ -354,7 +377,7 @@ export class TestAgentTool extends BaseAgentBuilderTool {
       ...updates,
       toolIdToAgentSpecificToolContext: mergedContext,
       toolIds: Array.isArray(updates.toolIds) ? updates.toolIds.slice() : baseAgent.toolIds,
-      examplePhrases: updates.examplePhrases || baseAgent.examplePhrases
+      examplePhrases: updates.examplePhrases || baseAgent.examplePhrases,
     } as AgentConfig;
 
     return merged;
@@ -503,7 +526,7 @@ export class TestAgentTool extends BaseAgentBuilderTool {
       provider,
       query: prompt,
       sessionId: requestedSessionId,
-      streamId
+      streamId,
     });
 
     const response = new MockResponse();
@@ -514,15 +537,19 @@ export class TestAgentTool extends BaseAgentBuilderTool {
     });
 
     try {
-      await Promise.resolve(handler(request as any, response as any, (err?: any) => {
-        if (err) {
-          response.emit('error', err);
-        }
-      }));
+      await Promise.resolve(
+        handler(request as any, response as any, (err?: any) => {
+          if (err) {
+            response.emit('error', err);
+          }
+        })
+      );
 
       await finishPromise;
     } catch (error) {
-      throw new Error(`Failed to execute agent one-shot: ${error instanceof Error ? error.message : String(error)}`);
+      throw new Error(
+        `Failed to execute agent one-shot: ${error instanceof Error ? error.message : String(error)}`
+      );
     }
 
     const outputPreview = outputChunks.join('').trim().split('\n').slice(-10).join('\n');
@@ -536,7 +563,7 @@ export class TestAgentTool extends BaseAgentBuilderTool {
       exitCode,
       duration,
       events,
-      outputPreview
+      outputPreview,
     };
   }
 

@@ -10,7 +10,7 @@ import {
   ToolExecutionRecord,
   ToolName,
 } from '@aglit-ai/types';
-import { Play } from 'lucide-react';
+import { Play, X } from 'lucide-react';
 
 import api from '../hooks/api';
 import { streamProviderInvocation } from '../hooks/useProviderInvocationStream';
@@ -49,6 +49,148 @@ interface AgentImprovementSessionState {
     summaryTitle?: string;
   } | null;
 }
+
+type StreamMedia = {
+  kind: 'image' | 'video';
+  src: string;
+  mimeType: string;
+  label?: string | null;
+  metadata?: Record<string, any> | null;
+};
+
+const getToolResultContentItemsForPreview = (result: any): any[] => {
+  if (!result) {
+    return [];
+  }
+
+  if (Array.isArray(result)) {
+    return result;
+  }
+
+  if (Array.isArray(result.content)) {
+    return result.content;
+  }
+
+  if (Array.isArray(result.result?.content)) {
+    return result.result.content;
+  }
+
+  if (Array.isArray(result.data?.content)) {
+    return result.data.content;
+  }
+
+  return [];
+};
+
+const resolveToolIdentifier = (
+  toolName?: string | null,
+  metadata?: Record<string, unknown> | null
+): string => {
+  const raw =
+    (typeof metadata?.resolvedToolId === 'string' && metadata.resolvedToolId) || toolName || '';
+  return String(raw).trim().toLowerCase();
+};
+
+const isBrowserToolEvent = (eventData: any): boolean => {
+  if (!eventData) {
+    return false;
+  }
+  const identifier = resolveToolIdentifier(eventData.toolName, eventData.metadata);
+  if (!identifier) {
+    return false;
+  }
+  return (
+    identifier.includes('browser') ||
+    identifier.includes('chromium') ||
+    identifier.includes('screenshot') ||
+    identifier.includes('webview')
+  );
+};
+
+const extractStreamMediaFromToolEvent = (toolEventData: any): StreamMedia | null => {
+  if (!toolEventData) {
+    return null;
+  }
+
+  const rawResult = toolEventData.fullToolData ?? toolEventData.result;
+  const contentItems = getToolResultContentItemsForPreview(rawResult);
+
+  for (let index = contentItems.length - 1; index >= 0; index -= 1) {
+    const item = contentItems[index];
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+
+    if (item.type === 'image' && typeof item.data === 'string' && item.data.length > 0) {
+      const mimeType = typeof item.mimeType === 'string' ? item.mimeType : 'image/png';
+      return {
+        kind: 'image',
+        src: `data:${mimeType};base64,${item.data}`,
+        mimeType,
+        label:
+          (typeof item._meta?.screenshotPath === 'string' && item._meta.screenshotPath) ||
+          toolEventData.toolName ||
+          null,
+        metadata: item._meta || null,
+      };
+    }
+
+    if (item.type === 'resource' && item.resource && typeof item.resource === 'object') {
+      const { mimeType, blob, uri } = item.resource as {
+        mimeType?: string;
+        blob?: string;
+        uri?: string;
+      };
+
+      if (
+        typeof mimeType === 'string' &&
+        mimeType.startsWith('video/') &&
+        typeof blob === 'string'
+      ) {
+        return {
+          kind: 'video',
+          src: `data:${mimeType};base64,${blob}`,
+          mimeType,
+          label: uri || toolEventData.toolName || null,
+          metadata: { uri: uri ?? null } as Record<string, any>,
+        };
+      }
+    }
+  }
+
+  return null;
+};
+
+const extractTextFromToolEvent = (toolEventData: any): string | null => {
+  if (!toolEventData) {
+    return null;
+  }
+
+  const rawResult = toolEventData.fullToolData ?? toolEventData.result;
+  const contentItems = getToolResultContentItemsForPreview(rawResult);
+  const textParts: string[] = [];
+
+  contentItems.forEach(item => {
+    if (item && typeof item === 'object') {
+      if (item.type === 'text' && typeof item.text === 'string') {
+        const trimmed = item.text.trim();
+        if (trimmed) {
+          textParts.push(trimmed);
+        }
+      }
+    }
+  });
+
+  if (textParts.length > 0) {
+    return textParts.join('\n\n');
+  }
+
+  if (typeof rawResult === 'string' && rawResult.trim()) {
+    return rawResult.trim();
+  }
+
+  return null;
+};
 
 const formatDateIso = (value: Date | string): string => {
   try {
@@ -185,6 +327,8 @@ function AgentQuickTestModal({
   const [output, setOutput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [streamMedia, setStreamMedia] = useState<StreamMedia | null>(null);
+  const [showStreamsPanel, setShowStreamsPanel] = useState(true);
   const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastAppliedInitialMessageRef = useRef('');
@@ -194,6 +338,8 @@ function AgentQuickTestModal({
       setMessage('');
       setOutput('');
       setError(null);
+      setStreamMedia(null);
+      setShowStreamsPanel(true);
       if (activeStreamId && window.electronAPI?.agentSessions) {
         window.electronAPI.agentSessions.removeExecuteOneShotListeners(activeStreamId);
         setActiveStreamId(null);
@@ -237,6 +383,8 @@ function AgentQuickTestModal({
       abortControllerRef.current = null;
       setActiveStreamId(null);
       setLoading(false);
+      setStreamMedia(null);
+      setShowStreamsPanel(true);
     }
   }, [activeStreamId]);
 
@@ -246,16 +394,108 @@ function AgentQuickTestModal({
       return;
     }
 
+    setShowStreamsPanel(true);
     setLoading(true);
     setOutput('');
     setError(null);
+    setStreamMedia(null);
 
     const processEvent = (event: any) => {
       if (!event || typeof event !== 'object') {
         return;
       }
 
+      if (event.type === 'browser_stream_begin') {
+        setShowStreamsPanel(true);
+        setStreamMedia(null);
+        return;
+      }
+
+      if (event.type === 'browser_stream_frame') {
+        const payload = event.data || {};
+        const rawFrame =
+          typeof payload.frame === 'string'
+            ? payload.frame
+            : typeof payload.data === 'string'
+              ? payload.data
+              : null;
+
+        if (rawFrame) {
+          const format = typeof payload.format === 'string' ? payload.format.toLowerCase() : 'jpeg';
+          const isVideo = format.startsWith('video');
+          const mimeType = isVideo
+            ? format
+            : format === 'png'
+              ? 'image/png'
+              : format === 'jpg' || format === 'jpeg'
+                ? 'image/jpeg'
+                : `image/${format}`;
+          const src = `data:${mimeType};base64,${rawFrame}`;
+
+          setStreamMedia({
+            kind: isVideo ? 'video' : 'image',
+            src,
+            mimeType,
+            label: payload.toolName || null,
+            metadata: payload.metadata || null,
+          });
+          setShowStreamsPanel(true);
+        }
+
+        if (typeof payload.text === 'string' && payload.text.trim()) {
+          setOutput(payload.text.trim());
+        }
+
+        return;
+      }
+
+      if (event.type === 'browser_stream_end') {
+        const payload = event.data || {};
+        setStreamMedia(prev =>
+          prev
+            ? {
+                ...prev,
+                metadata: {
+                  ...(prev.metadata ?? {}),
+                  endedAt: Date.now(),
+                  reason: payload.reason ?? null,
+                },
+              }
+            : prev
+        );
+        return;
+      }
+
+      if (event.type === 'tool_start') {
+        if (isBrowserToolEvent(event.data)) {
+          setStreamMedia(null);
+        }
+        return;
+      }
+
+      if (event.type === 'tool_complete') {
+        if (isBrowserToolEvent(event.data)) {
+          const media = extractStreamMediaFromToolEvent(event.data);
+          if (media && !streamMedia) {
+            setStreamMedia(media);
+          }
+          const textSummary = extractTextFromToolEvent(event.data);
+          if (textSummary) {
+            setOutput(textSummary);
+          }
+        } else if (event.data?.result) {
+          const textSummary = extractTextFromToolEvent(event.data);
+          if (textSummary) {
+            setOutput(textSummary);
+          }
+        }
+        return;
+      }
+
       if (event.type === 'output' || event.type === 'error_output') {
+        if (streamMedia) {
+          return;
+        }
         const chunk =
           typeof event.data === 'string'
             ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
@@ -311,7 +551,7 @@ function AgentQuickTestModal({
       cleanup();
       setLoading(false);
     }
-  }, [agent.id, message, provider, activeStreamId]);
+  }, [agent.id, message, provider, activeStreamId, streamMedia]);
 
   const handleClose = useCallback(() => {
     if (loading) {
@@ -328,87 +568,151 @@ function AgentQuickTestModal({
       maxWidth="3xl"
       showCloseButton={!loading}
     >
-      <div className="flex flex-col gap-6 lg:flex-row">
-        <div className="flex-1 space-y-4">
-          <p className="text-sm text-blue-200/70">
-            Send a quick prompt to validate the agent before leaving the builder.
-          </p>
+      <div className="rounded-2xl border border-blue-400/20 bg-slate-950/70 shadow-[0_20px_40px_rgba(15,23,42,0.35)]">
+        <div className="flex flex-col lg:flex-row">
+          <div className="flex-1 space-y-4 p-5 lg:p-6">
+            <p className="text-sm text-blue-200/70">
+              Send a quick prompt to validate the agent before leaving the builder.
+            </p>
 
-          <textarea
-            value={message}
-            onChange={event => setMessage(event.target.value)}
-            placeholder={`Example: Give me a 2-sentence summary using ${agent.name}.`}
-            className="w-full rounded-lg border border-blue-400/20 bg-slate-900/60 px-4 py-3 text-blue-100 placeholder-blue-200/30 focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-            rows={4}
-            disabled={loading}
-          />
-
-          {error ? (
-            <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
-              {error}
-            </div>
-          ) : null}
-
-          <div className="flex items-center justify-between gap-3 border-t border-blue-400/20 pt-4">
-            <button
-              type="button"
-              onClick={handleClose}
-              className="rounded-lg px-5 py-2 text-sm font-medium text-blue-200/80 transition-colors duration-200 hover:bg-slate-800/60"
+            <textarea
+              value={message}
+              onChange={event => setMessage(event.target.value)}
+              placeholder={`Example: Give me a 2-sentence summary using ${agent.name}.`}
+              className="w-full rounded-lg border border-blue-400/20 bg-slate-900/60 px-4 py-3 text-blue-100 placeholder-blue-200/30 focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              rows={4}
               disabled={loading}
-            >
-              Close
-            </button>
-            <div className="flex items-center gap-3">
-              {loading && (
-                <button
-                  type="button"
-                  onClick={handleCancel}
-                  className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2 text-sm font-semibold text-red-200 transition-colors duration-200 hover:bg-red-500/20"
-                >
-                  Stop
-                </button>
-              )}
+            />
+
+            {error ? (
+              <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+                {error}
+              </div>
+            ) : null}
+
+            <div className="flex items-center justify-between gap-3 border-t border-blue-400/20 pt-4">
               <button
                 type="button"
-                onClick={executeTest}
-                disabled={loading || !message.trim()}
-                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-emerald-500/80 via-teal-500/80 to-sky-500/80 px-5 py-2 text-sm font-semibold text-white shadow-[0_0_30px_rgba(16,185,129,0.35)] transition-all duration-200 hover:shadow-[0_0_40px_rgba(16,185,129,0.55)] disabled:opacity-50"
+                onClick={handleClose}
+                className="rounded-lg px-5 py-2 text-sm font-medium text-blue-200/80 transition-colors duration-200 hover:bg-slate-800/60"
+                disabled={loading}
               >
-                {loading ? (
-                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
-                ) : (
-                  <Play className="h-4 w-4" />
-                )}
-                Run Test
+                Close
               </button>
+              <div className="flex items-center gap-3">
+                {loading && (
+                  <button
+                    type="button"
+                    onClick={handleCancel}
+                    className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2 text-sm font-semibold text-red-200 transition-colors duration-200 hover:bg-red-500/20"
+                  >
+                    Stop
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={executeTest}
+                  disabled={loading || !message.trim()}
+                  className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-emerald-500/80 via-teal-500/80 to-sky-500/80 px-5 py-2 text-sm font-semibold text-white shadow-[0_0_30px_rgba(16,185,129,0.35)] transition-all duration-200 hover:shadow-[0_0_40px_rgba(16,185,129,0.55)] disabled:opacity-50"
+                >
+                  {loading ? (
+                    <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+                  ) : (
+                    <Play className="h-4 w-4" />
+                  )}
+                  Run Test
+                </button>
+              </div>
             </div>
           </div>
-        </div>
 
-        <div className="my-2 h-px bg-slate-800/60 lg:hidden" aria-hidden />
-        <div className="hidden w-px self-stretch bg-slate-800/60 lg:block" aria-hidden />
+          {showStreamsPanel ? (
+            <>
+              <div className="h-px bg-slate-800/60 lg:hidden" aria-hidden role="presentation" />
+              <div
+                className="hidden w-px self-stretch bg-slate-800/60 lg:block"
+                aria-hidden
+                role="presentation"
+              />
 
-        <div className="flex w-full flex-col gap-3 lg:w-2/5">
-          <div>
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-blue-100/90">
-              Streams
-            </h3>
-            <p className="text-xs text-blue-200/60">
-              Watch the agent&apos;s live response while the quick test runs.
-            </p>
-          </div>
-          <div className="min-h-[200px] rounded-lg border border-blue-400/20 bg-slate-950/70 p-4">
-            {output ? (
-              <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap text-sm text-blue-100">
-                {output}
-              </pre>
-            ) : (
-              <p className="text-sm text-blue-200/50">
-                Output will appear here once the agent starts responding.
-              </p>
-            )}
-          </div>
+              <div className="flex w-full flex-col gap-3 p-5 lg:w-2/5 lg:p-6">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-semibold uppercase tracking-wide text-blue-100/90">
+                      Streams
+                    </h3>
+                    <p className="text-xs text-blue-200/60">
+                      Watch the agent&apos;s live response while the quick test runs.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowStreamsPanel(false)}
+                    className="rounded-full border border-blue-400/30 bg-slate-900/60 p-1 text-blue-200 transition hover:border-blue-300/60 hover:text-blue-100"
+                    aria-label="Hide streams panel"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+                <div className="min-h-[200px] flex-1 rounded-lg border border-blue-400/20 bg-slate-900/70 p-4">
+                  {streamMedia ? (
+                    <div className="flex h-full flex-col gap-3">
+                      {streamMedia.kind === 'image' ? (
+                        <figure className="flex h-full flex-col gap-3">
+                          <img
+                            src={streamMedia.src}
+                            alt={streamMedia.label || 'Browser preview'}
+                            className="h-full w-full rounded-lg border border-blue-400/20 object-contain"
+                          />
+                          {streamMedia.label ? (
+                            <figcaption className="text-xs italic text-blue-200/60">
+                              {streamMedia.label}
+                            </figcaption>
+                          ) : null}
+                        </figure>
+                      ) : (
+                        <video
+                          src={streamMedia.src}
+                          className="h-full w-full rounded-lg border border-blue-400/20"
+                          autoPlay
+                          muted
+                          loop
+                          controls
+                        >
+                          Your browser does not support embedded video.
+                        </video>
+                      )}
+                      {output ? (
+                        <pre className="mt-auto whitespace-pre-wrap text-xs text-blue-200/70">
+                          {output}
+                        </pre>
+                      ) : null}
+                    </div>
+                  ) : output ? (
+                    <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap text-sm text-blue-100">
+                      {output}
+                    </pre>
+                  ) : (
+                    <div className="flex h-full items-center justify-center text-center text-sm text-blue-200/50">
+                      The live stream will appear here once the agent opens the browser or terminal.
+                    </div>
+                  )}
+                </div>
+              </div>
+            </>
+          ) : null}
         </div>
+        {!showStreamsPanel ? (
+          <div className="border-t border-slate-800/60 bg-slate-950/80 px-5 py-3 text-right text-xs text-blue-200/60">
+            <button
+              type="button"
+              onClick={() => setShowStreamsPanel(true)}
+              className="inline-flex items-center gap-2 rounded-lg border border-blue-400/30 px-3 py-1 text-xs font-semibold text-blue-100 transition hover:border-blue-300/60 hover:text-white"
+            >
+              Show streams
+            </button>
+          </div>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -2735,10 +3039,29 @@ export function AgentSessionDialog({
                     ? {
                         ...(event.data.metadata || {}),
                         resolvedToolId: resolvedToolId || event.data.toolName,
+                        isExecuting: true,
                       }
-                    : event.data.metadata,
+                    : {
+                        ...(event.data.metadata || {}),
+                        isExecuting: true,
+                      },
                   requiresApproval,
                   approvalStatus: requiresApproval ? 'pending' : undefined,
+                });
+              } else {
+                toolExecutions.forEach(tool => {
+                  if (tool.id === event.data.id) {
+                    tool.metadata = {
+                      ...(tool.metadata || {}),
+                      ...(event.data.metadata || {}),
+                      isExecuting: true,
+                    };
+                    tool.toolName = event.data.toolName;
+                    tool.arguments = event.data.arguments;
+                    tool.result = null;
+                    tool.isError = false;
+                    tool.timestamp = new Date(event.data.timestamp);
+                  }
                 });
               }
 
@@ -2814,7 +3137,10 @@ export function AgentSessionDialog({
                   result: event.data.result,
                   isError: event.data.isError,
                   fullToolData: event.data.fullToolData,
-                  metadata: event.data.metadata,
+                  metadata: {
+                    ...(event.data.metadata || {}),
+                    isExecuting: false,
+                  },
                 } as any;
               } else {
                 toolExecutions.push({
@@ -2827,7 +3153,10 @@ export function AgentSessionDialog({
                   filePath: '',
                   duration: undefined,
                   fullToolData: event.data.fullToolData,
-                  metadata: event.data.metadata,
+                  metadata: {
+                    ...(event.data.metadata || {}),
+                    isExecuting: false,
+                  },
                 } as any);
               }
 

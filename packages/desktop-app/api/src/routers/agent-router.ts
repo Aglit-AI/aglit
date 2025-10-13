@@ -14,6 +14,7 @@ import {
   PathManager,
 } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
+import { buildSystemPromptWithAssets } from '../services/agent/agent-asset-utils';
 import { EvaluationStorageService } from '../services/agent/evaluation-storage-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -696,7 +697,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
       // Generate ChatGPT configuration
       const agentName = agent.name || 'Custom Agent';
-      const agentDescription = agent.systemPrompt || 'A specialized AI agent';
+      const agentDescription = buildSystemPromptWithAssets(agent) || 'A specialized AI agent';
 
       let configuration: any;
       let instructions: string = '';

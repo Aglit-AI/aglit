@@ -8,6 +8,8 @@ import { container } from 'tsyringe';
 import { AgentConfig, PathManager } from '@aglit-ai/types';
 
 import { AgentManagementService } from '../services/agent/agent-management-service';
+import { buildSystemPromptWithAssets } from '../services/agent/agent-asset-utils';
+import { BrowserService } from '../services/core/browser-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import {
@@ -98,10 +100,36 @@ const extractFinalCodexMessage = (rawOutput: string): string => {
   return result.replace(/[\s\u00A0]+$/, '');
 };
 
+const resolveToolIdentifier = (
+  toolName?: string | null,
+  metadata?: Record<string, unknown> | null | undefined
+): string => {
+  const resolvedId =
+    (typeof metadata?.resolvedToolId === 'string' && metadata?.resolvedToolId) || toolName || '';
+  return String(resolvedId).trim().toLowerCase();
+};
+
+const isBrowserToolEvent = (eventData: any): boolean => {
+  if (!eventData) {
+    return false;
+  }
+  const identifier = resolveToolIdentifier(eventData.toolName, eventData.metadata);
+  if (!identifier) {
+    return false;
+  }
+  return (
+    identifier.includes('browser') ||
+    identifier.includes('webview') ||
+    identifier.includes('chromium') ||
+    identifier.includes('screencast')
+  );
+};
+
 export interface ProviderInvocationRouterDependencies {
   agentManagementService?: AgentManagementService;
   providerInvocationService?: ProviderInvocationService;
   storageManager?: FileStorageManager;
+  browserService?: BrowserService;
 }
 
 export function createProviderInvocationRouter(
@@ -116,6 +144,21 @@ export function createProviderInvocationRouter(
     deps.providerInvocationService || container.resolve(ProviderInvocationService);
   const storageManager =
     deps.storageManager || container.resolve<FileStorageManager>('StorageManager');
+  let browserService = deps.browserService;
+  if (!browserService) {
+    try {
+      browserService = container.resolve<BrowserService>('BrowserService');
+    } catch (error) {
+      try {
+        browserService = container.resolve(BrowserService);
+      } catch {
+        browserService = undefined;
+        console.warn(
+          '⚠️ [ProviderInvocationRouter] BrowserService not available; screencast streaming disabled.'
+        );
+      }
+    }
+  }
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
 
   const executeInvocationHandler = async (req: Request, res: Response) => {
@@ -195,7 +238,9 @@ export function createProviderInvocationRouter(
           agentLookupError
         );
       }
-      const systemPromptForSession = agentConfig?.systemPrompt?.trim();
+      const systemPromptForSession = agentConfig
+        ? buildSystemPromptWithAssets(agentConfig)
+        : undefined;
       const agentVersion = agentConfig?.version ?? null;
 
       // Execute CLI with streaming output
@@ -586,6 +631,10 @@ export function createProviderInvocationRouter(
           let assistantOutput = ''; // Accumulate assistant response for logging
           let clientDisconnected = false;
           let terminationTimeout: NodeJS.Timeout | null = null;
+          const activeBrowserStreams = new Map<
+            string,
+            { stop: () => Promise<void>; toolName?: string | null }
+          >();
 
           const safeWrite = (event: Record<string, unknown>) => {
             if (clientDisconnected || res.writableEnded) {
@@ -602,10 +651,115 @@ export function createProviderInvocationRouter(
               }
 
               res.write(`data: ${JSON.stringify(event)}\n\n`);
+
+              if (browserService) {
+                const eventPayload = event as any;
+                if (eventType === 'tool_start' && isBrowserToolEvent(eventPayload?.data)) {
+                  void startBrowserStream(eventPayload?.data);
+                } else if (
+                  (eventType === 'tool_complete' || eventType === 'tool_error') &&
+                  isBrowserToolEvent(eventPayload?.data)
+                ) {
+                  void stopBrowserStream(eventType);
+                } else if (eventType === 'error') {
+                  void stopBrowserStream('error');
+                } else if (eventType === 'complete') {
+                  void stopBrowserStream('complete');
+                }
+              }
             } catch (writeError) {
               console.warn('⚠️ [ProviderInvocationRouter] Failed to send SSE event:', writeError);
             }
           };
+
+          async function startBrowserStream(toolEventData: any): Promise<void> {
+            if (!browserService) {
+              return;
+            }
+            if (activeBrowserStreams.has(actualSessionId)) {
+              return;
+            }
+
+            const toolName = toolEventData?.toolName ?? null;
+            activeBrowserStreams.set(actualSessionId, {
+              stop: async () => {},
+              toolName,
+            });
+
+            try {
+              const unsubscribe = await browserService.startScreencast(
+                actualSessionId,
+                frame => {
+                  safeWrite({
+                    type: 'browser_stream_frame',
+                    data: {
+                      sessionId: actualSessionId,
+                      toolName,
+                      format: frame.format,
+                      frame: frame.data,
+                      metadata: frame.metadata,
+                    },
+                  });
+                },
+                {
+                  format: 'jpeg',
+                  quality: 70,
+                  everyNthFrame: 2,
+                }
+              );
+
+              if (!activeBrowserStreams.has(actualSessionId)) {
+                await unsubscribe();
+                return;
+              }
+
+              activeBrowserStreams.set(actualSessionId, {
+                stop: unsubscribe,
+                toolName,
+              });
+
+              safeWrite({
+                type: 'browser_stream_begin',
+                data: {
+                  sessionId: actualSessionId,
+                  toolName,
+                },
+              });
+            } catch (error) {
+              console.warn(
+                '⚠️ [ProviderInvocationRouter] Failed to start browser screencast:',
+                error
+              );
+              activeBrowserStreams.delete(actualSessionId);
+            }
+          }
+
+          async function stopBrowserStream(reason?: string): Promise<void> {
+            const activeStream = activeBrowserStreams.get(actualSessionId);
+            if (!activeStream) {
+              return;
+            }
+
+            activeBrowserStreams.delete(actualSessionId);
+
+            try {
+              await activeStream.stop();
+            } catch (error) {
+              console.warn(
+                '⚠️ [ProviderInvocationRouter] Failed to stop browser screencast:',
+                error
+              );
+            }
+
+            safeWrite({
+              type: 'browser_stream_end',
+              data: {
+                sessionId: actualSessionId,
+                toolName: activeStream.toolName ?? null,
+                reason: reason ?? null,
+              },
+            });
+          }
 
           if (pendingSystemMessage) {
             safeWrite({
@@ -844,6 +998,8 @@ export function createProviderInvocationRouter(
             }
 
             clientDisconnected = true;
+
+            void stopBrowserStream('client_disconnect');
 
             if (finished) {
               return;
@@ -1346,11 +1502,27 @@ export function createProviderInvocationRouter(
           // Buffer for accumulating plain text before sending to UI
           let plainTextBuffer = '';
           let plainTextTimestamp: Date | null = null;
+          let plainTextTail = '';
 
           const flushPlainTextBuffer = () => {
+            const tailToFlush = plainTextTail.trimEnd();
+            if (tailToFlush.length > 0) {
+              if (!plainTextTimestamp) {
+                plainTextTimestamp = new Date();
+              }
+              if (plainTextBuffer.length > 0) {
+                plainTextBuffer += '\n';
+              }
+              plainTextBuffer += tailToFlush;
+              assistantOutput += tailToFlush.endsWith('\n') ? tailToFlush : `${tailToFlush}\n`;
+              plainTextTail = '';
+            }
+
             if (plainTextBuffer.length > 0) {
               // Log to conversation.jsonl
               logAssistantMessage(plainTextBuffer);
+
+              const timestamp = plainTextTimestamp || new Date();
 
               // Send as single message to UI
               safeWrite({
@@ -1358,8 +1530,14 @@ export function createProviderInvocationRouter(
                 message: {
                   role: 'assistant',
                   content: plainTextBuffer,
-                  timestamp: plainTextTimestamp || new Date(),
+                  timestamp,
                 },
+              });
+
+              // Also emit as incremental output for components that rely on the output event
+              safeWrite({
+                type: 'output',
+                data: `${plainTextBuffer}\n`,
               });
 
               plainTextBuffer = '';
@@ -1369,6 +1547,23 @@ export function createProviderInvocationRouter(
 
           const handleStdoutChunk = (rawChunk: string) => {
             const strippedChunk = stripAnsi(rawChunk);
+
+            const chunkWithoutCarriage = strippedChunk.replace(/\r/g, '');
+            const trimmedChunk = chunkWithoutCarriage.trim();
+            const containsJsonSyntax =
+              trimmedChunk.startsWith('{') ||
+              trimmedChunk.startsWith('[') ||
+              trimmedChunk.includes('{"') ||
+              trimmedChunk.includes('[{');
+            if (trimmedChunk && !containsJsonSyntax) {
+              plainTextTail += chunkWithoutCarriage;
+              // Emit incremental chunk immediately for streaming feedback
+              safeWrite({
+                type: 'output',
+                data: chunkWithoutCarriage,
+              });
+            }
+
             if (isCodexProvider) {
               processCodexChunk(strippedChunk);
             }
@@ -1407,6 +1602,16 @@ export function createProviderInvocationRouter(
 
                   // Also accumulate in assistantOutput
                   assistantOutput += normalizedLine + '\n';
+                }
+
+                const rawLineLength = rawLine.length;
+                const consumeLength = rawLineLength + 1; // include newline
+                if (consumeLength > 0) {
+                  if (plainTextTail.length >= consumeLength) {
+                    plainTextTail = plainTextTail.slice(consumeLength);
+                  } else {
+                    plainTextTail = '';
+                  }
                 }
 
                 newlineIndex = jsonLineBuffer.indexOf('\n');
@@ -1794,6 +1999,8 @@ export function createProviderInvocationRouter(
               return;
             }
             resourcesCleaned = true;
+
+            void stopBrowserStream('cleanup');
 
             if (terminationTimeout) {
               clearTimeout(terminationTimeout);
