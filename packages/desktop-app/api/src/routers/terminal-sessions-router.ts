@@ -6,10 +6,13 @@ export interface TerminalSessionsRouterDependencies {
   terminalService: TerminalService;
 }
 
-export function createTerminalSessionsRouter(deps: TerminalSessionsRouterDependencies, config?: BaseRouterConfig) {
+export function createTerminalSessionsRouter(
+  deps: TerminalSessionsRouterDependencies,
+  config?: BaseRouterConfig
+) {
   const baseRouter = new BaseRouter({
     ...config,
-    prefix: 'terminal/sessions'
+    prefix: 'terminal/sessions',
   });
 
   // Create a new terminal session
@@ -61,11 +64,15 @@ export function createTerminalSessionsRouter(deps: TerminalSessionsRouterDepende
           // Add any additional environment variables needed for aglit CLI
           AGLIT_CLI_MODE: 'enhance',
           AGLIT_SESSION_ID: sessionId,
-        }
+        },
       };
 
       // Create terminal session
-      const session = await deps.terminalService.getOrCreateSession(sessionId, options, 'enhance-agent');
+      const session = await deps.terminalService.getOrCreateSession(
+        sessionId,
+        options,
+        'enhance-agent'
+      );
 
       // Execute the command in the session
       const executionResult = await deps.terminalService.executeCommandInSession(
@@ -81,15 +88,14 @@ export function createTerminalSessionsRouter(deps: TerminalSessionsRouterDepende
         command: fullCommand,
         workingDirectory: session.workingDirectory,
         execution: executionResult,
-        stats: deps.terminalService.getSessionStats(sessionId)
+        stats: deps.terminalService.getSessionStats(sessionId),
       });
-
     } catch (error) {
       console.error('Create terminal session error:', error);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({
         error: 'Failed to create terminal session',
-        details: errorMessage
+        details: errorMessage,
       });
     }
   };
@@ -116,11 +122,10 @@ export function createTerminalSessionsRouter(deps: TerminalSessionsRouterDepende
           workingDirectory: session.workingDirectory,
           shell: session.shell,
           executionMode: session.executionMode,
-          headless: session.headless
+          headless: session.headless,
         },
-        stats
+        stats,
       });
-
     } catch (error) {
       console.error('Get terminal session error:', error);
       res.status(500).json({ error: 'Failed to get terminal session' });
@@ -142,11 +147,10 @@ export function createTerminalSessionsRouter(deps: TerminalSessionsRouterDepende
         shell: session.shell,
         executionMode: session.executionMode,
         headless: session.headless,
-        commandCount: session.commandHistory.length
+        commandCount: session.commandHistory.length,
       }));
 
       res.json({ sessions: sessionList });
-
     } catch (error) {
       console.error('List terminal sessions error:', error);
       res.status(500).json({ error: 'Failed to list terminal sessions' });
@@ -173,7 +177,7 @@ export function createTerminalSessionsRouter(deps: TerminalSessionsRouterDepende
         allowedCommands: ['*'],
         enableNetworking: true,
         executionMode: session.executionMode,
-        headless: session.headless
+        headless: session.headless,
       };
 
       const executionResult = await deps.terminalService.executeCommandInSession(
@@ -186,15 +190,14 @@ export function createTerminalSessionsRouter(deps: TerminalSessionsRouterDepende
         success: true,
         sessionId,
         command,
-        execution: executionResult
+        execution: executionResult,
       });
-
     } catch (error) {
       console.error('Execute command error:', error);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({
         error: 'Failed to execute command',
-        details: errorMessage
+        details: errorMessage,
       });
     }
   };
@@ -214,9 +217,8 @@ export function createTerminalSessionsRouter(deps: TerminalSessionsRouterDepende
       res.json({
         sessionId,
         history,
-        count: history.length
+        count: history.length,
       });
-
     } catch (error) {
       console.error('Get session history error:', error);
       res.status(500).json({ error: 'Failed to get session history' });
@@ -237,9 +239,8 @@ export function createTerminalSessionsRouter(deps: TerminalSessionsRouterDepende
 
       res.json({
         success: true,
-        message: 'Session closed successfully'
+        message: 'Session closed successfully',
       });
-
     } catch (error) {
       console.error('Close session error:', error);
       res.status(500).json({ error: 'Failed to close session' });
@@ -266,11 +267,11 @@ export function createTerminalSessionsRouter(deps: TerminalSessionsRouterDepende
           .getContainerManager()
           .getBackend(containerSession.runtime);
         await backend.openTerminalWindow(
-          containerSession.containerId,
+          containerSession,
           session.agentId || 'Terminal Session',
           sessionId,
           {
-            allowedCommands: session.allowedCommands
+            allowedCommands: session.allowedCommands,
           }
         );
       } else {
@@ -280,7 +281,7 @@ export function createTerminalSessionsRouter(deps: TerminalSessionsRouterDepende
 
       return res.json({
         success: true,
-        sessionId
+        sessionId,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to open terminal window';
@@ -294,38 +295,38 @@ export function createTerminalSessionsRouter(deps: TerminalSessionsRouterDepende
     {
       path: '/',
       method: 'GET',
-      handler: listSessionsHandler
+      handler: listSessionsHandler,
     },
     {
       path: '/',
       method: 'POST',
-      handler: createSessionHandler
+      handler: createSessionHandler,
     },
     {
       path: '/:sessionId',
       method: 'GET',
-      handler: getSessionHandler
+      handler: getSessionHandler,
     },
     {
       path: '/:sessionId/execute',
       method: 'POST',
-      handler: executeCommandHandler
+      handler: executeCommandHandler,
     },
     {
       path: '/:sessionId/history',
       method: 'GET',
-      handler: getSessionHistoryHandler
+      handler: getSessionHistoryHandler,
     },
     {
       path: '/:sessionId',
       method: 'DELETE',
-      handler: closeSessionHandler
+      handler: closeSessionHandler,
     },
     {
       path: '/:sessionId/open-window',
       method: 'POST',
-      handler: openWindowHandler
-    }
+      handler: openWindowHandler,
+    },
   ]);
 
   return baseRouter.getRouter();

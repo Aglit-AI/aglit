@@ -16,7 +16,13 @@ import {
   type TerminalSession,
 } from '../core/terminal-service';
 import type { ContainerUserContext } from '../core/container-service';
-import { CONTAINER_SESSION_ROOT } from '../core/container-paths';
+import {
+  CONTAINER_CLAUDE_USER,
+  CONTAINER_CLAUDE_USER_HOME_DIR,
+  CONTAINER_CODEX_USER,
+  CONTAINER_CODEX_USER_HOME_DIR,
+  CONTAINER_SESSION_ROOT,
+} from '../core/container-paths';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { TerminalProfile, TerminalProfileService } from '../profile/terminal-profile-service';
@@ -315,16 +321,8 @@ export class ProviderInvocationService {
   }
 
   async startInvocation(request: ProviderInvocationRequest): Promise<ProviderInvocationHandle> {
-    const {
-      provider,
-      agentId,
-      sessionId,
-      sessionPath,
-      workingDirectory,
-      prompt,
-      providerArgs = [],
-      additionalEnv,
-    } = request;
+    const { provider, agentId, sessionId, sessionPath, workingDirectory, prompt, additionalEnv } =
+      request;
 
     const agentConfig = request.agentConfig ?? (await this.safeFetchAgent(agentId));
     const requirement = await this.resolveContainerRequirement(agentConfig);
@@ -382,11 +380,16 @@ export class ProviderInvocationService {
       mcpStandalonePath,
       mcpBridgeEntryPath,
       bridgeHostList,
+      agentConfig,
     } = params;
 
     const { provider, agentId, sessionId, sessionPath, prompt, launchInteractiveTerminal } =
       request;
-    const providerArgs = request.providerArgs ?? [];
+    const providerArgs = this.computeProviderArgs(
+      provider,
+      request.providerArgs ?? [],
+      agentConfig ?? null
+    );
 
     const adapter = this.getProviderAdapter(provider);
     const sanitized = adapter.sanitizeArgs(providerArgs, prompt);
@@ -516,7 +519,12 @@ export class ProviderInvocationService {
           terminalSession.containerSession.hostWorkingDirectory = hostWorkingDir;
         }
         const containerUser = terminalSession.containerSession?.user;
-        const containerUserSpec = containerUser?.userSpec;
+        const executionUser = this.resolveExecutionUser(
+          provider,
+          containerWorkingDir,
+          containerUser
+        );
+        const executionUserSpec = executionUser?.userSpec;
         console.log(`📂 [DEBUG] Container working directory: ${containerWorkingDir}`);
 
         // Write provider config inside the container (after container is created)
@@ -601,7 +609,7 @@ export class ProviderInvocationService {
 
         const envForContainer = this.prepareContainerEnvironment(
           envForContainerBase,
-          containerUser
+          executionUser ?? containerUser
         );
 
         if (isInteractive && shouldLaunchTerminal) {
@@ -612,7 +620,7 @@ export class ProviderInvocationService {
 
           if (isCliInvocation) {
             // Run the container exec command directly in the current terminal
-            const displayCommand = `${containerRuntime} exec -it${containerUserSpec ? ` --user ${containerUserSpec}` : ''} ${containerId} ${terminalCommand}`;
+            const displayCommand = `${containerRuntime} exec -it${executionUserSpec ? ` --user ${executionUserSpec}` : ''} ${containerId} ${terminalCommand}`;
             console.log(`🌐 Terminal Profile: ${agentId} (Container)`);
             console.log(`⚡ Session: ${sessionId}`);
             console.log(`🫙 Container: ${containerId}`);
@@ -630,8 +638,8 @@ export class ProviderInvocationService {
 
             const execArgs: string[] = ['exec'];
             execArgs.push('-it');
-            if (containerUserSpec) {
-              execArgs.push('--user', containerUserSpec);
+            if (executionUserSpec) {
+              execArgs.push('--user', executionUserSpec);
             }
             execArgs.push(...envArgs);
             execArgs.push('-w', containerWorkingDir);
@@ -653,7 +661,7 @@ export class ProviderInvocationService {
               .getContainerManager()
               .getBackend(containerRuntime);
             await backend.openTerminalWindow(
-              containerId,
+              terminalSession.containerSession!,
               agentId,
               sessionId,
               undefined,
@@ -664,7 +672,7 @@ export class ProviderInvocationService {
 
             const interactiveHandle = this.createInteractiveTerminalHandle({
               provider,
-              displayCommand: `${containerRuntime} exec -it ${containerId} ${terminalCommand}`,
+              displayCommand: `${containerRuntime} exec -it${executionUserSpec ? ` --user ${executionUserSpec}` : ''} ${containerId} ${terminalCommand}`,
               bridgeHandle,
             });
             return interactiveHandle;
@@ -677,8 +685,17 @@ export class ProviderInvocationService {
         if (isInteractive && shouldLaunchTerminal) {
           execArgs.push('-i');
         }
-        if (containerUserSpec) {
-          execArgs.push('--user', containerUserSpec);
+        // Claude CLI requires a TTY even in --print mode or it crashes while configuring raw mode,
+        // which leaves ~/.claude.json truncated. Always allocate -it when running inside containers.
+        const needsClaudeTty = provider === 'claude';
+        if (needsClaudeTty) {
+          if (!execArgs.includes('-i')) {
+            execArgs.push('-i');
+          }
+          execArgs.push('-t');
+        }
+        if (executionUserSpec) {
+          execArgs.push('--user', executionUserSpec);
         }
         execArgs.push(...envArgs);
         execArgs.push('-w', containerWorkingDir);
@@ -905,6 +922,79 @@ export class ProviderInvocationService {
     return options;
   }
 
+  private computeProviderArgs(
+    provider: ProviderIdentifier,
+    baseArgs: string[],
+    agentConfig: AgentConfig | null
+  ): string[] {
+    const args = [...baseArgs];
+    const hasTerminalType = this.agentHasTerminalTypeTool(agentConfig);
+
+    const hasFlag = (candidates: string[]): boolean =>
+      args.some(arg => candidates.some(flag => arg === flag || arg.startsWith(`${flag}=`)));
+
+    if (provider === 'claude') {
+      if (!hasTerminalType && !hasFlag(['--allowed-tools', '--allowedTools'])) {
+        args.push('--allowed-tools=MCP');
+      }
+
+      if (!hasTerminalType && !hasFlag(['--disallowed-tools', '--disallowedTools'])) {
+        // Block core built-in tools when terminal tooling is unavailable
+        const claudeDisallowed = ['Bash', 'Edit', 'ReadFile', 'WriteFile', 'Search'].join(',');
+        args.push(`--disallowed-tools=${claudeDisallowed}`);
+      }
+
+      return args;
+    }
+
+    if (provider === 'codex') {
+      if (!hasFlag(['--sandbox'])) {
+        args.push(`--sandbox=${hasTerminalType ? 'workspace-write' : 'read-only'}`);
+      }
+
+      if (!hasFlag(['--ask-for-approval', '-a'])) {
+        args.push(`--ask-for-approval=${hasTerminalType ? 'never' : 'untrusted'}`);
+      }
+
+      const ensureConfigOverride = (key: string, value: string) => {
+        const directMatch = args.some(arg => arg.startsWith('--config=') || arg.startsWith('-c='));
+        if (directMatch) {
+          for (const arg of args) {
+            if ((arg.startsWith('--config=') || arg.startsWith('-c=')) && arg.includes(`${key}=`)) {
+              return;
+            }
+          }
+        }
+
+        for (let i = 0; i < args.length; i++) {
+          const current = args[i];
+          if (current === '--config' || current === '-c') {
+            const next = args[i + 1];
+            if (typeof next === 'string' && next.startsWith(`${key}=`)) {
+              return;
+            }
+            i += 1;
+          }
+        }
+
+        args.push('--config', `${key}=${value}`);
+      };
+
+      if (!hasTerminalType) {
+        ensureConfigOverride('experimental_use_exec_command_tool', 'false');
+        ensureConfigOverride('experimental_use_unified_exec_tool', 'false');
+      }
+
+      return args;
+    }
+
+    return args;
+  }
+
+  private agentHasTerminalTypeTool(agentConfig?: AgentConfig | null): boolean {
+    return Boolean(agentConfig?.toolIds?.includes('1p_terminal_terminal_type'));
+  }
+
   private async ensureTerminalContainerSession(
     params: {
       sessionId: string;
@@ -993,6 +1083,40 @@ export class ProviderInvocationService {
       throw new Error('Failed to acquire container session from TerminalService.');
     }
     return { session, bridgeHandle };
+  }
+
+  private resolveExecutionUser(
+    provider: ProviderIdentifier,
+    containerWorkingDir: string,
+    sessionUser?: ContainerUserContext
+  ): ContainerUserContext | undefined {
+    if (!sessionUser) {
+      return undefined;
+    }
+
+    if (provider === 'claude') {
+      const homeDir = CONTAINER_CLAUDE_USER_HOME_DIR;
+      return {
+        username: CONTAINER_CLAUDE_USER,
+        homeDir,
+        sessionRoot: containerWorkingDir,
+        sandboxBinDir: path.posix.join(homeDir, '.aglit-sandbox', 'bin'),
+        userSpec: CONTAINER_CLAUDE_USER,
+      };
+    }
+
+    if (provider === 'codex') {
+      const homeDir = CONTAINER_CODEX_USER_HOME_DIR;
+      return {
+        username: CONTAINER_CODEX_USER,
+        homeDir,
+        sessionRoot: containerWorkingDir,
+        sandboxBinDir: path.posix.join(homeDir, '.aglit-sandbox', 'bin'),
+        userSpec: CONTAINER_CODEX_USER,
+      };
+    }
+
+    return sessionUser;
   }
 
   private prepareContainerEnvironment(
