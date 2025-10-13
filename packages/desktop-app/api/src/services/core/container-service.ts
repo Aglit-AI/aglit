@@ -1,4 +1,5 @@
 import { exec } from 'child_process';
+import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -38,15 +39,16 @@ const TERMINAL_CONTAINER_CONFIG_VERSION = '2025-01-10-aglit-writable-cli';
 
 export interface ContainerUserContext {
   username: string;
-  uid: number;
-  gid: number;
   homeDir: string;
   sessionRoot: string;
   sandboxBinDir: string;
   userSpec: string;
+  uid?: number;
+  gid?: number;
 }
 
 export interface ContainerSession {
+  agentId: string;
   sessionId: string;
   containerId: string;
   workingDirectory: string;
@@ -54,8 +56,21 @@ export interface ContainerSession {
   isActive: boolean;
   createdAt: Date;
   runtime: ContainerRuntime;
+  user: ContainerUserContext;
+}
+
+interface AgentContainerRecord {
+  agentId: string;
+  containerId: string;
+  runtime: ContainerRuntime;
+  createdAt: Date;
   configVersion?: string;
-  user?: ContainerUserContext;
+  hostSessionsRoot: string;
+  hostWorkspaceRoot: string;
+  containerWorkspaceRoot: string;
+  containerSessionRoot: string;
+  sessionUsers: Map<string, ContainerUserContext>;
+  referenceCount: number;
 }
 
 export interface ContainerExecutionResult {
@@ -69,21 +84,23 @@ export interface ContainerBackend {
   name: ContainerRuntime;
   isAvailable(): Promise<boolean>;
   createSession(
+    agentId: string,
     sessionId: string,
     workingDirectory: string,
     securityOptions?: ContainerSecurityOptions,
     profileId?: string,
     profileVersion?: number
   ): Promise<ContainerSession>;
-  executeCommand(containerId: string, command: string): Promise<ContainerExecutionResult>;
+  executeCommand(session: ContainerSession, command: string): Promise<ContainerExecutionResult>;
   openTerminalWindow(
-    containerId: string,
+    session: ContainerSession,
     profileName: string,
     sessionId: string,
     securityOptions?: ContainerSecurityOptions,
     autoRunCommand?: string
   ): Promise<void>;
-  destroySession(containerId: string): Promise<void>;
+  destroySession(agentId: string, sessionId: string): Promise<void>;
+  destroyAgentContainer(agentId: string): Promise<void>;
   cleanupAllSessions(): Promise<void>;
   start?(): Promise<void>;
 }
@@ -94,8 +111,8 @@ export interface ContainerBackend {
  */
 export class PodmanContainerBackend implements ContainerBackend {
   public readonly name: ContainerRuntime = 'podman';
-  private assignedContainers: Map<string, string> = new Map(); // sessionId -> containerId
-  private restrictedContainers: Set<string> = new Set();
+  private agentContainers: Map<string, AgentContainerRecord> = new Map();
+  private restrictedSessions: Set<string> = new Set();
   private destroyingContainers: Set<string> = new Set();
   // Sandbox directory inside container (mounted from ~/.aglit-ai/container-sandboxes)
   private readonly sandboxBinDir = CONTAINER_SANDBOX_BIN_DIR;
@@ -108,18 +125,6 @@ export class PodmanContainerBackend implements ContainerBackend {
   private readonly hostGid = typeof process.getgid === 'function' ? process.getgid() : 1000;
   private readonly containerHomeDir = CONTAINER_HOME_DIR;
   private readonly containerSessionRoot = CONTAINER_SESSION_ROOT;
-  private readonly containerUsers: Map<string, ContainerUserContext> = new Map();
-
-  private getSessionsRoot(): string {
-    const { userDataDir } = resolveSharedCliPaths();
-    const sessionsRoot = path.join(userDataDir, 'sessions');
-    try {
-      fs.mkdirSync(sessionsRoot, { recursive: true });
-    } catch {
-      // ignore mkdir errors (directory may already exist)
-    }
-    return sessionsRoot;
-  }
 
   private ensureCodexHome(): void {
     try {
@@ -238,14 +243,18 @@ export class PodmanContainerBackend implements ContainerBackend {
     );
   }
 
-  private async ensureSandboxSymlink(containerId: string, bin: string): Promise<void> {
+  private async ensureSandboxSymlink(
+    containerId: string,
+    bin: string,
+    sandboxPath: string,
+    user: ContainerUserContext
+  ): Promise<void> {
     const attempts = 20;
     const delayMs = 500;
     const fallbackPaths = ['/usr/local/bin', '/usr/bin', '/bin'].map(dir => `${dir}/${bin}`);
 
     let lastError: unknown = null;
     let lastCandidates: string[] = [];
-    const user = this.containerUsers.get(containerId) ?? this.buildContainerUserContext();
 
     for (let attempt = 1; attempt <= attempts; attempt++) {
       const candidatePaths = new Set<string>();
@@ -269,8 +278,8 @@ export class PodmanContainerBackend implements ContainerBackend {
         // Use a single-line script to avoid newline escaping issues when passing through JSON.stringify.
         const script =
           `if [ -x "${candidate}" ]; then ` +
-          `mkdir -p "${this.sandboxBinDir}" && ` +
-          `ln -sf "${candidate}" "${this.sandboxBinDir}/${bin}" && ` +
+          `mkdir -p "${sandboxPath}" && ` +
+          `ln -sf "${candidate}" "${sandboxPath}/${bin}" && ` +
           `exit 0; ` +
           `fi; ` +
           `exit 1`;
@@ -280,7 +289,7 @@ export class PodmanContainerBackend implements ContainerBackend {
             `podman exec --user ${user.userSpec} ${containerId} /bin/sh -lc ${JSON.stringify(script)}`
           );
           await execAsync(
-            `podman exec --user ${user.userSpec} ${containerId} /bin/sh -lc ${JSON.stringify(`test -x "${this.sandboxBinDir}/${bin}"`)}`
+            `podman exec --user ${user.userSpec} ${containerId} /bin/sh -lc ${JSON.stringify(`test -x "${sandboxPath}/${bin}"`)}`
           );
           return;
         } catch (error) {
@@ -406,46 +415,89 @@ export class PodmanContainerBackend implements ContainerBackend {
   }
 
   /**
-   * Check if a container is actually running
+   * Ensure an agent-scoped container exists (create if missing)
    */
+  private async ensureAgentContainer(
+    agentId: string,
+    workingDirectory: string
+  ): Promise<AgentContainerRecord> {
+    const existing = this.agentContainers.get(agentId);
+    if (
+      existing &&
+      existing.configVersion === TERMINAL_CONTAINER_CONFIG_VERSION &&
+      (await this.isContainerRunning(existing.containerId))
+    ) {
+      return existing;
+    }
+
+    if (existing) {
+      await this.destroyAgentContainer(agentId);
+    }
+
+    return this.createAgentContainer(agentId, workingDirectory);
+  }
+
+  private sanitizeForName(value: string): string {
+    return (
+      value
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'agent'
+    );
+  }
+
   private async isContainerRunning(containerId: string): Promise<boolean> {
     try {
-      const { stdout } = await execAsync(`podman inspect -f '{{.State.Running}}' ${containerId}`);
-      return stdout.trim() === 'true';
+      const { stdout } = await execAsync(
+        `podman ps --filter "name=${containerId}" --format "{{.Names}}"`
+      );
+      return stdout
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .some(name => name === containerId);
     } catch {
       return false;
     }
   }
 
-  /**
-   * Create a new container (fallback when pool is empty)
-   */
-  private async createNewContainer(
-    sessionId: string,
+  private getAgentSessionsRoot(agentId: string, userDataDir: string): string {
+    const sessionsRoot = path.join(userDataDir, 'agents', agentId, 'sessions');
+    try {
+      fs.mkdirSync(sessionsRoot, { recursive: true });
+    } catch {
+      // ignore mkdir errors
+    }
+    return sessionsRoot;
+  }
+
+  private async createAgentContainer(
+    agentId: string,
     workingDirectory: string
-  ): Promise<ContainerSession> {
-    const containerId = `terminal-${sessionId}`;
+  ): Promise<AgentContainerRecord> {
+    const containerId = `agent-${this.sanitizeForName(agentId)}-${randomUUID().slice(0, 8)}`;
 
     await this.removeExistingContainer(containerId);
 
     const shared = resolveSharedCliPaths();
     const {
-      homeDir,
-      codexHomeDir,
-      codexConfigDir,
-      claudeCliDir,
       codexCliDir,
       codexVendorDir,
-      claudeConfigPath,
-      anthropicDir,
+      claudeCliDir,
       claudeCliPath,
       codexCliPath,
+      anthropicDir,
       userDataDir,
     } = shared;
+
     this.ensureCodexHome();
 
     const claudeCliBasename = path.basename(claudeCliPath);
     const codexCliBasename = path.basename(codexCliPath);
+    const agentSessionsRoot = this.getAgentSessionsRoot(agentId, userDataDir);
+    const containerSessionRoot = this.containerSessionRoot;
+    const workspaceRoot = workingDirectory ? path.resolve(workingDirectory) : process.cwd();
+    const containerWorkspaceRoot = '/workspace/code';
 
     const resolveApiUrlForContainer = () => {
       const rawUrl = process.env.AGLIT_API_URL || 'http://localhost:49117';
@@ -463,21 +515,6 @@ export class PodmanContainerBackend implements ContainerBackend {
 
     const resolvedApiUrl = resolveApiUrlForContainer();
 
-    const sessionsRoot = this.getSessionsRoot();
-    const hostSessionPath = path.join(sessionsRoot, sessionId);
-    const containerSessionPath = path.posix.join(this.containerSessionRoot, sessionId);
-    const resolvedWorkingDir =
-      workingDirectory && path.isAbsolute(workingDirectory) ? workingDirectory : hostSessionPath;
-    const isCustomWorkingDir = path.resolve(resolvedWorkingDir) !== path.resolve(hostSessionPath);
-    const containerWorkingDir = containerSessionPath;
-    const externalMountBase = path.posix.join(containerSessionPath, 'external');
-    const externalMountPath = path.posix.join(externalMountBase, 'host-workspace');
-    try {
-      await fs.promises.mkdir(hostSessionPath, { recursive: true });
-    } catch (error) {
-      console.warn(`⚠️ [PodmanBackend] Failed to create session directory: ${error}`);
-    }
-
     const podmanCommand: string[] = [
       'podman run -d',
       '--name',
@@ -493,29 +530,23 @@ export class PodmanContainerBackend implements ContainerBackend {
       '-v',
       buildVolumeFlag(anthropicDir, CONTAINER_ANTHROPIC_DIR),
       '-v',
-      buildVolumeFlag(hostSessionPath, containerSessionPath),
+      buildVolumeFlag(agentSessionsRoot, containerSessionRoot),
       '-v',
       buildVolumeFlag(claudeCliDir, '/usr/local/claude-cli'),
       '-v',
       buildVolumeFlag(codexCliDir, '/usr/local/codex-cli'),
+      '-v',
+      buildVolumeFlag(workspaceRoot, containerWorkspaceRoot, 'ro'),
+      '--tmpfs',
+      '/tmp:rw,size=50m',
+      '-w',
+      shellQuote(containerSessionRoot),
+      this.customImage,
     ];
 
-    if (isCustomWorkingDir) {
-      podmanCommand.push('-v', buildVolumeFlag(resolvedWorkingDir, externalMountPath));
-    }
-
-    podmanCommand.push('--tmpfs', '/tmp:rw,size=50m');
-    podmanCommand.push('-w', shellQuote(containerWorkingDir));
-    podmanCommand.push(this.customImage);
-
     if (codexVendorDir && fs.existsSync(codexVendorDir)) {
-      const tmpfsIndex = podmanCommand.indexOf('--tmpfs');
       const vendorMount = buildVolumeFlag(codexVendorDir, '/usr/local/vendor', 'ro');
-      if (tmpfsIndex !== -1) {
-        podmanCommand.splice(tmpfsIndex, 0, '-v', vendorMount);
-      } else {
-        podmanCommand.push('-v', vendorMount);
-      }
+      podmanCommand.splice(podmanCommand.length - 1, 0, '-v', vendorMount);
     }
 
     const runPodman = async () => {
@@ -571,29 +602,107 @@ export class PodmanContainerBackend implements ContainerBackend {
       console.warn(`⚠️ [PodmanBackend] Failed to create CLI symlinks for ${containerId}:`, error);
     }
 
-    const additionalPaths: string[] = [containerWorkingDir];
-    if (isCustomWorkingDir) {
-      additionalPaths.push(externalMountBase, externalMountPath);
-    }
-    const userContext = await this.ensureContainerUserEnvironment(containerId, additionalPaths);
-    this.containerUsers.set(containerId, userContext);
+    await this.ensureContainerUserEnvironment(containerId, [containerSessionRoot]);
 
-    const containerSession: ContainerSession = {
-      sessionId,
+    const record: AgentContainerRecord = {
+      agentId,
       containerId,
-      workingDirectory: containerWorkingDir,
-      hostWorkingDirectory: resolvedWorkingDir,
+      runtime: this.name,
+      createdAt: new Date(),
+      configVersion: TERMINAL_CONTAINER_CONFIG_VERSION,
+      hostSessionsRoot: agentSessionsRoot,
+      hostWorkspaceRoot: workspaceRoot,
+      containerWorkspaceRoot,
+      containerSessionRoot,
+      sessionUsers: new Map(),
+      referenceCount: 0,
+    };
+
+    this.agentContainers.set(agentId, record);
+    console.log(`🫙 [PodmanBackend] Created agent container ${containerId} for ${agentId}`);
+    return record;
+  }
+
+  private buildSessionUsername(sessionId: string): string {
+    const normalized = sessionId.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+    const suffix =
+      normalized.slice(-12) || normalized || randomUUID().replace(/-/g, '').slice(0, 12);
+    return `session_${suffix}`;
+  }
+
+  private async ensureSessionUser(
+    container: AgentContainerRecord,
+    username: string,
+    sessionHome: string
+  ): Promise<void> {
+    const sandboxRoot = path.posix.join(sessionHome, '.aglit-sandbox');
+    const sandboxBin = path.posix.join(sandboxRoot, 'bin');
+    const projectSymlink = path.posix.join(sessionHome, 'project');
+
+    const script = [
+      `mkdir -p ${shellQuote(sessionHome)}`,
+      `chmod 700 ${shellQuote(sessionHome)}`,
+      `if ! id -u ${username} >/dev/null 2>&1; then adduser -D -g '' -h ${shellQuote(sessionHome)} -s /bin/bash ${shellQuote(username)}; fi`,
+      `chown ${shellQuote(username)}:${shellQuote(username)} ${shellQuote(sessionHome)}`,
+      `mkdir -p ${shellQuote(sandboxBin)}`,
+      `chown -R ${shellQuote(username)}:${shellQuote(username)} ${shellQuote(sandboxRoot)}`,
+      `chmod -R 700 ${shellQuote(sandboxRoot)}`,
+      `ln -sfn ${shellQuote(container.containerWorkspaceRoot)} ${shellQuote(projectSymlink)}`,
+      `chown -h ${shellQuote(username)}:${shellQuote(username)} ${shellQuote(projectSymlink)} || true`,
+    ].join(' && ');
+
+    try {
+      await execAsync(
+        `podman exec --user 0:0 ${container.containerId} /bin/sh -lc ${JSON.stringify(script)}`
+      );
+    } catch (error) {
+      console.warn(`⚠️ [PodmanBackend] Failed to prepare session user ${username}:`, error);
+      throw error;
+    }
+  }
+
+  private async prepareSessionContext(
+    container: AgentContainerRecord,
+    agentId: string,
+    sessionId: string,
+    workingDirectory: string
+  ): Promise<ContainerSession> {
+    const hostSessionPath = path.join(container.hostSessionsRoot, sessionId);
+    try {
+      await fs.promises.mkdir(hostSessionPath, { recursive: true });
+    } catch (error) {
+      console.warn(`⚠️ [PodmanBackend] Failed to ensure host session directory: ${error}`);
+    }
+
+    const containerSessionPath = path.posix.join(container.containerSessionRoot, sessionId);
+    const username = this.buildSessionUsername(sessionId);
+    await this.ensureSessionUser(container, username, containerSessionPath);
+
+    const sandboxBinDir = path.posix.join(containerSessionPath, '.aglit-sandbox', 'bin');
+    const userContext: ContainerUserContext = {
+      username,
+      homeDir: containerSessionPath,
+      sessionRoot: containerSessionPath,
+      sandboxBinDir,
+      userSpec: username,
+    };
+
+    const sessionContext: ContainerSession = {
+      agentId,
+      sessionId,
+      containerId: container.containerId,
+      workingDirectory: containerSessionPath,
+      hostWorkingDirectory: workingDirectory,
       isActive: true,
       createdAt: new Date(),
-      runtime: this.name,
-      configVersion: TERMINAL_CONTAINER_CONFIG_VERSION,
+      runtime: container.runtime,
       user: userContext,
     };
 
-    this.assignedContainers.set(sessionId, containerId);
-    console.log(`🫙 [PodmanBackend] Created new container: ${containerId}`);
+    container.sessionUsers.set(sessionId, userContext);
+    container.referenceCount += 1;
 
-    return containerSession;
+    return sessionContext;
   }
 
   private isRestricted(securityOptions?: ContainerSecurityOptions): boolean {
@@ -605,16 +714,16 @@ export class PodmanContainerBackend implements ContainerBackend {
 
   private async configureCommandAllowlist(
     containerId: string,
-    securityOptions?: ContainerSecurityOptions
+    securityOptions: ContainerSecurityOptions | undefined,
+    user: ContainerUserContext
   ): Promise<void> {
     const restricted = this.isRestricted(securityOptions);
-    const user = this.containerUsers.get(containerId) ?? this.buildContainerUserContext();
     const execWithUser = (userSpec: string, script: string) =>
       execAsync(`podman exec --user ${userSpec} ${containerId} /bin/sh -c ${shellQuote(script)}`);
-    const sandboxPath = this.sandboxBinDir.replace(/'/g, "'\\''");
+    const sandboxPath = user.sandboxBinDir.replace(/'/g, "'\\''");
+    const restrictionKey = `${containerId}:${user.username}`;
 
     if (!restricted) {
-      // Remove sandbox directory to restore default PATH behaviour
       try {
         await execWithUser('0:0', `rm -rf '${sandboxPath}'`);
       } catch (error) {
@@ -622,7 +731,7 @@ export class PodmanContainerBackend implements ContainerBackend {
           `⚠️ [PodmanBackend] Failed to reset sandbox PATH for ${containerId}: ${error}`
         );
       }
-      this.restrictedContainers.delete(containerId);
+      this.restrictedSessions.delete(restrictionKey);
       return;
     }
 
@@ -639,31 +748,27 @@ export class PodmanContainerBackend implements ContainerBackend {
     );
 
     const commandList = commands.join(' ');
-    // Build script - use single quotes to preserve shell variables like $cmd and $path
-    // We need to escape single quotes in the path if any exist
-    const safeSandboxPath = this.sandboxBinDir.replace(/'/g, "'\\''");
     const populateScript =
       `for cmd in ${commandList}; do ` +
       `path=$(command -v "$cmd" 2>/dev/null); ` +
       `if [ -z "$path" ]; then continue; fi; ` +
-      `ln -sf "$path" '${safeSandboxPath}'/"$cmd"; ` +
-      `done && chmod -R 755 '${safeSandboxPath}'`;
+      `ln -sf "$path" '${sandboxPath}'/"$cmd"; ` +
+      `done && chmod -R 755 '${sandboxPath}'`;
 
     try {
-      // Prepare sandbox directory with root to avoid stale permissions
       await execWithUser(
         '0:0',
-        `rm -rf '${safeSandboxPath}' && mkdir -p '${safeSandboxPath}' && chown ${user.userSpec} '${safeSandboxPath}'`
+        `rm -rf '${sandboxPath}' && mkdir -p '${sandboxPath}' && chown ${user.userSpec} '${sandboxPath}'`
       );
       await execWithUser(user.userSpec, populateScript);
-      this.restrictedContainers.add(containerId);
+      this.restrictedSessions.add(restrictionKey);
       console.log(
-        `🛡️ [PodmanBackend] Applied command allowlist to ${containerId}: ${commands.join(', ')}`
+        `🛡️ [PodmanBackend] Applied command allowlist to ${containerId}:${user.username}: ${commands.join(', ')}`
       );
 
       for (const bin of criticalBins) {
         try {
-          await this.ensureSandboxSymlink(containerId, bin);
+          await this.ensureSandboxSymlink(containerId, bin, user.sandboxBinDir, user);
         } catch (binError) {
           console.error(
             `❌ [PodmanBackend] Failed to ensure ${bin} symlink for ${containerId}:`,
@@ -682,9 +787,11 @@ export class PodmanContainerBackend implements ContainerBackend {
 
   private async reclaimContainerDiskSpace(limit: number = 100): Promise<boolean> {
     try {
-      const assigned = new Set(this.assignedContainers.values());
+      const assigned = new Set(
+        Array.from(this.agentContainers.values(), record => record.containerId)
+      );
       const { stdout } = await execAsync(
-        'podman ps -a --filter "name=terminal-" --format "{{.Names}}|{{.Created}}"'
+        'podman ps -a --filter "name=agent-" --format "{{.Names}}|{{.Created}}"'
       );
       const lines = stdout
         ? stdout
@@ -722,7 +829,6 @@ export class PodmanContainerBackend implements ContainerBackend {
         }
         try {
           await execAsync(`podman rm -f ${name}`);
-          this.restrictedContainers.delete(name);
           removed += 1;
           console.log(`🧹 [PodmanBackend] Removed leftover container ${name} to reclaim space`);
         } catch (cleanupError) {
@@ -733,20 +839,20 @@ export class PodmanContainerBackend implements ContainerBackend {
         }
       }
 
-      if (removed < limit && this.assignedContainers.size > 0) {
-        for (const [sessionId, containerId] of Array.from(this.assignedContainers.entries())) {
+      if (removed < limit && this.agentContainers.size > 0) {
+        for (const [agentId, record] of Array.from(this.agentContainers.entries())) {
           if (removed >= limit) {
             break;
           }
           try {
             console.warn(
-              `⚠️ [PodmanBackend] Reclaiming active container ${containerId} (session ${sessionId}) to free space`
+              `⚠️ [PodmanBackend] Reclaiming active container ${record.containerId} (agent ${agentId}) to free space`
             );
-            await this.destroySession(containerId);
+            await this.destroyAgentContainer(agentId);
             removed += 1;
           } catch (destroyError) {
             console.warn(
-              `⚠️ [PodmanBackend] Failed to destroy active container ${containerId}:`,
+              `⚠️ [PodmanBackend] Failed to destroy active container ${record.containerId}:`,
               destroyError
             );
           }
@@ -765,6 +871,7 @@ export class PodmanContainerBackend implements ContainerBackend {
   }
 
   async createSession(
+    agentId: string,
     sessionId: string,
     workingDirectory: string,
     securityOptions?: ContainerSecurityOptions,
@@ -774,16 +881,23 @@ export class PodmanContainerBackend implements ContainerBackend {
     const startTime = Date.now();
 
     try {
-      // Always create new containers for security (no pooling/caching)
-      console.log(
-        `🔒 [PodmanBackend] Creating fresh container for session ${sessionId} to ensure isolation`
+      const agentContainer = await this.ensureAgentContainer(agentId, workingDirectory);
+      const containerSession = await this.prepareSessionContext(
+        agentContainer,
+        agentId,
+        sessionId,
+        workingDirectory
       );
-      const containerSession = await this.createNewContainer(sessionId, workingDirectory);
-      await this.configureCommandAllowlist(containerSession.containerId, securityOptions);
+
+      await this.configureCommandAllowlist(
+        agentContainer.containerId,
+        securityOptions,
+        containerSession.user
+      );
 
       const duration = Date.now() - startTime;
       console.log(
-        `⚡ [PodmanBackend] Session created in ${duration}ms using new container: ${containerSession.containerId}`
+        `⚡ [PodmanBackend] Session ${sessionId} ready in ${duration}ms using container ${containerSession.containerId} (agent ${agentId})`
       );
       this.enforceContainerRetentionLimit().catch(() => {});
       return containerSession;
@@ -795,17 +909,20 @@ export class PodmanContainerBackend implements ContainerBackend {
     }
   }
 
-  async executeCommand(containerId: string, command: string): Promise<ContainerExecutionResult> {
+  async executeCommand(
+    session: ContainerSession,
+    command: string
+  ): Promise<ContainerExecutionResult> {
     const startTime = Date.now();
 
     try {
-      const safeSandboxPath = this.sandboxBinDir.replace(/'/g, "'\\''");
-      const pathExport = this.restrictedContainers.has(containerId)
-        ? `export PATH='${safeSandboxPath}'`
-        : '';
-      // Working directory is already set to the session path via -w flag, no need to cd
-      const shellSteps = [pathExport, command].filter(Boolean).join(' && ');
-      const user = this.containerUsers.get(containerId) ?? this.buildContainerUserContext();
+      const { containerId, user, workingDirectory } = session;
+      const restrictionKey = `${containerId}:${user.username}`;
+      const restricted = this.restrictedSessions.has(restrictionKey);
+      const safeSandboxPath = user.sandboxBinDir.replace(/'/g, "'\\''");
+      const pathExport = restricted ? `export PATH='${safeSandboxPath}'` : '';
+      const changeDir = workingDirectory ? `cd ${shellQuote(workingDirectory)}` : '';
+      const shellSteps = [pathExport, changeDir, command].filter(Boolean).join(' && ');
       const execCommand = `podman exec --user ${user.userSpec} ${containerId} /bin/sh -lc ${JSON.stringify(shellSteps)}`;
 
       const result = await execAsync(execCommand);
@@ -832,17 +949,19 @@ export class PodmanContainerBackend implements ContainerBackend {
   }
 
   async openTerminalWindow(
-    containerId: string,
+    session: ContainerSession,
     profileName: string,
     sessionId: string,
     securityOptions?: ContainerSecurityOptions,
     autoRunCommand?: string
   ): Promise<void> {
     // Ensure allowlist is applied before opening interactive shell
-    await this.configureCommandAllowlist(containerId, securityOptions);
+    await this.configureCommandAllowlist(session.containerId, securityOptions, session.user);
 
-    const pathExport = this.restrictedContainers.has(containerId)
-      ? `export PATH=${this.sandboxBinDir}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`
+    const restrictionKey = `${session.containerId}:${session.user.username}`;
+    const restricted = this.restrictedSessions.has(restrictionKey);
+    const pathExport = restricted
+      ? `export PATH=${session.user.sandboxBinDir}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`
       : '';
 
     // If autoRunCommand is provided, translate host paths to container paths
@@ -874,15 +993,15 @@ export class PodmanContainerBackend implements ContainerBackend {
 
     // If there's a command to run, run it then drop into shell. Otherwise just start the shell.
     // The 'exec /bin/sh' at the end ensures that after the command exits (or Ctrl+C), you stay in the container
-    // Working directory is already set to the session path via -w flag
-    const innerParts = [pathExport, shellCommand, 'exec /bin/sh'].filter(Boolean);
+    const changeDir = session.workingDirectory ? `cd ${shellQuote(session.workingDirectory)}` : '';
+    const innerParts = [pathExport, changeDir, shellCommand, 'exec /bin/sh'].filter(Boolean);
     const innerCommand = innerParts.join(' && ');
-    const attachCommand = `podman exec -it ${containerId} /bin/sh -lc ${JSON.stringify(innerCommand)}`;
+    const attachCommand = `podman exec -it --user ${session.user.userSpec} ${session.containerId} /bin/sh -lc ${JSON.stringify(innerCommand)}`;
 
     const banner = [
       `echo "🌐 Terminal Profile: ${profileName} (Container)"`,
       `echo "⚡ Session: ${sessionId}"`,
-      `echo "🫙 Container: ${containerId}"`,
+      `echo "🫙 Container: ${session.containerId}"`,
     ].join(' && ');
 
     const hostCommand = `${banner} && ${attachCommand}`;
@@ -914,25 +1033,44 @@ export class PodmanContainerBackend implements ContainerBackend {
       }
     }
 
-    console.log(`🫙 [PodmanBackend] Opened terminal window for container: ${containerId}`);
+    console.log(`🫙 [PodmanBackend] Opened terminal window for container: ${session.containerId}`);
   }
 
-  async destroySession(containerId: string): Promise<void> {
-    // Find session mapping for reference
-    const sessionEntry = Array.from(this.assignedContainers.entries()).find(
-      ([, id]) => id === containerId
-    );
-
-    if (sessionEntry) {
-      const [sessionId] = sessionEntry;
-      this.assignedContainers.delete(sessionId);
-      this.restrictedContainers.delete(containerId);
+  async destroySession(agentId: string, sessionId: string): Promise<void> {
+    const record = this.agentContainers.get(agentId);
+    if (!record) {
+      return;
     }
-    this.containerUsers.delete(containerId);
 
-    // Always immediately cleanup containers for security (no delayed cleanup)
-    console.log(`🗑️ [PodmanBackend] Immediately cleaning up container ${containerId} for security`);
-    await this.immediateCleanup(containerId);
+    const user = record.sessionUsers.get(sessionId);
+    if (user) {
+      const restrictionKey = `${record.containerId}:${user.username}`;
+      this.restrictedSessions.delete(restrictionKey);
+      record.sessionUsers.delete(sessionId);
+    }
+
+    record.referenceCount = Math.max(0, record.referenceCount - 1);
+
+    if (record.referenceCount === 0) {
+      await this.destroyAgentContainer(agentId);
+    }
+  }
+
+  async destroyAgentContainer(agentId: string): Promise<void> {
+    const record = this.agentContainers.get(agentId);
+    if (!record) {
+      return;
+    }
+
+    console.log(
+      `🗑️ [PodmanBackend] Cleaning up container ${record.containerId} for agent ${agentId}`
+    );
+    await this.immediateCleanup(record.containerId);
+    for (const user of record.sessionUsers.values()) {
+      const restrictionKey = `${record.containerId}:${user.username}`;
+      this.restrictedSessions.delete(restrictionKey);
+    }
+    this.agentContainers.delete(agentId);
   }
 
   /**
@@ -952,9 +1090,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     } catch (error) {
       console.warn(`⚠️ [PodmanBackend] Failed to cleanup container ${containerId}:`, error);
     } finally {
-      this.restrictedContainers.delete(containerId);
       this.destroyingContainers.delete(containerId);
-      this.containerUsers.delete(containerId);
     }
     return cleaned;
   }
@@ -989,7 +1125,7 @@ export class PodmanContainerBackend implements ContainerBackend {
   async cleanupAllSessions(): Promise<void> {
     try {
       const { stdout } = await execAsync(
-        'podman ps -a --filter "name=terminal-" --format "{{.Names}}"'
+        'podman ps -a --filter "name=agent-" --format "{{.Names}}"'
       );
       const containerNames = stdout.trim().split('\n').filter(Boolean);
 
@@ -999,9 +1135,8 @@ export class PodmanContainerBackend implements ContainerBackend {
         })
       );
 
-      this.assignedContainers.clear();
-      this.restrictedContainers.clear();
-      this.containerUsers.clear();
+      this.agentContainers.clear();
+      this.restrictedSessions.clear();
 
       console.log(
         `🫙 [PodmanBackend] Cleaned up ${containerNames.length} containers and cleared pool`

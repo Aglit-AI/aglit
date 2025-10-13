@@ -217,7 +217,7 @@ export class WarmSessionManager {
     await fs.writeFile(sessionConfigPath, JSON.stringify(sessionConfig, null, 2), 'utf-8');
 
     const backend = await this.containerManager.getBackend();
-    const containerSession = await backend.createSession(sessionId, sessionPath, {
+    const containerSession = await backend.createSession(agentId, sessionId, sessionPath, {
       executionMode: 'container',
       workingDirectory: sessionPath,
     });
@@ -277,7 +277,7 @@ export class WarmSessionManager {
   private async destroyContainer(record: WarmSessionRecord): Promise<void> {
     try {
       const backend = await this.containerManager.getBackend(record.runtime);
-      await backend.destroySession(record.container.containerId);
+      await backend.destroySession(record.agentId, record.sessionId);
     } catch (error) {
       console.warn('⚠️ [WarmSessionManager] Failed to destroy warm container:', error);
     } finally {
