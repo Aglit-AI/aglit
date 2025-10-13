@@ -285,6 +285,26 @@ export function createProviderInvocationRouter(
           agentLookupError
         );
       }
+
+      // Check if agent has custom provider/model configured
+      const agentProvider = agentConfig?.provider as 'claude' | 'codex' | undefined;
+      const agentModel = agentConfig?.model;
+
+      // Use agent-specific provider if configured, otherwise use requested provider
+      const effectiveProviderForAgent = agentProvider || provider;
+      const effectiveModelForAgent = agentModel || model;
+
+      if (agentProvider && agentProvider !== provider) {
+        console.log(
+          `🔄 [ProviderInvocationRouter] Agent ${agentId} configured to use provider: ${agentProvider} (requested: ${provider})`
+        );
+      }
+      if (agentModel && agentModel !== model) {
+        console.log(
+          `🔄 [ProviderInvocationRouter] Agent ${agentId} configured to use model: ${agentModel} (requested: ${model || 'default'})`
+        );
+      }
+
       const systemPromptForSession = agentConfig
         ? buildSystemPromptWithAssets(agentConfig)
         : undefined;
@@ -328,9 +348,9 @@ export function createProviderInvocationRouter(
           return trimmed.length > 0 ? trimmed : undefined;
         };
 
-        const requestedModel = normalizeModel(model);
+        const requestedModel = normalizeModel(effectiveModelForAgent);
 
-        let effectiveProvider = provider as 'claude' | 'codex';
+        let effectiveProvider = effectiveProviderForAgent as 'claude' | 'codex';
         let effectiveModel = requestedModel;
 
         const persistSessionConfig = (config: SessionConfig) => {

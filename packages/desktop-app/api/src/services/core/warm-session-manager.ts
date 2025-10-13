@@ -228,6 +228,7 @@ export class WarmSessionManager {
     this.clearTimer(record.sessionId);
 
     this.reservations.set(record.sessionId, record);
+    this.prewarmProviderResources(record);
     void this.ensureWarmSessions(agentId, resolvedAgentVersion);
     console.log(
       `🔥 [WarmSessionManager] Reserved warm session ${record.sessionId} for agent ${agentId} (version ${record.agentVersionKey}). Remaining pool: ${pool.length}`
@@ -541,7 +542,6 @@ export class WarmSessionManager {
         prewarmed: true,
         agentVersion: agentVersionValue ?? null,
       });
-      this.prewarmProviderResources(record);
     }
 
     if (hitGlobalLimit) {
@@ -580,6 +580,7 @@ export class WarmSessionManager {
     record.container.isActive = false;
     record.container.workingDirectory = record.container.user.sessionRoot;
     record.container.hostWorkingDirectory = undefined;
+    await this.releaseProviderResources(record.sessionId);
     this.enqueueRecord(record);
     await this.writeWarmSessionConfig(record, {
       provider: null,
@@ -737,8 +738,6 @@ export class WarmSessionManager {
       agentVersion: record.agentVersion ?? null,
       createdAt: new Date(record.createdAt).toISOString(),
     });
-
-    void this.prewarmProviderResources(record);
 
     console.log(
       `🧊 [WarmSessionManager] Prewarmed container ${containerSession.containerId} (runtime: ${containerSession.runtime}) for agent ${agentId} (version ${agentVersionKey})`

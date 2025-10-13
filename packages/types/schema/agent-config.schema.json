@@ -68,6 +68,15 @@
       "type": "string",
       "description": "Default working directory for filesystem-aware tools."
     },
+    "provider": {
+      "type": "string",
+      "enum": ["claude", "codex"],
+      "description": "Override the default LLM provider for this agent. If not set, uses the user's default provider."
+    },
+    "model": {
+      "type": "string",
+      "description": "Override the default model for this agent. If not set, uses the provider's default model."
+    },
     "version": {
       "type": "number",
       "description": "Read-only version number populated by the backend."
