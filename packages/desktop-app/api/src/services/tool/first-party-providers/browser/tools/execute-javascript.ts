@@ -397,7 +397,6 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           paths: metadata?.paths,
           responsePayload,
           suppressSummary: true,
-          suppressScreenshot: true,
         },
       };
 

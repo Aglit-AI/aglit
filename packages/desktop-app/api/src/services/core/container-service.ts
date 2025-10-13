@@ -48,6 +48,7 @@ const CONTAINER_LABEL_AGENT = `${CONTAINER_LABEL_PREFIX}.agent_b64`;
 const CONTAINER_LABEL_CONFIG_VERSION = `${CONTAINER_LABEL_PREFIX}.config_version`;
 const CONTAINER_LABEL_WORKSPACE = `${CONTAINER_LABEL_PREFIX}.workspace_b64`;
 const CONTAINER_LABEL_SESSIONS_ROOT = `${CONTAINER_LABEL_PREFIX}.sessions_root_b64`;
+const CONTAINER_LABEL_AGENT_VERSION = `${CONTAINER_LABEL_PREFIX}.agent_version_b64`;
 
 export interface ContainerUserContext {
   username: string;
@@ -69,10 +70,13 @@ export interface ContainerSession {
   createdAt: Date;
   runtime: ContainerRuntime;
   user: ContainerUserContext;
+  agentVersion?: string | number | null;
 }
 
 interface AgentContainerRecord {
   agentId: string;
+  agentVersion?: string | number | null;
+  agentVersionKey: string;
   containerId: string;
   runtime: ContainerRuntime;
   createdAt: Date;
@@ -101,7 +105,8 @@ export interface ContainerBackend {
     workingDirectory: string,
     securityOptions?: ContainerSecurityOptions,
     profileId?: string,
-    profileVersion?: number
+    profileVersion?: number,
+    agentVersion?: string | number | null
   ): Promise<ContainerSession>;
   executeCommand(session: ContainerSession, command: string): Promise<ContainerExecutionResult>;
   openTerminalWindow(
@@ -111,10 +116,16 @@ export interface ContainerBackend {
     securityOptions?: ContainerSecurityOptions,
     autoRunCommand?: string
   ): Promise<void>;
-  destroySession(agentId: string, sessionId: string): Promise<void>;
-  destroyAgentContainer(agentId: string): Promise<void>;
+  destroySession(
+    agentId: string,
+    sessionId: string,
+    agentVersion?: string | number | null
+  ): Promise<void>;
+  destroyAgentContainer(agentId: string, agentVersion?: string | number | null): Promise<void>;
   cleanupAllSessions(): Promise<void>;
   start?(): Promise<void>;
+  retainAgentContainer?(agentId: string, agentVersion?: string | number | null): void;
+  releaseAgentContainer?(agentId: string, agentVersion?: string | number | null): Promise<void>;
 }
 
 /**
@@ -138,6 +149,60 @@ export class PodmanContainerBackend implements ContainerBackend {
   private readonly containerHomeDir = CONTAINER_HOME_DIR;
   private readonly containerSessionRoot = CONTAINER_SESSION_ROOT;
   private readonly cleanupThreshold = 100;
+
+  private normalizeAgentVersion(agentVersion?: string | number | null): string {
+    if (agentVersion === null || agentVersion === undefined) {
+      return 'latest';
+    }
+    if (typeof agentVersion === 'number') {
+      return Number.isFinite(agentVersion) ? String(agentVersion) : 'latest';
+    }
+    const trimmed = agentVersion.trim();
+    return trimmed.length > 0 ? trimmed : 'latest';
+  }
+
+  private buildAgentKey(agentId: string, agentVersion?: string | number | null): string {
+    return `${agentId}::${this.normalizeAgentVersion(agentVersion)}`;
+  }
+
+  private parseAgentKey(agentKey: string): { agentId: string; agentVersionKey: string } {
+    const separator = agentKey.lastIndexOf('::');
+    if (separator === -1) {
+      return { agentId: agentKey, agentVersionKey: 'latest' };
+    }
+    const agentId = agentKey.slice(0, separator);
+    const versionKey = agentKey.slice(separator + 2) || 'latest';
+    return { agentId, agentVersionKey: versionKey };
+  }
+
+  private determineWorkspaceMount(
+    agentSessionsRoot: string,
+    workingDirectory: string
+  ): {
+    hostWorkspaceRoot: string;
+    containerWorkspaceRoot: string;
+    mountWorkspace: boolean;
+  } {
+    const resolvedWorkingDirectory = this.resolveHostWorkspaceRoot(workingDirectory);
+    const normalizedSessionsRoot = path.resolve(agentSessionsRoot);
+
+    if (
+      resolvedWorkingDirectory === normalizedSessionsRoot ||
+      resolvedWorkingDirectory.startsWith(`${normalizedSessionsRoot}${path.sep}`)
+    ) {
+      return {
+        hostWorkspaceRoot: normalizedSessionsRoot,
+        containerWorkspaceRoot: this.containerSessionRoot,
+        mountWorkspace: false,
+      };
+    }
+
+    return {
+      hostWorkspaceRoot: resolvedWorkingDirectory,
+      containerWorkspaceRoot: '/workspace/code',
+      mountWorkspace: true,
+    };
+  }
 
   private encodeLabelValue(value: string): string {
     return Buffer.from(value, 'utf-8').toString('base64');
@@ -597,9 +662,11 @@ export class PodmanContainerBackend implements ContainerBackend {
    */
   private async ensureAgentContainer(
     agentId: string,
-    workingDirectory: string
+    workingDirectory: string,
+    agentVersion?: string | number | null
   ): Promise<AgentContainerRecord> {
-    const existing = this.agentContainers.get(agentId);
+    const agentKey = this.buildAgentKey(agentId, agentVersion);
+    const existing = this.agentContainers.get(agentKey);
     if (
       existing &&
       existing.configVersion === TERMINAL_CONTAINER_CONFIG_VERSION &&
@@ -609,15 +676,15 @@ export class PodmanContainerBackend implements ContainerBackend {
     }
 
     if (existing) {
-      await this.destroyAgentContainer(agentId);
+      await this.destroyAgentContainer(agentId, agentVersion);
     }
 
-    const adopted = await this.adoptExistingAgentContainer(agentId, workingDirectory);
+    const adopted = await this.adoptExistingAgentContainer(agentId, workingDirectory, agentVersion);
     if (adopted) {
       return adopted;
     }
 
-    return this.createAgentContainer(agentId, workingDirectory);
+    return this.createAgentContainer(agentId, workingDirectory, agentVersion);
   }
 
   private sanitizeForName(value: string): string {
@@ -656,19 +723,20 @@ export class PodmanContainerBackend implements ContainerBackend {
 
   private async adoptExistingAgentContainer(
     agentId: string,
-    workingDirectory: string
+    workingDirectory: string,
+    agentVersion?: string | number | null
   ): Promise<AgentContainerRecord | null> {
     const shared = resolveSharedCliPaths();
     const { userDataDir } = shared;
     const agentSessionsRoot = this.getAgentSessionsRoot(agentId, userDataDir);
-    const expectedWorkspaceRoot = this.resolveHostWorkspaceRoot(workingDirectory);
+    const { hostWorkspaceRoot: expectedWorkspaceRoot, containerWorkspaceRoot } =
+      this.determineWorkspaceMount(agentSessionsRoot, workingDirectory);
 
     const agentLabelValue = this.encodeLabelValue(agentId);
     const versionLabelValue = TERMINAL_CONTAINER_CONFIG_VERSION;
     const expectedWorkspaceLabel = this.encodeLabelValue(expectedWorkspaceRoot);
     const expectedSessionsLabel = this.encodeLabelValue(agentSessionsRoot);
-
-    const containerWorkspaceRoot = '/workspace/code';
+    const expectedAgentVersionKey = this.normalizeAgentVersion(agentVersion);
     const containerSessionRoot = this.containerSessionRoot;
 
     try {
@@ -723,6 +791,19 @@ export class PodmanContainerBackend implements ContainerBackend {
             continue;
           }
 
+          const labelVersionValue = labels[CONTAINER_LABEL_AGENT_VERSION];
+          const decodedVersion = labelVersionValue
+            ? this.decodeLabelValue(labelVersionValue)
+            : 'latest';
+          const normalizedDecoded = decodedVersion ? decodedVersion : 'latest';
+          const matchesVersion =
+            normalizedDecoded === expectedAgentVersionKey ||
+            (!labelVersionValue && expectedAgentVersionKey === 'latest');
+          if (!matchesVersion) {
+            extras.push(name);
+            continue;
+          }
+
           const running = info.State?.Running === true;
           if (!running) {
             try {
@@ -740,6 +821,8 @@ export class PodmanContainerBackend implements ContainerBackend {
           const startedAt = info.State?.StartedAt;
           const record: AgentContainerRecord = {
             agentId,
+            agentVersion,
+            agentVersionKey: expectedAgentVersionKey,
             containerId: name,
             runtime: this.name,
             createdAt: startedAt ? new Date(startedAt) : new Date(),
@@ -752,7 +835,8 @@ export class PodmanContainerBackend implements ContainerBackend {
             referenceCount: 0,
           };
 
-          this.agentContainers.set(agentId, record);
+          const agentKey = this.buildAgentKey(agentId, agentVersion);
+          this.agentContainers.set(agentKey, record);
           await this.ensureContainerUserEnvironment(record.containerId, [containerSessionRoot]);
 
           const duplicates = containerNames.filter(candidate => candidate !== name).concat(extras);
@@ -764,7 +848,9 @@ export class PodmanContainerBackend implements ContainerBackend {
             );
           }
 
-          console.log(`🫙 [PodmanBackend] Adopted existing container ${name} for agent ${agentId}`);
+          console.log(
+            `🫙 [PodmanBackend] Adopted existing container ${name} for agent ${agentId} (version ${expectedAgentVersionKey})`
+          );
           await this.pruneWarmSessionStubs(agentSessionsRoot, 1);
           return record;
         } catch (inspectError) {
@@ -795,7 +881,8 @@ export class PodmanContainerBackend implements ContainerBackend {
 
   private async createAgentContainer(
     agentId: string,
-    workingDirectory: string
+    workingDirectory: string,
+    agentVersion?: string | number | null
   ): Promise<AgentContainerRecord> {
     const containerId = `agent-${this.sanitizeForName(agentId)}-${randomUUID().slice(0, 8)}`;
 
@@ -818,8 +905,11 @@ export class PodmanContainerBackend implements ContainerBackend {
     const codexCliBasename = path.basename(codexCliPath);
     const agentSessionsRoot = this.getAgentSessionsRoot(agentId, userDataDir);
     const containerSessionRoot = this.containerSessionRoot;
-    const workspaceRoot = this.resolveHostWorkspaceRoot(workingDirectory);
-    const containerWorkspaceRoot = '/workspace/code';
+    const {
+      hostWorkspaceRoot: workspaceRoot,
+      containerWorkspaceRoot,
+      mountWorkspace,
+    } = this.determineWorkspaceMount(agentSessionsRoot, workingDirectory);
 
     try {
       fs.mkdirSync(agentSessionsRoot, { recursive: true });
@@ -830,15 +920,19 @@ export class PodmanContainerBackend implements ContainerBackend {
       );
     }
 
-    try {
-      fs.mkdirSync(workspaceRoot, { recursive: true });
-    } catch (error) {
-      console.warn(`⚠️ [PodmanBackend] Failed to ensure workspace root ${workspaceRoot}:`, error);
+    if (mountWorkspace) {
+      try {
+        fs.mkdirSync(workspaceRoot, { recursive: true });
+      } catch (error) {
+        console.warn(`⚠️ [PodmanBackend] Failed to ensure workspace root ${workspaceRoot}:`, error);
+      }
     }
 
     const agentLabelValue = this.encodeLabelValue(agentId);
     const workspaceLabelValue = this.encodeLabelValue(workspaceRoot);
     const sessionsLabelValue = this.encodeLabelValue(agentSessionsRoot);
+    const agentVersionKey = this.normalizeAgentVersion(agentVersion);
+    const agentVersionLabelValue = this.encodeLabelValue(agentVersionKey);
 
     const resolveApiUrlForContainer = () => {
       const rawUrl = process.env.AGLIT_API_URL || 'http://localhost:49117';
@@ -876,8 +970,9 @@ export class PodmanContainerBackend implements ContainerBackend {
       buildVolumeFlag(claudeCliDir, '/usr/local/claude-cli'),
       '-v',
       buildVolumeFlag(codexCliDir, '/usr/local/codex-cli'),
-      '-v',
-      buildVolumeFlag(workspaceRoot, containerWorkspaceRoot, 'ro'),
+      ...(mountWorkspace
+        ? ['-v', buildVolumeFlag(workspaceRoot, containerWorkspaceRoot, 'ro')]
+        : []),
       '--tmpfs',
       '/tmp:rw,size=50m',
       '-w',
@@ -890,6 +985,8 @@ export class PodmanContainerBackend implements ContainerBackend {
       shellQuote(`${CONTAINER_LABEL_WORKSPACE}=${workspaceLabelValue}`),
       '--label',
       shellQuote(`${CONTAINER_LABEL_SESSIONS_ROOT}=${sessionsLabelValue}`),
+      '--label',
+      shellQuote(`${CONTAINER_LABEL_AGENT_VERSION}=${agentVersionLabelValue}`),
       this.customImage,
     ];
 
@@ -953,8 +1050,12 @@ export class PodmanContainerBackend implements ContainerBackend {
 
     await this.ensureContainerUserEnvironment(containerId, [containerSessionRoot]);
 
+    const agentKey = this.buildAgentKey(agentId, agentVersion);
+
     const record: AgentContainerRecord = {
       agentId,
+      agentVersion,
+      agentVersionKey,
       containerId,
       runtime: this.name,
       createdAt: new Date(),
@@ -967,8 +1068,10 @@ export class PodmanContainerBackend implements ContainerBackend {
       referenceCount: 0,
     };
 
-    this.agentContainers.set(agentId, record);
-    console.log(`🫙 [PodmanBackend] Created agent container ${containerId} for ${agentId}`);
+    this.agentContainers.set(agentKey, record);
+    console.log(
+      `🫙 [PodmanBackend] Created agent container ${containerId} for ${agentId} (version ${agentVersionKey})`
+    );
     await this.pruneWarmSessionStubs(agentSessionsRoot, 1);
     return record;
   }
@@ -998,7 +1101,7 @@ export class PodmanContainerBackend implements ContainerBackend {
       `mkdir -p ${shellQuote(sandboxBin)}`,
       `chown -R ${shellQuote(username)}:${shellQuote(username)} ${shellQuote(sandboxRoot)}`,
       `chmod -R 700 ${shellQuote(sandboxRoot)}`,
-      `ln -sfn ${shellQuote(container.containerWorkspaceRoot)} ${shellQuote(projectSymlink)}`,
+      `ln -sfn ${shellQuote(sessionHome)} ${shellQuote(projectSymlink)}`,
       `chown -h ${shellQuote(username)}:${shellQuote(username)} ${shellQuote(projectSymlink)} || true`,
       `if command -v setfacl >/dev/null 2>&1; then setfacl -m u:${shellQuote(username)}:rwx ${shellQuote(sessionHome)} && setfacl -m u:${CONTAINER_CLAUDE_USER}:rwx ${shellQuote(sessionHome)} && setfacl -m u:${CONTAINER_CODEX_USER}:rwx ${shellQuote(sessionHome)} && setfacl -m d:u:${shellQuote(username)}:rwx ${shellQuote(sessionHome)} && setfacl -m d:u:${CONTAINER_CLAUDE_USER}:rwx ${shellQuote(sessionHome)} && setfacl -m d:u:${CONTAINER_CODEX_USER}:rwx ${shellQuote(sessionHome)}; fi`,
       `if command -v setfacl >/dev/null 2>&1; then setfacl -R -m u:${shellQuote(username)}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m u:${CONTAINER_CLAUDE_USER}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m u:${CONTAINER_CODEX_USER}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m d:u:${shellQuote(username)}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m d:u:${CONTAINER_CLAUDE_USER}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m d:u:${CONTAINER_CODEX_USER}:rwx ${shellQuote(sandboxRoot)}; fi`,
@@ -1050,6 +1153,7 @@ export class PodmanContainerBackend implements ContainerBackend {
       createdAt: new Date(),
       runtime: container.runtime,
       user: userContext,
+      agentVersion: container.agentVersion ?? null,
     };
 
     container.sessionUsers.set(sessionId, userContext);
@@ -1193,15 +1297,16 @@ export class PodmanContainerBackend implements ContainerBackend {
       }
 
       if (removed < limit && this.agentContainers.size > 0) {
-        for (const [agentId, record] of Array.from(this.agentContainers.entries())) {
+        for (const [agentKey, record] of Array.from(this.agentContainers.entries())) {
           if (removed >= limit) {
             break;
           }
+          const { agentId: parsedAgentId, agentVersionKey } = this.parseAgentKey(agentKey);
           try {
             console.warn(
-              `⚠️ [PodmanBackend] Reclaiming active container ${record.containerId} (agent ${agentId}) to free space`
+              `⚠️ [PodmanBackend] Reclaiming active container ${record.containerId} (agent ${parsedAgentId} version ${agentVersionKey}) to free space`
             );
-            await this.destroyAgentContainer(agentId);
+            await this.destroyAgentContainer(parsedAgentId, record.agentVersion);
             removed += 1;
           } catch (destroyError) {
             console.warn(
@@ -1229,18 +1334,26 @@ export class PodmanContainerBackend implements ContainerBackend {
     workingDirectory: string,
     securityOptions?: ContainerSecurityOptions,
     profileId?: string,
-    profileVersion?: number
+    profileVersion?: number,
+    agentVersion?: string | number | null
   ): Promise<ContainerSession> {
     const startTime = Date.now();
 
     try {
-      const agentContainer = await this.ensureAgentContainer(agentId, workingDirectory);
+      const agentContainer = await this.ensureAgentContainer(
+        agentId,
+        workingDirectory,
+        agentVersion
+      );
       const containerSession = await this.prepareSessionContext(
         agentContainer,
         agentId,
         sessionId,
         workingDirectory
       );
+      if (agentVersion !== undefined) {
+        containerSession.agentVersion = agentVersion;
+      }
 
       await this.configureCommandAllowlist(
         agentContainer.containerId,
@@ -1250,7 +1363,7 @@ export class PodmanContainerBackend implements ContainerBackend {
 
       const duration = Date.now() - startTime;
       console.log(
-        `⚡ [PodmanBackend] Session ${sessionId} ready in ${duration}ms using container ${containerSession.containerId} (agent ${agentId})`
+        `⚡ [PodmanBackend] Session ${sessionId} ready in ${duration}ms using container ${containerSession.containerId} (agent ${agentId} version ${this.normalizeAgentVersion(agentVersion)})`
       );
       this.enforceContainerRetentionLimit().catch(() => {});
       return containerSession;
@@ -1389,8 +1502,17 @@ export class PodmanContainerBackend implements ContainerBackend {
     console.log(`🫙 [PodmanBackend] Opened terminal window for container: ${session.containerId}`);
   }
 
-  async destroySession(agentId: string, sessionId: string): Promise<void> {
-    const record = this.agentContainers.get(agentId);
+  async destroySession(
+    agentId: string,
+    sessionId: string,
+    agentVersion?: string | number | null
+  ): Promise<void> {
+    const primaryKey = this.buildAgentKey(agentId, agentVersion);
+    let record = this.agentContainers.get(primaryKey);
+    if (!record && agentVersion !== undefined && agentVersion !== null) {
+      const fallbackKey = this.buildAgentKey(agentId, null);
+      record = this.agentContainers.get(fallbackKey);
+    }
     if (!record) {
       return;
     }
@@ -1405,25 +1527,60 @@ export class PodmanContainerBackend implements ContainerBackend {
     record.referenceCount = Math.max(0, record.referenceCount - 1);
 
     if (record.referenceCount === 0) {
-      await this.destroyAgentContainer(agentId);
+      await this.destroyAgentContainer(record.agentId, record.agentVersion);
     }
   }
 
-  async destroyAgentContainer(agentId: string): Promise<void> {
-    const record = this.agentContainers.get(agentId);
+  async destroyAgentContainer(
+    agentId: string,
+    agentVersion?: string | number | null
+  ): Promise<void> {
+    const primaryKey = this.buildAgentKey(agentId, agentVersion);
+    let record = this.agentContainers.get(primaryKey);
+    let keyToDelete = primaryKey;
+    if (!record && agentVersion !== undefined && agentVersion !== null) {
+      const fallbackKey = this.buildAgentKey(agentId, null);
+      record = this.agentContainers.get(fallbackKey);
+      keyToDelete = fallbackKey;
+    }
     if (!record) {
       return;
     }
 
     console.log(
-      `🗑️ [PodmanBackend] Cleaning up container ${record.containerId} for agent ${agentId}`
+      `🗑️ [PodmanBackend] Cleaning up container ${record.containerId} for agent ${agentId} (version ${record.agentVersionKey})`
     );
     await this.immediateCleanup(record.containerId);
     for (const user of record.sessionUsers.values()) {
       const restrictionKey = `${record.containerId}:${user.username}`;
       this.restrictedSessions.delete(restrictionKey);
     }
-    this.agentContainers.delete(agentId);
+    this.agentContainers.delete(keyToDelete);
+  }
+
+  retainAgentContainer(agentId: string, agentVersion?: string | number | null): void {
+    const key = this.buildAgentKey(agentId, agentVersion);
+    const record = this.agentContainers.get(key);
+    if (!record) {
+      return;
+    }
+    record.referenceCount += 1;
+  }
+
+  async releaseAgentContainer(
+    agentId: string,
+    agentVersion?: string | number | null
+  ): Promise<void> {
+    const key = this.buildAgentKey(agentId, agentVersion);
+    const record = this.agentContainers.get(key);
+    if (!record) {
+      return;
+    }
+
+    record.referenceCount = Math.max(0, record.referenceCount - 1);
+    if (record.referenceCount === 0) {
+      await this.destroyAgentContainer(record.agentId, record.agentVersion);
+    }
   }
 
   /**

@@ -9,13 +9,21 @@ import {
   isContainerPrewarmEnabled,
 } from '../../config/container-prewarm-config';
 import { resolveSharedCliPaths } from './container-paths';
-import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './container-service';
+import {
+  ContainerBackend,
+  ContainerBackendManager,
+  ContainerRuntime,
+  ContainerSession,
+} from './container-service';
 import { ProviderInvocationService } from '../provider/provider-invocation-service';
 import { SessionManager } from './session-manager';
+import { AgentManagementService } from '../agent/agent-management-service';
 
 interface WarmSessionRecord {
   sessionId: string;
   agentId: string;
+  agentVersion: string | number | null;
+  agentVersionKey: string;
   provider: 'claude' | 'codex';
   model: string | null;
   container: ContainerSession;
@@ -33,11 +41,15 @@ export class WarmSessionManager {
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly ensuring = new Map<string, Promise<void>>();
   private readonly lastCleanup = new Map<string, number>();
+  private readonly activeSessions = new Map<string, WarmSessionRecord>();
   private totalWarmSessions = 0;
   private readonly enabled: boolean;
   private readonly initializePromise: Promise<void>;
   private readonly cleanupIntervalMs = 60_000;
   private providerInvocationService: ProviderInvocationService | null = null;
+  private readonly providerPrewarmTasks = new Map<string, Promise<void>>();
+  private agentManagementService: AgentManagementService | null = null;
+  private readonly agentVersionCache = new Map<string, string | number | null>();
 
   constructor(
     @inject('SessionManager') private readonly sessionManager: SessionManager,
@@ -45,6 +57,61 @@ export class WarmSessionManager {
   ) {
     this.enabled = isContainerPrewarmEnabled();
     this.initializePromise = this.initialize();
+  }
+
+  private normalizeAgentVersion(agentVersion?: string | number | null): string {
+    if (agentVersion === null || agentVersion === undefined) {
+      return 'latest';
+    }
+    if (typeof agentVersion === 'number') {
+      return Number.isFinite(agentVersion) ? String(agentVersion) : 'latest';
+    }
+    const trimmed = agentVersion.trim();
+    return trimmed.length > 0 ? trimmed : 'latest';
+  }
+
+  private buildAgentKey(agentId: string, agentVersion?: string | number | null): string {
+    return `${agentId}::${this.normalizeAgentVersion(agentVersion)}`;
+  }
+
+  private resolveAgentManagementService(): AgentManagementService | null {
+    if (this.agentManagementService) {
+      return this.agentManagementService;
+    }
+    try {
+      this.agentManagementService =
+        container.resolve<AgentManagementService>('AgentManagementService');
+    } catch {
+      this.agentManagementService = null;
+    }
+    return this.agentManagementService;
+  }
+
+  private async resolveAgentVersion(agentId: string): Promise<string | number | null> {
+    if (this.agentVersionCache.has(agentId)) {
+      return this.agentVersionCache.get(agentId) ?? null;
+    }
+    const service = this.resolveAgentManagementService();
+    if (!service) {
+      this.agentVersionCache.set(agentId, null);
+      return null;
+    }
+
+    try {
+      const agent = await service.getAgent(agentId);
+      const version =
+        agent?.version ?? null ?? service.getAgentVersionHistory(agentId)?.currentVersion ?? null;
+      this.agentVersionCache.set(agentId, version ?? null);
+      return version ?? null;
+    } catch {
+      this.agentVersionCache.set(agentId, null);
+      return null;
+    }
+  }
+
+  private markCleanup(agentId: string, agentVersion?: string | number | null): void {
+    const agentKey = this.buildAgentKey(agentId, agentVersion);
+    this.lastCleanup.set(agentKey, Date.now());
   }
 
   async prewarmAgents(agentIds: string[]): Promise<void> {
@@ -57,7 +124,8 @@ export class WarmSessionManager {
     await Promise.all(
       agentIds.map(async agentId => {
         try {
-          await this.ensureWarmSessions(agentId);
+          const agentVersion = await this.resolveAgentVersion(agentId);
+          await this.ensureWarmSessions(agentId, agentVersion);
         } catch (error) {
           console.warn(`⚠️ [WarmSessionManager] Failed to prewarm agent ${agentId}:`, error);
         }
@@ -72,8 +140,9 @@ export class WarmSessionManager {
 
     await Promise.all(
       containerPrewarmConfig.defaultAgents.map(async agentId => {
-        await this.ensureWarmSessions(agentId);
-        this.lastCleanup.set(agentId, Date.now());
+        const agentVersion = await this.resolveAgentVersion(agentId);
+        await this.ensureWarmSessions(agentId, agentVersion);
+        this.markCleanup(agentId, agentVersion);
         void this.cleanupUnusedWarmSessions(agentId).catch(error => {
           console.warn(`⚠️ [WarmSessionManager] Deferred cleanup failed for ${agentId}:`, error);
         });
@@ -84,24 +153,30 @@ export class WarmSessionManager {
   async reserveWarmSession(
     agentId: string,
     provider: 'claude' | 'codex',
-    model: string | null
+    model: string | null,
+    agentVersion?: string | number | null
   ): Promise<WarmSessionRecord | null> {
     if (!this.enabled) {
       return null;
     }
 
     await this.initializePromise;
-    await this.ensureWarmSessions(agentId);
+    const resolvedAgentVersion =
+      agentVersion !== undefined ? agentVersion : await this.resolveAgentVersion(agentId);
+    const agentKey = this.buildAgentKey(agentId, resolvedAgentVersion);
+    await this.ensureWarmSessions(agentId, resolvedAgentVersion);
 
-    const pool = this.pools.get(agentId);
+    const pool = this.pools.get(agentKey);
     if (!pool || pool.length === 0) {
       console.log(
-        `🥶 [WarmSessionManager] No warm sessions available for ${agentId}. Pool size: ${pool?.length ?? 0}`
+        `🥶 [WarmSessionManager] No warm sessions available for ${agentId} (version ${this.normalizeAgentVersion(resolvedAgentVersion)}). Pool size: ${pool?.length ?? 0}`
       );
       return null;
     }
 
     const record = pool.shift()!;
+    record.agentVersion = resolvedAgentVersion ?? record.agentVersion ?? null;
+    record.agentVersionKey = this.normalizeAgentVersion(record.agentVersion);
     const normalizedModel =
       typeof model === 'string' && model.trim().length > 0 ? model.trim() : null;
 
@@ -138,6 +213,7 @@ export class WarmSessionManager {
             model: normalizedModel,
             createdAt: createdAtIso,
             updatedAt: updatedAtIso,
+            agentVersion: record.agentVersion ?? null,
           },
           null,
           2
@@ -154,14 +230,18 @@ export class WarmSessionManager {
     this.clearTimer(record.sessionId);
 
     this.reservations.set(record.sessionId, record);
-    void this.ensureWarmSessions(agentId);
+    void this.ensureWarmSessions(agentId, resolvedAgentVersion);
     console.log(
-      `🔥 [WarmSessionManager] Reserved warm session ${record.sessionId} for agent ${agentId}. Remaining pool: ${pool.length}`
+      `🔥 [WarmSessionManager] Reserved warm session ${record.sessionId} for agent ${agentId} (version ${record.agentVersionKey}). Remaining pool: ${pool.length}`
     );
     return record;
   }
 
-  async claimSession(sessionId: string, agentId?: string): Promise<ContainerSession | null> {
+  async claimSession(
+    sessionId: string,
+    agentId?: string,
+    agentVersion?: string | number | null
+  ): Promise<ContainerSession | null> {
     if (!this.enabled) {
       return null;
     }
@@ -176,6 +256,13 @@ export class WarmSessionManager {
       return null;
     }
 
+    if (agentVersion !== undefined && agentVersion !== null) {
+      const normalized = this.normalizeAgentVersion(agentVersion);
+      if (normalized !== record.agentVersionKey) {
+        return null;
+      }
+    }
+
     this.reservations.delete(sessionId);
     this.totalWarmSessions = Math.max(0, this.totalWarmSessions - 1);
 
@@ -184,9 +271,11 @@ export class WarmSessionManager {
       console.warn(`⚠️ [WarmSessionManager] Failed to finalize warm session ${sessionId}:`, error);
     });
     console.log(
-      `✅ [WarmSessionManager] Claimed warm container ${record.container.containerId} for session ${sessionId}. Total warm sessions: ${this.totalWarmSessions}`
+      `✅ [WarmSessionManager] Claimed warm container ${record.container.containerId} for session ${sessionId} (agent ${record.agentId} version ${record.agentVersionKey}). Total warm sessions: ${this.totalWarmSessions}`
     );
-    void this.ensureWarmSessions(record.agentId);
+    record.container.agentVersion = record.agentVersion ?? null;
+    this.activeSessions.set(sessionId, record);
+    void this.ensureWarmSessions(record.agentId, record.agentVersion);
     return record.container;
   }
 
@@ -198,40 +287,49 @@ export class WarmSessionManager {
 
     this.reservations.delete(sessionId);
     record.reserved = false;
-    this.enqueueRecord(record.agentId, record, false);
+    this.enqueueRecord(record, false);
   }
 
-  async notifySessionDestroyed(agentId: string | undefined): Promise<void> {
+  async notifySessionDestroyed(
+    agentId: string | undefined,
+    agentVersion?: string | number | null
+  ): Promise<void> {
     if (!this.enabled) {
       return;
     }
     const targetAgent = agentId || 'default';
-    await this.ensureWarmSessions(targetAgent);
+    const normalizedVersion = agentVersion ?? (await this.resolveAgentVersion(targetAgent));
+    await this.ensureWarmSessions(targetAgent, normalizedVersion);
   }
 
-  private async ensureWarmSessions(agentId: string): Promise<void> {
+  private async ensureWarmSessions(
+    agentId: string,
+    agentVersion?: string | number | null
+  ): Promise<void> {
     if (!this.enabled) {
       return;
     }
 
-    let ensurePromise = this.ensuring.get(agentId);
+    const agentKey = this.buildAgentKey(agentId, agentVersion);
+    let ensurePromise = this.ensuring.get(agentKey);
     if (ensurePromise) {
       await ensurePromise;
       return;
     }
 
-    ensurePromise = this.doEnsure(agentId).finally(() => {
-      this.ensuring.delete(agentId);
+    ensurePromise = this.doEnsure(agentId, agentVersion).finally(() => {
+      this.ensuring.delete(agentKey);
     });
-    this.ensuring.set(agentId, ensurePromise);
+    this.ensuring.set(agentKey, ensurePromise);
     await ensurePromise;
   }
 
-  private async doEnsure(agentId: string): Promise<void> {
+  private async doEnsure(agentId: string, agentVersion?: string | number | null): Promise<void> {
     const now = Date.now();
-    const last = this.lastCleanup.get(agentId) ?? 0;
+    const agentKey = this.buildAgentKey(agentId, agentVersion);
+    const last = this.lastCleanup.get(agentKey) ?? 0;
     if (now - last >= this.cleanupIntervalMs) {
-      this.lastCleanup.set(agentId, now);
+      this.lastCleanup.set(agentKey, now);
       void this.cleanupUnusedWarmSessions(agentId).catch(error => {
         console.warn(`⚠️ [WarmSessionManager] Deferred cleanup failed for ${agentId}:`, error);
       });
@@ -243,11 +341,12 @@ export class WarmSessionManager {
     }
 
     while (
-      this.availableCount(agentId) < targetCount &&
+      this.availableCount(agentId, agentVersion) < targetCount &&
       this.totalWarmSessions < containerPrewarmConfig.maxGlobalWarmContainers
     ) {
-      const record = await this.createWarmSession(agentId);
-      const pool = this.pools.get(agentId) ?? [];
+      const record = await this.createWarmSession(agentId, agentVersion);
+      const agentKeyCurrent = this.buildAgentKey(agentId, agentVersion);
+      const pool = this.pools.get(agentKeyCurrent) ?? [];
       const duplicate = pool.find(existing => existing.sessionId === record.sessionId);
       if (duplicate) {
         console.warn(
@@ -256,11 +355,44 @@ export class WarmSessionManager {
         continue;
       }
 
-      this.enqueueRecord(agentId, record);
+      this.enqueueRecord(record);
       console.log(
-        `🔥 [WarmSessionManager] Created warm session ${record.sessionId} for ${agentId}. Available: ${this.availableCount(agentId)} Total: ${this.totalWarmSessions}`
+        `🔥 [WarmSessionManager] Created warm session ${record.sessionId} for ${agentId} (version ${record.agentVersionKey}). Available: ${this.availableCount(agentId, agentVersion)} Total: ${this.totalWarmSessions}`
       );
     }
+  }
+
+  async releaseSession(agentId: string | undefined, sessionId: string): Promise<boolean> {
+    if (!this.enabled) {
+      return false;
+    }
+
+    const record = this.activeSessions.get(sessionId);
+    if (!record) {
+      return false;
+    }
+
+    this.activeSessions.delete(sessionId);
+
+    try {
+      const backend = await this.containerManager.getBackend(record.runtime);
+      backend.retainAgentContainer?.(record.agentId, record.agentVersion ?? undefined);
+      await backend.destroySession(record.agentId, sessionId, record.agentVersion ?? undefined);
+    } catch (error) {
+      console.warn(
+        `⚠️ [WarmSessionManager] Failed to release active warm session ${sessionId}:`,
+        error
+      );
+      await this.destroyContainer(record);
+      return false;
+    }
+
+    record.container.isActive = false;
+    record.container.workingDirectory = record.container.user.sessionRoot;
+    record.container.hostWorkingDirectory = undefined;
+    this.enqueueRecord(record);
+    void this.ensureWarmSessions(record.agentId, record.agentVersion);
+    return true;
   }
 
   private async cleanupUnusedWarmSessions(agentId: string): Promise<void> {
@@ -343,18 +475,16 @@ export class WarmSessionManager {
     }
   }
 
-  private availableCount(agentId: string): number {
-    return this.pools.get(agentId)?.length ?? 0;
+  private availableCount(agentId: string, agentVersion?: string | number | null): number {
+    const agentKey = this.buildAgentKey(agentId, agentVersion);
+    return this.pools.get(agentKey)?.length ?? 0;
   }
 
-  private enqueueRecord(
-    agentId: string,
-    record: WarmSessionRecord,
-    adjustTotal: boolean = true
-  ): void {
-    const pool = this.pools.get(agentId) ?? [];
+  private enqueueRecord(record: WarmSessionRecord, adjustTotal: boolean = true): void {
+    const agentKey = this.buildAgentKey(record.agentId, record.agentVersion);
+    const pool = this.pools.get(agentKey) ?? [];
     pool.push(record);
-    this.pools.set(agentId, pool);
+    this.pools.set(agentKey, pool);
     if (adjustTotal) {
       this.totalWarmSessions += 1;
     }
@@ -401,12 +531,7 @@ export class WarmSessionManager {
       reserved: false,
     };
 
-    await this.prewarmProviderResources(record).catch(error => {
-      console.warn(
-        `⚠️ [WarmSessionManager] Failed to prewarm provider resources for ${sessionId}:`,
-        error
-      );
-    });
+    void this.prewarmProviderResources(record);
 
     console.log(
       `🧊 [WarmSessionManager] Prewarmed container ${containerSession.containerId} (runtime: ${containerSession.runtime}) for agent ${agentId}`
@@ -445,7 +570,15 @@ export class WarmSessionManager {
     }
   }
 
+  private resolveProviderInvocationService(): ProviderInvocationService {
+    if (!this.providerInvocationService) {
+      this.providerInvocationService = container.resolve(ProviderInvocationService);
+    }
+    return this.providerInvocationService;
+  }
+
   private async destroyContainer(record: WarmSessionRecord): Promise<void> {
+    this.activeSessions.delete(record.sessionId);
     try {
       const backend = await this.containerManager.getBackend(record.runtime);
       await backend.destroySession(record.agentId, record.sessionId);
@@ -459,27 +592,40 @@ export class WarmSessionManager {
     }
   }
 
-  private resolveProviderInvocationService(): ProviderInvocationService {
-    if (!this.providerInvocationService) {
-      this.providerInvocationService = container.resolve(ProviderInvocationService);
-    }
-    return this.providerInvocationService;
-  }
-
   private async prewarmProviderResources(record: WarmSessionRecord): Promise<void> {
-    const providerService = this.resolveProviderInvocationService();
     const containerSession = record.container;
-    const hostWorkingDirectory = containerSession.hostWorkingDirectory ?? record.workingDirectory;
+    const containerKey = `${containerSession.runtime}:${containerSession.containerId}`;
 
-    await providerService.prewarmContainerResources({
-      agentId: record.agentId,
-      sessionId: record.sessionId,
-      sessionPath: record.workingDirectory,
-      containerId: containerSession.containerId,
-      containerRuntime: containerSession.runtime,
-      containerWorkingDirectory: containerSession.workingDirectory,
-      hostWorkingDirectory,
-    });
+    if (this.providerPrewarmTasks.has(containerKey)) {
+      return;
+    }
+
+    const task = (async () => {
+      try {
+        const providerService = this.resolveProviderInvocationService();
+        const hostWorkingDirectory =
+          containerSession.hostWorkingDirectory ?? record.workingDirectory;
+
+        await providerService.prewarmContainerResources({
+          agentId: record.agentId,
+          sessionId: record.sessionId,
+          sessionPath: record.workingDirectory,
+          containerId: containerSession.containerId,
+          containerRuntime: containerSession.runtime,
+          containerWorkingDirectory: containerSession.workingDirectory,
+          hostWorkingDirectory,
+        });
+      } catch (error) {
+        console.warn(
+          `⚠️ [WarmSessionManager] Failed to prewarm provider resources for ${record.sessionId}:`,
+          error
+        );
+      } finally {
+        this.providerPrewarmTasks.delete(containerKey);
+      }
+    })();
+
+    this.providerPrewarmTasks.set(containerKey, task);
   }
 
   private async releaseProviderResources(sessionId: string): Promise<void> {

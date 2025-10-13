@@ -100,22 +100,38 @@ export abstract class BaseBrowserTool extends BaseTool {
     }
 
     const sessionIds = Array.isArray(sessionIdentifier) ? sessionIdentifier : [sessionIdentifier];
+    const captureUrls = Array.isArray(runResult.captureUrl)
+      ? runResult.captureUrl
+      : sessionIds.map(() => runResult.captureUrl ?? args?.url);
 
-    for (const id of sessionIds) {
+    for (let index = 0; index < sessionIds.length; index++) {
+      const id = sessionIds[index];
       if (!id) {
         continue;
       }
 
       const entry = entriesMap.get(id) ?? { sessionId: id };
+      const captureUrl = captureUrls[index];
 
-      try {
-        const screenshotPath = await this.browserService.captureScreenshot(id);
-        if (screenshotPath) {
-          entry.capturePath = path.dirname(screenshotPath);
-          entry.captureError = undefined;
+      // Capture a lightweight screenshot synchronously so the response can include an image immediately.
+      if (!entry.capturePath) {
+        try {
+          const screenshotPath = await this.browserService.captureScreenshot(id);
+          if (screenshotPath) {
+            entry.capturePath = path.dirname(screenshotPath);
+            entry.captureError = undefined;
+          }
+        } catch (error) {
+          entry.captureError = error instanceof Error ? error.message : String(error);
         }
+      }
+
+      // Kick off full capture + trace snapshot in the background to avoid blocking tool completion.
+      try {
+        this.browserService.triggerBackgroundCapture(id, captureUrl, this.constructor.name);
       } catch (error) {
-        entry.captureError = error instanceof Error ? error.message : String(error);
+        entry.captureError =
+          entry.captureError || (error instanceof Error ? error.message : String(error));
       }
 
       entriesMap.set(id, entry);
@@ -323,6 +339,10 @@ export abstract class BaseBrowserTool extends BaseTool {
     sessionId?: string
   ): Promise<ResourceLinkContent | null> {
     try {
+      const stats = await fs.promises.stat(candidatePath);
+      if (!stats.isFile()) {
+        return null;
+      }
       await fs.promises.access(candidatePath, fs.constants.R_OK);
     } catch {
       return null;

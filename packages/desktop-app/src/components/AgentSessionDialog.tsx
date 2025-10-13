@@ -19,14 +19,16 @@ import { ToolTestModal } from '../pages/tools/ToolTestModal';
 import { useAgentStore } from '../stores/agentStore';
 import { DelegationRecord, useDelegationStore } from '../stores/delegationStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
-import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import {
+  type LiveStreamMedia as StoreLiveStreamMedia,
+  useSessionStreamingStore,
+} from '../stores/sessionStreamingStore';
 import { MCPTool } from '../types/toolTypes';
 import { ensureAskPrefix } from '../utils/messagePrefix';
 import { dedupeSessionToolExecutions, dedupeToolExecutions } from '../utils/toolExecutionUtils';
 import { Dialog } from './Dialog';
 import { AgentHighlight, BuilderHighlight, ToolHighlight } from './LiveTestPanel';
 import { SessionViewerDialog } from './SessionViewerDialog';
-import { SessionScreenMedia } from './ToolActivityPanel';
 
 type Provider = 'claude' | 'codex';
 
@@ -57,6 +59,94 @@ type StreamMedia = {
   mimeType: string;
   label?: string | null;
   metadata?: Record<string, any> | null;
+};
+
+const BROWSER_STREAM_DEFAULT_LABEL = 'Browser';
+
+const getBrowserStreamId = (sessionId: string): string => `${sessionId}:browser-live`;
+
+const resolveStreamSessionId = (payload: any, fallback?: string | null): string | null => {
+  if (payload && typeof payload === 'object') {
+    const candidate =
+      typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0
+        ? payload.sessionId.trim()
+        : typeof payload.data?.sessionId === 'string' && payload.data.sessionId.trim().length > 0
+          ? payload.data.sessionId.trim()
+          : null;
+    if (candidate) {
+      return candidate;
+    }
+  }
+  if (fallback && fallback.trim().length > 0) {
+    return fallback.trim();
+  }
+  return null;
+};
+
+interface ParsedFrameMedia {
+  kind: 'image' | 'video';
+  src: string;
+  mimeType: string;
+  label: string | null;
+  updatedAt: number;
+}
+
+const parseBrowserStreamFrame = (payload: any): ParsedFrameMedia | null => {
+  const rawFrame =
+    typeof payload?.frame === 'string'
+      ? payload.frame
+      : typeof payload?.data === 'string'
+        ? payload.data
+        : null;
+  if (!rawFrame) {
+    return null;
+  }
+
+  const format =
+    typeof payload?.format === 'string' && payload.format.trim().length > 0
+      ? payload.format.trim().toLowerCase()
+      : 'jpeg';
+  const isVideo = format.startsWith('video');
+  const mimeType = isVideo
+    ? format
+    : format === 'png'
+      ? 'image/png'
+      : format === 'jpg' || format === 'jpeg'
+        ? 'image/jpeg'
+        : `image/${format}`;
+  const src = `data:${mimeType};base64,${rawFrame}`;
+  const updatedAt =
+    typeof payload?.metadata?.receivedAt === 'number'
+      ? payload.metadata.receivedAt
+      : typeof payload?.metadata?.timestamp === 'number'
+        ? payload.metadata.timestamp
+        : Date.now();
+  const label =
+    typeof payload?.toolName === 'string' && payload.toolName.trim().length > 0
+      ? payload.toolName.trim()
+      : null;
+
+  return {
+    kind: isVideo ? 'video' : 'image',
+    src,
+    mimeType,
+    label,
+    updatedAt,
+  };
+};
+
+const toStoreLiveStreamMedia = (
+  media: StreamMedia | null | undefined
+): StoreLiveStreamMedia | null => {
+  if (!media) {
+    return null;
+  }
+  return {
+    kind: media.kind,
+    src: media.src,
+    mimeType: media.mimeType,
+    label: media.label ?? null,
+  };
 };
 
 const getToolResultContentItemsForPreview = (result: any): any[] => {
@@ -333,6 +423,7 @@ function AgentQuickTestModal({
   const [isStreamModalOpen, setIsStreamModalOpen] = useState(false);
   const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const lastStreamSessionIdRef = useRef<string | null>(null);
   const lastAppliedInitialMessageRef = useRef('');
 
   useEffect(() => {
@@ -389,8 +480,12 @@ function AgentQuickTestModal({
       setStreamMedia(null);
       setShowStreamsPanel(true);
       setIsStreamModalOpen(false);
+      if (lastStreamSessionIdRef.current) {
+        clearLiveStream(lastStreamSessionIdRef.current);
+        lastStreamSessionIdRef.current = null;
+      }
     }
-  }, [activeStreamId]);
+  }, [activeStreamId, clearLiveStream]);
 
   useEffect(() => {
     if (!streamMedia) {
@@ -416,6 +511,16 @@ function AgentQuickTestModal({
       }
 
       if (event.type === 'browser_stream_begin') {
+        const payload = event.data || {};
+        const sessionKey = resolveStreamSessionId(payload);
+        if (sessionKey) {
+          clearLiveStream(sessionKey);
+          markSessionActive(sessionKey, {
+            streamId: getBrowserStreamId(sessionKey),
+            lastActivity: Date.now(),
+          });
+          lastStreamSessionIdRef.current = sessionKey;
+        }
         setShowStreamsPanel(true);
         setStreamMedia(null);
         return;
@@ -423,33 +528,41 @@ function AgentQuickTestModal({
 
       if (event.type === 'browser_stream_frame') {
         const payload = event.data || {};
-        const rawFrame =
-          typeof payload.frame === 'string'
-            ? payload.frame
-            : typeof payload.data === 'string'
-              ? payload.data
-              : null;
+        const sessionKey = resolveStreamSessionId(payload);
+        const parsedMedia = parseBrowserStreamFrame(payload);
 
-        if (rawFrame) {
-          const format = typeof payload.format === 'string' ? payload.format.toLowerCase() : 'jpeg';
-          const isVideo = format.startsWith('video');
-          const mimeType = isVideo
-            ? format
-            : format === 'png'
-              ? 'image/png'
-              : format === 'jpg' || format === 'jpeg'
-                ? 'image/jpeg'
-                : `image/${format}`;
-          const src = `data:${mimeType};base64,${rawFrame}`;
-
+        if (parsedMedia) {
           setStreamMedia({
-            kind: isVideo ? 'video' : 'image',
-            src,
-            mimeType,
-            label: payload.toolName || null,
+            kind: parsedMedia.kind,
+            src: parsedMedia.src,
+            mimeType: parsedMedia.mimeType,
+            label: parsedMedia.label,
             metadata: payload.metadata || null,
           });
           setShowStreamsPanel(true);
+
+          if (sessionKey) {
+            const streamId = getBrowserStreamId(sessionKey);
+            updateLiveStream(sessionKey, {
+              streamId,
+              title: parsedMedia.label || BROWSER_STREAM_DEFAULT_LABEL,
+              media: {
+                kind: parsedMedia.kind,
+                src: parsedMedia.src,
+                mimeType: parsedMedia.mimeType,
+                label: parsedMedia.label,
+              },
+              updatedAt: parsedMedia.updatedAt,
+              toolName: parsedMedia.label,
+              format: payload.format,
+              status: 'running',
+            });
+            markSessionActive(sessionKey, {
+              streamId,
+              lastActivity: parsedMedia.updatedAt,
+            });
+            lastStreamSessionIdRef.current = sessionKey;
+          }
         }
 
         if (typeof payload.text === 'string' && payload.text.trim()) {
@@ -461,6 +574,30 @@ function AgentQuickTestModal({
 
       if (event.type === 'browser_stream_end') {
         const payload = event.data || {};
+        const sessionKey = resolveStreamSessionId(payload);
+        if (sessionKey) {
+          const storeState = useSessionStreamingStore.getState();
+          const existing = storeState.liveStreams[sessionKey];
+          const fallbackMedia = existing?.media ?? toStoreLiveStreamMedia(streamMedia);
+          if (fallbackMedia) {
+            updateLiveStream(sessionKey, {
+              streamId: existing?.streamId ?? getBrowserStreamId(sessionKey),
+              title: existing?.title || streamMedia?.label || BROWSER_STREAM_DEFAULT_LABEL,
+              media: fallbackMedia,
+              updatedAt: Date.now(),
+              toolName: existing?.toolName ?? streamMedia?.label ?? null,
+              format: existing?.format ?? payload.format,
+              status: 'ended',
+            });
+          }
+          markSessionActive(sessionKey, {
+            streamId: null,
+            lastActivity: Date.now(),
+          });
+          if (lastStreamSessionIdRef.current === sessionKey) {
+            lastStreamSessionIdRef.current = null;
+          }
+        }
         setStreamMedia(prev =>
           prev
             ? {
@@ -558,7 +695,7 @@ function AgentQuickTestModal({
       cleanup();
       setLoading(false);
     }
-  }, [agent.id, message, provider, activeStreamId, streamMedia]);
+  }, [agent.id, message, provider, clearLiveStream, markSessionActive, updateLiveStream]);
 
   const handleClose = useCallback(() => {
     if (loading) {
@@ -575,6 +712,7 @@ function AgentQuickTestModal({
         title={`Quick Test: ${agent.name}`}
         maxWidth="3xl"
         showCloseButton={!loading}
+        className="h-[88vh] max-h-[88vh] flex flex-col"
       >
         <div className="rounded-2xl border border-blue-400/20 bg-slate-950/70 shadow-[0_20px_40px_rgba(15,23,42,0.35)]">
           <div className="flex flex-col lg:flex-row">
@@ -893,6 +1031,8 @@ export function AgentSessionDialog({
   const markSessionActive = useSessionStreamingStore(state => state.markActive);
   const markSessionComplete = useSessionStreamingStore(state => state.markComplete);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
+  const updateLiveStream = useSessionStreamingStore(state => state.updateLiveStream);
+  const clearLiveStream = useSessionStreamingStore(state => state.clearLiveStream);
   const requestSessionNavigation = useSessionNavigationStore(state => state.requestNavigation);
   const agentName = agent?.name || agentId;
 
@@ -2418,10 +2558,80 @@ export function AgentSessionDialog({
         initialMessageRef.current = '';
         let streamedSessionId: string | null = null;
         let streamingAccumulator = '';
+        let claudeActiveMessageIndex: number | null = null;
+        let claudeLastCompletedMessageIndex: number | null = null;
         let streamError: Error | null = null;
 
         const processEvent = async (event: any, { throwOnError }: { throwOnError: boolean }) => {
           if (!event || typeof event !== 'object') {
+            return;
+          }
+
+          if (event.type === 'browser_stream_begin') {
+            const payload = event.data || {};
+            const sessionKey = resolveStreamSessionId(payload, trackedSessionId || sessionToUse);
+            if (sessionKey) {
+              clearLiveStream(sessionKey);
+              markSessionActive(sessionKey, {
+                streamId: getBrowserStreamId(sessionKey),
+                lastActivity: Date.now(),
+              });
+            }
+            return;
+          }
+
+          if (event.type === 'browser_stream_frame') {
+            const payload = event.data || {};
+            const sessionKey = resolveStreamSessionId(payload, trackedSessionId || sessionToUse);
+            const parsedMedia = parseBrowserStreamFrame(payload);
+
+            if (parsedMedia && sessionKey) {
+              const streamId = getBrowserStreamId(sessionKey);
+              updateLiveStream(sessionKey, {
+                streamId,
+                title: parsedMedia.label || BROWSER_STREAM_DEFAULT_LABEL,
+                media: {
+                  kind: parsedMedia.kind,
+                  src: parsedMedia.src,
+                  mimeType: parsedMedia.mimeType,
+                  label: parsedMedia.label,
+                },
+                updatedAt: parsedMedia.updatedAt,
+                toolName: parsedMedia.label,
+                format: payload.format,
+                status: 'running',
+              });
+              markSessionActive(sessionKey, {
+                streamId,
+                lastActivity: parsedMedia.updatedAt,
+              });
+            }
+
+            return;
+          }
+
+          if (event.type === 'browser_stream_end') {
+            const payload = event.data || {};
+            const sessionKey = resolveStreamSessionId(payload, trackedSessionId || sessionToUse);
+            if (sessionKey) {
+              const storeState = useSessionStreamingStore.getState();
+              const existing = storeState.liveStreams[sessionKey];
+              if (existing) {
+                updateLiveStream(sessionKey, {
+                  streamId: existing.streamId,
+                  title: existing.title,
+                  media: existing.media,
+                  updatedAt: Date.now(),
+                  toolName: existing.toolName,
+                  format: existing.format,
+                  status: 'ended',
+                });
+              }
+              markSessionActive(sessionKey, {
+                streamId: null,
+                lastActivity: Date.now(),
+              });
+            }
             return;
           }
 
@@ -2487,6 +2697,47 @@ export function AgentSessionDialog({
             return;
           }
 
+          if (
+            effectiveProvider === 'claude' &&
+            event.type === 'stream_event' &&
+            event.event &&
+            typeof event.event === 'object'
+          ) {
+            const innerEvent = event.event as Record<string, any>;
+            const messageRole = innerEvent?.message?.role;
+
+            if (innerEvent.type === 'message_start' && messageRole === 'assistant') {
+              streamingAccumulator = '';
+              claudeLastCompletedMessageIndex = null;
+              setStreamingOutput('');
+
+              setCurrentSession(prev => {
+                if (!prev) return prev;
+
+                const messages = prev.messages ? [...prev.messages] : [];
+                claudeActiveMessageIndex = messages.length;
+                messages.push({
+                  role: 'assistant',
+                  content: '',
+                  timestamp: new Date(),
+                });
+
+                return {
+                  ...prev,
+                  messages,
+                  lastActivity: new Date(),
+                };
+              });
+              return;
+            }
+
+            if (innerEvent.type === 'message_stop') {
+              claudeLastCompletedMessageIndex = claudeActiveMessageIndex;
+              claudeActiveMessageIndex = null;
+              return;
+            }
+          }
+
           if (event.type === 'output' || event.type === 'error_output') {
             const normalizedChunk =
               typeof event.data === 'string'
@@ -2516,21 +2767,35 @@ export function AgentSessionDialog({
               if (!prev) return prev;
               const messages = prev.messages ? [...prev.messages] : [];
 
-              const lastMessageIndex = messages.length - 1;
-              const lastMessage = messages[lastMessageIndex];
-
-              if (lastMessage && lastMessage.role === 'assistant') {
-                messages[lastMessageIndex] = {
-                  ...lastMessage,
+              if (
+                effectiveProvider === 'claude' &&
+                claudeActiveMessageIndex !== null &&
+                claudeActiveMessageIndex >= 0 &&
+                claudeActiveMessageIndex < messages.length &&
+                messages[claudeActiveMessageIndex]?.role === 'assistant'
+              ) {
+                messages[claudeActiveMessageIndex] = {
+                  ...messages[claudeActiveMessageIndex],
                   content: streamingAccumulator,
                   timestamp: new Date(),
                 };
               } else {
-                messages.push({
-                  role: 'assistant',
-                  content: streamingAccumulator,
-                  timestamp: new Date(),
-                });
+                const lastMessageIndex = messages.length - 1;
+                const lastMessage = messages[lastMessageIndex];
+
+                if (lastMessage && lastMessage.role === 'assistant') {
+                  messages[lastMessageIndex] = {
+                    ...lastMessage,
+                    content: streamingAccumulator,
+                    timestamp: new Date(),
+                  };
+                } else {
+                  messages.push({
+                    role: 'assistant',
+                    content: streamingAccumulator,
+                    timestamp: new Date(),
+                  });
+                }
               }
 
               return {
@@ -2552,6 +2817,27 @@ export function AgentSessionDialog({
               if (!prev) return prev;
               const messages = prev.messages ? [...prev.messages] : [];
 
+              if (
+                effectiveProvider === 'claude' &&
+                claudeLastCompletedMessageIndex !== null &&
+                claudeLastCompletedMessageIndex >= 0 &&
+                claudeLastCompletedMessageIndex < messages.length &&
+                messages[claudeLastCompletedMessageIndex]?.role === 'assistant'
+              ) {
+                messages[claudeLastCompletedMessageIndex] = {
+                  ...messages[claudeLastCompletedMessageIndex],
+                  content: event.message.content,
+                  timestamp: new Date(event.message.timestamp),
+                };
+                claudeLastCompletedMessageIndex = null;
+
+                return {
+                  ...prev,
+                  messages,
+                  lastActivity: new Date(),
+                };
+              }
+
               // Add the new message to the list
               messages.push({
                 role: event.message.role,
@@ -2565,6 +2851,9 @@ export function AgentSessionDialog({
                 lastActivity: new Date(),
               };
             });
+            if (effectiveProvider === 'claude') {
+              claudeLastCompletedMessageIndex = null;
+            }
             return;
           }
 
@@ -3546,6 +3835,8 @@ export function AgentSessionDialog({
       message,
       markSessionActive,
       markSessionComplete,
+      clearLiveStream,
+      updateLiveStream,
       refreshSessionFromServer,
       refreshBuilderCatalog,
       scheduleTargetRefresh,
@@ -3625,6 +3916,16 @@ export function AgentSessionDialog({
           approvedToolIdsRef.current.delete(toolExecutionId);
           activeStreamingSessionIdRef.current = null;
           await refreshSessionFromServer(sessionKey, { streamId: null });
+          const storeState = useSessionStreamingStore.getState();
+          const existing = storeState.liveStreams[sessionKey];
+          if (existing) {
+            updateLiveStream(sessionKey, {
+              ...existing,
+              updatedAt: Date.now(),
+              status: 'ended',
+            });
+          }
+
           markSessionComplete(sessionKey);
 
           const resultPayload = execution.result;
@@ -3668,7 +3969,15 @@ export function AgentSessionDialog({
         backgroundToolWatchersRef.current.delete(toolExecutionId);
       }
     },
-    [agentId, api, executeMessage, info, markSessionComplete, refreshSessionFromServer]
+    [
+      agentId,
+      api,
+      executeMessage,
+      info,
+      markSessionComplete,
+      refreshSessionFromServer,
+      updateLiveStream,
+    ]
   );
 
   useEffect(() => {
@@ -3901,59 +4210,6 @@ export function AgentSessionDialog({
         recentUpdateAt: recentTargetUpdate?.timestamp ?? null,
       }
     : null;
-  const liveStreamDescriptors = useMemo(() => {
-    if (!streamMedia) {
-      return [] as Array<{
-        id: string;
-        title?: string;
-        kind?: 'browser' | 'terminal' | 'builder-tool' | 'builder-agent' | 'other';
-        status?: 'running' | 'pending' | 'done' | 'error' | 'proposed';
-        media?: SessionScreenMedia | null;
-        lastUpdated?: number;
-      }>;
-    }
-
-    const sessionMedia: SessionScreenMedia = {
-      kind: streamMedia.kind,
-      src: streamMedia.src,
-      mimeType: streamMedia.mimeType,
-      label: streamMedia.label ?? undefined,
-    };
-
-    const lastUpdated =
-      typeof streamMedia.metadata?.receivedAt === 'number'
-        ? streamMedia.metadata.receivedAt
-        : typeof streamMedia.metadata?.timestamp === 'number'
-          ? streamMedia.metadata.timestamp
-          : Date.now();
-
-    return [
-      {
-        id: activeStreamId ?? 'browser-stream',
-        title: streamMedia.label ?? 'Browser',
-        kind: 'browser',
-        status: 'running' as const,
-        media: sessionMedia,
-        lastUpdated,
-      },
-    ];
-  }, [streamMedia, activeStreamId]);
-
-  const handleRequestOpenStream = useCallback(
-    (_streamId: string) => {
-      if (!streamMedia) {
-        return;
-      }
-      setShowStreamsPanel(true);
-      setIsStreamModalOpen(true);
-    },
-    [streamMedia]
-  );
-
-  const handleRequestCloseStream = useCallback((_streamId: string) => {
-    setIsStreamModalOpen(false);
-  }, []);
-
   // Always render SessionViewerDialog when dialog is open
   if (displayedSession) {
     const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
@@ -3999,9 +4255,6 @@ export function AgentSessionDialog({
         showImproveAgentButton={showImproveAgentButton && agentId !== 'agent-builder'}
         isDefaultAgent={agent?.isDefault ?? false}
         hideActionButtons={isPublicChatMode}
-        liveStreams={liveStreamDescriptors}
-        onOpenStream={handleRequestOpenStream}
-        onCloseStream={handleRequestCloseStream}
         onApproveTool={async (toolExecutionId: string) => {
           if (!pendingToolApproval) return;
 
