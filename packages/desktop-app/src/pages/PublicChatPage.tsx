@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 
 import { AgentConfig } from '@aglit-ai/types';
 
-import { AgentSessionDialog } from '../components/AgentSessionDialog';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
+import { AgentSessionDialog } from '../components/session-viewer/AgentSessionDialog';
 import api from '../hooks/api';
 
 /**

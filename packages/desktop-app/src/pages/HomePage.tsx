@@ -1,5 +1,5 @@
 import analyticsService from '@/analytics';
-import { AgentSessionDialog } from '@/components/AgentSessionDialog';
+import { AgentSessionDialog } from '@/components/session-viewer/AgentSessionDialog';
 import api from '@/hooks/api';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';

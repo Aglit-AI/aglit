@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SessionConversation } from '@aglit-ai/types';
 import { Globe, History, Info, RotateCcw, Settings, Shield, Sparkles, Trash2 } from 'lucide-react';
 
-import { AgentSessionDialog } from '../../components/AgentSessionDialog';
 import {
   ActionConfig,
   BaseListItem,
@@ -14,6 +13,7 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
+import { AgentSessionDialog } from '../../components/session-viewer/AgentSessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
