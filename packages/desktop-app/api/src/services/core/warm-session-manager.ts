@@ -88,12 +88,8 @@ export class WarmSessionManager {
   }
 
   private async resolveAgentVersion(agentId: string): Promise<string | number | null> {
-    if (this.agentVersionCache.has(agentId)) {
-      return this.agentVersionCache.get(agentId) ?? null;
-    }
     const service = this.resolveAgentManagementService();
     if (!service) {
-      this.agentVersionCache.set(agentId, null);
       return null;
     }
 
@@ -101,16 +97,15 @@ export class WarmSessionManager {
       const agent = await service.getAgent(agentId);
       const version =
         agent?.version ?? service.getAgentVersionHistory(agentId)?.currentVersion ?? null;
-      this.agentVersionCache.set(agentId, version ?? null);
       return version ?? null;
     } catch {
-      this.agentVersionCache.set(agentId, null);
       return null;
     }
   }
 
   private markCleanup(agentId: string, agentVersion?: string | number | null): void {
-    const agentKey = this.buildAgentKey(agentId, agentVersion);
+    const normalizedVersion = this.normalizeAgentVersion(agentVersion);
+    const agentKey = this.buildAgentKey(agentId, normalizedVersion);
     this.lastCleanup.set(agentKey, Date.now());
   }
 
@@ -310,7 +305,8 @@ export class WarmSessionManager {
       return;
     }
 
-    const agentKey = this.buildAgentKey(agentId, agentVersion);
+    const normalizedVersion = this.normalizeAgentVersion(agentVersion);
+    const agentKey = this.buildAgentKey(agentId, normalizedVersion);
     let ensurePromise = this.ensuring.get(agentKey);
     if (ensurePromise) {
       await ensurePromise;
@@ -325,8 +321,9 @@ export class WarmSessionManager {
   }
 
   private async doEnsure(agentId: string, agentVersion?: string | number | null): Promise<void> {
+    const normalizedVersion = this.normalizeAgentVersion(agentVersion);
     const now = Date.now();
-    const agentKey = this.buildAgentKey(agentId, agentVersion);
+    const agentKey = this.buildAgentKey(agentId, normalizedVersion);
     const last = this.lastCleanup.get(agentKey) ?? 0;
     if (now - last >= this.cleanupIntervalMs) {
       this.lastCleanup.set(agentKey, now);
@@ -341,11 +338,11 @@ export class WarmSessionManager {
     }
 
     while (
-      this.availableCount(agentId, agentVersion) < targetCount &&
+      this.availableCount(agentId, normalizedVersion) < targetCount &&
       this.totalWarmSessions < containerPrewarmConfig.maxGlobalWarmContainers
     ) {
-      const record = await this.createWarmSession(agentId, agentVersion);
-      const agentKeyCurrent = this.buildAgentKey(agentId, agentVersion);
+      const record = await this.createWarmSession(agentId, normalizedVersion);
+      const agentKeyCurrent = this.buildAgentKey(agentId, normalizedVersion);
       const pool = this.pools.get(agentKeyCurrent) ?? [];
       const duplicate = pool.find(existing => existing.sessionId === record.sessionId);
       if (duplicate) {
@@ -357,7 +354,7 @@ export class WarmSessionManager {
 
       this.enqueueRecord(record);
       console.log(
-        `🔥 [WarmSessionManager] Created warm session ${record.sessionId} for ${agentId} (version ${record.agentVersionKey}). Available: ${this.availableCount(agentId, agentVersion)} Total: ${this.totalWarmSessions}`
+        `🔥 [WarmSessionManager] Created warm session ${record.sessionId} for ${agentId} (version ${record.agentVersionKey}). Available: ${this.availableCount(agentId, normalizedVersion)} Total: ${this.totalWarmSessions}`
       );
     }
   }
