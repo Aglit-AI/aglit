@@ -1,9 +1,10 @@
 import { PathManager } from '@aglit-ai/types';
 import {
   CONTAINER_ANTHROPIC_DIR,
+  CONTAINER_CLAUDE_CONFIG_DIR,
   CONTAINER_CLAUDE_CONFIG_PATH,
   CONTAINER_CLAUDE_HOME_DIR,
-  CONTAINER_CONFIG_ROOT_DIR,
+  CONTAINER_CLAUDE_USER,
 } from '../../core/container-paths';
 import { execSync } from 'child_process';
 import * as fs from 'fs';
@@ -24,6 +25,99 @@ import type {
 function ensureFileWithContent(target: string, content: string) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, content, 'utf8');
+}
+
+const CLAUDE_OWNER = `${CONTAINER_CLAUDE_USER}:${CONTAINER_CLAUDE_USER}`;
+
+const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\''`)}'`;
+
+function runRootScript(
+  runtime: 'podman' | 'docker',
+  containerId: string,
+  script: string,
+  input?: string | Buffer
+): void {
+  execSync(`${runtime} exec --user 0:0 ${containerId} /bin/sh -lc ${JSON.stringify(script)}`, {
+    input,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+}
+
+function writeSecureClaudeFile(
+  runtime: 'podman' | 'docker',
+  containerId: string,
+  targetPath: string,
+  content: string | Buffer,
+  mode: string = '600'
+): void {
+  const dir = path.posix.dirname(targetPath);
+  const buffer = typeof content === 'string' ? Buffer.from(content, 'utf8') : content;
+  const base64Content = Buffer.from(`${buffer.toString('base64')}\n`, 'utf8');
+
+  const prepareDirScript = [
+    'set -e',
+    'umask 077',
+    `mkdir -p ${shellQuote(dir)}`,
+    `chown ${CLAUDE_OWNER} ${shellQuote(dir)} || true`,
+    `chmod 700 ${shellQuote(dir)} || true`,
+  ].join(' && ');
+
+  runRootScript(runtime, containerId, prepareDirScript);
+
+  const writeCmd = `${runtime} exec -i ${containerId} sh -c 'umask 077; base64 -d > ${shellQuote(
+    `${targetPath}.tmp`
+  )}'`;
+  execSync(writeCmd, {
+    input: base64Content,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+
+  const finalizeScript = [
+    `chown ${CLAUDE_OWNER} ${shellQuote(`${targetPath}.tmp`)} || true`,
+    `chmod ${mode} ${shellQuote(`${targetPath}.tmp`)}`,
+    `mv ${shellQuote(`${targetPath}.tmp`)} ${shellQuote(targetPath)}`,
+  ].join(' && ');
+  runRootScript(runtime, containerId, finalizeScript);
+}
+
+function secureClaudeDirectory(
+  runtime: 'podman' | 'docker',
+  containerId: string,
+  directory: string
+): void {
+  const script = [
+    `if [ -d ${shellQuote(directory)} ]; then`,
+    `  chown -R ${CLAUDE_OWNER} ${shellQuote(directory)} || true`,
+    `  find ${shellQuote(directory)} -type d -exec chmod 700 {} +`,
+    `  find ${shellQuote(directory)} -type f -exec chmod 600 {} +`,
+    'fi',
+  ].join('; ');
+  runRootScript(runtime, containerId, script);
+}
+
+function ensureValidClaudeConfig(runtime: 'podman' | 'docker', containerId: string): void {
+  try {
+    const content = execSync(`${runtime} exec ${containerId} cat ${CONTAINER_CLAUDE_CONFIG_PATH}`, {
+      encoding: 'utf8',
+    });
+    if (!content || !content.trim()) {
+      throw new Error('Empty Claude config');
+    }
+    JSON.parse(content);
+  } catch (error) {
+    console.warn(
+      `⚠️ [ClaudeCredentialManager] Detected invalid .claude.json inside container, regenerating:`,
+      error instanceof Error ? error.message : error
+    );
+    const fallbackConfig = JSON.stringify({ projects: {} }, null, 2);
+    writeSecureClaudeFile(
+      runtime,
+      containerId,
+      CONTAINER_CLAUDE_CONFIG_PATH,
+      fallbackConfig,
+      '600'
+    );
+  }
 }
 
 /**
@@ -95,12 +189,13 @@ class ClaudeCredentialManager {
       const credentials = JSON.parse(credentialsJson);
       console.log(`✅ [ClaudeCredentialManager] Extracted credentials from macOS Keychain`);
 
-      // Write credentials to .claude/.credentials.json
-      const writeCmd = `${runtime} exec -i ${containerId} sh -c 'mkdir -p ${CONTAINER_CLAUDE_HOME_DIR} && cat > ${path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json')}'`;
-      execSync(writeCmd, {
-        input: credentialsJson,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
+      writeSecureClaudeFile(
+        runtime,
+        containerId,
+        path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json'),
+        credentialsJson,
+        '400'
+      );
 
       console.log(
         `✅ [ClaudeCredentialManager] Created ${path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json')} with OAuth credentials`
@@ -134,11 +229,13 @@ class ClaudeCredentialManager {
 
         if (credentials) {
           // Create .claude.json in container with the credentials
-          const createDirCmd = `${runtime} exec ${containerId} mkdir -p ${CONTAINER_CLAUDE_HOME_DIR}`;
-          const writeCredCmd = `echo '${credentials}' | ${runtime} exec -i ${containerId} sh -c 'cat > ${path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json')}'`;
-
-          execSync(createDirCmd, { stdio: 'pipe' });
-          execSync(writeCredCmd, { stdio: 'pipe' });
+          writeSecureClaudeFile(
+            runtime,
+            containerId,
+            path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json'),
+            credentials,
+            '400'
+          );
           console.log(
             `✅ [ClaudeCredentialManager] Copied macOS Keychain credentials to container`
           );
@@ -254,8 +351,9 @@ class ClaudeCredentialManager {
     for (const credFile of credentialFiles) {
       if (fs.existsSync(credFile)) {
         try {
-          const copyCmd = `${runtime} cp "${credFile}" ${containerId}:${CONTAINER_CLAUDE_HOME_DIR}/`;
-          execSync(copyCmd, { stdio: 'pipe' });
+          const fileBuffer = fs.readFileSync(credFile);
+          const target = path.posix.join(CONTAINER_CLAUDE_HOME_DIR, path.basename(credFile));
+          writeSecureClaudeFile(runtime, containerId, target, fileBuffer, '600');
           console.log(
             `✅ [ClaudeCredentialManager] Copied credential file ${credFile} to container`
           );
@@ -296,17 +394,31 @@ class ClaudeCredentialManager {
       },
       {
         host: path.join(os.homedir(), '.config', 'claude'),
-        container: path.posix.join(CONTAINER_CONFIG_ROOT_DIR, 'claude'),
+        container: CONTAINER_CLAUDE_CONFIG_DIR,
         isDirectory: true,
       },
     ];
 
     // Always copy full .claude.json to get projects, history, and other config
     if (fs.existsSync(claudeJsonPath)) {
-      configFiles.unshift({ host: claudeJsonPath, container: CONTAINER_CLAUDE_CONFIG_PATH });
-      console.log(
-        `📋 [ClaudeCredentialManager] Will copy full .claude.json with all config fields`
-      );
+      try {
+        const fileContent = fs.readFileSync(claudeJsonPath, 'utf8');
+        writeSecureClaudeFile(
+          runtime,
+          containerId,
+          CONTAINER_CLAUDE_CONFIG_PATH,
+          fileContent,
+          '600'
+        );
+        console.log(
+          `📋 [ClaudeCredentialManager] Copied host .claude.json to container with secure permissions`
+        );
+      } catch (error) {
+        console.warn(
+          `⚠️ [ClaudeCredentialManager] Failed to copy host .claude.json:`,
+          error instanceof Error ? error.message : error
+        );
+      }
     }
 
     for (const mapping of configFiles) {
@@ -319,21 +431,13 @@ class ClaudeCredentialManager {
 
             execSync(mkdirCmd, { stdio: 'pipe' });
             execSync(copyCmd, { stdio: 'pipe' });
+            secureClaudeDirectory(runtime, containerId, mapping.container);
             console.log(
               `✅ [ClaudeCredentialManager] Copied directory ${mapping.host} to container`
             );
           } else {
-            // Copy single file using base64 to avoid podman cp timing issues
-            const fileContent = fs.readFileSync(mapping.host, 'utf8');
-            const parentDir = path.dirname(mapping.container);
-            const createDirCmd = `${runtime} exec ${containerId} mkdir -p "${parentDir}"`;
-            const writeFileCmd = `${runtime} exec -i ${containerId} sh -c 'base64 -d > ${mapping.container}'`;
-
-            execSync(createDirCmd, { stdio: 'pipe' });
-            execSync(writeFileCmd, {
-              input: Buffer.from(fileContent, 'utf8').toString('base64'),
-              stdio: ['pipe', 'pipe', 'pipe'],
-            });
+            const fileBuffer = fs.readFileSync(mapping.host);
+            writeSecureClaudeFile(runtime, containerId, mapping.container, fileBuffer, '600');
             console.log(`✅ [ClaudeCredentialManager] Copied file ${mapping.host} to container`);
           }
         } catch (error) {
@@ -344,6 +448,8 @@ class ClaudeCredentialManager {
         }
       }
     }
+
+    ensureValidClaudeConfig(runtime, containerId);
   }
 
   /**
@@ -705,18 +811,18 @@ export class ClaudeAdapter implements ProviderAdapter {
         );
       }
 
-      // Write updated config back to container atomically
+      // Write updated config back to container with secure permissions
       const updatedConfigJson = JSON.stringify(existingConfig, null, 2);
-      const writeTempCmd = `${runtime} exec -i ${containerId} sh -c 'cat > ${CONTAINER_CLAUDE_CONFIG_PATH}.tmp'`;
-      const renameCmd = `${runtime} exec ${containerId} mv ${CONTAINER_CLAUDE_CONFIG_PATH}.tmp ${CONTAINER_CLAUDE_CONFIG_PATH}`;
-
-      execSync(writeTempCmd, {
-        input: updatedConfigJson,
-        encoding: 'utf8',
-      });
-      execSync(renameCmd, { encoding: 'utf8' });
+      writeSecureClaudeFile(
+        runtime,
+        containerId,
+        CONTAINER_CLAUDE_CONFIG_PATH,
+        updatedConfigJson,
+        '600'
+      );
 
       console.log(`✅ [ClaudeAdapter] Successfully wrote Claude MCP bridge config to container`);
+      ensureValidClaudeConfig(runtime, containerId);
 
       // Verify the bridge entry file exists in the container
       const verifyCmd = `${runtime} exec ${containerId} test -f "${params.bridgeEntryPath}" && echo "EXISTS" || echo "MISSING"`;
