@@ -19,10 +19,8 @@ interface SessionViewerTimelineProps {
   onToggleMessageCollapsed: (key: string) => void;
   expandedTools: Set<number>;
   expandedArgs: Set<number>;
-  showRawJson: Set<number>;
   onToggleToolExpanded: (index: number) => void;
   onToggleArgsExpanded: (index: number) => void;
-  onToggleRawJson: (index: number) => void;
   pendingToolApproval: ToolExecutionRecord | null;
   onApproveTool?: (executionId: string, payload?: unknown) => Promise<void>;
   onRejectTool?: (executionId: string) => Promise<void>;
@@ -388,10 +386,8 @@ export function SessionViewerTimeline({
   onToggleMessageCollapsed,
   expandedTools,
   expandedArgs,
-  showRawJson,
   onToggleToolExpanded,
   onToggleArgsExpanded,
-  onToggleRawJson,
   pendingToolApproval,
   onApproveTool,
   onRejectTool,
@@ -415,7 +411,6 @@ export function SessionViewerTimeline({
 
     const execution: ToolExecutionRecord = item.data;
     const isToolExpanded = expandedTools.has(index);
-    const isRawJson = showRawJson.has(index);
     const isBrowserExecution = isBrowserToolExecution(execution);
     const rawToolName = execution.toolName || 'Unnamed tool';
     const displayToolName = rawToolName.length > 12 ? `…${rawToolName.slice(-12)}` : rawToolName;
@@ -431,21 +426,20 @@ export function SessionViewerTimeline({
       : undefined) ?? execution.result;
     const previewText = getToolResultText(rawResultData);
     const toolContentItems = getToolResultContentItems(rawResultData);
-    const displayContentItems = isToolExpanded
-      ? toolContentItems
-      : toolContentItems.length > 0
-        ? [toolContentItems[toolContentItems.length - 1]]
-        : toolContentItems;
+    const previewContentItems = toolContentItems.length > 0
+      ? [toolContentItems[toolContentItems.length - 1]]
+      : toolContentItems;
     const resultPreview = previewText;
-    const browserResourceItems = displayContentItems.filter(
+    const previewBrowserItems = previewContentItems.filter(
       (contentItem: any) =>
         contentItem && typeof contentItem === 'object' && contentItem.type !== 'text'
     );
     const browserContentBlock =
-      isBrowserExecution && browserResourceItems.length > 0
-        ? renderToolContentBlocks(browserResourceItems, null)
+      isBrowserExecution && previewBrowserItems.length > 0
+        ? renderToolContentBlocks(previewBrowserItems, null)
         : null;
-    const renderedContentBlocks = renderToolContentBlocks(displayContentItems, resultPreview);
+    const renderedPreviewBlocks = renderToolContentBlocks(previewContentItems, resultPreview);
+    const rawJsonPayload = fullToolData ?? rawResultData ?? execution.result ?? null;
     const isRejected = execution.approvalStatus === 'rejected';
     const rejectionMessage = (() => {
       const result = execution.result as Record<string, unknown> | undefined;
@@ -472,7 +466,7 @@ export function SessionViewerTimeline({
     const showApprovalControls = Boolean(pendingMatches && onApproveTool && onRejectTool);
 
     const hasResult = (() => {
-      if (displayContentItems.length > 0) {
+      if (previewContentItems.length > 0) {
         return true;
       }
       if (isRejected) {
