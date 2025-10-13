@@ -55,13 +55,21 @@ interface AgentImprovementSessionState {
   } | null;
 }
 
-type StreamMedia = {
-  kind: 'image' | 'video';
-  src: string;
-  mimeType: string;
-  label?: string | null;
-  metadata?: Record<string, any> | null;
-};
+type StreamMedia =
+  | {
+      kind: 'image' | 'video';
+      src: string;
+      mimeType: string;
+      label?: string | null;
+      metadata?: Record<string, any> | null;
+    }
+  | {
+      kind: 'text';
+      text: string;
+      label?: string | null;
+      metadata?: Record<string, any> | null;
+      format?: 'plain' | 'ansi' | 'markdown';
+    };
 
 const BROWSER_STREAM_DEFAULT_LABEL = 'Browser';
 
@@ -142,6 +150,14 @@ const toStoreLiveStreamMedia = (
 ): StoreLiveStreamMedia | null => {
   if (!media) {
     return null;
+  }
+  if (media.kind === 'text') {
+    return {
+      kind: 'text',
+      text: media.text,
+      label: media.label ?? null,
+      format: media.format,
+    };
   }
   return {
     kind: media.kind,
@@ -397,7 +413,7 @@ const appendToolStreamUpdate = ({
     6000
   );
 
-  const status = phase === 'start' ? 'running' : phase === 'complete' ? 'done' : 'error';
+  const status = phase === 'start' ? 'running' : phase === 'complete' ? 'ended' : 'error';
   const updatedAt = Date.now();
 
   updateLiveStream(sessionId, {
@@ -4432,6 +4448,7 @@ export function AgentSessionDialog({
       markSessionActive,
       markSessionComplete,
       clearLiveStream,
+      setShowStreamsPanel,
       updateLiveStream,
       refreshSessionFromServer,
       refreshBuilderCatalog,

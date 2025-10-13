@@ -501,6 +501,9 @@ export function SessionViewerTimeline({
       return false;
     })();
 
+    const resultContainerClass = execution.isError
+      ? 'border-red-500/40 bg-red-500/15'
+      : 'border-slate-700/40 bg-slate-900/40';
     return (
       <div className="mb-4 flex justify-start">
         <div className="w-2/3 rounded-xl border border-slate-700/60 bg-slate-800/60 p-4 shadow-lg">
@@ -622,13 +625,21 @@ export function SessionViewerTimeline({
           ) : (
             hasResult &&
             !showPendingState && (
-              <div className="mt-3 rounded-lg border border-slate-700/40 bg-slate-900/40">
+              <div className={`mt-3 rounded-lg border ${resultContainerClass}`}>
                 <div className="flex items-center justify-between gap-2 border-b border-slate-700/40 px-3 py-2">
-                  <span className="text-[11px] uppercase tracking-wide text-slate-400">Result</span>
+                  <span
+                    className={
+                      execution.isError
+                        ? 'text-[11px] uppercase tracking-wide text-rose-200'
+                        : 'text-[11px] uppercase tracking-wide text-slate-400'
+                    }
+                  >
+                    Result
+                  </span>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      className={`text-[11px] uppercase tracking-wide ${
+                      className={`text-[11px] uppercase tracking-wide disabled:opacity-50 disabled:cursor-not-allowed ${
                         isToolExpanded
                           ? 'text-purple-300 hover:text-purple-200'
                           : 'text-slate-500 hover:text-slate-300'
@@ -682,7 +693,9 @@ export function SessionViewerTimeline({
                               ? `${resultPreview.slice(0, 360)}…`
                               : resultPreview
                           }
-                          className="prose prose-invert prose-sm max-w-none"
+                          className={`prose prose-invert prose-sm max-w-none ${
+                            execution.isError ? 'text-rose-200' : ''
+                          }`}
                           enableBreaks
                         />
                       ) : isRejected ? (

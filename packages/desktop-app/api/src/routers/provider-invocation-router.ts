@@ -1560,47 +1560,65 @@ export function createProviderInvocationRouter(
             }
 
             const meta = (resourceItem as any)._meta || {};
-            let screenshotPath: string | undefined;
-            if (typeof meta.hostScreenshotPath === 'string' && meta.hostScreenshotPath.trim()) {
-              screenshotPath = meta.hostScreenshotPath.trim();
-            } else if (typeof resourceItem.uri === 'string' && resourceItem.uri.startsWith('file://')) {
-              const decodedUri = (() => {
+            const defaultSessionDir = path.dirname(toolUseDir);
+
+            const normalizeCandidate = (value: string | undefined): string | null => {
+              if (!value || !value.trim()) {
+                return null;
+              }
+              let candidate = value.trim();
+              if (candidate.startsWith('file://')) {
                 try {
-                  return decodeURIComponent(resourceItem.uri.replace('file://', ''));
+                  candidate = decodeURIComponent(candidate.replace('file://', ''));
                 } catch {
-                  return resourceItem.uri.replace('file://', '');
-                }
-              })();
-              screenshotPath = decodedUri;
-            } else if (typeof meta.screenshotPath === 'string' && meta.screenshotPath.trim()) {
-              const expanded = meta.screenshotPath.replace(/^~\//, `${os.homedir()}/`);
-              screenshotPath = expanded;
-            }
-
-            if (!screenshotPath || !fs.existsSync(screenshotPath)) {
-              if (
-                screenshotPath &&
-                screenshotPath.startsWith('/.aglit-ai/')
-              ) {
-                const normalized = path.join(os.homedir(), screenshotPath.slice(1));
-                if (fs.existsSync(normalized)) {
-                  screenshotPath = normalized;
+                  candidate = candidate.replace('file://', '');
                 }
               }
-            }
-
-            if (!screenshotPath || !fs.existsSync(screenshotPath)) {
-              const sessionDir =
-                typeof meta.sessionId === 'string' && meta.sessionId
-                  ? path.join(storageManager.getFullFilePath(['agents', agentId, 'sessions']), meta.sessionId)
-                  : sessionPath;
-              const fallbackPath = path.join(sessionDir, 'browser', 'screenshot.png');
-              if (fs.existsSync(fallbackPath)) {
-                screenshotPath = fallbackPath;
+              if (candidate.startsWith('~')) {
+                candidate = path.join(os.homedir(), candidate.slice(1));
+              } else if (candidate.startsWith('/.aglit-ai/')) {
+                candidate = path.join(os.homedir(), candidate.slice(1));
+              } else if (!path.isAbsolute(candidate)) {
+                candidate = path.join(defaultSessionDir, candidate);
               }
+              return candidate;
+            };
+
+            const candidatePaths: string[] = [];
+            const addCandidate = (value: string | undefined) => {
+              const normalized = normalizeCandidate(value);
+              if (normalized && !candidatePaths.includes(normalized)) {
+                candidatePaths.push(normalized);
+              }
+            };
+
+            addCandidate((meta && typeof meta.hostScreenshotPath === 'string' && meta.hostScreenshotPath) || undefined);
+            if (typeof resourceItem.uri === 'string') {
+              addCandidate(resourceItem.uri);
+            }
+            addCandidate((meta && typeof meta.screenshotPath === 'string' && meta.screenshotPath) || undefined);
+
+            if (typeof meta.sessionId === 'string' && meta.sessionId.trim()) {
+              const sessionRoot = storageManager.getFullFilePath([
+                'agents',
+                agentId,
+                'sessions',
+                meta.sessionId.trim(),
+              ]);
+              addCandidate(path.join(sessionRoot, 'browser', 'screenshot.png'));
             }
 
-            if (!screenshotPath || !fs.existsSync(screenshotPath)) {
+            addCandidate(path.join(defaultSessionDir, 'browser', 'screenshot.png'));
+
+            const screenshotPath = candidatePaths.find(candidate => {
+              try {
+                return fs.existsSync(candidate);
+              } catch {
+                return false;
+              }
+            });
+
+            if (!screenshotPath) {
               return;
             }
 
@@ -1633,13 +1651,7 @@ export function createProviderInvocationRouter(
               },
             };
 
-            const insertionIndex = Math.min(
-              content.findIndex(
-                item => item && typeof item === 'object' && (item.type === 'resource_link' || item.type === 'text')
-              ) + 1 || content.length,
-              content.length
-            );
-            content.splice(insertionIndex, 0, imageItem);
+            content.push(imageItem);
             response.content = content;
           };
 

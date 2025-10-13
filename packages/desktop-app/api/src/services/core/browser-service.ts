@@ -172,7 +172,7 @@ export class BrowserService {
   private static readonly MAX_ACTION_FILES = 100; // Max action files to keep
   private static readonly MAX_NETWORK_FILES = 200; // Max network files to keep
 
-  public static readonly TOOL_TIMEOUT_MS = 5000; // Hard ceiling for tool operations
+  public static readonly TOOL_TIMEOUT_MS = 20000; // Hard ceiling for tool operations
   private static readonly SCREENSHOT_TIMEOUT_MS = 5000; // Abort screenshot capture if it stalls to keep tools responsive
 
   // Network logging constants
