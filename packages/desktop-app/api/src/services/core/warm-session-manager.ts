@@ -47,16 +47,6 @@ export class WarmSessionManager {
       return;
     }
 
-    const poolingConfig = {
-      enabled: true,
-      globalPoolSize: containerPrewarmConfig.maxGlobalWarmContainers,
-      maxGlobalWarmContainers: containerPrewarmConfig.maxGlobalWarmContainers,
-      idleTtlMs: containerPrewarmConfig.idleTtlMs,
-      memoryLimitMb: containerPrewarmConfig.memoryLimitMb,
-      cpuLimit: containerPrewarmConfig.cpuLimit,
-    };
-    this.containerManager.configurePooling(poolingConfig);
-
     await Promise.all(
       containerPrewarmConfig.defaultAgents.map(agentId => this.ensureWarmSessions(agentId))
     );
@@ -76,6 +66,9 @@ export class WarmSessionManager {
 
     const pool = this.pools.get(agentId);
     if (!pool || pool.length === 0) {
+      console.log(
+        `🥶 [WarmSessionManager] No warm sessions available for ${agentId}. Pool size: ${pool?.length ?? 0}`
+      );
       return null;
     }
 
@@ -88,6 +81,9 @@ export class WarmSessionManager {
 
     this.reservations.set(record.sessionId, record);
     void this.ensureWarmSessions(agentId);
+    console.log(
+      `🔥 [WarmSessionManager] Reserved warm session ${record.sessionId} for agent ${agentId}. Remaining pool: ${pool.length}`
+    );
     return record;
   }
 
@@ -110,6 +106,9 @@ export class WarmSessionManager {
     this.totalWarmSessions = Math.max(0, this.totalWarmSessions - 1);
 
     record.reserved = false;
+    console.log(
+      `✅ [WarmSessionManager] Claimed warm container ${record.container.containerId} for session ${sessionId}. Total warm sessions: ${this.totalWarmSessions}`
+    );
     void this.ensureWarmSessions(record.agentId);
     return record.container;
   }
@@ -162,7 +161,19 @@ export class WarmSessionManager {
       this.totalWarmSessions < containerPrewarmConfig.maxGlobalWarmContainers
     ) {
       const record = await this.createWarmSession(agentId);
+      const pool = this.pools.get(agentId) ?? [];
+      const duplicate = pool.find(existing => existing.sessionId === record.sessionId);
+      if (duplicate) {
+        console.warn(
+          `⚠️ [WarmSessionManager] Skipping duplicate warm session ${record.sessionId} for ${agentId}`
+        );
+        continue;
+      }
+
       this.enqueueRecord(agentId, record);
+      console.log(
+        `🔥 [WarmSessionManager] Created warm session ${record.sessionId} for ${agentId}. Available: ${this.availableCount(agentId)} Total: ${this.totalWarmSessions}`
+      );
     }
   }
 
@@ -225,6 +236,10 @@ export class WarmSessionManager {
       runtime: containerSession.runtime,
       reserved: false,
     };
+
+    console.log(
+      `🧊 [WarmSessionManager] Prewarmed container ${containerSession.containerId} (runtime: ${containerSession.runtime}) for agent ${agentId}`
+    );
 
     return record;
   }

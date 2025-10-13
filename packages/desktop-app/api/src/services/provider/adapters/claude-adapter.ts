@@ -1,4 +1,10 @@
 import { PathManager } from '@aglit-ai/types';
+import {
+  CONTAINER_ANTHROPIC_DIR,
+  CONTAINER_CLAUDE_CONFIG_PATH,
+  CONTAINER_CLAUDE_HOME_DIR,
+  CONTAINER_CONFIG_ROOT_DIR,
+} from '../../core/container-paths';
 import { execSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -90,14 +96,14 @@ class ClaudeCredentialManager {
       console.log(`✅ [ClaudeCredentialManager] Extracted credentials from macOS Keychain`);
 
       // Write credentials to .claude/.credentials.json
-      const writeCmd = `${runtime} exec -i ${containerId} sh -c 'mkdir -p /root/.claude && cat > /root/.claude/.credentials.json'`;
+      const writeCmd = `${runtime} exec -i ${containerId} sh -c 'mkdir -p ${CONTAINER_CLAUDE_HOME_DIR} && cat > ${path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json')}'`;
       execSync(writeCmd, {
         input: credentialsJson,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
 
       console.log(
-        `✅ [ClaudeCredentialManager] Created /root/.claude/.credentials.json with OAuth credentials`
+        `✅ [ClaudeCredentialManager] Created ${path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json')} with OAuth credentials`
       );
     } catch (error) {
       console.error(
@@ -128,8 +134,8 @@ class ClaudeCredentialManager {
 
         if (credentials) {
           // Create .claude.json in container with the credentials
-          const createDirCmd = `${runtime} exec ${containerId} mkdir -p /root`;
-          const writeCredCmd = `echo '${credentials}' | ${runtime} exec -i ${containerId} sh -c 'cat > /root/.claude-credentials.json'`;
+          const createDirCmd = `${runtime} exec ${containerId} mkdir -p ${CONTAINER_CLAUDE_HOME_DIR}`;
+          const writeCredCmd = `echo '${credentials}' | ${runtime} exec -i ${containerId} sh -c 'cat > ${path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json')}'`;
 
           execSync(createDirCmd, { stdio: 'pipe' });
           execSync(writeCredCmd, { stdio: 'pipe' });
@@ -248,7 +254,7 @@ class ClaudeCredentialManager {
     for (const credFile of credentialFiles) {
       if (fs.existsSync(credFile)) {
         try {
-          const copyCmd = `${runtime} cp "${credFile}" ${containerId}:/root/.claude/`;
+          const copyCmd = `${runtime} cp "${credFile}" ${containerId}:${CONTAINER_CLAUDE_HOME_DIR}/`;
           execSync(copyCmd, { stdio: 'pipe' });
           console.log(
             `✅ [ClaudeCredentialManager] Copied credential file ${credFile} to container`
@@ -270,7 +276,9 @@ class ClaudeCredentialManager {
 
     // First, clean up any old corrupted .claude.json from previous runs
     try {
-      execSync(`${runtime} exec ${containerId} rm -f /root/.claude.json`, { stdio: 'pipe' });
+      execSync(`${runtime} exec ${containerId} rm -f ${CONTAINER_CLAUDE_CONFIG_PATH}`, {
+        stdio: 'pipe',
+      });
       console.log(`🧹 [ClaudeCredentialManager] Cleaned up old .claude.json from container`);
     } catch (error) {
       // Ignore errors - file might not exist
@@ -283,19 +291,19 @@ class ClaudeCredentialManager {
     const configFiles: Array<{ host: string; container: string; isDirectory?: boolean }> = [
       {
         host: path.join(os.homedir(), '.anthropic'),
-        container: '/root/.anthropic',
+        container: CONTAINER_ANTHROPIC_DIR,
         isDirectory: true,
       },
       {
         host: path.join(os.homedir(), '.config', 'claude'),
-        container: '/root/.config/claude',
+        container: path.posix.join(CONTAINER_CONFIG_ROOT_DIR, 'claude'),
         isDirectory: true,
       },
     ];
 
     // Always copy full .claude.json to get projects, history, and other config
     if (fs.existsSync(claudeJsonPath)) {
-      configFiles.unshift({ host: claudeJsonPath, container: '/root/.claude.json' });
+      configFiles.unshift({ host: claudeJsonPath, container: CONTAINER_CLAUDE_CONFIG_PATH });
       console.log(
         `📋 [ClaudeCredentialManager] Will copy full .claude.json with all config fields`
       );
@@ -545,6 +553,37 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
   }
 
+  async cleanupCredentials(runtime: 'podman' | 'docker', containerId: string): Promise<void> {
+    const cleanupTargets = [
+      path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json'),
+      path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials'),
+      path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '..', '.claude-credentials.json'),
+      path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credential-cache.json'),
+      path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.authorization.json'),
+    ];
+
+    const cleanupScript = cleanupTargets.map(target => `rm -f ${target}`).join('; ');
+
+    const cacheKey = `${runtime}:${containerId}`;
+    const state = this.containerPreparationState.get(cacheKey);
+
+    try {
+      const removeCmd = `${runtime} exec ${containerId} sh -c '${cleanupScript}'`;
+      execSync(removeCmd, { stdio: 'pipe' });
+      console.log(`🧹 [ClaudeAdapter] Removed Claude credentials from container`);
+    } catch (error) {
+      console.warn(
+        `⚠️ [ClaudeAdapter] Failed to remove Claude credentials:`,
+        error instanceof Error ? error.message : error
+      );
+    } finally {
+      if (state) {
+        state.credentialsCopied = false;
+        this.containerPreparationState.set(cacheKey, state);
+      }
+    }
+  }
+
   async setupMCP(
     runtime: 'podman' | 'docker',
     containerId: string,
@@ -582,7 +621,7 @@ export class ClaudeAdapter implements ProviderAdapter {
 
     try {
       // Read existing .claude.json from container
-      const readCmd = `${runtime} exec ${containerId} cat /root/.claude.json`;
+      const readCmd = `${runtime} exec ${containerId} cat ${CONTAINER_CLAUDE_CONFIG_PATH}`;
       let existingConfig: any;
 
       try {
@@ -699,8 +738,8 @@ export class ClaudeAdapter implements ProviderAdapter {
 
       // Write updated config back to container atomically
       const updatedConfigJson = JSON.stringify(existingConfig, null, 2);
-      const writeTempCmd = `${runtime} exec -i ${containerId} sh -c 'cat > /root/.claude.json.tmp'`;
-      const renameCmd = `${runtime} exec ${containerId} mv /root/.claude.json.tmp /root/.claude.json`;
+      const writeTempCmd = `${runtime} exec -i ${containerId} sh -c 'cat > ${CONTAINER_CLAUDE_CONFIG_PATH}.tmp'`;
+      const renameCmd = `${runtime} exec ${containerId} mv ${CONTAINER_CLAUDE_CONFIG_PATH}.tmp ${CONTAINER_CLAUDE_CONFIG_PATH}`;
 
       execSync(writeTempCmd, {
         input: updatedConfigJson,
