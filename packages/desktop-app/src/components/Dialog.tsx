@@ -65,28 +65,30 @@ export function Dialog({
         }
       }}
     >
+      {/* Close button floating on backdrop */}
+      {showCloseButton && (
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute top-4 right-4 z-10 p-2 rounded-full bg-slate-800/90 hover:bg-slate-700/90 transition-colors duration-200 border border-slate-600/50"
+          aria-label="Close dialog"
+        >
+          <X className="h-5 w-5 sm:h-6 sm:w-6 text-slate-300" />
+        </button>
+      )}
+
       <div
         className={`relative w-full max-h-[95vh] sm:max-h-[90vh] flex flex-col bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden ${maxWidthClass}`}
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 sm:px-8 py-4 sm:py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
+        <div className="flex items-center px-4 sm:px-8 py-4 sm:py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
           <div className="flex items-center gap-3">
             <Sparkles className="h-5 w-5 sm:h-6 sm:w-6 text-cyan-300" />
             <h2 className="text-lg sm:text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
               {title}
             </h2>
           </div>
-          {showCloseButton && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-2 rounded-full hover:bg-blue-500/20 transition-colors duration-300"
-              aria-label="Close dialog"
-            >
-              <X className="h-5 w-5 sm:h-6 sm:w-6 text-blue-300" />
-            </button>
-          )}
         </div>
 
         {/* Content */}
