@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { promises as fs, Dirent } from 'fs';
+import { promises as fs } from 'fs';
 import * as path from 'path';
 import { inject, singleton, container } from 'tsyringe';
 
@@ -17,6 +17,7 @@ import {
 } from './container-service';
 import { ProviderInvocationService } from '../provider/provider-invocation-service';
 import { SessionManager } from './session-manager';
+type FsDirent = import('fs').Dirent;
 import { AgentManagementService } from '../agent/agent-management-service';
 
 interface WarmSessionRecord {
@@ -404,7 +405,7 @@ export class WarmSessionManager {
   ): Promise<void> {
     const { userDataDir } = resolveSharedCliPaths();
     const sessionsRoot = path.join(userDataDir, 'agents', agentId, 'sessions');
-    let entries: Dirent[];
+    let entries: FsDirent[];
 
     try {
       entries = await fs.readdir(sessionsRoot, { withFileTypes: true });
@@ -534,29 +535,21 @@ export class WarmSessionManager {
       };
 
       this.enqueueRecord(record);
-
-      try {
-        await fs.writeFile(
-          configPath,
-          JSON.stringify(
-            {
-              ...config,
-              agentVersion: agentVersionValue ?? null,
-              updatedAt: new Date().toISOString(),
-            },
-            null,
-            2
-          ),
-          'utf-8'
-        );
-      } catch {
-        // ignore config write failures for hydration
-      }
+      await this.writeWarmSessionConfig(record, {
+        provider: null,
+        model: null,
+        prewarmed: true,
+        agentVersion: agentVersionValue ?? null,
+      });
+      this.prewarmProviderResources(record);
     }
 
-    if (!hitGlobalLimit) {
-      this.hydratedAgentKeys.add(agentKey);
+    if (hitGlobalLimit) {
+      console.warn(
+        `⚠️ [WarmSessionManager] Rehydration for ${agentId} reached global warm container limit`
+      );
     }
+    this.hydratedAgentKeys.add(agentKey);
   }
 
   async releaseSession(agentId: string | undefined, sessionId: string): Promise<boolean> {
@@ -588,6 +581,12 @@ export class WarmSessionManager {
     record.container.workingDirectory = record.container.user.sessionRoot;
     record.container.hostWorkingDirectory = undefined;
     this.enqueueRecord(record);
+    await this.writeWarmSessionConfig(record, {
+      provider: null,
+      model: null,
+      prewarmed: true,
+      agentVersion: record.agentVersion ?? null,
+    });
     void this.ensureWarmSessions(record.agentId, record.agentVersion);
     return true;
   }
@@ -698,19 +697,6 @@ export class WarmSessionManager {
 
     const sessionPath = this.sessionManager.getSessionPath(agentId, sessionId);
 
-    const sessionConfigPath = path.join(sessionPath, 'session-config.json');
-    const now = new Date().toISOString();
-    const sessionConfig = {
-      provider: null as string | null,
-      model,
-      createdAt: now,
-      updatedAt: now,
-      prewarmed: true,
-      agentVersion: agentVersion ?? null,
-    };
-
-    await fs.writeFile(sessionConfigPath, JSON.stringify(sessionConfig, null, 2), 'utf-8');
-
     const backend = await this.containerManager.getBackend();
     const containerSession = await backend.createSession(
       agentId,
@@ -743,6 +729,14 @@ export class WarmSessionManager {
       runtime: containerSession.runtime,
       reserved: false,
     };
+
+    await this.writeWarmSessionConfig(record, {
+      provider: null,
+      model: null,
+      prewarmed: true,
+      agentVersion: record.agentVersion ?? null,
+      createdAt: new Date(record.createdAt).toISOString(),
+    });
 
     void this.prewarmProviderResources(record);
 
@@ -906,5 +900,59 @@ export class WarmSessionManager {
     };
 
     await fs.writeFile(sessionConfigPath, JSON.stringify(finalizedConfig, null, 2), 'utf-8');
+  }
+
+  private async writeWarmSessionConfig(
+    record: WarmSessionRecord,
+    overrides: {
+      provider?: string | null;
+      model?: string | null;
+      prewarmed?: boolean;
+      createdAt?: string;
+      updatedAt?: string;
+      agentVersion?: string | number | null;
+    }
+  ): Promise<void> {
+    const sessionConfigPath = path.join(record.workingDirectory, 'session-config.json');
+    let existing: {
+      provider?: string | null;
+      model?: string | null;
+      prewarmed?: boolean;
+      createdAt?: string;
+      updatedAt?: string;
+      agentVersion?: string | number | null;
+    } = {};
+
+    try {
+      const raw = await fs.readFile(sessionConfigPath, 'utf-8');
+      existing = JSON.parse(raw);
+    } catch {
+      // ignore read errors; we'll create a new config
+    }
+
+    const nowIso = overrides.updatedAt ?? new Date().toISOString();
+    const createdAtIso =
+      overrides.createdAt ?? existing.createdAt ?? new Date(record.createdAt).toISOString();
+
+    const provider =
+      overrides.provider !== undefined ? overrides.provider : (existing.provider ?? null);
+    const model = overrides.model !== undefined ? overrides.model : (existing.model ?? null);
+    const prewarmed =
+      overrides.prewarmed !== undefined ? overrides.prewarmed : (existing.prewarmed ?? false);
+    const agentVersionValue =
+      overrides.agentVersion !== undefined
+        ? overrides.agentVersion
+        : (existing.agentVersion ?? record.agentVersion ?? null);
+
+    const config = {
+      provider,
+      model,
+      prewarmed,
+      createdAt: createdAtIso,
+      updatedAt: nowIso,
+      agentVersion: agentVersionValue,
+    };
+
+    await fs.writeFile(sessionConfigPath, JSON.stringify(config, null, 2), 'utf-8');
   }
 }

@@ -33,6 +33,7 @@ import {
 
 import { AGENT_BUILDER } from './system/agent-builder-agent';
 import { AGLIT_AI_DEVELOPER_AGENT } from './defaults/aglit-ai-developer-agent';
+import { AGENT_EVALUATOR } from './defaults/agent-evaluator-agent';
 import { BROWSER_EXPLORER } from './defaults/browser-explorer-agent';
 import { BROWSER_PROFILE_BUILDER_AGENT } from './system/browser-profile-builder-agent';
 import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
@@ -53,6 +54,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
   ROOT_AGENT,
   EXECUTIVE_ASSISTANT,
   FILE_EXPLORER,
+  AGENT_EVALUATOR,
 ];
 
 @injectable()

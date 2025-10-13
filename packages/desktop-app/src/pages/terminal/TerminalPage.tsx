@@ -339,7 +339,11 @@ export function TerminalPage() {
       console.error('Failed to launch terminal profile:', error);
       const message = error instanceof Error ? error.message : String(error);
       const normalized = message.toLowerCase();
-      if (normalized.includes('podman') || normalized.includes('docker') || normalized.includes('container')) {
+      if (
+        normalized.includes('podman') ||
+        normalized.includes('docker') ||
+        normalized.includes('container')
+      ) {
         toast.error(
           runtimeForLaunch === 'docker'
             ? 'Docker is required for this terminal profile. Please ensure Docker Desktop is running and try again.'
@@ -433,9 +437,7 @@ export function TerminalPage() {
           },
         });
 
-        const updatedProfile = response.profile
-          ? normalizeTerminalProfile(response.profile)
-          : null;
+        const updatedProfile = response.profile ? normalizeTerminalProfile(response.profile) : null;
 
         setProfiles(prev =>
           prev
@@ -726,9 +728,7 @@ export function TerminalPage() {
     ? [
         {
           id: 'launch',
-          label: launchingProfiles.has(selectedProfile.id)
-            ? 'Launching...'
-            : 'Launch',
+          label: launchingProfiles.has(selectedProfile.id) ? 'Launching...' : 'Launch',
           variant: 'primary',
           icon: <Terminal size={16} />,
           loading: launchingProfiles.has(selectedProfile.id),
@@ -736,7 +736,7 @@ export function TerminalPage() {
         },
         {
           id: 'enhance',
-          label: 'Enhance',
+          label: 'Build',
           variant: 'secondary',
           icon: <Sparkles size={16} />,
           onClick: () => {
@@ -746,7 +746,11 @@ export function TerminalPage() {
             void handleEnhanceProfile(phrase.phrase);
           },
           examplePhrases: [
-            { phrase: 'Restrict this profile to read-only access except ${session} and ${session_tools}.', safeForAutoLaunch: true },
+            {
+              phrase:
+                'Restrict this profile to read-only access except ${session} and ${session_tools}.',
+              safeForAutoLaunch: true,
+            },
             { phrase: 'Allow git, npm, and vitest while keeping destructive commands blocked.' },
             { phrase: 'Document usage notes and validation steps for this sandbox.' },
           ],
@@ -930,8 +934,6 @@ export function TerminalPage() {
         messagePlaceholder="Describe the command or filesystem policy changes you want for this terminal profile."
         initialSession={enhanceSessionInitialSession}
       />
-
-
     </div>
   );
 }
