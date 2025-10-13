@@ -302,7 +302,6 @@ function AgentQuickTestModal({
           }
         },
       });
-
     } catch (err: unknown) {
       console.error('❌ [AgentQuickTestModal] Test execution failed:', err);
       const errMessage = err instanceof Error ? err.message : 'Unexpected error during agent test.';
@@ -475,6 +474,7 @@ export function AgentSessionDialog({
   const activeStreamStorageKeyRef = useRef<string | null>(null);
   const activeStreamingSessionIdRef = useRef<string | null>(null);
   const initialMessageRef = useRef(initialMessage || '');
+  const appliedInitialMessageRef = useRef<string | null>(null);
   const lastProcessedInitialSessionRef = useRef<string | null>(null);
   const targetRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const builderRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -619,6 +619,12 @@ export function AgentSessionDialog({
   const [showAgentTestModal, setShowAgentTestModal] = useState(false);
   const initRequestedRef = useRef(false);
 
+  useEffect(() => {
+    if (!isOpen) {
+      appliedInitialMessageRef.current = null;
+    }
+  }, [isOpen]);
+
   const resetAndClose = useCallback(() => {
     if (streamCleanupRef.current) {
       streamCleanupRef.current();
@@ -644,6 +650,7 @@ export function AgentSessionDialog({
     }
     activeStreamingSessionIdRef.current = null;
     initialMessageRef.current = '';
+    appliedInitialMessageRef.current = null;
     setTargetInfo(null);
     setRecentTargetUpdate(null);
     if (targetRefreshTimeoutRef.current) {
@@ -1523,7 +1530,15 @@ export function AgentSessionDialog({
     initialMessageRef.current = normalizedInitial;
 
     const shouldPrefillMessage = shouldPrefillInitialMessage && !autoLaunch;
-    setMessage(shouldPrefillMessage ? normalizedInitial : '');
+    if (shouldPrefillMessage) {
+      if (appliedInitialMessageRef.current !== normalizedInitial) {
+        setMessage(normalizedInitial);
+        appliedInitialMessageRef.current = normalizedInitial;
+      }
+    } else {
+      appliedInitialMessageRef.current = null;
+      setMessage('');
+    }
     setSelectedProvider(provider);
     if (initialSession) {
       persistedSessionRef.current = initialSession;
@@ -1613,7 +1628,8 @@ export function AgentSessionDialog({
       (async () => {
         try {
           // In public chat mode, agent ID is derived from subdomain
-          const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
+          const isPublicChatMode =
+            typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
           const sessionInitPath = isPublicChatMode
             ? '/sessions/init'
             : `/agents/${agentId}/sessions/init`;
@@ -1752,7 +1768,10 @@ export function AgentSessionDialog({
           window.electronAPI.agentSessions.cancelExecuteOneShot(streamIdToCancel);
           window.electronAPI.agentSessions.removeExecuteOneShotListeners(streamIdToCancel);
         } catch (error) {
-          console.warn('⚠️ [AgentSessionDialog] Failed to cancel provider invocation stream:', error);
+          console.warn(
+            '⚠️ [AgentSessionDialog] Failed to cancel provider invocation stream:',
+            error
+          );
         }
       }
 
@@ -1854,7 +1873,8 @@ export function AgentSessionDialog({
       if (!sessionToUse) {
         try {
           // In public chat mode, agent ID is derived from subdomain
-          const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
+          const isPublicChatMode =
+            typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
           const sessionInitPath = isPublicChatMode
             ? '/sessions/init'
             : `/agents/${agentId}/sessions/init`;
@@ -3488,7 +3508,7 @@ export function AgentSessionDialog({
         streamingOutput={streamingOutput}
         onAbort={loading ? handleCancel : undefined}
         followUpMessage={message}
-        onFollowUpMessageChange={(value) => {
+        onFollowUpMessageChange={value => {
           setMessage(value);
           setShowUnsafeMessageWarning(false);
         }}

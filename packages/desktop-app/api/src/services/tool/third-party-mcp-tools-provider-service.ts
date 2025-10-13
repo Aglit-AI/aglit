@@ -37,6 +37,7 @@ export interface MCPServerConfig {
   status: 'connected' | 'disconnected' | 'error' | 'authenticating';
   lastConnected?: Date;
   errorMessage?: string;
+  pendingOAuthUrl?: string;
   capabilities?: string[];
   tools?: MCPTool[];
   connectionType?: 'http' | 'sse' | 'streamable-http' | 'stdio';
@@ -86,7 +87,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         for (const provider of data) {
           this.providers.set(provider.id, {
             ...provider,
-            lastConnected: provider.lastConnected ? new Date(provider.lastConnected) : undefined
+            lastConnected: provider.lastConnected ? new Date(provider.lastConnected) : undefined,
           });
         }
         console.log(`📦 [ToolsProviderService] Loaded ${this.providers.size} MCP providers`);
@@ -103,7 +104,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     try {
       const providers = Array.from(this.providers.values()).map(provider => ({
         ...provider,
-        lastConnected: provider.lastConnected?.toISOString()
+        lastConnected: provider.lastConnected?.toISOString(),
       }));
 
       await this.storageManager.put(this.storageKey, 'providers', providers);
@@ -136,7 +137,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
           status: provider.status,
           connectionType: provider.connectionType,
           url: provider.url,
-        }
+        },
       } satisfies ProviderDescriptor;
     });
   }
@@ -172,27 +173,33 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     const id = this.generateProviderId({
       name: config.name,
       url: config.url,
-      connectionType
+      connectionType,
     });
 
     if (this.providers.has(id)) {
       throw new Error(`Provider with identifier ${id} already exists`);
     }
 
-    console.log(`🔍 [ToolsProviderService] Checking for existing OAuth tokens for new provider ${id}`);
+    console.log(
+      `🔍 [ToolsProviderService] Checking for existing OAuth tokens for new provider ${id}`
+    );
     let hasExistingTokens = false;
     if (connectionType !== 'stdio') {
       try {
-        const existingTokens = await this.storageManager.get(`mcp-oauth/${id}`, 'tokens') as any;
+        const existingTokens = (await this.storageManager.get(`mcp-oauth/${id}`, 'tokens')) as any;
         if (existingTokens && existingTokens.access_token) {
           hasExistingTokens = true;
           console.log(`✅ [ToolsProviderService] Found existing OAuth tokens for provider ${id}`);
         } else {
-          console.log(`🔍 [ToolsProviderService] No tokens found, checking for stored authorization code for ${id}`);
+          console.log(
+            `🔍 [ToolsProviderService] No tokens found, checking for stored authorization code for ${id}`
+          );
           const completedOAuth = await this.completeStoredOAuthFlow(id);
           if (completedOAuth) {
             hasExistingTokens = true;
-            console.log(`✅ [ToolsProviderService] Successfully completed stored OAuth flow for ${id}`);
+            console.log(
+              `✅ [ToolsProviderService] Successfully completed stored OAuth flow for ${id}`
+            );
           }
         }
       } catch (error) {
@@ -200,13 +207,16 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       }
     }
 
-    const cliConfig = connectionType === 'stdio' ? {
-      provider: config.cliConfig?.provider,
-      command: config.cliConfig?.command,
-      args: config.cliConfig?.args,
-      env: config.cliConfig?.env,
-      projectPath: config.cliConfig?.projectPath
-    } : undefined;
+    const cliConfig =
+      connectionType === 'stdio'
+        ? {
+            provider: config.cliConfig?.provider,
+            command: config.cliConfig?.command,
+            args: config.cliConfig?.args,
+            env: config.cliConfig?.env,
+            projectPath: config.cliConfig?.projectPath,
+          }
+        : undefined;
 
     const newProvider: MCPServerConfig = {
       id,
@@ -217,13 +227,15 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       requiresAuth: hasExistingTokens,
       authType: hasExistingTokens ? 'oauth' : 'none',
       connectionType,
-      cliConfig
+      cliConfig,
     };
 
     this.providers.set(id, newProvider);
     await this.saveProviders();
 
-    console.log(`➕ [ToolsProviderService] Added MCP provider: ${config.name} (${id}) - Has tokens: ${hasExistingTokens}`);
+    console.log(
+      `➕ [ToolsProviderService] Added MCP provider: ${config.name} (${id}) - Has tokens: ${hasExistingTokens}`
+    );
 
     try {
       await this.connectAndDiscoverTools(id);
@@ -235,7 +247,8 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         const providerRecord = this.providers.get(id);
         if (providerRecord) {
           providerRecord.status = 'error';
-          providerRecord.errorMessage = error instanceof Error ? error.message : 'Connection failed';
+          providerRecord.errorMessage =
+            error instanceof Error ? error.message : 'Connection failed';
           await this.saveProviders();
         }
       }
@@ -258,7 +271,10 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       try {
         await this.disconnectProvider(providerId);
       } catch (error) {
-        console.warn(`⚠️ [ToolsProviderService] Failed to disconnect provider ${providerId}:`, error);
+        console.warn(
+          `⚠️ [ToolsProviderService] Failed to disconnect provider ${providerId}:`,
+          error
+        );
       }
     }
 
@@ -266,7 +282,10 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     try {
       await this.removeProviderCredentials(providerId);
     } catch (error) {
-      console.warn(`⚠️ [ToolsProviderService] Failed to remove credentials for ${providerId}:`, error);
+      console.warn(
+        `⚠️ [ToolsProviderService] Failed to remove credentials for ${providerId}:`,
+        error
+      );
     }
 
     this.providers.delete(providerId);
@@ -303,7 +322,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     await this.storageManager.put(`3p-oauth/${providerId}`, 'state', {
       state,
       providerId,
-      expiresAt: Date.now() + 10 * 60 * 1000 // 10 minutes
+      expiresAt: Date.now() + 10 * 60 * 1000, // 10 minutes
     });
 
     // Build OAuth URL
@@ -321,7 +340,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
 
     return {
       authUrl: authUrl.toString(),
-      state
+      state,
     };
   }
 
@@ -341,7 +360,9 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     }
 
     if (!authenticatingProvider) {
-      console.error('❌ [ToolsProviderService] No authenticating provider found for OAuth callback');
+      console.error(
+        '❌ [ToolsProviderService] No authenticating provider found for OAuth callback'
+      );
       throw new Error('No authenticating provider found for OAuth callback');
     }
 
@@ -351,7 +372,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     try {
       // Verify state parameter if provided
       if (state) {
-        const stateData = await this.storageManager.get('oauth-states', state) as any;
+        const stateData = (await this.storageManager.get('oauth-states', state)) as any;
         if (!stateData || stateData.providerId !== providerId) {
           throw new Error('Invalid or expired OAuth state parameter');
         }
@@ -368,7 +389,10 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       const redirectUrl = `${process.env.OAUTH_BASE_URL || 'http://localhost:49117'}/tool-providers/oauth/callback`;
 
       // Get the stored PKCE code verifier
-      const codeVerifier = await this.storageManager.get(`mcp-oauth/${providerId}`, 'code-verifier') as string;
+      const codeVerifier = (await this.storageManager.get(
+        `mcp-oauth/${providerId}`,
+        'code-verifier'
+      )) as string;
       if (!codeVerifier) {
         throw new Error('Missing PKCE code verifier for token exchange');
       }
@@ -379,7 +403,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         code,
         redirect_uri: redirectUrl,
         code_verifier: codeVerifier,
-        client_id: authenticatingProvider.authConfig.clientId || 'mcp-client' // Always include client_id
+        client_id: authenticatingProvider.authConfig.clientId || 'mcp-client', // Always include client_id
       };
 
       // Include client_secret only if we have one (for confidential clients)
@@ -393,9 +417,9 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
-          'Accept': 'application/json'
+          Accept: 'application/json',
         },
-        body: new URLSearchParams(tokenParams)
+        body: new URLSearchParams(tokenParams),
       });
 
       if (!tokenResponse.ok) {
@@ -413,14 +437,16 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         token_type: tokens.token_type || 'Bearer',
         expires_in: tokens.expires_in,
         scope: tokens.scope,
-        timestamp: Date.now()
+        timestamp: Date.now(),
       };
 
       console.log(`💾 [ToolsProviderService] Storing OAuth tokens for ${providerId}:`, {
-        access_token: tokens.access_token ? `${tokens.access_token.substring(0, 10)}...` : 'missing',
+        access_token: tokens.access_token
+          ? `${tokens.access_token.substring(0, 10)}...`
+          : 'missing',
         token_type: tokenData.token_type,
         expires_in: tokenData.expires_in,
-        scope: tokenData.scope
+        scope: tokenData.scope,
       });
 
       // Use OAuth provider's saveTokens to include client_id
@@ -430,14 +456,20 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       // Verify storage worked
       try {
         const storedTokens = await oauthProvider.tokens();
-        console.log(`✅ [ToolsProviderService] Verified tokens stored successfully for ${providerId}`);
+        console.log(
+          `✅ [ToolsProviderService] Verified tokens stored successfully for ${providerId}`
+        );
       } catch (verifyError) {
-        console.error(`❌ [ToolsProviderService] Failed to verify token storage for ${providerId}:`, verifyError);
+        console.error(
+          `❌ [ToolsProviderService] Failed to verify token storage for ${providerId}:`,
+          verifyError
+        );
       }
 
       // Update provider status
       authenticatingProvider.status = 'connected';
       authenticatingProvider.errorMessage = 'OAuth completed, connecting to server...';
+      authenticatingProvider.pendingOAuthUrl = undefined; // Clear the pending OAuth URL
       await this.saveProviders();
 
       console.log(`✅ [ToolsProviderService] OAuth callback processed for ${providerId}`);
@@ -453,16 +485,23 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       // Try to connect and discover tools
       try {
         await this.connectAndDiscoverTools(providerId);
-        console.log(`🎉 [ToolsProviderService] Successfully connected after OAuth for ${providerId}`);
+        console.log(
+          `🎉 [ToolsProviderService] Successfully connected after OAuth for ${providerId}`
+        );
       } catch (connectError) {
-        console.error(`❌ [ToolsProviderService] Failed to connect after OAuth for ${providerId}:`, connectError);
+        console.error(
+          `❌ [ToolsProviderService] Failed to connect after OAuth for ${providerId}:`,
+          connectError
+        );
         authenticatingProvider.status = 'error';
         authenticatingProvider.errorMessage = `Connected but failed to list tools: ${connectError instanceof Error ? connectError.message : 'Unknown error'}`;
         await this.saveProviders();
       }
-
     } catch (error) {
-      console.error(`❌ [ToolsProviderService] OAuth callback processing failed for ${providerId}:`, error);
+      console.error(
+        `❌ [ToolsProviderService] OAuth callback processing failed for ${providerId}:`,
+        error
+      );
 
       // Reject any pending OAuth promises (for MCP SDK integration)
       if (this.pendingOAuthCallbacks?.has(providerId)) {
@@ -482,7 +521,10 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   /**
    * Complete OAuth flow with authorization code
    */
-  async completeOAuth(code: string, state: string): Promise<{ providerId: string; success: boolean }> {
+  async completeOAuth(
+    code: string,
+    state: string
+  ): Promise<{ providerId: string; success: boolean }> {
     // Verify state parameter
     const stateData = await this.verifyState(state);
     if (!stateData) {
@@ -495,7 +537,11 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       throw new Error(`Provider ${providerId} not found`);
     }
 
-    if (!provider.authConfig?.tokenUrl || !provider.authConfig?.clientId || !provider.authConfig?.clientSecret) {
+    if (
+      !provider.authConfig?.tokenUrl ||
+      !provider.authConfig?.clientId ||
+      !provider.authConfig?.clientSecret
+    ) {
       throw new Error(`Provider ${providerId} is missing OAuth token configuration`);
     }
 
@@ -505,15 +551,15 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
-          'Accept': 'application/json'
+          Accept: 'application/json',
         },
         body: new URLSearchParams({
           grant_type: 'authorization_code',
           code,
           redirect_uri: this.getRedirectUri(),
           client_id: provider.authConfig.clientId,
-          client_secret: provider.authConfig.clientSecret
-        })
+          client_secret: provider.authConfig.clientSecret,
+        }),
       });
 
       if (!tokenResponse.ok) {
@@ -566,14 +612,16 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       connected: providers.filter(p => p.status === 'connected').length,
       disconnected: providers.filter(p => p.status === 'disconnected').length,
       errors: providers.filter(p => p.status === 'error').length,
-      authenticating: providers.filter(p => p.status === 'authenticating').length
+      authenticating: providers.filter(p => p.status === 'authenticating').length,
     };
   }
 
   /**
    * Test connection to an MCP provider
    */
-  async testConnection(providerId: string): Promise<{ success: boolean; error?: string; capabilities?: string[] }> {
+  async testConnection(
+    providerId: string
+  ): Promise<{ success: boolean; error?: string; capabilities?: string[] }> {
     const provider = this.providers.get(providerId);
     if (!provider) {
       throw new Error(`Provider ${providerId} not found`);
@@ -623,9 +671,8 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         const normalizedName = normalizeToolName(displayName);
         const canonicalName = `${providerDescriptorId}:${normalizedName}`;
 
-        const autoExecuteFlag = typeof (tool as any).autoExecute === 'boolean'
-          ? (tool as any).autoExecute
-          : true;
+        const autoExecuteFlag =
+          typeof (tool as any).autoExecute === 'boolean' ? (tool as any).autoExecute : true;
 
         result.push({
           id: buildToolId(providerDescriptorId, normalizedName),
@@ -730,7 +777,11 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   /**
    * Call a tool on an MCP provider
    */
-  private async attemptToolCall(provider: MCPServerConfig, toolName: string, args: any): Promise<any> {
+  private async attemptToolCall(
+    provider: MCPServerConfig,
+    toolName: string,
+    args: any
+  ): Promise<any> {
     if (provider.connectionType === 'stdio' || (!provider.url && provider.cliConfig?.command)) {
       return this.callToolViaStdio(provider, toolName, args);
     }
@@ -742,7 +793,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     // Get stored tokens if available
     let tokens: any = null;
     try {
-      tokens = await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens') as any;
+      tokens = (await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens')) as any;
     } catch (error) {
       // No tokens stored
     }
@@ -752,21 +803,31 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     if (tokens) {
       // Create a minimal OAuth provider that returns the stored token
       oauthProvider = {
-        get redirectUrl() { return new URL('http://localhost:49117/tool-providers/oauth/callback'); },
+        get redirectUrl() {
+          return new URL('http://localhost:49117/tool-providers/oauth/callback');
+        },
         get clientMetadata() {
           return {
-            redirect_uris: ['http://localhost:49117/tool-providers/oauth/callback']
+            redirect_uris: ['http://localhost:49117/tool-providers/oauth/callback'],
           };
         },
-        async codeVerifier() { return ''; },
-        async clientInformation() { return undefined; },
+        async codeVerifier() {
+          return '';
+        },
+        async clientInformation() {
+          return undefined;
+        },
         async saveClientInformation() {},
-        async tokens() { return tokens; },
+        async tokens() {
+          return tokens;
+        },
         async saveTokens() {},
         async revokeTokens() {},
-        async authenticateViaServer() { return tokens; },
+        async authenticateViaServer() {
+          return tokens;
+        },
         async redirectToAuthorization() {},
-        async saveCodeVerifier() {}
+        async saveCodeVerifier() {},
       } as OAuthClientProvider;
     }
 
@@ -787,26 +848,34 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     }
   }
 
-  private async callToolViaStdio(provider: MCPServerConfig, toolName: string, args: any): Promise<any> {
+  private async callToolViaStdio(
+    provider: MCPServerConfig,
+    toolName: string,
+    args: any
+  ): Promise<any> {
     if (!provider.cliConfig?.command) {
       throw new Error('STDIO MCP provider is missing command configuration');
     }
 
     const env = {
       ...process.env,
-      ...(provider.cliConfig.env || {})
+      ...(provider.cliConfig.env || {}),
     } as Record<string, string>;
 
     const transport = new StdioClientTransport({
       command: provider.cliConfig.command,
       args: provider.cliConfig.args ?? [],
       env,
-      cwd: provider.cliConfig.projectPath && fs.existsSync(provider.cliConfig.projectPath)
-        ? provider.cliConfig.projectPath
-        : process.cwd()
+      cwd:
+        provider.cliConfig.projectPath && fs.existsSync(provider.cliConfig.projectPath)
+          ? provider.cliConfig.projectPath
+          : process.cwd(),
     });
 
-    const client = new Client({ name: 'aglit-mcp-stdio-client', version: '1.0.0' }, { capabilities: {} });
+    const client = new Client(
+      { name: 'aglit-mcp-stdio-client', version: '1.0.0' },
+      { capabilities: {} }
+    );
     await client.connect(transport);
 
     try {
@@ -819,7 +888,11 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
 
   // Private helper methods
 
-  private generateProviderId(details: { name: string; url?: string; connectionType?: string }): string {
+  private generateProviderId(details: {
+    name: string;
+    url?: string;
+    connectionType?: string;
+  }): string {
     if (details.url) {
       return this.generateProviderIdFromUrl(details.url);
     }
@@ -845,11 +918,13 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   }
 
   private normalizeSlug(value: string): string {
-    return value
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+/, '')
-      .replace(/-+$/, '') || 'mcp-provider';
+    return (
+      value
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+/, '')
+        .replace(/-+$/, '') || 'mcp-provider'
+    );
   }
 
   private getProviderLabel(provider: MCPServerConfig): string {
@@ -870,7 +945,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       // Find the provider by matching the state in all oauth storage entries
       const providers = Array.from(this.providers.keys());
       for (const providerId of providers) {
-        const stateData = await this.storageManager.get(`3p-oauth/${providerId}`, 'state') as any;
+        const stateData = (await this.storageManager.get(`3p-oauth/${providerId}`, 'state')) as any;
         if (stateData && stateData.state === state && stateData.expiresAt > Date.now()) {
           return { providerId: stateData.providerId };
         }
@@ -886,7 +961,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       // Find and clean up the state for the matching provider
       const providers = Array.from(this.providers.keys());
       for (const providerId of providers) {
-        const stateData = await this.storageManager.get(`3p-oauth/${providerId}`, 'state') as any;
+        const stateData = (await this.storageManager.get(`3p-oauth/${providerId}`, 'state')) as any;
         if (stateData && stateData.state === state) {
           await this.storageManager.delete(`3p-oauth/${providerId}`, 'state');
           break;
@@ -905,7 +980,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       tokenType: tokenData.token_type || 'Bearer',
       expiresIn: tokenData.expires_in,
       scope: tokenData.scope,
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
     });
   }
 
@@ -915,7 +990,10 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       await this.storageManager.delete(`3p-oauth/${providerId}`, 'credentials');
       await this.storageManager.delete(`3p-oauth/${providerId}`, 'state');
     } catch (error) {
-      console.warn(`⚠️ [ToolsProviderService] Failed to remove credentials for ${providerId}:`, error);
+      console.warn(
+        `⚠️ [ToolsProviderService] Failed to remove credentials for ${providerId}:`,
+        error
+      );
     }
   }
 
@@ -943,12 +1021,14 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       // Only mark as no-auth if we didn't use any stored tokens
       // Check if we used OAuth tokens for this connection
       try {
-        const tokens = await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens') as any;
+        const tokens = (await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens')) as any;
         if (!tokens || !tokens.access_token) {
           // No tokens used, so no auth required
           provider.requiresAuth = false;
           provider.authType = 'none';
-          console.log(`✅ [ToolsProviderService] ${providerLabel} connected without authentication`);
+          console.log(
+            `✅ [ToolsProviderService] ${providerLabel} connected without authentication`
+          );
         } else {
           // Tokens were used, keep auth status
           provider.requiresAuth = true;
@@ -966,10 +1046,13 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       provider.tools = this.convertMCPToolsToFormat(tools, provider);
 
       await this.saveProviders();
-      console.log(`✅ [ToolsProviderService] Connected to ${providerLabel} without auth, found ${tools.length} tools`);
-
+      console.log(
+        `✅ [ToolsProviderService] Connected to ${providerLabel} without auth, found ${tools.length} tools`
+      );
     } catch (error) {
-      console.log(`🔐 [ToolsProviderService] Connection to ${providerLabel} failed, checking auth requirements`);
+      console.log(
+        `🔐 [ToolsProviderService] Connection to ${providerLabel} failed, checking auth requirements`
+      );
       throw error; // Re-throw to trigger auth handling
     }
   }
@@ -982,7 +1065,9 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     if (!provider) return;
 
     if (!provider.url) {
-      console.warn(`⚠️ [ToolsProviderService] Provider ${providerId} requires auth but no URL is available. Skipping OAuth flow.`);
+      console.warn(
+        `⚠️ [ToolsProviderService] Provider ${providerId} requires auth but no URL is available. Skipping OAuth flow.`
+      );
       return;
     }
 
@@ -993,20 +1078,28 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       console.log(`🔍 [ToolsProviderService] Checking for existing OAuth tokens for ${providerId}`);
       let existingTokens;
       try {
-        existingTokens = await this.storageManager.get(`mcp-oauth/${providerId}`, 'tokens') as any;
+        existingTokens = (await this.storageManager.get(
+          `mcp-oauth/${providerId}`,
+          'tokens'
+        )) as any;
         console.log(`📋 [ToolsProviderService] Token storage check result for ${providerId}:`, {
           found: !!existingTokens,
           hasAccessToken: existingTokens?.access_token ? 'yes' : 'no',
           tokenType: existingTokens?.token_type,
-          storagePath: `mcp-oauth/${providerId}/tokens`
+          storagePath: `mcp-oauth/${providerId}/tokens`,
         });
       } catch (storageError) {
-        console.log(`📋 [ToolsProviderService] No token storage found for ${providerId}:`, storageError instanceof Error ? storageError.message : storageError);
+        console.log(
+          `📋 [ToolsProviderService] No token storage found for ${providerId}:`,
+          storageError instanceof Error ? storageError.message : storageError
+        );
         existingTokens = null;
       }
 
       if (existingTokens && existingTokens.access_token) {
-        console.log(`✅ [ToolsProviderService] Found existing OAuth tokens for ${providerId}, attempting connection`);
+        console.log(
+          `✅ [ToolsProviderService] Found existing OAuth tokens for ${providerId}, attempting connection`
+        );
         provider.status = 'connected';
         provider.requiresAuth = true;
         provider.authType = 'oauth';
@@ -1018,21 +1111,31 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
           await this.connectAndDiscoverTools(providerId);
           return; // Success! No need to start new OAuth flow
         } catch (retryError) {
-          console.warn(`⚠️ [ToolsProviderService] Stored tokens failed for ${providerId}, starting new OAuth flow:`, retryError);
+          console.warn(
+            `⚠️ [ToolsProviderService] Stored tokens failed for ${providerId}, starting new OAuth flow:`,
+            retryError
+          );
           // Continue to new OAuth flow below
         }
       } else {
         // Check if we have stored authorization code that needs to be exchanged for tokens
-        console.log(`🔍 [ToolsProviderService] No access tokens found, checking for stored authorization code for ${providerId}`);
+        console.log(
+          `🔍 [ToolsProviderService] No access tokens found, checking for stored authorization code for ${providerId}`
+        );
         const completedOAuth = await this.completeStoredOAuthFlow(providerId);
         if (completedOAuth) {
-          console.log(`✅ [ToolsProviderService] Successfully completed stored OAuth flow for ${providerId}`);
+          console.log(
+            `✅ [ToolsProviderService] Successfully completed stored OAuth flow for ${providerId}`
+          );
           // Try connecting now that we have tokens
           try {
             await this.connectAndDiscoverTools(providerId);
             return; // Success!
           } catch (connectError) {
-            console.warn(`⚠️ [ToolsProviderService] Connection failed even after completing OAuth for ${providerId}:`, connectError);
+            console.warn(
+              `⚠️ [ToolsProviderService] Connection failed even after completing OAuth for ${providerId}:`,
+              connectError
+            );
             // Continue to new OAuth flow below
           }
         }
@@ -1063,7 +1166,9 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
           // Check if we already have tokens
           const existingTokens = await oauthProvider.tokens();
           if (existingTokens) {
-            console.log(`✅ [ToolsProviderService] Found existing tokens for ${providerId}, skipping OAuth`);
+            console.log(
+              `✅ [ToolsProviderService] Found existing tokens for ${providerId}, skipping OAuth`
+            );
             provider.status = 'connected';
             provider.errorMessage = undefined;
             await this.saveProviders();
@@ -1077,7 +1182,11 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
           // Discover OAuth configuration from the MCP server
           const oauthConfig = await this.discoverMCPOAuthConfig(providerUrl);
           if (!oauthConfig) {
-            throw new Error('No OAuth configuration found for MCP server');
+            // Unable to auto-discover OAuth config, but don't error - provide helpful message
+            provider.status = 'error';
+            provider.errorMessage = `Unable to auto-discover OAuth configuration for ${providerUrl}. The MCP server may require manual OAuth setup or may not support OAuth. Please check the server documentation.`;
+            await this.saveProviders();
+            return;
           }
 
           console.log(`🔍 [ToolsProviderService] Discovered OAuth config for ${providerId}`);
@@ -1091,7 +1200,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
             tokenUrl: oauthConfig.tokenUrl,
             clientId: clientInfo.clientId,
             clientSecret: clientInfo.clientSecret,
-            scopes: oauthConfig.scopes
+            scopes: oauthConfig.scopes,
           };
 
           // Generate PKCE parameters
@@ -1104,7 +1213,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
           await this.storageManager.put('oauth-states', state, {
             providerId: providerId,
             timestamp: Date.now(),
-            expiresAt: Date.now() + 600000 // 10 minutes
+            expiresAt: Date.now() + 600000, // 10 minutes
           });
 
           // Build authorization URL with the DCR-obtained client ID
@@ -1115,36 +1224,39 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
             state: state,
             code_challenge: codeChallenge,
             code_challenge_method: 'S256',
-            scope: oauthConfig.scopes.join(' ')
+            scope: oauthConfig.scopes.join(' '),
           });
 
           const authUrl = `${oauthConfig.authUrl}?${authUrlParams.toString()}`;
           console.log(`🌐 [ToolsProviderService] Opening OAuth URL: ${authUrl}`);
 
-          // Open the URL in external browser (this will handle the OAuth flow)
+          // Store the OAuth URL on the provider for later retrieval
+          provider.pendingOAuthUrl = authUrl;
+          await this.saveProviders();
+
+          // Open the URL in external browser (this will handle the OAuth flow asynchronously)
           await oauthProvider.redirectToAuthorization(new URL(authUrl));
 
-          console.log(`🔄 [ToolsProviderService] OAuth flow initiated for ${providerId}, waiting for callback...`);
+          console.log(
+            `🔄 [ToolsProviderService] OAuth flow initiated for ${providerId}, returning immediately...`
+          );
 
+          // Return immediately - the OAuth callback will be handled asynchronously
+          return;
         } catch (oauthError) {
-          console.error(`❌ [ToolsProviderService] OAuth flow error for ${providerId}:`, oauthError);
+          console.error(
+            `❌ [ToolsProviderService] OAuth flow error for ${providerId}:`,
+            oauthError
+          );
           throw oauthError;
         }
-
-        // OAuth completed successfully
-        console.log(`✅ [ToolsProviderService] use-mcp OAuth completed for ${providerId}`);
-        provider.status = 'connected';
-        provider.errorMessage = undefined;
-        await this.saveProviders();
-
-        // Try to connect and discover tools
-        await this.connectAndDiscoverTools(providerId);
-
       } catch (authError) {
-        console.error(`❌ [ToolsProviderService] use-mcp OAuth failed for ${providerId}:`, authError);
+        console.error(
+          `❌ [ToolsProviderService] use-mcp OAuth failed for ${providerId}:`,
+          authError
+        );
         throw authError;
       }
-
     } catch (authError) {
       console.error(`❌ [ToolsProviderService] OAuth flow failed for ${providerId}:`, authError);
 
@@ -1163,21 +1275,23 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     const self = this; // Capture 'this' reference for use in methods
 
     return {
-      get redirectUrl() { return redirectUrl; },
+      get redirectUrl() {
+        return redirectUrl;
+      },
 
       get clientMetadata() {
         return {
           client_name: 'Aglit MCP Client',
           client_uri: 'https://aglit.ai',
           redirect_uris: [redirectUrl],
-          token_endpoint_auth_method: 'none'
+          token_endpoint_auth_method: 'none',
         };
       },
 
       async clientInformation(): Promise<OAuthClientInformation | undefined> {
         try {
           const saved = await storageManager.get(`mcp-oauth/${providerId}`, 'client-info');
-          return saved as OAuthClientInformation || undefined;
+          return (saved as OAuthClientInformation) || undefined;
         } catch {
           return undefined;
         }
@@ -1187,18 +1301,25 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         // When saving new client info, clear any existing tokens (they're for old client)
         await storageManager.delete(`mcp-oauth/${providerId}`, 'tokens');
         await storageManager.put(`mcp-oauth/${providerId}`, 'client-info', clientInfo);
-        console.log(`🔄 [ToolsProviderService] Saved new client info for ${providerId}, cleared old tokens`);
+        console.log(
+          `🔄 [ToolsProviderService] Saved new client info for ${providerId}, cleared old tokens`
+        );
       },
 
       async tokens(): Promise<OAuthTokens | undefined> {
         try {
-          const saved = await storageManager.get(`mcp-oauth/${providerId}`, 'tokens') as any;
+          const saved = (await storageManager.get(`mcp-oauth/${providerId}`, 'tokens')) as any;
           if (!saved) return undefined;
 
           // Validate that tokens match current client_id
-          const clientInfo = await storageManager.get(`mcp-oauth/${providerId}`, 'client-info') as any;
+          const clientInfo = (await storageManager.get(
+            `mcp-oauth/${providerId}`,
+            'client-info'
+          )) as any;
           if (clientInfo && saved.client_id && saved.client_id !== clientInfo.client_id) {
-            console.warn(`⚠️ [ToolsProviderService] Token client_id mismatch for ${providerId}, clearing tokens`);
+            console.warn(
+              `⚠️ [ToolsProviderService] Token client_id mismatch for ${providerId}, clearing tokens`
+            );
             await storageManager.delete(`mcp-oauth/${providerId}`, 'tokens');
             return undefined;
           }
@@ -1211,10 +1332,13 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
 
       async saveTokens(tokens: OAuthTokens) {
         // Store tokens with their associated client_id for validation
-        const clientInfo = await storageManager.get(`mcp-oauth/${providerId}`, 'client-info') as any;
+        const clientInfo = (await storageManager.get(
+          `mcp-oauth/${providerId}`,
+          'client-info'
+        )) as any;
         const tokensWithClientId = {
           ...tokens,
-          client_id: clientInfo?.client_id
+          client_id: clientInfo?.client_id,
         };
         await storageManager.put(`mcp-oauth/${providerId}`, 'tokens', tokensWithClientId);
       },
@@ -1224,20 +1348,16 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         const { shell } = require('electron');
         await shell.openExternal(authUrl.toString());
 
-        // Return a promise that resolves when the OAuth callback is received
-        return new Promise((resolve, reject) => {
-          // Set up a callback handler that will be triggered by handleOAuthCallback
-          self.pendingOAuthCallbacks = self.pendingOAuthCallbacks || new Map();
-          self.pendingOAuthCallbacks.set(providerId, { resolve, reject });
-
-          // Set a timeout in case OAuth never completes
-          setTimeout(() => {
-            if (self.pendingOAuthCallbacks?.has(providerId)) {
-              self.pendingOAuthCallbacks.delete(providerId);
-              reject(new Error('OAuth flow timed out'));
-            }
-          }, 300000); // 5 minute timeout
+        // Set up a callback handler that will be triggered by handleOAuthCallback
+        // The callback will naturally clean this up when OAuth completes
+        self.pendingOAuthCallbacks = self.pendingOAuthCallbacks || new Map();
+        self.pendingOAuthCallbacks.set(providerId, {
+          resolve: () => console.log(`✅ [ToolsProviderService] OAuth completed for ${providerId}`),
+          reject: (err: any) =>
+            console.error(`❌ [ToolsProviderService] OAuth failed for ${providerId}:`, err),
         });
+
+        // Return immediately without blocking
       },
 
       async saveCodeVerifier(verifier) {
@@ -1245,7 +1365,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       },
 
       async codeVerifier() {
-        return await storageManager.get(`mcp-oauth/${providerId}`, 'code-verifier') || '';
+        return (await storageManager.get(`mcp-oauth/${providerId}`, 'code-verifier')) || '';
       },
 
       async invalidateCredentials(scope) {
@@ -1258,7 +1378,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         if (scope === 'all' || scope === 'verifier') {
           await storageManager.delete(`mcp-oauth/${providerId}`, 'code-verifier');
         }
-      }
+      },
     };
   }
 
@@ -1274,6 +1394,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     return (
       status === 401 ||
       status === 403 ||
+      status === 404 || // MCP servers may return 404 when auth is required
       message.includes('unauthorized') ||
       message.includes('authentication') ||
       message.includes('auth') ||
@@ -1291,15 +1412,24 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     const message = error.message?.toLowerCase() || '';
 
     // Check for OAuth indicators
-    if (url.includes('oauth') || message.includes('oauth') ||
-        url.includes('github.com') || url.includes('notion.com') ||
-        url.includes('google.com') || url.includes('microsoft.com')) {
+    if (
+      url.includes('oauth') ||
+      message.includes('oauth') ||
+      url.includes('github.com') ||
+      url.includes('notion.com') ||
+      url.includes('google.com') ||
+      url.includes('microsoft.com')
+    ) {
       return 'oauth';
     }
 
     // Check for API key indicators
-    if (message.includes('api key') || message.includes('api_key') ||
-        message.includes('x-api-key') || url.includes('api.')) {
+    if (
+      message.includes('api key') ||
+      message.includes('api_key') ||
+      message.includes('x-api-key') ||
+      url.includes('api.')
+    ) {
       return 'api_key';
     }
 
@@ -1333,16 +1463,22 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         console.log(`⚙️ [ToolsProviderService] Auto-configured OAuth for ${provider.id}:`, {
           authUrl: oauthConfig.authUrl,
           scopes: oauthConfig.scopes,
-          method: oauthConfig.clientId.startsWith('PLACEHOLDER_') ? 'fallback' : 'discovery'
+          method: oauthConfig.clientId.startsWith('PLACEHOLDER_') ? 'fallback' : 'discovery',
         });
       } else {
         // No configuration available
         provider.status = 'disconnected';
-        provider.errorMessage = 'OAuth configuration required - please provide client ID, secret, and endpoints';
-        console.log(`⚠️ [ToolsProviderService] Could not configure OAuth for ${provider.url}, manual configuration required`);
+        provider.errorMessage =
+          'OAuth configuration required - please provide client ID, secret, and endpoints';
+        console.log(
+          `⚠️ [ToolsProviderService] Could not configure OAuth for ${provider.url}, manual configuration required`
+        );
       }
     } catch (error) {
-      console.warn(`⚠️ [ToolsProviderService] OAuth configuration failed for ${provider.url}:`, error);
+      console.warn(
+        `⚠️ [ToolsProviderService] OAuth configuration failed for ${provider.url}:`,
+        error
+      );
       provider.status = 'disconnected';
       provider.errorMessage = 'OAuth configuration failed - manual setup required';
     }
@@ -1362,7 +1498,9 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     // For hosted MCP servers, let them handle their own OAuth
     // Only return configurations for self-hosted servers that require our OAuth app
 
-    console.log(`ℹ️ [ToolsProviderService] No hardcoded OAuth configuration for ${serverUrl} - will use MCP server's own auth`);
+    console.log(
+      `ℹ️ [ToolsProviderService] No hardcoded OAuth configuration for ${serverUrl} - will use MCP server's own auth`
+    );
     return null;
   }
 
@@ -1390,7 +1528,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         `${serverUrl}/.well-known/oauth-authorization-server`,
         `${serverUrl}/.well-known/oauth-protected-resource`,
         `${serverUrl}/oauth/config`,
-        `${serverUrl}/auth/config`
+        `${serverUrl}/auth/config`,
       ];
 
       for (const discoveryUrl of discoveryUrls) {
@@ -1400,9 +1538,9 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
           const response = await fetch(discoveryUrl, {
             method: 'GET',
             headers: {
-              'Accept': 'application/json',
-              'User-Agent': 'Aglit-MCP-Client/1.0'
-            }
+              Accept: 'application/json',
+              'User-Agent': 'Aglit-MCP-Client/1.0',
+            },
           });
 
           if (response.ok) {
@@ -1417,11 +1555,15 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
           }
         } catch (error) {
           // Continue to next discovery URL
-          console.log(`⏭️ [ToolsProviderService] Discovery failed for ${discoveryUrl}, trying next...`);
+          console.log(
+            `⏭️ [ToolsProviderService] Discovery failed for ${discoveryUrl}, trying next...`
+          );
         }
       }
 
-      console.log(`❌ [ToolsProviderService] No OAuth configuration found via discovery for ${serverUrl}`);
+      console.log(
+        `❌ [ToolsProviderService] No OAuth configuration found via discovery for ${serverUrl}`
+      );
       return null;
     } catch (error) {
       console.warn(`⚠️ [ToolsProviderService] MCP OAuth discovery error:`, error);
@@ -1440,18 +1582,22 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     scopes: string[];
   } | null> {
     try {
-      console.log(`🔗 [ToolsProviderService] Fetching OAuth resource metadata from: ${resourceUrl}`);
+      console.log(
+        `🔗 [ToolsProviderService] Fetching OAuth resource metadata from: ${resourceUrl}`
+      );
 
       const response = await fetch(resourceUrl, {
         method: 'GET',
         headers: {
-          'Accept': 'application/json',
-          'User-Agent': 'Aglit-MCP-Client/1.0'
-        }
+          Accept: 'application/json',
+          'User-Agent': 'Aglit-MCP-Client/1.0',
+        },
       });
 
       if (!response.ok) {
-        console.log(`❌ [ToolsProviderService] Failed to fetch resource metadata: ${response.status}`);
+        console.log(
+          `❌ [ToolsProviderService] Failed to fetch resource metadata: ${response.status}`
+        );
         return null;
       }
 
@@ -1495,13 +1641,15 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       const response = await fetch(discoveryUrl, {
         method: 'GET',
         headers: {
-          'Accept': 'application/json',
-          'User-Agent': 'Aglit-MCP-Client/1.0'
-        }
+          Accept: 'application/json',
+          'User-Agent': 'Aglit-MCP-Client/1.0',
+        },
       });
 
       if (!response.ok) {
-        console.log(`❌ [ToolsProviderService] Failed to fetch auth server metadata: ${response.status}`);
+        console.log(
+          `❌ [ToolsProviderService] Failed to fetch auth server metadata: ${response.status}`
+        );
         return null;
       }
 
@@ -1518,7 +1666,10 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   /**
    * Parse MCP OAuth discovery response and extract configuration
    */
-  private parseMCPOAuthDiscoveryResponse(config: any, serverUrl: string): {
+  private parseMCPOAuthDiscoveryResponse(
+    config: any,
+    serverUrl: string
+  ): {
     clientId: string;
     clientSecret: string;
     authUrl: string;
@@ -1528,10 +1679,10 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   } | null {
     try {
       // Handle different response formats
-      let authUrl = config.authorization_endpoint || config.authUrl || config.auth_url;
-      let tokenUrl = config.token_endpoint || config.tokenUrl || config.token_url;
-      let registrationEndpoint = config.registration_endpoint;
-      let scopes = config.scopes_supported || config.scopes || ['mcp:read', 'mcp:execute'];
+      const authUrl = config.authorization_endpoint || config.authUrl || config.auth_url;
+      const tokenUrl = config.token_endpoint || config.tokenUrl || config.token_url;
+      const registrationEndpoint = config.registration_endpoint;
+      const scopes = config.scopes_supported || config.scopes || ['mcp:read', 'mcp:execute'];
 
       if (authUrl && tokenUrl) {
         return {
@@ -1540,14 +1691,19 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
           authUrl,
           tokenUrl,
           scopes: Array.isArray(scopes) ? scopes : ['mcp:read', 'mcp:execute'],
-          registrationEndpoint
+          registrationEndpoint,
         };
       }
 
-      console.log(`⚠️ [ToolsProviderService] Incomplete OAuth configuration in MCP discovery response`);
+      console.log(
+        `⚠️ [ToolsProviderService] Incomplete OAuth configuration in MCP discovery response`
+      );
       return null;
     } catch (error) {
-      console.warn(`⚠️ [ToolsProviderService] Failed to parse MCP OAuth discovery response:`, error);
+      console.warn(
+        `⚠️ [ToolsProviderService] Failed to parse MCP OAuth discovery response:`,
+        error
+      );
       return null;
     }
   }
@@ -1578,16 +1734,18 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   } | null {
     try {
       // Handle different response formats
-      let authUrl = config.authorization_endpoint || config.authUrl || config.auth_url;
-      let tokenUrl = config.token_endpoint || config.tokenUrl || config.token_url;
-      let scopes = config.scopes_supported || config.scopes || [];
-      let clientId = config.client_id || config.clientId;
-      let clientSecret = config.client_secret || config.clientSecret;
+      const authUrl = config.authorization_endpoint || config.authUrl || config.auth_url;
+      const tokenUrl = config.token_endpoint || config.tokenUrl || config.token_url;
+      const scopes = config.scopes_supported || config.scopes || [];
+      const clientId = config.client_id || config.clientId;
+      const clientSecret = config.client_secret || config.clientSecret;
 
       // If no client credentials in discovery, this means the MCP server
       // expects the client to provide its own OAuth app credentials
       if (!clientId || !clientSecret) {
-        console.log(`ℹ️ [ToolsProviderService] OAuth discovery found endpoints but no client credentials - manual setup required`);
+        console.log(
+          `ℹ️ [ToolsProviderService] OAuth discovery found endpoints but no client credentials - manual setup required`
+        );
         return null;
       }
 
@@ -1597,7 +1755,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
           clientSecret,
           authUrl,
           tokenUrl,
-          scopes: Array.isArray(scopes) ? scopes : []
+          scopes: Array.isArray(scopes) ? scopes : [],
         };
       }
 
@@ -1627,42 +1785,55 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     let transportUrl: URL;
 
     const connectWithTransport = async (oauthProvider?: OAuthClientProvider) => {
-      const transportAttempts: Array<{ type: 'streamable-http' | 'sse'; create: () => SSEClientTransport | StreamableHTTPClientTransport }> = [
+      const transportAttempts: Array<{
+        type: 'streamable-http' | 'sse';
+        create: () => SSEClientTransport | StreamableHTTPClientTransport;
+      }> = [
         {
           type: 'streamable-http',
-          create: () => oauthProvider
-            ? new StreamableHTTPClientTransport(transportUrl, { authProvider: oauthProvider })
-            : new StreamableHTTPClientTransport(transportUrl)
+          create: () =>
+            oauthProvider
+              ? new StreamableHTTPClientTransport(transportUrl, { authProvider: oauthProvider })
+              : new StreamableHTTPClientTransport(transportUrl),
         },
         {
           type: 'sse',
-          create: () => oauthProvider
-            ? new SSEClientTransport(transportUrl, { authProvider: oauthProvider })
-            : new SSEClientTransport(transportUrl)
-        }
+          create: () =>
+            oauthProvider
+              ? new SSEClientTransport(transportUrl, { authProvider: oauthProvider })
+              : new SSEClientTransport(transportUrl),
+        },
       ];
 
       let lastError: unknown = null;
 
       for (const attempt of transportAttempts) {
         const transport = attempt.create();
-        const attemptClient = new Client({
-          name: 'aglit-mcp-client',
-          version: '1.0.0'
-        }, {
-          capabilities: {}
-        });
+        const attemptClient = new Client(
+          {
+            name: 'aglit-mcp-client',
+            version: '1.0.0',
+          },
+          {
+            capabilities: {},
+          }
+        );
 
         try {
           await attemptClient.connect(transport);
-          console.log(`✅ [ToolsProviderService] Connected to MCP server using ${attempt.type.toUpperCase()} transport: ${providerLabel}`);
+          console.log(
+            `✅ [ToolsProviderService] Connected to MCP server using ${attempt.type.toUpperCase()} transport: ${providerLabel}`
+          );
           return { client: attemptClient, transportType: attempt.type };
         } catch (connectError) {
           lastError = connectError;
           try {
             await attemptClient.close();
           } catch (closeError) {
-            console.warn(`⚠️ [ToolsProviderService] Failed to close MCP client after ${attempt.type} attempt:`, closeError);
+            console.warn(
+              `⚠️ [ToolsProviderService] Failed to close MCP client after ${attempt.type} attempt:`,
+              closeError
+            );
           }
         }
       }
@@ -1677,24 +1848,34 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       let authProvider: OAuthClientProvider | undefined;
 
       try {
-        tokens = await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens') as any;
+        tokens = (await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens')) as any;
 
         if (tokens && tokens.access_token) {
           if (this.isTokenExpired(tokens)) {
-            console.log(`⏰ [ToolsProviderService] Access token expired for ${provider.id}, attempting refresh`);
+            console.log(
+              `⏰ [ToolsProviderService] Access token expired for ${provider.id}, attempting refresh`
+            );
             const refreshSuccess = await this.refreshAccessToken(provider.id);
 
             if (refreshSuccess) {
-              tokens = await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens') as any;
-              console.log(`✅ [ToolsProviderService] Token refreshed successfully for ${provider.id}`);
+              tokens = (await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens')) as any;
+              console.log(
+                `✅ [ToolsProviderService] Token refreshed successfully for ${provider.id}`
+              );
             } else {
-              console.warn(`❌ [ToolsProviderService] Token refresh failed for ${provider.id}, will use expired token`);
+              console.warn(
+                `❌ [ToolsProviderService] Token refresh failed for ${provider.id}, will use expired token`
+              );
             }
           }
 
-          console.log(`🔐 [ToolsProviderService] Using OAuth token for ${provider.id} (expired=${this.isTokenExpired(tokens)})`);
+          console.log(
+            `🔐 [ToolsProviderService] Using OAuth token for ${provider.id} (expired=${this.isTokenExpired(tokens)})`
+          );
           authProvider = this.create3PMCPOAuthProvider(provider.id, provider.url!);
-          console.log(`✅ [ToolsProviderService] OAuth provider configured for authenticated transport`);
+          console.log(
+            `✅ [ToolsProviderService] OAuth provider configured for authenticated transport`
+          );
         } else {
           console.log(`ℹ️ [ToolsProviderService] No stored OAuth tokens found for ${provider.id}`);
         }
@@ -1706,52 +1887,71 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       client = connection.client;
 
       const result = await client.listTools();
-      console.log(`🔧 [ToolsProviderService] Found ${result.tools?.length || 0} tools from ${providerLabel}`);
+      console.log(
+        `🔧 [ToolsProviderService] Found ${result.tools?.length || 0} tools from ${providerLabel}`
+      );
 
       return result.tools || [];
-
     } catch (error) {
       console.error(`❌ [ToolsProviderService] Failed to list tools from ${providerLabel}:`, error);
 
       if (error instanceof Error) {
-        const is401Error = error.message.includes('401') || error.message.includes('Unauthorized') ||
+        const is401Error =
+          error.message.includes('401') ||
+          error.message.includes('Unauthorized') ||
           (error as any).code === 401;
 
         if (is401Error && tokens && tokens.refresh_token) {
-          console.log(`🔄 [ToolsProviderService] 401 error detected, attempting token refresh and retry for ${provider.id}`);
+          console.log(
+            `🔄 [ToolsProviderService] 401 error detected, attempting token refresh and retry for ${provider.id}`
+          );
           const refreshSuccess = await this.refreshAccessToken(provider.id);
 
           if (refreshSuccess) {
-            console.log(`🔁 [ToolsProviderService] Retrying MCP connection after token refresh for ${provider.id}`);
+            console.log(
+              `🔁 [ToolsProviderService] Retrying MCP connection after token refresh for ${provider.id}`
+            );
 
             if (client) {
               try {
                 await client.close();
               } catch (closeError) {
-                console.warn(`⚠️ [ToolsProviderService] Failed to close client during retry:`, closeError);
+                console.warn(
+                  `⚠️ [ToolsProviderService] Failed to close client during retry:`,
+                  closeError
+                );
               }
               client = null;
             }
 
             try {
-              const refreshedTokens = await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens') as any;
+              const refreshedTokens = (await this.storageManager.get(
+                `mcp-oauth/${provider.id}`,
+                'tokens'
+              )) as any;
               let retryAuthProvider: OAuthClientProvider | undefined;
 
               if (refreshedTokens && refreshedTokens.access_token) {
                 retryAuthProvider = this.create3PMCPOAuthProvider(provider.id, provider.url!);
-                console.log(`✅ [ToolsProviderService] Retry with refreshed OAuth token for ${provider.id}`);
+                console.log(
+                  `✅ [ToolsProviderService] Retry with refreshed OAuth token for ${provider.id}`
+                );
               }
 
               const retryConnection = await connectWithTransport(retryAuthProvider);
               client = retryConnection.client;
 
               const retryResult = await client.listTools();
-              console.log(`🔧 [ToolsProviderService] Retry successful - found ${retryResult.tools?.length || 0} tools from ${providerLabel}`);
+              console.log(
+                `🔧 [ToolsProviderService] Retry successful - found ${retryResult.tools?.length || 0} tools from ${providerLabel}`
+              );
 
               return retryResult.tools || [];
-
             } catch (retryError) {
-              console.error(`❌ [ToolsProviderService] Retry failed after token refresh for ${provider.url}:`, retryError);
+              console.error(
+                `❌ [ToolsProviderService] Retry failed after token refresh for ${provider.url}:`,
+                retryError
+              );
             }
           }
         }
@@ -1763,7 +1963,9 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         }
 
         if (error.message.includes('ECONNREFUSED') || error.message.includes('fetch failed')) {
-          const connError = new Error('Unable to connect to MCP server - check URL and server availability');
+          const connError = new Error(
+            'Unable to connect to MCP server - check URL and server availability'
+          );
           (connError as any).status = 503;
           throw connError;
         }
@@ -1775,7 +1977,10 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         try {
           await client.close();
         } catch (closeError) {
-          console.warn(`⚠️ [ToolsProviderService] Failed to close MCP client for ${providerLabel}:`, closeError);
+          console.warn(
+            `⚠️ [ToolsProviderService] Failed to close MCP client for ${providerLabel}:`,
+            closeError
+          );
         }
       }
     }
@@ -1789,24 +1994,30 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     const providerLabel = this.getProviderLabel(provider);
     const env = {
       ...process.env,
-      ...(provider.cliConfig.env || {})
+      ...(provider.cliConfig.env || {}),
     } as Record<string, string>;
 
     const transport = new StdioClientTransport({
       command: provider.cliConfig.command,
       args: provider.cliConfig.args ?? [],
       env,
-      cwd: provider.cliConfig.projectPath && fs.existsSync(provider.cliConfig.projectPath)
-        ? provider.cliConfig.projectPath
-        : process.cwd()
+      cwd:
+        provider.cliConfig.projectPath && fs.existsSync(provider.cliConfig.projectPath)
+          ? provider.cliConfig.projectPath
+          : process.cwd(),
     });
 
-    const client = new Client({ name: 'aglit-mcp-stdio-client', version: '1.0.0' }, { capabilities: {} });
+    const client = new Client(
+      { name: 'aglit-mcp-stdio-client', version: '1.0.0' },
+      { capabilities: {} }
+    );
 
     try {
       await client.connect(transport);
       const result = await client.listTools();
-      console.log(`🔧 [ToolsProviderService] Found ${result.tools?.length || 0} tools from STDIO MCP server ${providerLabel}`);
+      console.log(
+        `🔧 [ToolsProviderService] Found ${result.tools?.length || 0} tools from STDIO MCP server ${providerLabel}`
+      );
       return result.tools ?? [];
     } finally {
       await client.close().catch(() => {});
@@ -1818,14 +2029,20 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
    */
   private async getAuthHeaders(providerId: string): Promise<Record<string, string>> {
     try {
-      const credentials = await this.storageManager.get(`3p-oauth/${providerId}`, 'credentials') as any;
+      const credentials = (await this.storageManager.get(
+        `3p-oauth/${providerId}`,
+        'credentials'
+      )) as any;
       if (credentials?.accessToken) {
         return {
-          'Authorization': `${credentials.tokenType || 'Bearer'} ${credentials.accessToken}`
+          Authorization: `${credentials.tokenType || 'Bearer'} ${credentials.accessToken}`,
         };
       }
     } catch (error) {
-      console.warn(`⚠️ [ToolsProviderService] Failed to get auth headers for ${providerId}:`, error);
+      console.warn(
+        `⚠️ [ToolsProviderService] Failed to get auth headers for ${providerId}:`,
+        error
+      );
     }
     return {};
   }
@@ -1863,7 +2080,8 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   private inferToolCategories(tool: any, provider: MCPServerConfig): string[] {
     const categories = ['External'];
 
-    const providerHints = `${provider.id} ${provider.name || ''} ${provider.url || provider.cliConfig?.command || ''}`.toLowerCase();
+    const providerHints =
+      `${provider.id} ${provider.name || ''} ${provider.url || provider.cliConfig?.command || ''}`.toLowerCase();
 
     // Add provider-specific categories
     if (providerHints.includes('github')) categories.push('GitHub', 'Development');
@@ -1922,7 +2140,10 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       await this.connectAndDiscoverTools(providerId);
       console.log(`✅ [ToolsProviderService] Successfully reconnected to ${providerId}`);
     } catch (error) {
-      console.warn(`⚠️ [ToolsProviderService] Failed to reconnect to provider ${providerId}:`, error);
+      console.warn(
+        `⚠️ [ToolsProviderService] Failed to reconnect to provider ${providerId}:`,
+        error
+      );
 
       // If connection fails, check if it's due to auth requirements
       if (this.isAuthError(error)) {
@@ -1942,14 +2163,11 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     // Use the same attemptToolListing method to check capabilities
     try {
       await this.attemptToolListing(provider);
-      return [
-        'tools/list',
-        'tools/call',
-        'resources/list',
-        'resources/read'
-      ];
+      return ['tools/list', 'tools/call', 'resources/list', 'resources/read'];
     } catch (error) {
-      throw new Error(`Failed to discover MCP capabilities: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      throw new Error(
+        `Failed to discover MCP capabilities: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
     }
   }
 
@@ -1958,31 +2176,50 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
    */
   async completeStoredOAuthFlow(providerId: string): Promise<boolean> {
     try {
-      console.log(`🔄 [ToolsProviderService] Attempting to complete stored OAuth flow for ${providerId}`);
+      console.log(
+        `🔄 [ToolsProviderService] Attempting to complete stored OAuth flow for ${providerId}`
+      );
 
       // Check for stored authorization code and code verifier
       let authCodeData, codeVerifier, clientInfo;
       try {
-        authCodeData = await this.storageManager.get(`mcp-oauth/${providerId}`, 'auth-code') as any;
-        codeVerifier = await this.storageManager.get(`mcp-oauth/${providerId}`, 'code-verifier') as string;
-        clientInfo = await this.storageManager.get(`mcp-oauth/${providerId}`, 'client-info') as any;
+        authCodeData = (await this.storageManager.get(
+          `mcp-oauth/${providerId}`,
+          'auth-code'
+        )) as any;
+        codeVerifier = (await this.storageManager.get(
+          `mcp-oauth/${providerId}`,
+          'code-verifier'
+        )) as string;
+        clientInfo = (await this.storageManager.get(
+          `mcp-oauth/${providerId}`,
+          'client-info'
+        )) as any;
       } catch (error) {
         console.log(`❌ [ToolsProviderService] Error reading OAuth data for ${providerId}:`, error);
         return false;
       }
 
-      if (!authCodeData || !authCodeData.code || !codeVerifier || !clientInfo || !clientInfo.client_id) {
+      if (
+        !authCodeData ||
+        !authCodeData.code ||
+        !codeVerifier ||
+        !clientInfo ||
+        !clientInfo.client_id
+      ) {
         console.log(`❌ [ToolsProviderService] Missing OAuth data for ${providerId}:`, {
           hasAuthCode: !!authCodeData?.code,
           hasCodeVerifier: !!codeVerifier,
-          hasClientInfo: !!clientInfo?.client_id
+          hasClientInfo: !!clientInfo?.client_id,
         });
         return false;
       }
 
       const authCode = authCodeData.code;
 
-      console.log(`✅ [ToolsProviderService] Found stored OAuth data for ${providerId}, exchanging for tokens`);
+      console.log(
+        `✅ [ToolsProviderService] Found stored OAuth data for ${providerId}, exchanging for tokens`
+      );
 
       // Discover OAuth configuration to get token URL
       const provider = this.providers.get(providerId);
@@ -1992,7 +2229,9 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       }
 
       if (!provider.url) {
-        console.log(`❌ [ToolsProviderService] Provider ${providerId} does not have a URL for OAuth discovery`);
+        console.log(
+          `❌ [ToolsProviderService] Provider ${providerId} does not have a URL for OAuth discovery`
+        );
         return false;
       }
 
@@ -2011,19 +2250,21 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         code: authCode,
         redirect_uri: redirectUrl,
         client_id: clientInfo.client_id,
-        code_verifier: codeVerifier
+        code_verifier: codeVerifier,
       });
 
-      console.log(`🔄 [ToolsProviderService] Exchanging authorization code for access token at ${oauthConfig.tokenUrl}`);
+      console.log(
+        `🔄 [ToolsProviderService] Exchanging authorization code for access token at ${oauthConfig.tokenUrl}`
+      );
 
       const tokenResponse = await fetch(oauthConfig.tokenUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
-          'Accept': 'application/json',
-          'User-Agent': 'Aglit-MCP-Client/1.0'
+          Accept: 'application/json',
+          'User-Agent': 'Aglit-MCP-Client/1.0',
         },
-        body: tokenRequestBody.toString()
+        body: tokenRequestBody.toString(),
       });
 
       if (!tokenResponse.ok) {
@@ -2042,7 +2283,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         token_type: tokenData.token_type || 'Bearer',
         refresh_token: tokenData.refresh_token,
         expires_in: tokenData.expires_in,
-        scope: tokenData.scope
+        scope: tokenData.scope,
       });
 
       // Clean up temporary auth data
@@ -2057,9 +2298,11 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
 
       console.log(`🎉 [ToolsProviderService] OAuth flow completed successfully for ${providerId}`);
       return true;
-
     } catch (error) {
-      console.error(`❌ [ToolsProviderService] Failed to complete stored OAuth flow for ${providerId}:`, error);
+      console.error(
+        `❌ [ToolsProviderService] Failed to complete stored OAuth flow for ${providerId}:`,
+        error
+      );
       return false;
     }
   }
@@ -2088,12 +2331,17 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   /**
    * Perform Dynamic Client Registration (DCR) according to RFC7591
    */
-  private async performDynamicClientRegistration(providerId: string, registrationEndpoint: string): Promise<{
+  private async performDynamicClientRegistration(
+    providerId: string,
+    registrationEndpoint: string
+  ): Promise<{
     client_id: string;
     client_secret?: string;
   } | null> {
     try {
-      console.log(`🔧 [ToolsProviderService] Attempting Dynamic Client Registration for ${providerId}`);
+      console.log(
+        `🔧 [ToolsProviderService] Attempting Dynamic Client Registration for ${providerId}`
+      );
 
       const redirectUrl = `${process.env.OAUTH_BASE_URL || 'http://localhost:49117'}/tool-providers/oauth/callback`;
 
@@ -2104,17 +2352,17 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         grant_types: ['authorization_code', 'refresh_token'],
         response_types: ['code'],
         token_endpoint_auth_method: 'none', // Public client
-        application_type: 'native'
+        application_type: 'native',
       };
 
       const response = await fetch(registrationEndpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Accept': 'application/json',
-          'User-Agent': 'Aglit-MCP-Client/1.0'
+          Accept: 'application/json',
+          'User-Agent': 'Aglit-MCP-Client/1.0',
         },
-        body: JSON.stringify(registrationData)
+        body: JSON.stringify(registrationData),
       });
 
       if (!response.ok) {
@@ -2126,7 +2374,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       const clientInfo = await response.json();
       console.log(`✅ [ToolsProviderService] DCR successful for ${providerId}:`, {
         client_id: clientInfo.client_id,
-        has_secret: !!clientInfo.client_secret
+        has_secret: !!clientInfo.client_secret,
       });
 
       // Store the client information for future use
@@ -2134,14 +2382,13 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         client_id: clientInfo.client_id,
         client_secret: clientInfo.client_secret,
         registration_endpoint: registrationEndpoint,
-        registered_at: Date.now()
+        registered_at: Date.now(),
       });
 
       return {
         client_id: clientInfo.client_id,
-        client_secret: clientInfo.client_secret
+        client_secret: clientInfo.client_secret,
       };
-
     } catch (error) {
       console.warn(`⚠️ [ToolsProviderService] DCR error for ${providerId}:`, error);
       return null;
@@ -2161,7 +2408,9 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     const expiryTime = tokens.expires_in * 1000; // Convert seconds to milliseconds
     const isExpired = tokenAge >= expiryTime;
 
-    console.log(`🔍 [ToolsProviderService] Token expiry check: age=${Math.round(tokenAge/1000)}s, expires=${tokens.expires_in}s, expired=${isExpired}`);
+    console.log(
+      `🔍 [ToolsProviderService] Token expiry check: age=${Math.round(tokenAge / 1000)}s, expires=${tokens.expires_in}s, expired=${isExpired}`
+    );
     return isExpired;
   }
 
@@ -2172,11 +2421,16 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     try {
       console.log(`🔄 [ToolsProviderService] Attempting to refresh access token for ${providerId}`);
 
-      const tokenData = await this.storageManager.get(`mcp-oauth/${providerId}`, 'tokens') as any;
-      const clientInfo = await this.storageManager.get(`mcp-oauth/${providerId}`, 'client-info') as any;
+      const tokenData = (await this.storageManager.get(`mcp-oauth/${providerId}`, 'tokens')) as any;
+      const clientInfo = (await this.storageManager.get(
+        `mcp-oauth/${providerId}`,
+        'client-info'
+      )) as any;
 
       if (!tokenData?.refresh_token || !clientInfo?.client_id) {
-        console.warn(`⚠️ [ToolsProviderService] Missing refresh token or client info for ${providerId}`);
+        console.warn(
+          `⚠️ [ToolsProviderService] Missing refresh token or client info for ${providerId}`
+        );
         return false;
       }
 
@@ -2192,14 +2446,20 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
 
       if (mcpProvider.authConfig?.tokenUrl) {
         tokenEndpoint = mcpProvider.authConfig.tokenUrl;
-        console.log(`🔍 [ToolsProviderService] Using stored token endpoint for ${providerId}: ${tokenEndpoint}`);
+        console.log(
+          `🔍 [ToolsProviderService] Using stored token endpoint for ${providerId}: ${tokenEndpoint}`
+        );
       } else {
         // Use known token endpoints for specific providers
         if (providerId.includes('notion')) {
           tokenEndpoint = 'https://mcp.notion.com/token';
-          console.log(`🔍 [ToolsProviderService] Using known token endpoint for Notion: ${tokenEndpoint}`);
+          console.log(
+            `🔍 [ToolsProviderService] Using known token endpoint for Notion: ${tokenEndpoint}`
+          );
         } else {
-          console.warn(`⚠️ [ToolsProviderService] No token endpoint configuration for ${providerId}`);
+          console.warn(
+            `⚠️ [ToolsProviderService] No token endpoint configuration for ${providerId}`
+          );
         }
       }
 
@@ -2212,7 +2472,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       const refreshParams = new URLSearchParams({
         grant_type: 'refresh_token',
         refresh_token: tokenData.refresh_token,
-        client_id: clientInfo.client_id
+        client_id: clientInfo.client_id,
       });
 
       console.log(`🔗 [ToolsProviderService] Calling token refresh endpoint: ${tokenEndpoint}`);
@@ -2220,15 +2480,17 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
-          'Accept': 'application/json',
-          'User-Agent': 'Aglit-MCP-Client/1.0'
+          Accept: 'application/json',
+          'User-Agent': 'Aglit-MCP-Client/1.0',
         },
-        body: refreshParams.toString()
+        body: refreshParams.toString(),
       });
 
       if (!response.ok) {
         const errorText = await response.text();
-        console.error(`❌ [ToolsProviderService] Token refresh failed: ${response.status} ${errorText}`);
+        console.error(
+          `❌ [ToolsProviderService] Token refresh failed: ${response.status} ${errorText}`
+        );
         return false;
       }
 
@@ -2236,7 +2498,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       console.log(`✅ [ToolsProviderService] Token refresh successful for ${providerId}:`, {
         has_access_token: !!newTokens.access_token,
         expires_in: newTokens.expires_in,
-        scope: newTokens.scope
+        scope: newTokens.scope,
       });
 
       // Update stored tokens with new access token and timestamp
@@ -2247,7 +2509,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         timestamp: Date.now(), // Reset timestamp for new expiry calculation
         // Keep refresh token (it may or may not be rotated)
         refresh_token: newTokens.refresh_token || tokenData.refresh_token,
-        scope: newTokens.scope || tokenData.scope
+        scope: newTokens.scope || tokenData.scope,
       };
 
       // Use OAuth provider's saveTokens (includes client_id)
@@ -2260,7 +2522,6 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       console.log(`💾 [ToolsProviderService] Updated tokens stored for ${providerId}`);
 
       return true;
-
     } catch (error) {
       console.error(`❌ [ToolsProviderService] Token refresh error for ${providerId}:`, error);
       return false;
@@ -2270,18 +2531,24 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   /**
    * Get or create a client ID using Dynamic Client Registration
    */
-  private async getOrCreateClientId(providerId: string, oauthConfig: any): Promise<{
+  private async getOrCreateClientId(
+    providerId: string,
+    oauthConfig: any
+  ): Promise<{
     clientId: string;
     clientSecret: string;
   }> {
     // First, try to get existing DCR client info
     try {
-      const existingClientInfo = await this.storageManager.get(`mcp-oauth/${providerId}`, 'dcr-client-info') as any;
+      const existingClientInfo = (await this.storageManager.get(
+        `mcp-oauth/${providerId}`,
+        'dcr-client-info'
+      )) as any;
       if (existingClientInfo && existingClientInfo.client_id) {
         console.log(`🔍 [ToolsProviderService] Using existing DCR client ID for ${providerId}`);
         return {
           clientId: existingClientInfo.client_id,
-          clientSecret: existingClientInfo.client_secret || ''
+          clientSecret: existingClientInfo.client_secret || '',
         };
       }
     } catch (error) {
@@ -2290,11 +2557,14 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
 
     // Try Dynamic Client Registration if endpoint is available
     if (oauthConfig.registrationEndpoint) {
-      const dcrResult = await this.performDynamicClientRegistration(providerId, oauthConfig.registrationEndpoint);
+      const dcrResult = await this.performDynamicClientRegistration(
+        providerId,
+        oauthConfig.registrationEndpoint
+      );
       if (dcrResult) {
         return {
           clientId: dcrResult.client_id,
-          clientSecret: dcrResult.client_secret || ''
+          clientSecret: dcrResult.client_secret || '',
         };
       }
     }
@@ -2303,8 +2573,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     console.log(`🔄 [ToolsProviderService] Using fallback client ID for ${providerId}`);
     return {
       clientId: oauthConfig.clientId || 'mcp-client',
-      clientSecret: oauthConfig.clientSecret || ''
+      clientSecret: oauthConfig.clientSecret || '',
     };
   }
-
 }

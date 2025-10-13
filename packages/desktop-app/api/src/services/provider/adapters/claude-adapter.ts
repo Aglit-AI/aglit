@@ -405,6 +405,10 @@ export class ClaudeAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'claude';
   private readonly cliPath = PathManager.getClaudeCliPath();
   private readonly credentialManager = new ClaudeCredentialManager();
+  private readonly containerPreparationState = new Map<
+    string,
+    { credentialsCopied: boolean; bridgeEntryCopied: boolean; lastSessionId?: string }
+  >();
 
   generateServerName(agentId: string): string {
     return `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
@@ -440,7 +444,16 @@ export class ClaudeAdapter implements ProviderAdapter {
     const cliArgs = [...sanitizedProviderArgs];
     if (prompt !== undefined) {
       // Use --print for one-shot mode to avoid interactive banner
-      cliArgs.push('--print', prompt);
+      const normalizedPrompt = prompt.endsWith('\n') ? prompt : `${prompt}\n`;
+      cliArgs.push('--print', normalizedPrompt);
+
+      // Automatically bypass tool permission prompts in non-interactive mode
+      const hasPermissionArg = cliArgs.some(
+        arg => arg === '--permission-mode' || arg.startsWith('--permission-mode=')
+      );
+      if (!hasPermissionArg) {
+        cliArgs.push('--permission-mode', 'bypassPermissions');
+      }
     }
 
     return {
@@ -554,7 +567,9 @@ export class ClaudeAdapter implements ProviderAdapter {
         // Copy the bridge entry file
         const copyBridgeCmd = `${runtime} cp "${params.hostBridgePaths.hostBridgeEntryPath}" "${containerId}:${params.bridgeEntryPath}"`;
         execSync(copyBridgeCmd, { encoding: 'utf8' });
-        console.log(`✅ [ClaudeAdapter] Copied MCP bridge entry to container: ${params.bridgeEntryPath}`);
+        console.log(
+          `✅ [ClaudeAdapter] Copied MCP bridge entry to container: ${params.bridgeEntryPath}`
+        );
 
         // Note: We don't need to copy the standalone path here since it's only used on the host
       } catch (error) {
@@ -575,7 +590,10 @@ export class ClaudeAdapter implements ProviderAdapter {
         existingConfig = JSON.parse(configJson);
         console.log(`✅ [ClaudeAdapter] Read existing .claude.json from container`);
       } catch (error) {
-        console.warn(`⚠️ [ClaudeAdapter] Could not read existing .claude.json, creating new config:`, error);
+        console.warn(
+          `⚠️ [ClaudeAdapter] Could not read existing .claude.json, creating new config:`,
+          error
+        );
         existingConfig = {};
       }
 
@@ -609,7 +627,9 @@ export class ClaudeAdapter implements ProviderAdapter {
 
       // Use container session path as project path (this matches the container working directory)
       const projectPath = params.containerSessionPath;
-      console.log(`📂 [ClaudeAdapter] Using container session path as project path: ${projectPath}`);
+      console.log(
+        `📂 [ClaudeAdapter] Using container session path as project path: ${projectPath}`
+      );
 
       // Ensure project exists for the container session path
       if (!existingConfig.projects[projectPath]) {
@@ -630,14 +650,51 @@ export class ClaudeAdapter implements ProviderAdapter {
         existingConfig.projects[projectPath].disabledMcpjsonServers = [];
       }
 
+      const projectConfig = existingConfig.projects[projectPath];
+
       // REPLACE mcpServers completely with bridge configuration
-      existingConfig.projects[projectPath].mcpServers = {
+      projectConfig.mcpServers = {
         [serverName]: mcpServer,
       };
 
+      const ensureArray = (key: string): string[] => {
+        const current = projectConfig[key];
+        if (Array.isArray(current)) {
+          return current;
+        }
+        projectConfig[key] = [];
+        return projectConfig[key] as string[];
+      };
+
+      const addToEnabledList = (key: string) => {
+        const list = ensureArray(key);
+        if (!list.includes(serverName)) {
+          list.push(serverName);
+        }
+      };
+
+      const removeFromDisabledList = (key: string) => {
+        if (!Array.isArray(projectConfig[key])) {
+          return;
+        }
+        const list = projectConfig[key] as string[];
+        const index = list.indexOf(serverName);
+        if (index !== -1) {
+          list.splice(index, 1);
+        }
+      };
+
+      addToEnabledList('enabledMcpjsonServers');
+      addToEnabledList('enabledMcpServers');
+      removeFromDisabledList('disabledMcpjsonServers');
+      removeFromDisabledList('disabledMcpServers');
+
       console.log(`📄 [ClaudeAdapter] Updated config with bridge MCP server: ${serverName}`);
       if (process.env.AGLIT_DEBUG_CLI === '1') {
-        console.log(`📄 [ClaudeAdapter] Bridge MCP server config:`, JSON.stringify(mcpServer, null, 2));
+        console.log(
+          `📄 [ClaudeAdapter] Bridge MCP server config:`,
+          JSON.stringify(mcpServer, null, 2)
+        );
       }
 
       // Write updated config back to container atomically
@@ -658,16 +715,26 @@ export class ClaudeAdapter implements ProviderAdapter {
       try {
         const result = execSync(verifyCmd, { encoding: 'utf8' }).trim();
         if (result === 'MISSING') {
-          console.warn(`⚠️ [ClaudeAdapter] Bridge entry file MISSING in container: ${params.bridgeEntryPath}`);
+          console.warn(
+            `⚠️ [ClaudeAdapter] Bridge entry file MISSING in container: ${params.bridgeEntryPath}`
+          );
           console.warn(`⚠️ [ClaudeAdapter] This will cause MCP connection failures!`);
         } else {
-          console.log(`✅ [ClaudeAdapter] Bridge entry file exists in container: ${params.bridgeEntryPath}`);
+          console.log(
+            `✅ [ClaudeAdapter] Bridge entry file exists in container: ${params.bridgeEntryPath}`
+          );
         }
       } catch (verifyError) {
-        console.warn(`⚠️ [ClaudeAdapter] Could not verify bridge entry file in container:`, verifyError);
+        console.warn(
+          `⚠️ [ClaudeAdapter] Could not verify bridge entry file in container:`,
+          verifyError
+        );
       }
     } catch (error) {
-      console.error(`❌ [ClaudeAdapter] Failed to write Claude MCP bridge config to container:`, error);
+      console.error(
+        `❌ [ClaudeAdapter] Failed to write Claude MCP bridge config to container:`,
+        error
+      );
       throw error;
     }
   }
@@ -677,9 +744,31 @@ export class ClaudeAdapter implements ProviderAdapter {
     containerId: string,
     params: ContainerConfigParams
   ): Promise<void> {
-    // For provider invocations, set up credentials (MCP is no-op for Claude)
-    await this.copyCredentials(runtime, containerId);
-    await this.setupMCP(runtime, containerId, params);
+    const cacheKey = `${runtime}:${containerId}`;
+    const state = this.containerPreparationState.get(cacheKey) ?? {
+      credentialsCopied: false,
+      bridgeEntryCopied: false,
+      lastSessionId: undefined,
+    };
+
+    if (!state.credentialsCopied) {
+      await this.copyCredentials(runtime, containerId);
+      state.credentialsCopied = true;
+    } else {
+      console.log(
+        `🔁 [ClaudeAdapter] Credentials already present in container ${containerId}, skipping copy`
+      );
+    }
+
+    const bridgeParams: ContainerConfigParams = {
+      ...params,
+      hostBridgePaths: state.bridgeEntryCopied ? undefined : params.hostBridgePaths,
+    };
+
+    await this.setupMCP(runtime, containerId, bridgeParams);
+    state.bridgeEntryCopied = true;
+    state.lastSessionId = params.sessionId;
+    this.containerPreparationState.set(cacheKey, state);
   }
 
   buildEnvironment(context: EnvironmentContext): Record<string, string> {
