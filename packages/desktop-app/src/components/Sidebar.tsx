@@ -1,3 +1,6 @@
+import { getAssetPath } from '@/utils/assets';
+import { normalizeSessionProvider } from '@/utils/provider';
+
 import React from 'react';
 
 import { SessionConversation, User as UserType } from '@aglit-ai/types';
@@ -27,7 +30,6 @@ import { View } from '../stores/pageStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useThemeStore } from '../stores/themeStore';
 import { ensureCliProviderLogin } from '../utils/cliAuth';
-import { getAssetPath } from '@/utils/assets';
 import { AgentSessionDialog } from './AgentSessionDialog';
 import { Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
@@ -412,7 +414,7 @@ export function Sidebar({
                   const agentId = summary.agentId;
                   const sessionId = summary.id;
 
-                  const fallbackProvider = activeEntry?.provider === 'codex' ? 'codex' : 'claude';
+                  const fallbackProvider = normalizeSessionProvider(activeEntry?.provider);
 
                   const buildSyntheticConversation = (): SessionConversation => ({
                     id: sessionId,
@@ -444,8 +446,9 @@ export function Sidebar({
                     });
 
                     if (result.success && result.conversation) {
-                      const providerLabel = result.conversation.metadata?.provider?.toLowerCase();
-                      const normalizedProvider = providerLabel === 'codex' ? 'codex' : 'claude';
+                      const normalizedProvider = normalizeSessionProvider(
+                        result.conversation.metadata?.provider
+                      );
                       openSessionDialog(
                         result.conversation,
                         normalizedProvider,
@@ -623,7 +626,11 @@ export function Sidebar({
                       : 'border-blue-400/30 bg-slate-800/50 hover:border-blue-400/50'
                   } disabled:opacity-50`}
                 >
-                  <img src={getAssetPath('anthropic.png')} alt="Anthropic" className="w-4 h-4 object-contain" />
+                  <img
+                    src={getAssetPath('anthropic.png')}
+                    alt="Anthropic"
+                    className="w-4 h-4 object-contain"
+                  />
                   <span className="text-sm font-medium text-blue-100">Anthropic</span>
                 </button>
                 <button
@@ -636,7 +643,11 @@ export function Sidebar({
                       : 'border-blue-400/30 bg-slate-800/50 hover:border-blue-400/50'
                   } disabled:opacity-50`}
                 >
-                  <img src={getAssetPath('chat-gpt.png')} alt="OpenAI" className="w-4 h-4 object-contain" />
+                  <img
+                    src={getAssetPath('chat-gpt.png')}
+                    alt="OpenAI"
+                    className="w-4 h-4 object-contain"
+                  />
                   <span className="text-sm font-medium text-blue-100">OpenAI</span>
                 </button>
               </div>

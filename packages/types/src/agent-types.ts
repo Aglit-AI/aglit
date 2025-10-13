@@ -1,6 +1,9 @@
-
 import { ExtendedJSONSchema } from './api';
-import type { AgentConfigReference, AgentExamplePhrase, AgentToolSettings } from './generated/agent-interface';
+import type {
+  AgentConfigReference,
+  AgentExamplePhrase,
+  AgentToolSettings,
+} from './generated/agent-interface';
 import type { AgentSecurityConfig } from './vm-types';
 
 // Strongly typed tool names shared across clients
@@ -172,7 +175,10 @@ export interface ApiKey {
  * Persisted configuration for an agent, including metadata, tools, and security posture.
  */
 export interface AgentConfig
-  extends Omit<AgentConfigReference, 'toolIds' | 'toolIdToAgentSpecificToolContext' | 'examplePhrases'> {
+  extends Omit<
+    AgentConfigReference,
+    'toolIds' | 'toolIdToAgentSpecificToolContext' | 'examplePhrases'
+  > {
   /** Stable identifier for the agent (UUID). */
   id: string;
   /** Ordered list of tool IDs enabled for this agent. */
@@ -180,6 +186,9 @@ export interface AgentConfig
 
   /** Per-tool configuration overrides scoped to this agent. */
   toolIdToAgentSpecificToolContext?: Partial<Record<string, AgentToolContext>>;
+
+  /** Current version number of the agent configuration. */
+  version?: number;
 
   /** Security policy controlling what the agent is permitted to do. */
   securityConfig?: AgentSecurityConfig;
@@ -262,7 +271,11 @@ export const AgentConfigHelpers = {
   /**
    * Updates tool context in the consolidated structure
    */
-  updateToolContext(agentConfig: AgentConfig, toolId: string, updates: Partial<AgentToolContext>): AgentConfig {
+  updateToolContext(
+    agentConfig: AgentConfig,
+    toolId: string,
+    updates: Partial<AgentToolContext>
+  ): AgentConfig {
     const context: Partial<Record<string, AgentToolContext>> =
       agentConfig.toolIdToAgentSpecificToolContext ?? {};
     const currentContext = context[toolId] || {};

@@ -92,6 +92,7 @@
     "@types/react-router-dom": "^5.3.3",
     "@types/terminal-kit": "^2.5.7",
     "@xterm/headless": "^5.5.0",
+    "adm-zip": "^0.5.16",
     "axios": "^1.11.0",
     "better-sqlite3": "^12.4.1",
     "commander": "^12.1.0",

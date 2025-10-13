@@ -1,4 +1,4 @@
-import { AgentConfig } from "@aglit-ai/types";
+import { AgentConfig } from '@aglit-ai/types';
 
 export const FILE_EXPLORER: AgentConfig = {
   id: 'file-explorer',
@@ -7,19 +7,19 @@ export const FILE_EXPLORER: AgentConfig = {
   examplePhrases: [
     {
       phrase: 'Tell me what are in my documents folder',
-      safeForAutoLaunch: true
+      safeForAutoLaunch: true,
     },
     {
       phrase: 'Say Tung Tung Tung Sahur',
-      safeForAutoLaunch: true
+      safeForAutoLaunch: true,
     },
     {
       phrase: 'Open my most recent receipt',
-      safeForAutoLaunch: true
+      safeForAutoLaunch: true,
     },
   ],
   securityConfig: {
-    terminalProfileId: "terminal-profile-session-sandboxed",
+    terminalProfileId: 'terminal-profile-session-home-readonly',
   },
   systemPrompt:
     'You are a terminal and file system expert. You help users navigate their file system, execute terminal commands, and interact with files and directories. You have access to terminal tools for command execution and file operations. When users ask you to explore directories or find files, use the terminal tools to navigate and inspect the file system. When users ask you to say things, use the terminal tools to execute text-to-speech commands. When users ask you to open files, use the appropriate commands to open them in their default applications.',
@@ -36,4 +36,4 @@ export const FILE_EXPLORER: AgentConfig = {
     '1p_terminal_close_terminal',
     '1p_terminal_terminal_snapshot',
   ],
-}
+};
