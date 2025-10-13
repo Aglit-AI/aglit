@@ -400,12 +400,17 @@ export function SessionViewerDialog({
   const streamingEntry = useSessionStreamingStore(
     useCallback(state => (sessionId ? state.activeSessions[sessionId] : undefined), [sessionId])
   );
-  const storeLiveStream = useSessionStreamingStore(
+  const storeLiveStreams = useSessionStreamingStore(
     useCallback(state => (sessionId ? state.liveStreams[sessionId] : undefined), [sessionId])
   );
   const clearLiveStream = useSessionStreamingStore(state => state.clearLiveStream);
 
-  const storeHasStream = Boolean(streamingEntry?.streamId);
+  const persistentStreams = useMemo(
+    () => (storeLiveStreams ? Object.values(storeLiveStreams) : []),
+    [storeLiveStreams]
+  );
+
+  const storeHasStream = persistentStreams.length > 0 || Boolean(streamingEntry?.streamId);
   const storePending = Boolean(
     streamingEntry?.hasPendingApproval || streamingEntry?.pausedAction?.status === 'pending'
   );
@@ -590,21 +595,41 @@ export function SessionViewerDialog({
   const mergedLiveStreamDescriptors = useMemo<LiveStreamDescriptor[]>(() => {
     const descriptors: LiveStreamDescriptor[] = [];
 
-    if (storeLiveStream) {
-      descriptors.push({
-        id: storeLiveStream.streamId,
-        title: storeLiveStream.title || 'Browser',
-        kind: 'browser',
-        status: 'running',
-        media: {
-          kind: storeLiveStream.media.kind,
-          src: storeLiveStream.media.src,
-          mimeType: storeLiveStream.media.mimeType,
-          label: storeLiveStream.media.label,
-        },
-        lastUpdated: storeLiveStream.updatedAt,
-        description: storeLiveStream.toolName ? `Latest from ${storeLiveStream.toolName}` : null,
-      });
+    if (persistentStreams.length > 0) {
+      for (const stream of persistentStreams) {
+        if (!stream) continue;
+        const media =
+          stream.media?.kind === 'text'
+            ? {
+                kind: 'text' as const,
+                text: stream.media.text,
+                label: stream.media.label ?? stream.title ?? null,
+                format: stream.media.format,
+              }
+            : stream.media?.kind === 'image' || stream.media?.kind === 'video'
+              ? {
+                  kind: stream.media.kind,
+                  src: stream.media.src,
+                  mimeType: stream.media.mimeType,
+                  label: stream.media.label,
+                }
+              : undefined;
+
+        descriptors.push({
+          id: stream.streamId,
+          title: stream.title || 'Live Stream',
+          kind:
+            stream.media?.kind === 'text'
+              ? 'terminal'
+              : stream.toolName?.includes('browser')
+                ? 'browser'
+                : undefined,
+          status: stream.status === 'ended' ? 'done' : stream.status ?? 'running',
+          media: media ?? null,
+          lastUpdated: stream.updatedAt,
+          description: stream.toolName ? `Latest from ${stream.toolName}` : null,
+        });
+      }
     }
 
     if (liveStreams && liveStreams.length > 0) {
@@ -612,7 +637,7 @@ export function SessionViewerDialog({
     }
 
     return descriptors;
-  }, [storeLiveStream, liveStreams]);
+  }, [persistentStreams, liveStreams]);
 
   const liveStreamScreens = useMemo<SessionScreenCard[]>(() => {
     if (!mergedLiveStreamDescriptors || mergedLiveStreamDescriptors.length === 0) {
@@ -708,7 +733,8 @@ export function SessionViewerDialog({
           onCloseStream(streamKey);
         }
       } else if (sessionId) {
-        clearLiveStream(sessionId);
+        const streamKey = rawId || cardId?.replace(/^live:/, '') || undefined;
+        clearLiveStream(sessionId, streamKey);
       }
 
       if (!streamId || (cardId && cardId === liveStreamModalId)) {
@@ -848,9 +874,9 @@ export function SessionViewerDialog({
           <X className="h-5 w-5 sm:h-6 sm:w-6 text-slate-300" />
         </button>
 
-        <div className="relative w-[80vw] h-[80vh] max-h-[80vh] overflow-hidden rounded-2xl">
-          <div className="flex h-full w-full flex-col gap-3 overflow-y-auto lg:flex-row lg:overflow-hidden">
-            <div className="flex w-full lg:w-4/5 min-h-0">
+        <div className="relative w-[90vw] h-[80vh] max-h-[80vh] overflow-hidden rounded-2xl">
+          <div className="flex h-full w-full flex-col gap-3 overflow-y-auto lg:flex-row lg:items-stretch lg:justify-center lg:overflow-hidden">
+            <div className="flex w-full min-h-0 lg:w-4/5 lg:min-w-0 lg:max-w-[calc(4/5*90vw)]">
               <div className="rounded-2xl border border-slate-700 bg-slate-900/90 shadow-2xl flex flex-1 min-h-0 flex-col overflow-hidden">
                 <SessionViewerHeader
                   session={session}

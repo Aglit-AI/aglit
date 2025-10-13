@@ -37,12 +37,19 @@ interface ActiveSessionEntry extends Omit<ActiveSessionMetadata, 'pausedAction'>
   pausedAction?: ActivePausedAction | null;
 }
 
-interface LiveStreamMedia {
-  kind: 'image' | 'video';
-  src: string;
-  mimeType: string;
-  label?: string | null;
-}
+type LiveStreamMedia =
+  | {
+      kind: 'image' | 'video';
+      src: string;
+      mimeType: string;
+      label?: string | null;
+    }
+  | {
+      kind: 'text';
+      text: string;
+      label?: string | null;
+      format?: 'plain' | 'ansi' | 'markdown';
+    };
 
 interface LiveStreamEntry {
   streamId: string;
@@ -51,18 +58,20 @@ interface LiveStreamEntry {
   updatedAt?: number;
   toolName?: string | null;
   format?: string;
-  status?: 'running' | 'ended';
+  status?: 'running' | 'ended' | 'error';
 }
+
+type SessionLiveStreamMap = Record<string, LiveStreamEntry>;
 
 interface SessionStreamingState {
   activeSessions: Record<string, ActiveSessionEntry>;
-  liveStreams: Record<string, LiveStreamEntry>;
+  liveStreams: Record<string, SessionLiveStreamMap>;
   markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => void;
   markComplete: (sessionId: string) => void;
   replaceSessionId: (currentId: string, nextId: string) => void;
   isActive: (sessionId: string) => boolean;
   updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => void;
-  clearLiveStream: (sessionId: string) => void;
+  clearLiveStream: (sessionId: string, streamId?: string) => void;
   clearAll: () => void;
 }
 
@@ -244,42 +253,75 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           return;
         }
         set(state => {
-          const next = { ...state.liveStreams };
+          const next: Record<string, SessionLiveStreamMap> = { ...state.liveStreams };
+          const targetStreams = next[sessionId] ? { ...next[sessionId] } : {};
+
           if (!entry) {
-            delete next[sessionId];
+            if (next[sessionId]) {
+              delete next[sessionId];
+            }
             return { liveStreams: next };
           }
 
-          const existing = state.liveStreams[sessionId];
+          const streamId = entry.streamId || 'default';
+          const existing = state.liveStreams[sessionId]?.[streamId];
           const media = entry.media ?? existing?.media;
           if (!media) {
+            if (Object.keys(targetStreams).length === 0) {
+              delete next[sessionId];
+            } else {
+              next[sessionId] = targetStreams;
+            }
             return { liveStreams: next };
           }
 
           const merged: LiveStreamEntry = {
-            streamId: entry.streamId ?? existing?.streamId ?? '',
-            title: entry.title ?? existing?.title ?? 'Browser',
+            streamId,
+            title: entry.title ?? existing?.title ?? 'Live Stream',
             media,
             updatedAt: entry.updatedAt ?? existing?.updatedAt ?? Date.now(),
-            toolName: entry.toolName !== undefined ? entry.toolName : (existing?.toolName ?? null),
+            toolName: entry.toolName !== undefined ? entry.toolName : existing?.toolName ?? null,
             format: entry.format ?? existing?.format,
             status: entry.status ?? existing?.status ?? 'running',
           };
 
-          next[sessionId] = merged;
+          targetStreams[streamId] = merged;
+          if (Object.keys(targetStreams).length === 0) {
+            delete next[sessionId];
+          } else {
+            next[sessionId] = targetStreams;
+          }
+
           return { liveStreams: next };
         });
       },
 
-      clearLiveStream: (sessionId: string) => {
+      clearLiveStream: (sessionId: string, streamId?: string) => {
         if (!sessionId) {
           return;
         }
         set(state => {
-          if (!state.liveStreams[sessionId]) {
+          const existing = state.liveStreams[sessionId];
+          if (!existing) {
             return state;
           }
-          const next = { ...state.liveStreams };
+
+          const next: Record<string, SessionLiveStreamMap> = { ...state.liveStreams };
+
+          if (streamId) {
+            const streams = { ...existing };
+            if (!streams[streamId]) {
+              return state;
+            }
+            delete streams[streamId];
+            if (Object.keys(streams).length === 0) {
+              delete next[sessionId];
+            } else {
+              next[sessionId] = streams;
+            }
+            return { liveStreams: next };
+          }
+
           delete next[sessionId];
           return { liveStreams: next };
         });

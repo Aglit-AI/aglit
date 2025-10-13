@@ -425,10 +425,17 @@ export function SessionViewerTimeline({
     const argsPreview = hasDetailedArgs
       ? `${fullArgsJson.slice(0, 240)}${fullArgsJson.length > 240 ? '…' : ''}`
       : '';
-    const rawResultData = (execution as any).fullToolData || execution.result;
+    const fullToolData = (execution as any).fullToolData;
+    const rawResultData = (fullToolData && typeof fullToolData === 'object'
+      ? (fullToolData as any).response
+      : undefined) ?? execution.result;
     const previewText = getToolResultText(rawResultData);
     const toolContentItems = getToolResultContentItems(rawResultData);
-    const displayContentItems = toolContentItems;
+    const displayContentItems = isToolExpanded
+      ? toolContentItems
+      : toolContentItems.length > 0
+        ? [toolContentItems[toolContentItems.length - 1]]
+        : toolContentItems;
     const resultPreview = previewText;
     const browserResourceItems = displayContentItems.filter(
       (contentItem: any) =>
@@ -474,22 +481,22 @@ export function SessionViewerTimeline({
       if (resultPreview) {
         return true;
       }
-      const { result } = execution;
-      if (typeof result === 'string') {
-        const trimmed = result.trim();
+      const resultValue = rawResultData ?? execution.result;
+      if (typeof resultValue === 'string') {
+        const trimmed = resultValue.trim();
         if (toolContentItems.length > 0) {
           return true;
         }
         return trimmed.length > 0 && trimmed.toUpperCase() !== 'PENDING_APPROVAL';
       }
-      if (Array.isArray(result)) {
-        return result.length > 0;
+      if (Array.isArray(resultValue)) {
+        return resultValue.length > 0;
       }
-      if (result && typeof result === 'object') {
-        if (Array.isArray((result as any).content)) {
-          return (result as any).content.length > 0;
+      if (resultValue && typeof resultValue === 'object') {
+        if (Array.isArray((resultValue as any).content)) {
+          return (resultValue as any).content.length > 0;
         }
-        return Object.keys(result as Record<string, unknown>).length > 0;
+        return Object.keys(resultValue as Record<string, unknown>).length > 0;
       }
       return false;
     })();
@@ -618,19 +625,33 @@ export function SessionViewerTimeline({
               <div className="mt-3 rounded-lg border border-slate-700/40 bg-slate-900/40">
                 <div className="flex items-center justify-between gap-2 border-b border-slate-700/40 px-3 py-2">
                   <span className="text-[11px] uppercase tracking-wide text-slate-400">Result</span>
-                  <button
-                    type="button"
-                    className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
-                    onClick={() => onToggleToolExpanded(index)}
-                  >
-                    {isToolExpanded ? 'Collapse' : 'Expand'}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      className={`text-[11px] uppercase tracking-wide ${
+                        isToolExpanded
+                          ? 'text-purple-300 hover:text-purple-200'
+                          : 'text-slate-500 hover:text-slate-300'
+                      }`}
+                      onClick={() => onToggleRawJson(index)}
+                      disabled={!isToolExpanded}
+                    >
+                      {isRawJson ? 'Show Formatted' : 'Show Raw JSON'}
+                    </button>
+                    <button
+                      type="button"
+                      className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
+                      onClick={() => onToggleToolExpanded(index)}
+                    >
+                      {isToolExpanded ? 'Collapse' : 'Expand'}
+                    </button>
+                  </div>
                 </div>
                 <div className="px-4 py-3 text-sm text-slate-200">
                   {isToolExpanded ? (
                     isRawJson ? (
                       <pre className="max-h-60 overflow-x-auto overflow-y-auto whitespace-pre bg-slate-950/40 p-3 text-xs text-slate-200/80">
-                        {JSON.stringify(rawResultData, null, 2)}
+                        {JSON.stringify(fullToolData ?? rawResultData, null, 2)}
                       </pre>
                     ) : isRejected ? (
                       <span className="text-xs text-rose-300">
@@ -680,18 +701,6 @@ export function SessionViewerTimeline({
                 </div>
               </div>
             )
-          )}
-
-          {isToolExpanded && execution.result && !showPendingState && !isExecuting && (
-            <div className="mt-3 flex justify-end">
-              <button
-                type="button"
-                onClick={() => onToggleRawJson(index)}
-                className="text-[11px] uppercase tracking-wide text-purple-300 hover:text-purple-200"
-              >
-                {isRawJson ? 'Show Formatted' : 'Show Raw JSON'}
-              </button>
-            </div>
           )}
 
           {showApprovalControls && !isExecuting && (

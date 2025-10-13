@@ -12,6 +12,11 @@ interface LiveStreamPreviewProps {
 
 export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStreamPreviewProps) {
   const isVideo = stream.media?.kind === 'video';
+  const isText = stream.media?.kind === 'text';
+  const textPreview =
+    stream.media?.kind === 'text'
+      ? stream.media.text.split('\n').slice(-8).join('\n')
+      : null;
   const streamKey = stream.streamId ?? stream.id.replace(/^live:/, '');
   const mediaKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
   const isInteractive = typeof onOpen === 'function';
@@ -70,6 +75,12 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
               alt={stream.media.label ?? 'Browser stream preview'}
               className="w-full rounded-2xl border border-slate-800/70 bg-slate-950 object-contain"
             />
+          ) : isText ? (
+            <div className="h-48 w-full overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950/95 p-3 text-left">
+              <pre className="h-full w-full overflow-hidden text-xs text-slate-200">
+                <code>{textPreview}</code>
+              </pre>
+            </div>
           ) : (
             <div className="flex h-48 w-full items-center justify-center rounded-2xl border border-dashed border-slate-700 bg-slate-950/80 text-sm text-slate-400">
               Live preview unavailable.

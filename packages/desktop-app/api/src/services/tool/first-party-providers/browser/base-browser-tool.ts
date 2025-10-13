@@ -1,7 +1,8 @@
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
-import { pathToFileURL } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { BrowserService } from '../../../core/browser-service';
@@ -340,19 +341,24 @@ export abstract class BaseBrowserTool extends BaseTool {
     candidatePath: string,
     sessionId?: string
   ): Promise<ResourceLinkContent | null> {
+    const hostPath = this.resolveScreenshotCandidatePath(candidatePath);
+    if (!hostPath) {
+      return null;
+    }
+
     try {
-      const stats = await fs.promises.stat(candidatePath);
+      const stats = await fs.promises.stat(hostPath);
       if (!stats.isFile()) {
         return null;
       }
-      await fs.promises.access(candidatePath, fs.constants.R_OK);
+      await fs.promises.access(hostPath, fs.constants.R_OK);
     } catch {
       return null;
     }
 
-    const fileUrl = pathToFileURL(candidatePath).toString();
-    const sharedPath = this.browserService.toSharedPath(candidatePath);
-    const label = sharedPath ?? path.basename(candidatePath);
+    const fileUrl = pathToFileURL(hostPath).toString();
+    const sharedPath = this.browserService.toSharedPath(hostPath);
+    const label = sharedPath ?? path.basename(hostPath);
 
     return {
       type: 'resource_link',
@@ -362,13 +368,42 @@ export abstract class BaseBrowserTool extends BaseTool {
       description: label,
       _meta: {
         sessionId,
-        screenshotPath: sharedPath ?? candidatePath,
-        hostScreenshotPath: candidatePath,
+        screenshotPath: sharedPath ?? hostPath,
+        hostScreenshotPath: hostPath,
         source: 'browser_auto_capture',
         'x-type': 'image',
         'x-type-subtype': 'image',
       },
     } as ResourceLinkContent;
+  }
+
+  private resolveScreenshotCandidatePath(candidatePath: string): string | null {
+    if (typeof candidatePath !== 'string') {
+      return null;
+    }
+
+    const trimmed = candidatePath.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    if (trimmed.startsWith('file://')) {
+      try {
+        return fileURLToPath(trimmed);
+      } catch {
+        return null;
+      }
+    }
+
+    if (trimmed === '~') {
+      return os.homedir();
+    }
+
+    if (/^~[\\/]/.test(trimmed)) {
+      return path.join(os.homedir(), trimmed.slice(2));
+    }
+
+    return trimmed;
   }
 
   private resolveSessionId(result: CallToolResult): string | undefined {

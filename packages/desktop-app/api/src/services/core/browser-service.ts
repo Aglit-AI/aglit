@@ -173,7 +173,7 @@ export class BrowserService {
   private static readonly MAX_NETWORK_FILES = 200; // Max network files to keep
 
   public static readonly TOOL_TIMEOUT_MS = 5000; // Hard ceiling for tool operations
-  private static readonly SCREENSHOT_TIMEOUT_MS = 0; // Snapshot immediately; fall back to CDP helper if needed
+  private static readonly SCREENSHOT_TIMEOUT_MS = 5000; // Abort screenshot capture if it stalls to keep tools responsive
 
   // Network logging constants
   private static readonly MAX_NETWORK_LOGS = 1000;
@@ -3053,20 +3053,31 @@ Remember: This data persists until the browser session is closed. Use it to unde
       return null;
     }
 
-    // Try Playwright standard capture first (no timeout to keep it instant)
+    const screenshotTimeout =
+      BrowserService.SCREENSHOT_TIMEOUT_MS > 0 ? BrowserService.SCREENSHOT_TIMEOUT_MS : undefined;
+
+    const screenshotOptions: Parameters<Page['screenshot']>[0] = {
+      fullPage: options.fullPage ?? false,
+      type: 'png',
+      animations: 'disabled',
+      caret: 'hide',
+      scale: 'device',
+    };
+
+    if (screenshotTimeout !== undefined) {
+      screenshotOptions.timeout = screenshotTimeout;
+    }
+
+    // Try Playwright standard capture first with a bounded timeout
     try {
-      return await session.page.screenshot({
-        fullPage: options.fullPage ?? false,
-        type: 'png',
-        timeout: 0,
-        animations: 'disabled',
-        caret: 'hide',
-        scale: 'device',
-      });
+      return await session.page.screenshot(screenshotOptions);
     } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      const timeoutNote =
+        screenshotTimeout !== undefined ? ` (timeout ${screenshotTimeout}ms)` : '';
       console.warn(
-        '⚠️ [BrowserService] page.screenshot failed, switching to CDP fallback:',
-        error instanceof Error ? error.message : error
+        `⚠️ [BrowserService] page.screenshot failed${timeoutNote}, switching to CDP fallback:`,
+        errorMessage
       );
       return await this.captureScreenshotViaCDP(session, options);
     }

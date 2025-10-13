@@ -97,9 +97,49 @@ function secureCodexDirectory(
 export class CodexAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'codex';
   private readonly cliPath = PathManager.getCodexCliPath();
+  private readonly containerPreparationState = new Map<
+    string,
+    {
+      credentialsCopied: boolean;
+      bridgeEntryCopied: boolean;
+      lastSessionId?: string;
+      lastBridgeEnvSignature?: string;
+      lastContainerSessionPath?: string;
+    }
+  >();
 
   generateServerName(agentId: string): string {
     return `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  }
+
+  private normalizeBridgeEnv(
+    env?: Record<string, string | undefined>
+  ): Record<string, string> | undefined {
+    if (!env) {
+      return undefined;
+    }
+    const entries = Object.entries(env).filter(
+      ([, value]) => value !== undefined && value !== null
+    ) as Array<[string, string]>;
+    if (entries.length === 0) {
+      return {};
+    }
+    return Object.fromEntries(entries);
+  }
+
+  private serializeBridgeEnv(env?: Record<string, string>): string {
+    if (!env) {
+      return '';
+    }
+    const normalized = Object.entries(env)
+      .filter(([, value]) => value !== undefined && value !== null && value !== '')
+      .sort(([a], [b]) => {
+        if (a === b) {
+          return 0;
+        }
+        return a > b ? 1 : -1;
+      });
+    return JSON.stringify(normalized);
   }
 
   sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs {
@@ -231,11 +271,13 @@ trust_level = "trusted"
     ensureFileWithContent(path.join(codexConfigDir, 'config.toml'), configContent);
   }
 
-  async copyCredentials(
-    runtime: 'podman' | 'docker',
-    containerId: string,
-    cachedFingerprint: string | null = null
-  ): Promise<string | null> {
+  async copyCredentials(runtime: 'podman' | 'docker', containerId: string): Promise<void> {
+    if (this.credentialsAlreadyInstalled(runtime, containerId)) {
+      console.log(
+        `🔁 [CodexAdapter] Credentials already present in container ${containerId}, skipping copy`
+      );
+      return;
+    }
     const hostAuthPath = path.join(os.homedir(), '.codex', 'auth.json');
     if (fs.existsSync(hostAuthPath)) {
       try {
@@ -255,9 +297,18 @@ trust_level = "trusted"
     } else {
       console.log(`📝 [CodexAdapter] No auth.json found at ${hostAuthPath}, skipping`);
     }
+  }
 
-    // Codex does not track credential fingerprints; return the cached value untouched.
-    return cachedFingerprint;
+  private credentialsAlreadyInstalled(runtime: 'podman' | 'docker', containerId: string): boolean {
+    const authPath = path.posix.join(CONTAINER_CODEX_HOME_DIR, 'auth.json');
+    try {
+      execSync(`${runtime} exec ${containerId} test -f ${shellQuote(authPath)}`, {
+        stdio: 'ignore',
+      });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async setupMCP(
@@ -372,9 +423,51 @@ trust_level = "trusted"
     containerId: string,
     params: ContainerConfigParams
   ): Promise<void> {
-    // For provider invocations, set up both MCP config and credentials
-    await this.setupMCP(runtime, containerId, params);
-    await this.copyCredentials(runtime, containerId);
+    const cacheKey = `${runtime}:${containerId}`;
+    const state = this.containerPreparationState.get(cacheKey) ?? {
+      credentialsCopied: false,
+      bridgeEntryCopied: false,
+      lastSessionId: undefined,
+      lastBridgeEnvSignature: undefined,
+      lastContainerSessionPath: undefined,
+    };
+
+    const normalizedBridgeEnv = this.normalizeBridgeEnv(params.bridgeEnv);
+    const bridgeEnvSignature = this.serializeBridgeEnv(normalizedBridgeEnv);
+    const resolvedContainerPath = params.containerSessionPath ?? '';
+    const hasHostBridgeOverrides =
+      params.hostBridgePaths && Object.keys(params.hostBridgePaths).length > 0;
+
+    if (
+      state.bridgeEntryCopied &&
+      state.lastSessionId === params.sessionId &&
+      state.lastContainerSessionPath === resolvedContainerPath &&
+      state.lastBridgeEnvSignature === bridgeEnvSignature &&
+      !hasHostBridgeOverrides
+    ) {
+      console.log(`♻️ [CodexAdapter] Reusing existing MCP configuration for ${containerId}`);
+    }
+
+    const bridgeParams: ContainerConfigParams = {
+      ...params,
+      bridgeEnv: normalizedBridgeEnv ?? params.bridgeEnv ?? {},
+      hostBridgePaths: state.bridgeEntryCopied ? undefined : params.hostBridgePaths,
+    };
+
+    await this.setupMCP(runtime, containerId, bridgeParams);
+    state.bridgeEntryCopied = true;
+    state.lastSessionId = params.sessionId;
+    state.lastBridgeEnvSignature = bridgeEnvSignature;
+    state.lastContainerSessionPath = resolvedContainerPath;
+
+    if (!state.credentialsCopied) {
+      await this.copyCredentials(runtime, containerId);
+      state.credentialsCopied = true;
+    } else {
+      console.log(`🔁 [CodexAdapter] Credentials already present in ${containerId}, skipping copy`);
+    }
+
+    this.containerPreparationState.set(cacheKey, state);
   }
 
   buildEnvironment(context: EnvironmentContext): Record<string, string> {
