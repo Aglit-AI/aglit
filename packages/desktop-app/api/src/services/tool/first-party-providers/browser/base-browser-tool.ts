@@ -16,8 +16,6 @@ export interface BrowserToolCaptureEntry {
   traceSnapshotPath?: string | null;
   captureError?: string;
   traceError?: string;
-  hostCapturePath?: string;
-  hostTraceSnapshotPath?: string | null;
 }
 
 export interface BrowserToolCaptureData {
@@ -115,36 +113,12 @@ export abstract class BaseBrowserTool extends BaseTool {
       const entry = entriesMap.get(id) ?? { sessionId: id };
       const captureUrl = captureUrls[index];
 
-      if (entry.capturePath && !entry.hostCapturePath) {
-        const converted = this.browserService.resolveContainerPath(entry.capturePath);
-        if (converted && converted !== entry.capturePath) {
-          entry.hostCapturePath = entry.capturePath;
-          entry.capturePath = converted;
-        } else {
-          entry.hostCapturePath = entry.capturePath;
-        }
-      }
-
-      if (entry.traceSnapshotPath && !entry.hostTraceSnapshotPath) {
-        const convertedTrace = this.browserService.resolveContainerPath(entry.traceSnapshotPath);
-        if (convertedTrace && convertedTrace !== entry.traceSnapshotPath) {
-          entry.hostTraceSnapshotPath = entry.traceSnapshotPath;
-          entry.traceSnapshotPath = convertedTrace;
-        } else {
-          entry.hostTraceSnapshotPath = entry.traceSnapshotPath;
-        }
-      }
-
       // Capture a lightweight screenshot synchronously so the response can include an image immediately.
       if (!entry.capturePath) {
         try {
           const screenshotPath = await this.browserService.captureScreenshot(id);
           if (screenshotPath) {
-            const hostCapturePath = path.dirname(screenshotPath);
-            const containerCapturePath =
-              this.browserService.resolveContainerPath(hostCapturePath) ?? hostCapturePath;
-            entry.capturePath = containerCapturePath;
-            entry.hostCapturePath = hostCapturePath;
+            entry.capturePath = path.dirname(screenshotPath);
             entry.captureError = undefined;
           }
         } catch (error) {
@@ -215,15 +189,17 @@ export abstract class BaseBrowserTool extends BaseTool {
         const existingLink = item as ResourceLinkContent;
         const existingMeta = existingLink._meta as Record<string, unknown> | undefined;
         const candidateMeta = screenshotContent?._meta as Record<string, unknown> | undefined;
-        const existingPath =
-          existingMeta && typeof existingMeta.screenshotPath === 'string'
+        const existingHost =
+          (existingMeta?.hostScreenshotPath as string) ??
+          (typeof existingMeta?.screenshotPath === 'string'
             ? (existingMeta.screenshotPath as string)
-            : null;
-        const candidatePath =
-          candidateMeta && typeof candidateMeta.screenshotPath === 'string'
+            : null);
+        const candidateHost =
+          (candidateMeta?.hostScreenshotPath as string) ??
+          (typeof candidateMeta?.screenshotPath === 'string'
             ? (candidateMeta.screenshotPath as string)
-            : null;
-        if (existingPath && candidatePath && existingPath === candidatePath) {
+            : null);
+        if (existingHost && candidateHost && existingHost === candidateHost) {
           return true;
         }
         return existingLink.uri === screenshotContent.uri;
@@ -375,7 +351,8 @@ export abstract class BaseBrowserTool extends BaseTool {
     }
 
     const fileUrl = pathToFileURL(candidatePath).toString();
-    const label = path.basename(candidatePath);
+    const sharedPath = this.browserService.toSharedPath(candidatePath);
+    const label = sharedPath ?? path.basename(candidatePath);
 
     return {
       type: 'resource_link',
@@ -385,7 +362,8 @@ export abstract class BaseBrowserTool extends BaseTool {
       description: label,
       _meta: {
         sessionId,
-        screenshotPath: candidatePath,
+        screenshotPath: sharedPath ?? candidatePath,
+        hostScreenshotPath: candidatePath,
         source: 'browser_auto_capture',
         'x-type': 'image',
         'x-type-subtype': 'image',
@@ -406,12 +384,38 @@ export abstract class BaseBrowserTool extends BaseTool {
   }
 
   private formatCaptureMeta(captureData: BrowserToolCaptureData) {
+    const formattedEntries = captureData.entries.map(entry => {
+      const sharedCapture =
+        this.browserService.toSharedPath(entry.capturePath) ?? entry.capturePath;
+      const sharedTrace =
+        this.browserService.toSharedPath(entry.traceSnapshotPath ?? undefined) ??
+        entry.traceSnapshotPath ??
+        null;
+
+      const hostPaths =
+        entry.capturePath || entry.traceSnapshotPath
+          ? {
+              capturePath: entry.capturePath,
+              traceSnapshotPath: entry.traceSnapshotPath ?? undefined,
+            }
+          : undefined;
+
+      return {
+        sessionId: entry.sessionId,
+        capturePath: sharedCapture,
+        traceSnapshotPath: sharedTrace,
+        captureError: entry.captureError,
+        traceError: entry.traceError,
+        hostPaths,
+      };
+    });
+
     const captureMeta: Record<string, unknown> = {
-      entries: captureData.entries,
+      entries: formattedEntries,
     };
 
-    if (captureData.entries.length === 1) {
-      const [entry] = captureData.entries;
+    if (formattedEntries.length === 1) {
+      const [entry] = formattedEntries;
       captureMeta.sessionId = entry.sessionId;
       if (entry.capturePath !== undefined) {
         captureMeta.capturePath = entry.capturePath;
@@ -424,6 +428,12 @@ export abstract class BaseBrowserTool extends BaseTool {
       }
       if (entry.traceError !== undefined) {
         captureMeta.traceError = entry.traceError;
+      }
+      if (entry.hostPaths?.capturePath) {
+        captureMeta.hostCapturePath = entry.hostPaths.capturePath;
+      }
+      if (entry.hostPaths?.traceSnapshotPath) {
+        captureMeta.hostTraceSnapshotPath = entry.hostPaths.traceSnapshotPath;
       }
     }
 

@@ -44,25 +44,33 @@ export class SubmitEvaluationTool extends BaseAgentBuilderTool {
       properties: {
         summary: {
           type: 'string',
-          description: 'The evaluation message. Be specific and actionable - describe what could be improved, what is working well, or what issues were encountered.'
+          description:
+            'The evaluation message. Be specific and actionable - describe what could be improved, what is working well, or what issues were encountered.',
         },
         overallScore: {
           type: 'number',
-          description: "The overall score based on how well the user's request was fulfilled"
+          description: "The overall score based on how well the user's request was fulfilled",
+        },
+        agentId: {
+          type: 'string',
+          description:
+            'Optional agent ID to submit the evaluation for. If not provided, uses the current agent from context.',
         },
         metadata: {
           type: 'object',
-          description: 'Optional metadata about the evaluation context. Session ID is automatically added from MCP context.',
+          description:
+            'Optional metadata about the evaluation context. Session ID is automatically added from MCP context.',
           properties: {
             subscores: {
               type: 'object',
-              description: 'Optional subscores as key-value pairs (e.g., {"accuracy": 0.8, "completeness": 0.9, "relevance": 0.75}). Values can be numeric (0-1 or 0-100) or any type.',
-              additionalProperties: true
-            }
-          }
-        }
+              description:
+                'Optional subscores as key-value pairs (e.g., {"accuracy": 0.8, "completeness": 0.9, "relevance": 0.75}). Values can be numeric (0-1 or 0-100) or any type.',
+              additionalProperties: true,
+            },
+          },
+        },
       },
-      required: ['summary', 'overallScore'] as string[]
+      required: ['summary', 'overallScore'] as string[],
     };
   }
 
@@ -72,18 +80,18 @@ export class SubmitEvaluationTool extends BaseAgentBuilderTool {
       properties: {
         success: {
           type: 'boolean',
-          description: 'Whether the evaluation was submitted successfully'
+          description: 'Whether the evaluation was submitted successfully',
         },
         evaluationId: {
           type: 'string',
-          description: 'Unique ID of the submitted evaluation'
+          description: 'Unique ID of the submitted evaluation',
         },
         message: {
           type: 'string',
-          description: 'Confirmation message'
-        }
+          description: 'Confirmation message',
+        },
       },
-      required: ['success', 'evaluationId', 'message'] as string[]
+      required: ['success', 'evaluationId', 'message'] as string[],
     };
   }
 
@@ -97,13 +105,22 @@ export class SubmitEvaluationTool extends BaseAgentBuilderTool {
     evaluationService?: any,
     sessionsService?: any
   ): void {
-    super.setDependencies(toolsProviderService, agentManagementService, userToolsService, evaluationService, sessionsService);
+    super.setDependencies(
+      toolsProviderService,
+      agentManagementService,
+      userToolsService,
+      evaluationService,
+      sessionsService
+    );
     this.evaluationService = evaluationService;
   }
 
-  async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
-      const { summary, overallScore, metadata = {} } = args;
+      const { summary, overallScore, agentId, metadata = {} } = args;
 
       if (!this.evaluationService) {
         return this.createErrorResult('Evaluation service not available');
@@ -113,10 +130,10 @@ export class SubmitEvaluationTool extends BaseAgentBuilderTool {
         return this.createErrorResult('summary and overallScore are required');
       }
 
-      // Infer targetType and targetId from context
+      // Infer targetType and targetId from context or use provided agentId
       // Default to 'agent' type with the current agent ID
       const targetType = 'agent';
-      const targetId = context?.agentId || 'unknown';
+      const targetId = agentId || context?.agentId || 'unknown';
 
       // Normalize overallScore to 0-1 range
       let normalizedScore = Number(overallScore);
@@ -132,7 +149,7 @@ export class SubmitEvaluationTool extends BaseAgentBuilderTool {
         overallScore: normalizedScore,
         sessionId: context?.sessionId || metadata.sessionId,
         agentId: context?.agentId,
-        subscores: metadata.subscores || {}
+        subscores: metadata.subscores || {},
       };
 
       this.logExecution('Submitting evaluation', {
@@ -140,7 +157,7 @@ export class SubmitEvaluationTool extends BaseAgentBuilderTool {
         targetId,
         summaryLength: summary.length,
         overallScore: normalizedScore,
-        sessionId: enrichedMetadata.sessionId
+        sessionId: enrichedMetadata.sessionId,
       });
 
       // Submit evaluation to the storage service
@@ -155,12 +172,13 @@ export class SubmitEvaluationTool extends BaseAgentBuilderTool {
         success: true,
         evaluationId: evaluationEntry.id,
         message: `Evaluation submitted successfully for ${targetType} ${targetId}`,
-        evaluationEntry
+        evaluationEntry,
       };
 
-      const subscoresText = metadata.subscores && Object.keys(metadata.subscores).length > 0
-        ? `\nSubscores: ${JSON.stringify(metadata.subscores, null, 2)}`
-        : '';
+      const subscoresText =
+        metadata.subscores && Object.keys(metadata.subscores).length > 0
+          ? `\nSubscores: ${JSON.stringify(metadata.subscores, null, 2)}`
+          : '';
 
       return this.createSuccessResult(
         result,

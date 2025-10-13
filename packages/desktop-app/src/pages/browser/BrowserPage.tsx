@@ -208,11 +208,7 @@ export function BrowserPage() {
     }
 
     return profiles.filter(profile => {
-      const searchableText = [
-        profile.name,
-        profile.description,
-        ...(profile.categories || []),
-      ]
+      const searchableText = [profile.name, profile.description, ...(profile.categories || [])]
         .join(' ')
         .toLowerCase();
 
@@ -477,7 +473,7 @@ export function BrowserPage() {
         },
         {
           id: 'enhance',
-          label: 'Enhance',
+          label: 'Build',
           variant: 'secondary',
           icon: <Sparkles size={16} />,
           onClick: () => {
@@ -762,7 +758,8 @@ export function BrowserPage() {
           title={selectedProfile?.name || 'Details'}
           subtitle={
             selectedProfile
-              ? selectedProfile.description || 'Add context so teammates know when to use this profile.'
+              ? selectedProfile.description ||
+                'Add context so teammates know when to use this profile.'
               : undefined
           }
           emptyStateTitle="Select a browser profile to view details"

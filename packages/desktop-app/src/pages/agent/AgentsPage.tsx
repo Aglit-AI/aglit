@@ -1601,7 +1601,7 @@ export function AgentsPage() {
       },
       {
         id: 'enhance',
-        label: 'Enhance',
+        label: 'Build',
         variant: 'secondary',
         icon: <Sparkles size={16} />,
         onClick: () => {
