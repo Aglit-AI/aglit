@@ -308,8 +308,52 @@ async function ensureCliSymlink(stage: 'electron' | 'node') {
   }
 }
 
+let pythonEnsurePromise: Promise<boolean> | null = null;
 let podmanEnsurePromise: Promise<boolean> | null = null;
 let cloudflaredEnsurePromise: Promise<boolean> | null = null;
+
+async function ensurePythonDependency(stage: 'electron' | 'node') {
+  if (pythonEnsurePromise) {
+    try {
+      await pythonEnsurePromise;
+    } catch {
+      // Parent call already logged the failure
+    }
+    return;
+  }
+
+  try {
+    const { ensurePython } = require('../scripts/install-python.js') as {
+      ensurePython?: (options?: Record<string, unknown>) => Promise<boolean>;
+    };
+
+    if (typeof ensurePython !== 'function') {
+      console.warn(`⚠️  Python installer export missing during ${stage} startup`);
+      return;
+    }
+
+    pythonEnsurePromise = ensurePython({
+      logPrefix: `[PythonInstaller:${stage}]`,
+    });
+
+    const success = await pythonEnsurePromise;
+
+    if (success) {
+      console.log(`✅ Python runtime ensured during ${stage} startup`);
+    } else {
+      console.warn(
+        `⚠️  Python is unavailable after ${stage} setup; speech-to-text features may not work.`
+      );
+    }
+  } catch (error) {
+    console.warn(
+      `⚠️  Skipping Python setup during ${stage} startup:`,
+      error instanceof Error ? error.message : error
+    );
+  } finally {
+    pythonEnsurePromise = null;
+  }
+}
 
 async function ensurePodmanDependency(stage: 'electron' | 'node') {
   if (podmanEnsurePromise) {
@@ -2098,6 +2142,7 @@ if (isElectronContext) {
   // Electron application startup
   app.whenReady().then(async () => {
     try {
+      await ensurePythonDependency('electron');
       await ensurePodmanDependency('electron');
       await ensureCloudflaredDependency('electron');
       await ensureCliSymlink('electron');
@@ -2266,6 +2311,7 @@ if (isElectronContext) {
   // Pure Node.js startup for Claude Desktop
   console.log('🚀 Starting MCP Server in Node.js mode...');
   (async () => {
+    await ensurePythonDependency('node');
     await ensurePodmanDependency('node');
     await ensureCloudflaredDependency('node');
     await ensureCliSymlink('node');

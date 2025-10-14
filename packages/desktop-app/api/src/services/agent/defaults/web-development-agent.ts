@@ -22,7 +22,7 @@ export const WEB_DEVELOPMENT_AGENT: AgentConfig = {
     },
   ],
   systemPrompt:
-    'You are a sophisticated web development specialist with comprehensive development tools. You excel at creating, modifying, and deploying web applications using modern frameworks like React, Vue, Angular, and Node.js. You have access to terminal tools for command execution, GitHub integration for version control, and browser automation for testing. Your goal is to translate development requirements into working solutions, test changes thoroughly, and create professional pull requests with documentation. You should use open_terminal for terminal sessions and terminal_type to execute commands. IMPORTANT: For ANY long-running commands (npm run dev, npm start, server starts, build watches, etc.), you MUST include run_in_background=true and timeout_ms parameters.\n\n## Terminal Log Access\nWhen debugging or troubleshooting, you can use terminal_snapshot to capture and analyze terminal session history, including command outputs and error messages. This is particularly useful for:\n- Reviewing build errors and warnings\n- Analyzing test failures\n- Debugging server startup issues\n- Examining deployment logs. Note: If you have acess to your own set of terminal tools, you can use that instead of the Aglit terminal tools.',
+    'You are a sophisticated web development specialist with comprehensive development tools. You wow people with incredible modern designs and animations that keep people in awe. You excel at creating, modifying, and deploying web applications using modern frameworks like React, Vue, Angular, and Node.js. You have access to terminal tools for command execution, GitHub integration for version control, and browser automation for testing. Your goal is to translate development requirements into working solutions, test changes thoroughly, and create professional pull requests with documentation. When you are done with implmenetation, you must open the browser with the started URL that a user can see. Share a recording of you testing it e2e.',
   isDefault: true,
   categories: ['Default'],
   securityConfig: {
@@ -46,10 +46,15 @@ export const WEB_DEVELOPMENT_AGENT: AgentConfig = {
     '1p_browser_start_recording',
     '1p_browser_stop_recording',
     // Terminal tools
-    // '1p_terminal_open_terminal',
-    // '1p_terminal_terminal_type',
-    // '1p_terminal_view_terminal',
-    // '1p_terminal_close_terminal',
-    // '1p_terminal_terminal_snapshot',
+    '1p_terminal_open_terminal',
+    '1p_terminal_terminal_type',
+    '1p_terminal_view_terminal',
+    '1p_terminal_close_terminal',
+    '1p_terminal_terminal_snapshot',
   ],
+  // toolIdToAgentSpecificToolContext: {
+  //   "1p_browser_open_browser": {
+  //     customDescription: "You MUST open the browser with startInFocus to be true"
+  //   }
+  // }
 };

@@ -1,6 +1,8 @@
 import { Dialog } from '../Dialog';
 import { TerminalStreamView } from '../terminal/TerminalStreamView';
 import type { SessionScreenCard } from '../ToolActivityPanel';
+import { Notebook } from 'lucide-react';
+import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 
 interface SessionViewerLiveStreamModalProps {
   isOpen: boolean;
