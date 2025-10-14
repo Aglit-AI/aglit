@@ -1,42 +1,42 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import {
-  TerminalSecuritySettings,
-  UpdateTerminalProfileRequest,
+  TerminalSecuritySettings as ContainerSecuritySettings,
+  UpdateTerminalProfileRequest as UpdateContainerProfileRequest,
 } from '../../../../profile/terminal-profile-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { BaseTerminalBuilderTool } from '../base-terminal-builder-tool';
+import { BaseContainerBuilderTool } from '../base-container-builder-tool';
 
 interface UpdateArgs {
   profileId: string;
   name?: string;
   description?: string;
-  securitySettings?: TerminalSecuritySettings;
+  securitySettings?: ContainerSecuritySettings;
   settings?: Record<string, any>;
 }
 
-export class UpdateTerminalProfileTool extends BaseTerminalBuilderTool {
+export class UpdateContainerProfileTool extends BaseContainerBuilderTool {
   get id(): string {
-    return '1p_terminal_builder_update_terminal_profile';
+    return '1p_container_builder_update_container_profile';
   }
 
   get name(): string {
-    return 'Update Terminal Profile';
+    return 'Update Container Profile';
   }
 
   get description(): string {
-    return 'Modify terminal profile metadata or sandbox settings. Provide only the fields you wish to change.';
+    return 'Modify container profile metadata or sandbox settings. Provide only the fields you wish to change.';
   }
 
   get shortDescription(): string {
-    return 'Adjust terminal sandbox rules';
+    return 'Adjust container sandbox rules';
   }
 
   get categories(): string[] {
-    return ['Profiles', 'Terminal'];
+    return ['Profiles', 'Container'];
   }
 
   get providerId(): string {
-    return 'terminal-builder';
+    return 'container-builder';
   }
 
   get autoExecute(): boolean {
@@ -50,7 +50,7 @@ export class UpdateTerminalProfileTool extends BaseTerminalBuilderTool {
       properties: {
         profileId: {
           type: 'string',
-          description: 'ID of the terminal profile to update'
+          description: 'ID of the container profile to update'
         },
         name: {
           type: 'string',
@@ -62,7 +62,7 @@ export class UpdateTerminalProfileTool extends BaseTerminalBuilderTool {
         },
         securitySettings: {
           type: 'object',
-          description: 'Terminal sandbox configuration to merge into the existing profile',
+          description: 'Container sandbox configuration to merge into the existing profile',
           properties: {
             shell: { type: 'string' },
             workingDirectory: { type: 'string' },
@@ -104,7 +104,7 @@ export class UpdateTerminalProfileTool extends BaseTerminalBuilderTool {
       properties: {
         profile: {
           type: 'object',
-          description: 'Updated terminal profile serialized with ISO timestamps'
+          description: 'Updated container profile serialized with ISO timestamps'
         }
       },
       required: ['profile']
@@ -116,7 +116,7 @@ export class UpdateTerminalProfileTool extends BaseTerminalBuilderTool {
     const { profileId, name, description, securitySettings, settings } = rawArgs as UpdateArgs;
 
     if (!profileId || typeof profileId !== 'string') {
-      return this.createErrorResult('profileId is required to update a terminal profile.');
+      return this.createErrorResult('profileId is required to update a container profile.');
     }
 
     if (
@@ -129,11 +129,11 @@ export class UpdateTerminalProfileTool extends BaseTerminalBuilderTool {
     }
 
     try {
-      this.logExecution('Updating terminal profile', { profileId, hasSecuritySettings: Boolean(securitySettings) });
+      this.logExecution('Updating container profile', { profileId, hasSecuritySettings: Boolean(securitySettings) });
 
       const service = this.ensureService();
 
-      const updatePayload: UpdateTerminalProfileRequest = {};
+      const updatePayload: UpdateContainerProfileRequest = {};
 
       if (name !== undefined) {
         updatePayload.name = name;
@@ -165,11 +165,11 @@ export class UpdateTerminalProfileTool extends BaseTerminalBuilderTool {
 
       return this.createSuccessResult(
         { profile: serialized },
-        `Terminal profile updated successfully. Current state:\n\n${JSON.stringify(serialized, null, 2)}`
+        `Container profile updated successfully. Current state:\n\n${JSON.stringify(serialized, null, 2)}`
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Failed to update terminal profile: ${message}`);
+      return this.createErrorResult(`Failed to update container profile: ${message}`);
     }
   }
 }

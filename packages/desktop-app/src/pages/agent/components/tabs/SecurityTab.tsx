@@ -26,7 +26,7 @@ export function SecurityTab({
     <div className="space-y-6 py-8">
       <DetailSectionCard
         title="Sandbox Profiles"
-        description="Control which browser and terminal profiles this agent will launch with."
+        description="Control which browser and container profiles this agent will launch with."
       >
         <AgentSecurity
           agent={item}

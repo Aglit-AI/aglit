@@ -393,15 +393,15 @@ export function Sidebar({
               {!collapsed && 'Browsers'}
             </button>
             <button
-              onClick={() => onNavigate?.('terminal')}
-              className={`${navButtonClass('terminal')} hover:-translate-y-[1px]`}
-              title={collapsed ? 'Terminals' : undefined}
+              onClick={() => onNavigate?.('container')}
+              className={`${navButtonClass('container')} hover:-translate-y-[1px]`}
+              title={collapsed ? 'Containers' : undefined}
             >
               <Terminal
                 size={16}
                 className="transition-transform duration-300 group-hover:scale-110"
               />
-              {!collapsed && 'Terminals'}
+              {!collapsed && 'Containers'}
             </button>
           </nav>
 

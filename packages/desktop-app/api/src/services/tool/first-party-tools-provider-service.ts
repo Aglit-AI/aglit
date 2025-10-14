@@ -72,8 +72,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         (await import('./first-party-providers/browser-builder/browser-builder-provider'))
           .BrowserBuilderProvider,
       async () =>
-        (await import('./first-party-providers/terminal-builder/terminal-builder-provider'))
-          .TerminalBuilderProvider,
+        (await import('./first-party-providers/container-builder/container-builder-provider'))
+          .ContainerBuilderProvider,
       async () => (await import('./first-party-providers/system/system-tools')).SystemToolsProvider,
       async () => (await import('./first-party-providers/asset/asset-provider')).AssetProvider,
     ];

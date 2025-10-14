@@ -23,9 +23,13 @@ export function createSessionAssetsRouter(
   const serveAssetHandler = async (req: Request, res: Response) => {
     try {
       const { agentId, sessionId } = req.params;
-      const wildcard = req.params[0] || '';
-      const relativeSegments = wildcard
-        .split('/')
+      const rawAssetPath = (req.params as unknown as { assetPath?: string | string[] }).assetPath;
+      const assetSegmentsSource = Array.isArray(rawAssetPath)
+        ? rawAssetPath
+        : typeof rawAssetPath === 'string'
+          ? [rawAssetPath]
+          : [];
+      const relativeSegments = assetSegmentsSource
         .map(segment => decodeURIComponent(segment.trim()))
         .filter(Boolean);
 
@@ -68,7 +72,7 @@ export function createSessionAssetsRouter(
 
   baseRouter.registerRoutes([
     {
-      path: '/:agentId/:sessionId/*',
+      path: '/:agentId/:sessionId/*assetPath',
       method: 'GET',
       handler: serveAssetHandler,
       requireCSRF: false,

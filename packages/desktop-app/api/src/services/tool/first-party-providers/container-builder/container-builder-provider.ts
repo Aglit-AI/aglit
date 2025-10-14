@@ -3,10 +3,10 @@ import { inject, injectable } from 'tsyringe';
 
 import { TerminalProfileService } from '../../../profile/terminal-profile-service';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
-import { BaseTerminalBuilderTool } from './base-terminal-builder-tool';
-import { GetTerminalProfileTool } from './tools/get-terminal-profile';
-import { UpdateTerminalProfileTool } from './tools/update-terminal-profile';
-import { CreateTerminalProfileTool } from './tools/create-terminal-profile';
+import { BaseContainerBuilderTool } from './base-container-builder-tool';
+import { GetContainerProfileTool } from './tools/get-container-profile';
+import { UpdateContainerProfileTool } from './tools/update-container-profile';
+import { CreateContainerProfileTool } from './tools/create-container-profile';
 
 const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
   const normalized: ExtendedJSONSchema = {
@@ -22,38 +22,38 @@ const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & {
 };
 
 @injectable()
-export class TerminalBuilderProvider {
-  public readonly name = 'TerminalBuilder';
+export class ContainerBuilderProvider {
+  public readonly name = 'ContainerBuilder';
   public readonly requiresAuth = false;
 
-  private tools = new Map<string, BaseTerminalBuilderTool>();
+  private tools = new Map<string, BaseContainerBuilderTool>();
 
   constructor(
-    @inject('TerminalProfileService') private terminalProfileService?: TerminalProfileService,
+    @inject('TerminalProfileService') private containerProfileService?: TerminalProfileService,
   ) {
     this.registerTools([
-      GetTerminalProfileTool,
-      UpdateTerminalProfileTool,
-      CreateTerminalProfileTool,
+      GetContainerProfileTool,
+      UpdateContainerProfileTool,
+      CreateContainerProfileTool,
     ]);
   }
 
-  private registerTools(toolClasses: Array<new () => BaseTerminalBuilderTool>): void {
+  private registerTools(toolClasses: Array<new () => BaseContainerBuilderTool>): void {
     for (const ToolClass of toolClasses) {
       const toolInstance = new ToolClass();
-      toolInstance.setDependencies(this.terminalProfileService);
+      toolInstance.setDependencies(this.containerProfileService);
 
       this.tools.set(toolInstance.id, toolInstance);
       this.tools.set(toolInstance.name, toolInstance);
 
-      console.log(`✅ [TerminalBuilderProvider] Registered tool: ${toolInstance.name} (${toolInstance.id})`);
+      console.log(`✅ [ContainerBuilderProvider] Registered tool: ${toolInstance.name} (${toolInstance.id})`);
     }
   }
 
-  public updateDependencies(terminalProfileService?: TerminalProfileService): void {
-    this.terminalProfileService = terminalProfileService;
+  public updateDependencies(profileService?: TerminalProfileService): void {
+    this.containerProfileService = profileService;
     for (const tool of this.tools.values()) {
-      tool.setDependencies(terminalProfileService);
+      tool.setDependencies(profileService);
     }
   }
 
@@ -67,7 +67,7 @@ export class TerminalBuilderProvider {
       description: tool.description,
       shortDescription: (tool as any).shortDescription || tool.description,
       categories: (tool as any).categories || ['Profiles'],
-      providerId: '1p-tools',
+      providerId: 'container-builder',
       requiresAuth: false,
       inputSchema: ensureObjectSchema(tool.inputSchema),
       outputSchema: tool.outputSchema ? ensureObjectSchema(tool.outputSchema) : undefined,
@@ -83,10 +83,10 @@ export class TerminalBuilderProvider {
     const tool = this.tools.get(toolName);
 
     if (!tool) {
-      throw new Error(`Unknown terminal builder tool: ${toolName}`);
+      throw new Error(`Unknown container builder tool: ${toolName}`);
     }
 
-    tool.setDependencies(this.terminalProfileService);
+    tool.setDependencies(this.containerProfileService);
 
     return tool.execute(args, context);
   }
