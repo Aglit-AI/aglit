@@ -1,4 +1,5 @@
-import { Fragment, memo } from 'react';
+import { Fragment, memo, useEffect, useRef, useState } from 'react';
+import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 
 import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 import { Bot, ChevronDown, ChevronUp, MessageCircle, Wrench } from 'lucide-react';
@@ -319,7 +320,13 @@ const MessageItem = memo(
           </div>
 
           <div
-            className={`relative ${isCollapsed ? 'max-h-40 overflow-hidden' : shouldScrollUser ? 'max-h-40 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent' : ''}`}
+            className={`relative overflow-x-auto ${
+              isCollapsed
+                ? 'max-h-40 overflow-hidden'
+                : shouldScrollUser
+                  ? 'max-h-40 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent'
+                  : ''
+            }`}
             ref={node => {
               if (shouldScrollUser && node) {
                 requestAnimationFrame(() => {
@@ -395,6 +402,23 @@ export function SessionViewerTimeline({
   formatTimestamp,
   isStreaming,
 }: SessionViewerTimelineProps) {
+  const virtuosoRef = useRef<VirtuosoHandle>(null);
+  const [isAtBottom, setIsAtBottom] = useState(true);
+
+  useEffect(() => {
+    if (!items.length || !virtuosoRef.current) {
+      return;
+    }
+
+    if (isAtBottom) {
+      virtuosoRef.current.scrollToIndex({
+        index: items.length - 1,
+        behavior: 'auto',
+        align: 'end',
+      });
+    }
+  }, [items.length, isStreaming, isAtBottom]);
+
   const renderTimelineItem = (item: SessionTimelineItem, index: number): JSX.Element | null => {
     if (item.type === 'message') {
       return (
@@ -425,20 +449,16 @@ export function SessionViewerTimeline({
     const rawResultData = (fullToolData && typeof fullToolData === 'object'
       ? (fullToolData as any).response
       : undefined) ?? execution.result;
-    const previewText = useMemo(() => getToolResultText(rawResultData), [rawResultData]);
+    const previewText = getToolResultText(rawResultData);
     const toolContentItems = getToolResultContentItems(rawResultData);
-    const previewContentItems = useMemo(
-      () => (toolContentItems.length > 0 ? [toolContentItems[toolContentItems.length - 1]] : toolContentItems),
-      [toolContentItems]
-    );
+    const previewContentItems =
+      toolContentItems.length > 0
+        ? [toolContentItems[toolContentItems.length - 1]]
+        : toolContentItems;
     const resultPreview = previewText;
-    const previewBrowserItems = useMemo(
-      () =>
-        previewContentItems.filter(
-          (contentItem: any) =>
-            contentItem && typeof contentItem === 'object' && contentItem.type !== 'text'
-        ),
-      [previewContentItems]
+    const previewBrowserItems = previewContentItems.filter(
+      (contentItem: any) =>
+        contentItem && typeof contentItem === 'object' && contentItem.type !== 'text'
     );
     const browserContentBlock =
       isBrowserExecution && previewBrowserItems.length > 0
@@ -741,15 +761,22 @@ export function SessionViewerTimeline({
 
   return (
     <Fragment>
-      <div>
-        {items.map((item, index) => {
-          const itemKey =
-            item.type === 'message'
-              ? `message-${index}-${item.timestamp.getTime()}`
-              : `tool-${index}-${item.timestamp.getTime()}`;
-          return <div key={itemKey}>{renderTimelineItem(item, index)}</div>;
-        })}
-      </div>
+      <Virtuoso
+        ref={virtuosoRef}
+        style={{ height: '100%' }}
+        className="session-timeline-virtuoso"
+        data={items}
+        overscan={256}
+        atBottomStateChange={setIsAtBottom}
+        followOutput={isAtBottom ? 'smooth' : false}
+        initialTopMostItemIndex={Math.max(items.length - 1, 0)}
+        computeItemKey={(index, item) =>
+          item.type === 'message'
+            ? `message-${session.id}-${index}-${item.timestamp.getTime()}`
+            : `tool-${session.id}-${index}-${item.timestamp.getTime()}`
+        }
+        itemContent={(index, item) => renderTimelineItem(item, index)}
+      />
 
       {isStreaming && !pendingToolApproval && (
         <div className="flex justify-start mt-4">

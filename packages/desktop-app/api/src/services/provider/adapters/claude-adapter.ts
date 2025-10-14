@@ -5,6 +5,7 @@ import {
   CONTAINER_CLAUDE_CONFIG_PATH,
   CONTAINER_CLAUDE_HOME_DIR,
   CONTAINER_CLAUDE_USER,
+  CONTAINER_CLAUDE_USER_HOME_DIR,
 } from '../../core/container-paths';
 import { execSync, execFileSync } from 'child_process';
 import * as fs from 'fs';
@@ -141,6 +142,8 @@ class ClaudeCredentialManager {
       );
     }
 
+    this.ensureSupportDirectories(runtime, containerId);
+
     let exportedCredentials: Record<string, any> | null = null;
 
     // On macOS, extract from Keychain and copy config files
@@ -177,6 +180,51 @@ class ClaudeCredentialManager {
    * Extract credentials from macOS Keychain and create .claude.json in container
    * This handles Claude CLI 2.x which stores credentials in macOS Keychain on the host
    */
+  private ensureSupportDirectories(runtime: 'podman' | 'docker', containerId: string): void {
+    const supportDirs = [
+      {
+        path: path.posix.join(CONTAINER_CLAUDE_USER_HOME_DIR, '.aglit-ai'),
+        owner: CLAUDE_OWNER,
+        mode: '700'
+      },
+      {
+        path: path.posix.join(CONTAINER_CLAUDE_USER_HOME_DIR, '.aglit-ai', 'agent-versions'),
+        owner: CLAUDE_OWNER,
+        mode: '700'
+      },
+      {
+        path: path.posix.join(CONTAINER_CLAUDE_USER_HOME_DIR, '.aglit-ai', 'python-venvs'),
+        owner: CLAUDE_OWNER,
+        mode: '700'
+      },
+      {
+        path: '/opt/homebrew/Cellar/python@3.13/3.13.7/Frameworks/Python.framework/Versions/3.13/bin',
+        owner: 'root:root',
+        mode: '755'
+      }
+    ];
+
+    const scriptParts: string[] = [
+      'set -e',
+      'umask 077'
+    ];
+
+    for (const entry of supportDirs) {
+      const commands = [
+        `mkdir -p ${shellQuote(entry.path)}`
+      ];
+      if (entry.owner) {
+        commands.push(`chown ${entry.owner} ${shellQuote(entry.path)} || true`);
+      }
+      if (entry.mode) {
+        commands.push(`chmod ${entry.mode} ${shellQuote(entry.path)} || true`);
+      }
+      scriptParts.push(commands.join(' && '));
+    }
+
+    runRootScript(runtime, containerId, scriptParts.join(' && '));
+  }
+
   private async copyMacOSKeychainCredentials(
     runtime: 'podman' | 'docker',
     containerId: string

@@ -142,7 +142,7 @@ export class PodmanContainerBackend implements ContainerBackend {
   private startPromise: Promise<void> | null = null;
   private readonly codexHomeDir = path.join(os.homedir(), '.codex');
   private readonly customImage = 'aglit-alpine:latest';
-  private containerMemoryLimitMb = 256;
+  private containerMemoryLimitMb = 1024;
   private containerCpuLimit = 0.5;
   private readonly hostUid = typeof process.getuid === 'function' ? process.getuid() : 1000;
   private readonly hostGid = typeof process.getgid === 'function' ? process.getgid() : 1000;
