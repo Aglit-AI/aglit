@@ -22,7 +22,7 @@ import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { MCPTool } from '../../types/toolTypes';
 import { getAssetPath } from '../../utils/assets';
 import { dedupeToolExecutions } from '../../utils/toolExecutionUtils';
-import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
+import { resolveSessionAssetSrc, buildSessionAssetUrl as convertSessionAssetUri } from '../../utils/sessionAssetUtils';
 import type { BuilderHighlight } from '../LiveTestPanel';
 import { SessionScreenCard, SessionScreenMedia } from '../ToolActivityPanel';
 import { SessionFollowUpPanel } from './SessionFollowUpPanel';
@@ -88,6 +88,13 @@ const formatSessionAssetLabel = (
     typeof meta?.['screenshotPath'] === 'string' ? (meta.screenshotPath as string) : null,
     typeof meta?.['fileUri'] === 'string' ? (meta.fileUri as string) : null,
   ];
+  for (const candidate of sessionAssetCandidates) {
+    const relative = convertSessionAssetUri(candidate ?? undefined);
+    if (relative) {
+      return relative;
+    }
+  }
+
   const resolved = resolveSessionAssetSrc(sessionAssetCandidates);
   if (resolved) {
     return resolved;
@@ -1541,9 +1548,9 @@ export function SessionViewerDialog({
 
           {onSendFollowUp && onFollowUpMessageChange ? (
             <SessionFollowUpPanel
-              providerOptions={followUpProviderOptions}
-              currentProvider={followUpProvider}
-              onProviderChange={onFollowUpProviderChange}
+            providerOptions={followUpProviderOptions}
+            currentProvider={followUpProvider}
+            onProviderChange={inlineMode ? undefined : onFollowUpProviderChange}
               isSending={Boolean(isSendingFollowUp)}
               isStreaming={Boolean(isStreaming)}
               showUnsafeWarning={Boolean(showUnsafeMessageWarning)}

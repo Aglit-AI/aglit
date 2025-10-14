@@ -117,7 +117,8 @@ export async function streamProviderInvocation(
     }
   }
 
-  notifyStart(generateStreamId('http'));
+  const streamId = generateStreamId('http');
+  notifyStart(streamId);
 
   try {
     // Include API key if available (for published chat pages)
@@ -132,7 +133,7 @@ export async function streamProviderInvocation(
         Accept: 'text/event-stream',
         ...(apiKey ? { 'x-api-key': apiKey } : {}),
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, streamId }),
       signal: controller.signal,
     });
 
