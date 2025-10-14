@@ -54,6 +54,7 @@ export { OAuthCredentialService } from './services/remote/oauth-credential-servi
 export { SessionsService } from './services/sessions-service';
 export { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';
 export { TaskService } from './services/task/task-service';
+export { TaskSchedulerService } from './services/task/task-scheduler-service';
 export { OAuthManager } from './services/tool/auth/oauth-manager';
 export { BrowserProvider } from './services/tool/first-party-providers/browser/browser-provider';
 export { LocalToolsProviderService } from './services/tool/local-tools-provider-service';

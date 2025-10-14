@@ -166,7 +166,7 @@ function buildTextMessageWorkflow(timestamp: string): Task {
     description:
       'Every 30 minutes check for unread Messages conversations. When new messages exist, draft a possible response with the Executive Assistant.',
     categories: ['Messaging', 'Automation'],
-    status: 'active',
+    status: 'paused',
     trigger: thirtyMinuteTrigger(),
     sequence: {
       nodes: textMessageNodes,
@@ -332,7 +332,7 @@ function buildLinkedInRecruiterWorkflow(timestamp: string): Task {
     description:
       'Every 30 minutes scan unread emails for recruiter outreach and produce a polite decline draft.',
     categories: ['Email', 'Recruiting', 'Automation'],
-    status: 'active',
+    status: 'paused',
     trigger: thirtyMinuteTrigger(),
     sequence: {
       nodes: linkedInNodes,

@@ -1,5 +1,6 @@
 import { exec } from 'child_process';
 import * as fs from 'fs';
+import * as net from 'net';
 import { Browser, BrowserContext, chromium, Page } from 'playwright';
 import { promisify } from 'util';
 import { BrowserProfile, BrowserProfileService } from '../../../profile/browser-profile-service';
@@ -20,7 +21,7 @@ export class BrowserSessionManager {
 
   // Remote debugging configuration (shift away from Electron's default debugging port)
   private static readonly REMOTE_DEBUG_PORT = 9422;
-  private static readonly REMOTE_DEBUG_URL = `http://localhost:${BrowserSessionManager.REMOTE_DEBUG_PORT}`;
+  private static readonly MAX_DEBUG_PORT = 65535;
 
   /**
    * Check if a domain is allowed based on allowedOrigins patterns
@@ -128,12 +129,83 @@ export class BrowserSessionManager {
 
   // Port management for concurrent browser instances
   private static nextAvailablePort = BrowserSessionManager.REMOTE_DEBUG_PORT;
+  private static readonly activeDebuggingPorts: Set<number> = new Set();
+  private static portLock: Promise<void> = Promise.resolve();
   private sessionPorts: Map<string, number> = new Map();
 
-  private getNextDebuggingPort(): number {
-    const port = BrowserSessionManager.nextAvailablePort;
-    BrowserSessionManager.nextAvailablePort++;
-    return port;
+  private async acquireDebuggingPort(sessionId: string): Promise<number> {
+    return BrowserSessionManager.runWithPortLock(async () => {
+      let port = BrowserSessionManager.nextAvailablePort;
+      const maxAttempts =
+        BrowserSessionManager.MAX_DEBUG_PORT - BrowserSessionManager.REMOTE_DEBUG_PORT + 1;
+
+      for (let attempts = 0; attempts < maxAttempts; attempts++) {
+        if (port > BrowserSessionManager.MAX_DEBUG_PORT) {
+          port = BrowserSessionManager.REMOTE_DEBUG_PORT;
+        }
+
+        if (BrowserSessionManager.activeDebuggingPorts.has(port)) {
+          port++;
+          continue;
+        }
+
+        if (!(await this.isPortAvailable(port))) {
+          port++;
+          continue;
+        }
+
+        BrowserSessionManager.activeDebuggingPorts.add(port);
+        BrowserSessionManager.nextAvailablePort = port + 1;
+        this.sessionPorts.set(sessionId, port);
+        return port;
+      }
+
+      throw new Error('No available debugging ports found for browser session');
+    });
+  }
+
+  private static async runWithPortLock<T>(fn: () => Promise<T>): Promise<T> {
+    let release!: () => void;
+    const waitForRelease = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const previousLock = BrowserSessionManager.portLock;
+    BrowserSessionManager.portLock = previousLock.then(() => waitForRelease);
+    await previousLock;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+
+  private async isPortAvailable(port: number): Promise<boolean> {
+    return new Promise(resolve => {
+      const server = net.createServer();
+      server.unref();
+      server.once('error', () => resolve(false));
+      server.once('listening', () => {
+        server.close(() => resolve(true));
+      });
+      server.listen(port, '127.0.0.1');
+    });
+  }
+
+  private releaseDebuggingPort(sessionId: string): void {
+    const port = this.sessionPorts.get(sessionId);
+    if (port === undefined) {
+      return;
+    }
+
+    BrowserSessionManager.activeDebuggingPorts.delete(port);
+    this.sessionPorts.delete(sessionId);
+
+    if (port < BrowserSessionManager.nextAvailablePort) {
+      BrowserSessionManager.nextAvailablePort = Math.max(
+        port,
+        BrowserSessionManager.REMOTE_DEBUG_PORT
+      );
+    }
   }
 
   private getSessionProfilePath(sessionId: string, profileMode: 'existing' | 'dedicated' | 'isolated', agentId?: string): string {
@@ -206,8 +278,7 @@ export class BrowserSessionManager {
     }
 
     // Allocate unique debugging port for this session
-    const debuggingPort = this.getNextDebuggingPort();
-    this.sessionPorts.set(sessionId, debuggingPort);
+    const debuggingPort = await this.acquireDebuggingPort(sessionId);
     console.log(`🔢 [BrowserSessionManager] Allocated debugging port ${debuggingPort} for session: ${sessionId}`);
 
     // Prepare session-specific profile directory
@@ -312,7 +383,7 @@ export class BrowserSessionManager {
     } catch (error) {
       console.error(`❌ [BrowserSessionManager] Failed to create concurrent browser session: ${error}`);
       // Clean up allocated port on failure
-      this.sessionPorts.delete(sessionId);
+      this.releaseDebuggingPort(sessionId);
       throw error;
     }
   }
@@ -560,7 +631,6 @@ export class BrowserSessionManager {
 
         // Clean up session resources
         this.sessions.delete(sessionId);
-        this.sessionPorts.delete(sessionId);
 
         // Clean up session profile directory using agentId from session
         const agentId = session.agentId || 'default';
@@ -588,7 +658,11 @@ export class BrowserSessionManager {
         console.log(`🔄 [BrowserSessionManager] Closed concurrent session: ${sessionId}`);
       } catch (error) {
         console.warn(`⚠️ [BrowserSessionManager] Error closing session ${sessionId}: ${error}`);
+      } finally {
+        this.releaseDebuggingPort(sessionId);
       }
+    } else {
+      console.warn(`⚠️ [BrowserSessionManager] Session not found: ${sessionId}`);
     }
   }
 
@@ -597,6 +671,8 @@ export class BrowserSessionManager {
     await Promise.all(sessionIds.map(id => this.closeSession(id)));
 
     // Reset port counter for clean slate
+    BrowserSessionManager.activeDebuggingPorts.clear();
+    this.sessionPorts.clear();
     BrowserSessionManager.nextAvailablePort = BrowserSessionManager.REMOTE_DEBUG_PORT;
     console.log(`🔄 [BrowserSessionManager] All concurrent sessions closed, port counter reset`);
   }

@@ -5,16 +5,12 @@ import {
   Code,
   Copy,
   FileText,
-  Globe,
   History,
   MessageSquare,
   Play,
   Settings,
-  Shield,
   SlidersHorizontal,
-  Terminal,
   Trash2,
-  Zap,
 } from 'lucide-react';
 
 import { DetailSectionCard } from '../../components/DetailSectionCard';
@@ -84,6 +80,27 @@ const deriveToolName = (providerId: string | undefined, displayName: string) => 
   return `${providerSegment}:${displayName}`;
 };
 
+const normalizeTagLabel = (label: string, fallbackIndex: number) => {
+  const trimmed = label.trim();
+  if (!trimmed) {
+    return {
+      id: `tag-${fallbackIndex}`,
+      name: label,
+    };
+  }
+
+  const slug = trimmed
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .trim()
+    .replace(/\s+/g, '-');
+
+  return {
+    id: slug ? `tag-${slug}` : `tag-${fallbackIndex}`,
+    name: trimmed,
+  };
+};
+
 const createExtendedTool = (
   tool: ToolListItem,
   overrides: Partial<Omit<ExtendedToolListItem, 'id'>> = {},
@@ -94,6 +111,46 @@ const createExtendedTool = (
   const createdAt = overrides.createdAt ?? (tool as any).createdAt ?? fallbackCreatedAt;
   const description = overrides.description ?? tool.description;
 
+  const rawTags =
+    overrides.tags ?? (overrides as any).tags ?? (tool as any).tags ?? undefined;
+  const normalizedTags = Array.isArray(rawTags) && rawTags.length > 0
+    ? rawTags
+        .map((tag, index) => {
+          if (typeof tag === 'string') {
+            return normalizeTagLabel(tag, index);
+          }
+          if (!tag?.name) {
+            return null;
+          }
+          return {
+            id: tag.id || normalizeTagLabel(tag.name, index).id,
+            name: tag.name,
+            color: tag.color,
+          };
+        })
+        .filter((tag): tag is { id: string; name: string; color?: string } => Boolean(tag))
+    : ((overrides.categories ?? tool.categories) ?? [])
+        .filter((category): category is string => Boolean(category && category.trim()))
+        .map((category, index) => normalizeTagLabel(category, index));
+
+  const tagsWithFallback =
+    normalizedTags.length > 0
+      ? normalizedTags
+      : (() => {
+          const labels: string[] = [];
+          if (tool.type) {
+            const prettyType = tool.type.charAt(0).toUpperCase() + tool.type.slice(1);
+            labels.push(prettyType);
+          }
+          if (labels.length === 0 && providerId) {
+            const providerLabel = providerId.includes(':')
+              ? providerId.split(':').pop() ?? providerId
+              : providerId;
+            labels.push(providerLabel);
+          }
+          return labels.map((label, index) => normalizeTagLabel(label, index));
+        })();
+
   const merged: ExtendedToolListItem = {
     ...tool,
     ...overrides,
@@ -103,7 +160,7 @@ const createExtendedTool = (
     name: displayName,
     description,
     createdAt,
-    tags: overrides.tags ?? (overrides as any).tags ?? (tool as any).tags ?? [],
+    tags: tagsWithFallback,
   } as ExtendedToolListItem;
 
   return merged;
@@ -398,28 +455,6 @@ const FeedbackTabContent = React.memo(({ item }: { item: ExtendedToolListItem })
   <ToolFeedback toolId={item.id} toolName={item.displayName || item.name} />
 ));
 FeedbackTabContent.displayName = 'FeedbackTabContent';
-
-const getToolIcon = (tool: ToolListItem) => {
-  if (
-    tool.type === 'browser' ||
-    tool.categories?.includes('Browser') ||
-    tool.providerId?.includes('browser')
-  )
-    return <Globe className="w-5 h-5 text-green-600" aria-hidden="true" />;
-  if (
-    tool.categories?.some(category => ['Container', 'Terminal'].includes(category)) ||
-    tool.providerId?.includes('container') ||
-    tool.providerId?.includes('terminal')
-  )
-    return <Terminal className="w-5 h-5 text-green-600" aria-hidden="true" />;
-  if (tool.providerId?.includes('google'))
-    return <Globe className="w-5 h-5 text-blue-600" aria-hidden="true" />;
-  if (tool.categories?.includes('System'))
-    return <Shield className="w-5 h-5 text-purple-600" aria-hidden="true" />;
-  if (tool.categories?.includes('Agent'))
-    return <Zap className="w-5 h-5 text-yellow-600" aria-hidden="true" />;
-  return <Code className="w-5 h-5 text-blue-600" aria-hidden="true" />;
-};
 
 const getProviderName = (tool: ToolListItem) => {
   // Return the first category, or a reasonable default
@@ -1709,12 +1744,21 @@ export function ToolsPage() {
     ];
   }, [selectedTool, detailsFormData, setDetailsFormData, formState, handleFieldChange]);
 
-  // Custom list item renderer - Memoized for performance
+  // Custom list item renderer that mirrors task card layout without icons
   const renderListItem = React.useCallback(
     (item: ExtendedToolListItem, isSelected: boolean, onClick: () => void) => {
       const displayLabel =
         isSelected && formState ? formState.name || 'Untitled Tool' : item.displayName || item.name;
-      const displayDescription = isSelected && formState ? formState.description : item.description;
+      const displayDescription =
+        isSelected && formState ? formState.description : item.description;
+
+      const tags = Array.isArray(item.tags)
+        ? item.tags.map((tag, index) =>
+            typeof tag === 'string'
+              ? { id: `tag-${index}-${tag}`, name: tag }
+              : { id: tag.id ?? `tag-${index}-${tag.name}`, name: tag.name, color: tag.color }
+          )
+        : [];
 
       return (
         <div
@@ -1725,26 +1769,42 @@ export function ToolsPage() {
           }`}
           onClick={onClick}
         >
-          <div className="flex items-start gap-3 w-full">
+          <div className="flex flex-col gap-2">
+            <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
+              {displayLabel}
+            </div>
             <div
-              className={`p-2 rounded-lg flex-shrink-0 ${
-                isSelected
-                  ? 'bg-white/15 text-white'
-                  : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
+              className={`text-xs leading-relaxed line-clamp-2 ${
+                isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
               }`}
             >
-              {getToolIcon(item)}
+              {displayDescription || 'No description available'}
             </div>
-            <div className="flex-1 min-w-0">
-              <div className={`font-medium ${isSelected ? 'text-white' : ''}`}>{displayLabel}</div>
-              <div
-                className={`text-xs line-clamp-2 text-neutral-500  wrap ${
-                  isSelected ? 'text-white' : ''
-                }`}
-              >
-                {displayDescription || 'No description available'}
+            {tags.length > 0 && (
+              <div className="flex items-center gap-1 overflow-hidden flex-nowrap">
+                {tags.slice(0, 2).map(tag => (
+                  <span
+                    key={tag.id}
+                    className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${
+                      isSelected
+                        ? 'bg-white/20 text-white'
+                        : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300'
+                    }`}
+                  >
+                    {tag.name}
+                  </span>
+                ))}
+                {tags.length > 2 && (
+                  <span
+                    className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${
+                      isSelected ? 'bg-white/20 text-white' : 'bg-slate-900/50 text-slate-100'
+                    }`}
+                  >
+                    +{tags.length - 2}
+                  </span>
+                )}
               </div>
-            </div>
+            )}
           </div>
         </div>
       );
