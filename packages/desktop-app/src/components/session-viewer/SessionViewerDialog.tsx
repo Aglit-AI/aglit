@@ -1426,6 +1426,41 @@ export function SessionViewerDialog({
               </div>
             )}
 
+            {!showSidebar ? (
+              <div className="rounded-2xl border border-slate-700 bg-slate-900/90 shadow-2xl p-4">
+                <div className="mb-3 flex items-center justify-between">
+                  <h3 className="text-sm font-semibold uppercase tracking-wide text-sky-300">
+                    Live Stream
+                  </h3>
+                  {liveStreamScreens.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenLiveStream(liveStreamScreens[0]?.streamId)}
+                      className="text-xs text-sky-300 underline underline-offset-2"
+                    >
+                      Open Latest
+                    </button>
+                  ) : null}
+                </div>
+                {liveStreamScreens.length > 0 ? (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {liveStreamScreens.map(stream => (
+                      <SessionLiveStreamPreview
+                        key={stream.id}
+                        stream={stream}
+                        onOpen={handleOpenLiveStream}
+                        onClose={handleCloseLiveStream}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-slate-700/70 bg-slate-900/60 p-4 text-center text-sm text-slate-400">
+                    Live streams will appear here once browser or terminal activity starts.
+                  </div>
+                )}
+              </div>
+            ) : null}
+
             {session ? (
               <div className="flex-1 min-h-0 flex flex-col">
                 <SessionViewerTimeline

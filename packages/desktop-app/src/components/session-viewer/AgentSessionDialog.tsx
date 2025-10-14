@@ -119,6 +119,16 @@ interface ParsedFrameMedia {
   updatedAt: number;
 }
 
+interface PersistedStreamSnapshotPayload {
+  kind: 'image' | 'video' | 'text';
+  src?: string | null;
+  mimeType?: string | null;
+  text?: string | null;
+  format?: 'plain' | 'ansi' | 'markdown';
+  label?: string | null;
+  updatedAt?: number | null;
+}
+
 const parseBrowserStreamFrame = (payload: any): ParsedFrameMedia | null => {
   const rawFrame =
     typeof payload?.frame === 'string'
@@ -463,6 +473,13 @@ interface ToolStreamUpdateParams {
   updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => void;
   markSessionActive: (sessionId: string, metadata?: ActiveSessionMetadata) => void;
   setShowStreamsPanel?: (value: boolean) => void;
+  allowTerminalStreaming?: boolean;
+}
+
+interface ToolStreamUpdateResult {
+  streamId: string;
+  entry: LiveStreamEntry;
+  isTerminalStream: boolean;
 }
 
 const appendToolStreamUpdate = ({
@@ -474,9 +491,10 @@ const appendToolStreamUpdate = ({
   updateLiveStream,
   markSessionActive,
   setShowStreamsPanel,
-}: ToolStreamUpdateParams): boolean => {
+  allowTerminalStreaming,
+}: ToolStreamUpdateParams): ToolStreamUpdateResult | null => {
   if (!sessionId || !payload) {
-    return false;
+    return null;
   }
 
   const toolName =
@@ -489,6 +507,11 @@ const appendToolStreamUpdate = ({
   const storeState = useSessionStreamingStore.getState();
   const existing = storeState.liveStreams[sessionId]?.[streamId];
   const activeEntry = storeState.activeSessions[sessionId];
+  const isTerminalStream = canStream;
+
+  if (isTerminalStream && allowTerminalStreaming === false) {
+    return null;
+  }
 
   if (canStream) {
     const sessionStreams = storeState.liveStreams[sessionId];
@@ -506,7 +529,7 @@ const appendToolStreamUpdate = ({
   }
 
   if (!canStream && !existing) {
-    return false;
+    return null;
   }
 
   const friendlyName = formatToolDisplayName(toolName);
@@ -567,7 +590,7 @@ const appendToolStreamUpdate = ({
   const cleanedSegments = segments.filter(Boolean);
   const segmentText = cleanedSegments.length > 0 ? cleanedSegments.join('\n') : '';
   if (!segmentText && !existingText) {
-    return false;
+    return null;
   }
 
   const mergedText = limitTextLength(
@@ -581,7 +604,7 @@ const appendToolStreamUpdate = ({
   const ensurePanelVisible =
     typeof setShowStreamsPanel === 'function' ? setShowStreamsPanel : () => {};
 
-  updateLiveStream(sessionId, {
+  const mergedEntry: LiveStreamEntry = {
     streamId,
     title: canStream ? TERMINAL_STREAM_DEFAULT_LABEL : friendlyName,
     media: {
@@ -593,7 +616,9 @@ const appendToolStreamUpdate = ({
     updatedAt,
     toolName: canStream ? 'terminal' : toolName || friendlyName,
     status,
-  });
+  };
+
+  updateLiveStream(sessionId, mergedEntry);
 
   if (status === 'running') {
     markSessionActive(sessionId, {
@@ -609,7 +634,13 @@ const appendToolStreamUpdate = ({
 
   ensurePanelVisible(true);
 
-  return true;
+  return isTerminalStream
+    ? {
+        streamId,
+        entry: mergedEntry,
+        isTerminalStream: true,
+      }
+    : null;
 };
 
 const getToolResultContentItemsForPreview = (result: any): any[] => {
@@ -1126,6 +1157,7 @@ interface AgentQuickTestModalProps {
   streamPreferences: {
     browser: boolean;
     desktop: boolean;
+    terminal: boolean;
   };
 }
 
@@ -1148,7 +1180,11 @@ function AgentQuickTestModal({
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastStreamSessionIdRef = useRef<string | null>(null);
   const lastAppliedInitialMessageRef = useRef('');
-  const { browser: browserStreamingEnabled, desktop: desktopStreamingEnabled } = streamPreferences;
+  const {
+    browser: browserStreamingEnabled,
+    desktop: desktopStreamingEnabled,
+    terminal: terminalStreamingEnabled,
+  } = streamPreferences;
 
   // Session streaming store hooks
   const markSessionActive = useSessionStreamingStore(state => state.markActive);
@@ -1459,6 +1495,7 @@ function AgentQuickTestModal({
             phase: 'start',
             updateLiveStream,
             markSessionActive,
+            allowTerminalStreaming: terminalStreamingEnabled,
           });
         }
         return;
@@ -1485,6 +1522,7 @@ function AgentQuickTestModal({
             result: payload.result ?? payload.fullToolData ?? payload,
             updateLiveStream,
             markSessionActive,
+            allowTerminalStreaming: terminalStreamingEnabled,
           });
           }
           const textSummary = extractTextFromToolEvent(payload);
@@ -1511,6 +1549,7 @@ function AgentQuickTestModal({
             errorText: message,
             updateLiveStream,
             markSessionActive,
+            allowTerminalStreaming: terminalStreamingEnabled,
           });
           }
         }
@@ -1581,6 +1620,7 @@ function AgentQuickTestModal({
     provider,
     browserStreamingEnabled,
     desktopStreamingEnabled,
+    terminalStreamingEnabled,
     clearLiveStream,
     markSessionActive,
     setShowStreamsPanel,
@@ -1849,6 +1889,11 @@ interface AgentSessionDialogProps {
   allowSessionActions?: boolean;
   headerVariant?: 'default' | 'compact';
   inlineModeOverride?: boolean;
+  streamPreferencesOverride?: {
+    browser?: boolean;
+    desktop?: boolean;
+    terminal?: boolean;
+  };
 }
 
 export function AgentSessionDialog({
@@ -1867,6 +1912,7 @@ export function AgentSessionDialog({
   allowSessionActions,
   headerVariant,
   inlineModeOverride,
+  streamPreferencesOverride,
 }: AgentSessionDialogProps) {
   const [message, setMessage] = useState(() =>
     shouldPrefillInitialMessage ? initialMessage || '' : ''
@@ -1933,14 +1979,38 @@ export function AgentSessionDialog({
     version: number;
     timestamp: number;
   } | null>(null);
-  const streamPreferences = useMemo(
-    () => ({ browser: true, desktop: false }),
-    []
-  );
+  const streamPreferences = useMemo(() => {
+    const defaults = { browser: true, desktop: false, terminal: true };
+    if (!streamPreferencesOverride) {
+      return defaults;
+    }
+    return {
+      browser:
+        typeof streamPreferencesOverride.browser === 'boolean'
+          ? streamPreferencesOverride.browser
+          : defaults.browser,
+      desktop:
+        typeof streamPreferencesOverride.desktop === 'boolean'
+          ? streamPreferencesOverride.desktop
+          : defaults.desktop,
+      terminal:
+        typeof streamPreferencesOverride.terminal === 'boolean'
+          ? streamPreferencesOverride.terminal
+          : defaults.terminal,
+    };
+  }, [streamPreferencesOverride]);
 
   const { info, error: showError } = useToast();
   const agents = useAgentStore(state => state.agents);
   const agent = agents.find(a => a.id === agentId);
+  const isPublicChatMode = useMemo(
+    () => typeof window !== 'undefined' && Boolean((window as any).__PUBLIC_CHAT_MODE__),
+    []
+  );
+  const shouldPersistSnapshots = useMemo(
+    () => !isPublicChatMode && Boolean(agent?.remoteChatEnabled),
+    [isPublicChatMode, agent?.remoteChatEnabled]
+  );
   const registerDelegation = useDelegationStore(state => state.registerDelegation);
   const attachDelegationChild = useDelegationStore(state => state.attachChild);
   const completeDelegation = useDelegationStore(state => state.markCompleted);
@@ -1986,6 +2056,74 @@ export function AgentSessionDialog({
       });
     },
     [updateLiveStream]
+  );
+
+  const persistChatSnapshots = useCallback(
+    async (updates: {
+      browserSnapshot?: PersistedStreamSnapshotPayload | null;
+      terminalSnapshot?: PersistedStreamSnapshotPayload | null;
+    }) => {
+      if (!shouldPersistSnapshots || !agentId) {
+        return;
+      }
+
+      try {
+        await api.call<{ success: boolean }>({
+          method: 'POST',
+          path: `/remote-access/agent/${agentId}/snapshots`,
+          body: updates,
+        });
+      } catch (error) {
+        console.warn('⚠️ [AgentSessionDialog] Failed to persist remote chat snapshots:', error);
+      }
+    },
+    [agentId, shouldPersistSnapshots]
+  );
+
+  const buildSnapshotFromMedia = useCallback(
+    (
+      media: StoreLiveStreamMedia | null | undefined,
+      updatedAt: number,
+      formatHint?: string | null
+    ): PersistedStreamSnapshotPayload | null => {
+      const normalizeFormat = (formatValue?: string | null) =>
+        formatValue === 'ansi' || formatValue === 'markdown' || formatValue === 'plain'
+          ? formatValue
+          : undefined;
+
+      if (!media) {
+        return null;
+      }
+
+      if (media.kind === 'text') {
+        if (!media.text) {
+          return null;
+        }
+        return {
+          kind: 'text',
+          text: media.text,
+          format: media.format ?? normalizeFormat(formatHint) ?? 'plain',
+          label: media.label ?? null,
+          updatedAt,
+        };
+      }
+
+      if (media.kind === 'image' || media.kind === 'video') {
+        if (!media.src) {
+          return null;
+        }
+        return {
+          kind: media.kind,
+          src: media.src,
+          mimeType: media.mimeType ?? null,
+          label: media.label ?? null,
+          updatedAt,
+        };
+      }
+
+      return null;
+    },
+    []
   );
 
   const handleCloseStoredStream = useCallback(
@@ -3732,6 +3870,9 @@ const handleLaunchEvaluationSession = useCallback(() => {
               const existingStreams = storeState.liveStreams[sessionKey];
               if (existingStreams) {
                 const now = Date.now();
+                let snapshotToPersist: PersistedStreamSnapshotPayload | null = null;
+                const browserStreamId = getBrowserStreamId(sessionKey);
+
                 for (const existing of Object.values(existingStreams)) {
                   updateLiveStream(sessionKey, {
                     streamId: existing.streamId,
@@ -3742,6 +3883,14 @@ const handleLaunchEvaluationSession = useCallback(() => {
                     format: existing.format,
                     status: 'ended',
                   });
+
+                  if (!snapshotToPersist && existing.streamId === browserStreamId) {
+                    snapshotToPersist = buildSnapshotFromMedia(existing.media, now, existing.format);
+                  }
+                }
+
+                if (snapshotToPersist) {
+                  persistChatSnapshots({ browserSnapshot: snapshotToPersist });
                 }
               }
               markSessionActive(sessionKey, {
@@ -4555,6 +4704,7 @@ const handleLaunchEvaluationSession = useCallback(() => {
                 phase: 'start',
                 updateLiveStream,
                 markSessionActive,
+                allowTerminalStreaming: streamPreferences.terminal,
               });
             }
             setCurrentSession(prev => {
@@ -4750,14 +4900,25 @@ const handleLaunchEvaluationSession = useCallback(() => {
               trackedSessionId || streamedSessionId || sessionToUse
             );
             if (toolStreamSessionId) {
-              appendToolStreamUpdate({
+              const streamUpdate = appendToolStreamUpdate({
                 sessionId: toolStreamSessionId,
                 payload: event.data,
                 phase: 'complete',
                 result: event.data.result ?? event.data.fullToolData ?? event.data,
                 updateLiveStream,
                 markSessionActive,
+                allowTerminalStreaming: streamPreferences.terminal,
               });
+              if (streamUpdate && streamUpdate.isTerminalStream) {
+                const snapshot = buildSnapshotFromMedia(
+                  streamUpdate.entry.media as StoreLiveStreamMedia,
+                  streamUpdate.entry.updatedAt ?? Date.now(),
+                  streamUpdate.entry.format
+                );
+                if (snapshot) {
+                  persistChatSnapshots({ terminalSnapshot: snapshot });
+                }
+              }
             }
 
             if (enhancementTarget) {
@@ -4778,14 +4939,25 @@ const handleLaunchEvaluationSession = useCallback(() => {
                   (typeof payload?.error === 'string' && payload.error) ||
                   (typeof event.error === 'string' && event.error) ||
                   'Tool execution failed.';
-                appendToolStreamUpdate({
+                const streamUpdate = appendToolStreamUpdate({
                   sessionId: sessionKey,
                   payload,
                   phase: 'error',
                   errorText: message,
                   updateLiveStream,
                   markSessionActive,
+                  allowTerminalStreaming: streamPreferences.terminal,
                 });
+                if (streamUpdate && streamUpdate.isTerminalStream) {
+                  const snapshot = buildSnapshotFromMedia(
+                    streamUpdate.entry.media as StoreLiveStreamMedia,
+                    streamUpdate.entry.updatedAt ?? Date.now(),
+                    streamUpdate.entry.format
+                  );
+                  if (snapshot) {
+                    persistChatSnapshots({ terminalSnapshot: snapshot });
+                  }
+                }
               }
             }
             return;
@@ -5104,6 +5276,7 @@ const handleLaunchEvaluationSession = useCallback(() => {
       pendingToolApproval,
       streamPreferences.browser,
       streamPreferences.desktop,
+      streamPreferences.terminal,
     ]
   );
 

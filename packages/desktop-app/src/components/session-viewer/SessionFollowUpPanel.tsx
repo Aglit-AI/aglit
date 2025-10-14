@@ -56,7 +56,7 @@ export function SessionFollowUpPanel({
     'w-full bg-slate-800/60 border border-slate-600/50 rounded-lg text-slate-200 placeholder-slate-400/60 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none';
   const textareaSizeClasses =
     layout === 'inline'
-      ? 'min-h-[7.5rem] sm:min-h-[9rem] px-4 py-4'
+      ? 'min-h-[7.5rem] sm:min-h-[9rem] pr-24 pl-4 py-4'
       : 'h-20 sm:h-28 pr-24 pl-4 py-3';
 
   if (layout === 'inline') {
@@ -70,41 +70,45 @@ export function SessionFollowUpPanel({
             </p>
           </div>
         )}
-        <textarea
-          value={followUpMessage}
-          onChange={event => onMessageChange(event.target.value)}
-          placeholder={placeholder}
-          className={`${textareaBaseClasses} ${textareaSizeClasses}`}
-        />
-        <input ref={fileInputRef} type="file" onChange={onFileSelect} className="hidden" accept="*/*" />
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+        <div className="relative">
+          <textarea
+            value={followUpMessage}
+            onChange={event => onMessageChange(event.target.value)}
+            placeholder={placeholder}
+            className={`${textareaBaseClasses} ${textareaSizeClasses}`}
+          />
+          <input
+            ref={fileInputRef}
+            type="file"
+            onChange={onFileSelect}
+            className="hidden"
+            accept="*/*"
+          />
+          <button
+            onClick={onAttachmentClick}
+            disabled={isSending || isStreaming}
+            className="absolute bottom-4 left-3 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-slate-700/60 text-slate-300 hover:bg-slate-600/80 hover:text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+            type="button"
+            aria-label="Attach file"
+            title="Attach file"
+          >
+            <Paperclip size={18} />
+          </button>
+          {onAbort ? (
             <button
-              onClick={onAttachmentClick}
-              disabled={isSending || isStreaming}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-slate-700/60 text-slate-300 hover:bg-slate-600/80 hover:text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              onClick={onAbort}
+              className="absolute bottom-4 right-3 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_22px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
               type="button"
-              aria-label="Attach file"
-              title="Attach file"
+              aria-label="Terminate request"
             >
-              <Paperclip size={18} />
+              <Square size={18} />
             </button>
-          </div>
-          <div className="flex items-center gap-2">
-            {onAbort ? (
-              <button
-                onClick={onAbort}
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
-                type="button"
-                aria-label="Terminate request"
-              >
-                <span className="h-3 w-3 rounded-sm bg-white" />
-              </button>
-            ) : (
+          ) : (
+            <>
               <button
                 onClick={onMicrophoneClick}
                 disabled={isSending || isStreaming || recordingState === 'processing'}
-                className={`inline-flex h-10 w-10 items-center justify-center rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+                className={`absolute bottom-4 right-14 inline-flex h-10 w-10 items-center justify-center rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                   recordingState === 'recording'
                     ? 'bg-red-600 text-white animate-pulse shadow-[0_0_20px_rgba(220,38,38,0.5)]'
                     : 'bg-slate-700/60 text-slate-300 hover:bg-slate-600/80 hover:text-white'
@@ -115,21 +119,21 @@ export function SessionFollowUpPanel({
               >
                 {recordingState === 'recording' ? <Square size={18} /> : <Mic size={18} />}
               </button>
-            )}
-            <button
-              onClick={onSendClick}
-              disabled={followUpDisabled}
-              className={`inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
-                followUpDisabled
-                  ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
-                  : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-900 ring-sky-300/60'
-              }`}
-              type="button"
-              aria-label="Send follow-up"
-            >
-              <Send size={18} />
-            </button>
-          </div>
+              <button
+                onClick={onSendClick}
+                disabled={followUpDisabled}
+                className={`absolute bottom-4 right-3 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
+                  followUpDisabled
+                    ? 'cursor-not-allowed shadow-[0_0_18px_rgba(59,130,246,0.25)]'
+                    : 'shadow-[0_0_32px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-900 ring-sky-300/60 animate-pulse-glow'
+                }`}
+                type="button"
+                aria-label="Send follow-up"
+              >
+                <Send size={18} />
+              </button>
+            </>
+          )}
         </div>
         {followUpHelperText ? <p className="text-xs text-slate-400">{followUpHelperText}</p> : null}
       </div>
