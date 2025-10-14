@@ -138,7 +138,7 @@ export function PublicChatPage() {
             initialSession={null}
             messagePlaceholder="Type your message..."
             enhancementTarget={null}
-            allowSessionActions={true}
+            allowSessionActions={false}
             headerVariant="compact"
           />
         </div>
