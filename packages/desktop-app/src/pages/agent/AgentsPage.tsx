@@ -91,6 +91,11 @@ const DEFAULT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   { phrase: 'What should I focus on today?', safeForAutoLaunch: true },
 ];
 
+const isEvaluationToolId = (
+  toolId: string
+): toolId is (typeof EVALUATION_TOOL_IDS)[number] =>
+  (EVALUATION_TOOL_IDS as readonly string[]).includes(toolId);
+
 const toExamplePhrase = (
   input: string | AgentExamplePhrase | undefined | null
 ): AgentExamplePhrase | null => {
@@ -820,7 +825,7 @@ export function AgentsPage() {
     const providerToggleChanged = savedProviderEnabled !== providerNativeToolsEnabled;
 
     const savedEvaluationEnabled = EVALUATION_TOOL_IDS.every(toolId =>
-      (agentConfig.toolIds || []).includes(toolId as ToolName)
+      (agentConfig.toolIds || []).includes(toolId)
     );
     const evaluationToggleChanged = savedEvaluationEnabled !== evaluationToolsEnabled;
 
@@ -1111,9 +1116,7 @@ export function AgentsPage() {
     toolIds.forEach(t => (map[t] = true));
     setSelected(map);
     setProviderNativeToolsEnabled(!(agentConfig.disableProviderDefaultTools ?? false));
-    const evaluationEnabled = EVALUATION_TOOL_IDS.every(toolId =>
-      toolIds.includes(toolId as ToolName)
-    );
+    const evaluationEnabled = EVALUATION_TOOL_IDS.every(toolId => toolIds.includes(toolId));
     setEvaluationToolsEnabled(evaluationEnabled);
 
     // Set agent-specific tool context from consolidated field
@@ -1166,7 +1169,7 @@ export function AgentsPage() {
         const nextValue = !prev[name];
         const next = { ...prev, [name]: nextValue };
 
-        if (EVALUATION_TOOL_IDS.includes(name as typeof EVALUATION_TOOL_IDS[number])) {
+        if (isEvaluationToolId(name)) {
           const shouldEnable = EVALUATION_TOOL_IDS.every(id =>
             id === name ? nextValue : Boolean(next[id])
           );
@@ -1223,7 +1226,7 @@ export function AgentsPage() {
     setAgentTools(current.id, selectedToolIds as ToolName[]);
 
     try {
-      names.forEach(toolId => {
+      selectedToolIds.forEach(toolId => {
         const context = toolIdToAgentSpecificToolContext[toolId];
         if (context) {
           setAgentToolContext(current.id, toolId, context);
@@ -1232,7 +1235,7 @@ export function AgentsPage() {
 
       const contextToPersist: Partial<Record<string, AgentToolContext>> = {};
 
-      names.forEach(toolId => {
+      selectedToolIds.forEach(toolId => {
         const context = toolIdToAgentSpecificToolContext[toolId];
         if (context) {
           contextToPersist[toolId] = {
@@ -1249,7 +1252,7 @@ export function AgentsPage() {
       settoolIdToAgentSpecificToolContext(updatedAgent.toolIdToAgentSpecificToolContext || {});
       setProviderNativeToolsEnabled(!(updatedAgent.disableProviderDefaultTools ?? false));
       const updatedEvaluationEnabled = EVALUATION_TOOL_IDS.every(toolId =>
-        (updatedAgent.toolIds || []).includes(toolId as ToolName)
+        (updatedAgent.toolIds || []).includes(toolId)
       );
       setEvaluationToolsEnabled(updatedEvaluationEnabled);
       await refetchAgentConfig();
@@ -1286,7 +1289,7 @@ export function AgentsPage() {
     settoolIdToAgentSpecificToolContext(agentConfig.toolIdToAgentSpecificToolContext || {});
     setProviderNativeToolsEnabled(!(agentConfig.disableProviderDefaultTools ?? false));
     const evaluationEnabled = EVALUATION_TOOL_IDS.every(toolId =>
-      agentConfig.toolIds.includes(toolId as ToolName)
+      agentConfig.toolIds.includes(toolId)
     );
     setEvaluationToolsEnabled(evaluationEnabled);
     setSaveStatus('idle');

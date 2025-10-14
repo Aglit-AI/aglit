@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { SessionConversation, TerminalSecuritySettings } from '@aglit-ai/types';
+import {
+  SessionConversation,
+  TerminalSecuritySettings as ContainerSecuritySettings,
+} from '@aglit-ai/types';
 import { History, Info, RotateCcw, Shield, Terminal, Trash2 } from 'lucide-react';
 
 import {
@@ -22,12 +25,12 @@ import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
 
-// Terminal Profile interface extending BaseListItem
-interface TerminalProfile extends BaseListItem {
+// Container Profile interface extending BaseListItem
+interface ContainerProfile extends BaseListItem {
   categories?: string[];
   settings?: {
-    securitySettings?: TerminalSecuritySettings;
-    sandbox?: TerminalSecuritySettings; // legacy fallback
+    securitySettings?: ContainerSecuritySettings;
+    sandbox?: ContainerSecuritySettings; // legacy fallback
     metadata?: {
       managed?: boolean;
       slug?: string;
@@ -36,8 +39,8 @@ interface TerminalProfile extends BaseListItem {
   };
 }
 
-interface TerminalProfileInfoTabProps {
-  item: TerminalProfile;
+interface ContainerProfileInfoTabProps {
+  item: ContainerProfile;
   onUpdateProfile?: (
     profileId: string,
     details: { name: string; description: string; categories: string[] }
@@ -49,9 +52,9 @@ interface TerminalProfileInfoTabProps {
   disabled?: boolean;
 }
 
-interface TerminalSecurityTabProps {
-  item: TerminalProfile;
-  onUpdateSecurity?: (profileId: string, config: TerminalSecuritySettings) => Promise<void>;
+interface ContainerSecurityTabProps {
+  item: ContainerProfile;
+  onUpdateSecurity?: (profileId: string, config: ContainerSecuritySettings) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
   resetSignal?: number;
   onSavingChange?: (saving: boolean) => void;
@@ -59,7 +62,7 @@ interface TerminalSecurityTabProps {
   disabled?: boolean;
 }
 
-const TerminalProfileInfoTabContent = ({
+const ContainerProfileInfoTabContent = ({
   item,
   onUpdateProfile,
   onDirtyChange,
@@ -67,7 +70,7 @@ const TerminalProfileInfoTabContent = ({
   resetSignal,
   saveSignal,
   disabled,
-}: TerminalProfileInfoTabProps) => (
+}: ContainerProfileInfoTabProps) => (
   <ProfileInfoTab
     item={item}
     onUpdateProfile={onUpdateProfile}
@@ -79,7 +82,7 @@ const TerminalProfileInfoTabContent = ({
   />
 );
 
-const TerminalSecuritySettingsTabContent = ({
+const ContainerSecuritySettingsTabContent = ({
   item,
   onUpdateSecurity,
   onDirtyChange,
@@ -87,7 +90,7 @@ const TerminalSecuritySettingsTabContent = ({
   resetSignal,
   saveSignal,
   disabled,
-}: TerminalSecurityTabProps) => (
+}: ContainerSecurityTabProps) => (
   <SecuritySettingsTab
     item={item}
     onUpdateSecurity={onUpdateSecurity}
@@ -99,7 +102,7 @@ const TerminalSecuritySettingsTabContent = ({
   />
 );
 
-const TerminalSessionHistoryTabContent = ({ item }: { item: TerminalProfile }) => (
+const ContainerSessionHistoryTabContent = ({ item }: { item: ContainerProfile }) => (
   <SessionHistoryTab item={item as any} />
 );
 
@@ -127,7 +130,7 @@ const DEFAULT_ALLOWED_COMMANDS = [
   'aglit',
 ];
 
-const DEFAULT_SECURITY_CONFIG: TerminalSecuritySettings = {
+const DEFAULT_SECURITY_CONFIG: ContainerSecuritySettings = {
   allowedReadDirectories: ['${workspace}', '${session}', '/tmp'],
   allowedWriteDirectories: ['${workspace}', '${session}', '/tmp'],
   allowedCommands: [...DEFAULT_ALLOWED_COMMANDS],
@@ -136,14 +139,14 @@ const DEFAULT_SECURITY_CONFIG: TerminalSecuritySettings = {
 
 type SessionProvider = 'claude' | 'codex';
 
-const TERMINAL_PROFILE_BUILDER_AGENT_ID = 'terminal-profile-builder';
+const CONTAINER_PROFILE_BUILDER_AGENT_ID = 'container-profile-builder';
 
-const getProfileRuntime = (profile: TerminalProfile | null | undefined): 'podman' | 'docker' => {
+const getProfileRuntime = (profile: ContainerProfile | null | undefined): 'podman' | 'docker' => {
   const security = profile?.settings?.securitySettings || profile?.settings?.sandbox;
   return security?.containerRuntime === 'docker' ? 'docker' : 'podman';
 };
 
-const profileRequiresContainer = (profile: TerminalProfile | null | undefined): boolean => {
+const profileRequiresContainer = (profile: ContainerProfile | null | undefined): boolean => {
   if (!profile) return false;
   const security = profile.settings?.securitySettings || profile.settings?.sandbox;
   if (!security) return false;
@@ -167,7 +170,7 @@ const profileRequiresContainer = (profile: TerminalProfile | null | undefined): 
   return hasCommandRestrictions || hasReadRestrictions || hasWriteRestrictions;
 };
 
-const deriveTerminalCategories = (profile: TerminalProfile): string[] => {
+const deriveContainerCategories = (profile: ContainerProfile): string[] => {
   const explicitCategories = Array.isArray(profile.categories)
     ? profile.categories.filter(Boolean)
     : [];
@@ -189,16 +192,16 @@ const deriveTerminalCategories = (profile: TerminalProfile): string[] => {
   return tagCategories;
 };
 
-const normalizeTerminalProfile = (profile: TerminalProfile): TerminalProfile => ({
+const normalizeContainerProfile = (profile: ContainerProfile): ContainerProfile => ({
   ...profile,
-  categories: deriveTerminalCategories(profile),
+  categories: deriveContainerCategories(profile),
 });
 
-const primaryTerminalCategory = (profile: TerminalProfile): string =>
+const primaryContainerCategory = (profile: ContainerProfile): string =>
   profile.categories?.[0] || 'Uncategorized';
 
-export function TerminalPage() {
-  const [profiles, setProfiles] = useState<TerminalProfile[]>([]);
+export function ContainersPage() {
+  const [profiles, setProfiles] = useState<ContainerProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -225,18 +228,18 @@ export function TerminalPage() {
     try {
       setLoading(true);
       const response = await api.call({ method: 'GET', path: '/terminals/profiles' });
-      const profileList = (response.profiles || []).map(normalizeTerminalProfile);
+      const profileList = (response.profiles || []).map(normalizeContainerProfile);
       setProfiles(profileList);
 
       // Set initial selection
       setSelectedProfileId(prev => {
-        if (prev && profileList.some((profile: TerminalProfile) => profile.id === prev)) {
+        if (prev && profileList.some((profile: ContainerProfile) => profile.id === prev)) {
           return prev;
         }
         return profileList.length > 0 ? profileList[0].id : null;
       });
     } catch (error) {
-      console.error('Failed to load terminal profiles:', error);
+      console.error('Failed to load container profiles:', error);
     } finally {
       setLoading(false);
     }
@@ -252,7 +255,7 @@ export function TerminalPage() {
       return;
     }
     const request = pendingProfileNavigation;
-    if (!request || request.type !== 'terminal') {
+    if (!request || request.type !== 'containers') {
       return;
     }
 
@@ -261,7 +264,7 @@ export function TerminalPage() {
   }, [consumeProfileNavigation, loading, pendingProfileNavigation, profiles]);
 
   const handleQuickCreateProfile = useCallback(async () => {
-    const baseName = 'New Terminal Profile';
+    const baseName = 'New Container Profile';
     const existingNames = new Set(profiles.map(profile => profile.name));
     let candidateName = baseName;
     let suffix = 2;
@@ -270,7 +273,7 @@ export function TerminalPage() {
       suffix += 1;
     }
 
-    const defaultSecurity: TerminalSecuritySettings = {
+    const defaultSecurity: ContainerSecuritySettings = {
       allowedReadDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || [])],
       allowedWriteDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || [])],
       allowedCommands: [...(DEFAULT_SECURITY_CONFIG.allowedCommands || [])],
@@ -278,7 +281,7 @@ export function TerminalPage() {
     };
 
     try {
-      const response = await api.call<{ profile?: TerminalProfile }>({
+      const response = await api.call<{ profile?: ContainerProfile }>({
         method: 'POST',
         path: '/terminals/profiles',
         body: {
@@ -291,7 +294,7 @@ export function TerminalPage() {
       });
 
       const createdProfile = response?.profile
-        ? normalizeTerminalProfile(response.profile as TerminalProfile)
+        ? normalizeContainerProfile(response.profile as ContainerProfile)
         : null;
 
       if (createdProfile) {
@@ -300,13 +303,13 @@ export function TerminalPage() {
           return next;
         });
         setSelectedProfileId(createdProfile.id);
-        toast.success('Terminal profile created.');
+        toast.success('Container profile created.');
       } else {
         await loadProfiles();
       }
     } catch (error) {
-      console.error('Failed to create terminal profile:', error);
-      toast.error('Failed to create terminal profile. Please try again.');
+      console.error('Failed to create container profile:', error);
+      toast.error('Failed to create container profile. Please try again.');
     }
   }, [loadProfiles, profiles, toast]);
 
@@ -321,12 +324,12 @@ export function TerminalPage() {
     const runtimeForLaunch = getProfileRuntime(profileForLaunch);
 
     try {
-      console.log('Launching terminal profile:', profileId);
+      console.log('Launching container profile:', profileId);
 
       // Set loading state for this profile
       setLaunchingProfiles(prev => new Set(prev).add(profileId));
 
-      // Use the dedicated terminal profile launch API
+      // Use the dedicated container profile launch API
       const response = await api.call({
         method: 'POST',
         path: '/terminals/profiles/:profileId/launch',
@@ -339,21 +342,21 @@ export function TerminalPage() {
       });
 
       if (response.success) {
-        console.log('✅ Terminal profile launched successfully');
+        console.log('✅ Container profile launched successfully');
         console.log('Session ID:', response.session?.sessionId);
         // Refresh profiles to get updated lastUsed time
         await loadProfiles();
         toast.success(
           requiresContainerForLaunch
-            ? `Terminal launched inside ${runtimeForLaunch === 'docker' ? 'Docker' : 'Podman'} container.`
-            : 'Terminal launched successfully.'
+            ? `Container environment launched inside ${runtimeForLaunch === 'docker' ? 'Docker' : 'Podman'} container.`
+            : 'Container environment launched successfully.'
         );
       } else {
-        console.error('❌ Failed to launch terminal profile:', response.error || 'Unknown error');
-        toast.error(response.message || 'Failed to launch terminal profile.');
+        console.error('❌ Failed to launch container profile:', response.error || 'Unknown error');
+        toast.error(response.message || 'Failed to launch container profile.');
       }
     } catch (error) {
-      console.error('Failed to launch terminal profile:', error);
+      console.error('Failed to launch container profile:', error);
       const message = error instanceof Error ? error.message : String(error);
       const normalized = message.toLowerCase();
       if (
@@ -363,11 +366,11 @@ export function TerminalPage() {
       ) {
         toast.error(
           runtimeForLaunch === 'docker'
-            ? 'Docker is required for this terminal profile. Please ensure Docker Desktop is running and try again.'
-            : 'Podman is required for this terminal profile. Please ensure Podman is running (for example, `podman machine start`) and try again.'
+            ? 'Docker is required for this container profile. Please ensure Docker Desktop is running and try again.'
+            : 'Podman is required for this container profile. Please ensure Podman is running (for example, `podman machine start`) and try again.'
         );
       } else {
-        toast.error('Failed to launch terminal profile. Please try again.');
+        toast.error('Failed to launch container profile. Please try again.');
       }
     } finally {
       // Remove loading state for this profile
@@ -380,7 +383,7 @@ export function TerminalPage() {
   };
 
   const handleDeleteProfile = async (profileId: string) => {
-    if (window.confirm('Are you sure you want to delete this terminal profile?')) {
+    if (window.confirm('Are you sure you want to delete this container profile?')) {
       try {
         await api.call({ method: 'DELETE', path: `/terminals/profiles/${profileId}` });
         setProfiles(prev => prev.filter(p => p.id !== profileId));
@@ -388,14 +391,14 @@ export function TerminalPage() {
           setSelectedProfileId(null);
         }
       } catch (error) {
-        console.error('Failed to delete terminal profile:', error);
-        toast.error('Failed to delete terminal profile.');
+        console.error('Failed to delete container profile:', error);
+        toast.error('Failed to delete container profile.');
       }
     }
   };
 
   const handleSecurityUpdate = useCallback(
-    async (profileId: string, config: TerminalSecuritySettings) => {
+    async (profileId: string, config: ContainerSecuritySettings) => {
       const sanitizedReadDirectories = Array.from(
         new Set((config.allowedReadDirectories || []).map(dir => dir.trim()).filter(Boolean))
       );
@@ -435,7 +438,7 @@ export function TerminalPage() {
       const workingDirectory = config.workingDirectory?.trim() || undefined;
       const containerRuntimeValue = config.containerRuntime === 'docker' ? 'docker' : 'podman';
 
-      const securityPayload: TerminalSecuritySettings = {
+      const securityPayload: ContainerSecuritySettings = {
         ...(workingDirectory ? { workingDirectory } : {}),
         allowedReadDirectories: mergedReadDirectories,
         allowedWriteDirectories: sanitizedWriteDirectories,
@@ -454,7 +457,7 @@ export function TerminalPage() {
           },
         });
 
-        const updatedProfile = response.profile ? normalizeTerminalProfile(response.profile) : null;
+        const updatedProfile = response.profile ? normalizeContainerProfile(response.profile) : null;
 
         setProfiles(prev =>
           prev
@@ -478,7 +481,7 @@ export function TerminalPage() {
             .sort((a, b) => a.name.localeCompare(b.name))
         );
       } catch (error) {
-        console.error('Failed to update terminal security settings:', error);
+        console.error('Failed to update container security settings:', error);
         throw error;
       }
     },
@@ -518,13 +521,13 @@ export function TerminalPage() {
           setProfiles(prev =>
             prev
               .map(profile =>
-                profile.id === profileId ? normalizeTerminalProfile(response.profile) : profile
+                profile.id === profileId ? normalizeContainerProfile(response.profile) : profile
               )
               .sort((a, b) => a.name.localeCompare(b.name))
           );
         }
       } catch (error) {
-        console.error('Failed to update terminal profile details:', error);
+        console.error('Failed to update container profile details:', error);
         throw error;
       }
     },
@@ -571,14 +574,14 @@ export function TerminalPage() {
     () =>
       Array.from(
         filteredProfiles.reduce((map, profile) => {
-          const label = primaryTerminalCategory(profile);
+          const label = primaryContainerCategory(profile);
           const key = label.toLowerCase();
           if (!map.has(key)) {
-            map.set(key, { id: key, label, items: [] as TerminalProfile[] });
+            map.set(key, { id: key, label, items: [] as ContainerProfile[] });
           }
           map.get(key)!.items.push(profile);
           return map;
-        }, new Map<string, { id: string; label: string; items: TerminalProfile[] }>())
+        }, new Map<string, { id: string; label: string; items: ContainerProfile[] }>())
       )
         .map(([, section]) => ({
           ...section,
@@ -610,7 +613,7 @@ export function TerminalPage() {
         id: 'info',
         label: 'Details',
         icon: <Info size={16} />,
-        component: TerminalProfileInfoTabContent,
+        component: ContainerProfileInfoTabContent,
         additionalProps: {
           onUpdateProfile: handleProfileDetailsUpdate,
           onDirtyChange: handleProfileInfoDirtyChange,
@@ -624,7 +627,7 @@ export function TerminalPage() {
         id: 'security',
         label: 'Security',
         icon: <Shield size={16} />,
-        component: TerminalSecuritySettingsTabContent,
+        component: ContainerSecuritySettingsTabContent,
         additionalProps: {
           onUpdateSecurity: handleSecurityUpdate,
           onDirtyChange: handleSecurityDirtyChange,
@@ -638,7 +641,7 @@ export function TerminalPage() {
         id: 'sessions',
         label: 'Sessions',
         icon: <History size={16} />,
-        component: TerminalSessionHistoryTabContent,
+        component: ContainerSessionHistoryTabContent,
       },
     ],
     [
@@ -655,8 +658,8 @@ export function TerminalPage() {
     ]
   );
 
-  const buildTerminalProfileEnhancementPrompt = useCallback(
-    (profile: TerminalProfile, userPrompt?: string): string => {
+  const buildContainerProfileEnhancementPrompt = useCallback(
+    (profile: ContainerProfile, userPrompt?: string): string => {
       const security = profile.settings?.securitySettings || profile.settings?.sandbox;
       const snapshot = {
         id: profile.id,
@@ -675,7 +678,7 @@ export function TerminalPage() {
         : 'Propose sandbox improvements that reinforce security while keeping necessary workflows available.';
 
       return [
-        'You are the Terminal Profile Builder agent. Review the current profile configuration and propose actionable updates.',
+        'You are the Container Profile Builder agent. Review the current profile configuration and propose actionable updates.',
         'Highlight security implications, provide recommended allowlist changes, and suggest validation steps.',
         '',
         '## Current Profile Snapshot',
@@ -708,7 +711,7 @@ export function TerminalPage() {
 
       return preferredProviderRef.current;
     } catch (error) {
-      console.error('❌ [TerminalPage] Failed to resolve preferred provider:', error);
+      console.error('❌ [ContainersPage] Failed to resolve preferred provider:', error);
       return preferredProviderRef.current;
     }
   }, []);
@@ -720,12 +723,12 @@ export function TerminalPage() {
   const handleEnhanceProfile = useCallback(
     async (userInstruction?: string) => {
       if (!selectedProfile) {
-        toast.error('Select a terminal profile to enhance first.');
+        toast.error('Select a container profile to enhance first.');
         return;
       }
 
       try {
-        const prompt = buildTerminalProfileEnhancementPrompt(selectedProfile, userInstruction);
+        const prompt = buildContainerProfileEnhancementPrompt(selectedProfile, userInstruction);
         const provider = await fetchPreferredProvider();
 
         setEnhanceSessionInitialSession(null);
@@ -733,11 +736,11 @@ export function TerminalPage() {
         setEnhanceSessionProvider(provider);
         setShowEnhanceSessionDialog(true);
       } catch (error) {
-        console.error('Failed to prepare terminal profile enhancement session:', error);
+        console.error('Failed to prepare container profile enhancement session:', error);
         toast.error('Unable to start enhancement session. Please try again.');
       }
     },
-    [buildTerminalProfileEnhancementPrompt, fetchPreferredProvider, selectedProfile, toast]
+    [buildContainerProfileEnhancementPrompt, fetchPreferredProvider, selectedProfile, toast]
   );
 
   // Actions for detail panel
@@ -831,8 +834,8 @@ export function TerminalPage() {
       ]
     : [];
 
-  // Custom list item renderer to include terminal-specific icon
-  const renderListItem = (item: TerminalProfile, isSelected: boolean, onClick: () => void) => (
+  // Custom list item renderer to include container-specific icon
+  const renderListItem = (item: ContainerProfile, isSelected: boolean, onClick: () => void) => (
     <div
       key={item.id}
       className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
@@ -897,8 +900,8 @@ export function TerminalPage() {
     <div className="h-full">
       <TwoPaneLayout>
         <ListSidebar
-          title="Terminals"
-          description="Create, secure, and launch predefined terminal environments for your agents."
+          title="Containers"
+          description="Create, secure, and launch predefined container environments for your agents."
           sections={profileSections}
           selectedId={selectedProfileId}
           onSelect={setSelectedProfileId}
@@ -912,8 +915,8 @@ export function TerminalPage() {
           onCreateAction={handleQuickCreateProfile}
           createButtonText="Create"
           renderItem={renderListItem}
-          emptyStateTitle="No terminal profiles yet"
-          emptyStateDescription="Create your first terminal profile"
+          emptyStateTitle="No container profiles yet"
+          emptyStateDescription="Create your first container profile"
         />
 
         <DetailView
@@ -923,10 +926,10 @@ export function TerminalPage() {
           title={selectedProfile?.name || 'Details'}
           subtitle={
             selectedProfile
-              ? selectedProfile.description || 'Document how to use this terminal profile.'
+              ? selectedProfile.description || 'Document how to use this container profile.'
               : undefined
           }
-          emptyStateTitle="Select a terminal profile to view details"
+          emptyStateTitle="Select a container profile to view details"
           emptyStateDescription="Create a new profile or choose one from the list"
           footerLeftActions={leftFooterActions}
           footerRightActions={rightFooterActions}
@@ -940,11 +943,11 @@ export function TerminalPage() {
           setShowEnhanceSessionDialog(false);
           setEnhanceSessionInitialSession(null);
         }}
-        agentId={TERMINAL_PROFILE_BUILDER_AGENT_ID}
+        agentId={CONTAINER_PROFILE_BUILDER_AGENT_ID}
         provider={enhanceSessionProvider}
         initialMessage={enhanceSessionInitialMessage}
         shouldPrefillInitialMessage={false}
-        messagePlaceholder="Describe the command or filesystem policy changes you want for this terminal profile."
+        messagePlaceholder="Describe the command or filesystem policy changes you want for this container profile."
         initialSession={enhanceSessionInitialSession}
       />
     </div>

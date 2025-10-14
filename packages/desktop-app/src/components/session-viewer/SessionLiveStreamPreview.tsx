@@ -23,6 +23,7 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
   const streamKey = stream.streamId ?? stream.id.replace(/^live:/, '');
   const mediaKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
   const isInteractive = typeof onOpen === 'function';
+  const isEnded = stream.status === 'ended' || stream.status === 'error' || stream.status === 'done';
 
   const handleOpen = () => {
     if (!isInteractive) {
@@ -58,6 +59,11 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
         aria-label="Open stream preview"
       >
         <div className="relative">
+          {isEnded ? (
+            <div className="pointer-events-none absolute left-3 top-3 z-20 rounded-full border border-[#facc15]/40 bg-[#facc15]/20 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#fde68a] shadow-[0_6px_20px_rgba(250,204,21,0.25)]">
+              Ended
+            </div>
+          ) : null}
           {isVideo ? (
             <video
               key={mediaKey}

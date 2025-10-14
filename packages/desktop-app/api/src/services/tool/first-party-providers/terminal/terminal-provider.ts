@@ -15,7 +15,7 @@ import { OpenTerminalTool } from './tools/open-terminal';
 import { TerminalSnapshotTool } from './tools/snapshot';
 import { TypeTool } from './tools/type-tool';
 import { ViewTerminalTool } from './tools/view-terminal';
-import { updateSessionProfiles } from '../../../utils/session-config-utils';
+import { updateSessionProfiles } from '../../../../utils/session-config-utils';
 
 @injectable()
 export class TerminalProvider {

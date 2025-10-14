@@ -511,9 +511,9 @@ const appendToolStreamUpdate = ({
     const summary = summarizeArguments(payload.arguments);
     if (canStream) {
       if (summary) {
-        segments.push(`${ANSI_PROMPT}❯ ${sanitizeOutputText(summary).trimEnd()}${ANSI_RESET}\n`);
+        segments.push(`${ANSI_PROMPT}❯ ${sanitizeOutputText(summary).trimEnd()}${ANSI_RESET}`);
       } else {
-        segments.push(`${ANSI_PROMPT}❯ ${friendlyName}${ANSI_RESET}\n`);
+        segments.push(`${ANSI_PROMPT}❯ ${friendlyName}${ANSI_RESET}`);
       }
     } else if (summary) {
       const normalized = sanitizeOutputText(summary).trimEnd();
@@ -528,9 +528,9 @@ const appendToolStreamUpdate = ({
       if (outputText && outputText.trim()) {
         let normalized = sanitizeOutputText(outputText).trimEnd();
         normalized = stylizeFilesystemOutput(commandText, normalized);
-        segments.push(`${normalized}\n`);
+        segments.push(normalized);
       } else {
-        segments.push(`${ANSI_DIM}⎯⎯ (no output)${ANSI_RESET}\n`);
+        segments.push(`${ANSI_DIM}⎯⎯ (no output)${ANSI_RESET}`);
       }
     } else if (outputText && outputText.trim()) {
       const normalized = sanitizeOutputText(outputText).trimEnd();
@@ -544,8 +544,8 @@ const appendToolStreamUpdate = ({
     if (canStream) {
       segments.push(
         message
-          ? `${ANSI_ERROR}✖ ${message}${ANSI_RESET}\n`
-          : `${ANSI_ERROR}✖ ${friendlyName}${ANSI_RESET}\n`
+          ? `${ANSI_ERROR}✖ ${message}${ANSI_RESET}`
+          : `${ANSI_ERROR}✖ ${friendlyName}${ANSI_RESET}`
       );
     } else {
       segments.push(`⛔ ${friendlyName} failed`);
@@ -556,7 +556,7 @@ const appendToolStreamUpdate = ({
   }
 
   const cleanedSegments = segments.filter(Boolean);
-  const segmentText = cleanedSegments.length > 0 ? cleanedSegments.join('') : '';
+  const segmentText = cleanedSegments.length > 0 ? cleanedSegments.join('\n') : '';
   if (!segmentText && !existingText) {
     return false;
   }
@@ -946,11 +946,11 @@ function AgentQuickTestModal({
       setShowStreamsPanel(true);
       setIsStreamModalOpen(false);
       if (browserStreamingEnabled && lastStreamSessionIdRef.current) {
-        clearLiveStream(lastStreamSessionIdRef.current);
+        markStreamsEnded(lastStreamSessionIdRef.current);
         lastStreamSessionIdRef.current = null;
       }
     }
-  }, [activeStreamId, browserStreamingEnabled, clearLiveStream]);
+  }, [activeStreamId, browserStreamingEnabled, markStreamsEnded]);
 
   useEffect(() => {
     if (!streamMedia) {
@@ -1627,19 +1627,67 @@ export function AgentSessionDialog({
     },
     []
   );
-  const handleCloseStoredStream = useCallback(
-    (streamId?: string) => {
-      const key =
-        typeof streamId === 'string' && streamId.includes(':')
-          ? streamId.split(':')[0]
-          : streamId || currentSession?.id || sessionId || null;
-      if (!key) {
+  const markStreamsEnded = useCallback(
+    (targetSessionId: string, targetStreamId?: string) => {
+      const storeState = useSessionStreamingStore.getState();
+      const sessionStreams = storeState.liveStreams[targetSessionId];
+      if (!sessionStreams) {
         return;
       }
-      clearLiveStream(key);
-      markSessionActive(key, { streamId: null, lastActivity: Date.now() });
+
+      if (targetStreamId) {
+        const existing = sessionStreams[targetStreamId];
+        if (existing) {
+          updateLiveStream(targetSessionId, {
+            ...existing,
+            status: 'ended',
+            updatedAt: Date.now(),
+          });
+        }
+        return;
+      }
+
+      Object.values(sessionStreams).forEach(existing => {
+        if (!existing) {
+          return;
+        }
+        updateLiveStream(targetSessionId, {
+          ...existing,
+          status: 'ended',
+          updatedAt: Date.now(),
+        });
+      });
     },
-    [clearLiveStream, markSessionActive, currentSession?.id, sessionId]
+    [updateLiveStream]
+  );
+
+  const handleCloseStoredStream = useCallback(
+    (streamId?: string) => {
+      const storeState = useSessionStreamingStore.getState();
+
+      let resolvedSessionId: string | null = null;
+      let resolvedStreamId: string | undefined;
+
+      if (streamId && streamId.includes(':')) {
+        const [candidateSession] = streamId.split(':');
+        if (storeState.liveStreams[candidateSession]?.[streamId]) {
+          resolvedSessionId = candidateSession;
+          resolvedStreamId = streamId;
+        }
+      }
+
+      if (!resolvedSessionId) {
+        resolvedSessionId = currentSession?.id || sessionId || null;
+      }
+
+      if (!resolvedSessionId) {
+        return;
+      }
+
+      markStreamsEnded(resolvedSessionId, resolvedStreamId);
+      markSessionActive(resolvedSessionId, { streamId: null, lastActivity: Date.now() });
+    },
+    [currentSession?.id, sessionId, markSessionActive, markStreamsEnded]
   );
 
   const refreshSessionFromServer = useCallback(

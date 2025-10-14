@@ -190,11 +190,39 @@ export function SessionViewerDialog({
     browser?: SecurityProfileSummary;
     terminal?: SecurityProfileSummary;
   }>({});
+  const agents = useAgentStore(state => state.agents);
 
   // Audio recording
   const { recordingState, startRecording, stopRecording, cancelRecording, setProcessing, setIdle } =
     useAudioRecorder();
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const agentSecurityDefaults = useMemo(() => {
+    if (!session?.agentId) {
+      return { browserProfileId: null as string | null, terminalProfileId: null as string | null };
+    }
+    const agent = agents.find(item => item.id === session.agentId);
+    return {
+      browserProfileId: agent?.securityConfig?.browserProfileId || null,
+      terminalProfileId: agent?.securityConfig?.terminalProfileId || null,
+    };
+  }, [agents, session?.agentId]);
+
+  const resolvedBrowserProfileId = useMemo(() => {
+    const metadataValue = session?.metadata?.profiles?.browserProfileId;
+    if (typeof metadataValue === 'string' && metadataValue.trim().length > 0) {
+      return metadataValue.trim();
+    }
+    return agentSecurityDefaults.browserProfileId;
+  }, [agentSecurityDefaults.browserProfileId, session?.metadata?.profiles?.browserProfileId]);
+
+  const resolvedTerminalProfileId = useMemo(() => {
+    const metadataValue = session?.metadata?.profiles?.terminalProfileId;
+    if (typeof metadataValue === 'string' && metadataValue.trim().length > 0) {
+      return metadataValue.trim();
+    }
+    return agentSecurityDefaults.terminalProfileId;
+  }, [agentSecurityDefaults.terminalProfileId, session?.metadata?.profiles?.terminalProfileId]);
 
   useEffect(() => {
     if (!session) {
@@ -202,8 +230,8 @@ export function SessionViewerDialog({
       return;
     }
 
-    const browserProfileId = session.metadata?.profiles?.browserProfileId;
-    const terminalProfileId = session.metadata?.profiles?.terminalProfileId;
+    const browserProfileId = resolvedBrowserProfileId;
+    const terminalProfileId = resolvedTerminalProfileId;
 
     if (!browserProfileId && !terminalProfileId) {
       setSecurityProfiles({});
@@ -286,7 +314,7 @@ export function SessionViewerDialog({
     return () => {
       cancelled = true;
     };
-  }, [session]);
+  }, [resolvedBrowserProfileId, resolvedTerminalProfileId, session]);
 
   const latestAssistantMessage = useMemo(() => {
     if (!session?.messages) {
@@ -442,7 +470,7 @@ export function SessionViewerDialog({
   const storeLiveStreams = useSessionStreamingStore(
     useCallback(state => (sessionId ? state.liveStreams[sessionId] : undefined), [sessionId])
   );
-  const clearLiveStream = useSessionStreamingStore(state => state.clearLiveStream);
+  const updateLiveStream = useSessionStreamingStore(state => state.updateLiveStream);
 
   const persistentStreams = useMemo(
     () => (storeLiveStreams ? Object.values(storeLiveStreams) : []),
@@ -722,7 +750,7 @@ export function SessionViewerDialog({
           thumbnail: media ?? undefined,
           media: media ?? undefined,
           streamId: rawId,
-          isLive: true,
+          isLive: stream.status !== 'ended' && stream.status !== 'error',
           lastUpdatedAt: stream.lastUpdated ?? timestamp.getTime(),
         } as SessionScreenCard;
       })
@@ -776,14 +804,34 @@ export function SessionViewerDialog({
           : `live:${rawId}`
         : liveStreamScreens[0]?.id;
 
-      if (onCloseStream) {
-        const streamKey = rawId || cardId?.replace(/^live:/, '') || '';
-        if (streamKey) {
-          onCloseStream(streamKey);
-        }
+      const streamKey = rawId || cardId?.replace(/^live:/, '') || '';
+
+      if (onCloseStream && streamKey) {
+        onCloseStream(streamKey);
       } else if (sessionId) {
-        const streamKey = rawId || cardId?.replace(/^live:/, '') || undefined;
-        clearLiveStream(sessionId, streamKey);
+        const storeState = useSessionStreamingStore.getState();
+        if (streamKey) {
+          const existing = storeState.liveStreams[sessionId]?.[streamKey];
+          if (existing) {
+            updateLiveStream(sessionId, {
+              ...existing,
+              status: 'ended',
+              updatedAt: Date.now(),
+            });
+          }
+        } else {
+          const sessionStreams = storeState.liveStreams[sessionId];
+          if (sessionStreams) {
+            Object.values(sessionStreams).forEach(existing => {
+              if (!existing) return;
+              updateLiveStream(sessionId, {
+                ...existing,
+                status: 'ended',
+                updatedAt: Date.now(),
+              });
+            });
+          }
+        }
       }
 
       if (!streamId || (cardId && cardId === liveStreamModalId)) {
@@ -791,7 +839,7 @@ export function SessionViewerDialog({
         setLiveStreamModalId(null);
       }
     },
-    [onCloseStream, sessionId, clearLiveStream, liveStreamScreens, liveStreamModalId]
+    [onCloseStream, sessionId, liveStreamScreens, liveStreamModalId, updateLiveStream]
   );
 
   const handleCloseLiveStreamModal = useCallback(() => {
@@ -820,7 +868,6 @@ export function SessionViewerDialog({
     [onClose, requestProfileNavigation, setCurrentView]
   );
 
-  const agents = useAgentStore(state => state.agents);
   const agentDetails = useMemo(() => {
     if (!session?.agentId) {
       return { picture: null, version: null };

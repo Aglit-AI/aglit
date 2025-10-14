@@ -1,22 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { TerminalSecuritySettings } from '@aglit-ai/types';
+import { TerminalSecuritySettings as ContainerSecuritySettings } from '@aglit-ai/types';
 import { AlertCircle, CheckCircle, HelpCircle, RotateCcw } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 
-interface TerminalProfile {
+interface ContainerProfile {
   id: string;
   settings?: {
-    securitySettings?: TerminalSecuritySettings;
-    sandbox?: TerminalSecuritySettings;
+    securitySettings?: ContainerSecuritySettings;
+    sandbox?: ContainerSecuritySettings;
     [key: string]: unknown;
   };
 }
 
 interface SecuritySettingsTabProps {
-  item: TerminalProfile;
-  onUpdateSecurity?: (profileId: string, config: TerminalSecuritySettings) => Promise<void>;
+  item: ContainerProfile;
+  onUpdateSecurity?: (profileId: string, config: ContainerSecuritySettings) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
   onSavingChange?: (saving: boolean) => void;
   resetSignal?: number;
@@ -183,7 +183,7 @@ export function SecuritySettingsTab({
       return commands;
     })();
 
-    const config: TerminalSecuritySettings = {
+    const config: ContainerSecuritySettings = {
       ...(currentSecurity?.workingDirectory
         ? { workingDirectory: currentSecurity.workingDirectory }
         : {}),
@@ -314,7 +314,7 @@ export function SecuritySettingsTab({
     if (saveSignal !== lastSaveSignalRef.current) {
       lastSaveSignalRef.current = saveSignal;
       handleSave().catch(error => {
-        console.error('Failed to save terminal security settings from footer:', error);
+        console.error('Failed to save container security settings from footer:', error);
       });
     }
   }, [saveSignal, disabled, handleSave]);
@@ -323,7 +323,7 @@ export function SecuritySettingsTab({
     <div className="space-y-6 py-8">
       <DetailSectionCard
         title="Sandbox controls"
-        description="Define the sandbox rules applied whenever this profile launches a terminal session."
+        description="Define the sandbox rules applied whenever this profile launches a containerized session."
       >
         <div className="space-y-6">
           <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-5 shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70">
