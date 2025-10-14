@@ -396,6 +396,7 @@ const appendToolStreamUpdate = ({
   const streamId = buildToolStreamId(sessionId, payload);
   const storeState = useSessionStreamingStore.getState();
   const existing = storeState.liveStreams[sessionId]?.[streamId];
+  const activeEntry = storeState.activeSessions[sessionId];
 
   if (!shouldStreamToolEvent(toolName, payload.metadata) && !existing) {
     return false;
@@ -463,10 +464,17 @@ const appendToolStreamUpdate = ({
     status,
   });
 
-  markSessionActive(sessionId, {
-    streamId,
-    lastActivity: updatedAt,
-  });
+  if (status === 'running') {
+    markSessionActive(sessionId, {
+      streamId,
+      lastActivity: updatedAt,
+    });
+  } else if (activeEntry?.streamId) {
+    markSessionActive(sessionId, {
+      streamId: null,
+      lastActivity: updatedAt,
+    });
+  }
 
   ensurePanelVisible(true);
 
