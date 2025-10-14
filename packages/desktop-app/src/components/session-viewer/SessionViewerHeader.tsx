@@ -299,9 +299,18 @@ export function SessionViewerHeader({
             </div>
           ) : null}
         </div>
-        {metaRow}
+        <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-slate-400">
+          <div className="flex items-center gap-2">
+            {agentButton}
+            {agentVersion !== null ? (
+              <span className="text-slate-300">v{agentVersion}</span>
+            ) : null}
+          </div>
+          <span className="text-slate-600">•</span>
+          <span>{formatTimestamp(session.startTime)}</span>
+        </div>
       </div>
-      {enhancementSummary && variant !== 'compact' ? (
+      {enhancementSummary ? (
         <div className="mt-3">
           <EnhancementSummaryCard
             title={enhancementSummary.title ?? 'Enhancing Agent'}

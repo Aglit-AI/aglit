@@ -5475,7 +5475,9 @@ export function AgentSessionDialog({
         : !isPublicChatMode;
     const enableSessionActions =
       actionsAllowed && agentId !== 'agent-builder' && agentId !== 'agent-evaluator';
-    const headerVariantValue = headerVariant ?? (isPublicChatMode ? 'compact' : 'default');
+    const headerVariantValue = isPublicChatMode
+      ? headerVariant ?? 'compact'
+      : headerVariant ?? 'default';
 
     return (
       <SessionViewerDialog
@@ -5527,7 +5529,6 @@ export function AgentSessionDialog({
         disableEvaluate={!canEvaluateSession}
         onCloseStream={handleCloseStoredStream}
         headerVariant={headerVariantValue}
-        headerVariant={headerVariant}
         onApproveTool={async (toolExecutionId: string) => {
           if (!pendingToolApproval) return;
 
@@ -5739,6 +5740,7 @@ export function AgentSessionDialog({
           shouldPrefillInitialMessage={true}
           messagePlaceholder="How could we have improved this session?"
           showImproveAgentButton={false}
+          headerVariant="default"
         />
       ) : null}
       {agentImprovementSession?.isOpen ? (
@@ -5752,6 +5754,7 @@ export function AgentSessionDialog({
           messagePlaceholder="Describe what should change about this agent."
           enhancementTarget={agentImprovementSession.enhancementTarget}
           showImproveAgentButton={false}
+          headerVariant="default"
         />
       ) : null}
     </>

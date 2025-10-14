@@ -8,7 +8,6 @@ import { Bot, ChevronDown, ChevronUp, MessageCircle, Wrench } from 'lucide-react
 import MarkdownRenderer from '../MarkdownRenderer';
 import {
   buildSessionAssetUrl as convertSessionAssetUri,
-  SESSION_ASSET_SCHEME,
   resolveSessionAssetSrc,
 } from '../../utils/sessionAssetUtils';
 
