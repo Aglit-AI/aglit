@@ -21,8 +21,10 @@ import {
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import { ApiKeyService } from '../services/auth/api-key-service.js';
 import {
+  PersistedStreamSnapshot,
   RateLimitError,
   RegistrationError,
+  RemoteAccessChatConfig,
   RemoteAccessService,
   TunnelError,
 } from '../services/remote/remote-access-service.js';
@@ -266,6 +268,127 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
     path: '/configure',
     method: 'POST',
     handler: configureAgentRemoteHandler,
+  });
+
+  const getChatConfigHandler = async (req: Request, res: Response) => {
+    try {
+      const { agentId } = req.params;
+      if (!agentId) {
+        return res.status(400).json({
+          success: false,
+          error: 'agentId is required',
+        });
+      }
+
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+      const config = await remoteAccessService.getChatConfig(agentId);
+
+      if (!config) {
+        return res.status(404).json({
+          success: false,
+          error: 'not_found',
+          message: 'Remote access is not configured for this agent',
+        });
+      }
+
+      res.json({ success: true, config });
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to fetch chat config:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  };
+
+  router.get('/agent/:agentId/chat-config', getChatConfigHandler);
+  baseRouter.registerRoute({
+    path: '/agent/:agentId/chat-config',
+    method: 'GET',
+    handler: getChatConfigHandler,
+  });
+
+  const updateChatConfigHandler = async (req: Request, res: Response) => {
+    try {
+      const { agentId } = req.params;
+      if (!agentId) {
+        return res.status(400).json({
+          success: false,
+          error: 'agentId is required',
+        });
+      }
+
+      const updates: Partial<RemoteAccessChatConfig['preferences']> = {};
+      if (typeof req.body?.showDesktopStream === 'boolean') {
+        updates.showDesktopStream = req.body.showDesktopStream;
+      }
+      if (typeof req.body?.showTerminalStream === 'boolean') {
+        updates.showTerminalStream = req.body.showTerminalStream;
+      }
+
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+
+      const config =
+        Object.keys(updates).length > 0
+          ? await remoteAccessService.updateChatPreferences(agentId, updates)
+          : await remoteAccessService.getChatConfig(agentId);
+
+      if (!config) {
+        return res.status(404).json({
+          success: false,
+          error: 'not_found',
+          message: 'Remote access is not configured for this agent',
+        });
+      }
+
+      res.json({ success: true, config });
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to update chat config:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  };
+
+  router.put('/agent/:agentId/chat-config', updateChatConfigHandler);
+  baseRouter.registerRoute({
+    path: '/agent/:agentId/chat-config',
+    method: 'PUT',
+    handler: updateChatConfigHandler,
+  });
+
+  const updateSnapshotHandler = async (req: Request, res: Response) => {
+    try {
+      const { agentId } = req.params;
+      if (!agentId) {
+        return res.status(400).json({
+          success: false,
+          error: 'agentId is required',
+        });
+      }
+
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+      const config = await remoteAccessService.updateStreamSnapshots(agentId, {
+        browserSnapshot: req.body?.browserSnapshot as PersistedStreamSnapshot | null | undefined,
+        terminalSnapshot: req.body?.terminalSnapshot as PersistedStreamSnapshot | null | undefined,
+      });
+
+      res.json({ success: true, config });
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to update chat snapshots:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  };
+
+  router.post('/agent/:agentId/snapshots', updateSnapshotHandler);
+  baseRouter.registerRoute({
+    path: '/agent/:agentId/snapshots',
+    method: 'POST',
+    handler: updateSnapshotHandler,
   });
 
   /**
@@ -534,6 +657,10 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
           }
         }
 
+        const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+        const chatConfig = await remoteAccessService.getChatConfig(agentId);
+        const serializedChatConfig = JSON.stringify(chatConfig ?? null).replace(/</g, '\\u003c');
+
         // Serve the HTML that loads the React app in public chat mode
         const fs = await import('fs');
         const distIndexPath = resolveDesktopIndexHtmlPath();
@@ -556,6 +683,7 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
         name: '${agent.name?.replace(/'/g, "\\'")}',
         isPublicChat: true
       };
+      window.__PUBLIC_CHAT_CONFIG__ = ${serializedChatConfig};
     </script>
   </body>`;
 

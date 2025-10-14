@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { AgentConfig } from '@aglit-ai/types';
+import { Switch } from '@headlessui/react';
 import { ExternalLink, MessageCircle, Share2, Sparkles } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
@@ -21,6 +22,20 @@ export function ChatTab({ item: agent }: ChatTabProps) {
   const [remoteAccessResult, setRemoteAccessResult] = useState<RemoteAccessResult | null>(null);
   const [pollingTempUrl, setPollingTempUrl] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const defaultChatPreferences = useMemo(
+    () => ({
+      showDesktopStream: true,
+      showTerminalStream: true,
+    }),
+    []
+  );
+  const [chatPreferences, setChatPreferences] = useState(() => ({
+    showDesktopStream: defaultChatPreferences.showDesktopStream,
+    showTerminalStream: defaultChatPreferences.showTerminalStream,
+  }));
+  const [isLoadingChatConfig, setIsLoadingChatConfig] = useState(false);
+  const [chatConfigError, setChatConfigError] = useState<string | null>(null);
+  const [updatingPreference, setUpdatingPreference] = useState<Record<string, boolean>>({});
 
   // Get user subscription info
   const {
@@ -170,6 +185,74 @@ export function ChatTab({ item: agent }: ChatTabProps) {
     pollForTempUrl,
   ]);
 
+  useEffect(() => {
+    if (!agent?.id) {
+      return;
+    }
+
+    let isSubscribed = true;
+    setIsLoadingChatConfig(true);
+    setChatConfigError(null);
+
+    api
+      .call<{
+        success: boolean;
+        config?: {
+          preferences?: {
+            showDesktopStream?: boolean;
+            showTerminalStream?: boolean;
+          };
+        };
+      }>({
+        method: 'GET',
+        path: `/remote-access/agent/${agent.id}/chat-config`,
+      })
+      .then(response => {
+        if (!isSubscribed) return;
+
+        if (response?.success && response.config?.preferences) {
+          const { preferences } = response.config;
+          setChatPreferences({
+            showDesktopStream:
+              typeof preferences.showDesktopStream === 'boolean'
+                ? preferences.showDesktopStream
+                : defaultChatPreferences.showDesktopStream,
+            showTerminalStream:
+              typeof preferences.showTerminalStream === 'boolean'
+                ? preferences.showTerminalStream
+                : defaultChatPreferences.showTerminalStream,
+          });
+        } else {
+          setChatPreferences({
+            showDesktopStream: defaultChatPreferences.showDesktopStream,
+            showTerminalStream: defaultChatPreferences.showTerminalStream,
+          });
+        }
+      })
+      .catch(error => {
+        if (!isSubscribed) return;
+        const message = error instanceof Error ? error.message : String(error);
+        if (message.includes('404')) {
+          setChatPreferences({
+            showDesktopStream: defaultChatPreferences.showDesktopStream,
+            showTerminalStream: defaultChatPreferences.showTerminalStream,
+          });
+        } else {
+          console.warn('⚠️ Failed to load chat stream preferences:', error);
+          setChatConfigError('Unable to load stream preferences right now.');
+        }
+      })
+      .finally(() => {
+        if (isSubscribed) {
+          setIsLoadingChatConfig(false);
+        }
+      });
+
+    return () => {
+      isSubscribed = false;
+    };
+  }, [agent?.id, defaultChatPreferences]);
+
   const handlePublish = useCallback(async () => {
     if (!agent?.id || domainStatus === 'running') return;
 
@@ -221,6 +304,73 @@ export function ChatTab({ item: agent }: ChatTabProps) {
     }
   }, [publicChatUrl]);
 
+  const handlePreferenceToggle = useCallback(
+    async (preference: 'showDesktopStream' | 'showTerminalStream', value: boolean) => {
+      if (!agent?.id) {
+        return;
+      }
+
+      setChatPreferences(prev => ({
+        ...prev,
+        [preference]: value,
+      }));
+      setUpdatingPreference(prev => ({
+        ...prev,
+        [preference]: true,
+      }));
+
+      try {
+        const response = await api.call<{
+          success: boolean;
+          config?: {
+            preferences?: {
+              showDesktopStream?: boolean;
+              showTerminalStream?: boolean;
+            };
+          };
+        }>({
+          method: 'PUT',
+          path: `/remote-access/agent/${agent.id}/chat-config`,
+          body: {
+            [preference]: value,
+          },
+        });
+
+        if (response?.success && response.config?.preferences) {
+          const { preferences } = response.config;
+          setChatPreferences({
+            showDesktopStream:
+              typeof preferences.showDesktopStream === 'boolean'
+                ? preferences.showDesktopStream
+                : defaultChatPreferences.showDesktopStream,
+            showTerminalStream:
+              typeof preferences.showTerminalStream === 'boolean'
+                ? preferences.showTerminalStream
+                : defaultChatPreferences.showTerminalStream,
+          });
+        }
+      } catch (error) {
+        console.error('❌ Failed to update chat stream preference:', error);
+        setChatPreferences(prev => ({
+          ...prev,
+          [preference]: !value,
+        }));
+      } finally {
+        setUpdatingPreference(prev => ({
+          ...prev,
+          [preference]: false,
+        }));
+      }
+    },
+    [agent?.id, defaultChatPreferences]
+  );
+
+  const isPreferenceDisabled = useCallback(
+    (preference: 'showDesktopStream' | 'showTerminalStream') =>
+      isLoadingChatConfig || Boolean(updatingPreference[preference]),
+    [isLoadingChatConfig, updatingPreference]
+  );
+
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
@@ -236,6 +386,60 @@ export function ChatTab({ item: agent }: ChatTabProps) {
                 <span className="text-sm font-medium text-green-700 dark:text-green-300">
                   Published
                 </span>
+              </div>
+
+              <div className="space-y-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                      Show Desktop Stream
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Allow public viewers to see live browser or desktop streams.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={chatPreferences.showDesktopStream}
+                    onChange={value => handlePreferenceToggle('showDesktopStream', value)}
+                    disabled={isPreferenceDisabled('showDesktopStream')}
+                    className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition ${
+                      chatPreferences.showDesktopStream ? 'bg-blue-500' : 'bg-slate-400'
+                    } ${isPreferenceDisabled('showDesktopStream') ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
+                        chatPreferences.showDesktopStream ? 'translate-x-5' : 'translate-x-1'
+                      }`}
+                    />
+                  </Switch>
+                </div>
+                <div className="flex items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-700 pt-3">
+                  <div>
+                    <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                      Show Terminal Stream
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Share real-time terminal output with public viewers.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={chatPreferences.showTerminalStream}
+                    onChange={value => handlePreferenceToggle('showTerminalStream', value)}
+                    disabled={isPreferenceDisabled('showTerminalStream')}
+                    className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition ${
+                      chatPreferences.showTerminalStream ? 'bg-blue-500' : 'bg-slate-400'
+                    } ${isPreferenceDisabled('showTerminalStream') ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
+                        chatPreferences.showTerminalStream ? 'translate-x-5' : 'translate-x-1'
+                      }`}
+                    />
+                  </Switch>
+                </div>
+                {chatConfigError ? (
+                  <p className="text-xs text-amber-600 dark:text-amber-400">{chatConfigError}</p>
+                ) : null}
               </div>
 
               {/* Public URL display */}

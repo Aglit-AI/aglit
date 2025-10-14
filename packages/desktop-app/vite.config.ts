@@ -57,6 +57,11 @@ export default defineConfig(({ mode }) => ({
         changeOrigin: true,
         secure: false,
       },
+      '/session-assets': {
+        target: `http://localhost:${process.env.SERVER_PORT || '49117'}`,
+        changeOrigin: true,
+        secure: false,
+      },
     },
   },
   build: {
