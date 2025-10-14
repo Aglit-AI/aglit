@@ -120,6 +120,7 @@ import {
   setupCSRFMiddleware,
   StorageManager,
   TaskService,
+  TaskSchedulerService,
   TerminalProfileService,
   TerminalService,
   ToolsProviderService,
@@ -1026,6 +1027,11 @@ async function initializeServices() {
       // Create and mount the tasks router
       console.log('🔧 Creating tasks router...');
       const taskService = container.resolve<TaskService>(TaskService);
+      const taskScheduler = container.resolve(TaskSchedulerService);
+      taskScheduler.start();
+      app?.on?.('before-quit', () => {
+        taskScheduler.stop();
+      });
       const taskRouter = createTaskRouter({
         taskService,
       });

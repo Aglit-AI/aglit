@@ -4,7 +4,7 @@ import {
   SessionConversation,
   TerminalSecuritySettings as ContainerSecuritySettings,
 } from '@aglit-ai/types';
-import { History, Info, RotateCcw, Shield, Terminal, Trash2 } from 'lucide-react';
+import { History, Info, RotateCcw, Shield, Trash2 } from 'lucide-react';
 
 import {
   ActionConfig,
@@ -192,10 +192,48 @@ const deriveContainerCategories = (profile: ContainerProfile): string[] => {
   return tagCategories;
 };
 
-const normalizeContainerProfile = (profile: ContainerProfile): ContainerProfile => ({
-  ...profile,
-  categories: deriveContainerCategories(profile),
-});
+const createContainerTag = (label: string, index: number) => {
+  const trimmed = label.trim();
+  const slug = trimmed
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+  return {
+    id: slug ? `tag-${slug}` : `tag-${index}`,
+    name: trimmed,
+  };
+};
+
+const normalizeContainerProfile = (profile: ContainerProfile): ContainerProfile => {
+  const categories = deriveContainerCategories(profile);
+  const rawTags = Array.isArray(profile.tags) ? profile.tags : [];
+  const normalizedTags =
+    rawTags.length > 0
+      ? rawTags
+          .map((tag, index) => {
+            if (typeof tag === 'string') {
+              return createContainerTag(tag, index);
+            }
+            if (!tag?.name) {
+              return null;
+            }
+            return {
+              id: tag.id || createContainerTag(tag.name, index).id,
+              name: tag.name,
+              color: tag.color,
+            };
+          })
+          .filter((tag): tag is { id: string; name: string; color?: string } => Boolean(tag))
+      : categories.map((category, index) => createContainerTag(category, index));
+
+  return {
+    ...profile,
+    categories,
+    tags: normalizedTags,
+  };
+};
 
 const primaryContainerCategory = (profile: ContainerProfile): string =>
   profile.categories?.[0] || 'Uncategorized';
@@ -834,33 +872,28 @@ export function ContainersPage() {
       ]
     : [];
 
-  // Custom list item renderer to include container-specific icon
-  const renderListItem = (item: ContainerProfile, isSelected: boolean, onClick: () => void) => (
-    <div
-      key={item.id}
-      className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
-        isSelected
-          ? 'sidebar-selected text-white shadow-lg'
-          : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
-      }`}
-      onClick={onClick}
-    >
-      <div className="flex items-start gap-3">
-        <div
-          className={`p-2 rounded-lg ${
-            isSelected
-              ? 'bg-white/15 text-white'
-              : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
-          }`}
-        >
-          <Terminal className="w-5 h-5" />
-        </div>
-        <div className="flex-1 min-w-0">
-          <div
-            className={`flex items-center gap-2 font-medium truncate ${isSelected ? 'text-white' : ''}`}
-          >
-            <span className="truncate">{item.name}</span>
-          </div>
+  // Custom list item renderer matching task card layout (no icon, tags at bottom)
+  const renderListItem = (item: ContainerProfile, isSelected: boolean, onClick: () => void) => {
+    const tags = Array.isArray(item.tags)
+      ? item.tags.map((tag, index) =>
+          typeof tag === 'string'
+            ? { id: `${item.id}-tag-${index}`, name: tag }
+            : { id: tag.id ?? `${item.id}-tag-${index}`, name: tag.name, color: tag.color }
+        )
+      : [];
+
+    return (
+      <div
+        key={item.id}
+        className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
+          isSelected
+            ? 'sidebar-selected text-white shadow-lg'
+            : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
+        }`}
+        onClick={onClick}
+      >
+        <div className="flex flex-col gap-2">
+          <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>{item.name}</div>
           <div
             className={`text-xs leading-relaxed line-clamp-2 ${
               isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
@@ -868,33 +901,42 @@ export function ContainersPage() {
           >
             {item.description || 'No description available'}
           </div>
-          {item.categories && item.categories.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-1">
-              {item.categories.map(category => (
+          {tags.length > 0 && (
+            <div className="flex items-center gap-1 overflow-hidden flex-nowrap">
+              {tags.slice(0, 2).map(tag => (
                 <span
-                  key={`${item.id}-${category}`}
-                  className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                  key={tag.id}
+                  className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${
                     isSelected
-                      ? 'bg-white/15 text-white'
-                      : 'bg-neutral-100 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-200'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300'
                   }`}
                 >
-                  {category}
+                  {tag.name}
                 </span>
               ))}
+              {tags.length > 2 && (
+                <span
+                  className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${
+                    isSelected ? 'bg-white/20 text-white' : 'bg-slate-900/50 text-slate-100'
+                  }`}
+                >
+                  +{tags.length - 2}
+                </span>
+              )}
             </div>
           )}
           {(item.settings?.securitySettings?.workingDirectory ||
             item.settings?.sandbox?.workingDirectory) && (
-            <div className={`text-xs mt-1 ${isSelected ? 'text-blue-300' : 'text-blue-600'}`}>
+            <div className={`text-xs ${isSelected ? 'text-blue-300' : 'text-blue-600'}`}>
               {item.settings?.securitySettings?.workingDirectory ||
                 item.settings?.sandbox?.workingDirectory}
             </div>
           )}
         </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <div className="h-full">

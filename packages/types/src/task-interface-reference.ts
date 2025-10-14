@@ -27,7 +27,7 @@ export type TaskTrigger = TimeBasedTrigger;
 
 export const DEFAULT_WORKFLOW_CONTEXT_ENV = 'AGLIT_WORKFLOW_CONTEXT';
 
-export type TaskActionType = 'ask-llm' | 'call-tool' | 'condition';
+export type TaskActionType = 'ask-llm' | 'call-tool' | 'condition' | 'map';
 
 export interface TaskActionNodeBase {
   /** Stable identifier for the node inside the sequence graph. */
@@ -109,7 +109,29 @@ export interface ConditionActionNode extends TaskActionNodeBase {
   config: ConditionActionConfig;
 }
 
-export type TaskActionNode = AskLLMActionNode | ToolActionNode | ConditionActionNode;
+export interface MapActionConfig {
+  /** Key within the workflow context results to read array-like data from. */
+  sourceKey: string;
+  /** Optional JSON path (dot separated) that points to the iterable inside the source result. */
+  sourcePath?: string;
+  /** Workflow context key that receives the current item for downstream nodes. */
+  itemContextKey?: string;
+  /** Optional cap on the number of items to iterate through. */
+  maxItems?: number;
+  /** Additional metadata for scheduler/runtime specific hints. */
+  metadata?: Record<string, unknown>;
+}
+
+export interface MapActionNode extends TaskActionNodeBase {
+  type: 'map';
+  config: MapActionConfig;
+}
+
+export type TaskActionNode =
+  | AskLLMActionNode
+  | ToolActionNode
+  | ConditionActionNode
+  | MapActionNode;
 
 export interface TaskSequenceEdge {
   /** Source node id. */
