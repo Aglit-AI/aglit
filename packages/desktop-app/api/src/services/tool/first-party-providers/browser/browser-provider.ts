@@ -11,6 +11,7 @@ import { CloseBrowserTool } from './tools/close-browser';
 import { CloseTabTool } from './tools/close-tab';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript';
 import { FocusBrowserTool } from './tools/focus-browser';
+import { InputLoginTool } from './tools/input-login';
 import { ListTabsTool } from './tools/list-tabs';
 import { NavigateTool } from './tools/navigate';
 import { OpenBrowserTool } from './tools/open-browser';
@@ -60,7 +61,8 @@ export class BrowserProvider {
       StartRecordingTool,
       StopRecordingTool,
       // Snapshot tool for user flow recreation
-      SnapshotTool
+      SnapshotTool,
+      InputLoginTool
     ]);
 
     console.log(`🔧 [BrowserProvider] Initialized with ${this.tools.size} browser automation tools`);
@@ -115,7 +117,7 @@ export class BrowserProvider {
         }
 
         // Create tool instance with dependency injection
-        const tool = new ToolClass(this.browserService);
+        const tool = container.resolve<ProviderTool>(ToolClass);
 
         // Validate that tool implements the required interface
         if (!tool.name || !tool.description || !tool.inputSchema || typeof tool.execute !== 'function') {
@@ -451,7 +453,7 @@ export class BrowserProvider {
         const testSession = await this.browserService.getOrCreateSession(testSessionId, { /* headless: true - always use headed mode */ }, 'browser-provider-setup');
 
         // Clean up test session
-        await this.browserService.closeSession(testSessionId);
+        await this.browserService.closeSession(testSessionId, 'browser-provider-setup');
 
         const status = await this.checkSetupStatus(context);
 

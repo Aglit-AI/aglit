@@ -47,6 +47,7 @@ export { TerminalService } from './services/core/terminal-service';
 export { ContainerBackendManager } from './services/core/container-service';
 export { WarmSessionManager } from './services/core/warm-session-manager';
 export { BrowserProfileService } from './services/profile/browser-profile-service';
+export { BrowserCredentialService } from './services/profile/browser-credential-service';
 export { TerminalProfileService } from './services/profile/terminal-profile-service';
 export { ProviderInvocationService } from './services/provider/provider-invocation-service';
 export { OAuthCredentialService } from './services/remote/oauth-credential-service';

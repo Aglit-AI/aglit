@@ -100,6 +100,10 @@ Please start recording first using the \`start_recording\` tool before attemptin
       }
 
       const duration = recordingInfo.startTime ? Date.now() - recordingInfo.startTime : 0;
+      const recordingAssetPath =
+        this.browserService.toSessionAssetUri(recordingInfo.recordingPath) ??
+        this.browserService.toSharedPath(recordingInfo.recordingPath) ??
+        recordingInfo.recordingPath;
       const durationText =
         duration > 0 ? `${Math.round(duration / 1000)} seconds` : 'unknown duration';
 
@@ -109,7 +113,7 @@ Please start recording first using the \`start_recording\` tool before attemptin
           text: `✅ Video recording stopped successfully!
 
 **Session**: ${sessionId}
-**Recording Path**: ${recordingInfo.recordingPath}
+**Recording Path**: ${recordingAssetPath}
 **Duration**: ${durationText}
 **Stopped At**: ${new Date().toLocaleString()}
 
@@ -128,14 +132,15 @@ The video file has been saved and contains all browser interactions from the rec
         contents.push({
           type: 'resource',
           resource: {
-            uri: recordingInfo.recordingPath,
+            uri: recordingAssetPath,
             mimeType,
             blob: videoBuffer.toString('base64'),
           },
           _meta: {
             sessionId,
             source: 'browser_recording',
-            recordingPath: recordingInfo.recordingPath,
+            recordingPath: recordingAssetPath,
+            hostRecordingPath: recordingInfo.recordingPath,
           },
         } as const);
       } catch (error) {
@@ -149,7 +154,7 @@ The video file has been saved and contains all browser interactions from the rec
           sessionId,
           recordingInfo: {
             isRecording: recordingInfo.isRecording,
-            recordingPath: recordingInfo.recordingPath,
+            recordingPath: recordingAssetPath,
             startTime: recordingInfo.startTime,
           },
           duration,

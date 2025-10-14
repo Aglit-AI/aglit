@@ -80,6 +80,7 @@ import {
   AutoUpdaterService,
   BaseRouter,
   BrowserProfileService,
+  BrowserCredentialService,
   BrowserProvider,
   BrowserService,
   ChatGPTDesktopManager,
@@ -597,6 +598,11 @@ async function initializeServices() {
       container.registerInstance('BrowserProfileService', browserProfileService);
       console.log('✅ BrowserProfileService initialized and registered');
 
+      const browserCredentialService =
+        container.resolve<BrowserCredentialService>(BrowserCredentialService);
+      container.registerInstance('BrowserCredentialService', browserCredentialService);
+      console.log('✅ BrowserCredentialService initialized and registered');
+
       // Initialize and register BrowserService (depends on StorageManager and BrowserProfileService)
       const browserService = container.resolve<BrowserService>(BrowserService);
       container.registerInstance('BrowserService', browserService);
@@ -984,6 +990,7 @@ async function initializeServices() {
       const browserProfileRouter = createBrowserProfileRouter({
         browserProfileService,
         browserService,
+        browserCredentialService,
       });
 
       // Create and mount the terminal profile router

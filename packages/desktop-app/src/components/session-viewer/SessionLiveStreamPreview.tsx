@@ -12,18 +12,19 @@ interface LiveStreamPreviewProps {
 }
 
 export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStreamPreviewProps) {
-  const isVideo = stream.media?.kind === 'video';
-  const isText = stream.media?.kind === 'text';
+  const media = stream.media;
+  const videoMedia = media?.kind === 'video' ? media : null;
+  const imageMedia = media?.kind === 'image' ? media : null;
+  const textMedia = media?.kind === 'text' ? media : null;
+  const isVideo = Boolean(videoMedia);
+  const isText = Boolean(textMedia);
   const isTerminal =
-    isText && (stream.media?.format === 'ansi' || stream.kind === 'terminal' || stream.id.includes(':terminal'));
-  const textPreview =
-    stream.media?.kind === 'text'
-      ? stream.media.text.split('\n').slice(-8).join('\n')
-      : null;
+    isText && (textMedia?.format === 'ansi' || stream.kind === 'terminal' || stream.id.includes(':terminal'));
+  const textPreview = textMedia ? textMedia.text.split('\n').slice(-8).join('\n') : null;
   const streamKey = stream.streamId ?? stream.id.replace(/^live:/, '');
   const mediaKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
   const isInteractive = typeof onOpen === 'function';
-  const isEnded = stream.status === 'ended' || stream.status === 'error';
+  const isEnded = !stream.isLive && (stream.status === 'done' || stream.status === 'error');
 
   const handleOpen = () => {
     if (!isInteractive) {
@@ -64,32 +65,32 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
               Ended
             </div>
           ) : null}
-          {isVideo ? (
+          {videoMedia ? (
             <video
               key={mediaKey}
               className="w-full rounded-2xl border border-slate-800/70 bg-black object-contain"
-              src={stream.media?.src}
+              src={videoMedia.src}
               autoPlay
               muted
               loop
               playsInline
             >
-              <source src={stream.media?.src} type={stream.media?.mimeType} />
+              <source src={videoMedia.src} type={videoMedia.mimeType} />
               Your browser does not support live video playback.
             </video>
           ) : isTerminal ? (
             <TerminalStreamView
-              content={stream.media?.kind === 'text' ? stream.media.text : ''}
+              content={textMedia ? textMedia.text : ''}
               className="h-48"
               autoScroll={false}
               variant="preview"
               title="Terminal Stream"
             />
-          ) : stream.media?.kind === 'image' ? (
+          ) : imageMedia ? (
             <img
               key={mediaKey}
-              src={stream.media.src}
-              alt={stream.media.label ?? 'Browser stream preview'}
+              src={imageMedia.src}
+              alt={imageMedia.label ?? 'Browser stream preview'}
               className="w-full rounded-2xl border border-slate-800/70 bg-slate-950 object-contain"
             />
           ) : isText ? (

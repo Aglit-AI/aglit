@@ -13,6 +13,7 @@ import {
 } from 'recharts';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
+import { GradientButton } from '../../../../components/GradientButton';
 import { Dialog } from '../../../../components/Dialog';
 import { FlexibleTabs } from '../../../../components/layouts/FlexibleTabs';
 import { AgentSessionDialog } from '../../../../components/session-viewer/AgentSessionDialog';
@@ -113,6 +114,11 @@ export function AgentEvaluation({
   const [retryProvider, setRetryProvider] = useState<'claude' | 'codex'>('codex');
   const [retryInitialSession, setRetryInitialSession] = useState<SessionConversation | null>(null);
   const [retryDialogKey, setRetryDialogKey] = useState(0);
+  const [runEvaluationsDialog, setRunEvaluationsDialog] = useState<{
+    isOpen: boolean;
+    prompt: string;
+    provider: 'claude' | 'codex';
+  } | null>(null);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
 
