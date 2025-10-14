@@ -17,13 +17,10 @@ interface EncryptedSecret {
 interface StoredBrowserCredential {
   id: string;
   profileId: string;
-  label: string;
-  siteUrl?: string;
-  usernameIdentifier: string;
-  passwordIdentifier: string;
+  siteUrl: string;
+  siteIdentifier: string;
   usernameSecret: EncryptedSecret;
   passwordSecret: EncryptedSecret;
-  notes?: string;
   createdAt: string;
   updatedAt: string;
   lastUsedAt?: string;
@@ -32,36 +29,25 @@ interface StoredBrowserCredential {
 export interface BrowserCredentialSummary {
   id: string;
   profileId: string;
-  label: string;
-  siteUrl?: string;
-  usernameIdentifier: string;
-  passwordIdentifier: string;
+  siteUrl: string;
+  siteIdentifier: string;
   username: string;
   hasPassword: boolean;
-  notes?: string;
   createdAt: string;
   updatedAt: string;
   lastUsedAt?: string;
 }
 
 export interface CreateBrowserCredentialRequest {
-  label: string;
-  siteUrl?: string;
-  usernameIdentifier: string;
-  passwordIdentifier: string;
+  siteUrl: string;
   username: string;
   password: string;
-  notes?: string;
 }
 
 export interface UpdateBrowserCredentialRequest {
-  label?: string;
-  siteUrl?: string | null;
-  usernameIdentifier?: string;
-  passwordIdentifier?: string;
+  siteUrl?: string;
   username?: string;
   password?: string;
-  notes?: string | null;
 }
 
 export interface CredentialSecretResolution {
@@ -226,23 +212,51 @@ export class BrowserCredentialService {
     return {
       id: record.id,
       profileId: record.profileId,
-      label: record.label,
       siteUrl: record.siteUrl,
-      usernameIdentifier: record.usernameIdentifier,
-      passwordIdentifier: record.passwordIdentifier,
+      siteIdentifier: record.siteIdentifier,
       username,
       hasPassword: true,
-      notes: record.notes,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
       lastUsedAt: record.lastUsedAt,
     };
   }
 
-  private ensureIdentifiersAreUnique(
+  private normalizeSite(siteUrl: string): { canonicalUrl: string; identifier: string } {
+    const trimmed = siteUrl.trim();
+    if (!trimmed) {
+      throw new Error('Site URL is required');
+    }
+
+    const parseWithFallback = (value: string): URL => {
+      try {
+        return new URL(value);
+      } catch {
+        return new URL(`https://${value}`);
+      }
+    };
+
+    const parsed = parseWithFallback(trimmed);
+    const hostname = parsed.hostname.trim().toLowerCase();
+    if (!hostname) {
+      throw new Error(`Invalid site URL: ${siteUrl}`);
+    }
+
+    const identifier = parsed.port
+      ? `${hostname}:${parsed.port}`
+      : hostname;
+
+    const canonicalUrl = parsed.origin.toLowerCase();
+
+    return {
+      canonicalUrl,
+      identifier,
+    };
+  }
+
+  private ensureSiteIsUnique(
     profileId: string,
-    usernameIdentifier: string,
-    passwordIdentifier: string,
+    siteIdentifier: string,
     ignoreCredentialId?: string
   ): void {
     const map = this.credentialsByProfile.get(profileId);
@@ -254,16 +268,9 @@ export class BrowserCredentialService {
       if (ignoreCredentialId && record.id === ignoreCredentialId) {
         continue;
       }
-
-      if (record.usernameIdentifier === usernameIdentifier) {
+      if (record.siteIdentifier === siteIdentifier) {
         throw new Error(
-          `Username identifier "${usernameIdentifier}" is already in use for this browser profile.`
-        );
-      }
-
-      if (record.passwordIdentifier === passwordIdentifier) {
-        throw new Error(
-          `Password identifier "${passwordIdentifier}" is already in use for this browser profile.`
+          `Credentials already exist for this website. Update the existing entry instead of creating a duplicate.`
         );
       }
     }
@@ -277,7 +284,7 @@ export class BrowserCredentialService {
     }
 
     return Array.from(map.values())
-      .sort((a, b) => a.label.localeCompare(b.label))
+      .sort((a, b) => a.siteUrl.localeCompare(b.siteUrl))
       .map(record => this.toSummary(record));
   }
 
@@ -305,25 +312,19 @@ export class BrowserCredentialService {
   ): Promise<BrowserCredentialSummary> {
     await this.ensureInitialized();
 
-    const trimmedLabel = request.label.trim();
-    const trimmedUsernameIdentifier = request.usernameIdentifier.trim();
-    const trimmedPasswordIdentifier = request.passwordIdentifier.trim();
-
-    if (!trimmedLabel) {
-      throw new Error('Credential label is required');
+    const trimmedUsername = request.username?.trim() ?? '';
+    if (!request.siteUrl || typeof request.siteUrl !== 'string') {
+      throw new Error('Website is required to store credentials.');
     }
-    if (!trimmedUsernameIdentifier) {
-      throw new Error('Username identifier is required');
+    if (!trimmedUsername) {
+      throw new Error('Username is required.');
     }
-    if (!trimmedPasswordIdentifier) {
-      throw new Error('Password identifier is required');
+    if (!request.password || typeof request.password !== 'string') {
+      throw new Error('Password is required.');
     }
 
-    this.ensureIdentifiersAreUnique(
-      profileId,
-      trimmedUsernameIdentifier,
-      trimmedPasswordIdentifier
-    );
+    const { canonicalUrl, identifier } = this.normalizeSite(request.siteUrl);
+    this.ensureSiteIsUnique(profileId, identifier);
 
     const map = this.getProfileCredentialMap(profileId);
     const now = new Date().toISOString();
@@ -331,13 +332,10 @@ export class BrowserCredentialService {
     const record: StoredBrowserCredential = {
       id: randomUUID(),
       profileId,
-      label: trimmedLabel,
-      siteUrl: request.siteUrl?.trim() || undefined,
-      usernameIdentifier: trimmedUsernameIdentifier,
-      passwordIdentifier: trimmedPasswordIdentifier,
-      usernameSecret: this.encryptSecret(request.username),
+      siteUrl: canonicalUrl,
+      siteIdentifier: identifier,
+      usernameSecret: this.encryptSecret(trimmedUsername),
       passwordSecret: this.encryptSecret(request.password),
-      notes: request.notes?.trim() || undefined,
       createdAt: now,
       updatedAt: now,
     };
@@ -364,55 +362,31 @@ export class BrowserCredentialService {
       throw new Error(`Credential not found: ${credentialId}`);
     }
 
-    const nextLabel = request.label !== undefined ? request.label.trim() : record.label;
-    if (!nextLabel) {
-      throw new Error('Credential label cannot be empty');
+    if (request.siteUrl !== undefined) {
+      if (!request.siteUrl || typeof request.siteUrl !== 'string') {
+        throw new Error('Website cannot be empty.');
+      }
+      const { canonicalUrl, identifier } = this.normalizeSite(request.siteUrl);
+      this.ensureSiteIsUnique(profileId, identifier, record.id);
+      record.siteUrl = canonicalUrl;
+      record.siteIdentifier = identifier;
     }
-
-    const nextUsernameIdentifier =
-      request.usernameIdentifier !== undefined
-        ? request.usernameIdentifier.trim()
-        : record.usernameIdentifier;
-    const nextPasswordIdentifier =
-      request.passwordIdentifier !== undefined
-        ? request.passwordIdentifier.trim()
-        : record.passwordIdentifier;
-
-    if (!nextUsernameIdentifier) {
-      throw new Error('Username identifier cannot be empty');
-    }
-    if (!nextPasswordIdentifier) {
-      throw new Error('Password identifier cannot be empty');
-    }
-
-    if (
-      nextUsernameIdentifier !== record.usernameIdentifier ||
-      nextPasswordIdentifier !== record.passwordIdentifier
-    ) {
-      this.ensureIdentifiersAreUnique(
-        profileId,
-        nextUsernameIdentifier,
-        nextPasswordIdentifier,
-        record.id
-      );
-    }
-
-    record.label = nextLabel;
-    record.siteUrl =
-      request.siteUrl === null ? undefined : request.siteUrl?.trim() || record.siteUrl;
-    record.usernameIdentifier = nextUsernameIdentifier;
-    record.passwordIdentifier = nextPasswordIdentifier;
 
     if (request.username !== undefined) {
-      record.usernameSecret = this.encryptSecret(request.username);
+      const trimmedUsername = request.username.trim();
+      if (!trimmedUsername) {
+        throw new Error('Username cannot be empty.');
+      }
+      record.usernameSecret = this.encryptSecret(trimmedUsername);
     }
 
     if (request.password !== undefined) {
+      if (!request.password) {
+        throw new Error('Password cannot be empty.');
+      }
       record.passwordSecret = this.encryptSecret(request.password);
     }
 
-    record.notes =
-      request.notes === null ? undefined : request.notes?.trim() ?? record.notes ?? undefined;
     record.updatedAt = new Date().toISOString();
 
     map.set(record.id, record);
@@ -432,9 +406,9 @@ export class BrowserCredentialService {
     await this.saveProfileCredentials(profileId);
   }
 
-  private findCredentialByUsernameIdentifier(
+  private findCredentialBySiteIdentifier(
     profileId: string,
-    usernameIdentifier: string
+    siteIdentifier: string
   ): StoredBrowserCredential | undefined {
     const map = this.credentialsByProfile.get(profileId);
     if (!map) {
@@ -442,34 +416,40 @@ export class BrowserCredentialService {
     }
 
     for (const record of map.values()) {
-      if (record.usernameIdentifier === usernameIdentifier) {
+      if (record.siteIdentifier === siteIdentifier) {
         return record;
       }
     }
     return undefined;
   }
 
-  async resolveCredentialSecrets(
+  async resolveCredentialForSite(
     profileId: string,
-    usernameIdentifier: string,
-    passwordIdentifier: string
+    siteUrl?: string,
+    fallbackUrl?: string
   ): Promise<CredentialSecretResolution> {
     await this.ensureInitialized();
 
-    const trimmedUsernameIdentifier = usernameIdentifier.trim();
-    const trimmedPasswordIdentifier = passwordIdentifier.trim();
-
-    const record = this.findCredentialByUsernameIdentifier(profileId, trimmedUsernameIdentifier);
-    if (!record) {
-      throw new Error(
-        `No stored credential found for username identifier "${trimmedUsernameIdentifier}".`
-      );
+    const targetUrl = siteUrl?.trim() || fallbackUrl?.trim();
+    if (!targetUrl) {
+      throw new Error('Site URL is required to resolve stored credentials.');
     }
 
-    if (record.passwordIdentifier !== trimmedPasswordIdentifier) {
-      throw new Error(
-        `Password identifier "${trimmedPasswordIdentifier}" does not match the stored credential "${record.label}".`
-      );
+    const { identifier } = this.normalizeSite(targetUrl);
+
+    let record = this.findCredentialBySiteIdentifier(profileId, identifier);
+    if (!record && identifier.startsWith('www.')) {
+      record = this.findCredentialBySiteIdentifier(profileId, identifier.replace(/^www\./, ''));
+    }
+    if (!record && identifier.includes(':')) {
+      const withoutPort = identifier.split(':')[0];
+      record = this.findCredentialBySiteIdentifier(profileId, withoutPort);
+    }
+    if (!record && !identifier.startsWith('www.')) {
+      record = this.findCredentialBySiteIdentifier(profileId, `www.${identifier}`);
+    }
+    if (!record) {
+      throw new Error(`No stored credentials found for ${targetUrl}.`);
     }
 
     const username = this.decryptSecret(record.usernameSecret);
@@ -494,8 +474,9 @@ export class BrowserCredentialService {
       return;
     }
 
-    record.lastUsedAt = new Date().toISOString();
-    record.updatedAt = record.updatedAt || record.lastUsedAt;
+    const now = new Date().toISOString();
+    record.lastUsedAt = now;
+    record.updatedAt = now;
     await this.saveProfileCredentials(profileId);
   }
 }

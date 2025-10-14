@@ -6,19 +6,11 @@ export const WORKFLOW_BUILDER_AGENT: AgentConfig = {
   shortDescription: 'Design automated workflows with conditional logic, tool calls, and agent handoffs.',
   examplePhrases: [
     {
-      phrase: 'Create a workflow that checks unread Messages threads and drafts a reply if anything is waiting.',
+      phrase: 'Make a workflow where at 10PM PST, find a Linear ticket under Allen that has not been started yet and finish it.',
       safeForAutoLaunch: true,
     },
     {
-      phrase: 'Set up a recruiter outreach monitor that scans Gmail and prepares a polite decline.',
-      safeForAutoLaunch: true,
-    },
-    {
-      phrase: 'Connect a custom tool call with a condition branch that only continues on success.',
-      safeForAutoLaunch: true,
-    },
-    {
-      phrase: 'Show me how to use workflow context inside a conditional script.',
+      phrase: 'Watch what I do in the browser and create a workflow from it.',
       safeForAutoLaunch: true,
     },
   ],

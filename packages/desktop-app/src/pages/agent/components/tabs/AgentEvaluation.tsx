@@ -139,7 +139,6 @@ export function AgentEvaluation({
   } | null>(null);
   const [promptSets, setPromptSets] = useState<PromptSet[]>([]);
   const [promptSetsLoading, setPromptSetsLoading] = useState(false);
-  const [promptSetsError, setPromptSetsError] = useState<string | null>(null);
   const [promptSetDialogOpen, setPromptSetDialogOpen] = useState(false);
   const [activePromptSet, setActivePromptSet] = useState<PromptSet | null>(null);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
@@ -258,7 +257,6 @@ export function AgentEvaluation({
 
     const fetchPromptSets = async () => {
       setPromptSetsLoading(true);
-      setPromptSetsError(null);
       try {
         const data = await api.call<{ promptSets?: PromptSet[] }>({
           method: 'GET',
@@ -271,10 +269,15 @@ export function AgentEvaluation({
             }))
           : [];
         setPromptSets(normalized);
-      } catch (error) {
-        console.error('[AgentEvaluation] Failed to load prompt sets:', error);
-        setPromptSets([]);
-        setPromptSetsError('Unable to load prompt sets.');
+      } catch (error: any) {
+        const message = typeof error?.message === 'string' ? error.message : '';
+        if (message.includes('No route found')) {
+          console.info('[AgentEvaluation] Prompt sets API unavailable; defaulting to empty prompt sets');
+          setPromptSets([]);
+        } else {
+          console.warn('[AgentEvaluation] Failed to load prompt sets:', error);
+          setPromptSets([]);
+        }
       } finally {
         setPromptSetsLoading(false);
       }
@@ -802,33 +805,34 @@ export function AgentEvaluation({
 
   const totalPages = Math.ceil(scoreTrend.length / evaluationPageSize);
 
-  const promptSetToggle = (
-    <div className="flex items-center gap-3">
-      <span className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-        {evaluationToolsEnabled ? 'Enabled' : 'Disabled'}
-      </span>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={evaluationToolsEnabled}
-        aria-label="Toggle Submit Evaluation tools"
-        disabled={evaluationToggleDisabled}
-        onClick={() => {
-          if (evaluationToggleDisabled) return;
-          onEvaluationToolsToggle(!evaluationToolsEnabled);
-        }}
-        className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
-          evaluationToolsEnabled ? 'bg-emerald-500' : 'bg-neutral-300 dark:bg-neutral-700'
-        } ${evaluationToggleDisabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
-      >
-        <span
-          className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-            evaluationToolsEnabled ? 'translate-x-5' : 'translate-x-1'
-          }`}
-        />
-      </button>
-    </div>
-  );
+  const promptSetToggle =
+    evaluationToggleDisabled
+      ? null
+      : (
+          <div className="flex items-center gap-3">
+            <span className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              {evaluationToolsEnabled ? 'Enabled' : 'Disabled'}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={evaluationToolsEnabled}
+              aria-label="Toggle Submit Evaluation tools"
+              onClick={() => {
+                onEvaluationToolsToggle(!evaluationToolsEnabled);
+              }}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
+                evaluationToolsEnabled ? 'bg-emerald-500' : 'bg-neutral-300 dark:bg-neutral-700'
+              } cursor-pointer`}
+            >
+              <span
+                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                  evaluationToolsEnabled ? 'translate-x-5' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+        );
 
   const promptSetsSection = (
     <DetailSectionCard
@@ -839,10 +843,6 @@ export function AgentEvaluation({
       {promptSetsLoading ? (
         <div className="py-8 text-center text-sm text-neutral-500 dark:text-neutral-400">
           Loading prompt sets…
-        </div>
-      ) : promptSetsError ? (
-        <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-600 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200">
-          {promptSetsError}
         </div>
       ) : promptSets.length === 0 ? (
         <div className="py-8 text-center text-sm text-neutral-500 dark:text-neutral-400">
@@ -874,11 +874,6 @@ export function AgentEvaluation({
             );
           })}
         </div>
-      )}
-      {evaluationToggleDisabled && (
-        <p className="text-xs text-neutral-500 dark:text-neutral-500">
-          Default agents cannot change tool access.
-        </p>
       )}
     </DetailSectionCard>
   );

@@ -27,6 +27,7 @@ import {
 } from '../../stores/sessionStreamingStore';
 import { MCPTool } from '../../types/toolTypes';
 import { ensureAskPrefix } from '../../utils/messagePrefix';
+import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import { dedupeSessionToolExecutions, dedupeToolExecutions } from '../../utils/toolExecutionUtils';
 import { Dialog } from '../Dialog';
 import { AgentHighlight, BuilderHighlight, ToolHighlight } from '../LiveTestPanel';
@@ -628,6 +629,27 @@ const getToolResultContentItemsForPreview = (result: any): any[] => {
   return [];
 };
 
+const formatSessionAssetLabel = (
+  meta: Record<string, unknown> | null | undefined,
+  ...fallbacks: Array<string | null | undefined>
+): string | undefined => {
+  const candidates = [
+    typeof meta?.['sessionAssetUri'] === 'string' ? (meta.sessionAssetUri as string) : null,
+    typeof meta?.['screenshotPath'] === 'string' ? (meta.screenshotPath as string) : null,
+    typeof meta?.['fileUri'] === 'string' ? (meta.fileUri as string) : null,
+  ];
+  const resolved = resolveSessionAssetSrc(candidates);
+  if (resolved) {
+    return resolved;
+  }
+  for (const fallback of fallbacks) {
+    if (typeof fallback === 'string' && fallback.trim().length > 0) {
+      return fallback.trim();
+    }
+  }
+  return undefined;
+};
+
 const resolveToolIdentifier = (
   toolName?: string | null,
   metadata?: Record<string, unknown> | null
@@ -699,6 +721,77 @@ const extractStreamMediaFromToolEvent = (toolEventData: any): StreamMedia | null
           mimeType,
           label: uri || toolEventData.toolName || null,
           metadata: { uri: uri ?? null } as Record<string, any>,
+        };
+      }
+    }
+
+    if (item.type === 'resource_link') {
+      const meta = (item as any)._meta ?? {};
+      const rawCandidates: Array<string | null | undefined> = [
+        typeof meta.sessionAssetUri === 'string' ? meta.sessionAssetUri : null,
+        typeof item.uri === 'string' ? item.uri : null,
+        typeof meta.fileUri === 'string' ? meta.fileUri : null,
+        typeof meta.screenshotPath === 'string' ? meta.screenshotPath : null,
+        typeof meta.hostScreenshotPath === 'string' ? meta.hostScreenshotPath : null,
+      ];
+
+      const inlineData = rawCandidates.find(
+        candidate => typeof candidate === 'string' && candidate.startsWith('data:')
+      );
+      if (inlineData) {
+        const separatorIndex = inlineData.indexOf(';base64,');
+        const inferredMime =
+          separatorIndex > 5 ? inlineData.slice(5, separatorIndex) : 'image/png';
+        const inferredKind = inferredMime.startsWith('video/') ? 'video' : 'image';
+        return {
+          kind: inferredKind,
+          src: inlineData,
+          mimeType: inferredMime,
+          label:
+            formatSessionAssetLabel(meta, item.description, item.name, toolEventData.toolName) ||
+            toolEventData.toolName ||
+            null,
+          metadata: meta || null,
+        };
+      }
+
+      const resolvedAsset = resolveSessionAssetSrc(rawCandidates);
+      if (resolvedAsset) {
+        const mimeType =
+          (typeof item.mimeType === 'string' && item.mimeType) ||
+          (typeof meta.mimeType === 'string' && meta.mimeType) ||
+          'image/png';
+        const inferredKind = mimeType.startsWith('video/') ? 'video' : 'image';
+        return {
+          kind: inferredKind,
+          src: resolvedAsset,
+          mimeType,
+          label:
+            formatSessionAssetLabel(meta, item.description, item.name, toolEventData.toolName) ||
+            toolEventData.toolName ||
+            null,
+          metadata: meta || null,
+        };
+      }
+
+      const fileUri = rawCandidates.find(
+        candidate => typeof candidate === 'string' && candidate.startsWith('file://')
+      );
+      if (fileUri) {
+        const mimeType =
+          (typeof item.mimeType === 'string' && item.mimeType) ||
+          (typeof meta.mimeType === 'string' && meta.mimeType) ||
+          'image/png';
+        const inferredKind = mimeType.startsWith('video/') ? 'video' : 'image';
+        return {
+          kind: inferredKind,
+          src: encodeURI(fileUri),
+          mimeType,
+          label:
+            formatSessionAssetLabel(meta, item.description, item.name, toolEventData.toolName) ||
+            toolEventData.toolName ||
+            null,
+          metadata: meta || null,
         };
       }
     }
@@ -1737,6 +1830,8 @@ interface AgentSessionDialogProps {
     summaryTitle?: string;
   } | null;
   showImproveAgentButton?: boolean;
+  allowSessionActions?: boolean;
+  headerVariant?: 'default' | 'compact';
 }
 
 export function AgentSessionDialog({
@@ -1753,6 +1848,8 @@ export function AgentSessionDialog({
   maxMessageLines = 10,
   enhancementTarget = null,
   showImproveAgentButton = true,
+  allowSessionActions,
+  headerVariant,
 }: AgentSessionDialogProps) {
   const [message, setMessage] = useState(() =>
     shouldPrefillInitialMessage ? initialMessage || '' : ''
@@ -1783,6 +1880,7 @@ export function AgentSessionDialog({
   const [publishAgentConfig, setPublishAgentConfig] = useState<AgentConfig | null>(null);
   const [publishLoading, setPublishLoading] = useState(false);
   const [agentEvaluationSession, setAgentEvaluationSession] = useState<{
+    key: string;
     isOpen: boolean;
     initialMessage: string;
     provider: Provider;
@@ -2698,6 +2796,7 @@ export function AgentSessionDialog({
     }
     setEvaluationTriggered(true);
     setAgentEvaluationSession({
+      key: `evaluation-${activeSession.id}-${Date.now()}`,
       isOpen: true,
       initialMessage: evaluationPrompt,
       provider: selectedProvider,
@@ -3213,6 +3312,15 @@ export function AgentSessionDialog({
             error
           );
         }
+      } else if (streamIdToCancel && !window.electronAPI?.agentSessions) {
+        void api
+          .call<{ success: boolean }>({
+            method: 'POST',
+            path: `/provider-invocations/streams/${encodeURIComponent(streamIdToCancel)}/cancel`,
+          })
+          .catch(error => {
+            console.warn('⚠️ [AgentSessionDialog] Failed to cancel stream via API:', error);
+          });
       }
 
       if (streamCleanupRef.current) {
@@ -5361,14 +5469,20 @@ export function AgentSessionDialog({
   // Always render SessionViewerDialog when dialog is open
   if (displayedSession) {
     const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
+    const actionsAllowed =
+      typeof allowSessionActions === 'boolean'
+        ? allowSessionActions
+        : !isPublicChatMode;
     const enableSessionActions =
-      !isPublicChatMode && agentId !== 'agent-builder' && agentId !== 'agent-evaluator';
+      actionsAllowed && agentId !== 'agent-builder' && agentId !== 'agent-evaluator';
+    const headerVariantValue = headerVariant ?? (isPublicChatMode ? 'compact' : 'default');
 
     return (
       <SessionViewerDialog
         isOpen={isOpen}
         onClose={resetAndClose}
         session={displayedSession}
+        inlineMode={isPublicChatMode}
         isStreaming={loading && !pendingToolApproval}
         streamingOutput={streamingOutput}
         onAbort={loading ? handleCancel : undefined}
@@ -5404,7 +5518,7 @@ export function AgentSessionDialog({
         defaultImproveStartDirectory={viewerDefaultStartDirectory}
         showImproveAgentButton={showImproveAgentButton && agentId !== 'agent-builder'}
         isDefaultAgent={agent?.isDefault ?? false}
-        hideActionButtons={isPublicChatMode}
+        hideActionButtons={!actionsAllowed}
         onPublishSession={enableSessionActions ? handleOpenPublishDialog : undefined}
         publishLoading={publishLoading}
         disablePublish={!canPublishSession || publishLoading}
@@ -5412,6 +5526,8 @@ export function AgentSessionDialog({
         evaluateLoading={Boolean(agentEvaluationSession?.isOpen)}
         disableEvaluate={!canEvaluateSession}
         onCloseStream={handleCloseStoredStream}
+        headerVariant={headerVariantValue}
+        headerVariant={headerVariant}
         onApproveTool={async (toolExecutionId: string) => {
           if (!pendingToolApproval) return;
 
@@ -5608,8 +5724,14 @@ export function AgentSessionDialog({
       />
       {agentEvaluationSession?.isOpen ? (
         <AgentSessionDialog
+          key={agentEvaluationSession.key}
           isOpen={agentEvaluationSession.isOpen}
-          onClose={() => setAgentEvaluationSession(null)}
+          onClose={() => {
+            setAgentEvaluationSession(null);
+            setEvaluationTriggered(
+              evaluationHistoryRef.current.has(displayedSessionId || '') && Boolean(displayedSessionId)
+            );
+          }}
           agentId="agent-evaluator"
           provider={agentEvaluationSession.provider}
           initialMessage={agentEvaluationSession.initialMessage}
