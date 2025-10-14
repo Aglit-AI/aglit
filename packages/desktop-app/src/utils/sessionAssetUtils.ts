@@ -99,54 +99,65 @@ const isSecureBrowserContext =
     : false;
 
 const shouldPreferRelativeSessionAssetPath = (path: string): boolean => {
-  if (!path.startsWith('/session-assets/') && !path.startsWith('/api/session-assets/')) {
-    return false;
-  }
-
-  const baseUrl = API_CONFIG.BASE_URL;
-  if (!baseUrl || baseUrl === '/') {
-    return true;
-  }
-
-  if (!/^https?:\/\//i.test(baseUrl)) {
-    return true;
-  }
-
-  if (isSecureBrowserContext && baseUrl.startsWith('http://')) {
-    return true;
-  }
-
-  return false;
+  return path.startsWith('/session-assets/') || path.startsWith('/api/session-assets/');
 };
 
+const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1']);
+
+const parsedApiBaseUrl = (() => {
+  try {
+    const value = API_CONFIG.BASE_URL;
+    if (typeof value !== 'string' || value.length === 0) {
+      return null;
+    }
+    if (!/^https?:\/\//i.test(value)) {
+      return null;
+    }
+    return new URL(value);
+  } catch {
+    return null;
+  }
+})();
+
 const rewriteForBrowserCsp = (src: string): string => {
-  if (typeof window === 'undefined' || typeof src !== 'string') {
+  if (typeof src !== 'string' || !/^https?:\/\//i.test(src)) {
     return src;
   }
 
-  if (!/^https?:\/\//i.test(src)) {
+  if (typeof window === 'undefined' || typeof window.location === 'undefined') {
     return src;
   }
+
+  const { protocol: pageProtocol, hostname: pageHostname, origin: pageOrigin } = window.location;
 
   try {
     const url = new URL(src);
-    const { protocol, hostname } = window.location;
+    const isLocalHost = LOCAL_HOSTNAMES.has(url.hostname);
+    const matchesApiHost =
+      !!parsedApiBaseUrl &&
+      parsedApiBaseUrl.hostname === url.hostname &&
+      parsedApiBaseUrl.protocol === 'http:';
 
-    if (protocol === 'https:' && url.protocol === 'http:') {
-      if (
-        url.hostname === 'localhost' ||
-        url.hostname === '127.0.0.1' ||
-        url.hostname === '::1' ||
-        url.hostname === hostname
-      ) {
-        return `${url.pathname}${url.search}${url.hash}`;
-      }
+    if (url.protocol !== 'http:') {
+      return src;
     }
-  } catch {
-    // Ignore parsing errors and fall back to original src
-  }
 
-  return src;
+    const shouldRewriteForHttpsPage =
+      pageProtocol === 'https:' &&
+      (isLocalHost || url.hostname === pageHostname || matchesApiHost);
+
+    if (!shouldRewriteForHttpsPage) {
+      return src;
+    }
+
+    const relativePath = `${url.pathname}${url.search}${url.hash}`;
+    if (!relativePath.startsWith('/')) {
+      return `${pageOrigin}/${relativePath}`;
+    }
+    return `${pageOrigin}${relativePath}`;
+  } catch {
+    return src;
+  }
 };
 
 const toAbsolutePath = (path: string): string => {
@@ -175,7 +186,7 @@ export const resolveSessionAssetSrc = (
     }
 
     if (/^https?:\/\//i.test(trimmed)) {
-      return trimmed;
+      return rewriteForBrowserCsp(trimmed);
     }
 
     const resolved = buildSessionAssetUrl(trimmed);

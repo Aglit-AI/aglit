@@ -8,6 +8,10 @@ export interface ProviderInvocationStreamOptions {
     sessionId?: string;
     model?: string;
     suppressUserMessageLog?: boolean;
+    enableBrowserStream?: boolean;
+    enableDesktopStream?: boolean;
+    enableBrowserStreaming?: boolean;
+    enableDesktopStreaming?: boolean;
   };
   onEvent: (event: any) => void;
   onStart?: (streamId: string) => void;

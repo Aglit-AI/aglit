@@ -1551,6 +1551,8 @@ function AgentQuickTestModal({
         body: {
           provider,
           query: trimmed,
+          enableBrowserStream: browserStreamingEnabled,
+          enableDesktopStream: desktopStreamingEnabled,
         },
         signal: controller.signal,
         onStart: streamId => {
@@ -4938,6 +4940,8 @@ const handleLaunchEvaluationSession = useCallback(() => {
             sessionId: sessionToUse,
             ...(effectiveModel ? { model: effectiveModel } : {}),
             suppressUserMessageLog: !shouldRecordUser,
+            enableBrowserStream: browserStreamingEnabled,
+            enableDesktopStream: desktopStreamingEnabled,
           },
           signal: controller.signal,
           onStart: streamId => {
