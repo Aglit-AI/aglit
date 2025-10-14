@@ -1,6 +1,9 @@
+import type { AgentConfig } from '@aglit-ai/types';
+
 import type { DelegationRecord } from '../../stores/delegationStore';
 import type { BuilderHighlight } from '../LiveTestPanel';
 import type { SessionScreenCard } from '../ToolActivityPanel';
+import type { MCPTool } from '../../types/toolTypes';
 
 import { LiveTestPanel } from '../LiveTestPanel';
 import { SessionLiveStreamPreview } from './SessionLiveStreamPreview';
@@ -12,12 +15,15 @@ interface SessionViewerSidebarProps {
   shouldShowLiveTestPanel: boolean;
   builderHighlights: BuilderHighlight[];
   builderSyncing: boolean;
-  onTestTool?: (toolId: string) => void;
-  onTestAgent?: (agentId: string) => void;
+  onTestTool?: (tool: MCPTool) => void;
+  onTestAgent?: (agent: AgentConfig, initialMessage?: string) => void;
   examplePhrases?: string[];
-  delegationConnections?: DelegationRecord[];
+  delegationConnections?: {
+    parent: DelegationRecord | null;
+    children: DelegationRecord[];
+  };
   currentSessionId?: string | null;
-  onNavigateToSession?: (sessionId: string) => void;
+  onNavigateToSession?: (sessionId: string, agentId?: string) => void;
   onClose: () => void;
 }
 
@@ -65,7 +71,7 @@ export function SessionViewerSidebar({
             onTestAgent={onTestAgent}
             fallbackExamplePhrases={examplePhrases}
             delegationConnections={delegationConnections}
-            currentSessionId={currentSessionId}
+            currentSessionId={currentSessionId ?? undefined}
             onNavigateToSession={onNavigateToSession}
             onClose={onClose}
           />

@@ -37,6 +37,15 @@ export interface BrowserProfile {
   isDefault?: boolean;
   version?: number;
   settings: BrowserProfileSettings;
+  usageStats?: BrowserProfileUsageStats;
+}
+
+export interface BrowserProfileUsageStats {
+  totalSessions: number;
+  completedSessions: number;
+  activeSessions: number;
+  lastSessionStartedAt?: Date;
+  lastSessionEndedAt?: Date;
 }
 
 export interface CreateProfileRequest {
@@ -108,6 +117,7 @@ export class BrowserProfileService {
 
           profile.version = typeof storedProfile.version === 'number' ? storedProfile.version : 1;
           profile.isDefault = profile.settings?.metadata?.managed === true;
+          profile.usageStats = this.normalizeUsageStats(storedProfile.usageStats);
 
           this.profiles.set(profileId, profile);
         } catch (error) {
@@ -139,8 +149,29 @@ export class BrowserProfileService {
     try {
       profile.isDefault = profile.settings?.metadata?.managed === true;
 
+      const serializedUsageStats = profile.usageStats
+        ? {
+            totalSessions: profile.usageStats.totalSessions,
+            completedSessions: profile.usageStats.completedSessions,
+            activeSessions: profile.usageStats.activeSessions,
+            lastSessionStartedAt: profile.usageStats.lastSessionStartedAt
+              ? profile.usageStats.lastSessionStartedAt.toISOString()
+              : undefined,
+            lastSessionEndedAt: profile.usageStats.lastSessionEndedAt
+              ? profile.usageStats.lastSessionEndedAt.toISOString()
+              : undefined,
+          }
+        : {
+            totalSessions: 0,
+            completedSessions: 0,
+            activeSessions: 0,
+            lastSessionStartedAt: undefined,
+            lastSessionEndedAt: undefined,
+          };
+
       const serializedProfile = {
         ...profile,
+        usageStats: serializedUsageStats,
         createdAt: profile.createdAt.toISOString(),
         updatedAt: profile.updatedAt.toISOString(),
         lastUsed: profile.lastUsed ? profile.lastUsed.toISOString() : undefined,
@@ -174,6 +205,47 @@ export class BrowserProfileService {
         console.error('Profile update listener error:', error);
       }
     }
+  }
+
+  private normalizeUsageStats(raw: any): BrowserProfileUsageStats {
+    const stats: BrowserProfileUsageStats = {
+      totalSessions: typeof raw?.totalSessions === 'number' ? raw.totalSessions : Number(raw?.totalSessions) || 0,
+      completedSessions:
+        typeof raw?.completedSessions === 'number'
+          ? raw.completedSessions
+          : Number(raw?.completedSessions) || 0,
+      activeSessions:
+        typeof raw?.activeSessions === 'number'
+          ? raw.activeSessions
+          : Number(raw?.activeSessions) || 0,
+    };
+
+    if (raw?.lastSessionStartedAt) {
+      const started = new Date(raw.lastSessionStartedAt);
+      if (!Number.isNaN(started.getTime())) {
+        stats.lastSessionStartedAt = started;
+      }
+    }
+
+    if (raw?.lastSessionEndedAt) {
+      const ended = new Date(raw.lastSessionEndedAt);
+      if (!Number.isNaN(ended.getTime())) {
+        stats.lastSessionEndedAt = ended;
+      }
+    }
+
+    return stats;
+  }
+
+  private ensureUsageStats(profile: BrowserProfile): BrowserProfileUsageStats {
+    if (!profile.usageStats) {
+      profile.usageStats = {
+        totalSessions: 0,
+        completedSessions: 0,
+        activeSessions: 0,
+      };
+    }
+    return profile.usageStats;
   }
 
   public onProfileUpdate(listener: (eventData: any) => void): void {
@@ -363,6 +435,8 @@ export class BrowserProfileService {
 
     profile.isActive = false;
     profile.updatedAt = new Date();
+    const stats = this.ensureUsageStats(profile);
+    stats.activeSessions = 0;
 
     await this.saveProfile(profile);
 
@@ -373,6 +447,49 @@ export class BrowserProfileService {
   public getProfileDataDirectory(profileId: string): string {
     void this.ensureInitialized();
     return this.getProfileDataPath(profileId);
+  }
+
+  public async recordSessionStart(profileId: string, startedAt?: Date): Promise<void> {
+    await this.ensureInitialized();
+    const profile = this.profiles.get(profileId);
+    if (!profile) {
+      console.warn(`⚠️ [BrowserProfileService] recordSessionStart: Profile not found (${profileId})`);
+      return;
+    }
+
+    const stats = this.ensureUsageStats(profile);
+    stats.totalSessions += 1;
+    stats.activeSessions += 1;
+    stats.lastSessionStartedAt = startedAt ?? new Date();
+
+    profile.usageStats = stats;
+    profile.isActive = true;
+    profile.updatedAt = new Date();
+
+    await this.saveProfile(profile);
+  }
+
+  public async recordSessionEnd(profileId: string, endedAt?: Date): Promise<void> {
+    await this.ensureInitialized();
+    const profile = this.profiles.get(profileId);
+    if (!profile) {
+      console.warn(`⚠️ [BrowserProfileService] recordSessionEnd: Profile not found (${profileId})`);
+      return;
+    }
+
+    const stats = this.ensureUsageStats(profile);
+    stats.activeSessions = Math.max(0, stats.activeSessions - 1);
+    stats.completedSessions += 1;
+    if (stats.completedSessions > stats.totalSessions) {
+      stats.totalSessions = stats.completedSessions;
+    }
+    stats.lastSessionEndedAt = endedAt ?? new Date();
+
+    profile.usageStats = stats;
+    profile.isActive = stats.activeSessions > 0;
+    profile.updatedAt = new Date();
+
+    await this.saveProfile(profile);
   }
 
   /**

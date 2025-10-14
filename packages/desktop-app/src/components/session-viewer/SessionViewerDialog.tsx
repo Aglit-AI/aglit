@@ -33,19 +33,18 @@ import { SessionViewerSidebar } from './SessionViewerSidebar';
 import { SessionTimelineItem, SessionViewerTimeline } from './SessionViewerTimeline';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { SessionLiveStreamPreview } from './SessionLiveStreamPreview';
-import { useToast } from '../../hooks/useToast';
-import { Dialog } from '../Dialog';
 
 const BUILDER_ACTION_KEYWORDS = ['create_tool', 'update_tool', 'create_agent', 'update_agent'];
 
 type LiveStreamKind = 'browser' | 'terminal' | 'builder-tool' | 'builder-agent' | 'other';
 type LiveStreamStatus = 'running' | 'pending' | 'done' | 'error' | 'proposed';
+type LiveStreamStatusInput = LiveStreamStatus | 'ended' | 'completed';
 
 interface LiveStreamDescriptor {
   id: string;
   title?: string | null;
   kind?: LiveStreamKind;
-  status?: LiveStreamStatus;
+  status?: LiveStreamStatusInput;
   description?: string | null;
   media?: SessionScreenMedia | null;
   lastUpdated?: number;
@@ -351,12 +350,6 @@ interface SessionViewerDialogProps {
   onRejectTool?: (toolExecutionId: string) => Promise<void>;
   currentSessionId?: string;
   onNavigateToSession?: (sessionId: string, agentId?: string) => void;
-  onRequestAgentImprovement?: (options: {
-    additionalNotes: string;
-    startDirectory: string | null;
-  }) => Promise<void> | void;
-  defaultImproveStartDirectory?: string | null;
-  showImproveAgentButton?: boolean;
   isDefaultAgent?: boolean;
   hideActionButtons?: boolean;
   showUnsafeMessageWarning?: boolean;
@@ -366,12 +359,6 @@ interface SessionViewerDialogProps {
   onPublishSession?: () => void;
   publishLoading?: boolean;
   disablePublish?: boolean;
-  onEvaluateSession?: () => void;
-  evaluateLoading?: boolean;
-  disableEvaluate?: boolean;
-  onCreateToolFromSession?: (session: SessionConversation) => void;
-  createToolLoading?: boolean;
-  disableCreateTool?: boolean;
   inlineMode?: boolean;
   headerVariant?: 'default' | 'compact';
 }
@@ -406,9 +393,6 @@ export function SessionViewerDialog({
   delegationConnections = { parent: null, children: [] },
   currentSessionId,
   onNavigateToSession,
-  onRequestAgentImprovement,
-  defaultImproveStartDirectory,
-  showImproveAgentButton = true,
   isDefaultAgent = false,
   hideActionButtons = false,
   showUnsafeMessageWarning = false,
@@ -418,12 +402,6 @@ export function SessionViewerDialog({
   onPublishSession,
   publishLoading = false,
   disablePublish = false,
-  onEvaluateSession,
-  evaluateLoading = false,
-  disableEvaluate = false,
-  onCreateToolFromSession: createToolFromSessionOverride,
-  createToolLoading = false,
-  disableCreateTool = false,
   inlineMode = false,
   headerVariant = 'default',
 }: SessionViewerDialogProps) {
@@ -436,10 +414,6 @@ export function SessionViewerDialog({
     browser?: SecurityProfileSummary;
     container?: SecurityProfileSummary;
   }>({});
-  const [isCreateToolDialogOpen, setIsCreateToolDialogOpen] = useState(false);
-  const [generatedToolActions, setGeneratedToolActions] = useState<string>('');
-  const [toolCopyStatus, setToolCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
-  const toast = useToast();
 
   if (!isOpen) {
     return null;
@@ -1005,22 +979,34 @@ export function SessionViewerDialog({
     if (persistentStreams.length > 0) {
       for (const stream of persistentStreams) {
         if (!stream) continue;
-        const media =
-          stream.media?.kind === 'text'
-            ? {
-                kind: 'text' as const,
-                text: stream.media.text,
-                label: stream.media.label ?? stream.title ?? null,
-                format: stream.media.format,
-              }
-            : stream.media?.kind === 'image' || stream.media?.kind === 'video'
-              ? {
-                  kind: stream.media.kind,
-                  src: stream.media.src,
-                  mimeType: stream.media.mimeType,
-                  label: stream.media.label,
-                }
-              : undefined;
+
+        let media: SessionScreenMedia | undefined;
+        if (stream.media?.kind === 'text') {
+          media = {
+            kind: 'text',
+            text: stream.media.text,
+            label: stream.media.label ?? stream.title ?? null,
+            format: stream.media.format,
+          };
+        } else if (stream.media?.kind === 'image') {
+          media = {
+            kind: 'image',
+            src: stream.media.src,
+            mimeType: stream.media.mimeType,
+            label: stream.media.label ?? undefined,
+          };
+        } else if (stream.media?.kind === 'video') {
+          media = {
+            kind: 'video',
+            src: stream.media.src,
+            mimeType: stream.media.mimeType,
+            label: stream.media.label ?? undefined,
+          };
+        }
+
+        const rawStatus = (stream.status ?? 'running') as LiveStreamStatusInput;
+        const normalizedStatus: LiveStreamStatus =
+          rawStatus === 'ended' || rawStatus === 'completed' ? 'done' : rawStatus;
 
         descriptors.push({
           id: stream.streamId,
@@ -1031,7 +1017,7 @@ export function SessionViewerDialog({
               : stream.toolName?.includes('browser')
                 ? 'browser'
                 : undefined,
-          status: stream.status === 'ended' ? 'done' : stream.status ?? 'running',
+          status: normalizedStatus,
           media: media ?? null,
           lastUpdated: stream.updatedAt,
           description: stream.toolName ? `Latest from ${stream.toolName}` : null,
@@ -1070,6 +1056,9 @@ export function SessionViewerDialog({
           : stream.toolName?.includes('browser')
             ? 'browser'
             : stream.kind ?? 'browser';
+        const rawStatus = (stream.status ?? 'running') as LiveStreamStatusInput;
+        const normalizedStatus: LiveStreamStatus =
+          rawStatus === 'ended' || rawStatus === 'completed' ? 'done' : rawStatus;
         return {
           id: cardId,
           title: stream.title || (resolvedKind === 'terminal' ? 'Terminal Stream' : 'Browser Stream'),
@@ -1079,12 +1068,7 @@ export function SessionViewerDialog({
             | 'builder-tool'
             | 'builder-agent'
             | 'other',
-          status: (stream.status ?? 'running') as
-            | 'running'
-            | 'pending'
-            | 'done'
-            | 'error'
-            | 'proposed',
+          status: normalizedStatus,
           timestamp,
           description:
             stream.description ??
@@ -1094,7 +1078,7 @@ export function SessionViewerDialog({
           thumbnail: media ?? undefined,
           media: media ?? undefined,
           streamId: rawId,
-          isLive: stream.status !== 'ended' && stream.status !== 'error',
+          isLive: normalizedStatus === 'running' || normalizedStatus === 'pending',
           lastUpdatedAt: stream.lastUpdated ?? timestamp.getTime(),
         } as SessionScreenCard;
       });
@@ -1312,26 +1296,6 @@ export function SessionViewerDialog({
     }
   }, [isExportDialogOpen]);
 
-  useEffect(() => {
-    if (!isCreateToolDialogOpen) {
-      setToolCopyStatus('idle');
-    }
-  }, [isCreateToolDialogOpen]);
-
-  const computedDefaultImproveStartDirectory = useMemo(() => {
-    if (defaultImproveStartDirectory && defaultImproveStartDirectory.trim().length > 0) {
-      return defaultImproveStartDirectory.trim();
-    }
-    const projectPath = session.metadata?.project;
-    if (projectPath && projectPath.trim().length > 0) {
-      return projectPath.trim();
-    }
-    if (import.meta.env?.DEV) {
-      return '/Users/allen/Projects/aglit-ai';
-    }
-    return '';
-  }, [defaultImproveStartDirectory, session.metadata?.project]);
-
   const handleCopyExport = useCallback(async () => {
     if (!exportJson) {
       return;
@@ -1374,54 +1338,6 @@ export function SessionViewerDialog({
   const headerVariantToUse = headerVariant ?? (inlineMode ? 'compact' : 'default');
   const effectiveHideActionButtons = hideActionButtons || headerVariantToUse === 'compact';
 
-  const defaultCreateToolHandler = useCallback(
-    (targetSession: SessionConversation) => {
-      const executions = targetSession?.toolExecutions ?? [];
-      const relevantExecutions = executions.filter(execution => execution && execution.toolName);
-
-      if (relevantExecutions.length === 0) {
-        toast.error('This session does not contain any tool executions to convert into actions.');
-        return;
-      }
-
-      const actions = relevantExecutions.map((execution, index) => {
-        const toolId =
-          (execution.metadata?.resolvedId as string | undefined) ||
-          (execution.metadata?.toolId as string | undefined) ||
-          execution.toolName;
-
-        const baseAction: Record<string, unknown> = {
-          id: `step-${index + 1}`,
-          label: execution.metadata?.label || execution.toolName,
-          description:
-            execution.metadata?.description || `Execute ${execution.toolName} (step ${index + 1})`,
-          tool: toolId,
-          arguments: execution.arguments ?? {},
-        };
-
-        if (execution.isError) {
-          baseAction['stopOnError'] = true;
-          baseAction['notes'] = 'Marking stopOnError because the original execution reported an error.';
-        }
-
-        return baseAction;
-      });
-
-      const payload = {
-        version: 1,
-        generatedAt: new Date().toISOString(),
-        generatedFromSession: targetSession.id,
-        agentId: targetSession.agentId,
-        actions,
-      };
-
-      setGeneratedToolActions(JSON.stringify(payload, null, 2));
-      setToolCopyStatus('idle');
-      setIsCreateToolDialogOpen(true);
-    },
-    [toast],
-  );
-
   const viewerLayout = (
     <div
       className={`flex h-full w-full flex-col gap-3 overflow-y-auto ${
@@ -1445,10 +1361,7 @@ export function SessionViewerDialog({
             canExport={Boolean(exportJson)}
             formatTimestamp={formatTimestamp}
             hideActionButtons={Boolean(effectiveHideActionButtons)}
-            showImproveAgentButton={Boolean(showImproveAgentButton)}
             isDefaultAgent={Boolean(isDefaultAgent)}
-            onRequestAgentImprovement={onRequestAgentImprovement}
-            defaultImproveStartDirectory={computedDefaultImproveStartDirectory ?? null}
             enhancementSummary={enhancementSummary ?? null}
             getProviderIcon={getProviderIcon}
             agentPicture={agentDetails.picture}
@@ -1457,19 +1370,8 @@ export function SessionViewerDialog({
             securityProfiles={securityProfiles}
             onNavigateToSecurityProfile={handleSecurityProfileNavigate}
             onPublishSession={onPublishSession}
-            onEvaluateSession={onEvaluateSession}
-            onCreateToolFromSession={createToolFromSessionOverride ?? defaultCreateToolHandler}
             publishDisabled={disablePublish}
             publishLoading={publishLoading}
-            evaluateDisabled={disableEvaluate}
-            evaluateLoading={evaluateLoading}
-            createToolDisabled={
-              disableCreateTool ||
-              !session ||
-              !session.toolExecutions ||
-              session.toolExecutions.length === 0
-            }
-            createToolLoading={createToolLoading}
             variant={headerVariantToUse}
           />
 
@@ -1664,56 +1566,6 @@ export function SessionViewerDialog({
         onDownload={handleDownloadExport}
         onCopy={handleCopyExport}
       />
-      <Dialog
-        isOpen={isCreateToolDialogOpen}
-        onClose={() => setIsCreateToolDialogOpen(false)}
-        title="Generated Tool Actions"
-        maxWidth="2xl"
-      >
-        <div className="space-y-4 text-sm text-slate-200">
-          <p>
-            Copy the generated <code>main.actions</code> payload below and paste it into a new tool. It
-            captures each tool execution from this session as a declarative sequence.
-          </p>
-          <div className="rounded-xl border border-slate-700 bg-slate-900/70 p-4">
-            <textarea
-              value={generatedToolActions}
-              readOnly
-              className="h-64 w-full resize-none rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-xs text-slate-100 focus:outline-none"
-            />
-          </div>
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(generatedToolActions);
-                  setToolCopyStatus('copied');
-                  setTimeout(() => setToolCopyStatus('idle'), 2000);
-                } catch (error) {
-                  console.error('❌ [SessionViewerDialog] Failed to copy tool actions:', error);
-                  setToolCopyStatus('error');
-                  setTimeout(() => setToolCopyStatus('idle'), 2500);
-                }
-              }}
-              className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-slate-100 transition hover:border-slate-500 hover:bg-slate-700"
-            >
-              {toolCopyStatus === 'copied'
-                ? 'Copied'
-                : toolCopyStatus === 'error'
-                  ? 'Copy failed'
-                  : 'Copy to clipboard'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsCreateToolDialogOpen(false)}
-              className="text-xs uppercase tracking-wide text-slate-400 hover:text-slate-200"
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      </Dialog>
     </>
   );
 

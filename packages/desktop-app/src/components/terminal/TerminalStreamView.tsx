@@ -111,7 +111,6 @@ export function TerminalStreamView({
       convertEol: true,
       disableStdin: true,
       cursorBlink: false,
-      rendererType: 'canvas',
       scrollback: 3000,
       fontSize: 13,
       fontFamily:

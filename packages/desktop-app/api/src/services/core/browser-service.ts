@@ -397,7 +397,7 @@ export class BrowserService {
     };
   }
 
-  private registerProfileSessionStart(session: BrowserSession): void {
+  private async registerProfileSessionStart(session: BrowserSession): Promise<void> {
     if (!session.browserProfileId) {
       return;
     }
@@ -415,9 +415,21 @@ export class BrowserService {
         // ignore
       }
     }
+
+    try {
+      await this.browserProfileService.recordSessionStart(
+        session.browserProfileId,
+        session.createdAt
+      );
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserService] Failed to record session start for profile ${session.browserProfileId}:`,
+        error
+      );
+    }
   }
 
-  private finalizeProfileSession(session: BrowserSession): void {
+  private async finalizeProfileSession(session: BrowserSession): Promise<void> {
     if (!session.browserProfileId) {
       return;
     }
@@ -435,6 +447,15 @@ export class BrowserService {
       record.lastUrl = session.page.url();
     } catch {
       // ignore
+    }
+
+    try {
+      await this.browserProfileService.recordSessionEnd(session.browserProfileId, new Date());
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserService] Failed to record session end for profile ${session.browserProfileId}:`,
+        error
+      );
     }
   }
 
@@ -1006,7 +1027,6 @@ export class BrowserService {
 
       this.registerSessionInstance(session);
       this.updateAgentActiveSession(agentId, sessionId);
-      this.registerProfileSessionStart(session);
 
       const agentName = await this.resolveAgentName(agentId);
       await this.sessionManager.initializeSession({
@@ -1036,6 +1056,8 @@ export class BrowserService {
       if (allowedOrigins && allowedOrigins.length > 0) {
         await this.setupNetworkBlocking(session, allowedOrigins);
       }
+
+      await this.registerProfileSessionStart(session);
 
       if (runtime === 'chromium') {
         console.log(
@@ -3675,7 +3697,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         );
       });
 
-      this.finalizeProfileSession(session);
+      await this.finalizeProfileSession(session);
 
       // Clear periodic trace dump timer
       if (session.traceDumpInterval) {

@@ -13,6 +13,7 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
+import { Dialog } from '../../components/Dialog';
 import { AgentSessionDialog } from '../../components/session-viewer/AgentSessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
@@ -27,6 +28,7 @@ import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
 interface BrowserSecuritySettings {
   allowedOrigins?: string[];
   blockedOrigins?: string[];
+  workingDirectory?: string | null;
 }
 
 // Browser Profile interface extending BaseListItem
@@ -37,6 +39,13 @@ interface BrowserProfile extends BaseListItem {
     securitySettings?: BrowserSecuritySettings;
     metadata?: Record<string, any>;
     [key: string]: any;
+  };
+  usageStats?: {
+    totalSessions?: number;
+    completedSessions?: number;
+    activeSessions?: number;
+    lastSessionStartedAt?: string;
+    lastSessionEndedAt?: string;
   };
 }
 
@@ -762,7 +771,7 @@ export function BrowserPage() {
         path: '/agents/root-agent/tools/execute',
         body: {
           params: {
-            name: '1p_close_browser',
+            name: '1p_browser_close_browser',
             arguments: {
               closeAll: true,
             },
@@ -969,45 +978,43 @@ export function BrowserPage() {
         initialSession={enhanceSessionInitialSession}
       />
 
-      {/* Browser Settings Modal */}
-      {showSettingsModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-neutral-800 rounded-lg p-6 w-96 max-w-md mx-4">
-            <h3 className="text-lg font-semibold mb-4 text-neutral-900 dark:text-neutral-100">
-              Browser Settings
-            </h3>
+      <Dialog
+        isOpen={showSettingsModal}
+        onClose={() => setShowSettingsModal(false)}
+        title="Browser Settings"
+        maxWidth="sm"
+      >
+        <div className="space-y-6 text-slate-200">
+          <div className="rounded-2xl border border-blue-300/30 bg-slate-900/70 p-5 shadow-inner">
+            <h4 className="text-sm font-semibold text-slate-100 mb-2 uppercase tracking-wide">
+              Close All Browser Sessions
+            </h4>
+            <p className="text-sm text-slate-300/80 leading-relaxed mb-5">
+              Closing all browser sessions will terminate every active agent window, including any
+              forked instances. This action cannot be undone.
+            </p>
+            <button
+              type="button"
+              onClick={handleCloseAllBrowsers}
+              disabled={isClosingAllBrowsers}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 px-4 py-2.5 text-sm font-semibold text-white shadow-[0_0_25px_rgba(225,29,72,0.45)] transition-all duration-200 hover:shadow-[0_0_35px_rgba(225,29,72,0.65)] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <Trash2 size={16} />
+              {isClosingAllBrowsers ? 'Closing...' : 'Close All Browsers'}
+            </button>
+          </div>
 
-            <div className="space-y-4">
-              <div className="p-4 bg-neutral-50 dark:bg-neutral-700/50 rounded-lg">
-                <h4 className="text-sm font-medium mb-2 text-neutral-900 dark:text-neutral-100">
-                  Close All Browser Sessions
-                </h4>
-                <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-4">
-                  This will close all active browser sessions including all forked profile
-                  instances. This action cannot be undone.
-                </p>
-                <button
-                  onClick={handleCloseAllBrowsers}
-                  disabled={isClosingAllBrowsers}
-                  className="w-full px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors flex items-center justify-center gap-2"
-                >
-                  <Trash2 size={16} />
-                  {isClosingAllBrowsers ? 'Closing...' : 'Close All Browsers'}
-                </button>
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-3 mt-6">
-              <button
-                onClick={() => setShowSettingsModal(false)}
-                className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-lg transition-colors"
-              >
-                Close
-              </button>
-            </div>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => setShowSettingsModal(false)}
+              className="rounded-xl border border-slate-600/70 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-800/70 transition-colors duration-200"
+            >
+              Close
+            </button>
           </div>
         </div>
-      )}
+      </Dialog>
     </div>
   );
 }

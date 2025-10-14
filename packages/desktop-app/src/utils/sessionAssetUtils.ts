@@ -1,4 +1,4 @@
-import { getApiUrl } from '../config/api';
+import { API_CONFIG, getApiUrl } from '../config/api';
 
 export const SESSION_ASSET_SCHEME = 'aglit-session://';
 const SHARED_ASSET_PREFIX = '~/.aglit-ai/';
@@ -93,11 +93,72 @@ export function buildSessionAssetUrl(
   return undefined;
 }
 
+const isSecureBrowserContext =
+  typeof window !== 'undefined' && typeof window.location !== 'undefined'
+    ? window.location.protocol === 'https:'
+    : false;
+
+const shouldPreferRelativeSessionAssetPath = (path: string): boolean => {
+  if (!path.startsWith('/session-assets/') && !path.startsWith('/api/session-assets/')) {
+    return false;
+  }
+
+  const baseUrl = API_CONFIG.BASE_URL;
+  if (!baseUrl || baseUrl === '/') {
+    return true;
+  }
+
+  if (!/^https?:\/\//i.test(baseUrl)) {
+    return true;
+  }
+
+  if (isSecureBrowserContext && baseUrl.startsWith('http://')) {
+    return true;
+  }
+
+  return false;
+};
+
+const rewriteForBrowserCsp = (src: string): string => {
+  if (typeof window === 'undefined' || typeof src !== 'string') {
+    return src;
+  }
+
+  if (!/^https?:\/\//i.test(src)) {
+    return src;
+  }
+
+  try {
+    const url = new URL(src);
+    const { protocol, hostname } = window.location;
+
+    if (protocol === 'https:' && url.protocol === 'http:') {
+      if (
+        url.hostname === 'localhost' ||
+        url.hostname === '127.0.0.1' ||
+        url.hostname === '::1' ||
+        url.hostname === hostname
+      ) {
+        return `${url.pathname}${url.search}${url.hash}`;
+      }
+    }
+  } catch {
+    // Ignore parsing errors and fall back to original src
+  }
+
+  return src;
+};
+
 const toAbsolutePath = (path: string): string => {
   if (/^https?:\/\//i.test(path)) {
-    return path;
+    return rewriteForBrowserCsp(path);
   }
-  return getApiUrl(path);
+
+  if (shouldPreferRelativeSessionAssetPath(path)) {
+    return rewriteForBrowserCsp(path);
+  }
+
+  return rewriteForBrowserCsp(getApiUrl(path));
 };
 
 export const resolveSessionAssetSrc = (
