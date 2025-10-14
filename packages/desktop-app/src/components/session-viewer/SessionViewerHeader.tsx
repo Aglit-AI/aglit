@@ -38,9 +38,9 @@ interface SessionViewerHeaderProps {
   agentVersionOverride?: number | null;
   securityProfiles?: {
     browser?: { id: string; name?: string | null };
-    terminal?: { id: string; name?: string | null };
+    container?: { id: string; name?: string | null };
   };
-  onNavigateToSecurityProfile?: (type: 'browser' | 'terminal', profileId: string) => void;
+  onNavigateToSecurityProfile?: (type: 'browser' | 'container', profileId: string) => void;
 }
 
 export function SessionViewerHeader({
@@ -139,15 +139,15 @@ export function SessionViewerHeader({
       });
     }
 
-    if (securityProfiles?.terminal?.id) {
-      const displayName = securityProfiles.terminal.name || securityProfiles.terminal.id;
+    if (securityProfiles?.container?.id) {
+      const displayName = securityProfiles.container.name || securityProfiles.container.id;
       badges.push({
-        key: `terminal-${securityProfiles.terminal.id}`,
-        label: 'Terminal Profile',
+        key: `container-${securityProfiles.container.id}`,
+        label: 'Container Profile',
         display: displayName,
         icon: <TerminalIcon size={12} className="text-emerald-300" />,
         onClick: canNavigate
-          ? () => onNavigateToSecurityProfile?.('terminal', securityProfiles.terminal!.id)
+          ? () => onNavigateToSecurityProfile?.('container', securityProfiles.container!.id)
           : undefined,
       });
     }

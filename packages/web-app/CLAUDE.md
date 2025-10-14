@@ -238,9 +238,9 @@ The application uses Zustand for state management with the following stores:
 - **Features**: Agent selection, tool configuration, "Local Test" CLI snippets
 - **Note**: Uses relative paths for Claude CLI integration
 
-#### 3. TerminalPage (`/src/pages/TerminalPage.tsx`)
-- **Purpose**: Terminal interface for system operations
-- **Integration**: Uses unified API for terminal commands
+#### 3. ContainersPage (`/src/pages/ContainersPage.tsx`)
+- **Purpose**: Container profile management and launch interface
+- **Integration**: Uses unified API for sandboxed command execution
 
 #### 4. BrowserPage (`/src/pages/BrowserPage.tsx`)
 - **Purpose**: Browser automation interface

@@ -49,11 +49,11 @@ interface LiveStreamDescriptor {
 interface SecurityProfileSummary {
   id: string;
   name?: string | null;
-  type: 'browser' | 'terminal';
+  type: 'browser' | 'container';
 }
 
 const browserProfileCache = new Map<string, { id: string; name?: string | null }>();
-const terminalProfileCache = new Map<string, { id: string; name?: string | null }>();
+const containerProfileCache = new Map<string, { id: string; name?: string | null }>();
 
 const formatLiveRelativeTime = (value: number | Date): string => {
   const timestamp = value instanceof Date ? value.getTime() : value;
@@ -188,7 +188,7 @@ export function SessionViewerDialog({
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const [securityProfiles, setSecurityProfiles] = useState<{
     browser?: SecurityProfileSummary;
-    terminal?: SecurityProfileSummary;
+    container?: SecurityProfileSummary;
   }>({});
   const agents = useAgentStore(state => state.agents);
 
@@ -199,12 +199,12 @@ export function SessionViewerDialog({
 
   const agentSecurityDefaults = useMemo(() => {
     if (!session?.agentId) {
-      return { browserProfileId: null as string | null, terminalProfileId: null as string | null };
+      return { browserProfileId: null as string | null, containerProfileId: null as string | null };
     }
     const agent = agents.find(item => item.id === session.agentId);
     return {
       browserProfileId: agent?.securityConfig?.browserProfileId || null,
-      terminalProfileId: agent?.securityConfig?.terminalProfileId || null,
+      containerProfileId: agent?.securityConfig?.terminalProfileId || null,
     };
   }, [agents, session?.agentId]);
 
@@ -216,13 +216,13 @@ export function SessionViewerDialog({
     return agentSecurityDefaults.browserProfileId;
   }, [agentSecurityDefaults.browserProfileId, session?.metadata?.profiles?.browserProfileId]);
 
-  const resolvedTerminalProfileId = useMemo(() => {
+  const resolvedContainerProfileId = useMemo(() => {
     const metadataValue = session?.metadata?.profiles?.terminalProfileId;
     if (typeof metadataValue === 'string' && metadataValue.trim().length > 0) {
       return metadataValue.trim();
     }
-    return agentSecurityDefaults.terminalProfileId;
-  }, [agentSecurityDefaults.terminalProfileId, session?.metadata?.profiles?.terminalProfileId]);
+    return agentSecurityDefaults.containerProfileId;
+  }, [agentSecurityDefaults.containerProfileId, session?.metadata?.profiles?.terminalProfileId]);
 
   useEffect(() => {
     if (!session) {
@@ -231,9 +231,9 @@ export function SessionViewerDialog({
     }
 
     const browserProfileId = resolvedBrowserProfileId;
-    const terminalProfileId = resolvedTerminalProfileId;
+    const containerProfileId = resolvedContainerProfileId;
 
-    if (!browserProfileId && !terminalProfileId) {
+    if (!browserProfileId && !containerProfileId) {
       setSecurityProfiles({});
       return;
     }
@@ -243,7 +243,7 @@ export function SessionViewerDialog({
     const fetchProfiles = async () => {
       const nextState: {
         browser?: SecurityProfileSummary;
-        terminal?: SecurityProfileSummary;
+        container?: SecurityProfileSummary;
       } = {};
 
       if (browserProfileId) {
@@ -275,32 +275,32 @@ export function SessionViewerDialog({
         };
       }
 
-      if (terminalProfileId) {
-        const cacheKey = terminalProfileId;
-        let summary = terminalProfileCache.get(cacheKey);
+      if (containerProfileId) {
+        const cacheKey = containerProfileId;
+        let summary = containerProfileCache.get(cacheKey);
         if (!summary) {
           try {
             const response = await api.call<{ profile?: { id: string; name?: string | null } }>({
               method: 'GET',
-              path: `/terminals/profiles/${encodeURIComponent(terminalProfileId)}`,
+              path: `/terminals/profiles/${encodeURIComponent(containerProfileId)}`,
             });
             const profile = response.profile;
             summary = {
-              id: terminalProfileId,
-              name: profile?.name ?? terminalProfileId,
+              id: containerProfileId,
+              name: profile?.name ?? containerProfileId,
             };
           } catch (error) {
-            console.warn('⚠️ [SessionViewerDialog] Failed to load terminal profile summary:', error);
+            console.warn('⚠️ [SessionViewerDialog] Failed to load container profile summary:', error);
             summary = {
-              id: terminalProfileId,
+              id: containerProfileId,
             };
           }
-          terminalProfileCache.set(cacheKey, summary);
+          containerProfileCache.set(cacheKey, summary);
         }
-        nextState.terminal = {
+        nextState.container = {
           id: summary.id,
           name: summary.name,
-          type: 'terminal',
+          type: 'container',
         };
       }
 
@@ -314,7 +314,7 @@ export function SessionViewerDialog({
     return () => {
       cancelled = true;
     };
-  }, [resolvedBrowserProfileId, resolvedTerminalProfileId, session]);
+  }, [resolvedBrowserProfileId, resolvedContainerProfileId, session]);
 
   const latestAssistantMessage = useMemo(() => {
     if (!session?.messages) {
@@ -852,7 +852,7 @@ export function SessionViewerDialog({
   const setCurrentView = usePageStore(state => state.setCurrentView);
 
   const handleSecurityProfileNavigate = useCallback(
-    (type: 'browser' | 'terminal', profileId: string) => {
+    (type: 'browser' | 'container', profileId: string) => {
       if (!profileId) {
         return;
       }
@@ -863,7 +863,7 @@ export function SessionViewerDialog({
         createdAt: Date.now(),
       });
       onClose();
-      setCurrentView(type === 'browser' ? 'browser' : 'terminal');
+      setCurrentView(type === 'browser' ? 'browser' : 'container');
     },
     [onClose, requestProfileNavigation, setCurrentView]
   );

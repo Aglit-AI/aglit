@@ -7,7 +7,7 @@ export type View =
   | 'tasks'
   | 'tools'
   | 'browser'
-  | 'terminal'
+  | 'container'
   | 'virtual-machine'
   | 'chat'
   | 'settings';

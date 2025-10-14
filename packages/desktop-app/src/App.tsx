@@ -16,7 +16,7 @@ import { HomePage } from './pages/HomePage';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { TasksPage } from './pages/task/TasksPage';
-import { TerminalPage } from './pages/terminal/TerminalPage';
+import { ContainersPage } from './pages/containers/ContainersPage';
 import { ToolsPage } from './pages/tools/ToolsPage';
 import { VMPage } from './pages/vm/VMPage';
 import { View, usePageStore } from './stores/pageStore';
@@ -281,9 +281,9 @@ export default function App() {
                       <BrowserPage />
                     </div>
                   )}
-                  {currentView === 'terminal' && (
+                  {currentView === 'container' && (
                     <div className="absolute inset-0 animate-page-transition">
-                      <TerminalPage />
+                      <ContainersPage />
                     </div>
                   )}
                   {currentView === 'virtual-machine' && (

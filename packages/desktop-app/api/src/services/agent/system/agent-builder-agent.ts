@@ -81,9 +81,9 @@ export const AGENT_BUILDER: AgentConfig = {
       '1p_browser_builder_get_browser_profile' as ToolId,
       '1p_browser_builder_update_browser_profile' as ToolId,
       '1p_browser_builder_create_browser_profile' as ToolId,
-      '1p_terminal_builder_get_terminal_profile' as ToolId,
-      '1p_terminal_builder_update_terminal_profile' as ToolId,
-      '1p_terminal_builder_create_terminal_profile' as ToolId,
+      '1p_container_builder_get_container_profile' as ToolId,
+      '1p_container_builder_update_container_profile' as ToolId,
+      '1p_container_builder_create_container_profile' as ToolId,
     ],
     toolIdToAgentSpecificToolContext: {
       '1p_system_delegate': {

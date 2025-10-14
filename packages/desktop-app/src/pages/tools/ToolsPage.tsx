@@ -406,7 +406,11 @@ const getToolIcon = (tool: ToolListItem) => {
     tool.providerId?.includes('browser')
   )
     return <Globe className="w-5 h-5 text-green-600" aria-hidden="true" />;
-  if (tool.categories?.includes('Terminal') || tool.providerId?.includes('terminal'))
+  if (
+    tool.categories?.some(category => ['Container', 'Terminal'].includes(category)) ||
+    tool.providerId?.includes('container') ||
+    tool.providerId?.includes('terminal')
+  )
     return <Terminal className="w-5 h-5 text-green-600" aria-hidden="true" />;
   if (tool.providerId?.includes('google'))
     return <Globe className="w-5 h-5 text-blue-600" aria-hidden="true" />;
@@ -1471,7 +1475,7 @@ export function ToolsPage() {
     tool: any,
     parameters: Record<string, any>,
     browserProfileId?: string,
-    terminalProfileId?: string,
+    containerProfileId?: string,
     sessionId?: string
   ) => {
     const invocationName = tool.id;
@@ -1483,8 +1487,8 @@ export function ToolsPage() {
       parameters,
       'browser profile:',
       browserProfileId,
-      'terminal profile:',
-      terminalProfileId
+      'container profile:',
+      containerProfileId
     );
 
     try {
@@ -1517,10 +1521,10 @@ export function ToolsPage() {
       }
 
       // Add profile information if provided
-      if (browserProfileId || terminalProfileId) {
+      if (browserProfileId || containerProfileId) {
         body.profiles = {};
         if (browserProfileId) body.profiles.browser = browserProfileId;
-        if (terminalProfileId) body.profiles.terminal = terminalProfileId;
+        if (containerProfileId) body.profiles.terminal = containerProfileId;
       }
 
       // Root Agent ID: root-agent
