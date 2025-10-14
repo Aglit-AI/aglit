@@ -32,6 +32,7 @@ export interface BrowserSession {
   context: BrowserContext;
   page: Page;
   sessionId: string;
+  internalSessionId: string;
   browserProfileId?: string;
   networkLogs: NetworkLogEntry[];
   consoleLogs: ConsoleLogEntry[];
@@ -162,6 +163,7 @@ export interface BrowserToolMetadata {
 @injectable()
 export class BrowserService {
   private sessions: Map<string, BrowserSession> = new Map();
+  private sessionAliases: Map<string, Set<string>> = new Map();
   private storageManager: FileStorageManager;
   private defaultSessionId = 'default';
   private playwrightModule: typeof import('playwright') | null = null;
@@ -205,6 +207,88 @@ export class BrowserService {
   ) {
     this.storageManager = storageManager;
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
+  }
+
+  private buildInternalSessionId(sessionId: string, agentId: string): string {
+    const normalizedAgent = (agentId || 'unknown-agent').trim() || 'unknown-agent';
+    const normalizedSession =
+      (sessionId || this.defaultSessionId).trim() || this.defaultSessionId;
+    return `${normalizedAgent}::${normalizedSession}`;
+  }
+
+  private registerSessionInstance(session: BrowserSession): void {
+    const aliasKey = session.sessionId;
+    let aliasSet = this.sessionAliases.get(aliasKey);
+    if (!aliasSet) {
+      aliasSet = new Set<string>();
+      this.sessionAliases.set(aliasKey, aliasSet);
+    }
+    aliasSet.add(session.internalSessionId);
+    this.sessions.set(session.internalSessionId, session);
+  }
+
+  private unregisterSessionInstance(session: BrowserSession): void {
+    const aliasKey = session.sessionId;
+    const aliasSet = this.sessionAliases.get(aliasKey);
+    if (aliasSet) {
+      aliasSet.delete(session.internalSessionId);
+      if (aliasSet.size === 0) {
+        this.sessionAliases.delete(aliasKey);
+      }
+    }
+    this.sessions.delete(session.internalSessionId);
+  }
+
+  private resolveInternalSessionId(sessionId: string, agentId?: string): string | undefined {
+    if (!sessionId) {
+      return undefined;
+    }
+
+    if (agentId) {
+      const composite = this.buildInternalSessionId(sessionId, agentId);
+      if (this.sessions.has(composite)) {
+        return composite;
+      }
+    }
+
+    const aliasSet = this.sessionAliases.get(sessionId);
+    if (!aliasSet || aliasSet.size === 0) {
+      return undefined;
+    }
+
+    if (aliasSet.size === 1) {
+      return aliasSet.values().next().value;
+    }
+
+    let latestKey: string | undefined;
+    let latestCreatedAt = -Infinity;
+    for (const key of aliasSet) {
+      const session = this.sessions.get(key);
+      if (session) {
+        const createdAt = session.createdAt?.getTime?.() ?? 0;
+        if (createdAt >= latestCreatedAt) {
+          latestCreatedAt = createdAt;
+          latestKey = key;
+        }
+      }
+    }
+
+    return latestKey;
+  }
+
+  private getSession(sessionId: string, agentId?: string): BrowserSession | undefined {
+    const key = this.resolveInternalSessionId(sessionId, agentId);
+    return key ? this.sessions.get(key) : undefined;
+  }
+
+  private getSessionOrThrow(sessionId: string, agentId?: string): BrowserSession {
+    const session = this.getSession(sessionId, agentId);
+    if (!session) {
+      throw new Error(
+        `Session not found: ${sessionId}${agentId ? ` (agent: ${agentId})` : ''}`
+      );
+    }
+    return session;
   }
 
   private getProfileHistoryMap(profileId: string): Map<string, BrowserProfileSessionRecord> {
@@ -464,7 +548,7 @@ export class BrowserService {
       return undefined;
     }
 
-    const session = this.sessions.get(resolvedSessionId);
+    const session = this.getSession(resolvedSessionId, agentId);
     if (session) {
       this.updateAgentActiveSession(agentId, session.sessionId);
     }

@@ -265,15 +265,15 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
 
           const streamId = entry.streamId || 'default';
           const existing = state.liveStreams[sessionId]?.[streamId];
-          const media = entry.media ?? existing?.media;
-          if (!media) {
-            if (Object.keys(targetStreams).length === 0) {
-              delete next[sessionId];
-            } else {
-              next[sessionId] = targetStreams;
-            }
-            return { liveStreams: next };
-          }
+          const media =
+            entry.media ??
+            existing?.media ??
+            ({
+              kind: 'text',
+              text: 'Stream connection established. Waiting for live content…',
+              label: entry.title ?? existing?.title ?? 'Live Stream',
+              format: 'plain',
+            } as LiveStreamMedia);
 
           const merged: LiveStreamEntry = {
             streamId,

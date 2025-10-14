@@ -23,7 +23,7 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
   const streamKey = stream.streamId ?? stream.id.replace(/^live:/, '');
   const mediaKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
   const isInteractive = typeof onOpen === 'function';
-  const isEnded = stream.status === 'ended' || stream.status === 'error' || stream.status === 'done';
+  const isEnded = stream.status === 'ended' || stream.status === 'error';
 
   const handleOpen = () => {
     if (!isInteractive) {
@@ -39,7 +39,7 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
 
   return (
     <div className="relative overflow-hidden rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl">
-      {onClose ? (
+      {onClose && !isTerminal ? (
         <button
           type="button"
           aria-label="Close live stream"
@@ -80,7 +80,7 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
           ) : isTerminal ? (
             <TerminalStreamView
               content={stream.media?.kind === 'text' ? stream.media.text : ''}
-              className="h-40"
+              className="h-48"
               autoScroll={false}
               variant="preview"
               title="Terminal Stream"

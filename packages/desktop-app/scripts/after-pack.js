@@ -7,6 +7,7 @@
 
 const { installCLI } = require('./install-cli.js');
 const { ensurePodman } = require('./install-podman.js');
+const { ensurePython } = require('../../../scripts/install-python.js');
 const { CloudflaredInstaller } = require('../../../scripts/install-cloudflared.js');
 const path = require('path');
 const fs = require('fs');
@@ -25,6 +26,19 @@ module.exports = async function afterPack(context) {
     // Run CLI installation
     console.log('📦 Installing CLI...');
     await installCLI();
+
+    // Ensure Python runtime is available for bundled tooling
+    console.log('📦 Ensuring Python runtime...');
+    if (typeof ensurePython === 'function') {
+      const pythonReady = await ensurePython({ logPrefix: '[PythonInstaller:afterPack]' });
+      if (pythonReady) {
+        console.log('✅ Python runtime ensured');
+      } else {
+        console.warn('⚠️  Python installation skipped or failed during packaging');
+      }
+    } else {
+      console.warn('⚠️  Python installer export missing during packaging step');
+    }
 
     console.log('📦 Ensuring Podman runtime...');
     const podmanReady = await ensurePodman({ logPrefix: '[PodmanInstaller:afterPack]' });

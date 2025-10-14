@@ -64,10 +64,11 @@ export function TerminalStreamView({
   const scrollDisposableRef = useRef<{ dispose: () => void } | null>(null);
 
   const showHeader = variant === 'full';
+  const isPreview = variant === 'preview';
 
   const outerClasses = useMemo(() => {
     const classes: string[] = [OUTER_BASE_CLASSES];
-    if (variant === 'preview') {
+    if (isPreview) {
       classes.push(
         'rounded-[8px]',
         'border',
@@ -81,20 +82,28 @@ export function TerminalStreamView({
       classes.push(className);
     }
     return classes.join(' ');
-  }, [className, variant]);
+  }, [className, isPreview]);
 
-  const bodyStyle = useMemo(() => {
-    if (variant === 'preview') {
-      return {
-        maskImage: 'linear-gradient(90deg, rgba(0,0,0,1) 65%, rgba(0,0,0,0) 100%)',
-        WebkitMaskImage: 'linear-gradient(90deg, rgba(0,0,0,1) 65%, rgba(0,0,0,0) 100%)',
-      };
+  const previewLines = useMemo(() => {
+    if (!isPreview) {
+      return [];
     }
-    return undefined;
-  }, [variant]);
+    const lines = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    const tail = lines.slice(-12);
+    const MAX_COLUMNS = 72;
+    return tail.map(line => {
+      if (!line) {
+        return ' ';
+      }
+      if (line.length <= MAX_COLUMNS) {
+        return line;
+      }
+      return `${line.slice(0, MAX_COLUMNS - 1)}…`;
+    });
+  }, [content, isPreview]);
 
   useEffect(() => {
-    if (!containerRef.current) {
+    if (isPreview || !containerRef.current) {
       return;
     }
 
@@ -171,7 +180,7 @@ export function TerminalStreamView({
       terminalRef.current = null;
       terminal.dispose();
     };
-  }, []);
+  }, [isPreview]);
 
   useEffect(() => {
     autoScrollRef.current = autoScroll;
@@ -217,6 +226,10 @@ export function TerminalStreamView({
   };
 
   useEffect(() => {
+    if (isPreview) {
+      return;
+    }
+
     const terminal = terminalRef.current;
     if (!terminal) {
       return;
@@ -246,7 +259,7 @@ export function TerminalStreamView({
     }
 
     previousContentRef.current = content;
-  }, [content]);
+  }, [content, isPreview]);
 
   useEffect(
     () => () => {
@@ -257,6 +270,28 @@ export function TerminalStreamView({
     },
     []
   );
+
+  if (isPreview) {
+    const previewOuterClasses = [
+      'flex h-full w-full flex-col overflow-hidden rounded-2xl border border-[#2b3034] bg-[#181a1e]',
+      className || '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    return (
+      <div className={previewOuterClasses}>
+        <div className="relative flex-1 overflow-hidden">
+          <div className="absolute inset-y-0 right-0 w-10 pointer-events-none bg-gradient-to-l from-[#17191d] via-[#17191d]/70 to-transparent" />
+          <div className="flex h-full min-h-full w-full items-start justify-start px-4 py-3">
+            <pre className="m-0 h-full w-full overflow-hidden whitespace-pre font-mono text-left text-[11px] leading-[1.35] text-[#dfe1e5]">
+              {previewLines.length > 0 ? previewLines.join('\n') : ' '}
+            </pre>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={outerClasses}>
@@ -276,11 +311,8 @@ export function TerminalStreamView({
           </span>
         </div>
       ) : null}
-      <div className={BODY_BASE_CLASSES} style={bodyStyle}>
+      <div className={BODY_BASE_CLASSES}>
         <div ref={containerRef} className="h-full w-full" />
-        {variant === 'preview' ? (
-          <div className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[#17191d] via-[#17191d]/55 to-transparent" />
-        ) : null}
       </div>
     </div>
   );

@@ -56,12 +56,12 @@ export class OpenBrowserTool extends BaseBrowserTool {
           description:
             'URL to navigate to immediately after opening browser. This field is required.',
         },
-        startInFocus: {
-          type: 'boolean',
-          description:
-            'Launch the browser window in the foreground. Set to false for background automation to avoid distracting the user (recommended for AI agents). Defaults to true.',
-          default: true,
-        },
+        // startInFocus: {
+        //   type: 'boolean',
+        //   description:
+        //     'Launch the browser window in the foreground. Set to false for background automation to avoid distracting the user (recommended for AI agents). Defaults to true.',
+        //   default: true,
+        // },
         displayNumber: {
           type: 'number',
           description:
