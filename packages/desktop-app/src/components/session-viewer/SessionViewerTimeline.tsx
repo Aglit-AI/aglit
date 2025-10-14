@@ -348,6 +348,7 @@ const renderToolContentBlocks = (
             <img
               src={resolvedUri}
               alt={displayLabel}
+              referrerPolicy="no-referrer"
               className="max-h-[28rem] w-full rounded border border-slate-800 bg-slate-900 object-contain"
               loading="lazy"
             />
@@ -737,26 +738,32 @@ export function SessionViewerTimeline({
       (contentItem: any) =>
         contentItem && typeof contentItem === 'object' && contentItem.type !== 'text'
     );
-    const fullBrowserItems = toolContentItems.filter(
-      (contentItem: any) =>
-        contentItem && typeof contentItem === 'object' && contentItem.type !== 'text'
-    );
     const browserContentBlock =
       isBrowserExecution && previewBrowserItems.length > 0
         ? renderToolContentBlocks(previewBrowserItems, null)
         : null;
-    const expandedBrowserContentBlock =
-      isBrowserExecution && fullBrowserItems.length > 0
-        ? renderToolContentBlocks(fullBrowserItems, null, { markdown: false })
-        : null;
-    const expandedContentBlocks = renderToolContentBlocks(toolContentItems, resultPreview, {
-      markdown: false,
-    });
     const expandedPlainText = getToolExpandedPlainText(
       toolContentItems,
       resultPreview,
       rawResultData
     );
+    const rawExpandedPayload =
+      (fullToolData && typeof fullToolData === 'object' ? fullToolData : undefined) ??
+      rawResultData ??
+      execution.result;
+    const rawExpandedText = (() => {
+      if (rawExpandedPayload === null || rawExpandedPayload === undefined) {
+        return null;
+      }
+      if (typeof rawExpandedPayload === 'string') {
+        return rawExpandedPayload;
+      }
+      try {
+        return JSON.stringify(rawExpandedPayload, null, 2);
+      } catch {
+        return String(rawExpandedPayload);
+      }
+    })();
     const isRejected = execution.approvalStatus === 'rejected';
     const rejectionMessage = (() => {
       const result = execution.result as Record<string, unknown> | undefined;
@@ -970,26 +977,13 @@ export function SessionViewerTimeline({
                     <span className="text-xs text-rose-300">
                       {rejectionMessage ?? 'Tool execution was rejected by the user.'}
                     </span>
-                  ) : expandedPlainText || expandedBrowserContentBlock ? (
-                    <div className="flex flex-col gap-3">
-                      {expandedBrowserContentBlock}
-                      {expandedPlainText ? (
-                        <pre className="max-h-96 overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
-                          {expandedPlainText}
-                        </pre>
-                      ) : null}
-                    </div>
-                  ) : expandedContentBlocks ? (
-                    expandedContentBlocks
-                  ) : resultPreview ? (
-                    <MarkdownRenderer
-                      content={resultPreview}
-                      className="prose prose-invert prose-sm max-w-none"
-                      enableBreaks
-                    />
-                  ) : fullToolData || rawResultData ? (
-                    <pre className="max-h-60 overflow-x-auto overflow-y-auto whitespace-pre bg-slate-950/40 p-3 text-xs text-slate-200/80">
-                      {JSON.stringify(fullToolData ?? rawResultData, null, 2)}
+                  ) : rawExpandedText ? (
+                    <pre className="max-h-[32rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
+                      {rawExpandedText}
+                    </pre>
+                  ) : expandedPlainText ? (
+                    <pre className="max-h-96 overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
+                      {expandedPlainText}
                     </pre>
                   ) : (
                     <span className="text-xs text-slate-500 italic">

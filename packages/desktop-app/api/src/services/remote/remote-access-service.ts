@@ -33,6 +33,33 @@ export class RegistrationError extends Error {
   }
 }
 
+export interface ChatStreamPreferences {
+  showDesktopStream: boolean;
+  showTerminalStream: boolean;
+}
+
+export interface PersistedStreamSnapshot {
+  kind: 'image' | 'video' | 'text';
+  src?: string | null;
+  mimeType?: string | null;
+  text?: string | null;
+  format?: 'plain' | 'ansi' | 'markdown';
+  label?: string | null;
+  updatedAt?: number | null;
+}
+
+export interface RemoteAccessChatConfig {
+  preferences: ChatStreamPreferences;
+  lastBrowserSnapshot: PersistedStreamSnapshot | null;
+  lastTerminalSnapshot: PersistedStreamSnapshot | null;
+  updatedAt: string;
+}
+
+export interface StreamSnapshotUpdates {
+  browserSnapshot?: PersistedStreamSnapshot | null;
+  terminalSnapshot?: PersistedStreamSnapshot | null;
+}
+
 export interface RemoteAccessMapping {
   agentId: string;
   subdomainHash: string;
@@ -48,6 +75,9 @@ export interface RemoteAccessMapping {
   userTier?: string;  // User's subscription tier (free, pro, business, enterprise)
   // Agent-specific Express app configuration
   expressPort?: number;  // Port for agent's dedicated Express app (deprecated - using main port now)
+  chatStreamPreferences?: ChatStreamPreferences;
+  lastBrowserSnapshot?: PersistedStreamSnapshot | null;
+  lastTerminalSnapshot?: PersistedStreamSnapshot | null;
 }
 
 export interface AgentRouterInfo {
@@ -181,6 +211,75 @@ export class RemoteAccessService extends EventEmitter {
     console.log(`🚀 [RemoteAccess] Initializing RemoteAccessService...`);
     void this.loadMappingsFromDisk();
     this.initializeTunnelEventHandlers();
+  }
+
+  private getDefaultChatStreamPreferences(): ChatStreamPreferences {
+    return {
+      showDesktopStream: true,
+      showTerminalStream: true,
+    };
+  }
+
+  private normalizeChatPreferences(
+    preferences?: Partial<ChatStreamPreferences> | null
+  ): ChatStreamPreferences {
+    const defaults = this.getDefaultChatStreamPreferences();
+    if (!preferences) {
+      return defaults;
+    }
+    return {
+      showDesktopStream:
+        typeof preferences.showDesktopStream === 'boolean'
+          ? preferences.showDesktopStream
+          : defaults.showDesktopStream,
+      showTerminalStream:
+        typeof preferences.showTerminalStream === 'boolean'
+          ? preferences.showTerminalStream
+          : defaults.showTerminalStream,
+    };
+  }
+
+  private normalizePersistedSnapshot(
+    snapshot: PersistedStreamSnapshot | null | undefined
+  ): PersistedStreamSnapshot | null {
+    if (!snapshot) {
+      return null;
+    }
+
+    if (!snapshot.kind || !['image', 'video', 'text'].includes(snapshot.kind)) {
+      return null;
+    }
+
+    return {
+      kind: snapshot.kind,
+      src: snapshot.src ?? null,
+      mimeType: snapshot.mimeType ?? null,
+      text: snapshot.kind === 'text' ? snapshot.text ?? null : null,
+      format: snapshot.kind === 'text' ? snapshot.format ?? 'plain' : undefined,
+      label: snapshot.label ?? null,
+      updatedAt:
+        typeof snapshot.updatedAt === 'number' && Number.isFinite(snapshot.updatedAt)
+          ? snapshot.updatedAt
+          : Date.now(),
+    };
+  }
+
+  private applyMappingDefaults(mapping: RemoteAccessMapping): RemoteAccessMapping {
+    mapping.chatStreamPreferences = this.normalizeChatPreferences(mapping.chatStreamPreferences);
+    mapping.lastBrowserSnapshot = this.normalizePersistedSnapshot(mapping.lastBrowserSnapshot);
+    mapping.lastTerminalSnapshot = this.normalizePersistedSnapshot(mapping.lastTerminalSnapshot);
+    return mapping;
+  }
+
+  private toChatConfig(mapping: RemoteAccessMapping): RemoteAccessChatConfig {
+    const normalized = this.applyMappingDefaults({ ...mapping });
+    const updatedAt = normalized.updatedAt || new Date().toISOString();
+    return {
+      preferences: normalized.chatStreamPreferences ?? this.getDefaultChatStreamPreferences(),
+      lastBrowserSnapshot: normalized.lastBrowserSnapshot ?? null,
+      lastTerminalSnapshot: normalized.lastTerminalSnapshot ?? null,
+      updatedAt,
+    };
   }
 
   /**
@@ -515,7 +614,10 @@ export class RemoteAccessService extends EventEmitter {
         isActive: false, // Will be activated by heartbeat when tunnel is ready
         createdAt: existingMapping?.createdAt || now,
         updatedAt: now,
-        lastUsed: existingMapping?.lastUsed
+        lastUsed: existingMapping?.lastUsed,
+        chatStreamPreferences: this.normalizeChatPreferences(existingMapping?.chatStreamPreferences),
+        lastBrowserSnapshot: this.normalizePersistedSnapshot(existingMapping?.lastBrowserSnapshot),
+        lastTerminalSnapshot: this.normalizePersistedSnapshot(existingMapping?.lastTerminalSnapshot),
       };
 
       // Step 4: Add to enabled agents set (heartbeat will handle tunnel and registration)
@@ -641,6 +743,79 @@ export class RemoteAccessService extends EventEmitter {
       console.error(`❌ [RemoteAccess] Failed to enable remote chat for agent ${agentId}:`, error);
       throw error;
     }
+  }
+
+  async getChatConfig(agentId: string): Promise<RemoteAccessChatConfig | null> {
+    const mapping = await this.getRemoteAccessMapping(agentId);
+    if (!mapping) {
+      return null;
+    }
+    return this.toChatConfig(mapping);
+  }
+
+  async updateChatPreferences(
+    agentId: string,
+    preferences: Partial<ChatStreamPreferences>
+  ): Promise<RemoteAccessChatConfig> {
+    const mapping = await this.getRemoteAccessMapping(agentId);
+    if (!mapping) {
+      throw new Error(`Remote access is not configured for agent ${agentId}`);
+    }
+
+    const mergedPreferences = this.normalizeChatPreferences({
+      ...mapping.chatStreamPreferences,
+      ...preferences,
+    });
+
+    const updatedMapping: RemoteAccessMapping = {
+      ...mapping,
+      chatStreamPreferences: mergedPreferences,
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (mergedPreferences.showDesktopStream === false) {
+      updatedMapping.lastBrowserSnapshot = null;
+    }
+    if (mergedPreferences.showTerminalStream === false) {
+      updatedMapping.lastTerminalSnapshot = null;
+    }
+
+    await this.saveMapping(updatedMapping);
+    return this.toChatConfig(updatedMapping);
+  }
+
+  async updateStreamSnapshots(
+    agentId: string,
+    updates: StreamSnapshotUpdates
+  ): Promise<RemoteAccessChatConfig> {
+    const mapping = await this.getRemoteAccessMapping(agentId);
+    if (!mapping) {
+      throw new Error(`Remote access is not configured for agent ${agentId}`);
+    }
+
+    const updatedMapping: RemoteAccessMapping = {
+      ...mapping,
+      lastBrowserSnapshot:
+        updates.browserSnapshot === undefined
+          ? mapping.lastBrowserSnapshot ?? null
+          : this.normalizePersistedSnapshot(updates.browserSnapshot),
+      lastTerminalSnapshot:
+        updates.terminalSnapshot === undefined
+          ? mapping.lastTerminalSnapshot ?? null
+          : this.normalizePersistedSnapshot(updates.terminalSnapshot),
+      updatedAt: new Date().toISOString(),
+    };
+
+    const preferences = this.normalizeChatPreferences(updatedMapping.chatStreamPreferences);
+    if (preferences.showDesktopStream === false) {
+      updatedMapping.lastBrowserSnapshot = null;
+    }
+    if (preferences.showTerminalStream === false) {
+      updatedMapping.lastTerminalSnapshot = null;
+    }
+
+    await this.saveMapping(updatedMapping);
+    return this.toChatConfig(updatedMapping);
   }
 
   /**
@@ -1434,7 +1609,7 @@ export class RemoteAccessService extends EventEmitter {
         try {
           const mapping = await this.storageManager.get<RemoteAccessMapping>('remote-access/mappings', agentId);
           if (mapping) {
-            mappings.push(mapping);
+            mappings.push(this.applyMappingDefaults(mapping));
           }
         } catch (error) {
           console.warn(`⚠️ [RemoteAccess] Failed to read mapping for agent ${agentId}:`, error);
