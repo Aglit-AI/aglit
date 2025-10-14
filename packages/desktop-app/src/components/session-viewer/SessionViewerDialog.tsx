@@ -5,7 +5,8 @@ import ReactDOM from 'react-dom';
 import {
   AgentConfig,
   SessionConversation,
-  SessionPausedAction
+  SessionPausedAction,
+  ToolExecutionRecord,
 } from '@aglit-ai/types';
 import {
   Bot,
@@ -21,6 +22,7 @@ import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { MCPTool } from '../../types/toolTypes';
 import { getAssetPath } from '../../utils/assets';
 import { dedupeToolExecutions } from '../../utils/toolExecutionUtils';
+import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import type { BuilderHighlight } from '../LiveTestPanel';
 import { SessionScreenCard, SessionScreenMedia } from '../ToolActivityPanel';
 import { SessionFollowUpPanel } from './SessionFollowUpPanel';
@@ -30,6 +32,9 @@ import { SessionViewerLiveStreamModal } from './SessionViewerLiveStreamModal';
 import { SessionViewerSidebar } from './SessionViewerSidebar';
 import { SessionTimelineItem, SessionViewerTimeline } from './SessionViewerTimeline';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
+import { SessionLiveStreamPreview } from './SessionLiveStreamPreview';
+import { useToast } from '../../hooks/useToast';
+import { Dialog } from '../Dialog';
 
 const BUILDER_ACTION_KEYWORDS = ['create_tool', 'update_tool', 'create_agent', 'update_agent'];
 
@@ -44,6 +49,8 @@ interface LiveStreamDescriptor {
   description?: string | null;
   media?: SessionScreenMedia | null;
   lastUpdated?: number;
+  streamId?: string;
+  toolName?: string | null;
 }
 
 interface SecurityProfileSummary {
@@ -70,6 +77,199 @@ const DEFAULT_CONTAINER_PROFILE_SUMMARY: SecurityProfileSummary = {
   name: 'Default (No Sandbox)',
   type: 'container',
   isDefault: true,
+};
+
+const formatSessionAssetLabel = (
+  meta: Record<string, unknown> | null | undefined,
+  ...fallbacks: Array<string | null | undefined>
+): string | undefined => {
+  const sessionAssetCandidates = [
+    typeof meta?.['sessionAssetUri'] === 'string' ? (meta.sessionAssetUri as string) : null,
+    typeof meta?.['screenshotPath'] === 'string' ? (meta.screenshotPath as string) : null,
+    typeof meta?.['fileUri'] === 'string' ? (meta.fileUri as string) : null,
+  ];
+  const resolved = resolveSessionAssetSrc(sessionAssetCandidates);
+  if (resolved) {
+    return resolved;
+  }
+
+  for (const candidate of [...fallbacks]) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+  }
+  return undefined;
+};
+
+const getToolResultContentItemsForStream = (result: any): any[] => {
+  if (!result) {
+    return [];
+  }
+
+  if (Array.isArray(result)) {
+    return result;
+  }
+
+  if (Array.isArray(result?.content)) {
+    return result.content;
+  }
+
+  if (Array.isArray(result?.result?.content)) {
+    return result.result.content;
+  }
+
+  if (Array.isArray(result?.data?.content)) {
+    return result.data.content;
+  }
+
+  return [];
+};
+
+const resolveToolIdentifier = (
+  toolName?: string | null,
+  metadata?: Record<string, unknown> | null
+): string => {
+  const raw =
+    (typeof metadata?.resolvedToolId === 'string' && metadata.resolvedToolId) || toolName || '';
+  return String(raw).trim().toLowerCase();
+};
+
+const isBrowserToolExecution = (execution: ToolExecutionRecord | any): boolean => {
+  if (!execution) {
+    return false;
+  }
+
+  const identifier = resolveToolIdentifier(execution.toolName, execution.metadata);
+  if (!identifier) {
+    return false;
+  }
+
+  return (
+    identifier.includes('browser') ||
+    identifier.includes('chromium') ||
+    identifier.includes('screenshot') ||
+    identifier.includes('webview')
+  );
+};
+
+const extractMediaFromToolExecution = (execution: ToolExecutionRecord | any): SessionScreenMedia | null => {
+  if (!execution) {
+    return null;
+  }
+
+  const rawResult = execution.fullToolData ?? execution.result;
+  const contentItems = getToolResultContentItemsForStream(rawResult);
+
+  for (let index = contentItems.length - 1; index >= 0; index -= 1) {
+    const item = contentItems[index];
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+
+    if (item.type === 'image' && typeof item.data === 'string' && item.data.length > 0) {
+      const mimeType = typeof item.mimeType === 'string' ? item.mimeType : 'image/png';
+      return {
+        kind: 'image',
+        src: `data:${mimeType};base64,${item.data}`,
+        mimeType,
+        label:
+          (typeof item._meta?.screenshotPath === 'string' && item._meta.screenshotPath) ||
+          execution.toolName ||
+          undefined,
+      };
+    }
+
+    if (item.type === 'resource' && item.resource && typeof item.resource === 'object') {
+      const { mimeType, blob, uri } = item.resource as {
+        mimeType?: string;
+        blob?: string;
+        uri?: string;
+      };
+
+      if (
+        typeof mimeType === 'string' &&
+        mimeType.startsWith('video/') &&
+        typeof blob === 'string'
+      ) {
+        return {
+          kind: 'video',
+          src: `data:${mimeType};base64,${blob}`,
+          mimeType,
+          label: uri || execution.toolName || undefined,
+        };
+      }
+    }
+
+    if (item.type === 'resource_link') {
+      const meta = (item as any)._meta ?? {};
+      const candidates: Array<string | null | undefined> = [
+        typeof meta.sessionAssetUri === 'string' ? meta.sessionAssetUri : null,
+        typeof item.uri === 'string' ? item.uri : null,
+        typeof meta.fileUri === 'string' ? meta.fileUri : null,
+        typeof meta.screenshotPath === 'string' ? meta.screenshotPath : null,
+        typeof meta.hostScreenshotPath === 'string' ? meta.hostScreenshotPath : null,
+      ];
+
+      const inlineData = candidates.find(
+        candidate => typeof candidate === 'string' && candidate.startsWith('data:')
+      );
+      if (inlineData) {
+        const separatorIndex = inlineData.indexOf(';base64,');
+        const inferredMime =
+          separatorIndex > 5 ? inlineData.slice(5, separatorIndex) : 'image/png';
+        const inferredKind = inferredMime.startsWith('video/') ? 'video' : 'image';
+        return {
+          kind: inferredKind,
+          src: inlineData,
+          mimeType: inferredMime,
+          label:
+            formatSessionAssetLabel(meta, item.description, item.name, execution.toolName) ||
+            execution.toolName ||
+            undefined,
+        };
+      }
+
+      const resolvedAsset = resolveSessionAssetSrc(candidates);
+      if (resolvedAsset) {
+        const mimeType =
+          (typeof item.mimeType === 'string' && item.mimeType) ||
+          (typeof meta.mimeType === 'string' && meta.mimeType) ||
+          'image/png';
+        const inferredKind = mimeType.startsWith('video/') ? 'video' : 'image';
+        return {
+          kind: inferredKind,
+          src: resolvedAsset,
+          mimeType,
+          label:
+            formatSessionAssetLabel(meta, item.description, item.name, execution.toolName) ||
+            execution.toolName ||
+            undefined,
+        };
+      }
+
+      const fileCandidate = candidates.find(
+        candidate => typeof candidate === 'string' && candidate.startsWith('file://')
+      );
+      if (fileCandidate) {
+        const mimeType =
+          (typeof item.mimeType === 'string' && item.mimeType) ||
+          (typeof meta.mimeType === 'string' && meta.mimeType) ||
+          'image/png';
+        const inferredKind = mimeType.startsWith('video/') ? 'video' : 'image';
+        return {
+          kind: inferredKind,
+          src: encodeURI(fileCandidate),
+          mimeType,
+          label:
+            formatSessionAssetLabel(meta, item.description, item.name, execution.toolName) ||
+            execution.toolName ||
+            undefined,
+        };
+      }
+    }
+  }
+
+  return null;
 };
 
 const formatLiveRelativeTime = (value: number | Date): string => {
@@ -162,6 +362,11 @@ interface SessionViewerDialogProps {
   onEvaluateSession?: () => void;
   evaluateLoading?: boolean;
   disableEvaluate?: boolean;
+  onCreateToolFromSession?: (session: SessionConversation) => void;
+  createToolLoading?: boolean;
+  disableCreateTool?: boolean;
+  inlineMode?: boolean;
+  headerVariant?: 'default' | 'compact';
 }
 
 export function SessionViewerDialog({
@@ -209,6 +414,11 @@ export function SessionViewerDialog({
   onEvaluateSession,
   evaluateLoading = false,
   disableEvaluate = false,
+  onCreateToolFromSession: createToolFromSessionOverride,
+  createToolLoading = false,
+  disableCreateTool = false,
+  inlineMode = false,
+  headerVariant = 'default',
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
@@ -219,6 +429,14 @@ export function SessionViewerDialog({
     browser?: SecurityProfileSummary;
     container?: SecurityProfileSummary;
   }>({});
+  const [isCreateToolDialogOpen, setIsCreateToolDialogOpen] = useState(false);
+  const [generatedToolActions, setGeneratedToolActions] = useState<string>('');
+  const [toolCopyStatus, setToolCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
+  const toast = useToast();
+
+  if (!isOpen) {
+    return null;
+  }
   const agents = useAgentStore(state => state.agents);
 
   // Audio recording
@@ -545,6 +763,57 @@ export function SessionViewerDialog({
     [storeLiveStreams]
   );
 
+  const historicalStreamScreens = useMemo<SessionScreenCard[]>(() => {
+    if (!timelineItems || timelineItems.length === 0) {
+      return [];
+    }
+
+    for (let index = timelineItems.length - 1; index >= 0; index -= 1) {
+      const entry = timelineItems[index];
+      if (entry.type !== 'tool') {
+        continue;
+      }
+      const execution = entry.data as ToolExecutionRecord;
+      if (!isBrowserToolExecution(execution)) {
+        continue;
+      }
+      const media = extractMediaFromToolExecution(execution);
+      if (!media) {
+        continue;
+      }
+      const timestamp = entry.timestamp instanceof Date ? entry.timestamp : new Date(entry.timestamp);
+      const identifier =
+        execution.id ||
+        `${resolveToolIdentifier(execution.toolName, execution.metadata)}-${timestamp.getTime()}`;
+
+      const description =
+        media.kind === 'text'
+          ? media.text
+          : media.kind === 'image' || media.kind === 'video'
+            ? media.label ?? execution.toolName ?? 'Browser Snapshot'
+            : execution.toolName ?? 'Browser Snapshot';
+
+      return [
+        {
+          id: `history:${identifier}`,
+          title: execution.toolName || 'Browser Snapshot',
+          kind: 'browser',
+          status: 'done',
+          timestamp,
+          description,
+          thumbnail: media.kind === 'text' ? undefined : media,
+          media,
+          rawExecution: execution,
+          streamId: identifier,
+          isLive: false,
+          lastUpdatedAt: timestamp.getTime(),
+        } as SessionScreenCard,
+      ];
+    }
+
+    return [];
+  }, [timelineItems]);
+
   const hasActivePersistentStream = useMemo(
     () =>
       persistentStreams.some(
@@ -771,7 +1040,7 @@ export function SessionViewerDialog({
   }, [persistentStreams, liveStreams]);
 
   const liveStreamScreens = useMemo<SessionScreenCard[]>(() => {
-    if (!mergedLiveStreamDescriptors || mergedLiveStreamDescriptors.length === 0) {
+    if ((!mergedLiveStreamDescriptors || mergedLiveStreamDescriptors.length === 0) && historicalStreamScreens.length === 0) {
       return [];
     }
 
@@ -823,8 +1092,18 @@ export function SessionViewerDialog({
         } as SessionScreenCard;
       });
 
+    if (historicalStreamScreens.length > 0) {
+      const existingIds = new Set(screens.map(screen => screen.id));
+      historicalStreamScreens.forEach(history => {
+        if (!existingIds.has(history.id)) {
+          screens.push(history);
+          existingIds.add(history.id);
+        }
+      });
+    }
+
     return screens;
-  }, [mergedLiveStreamDescriptors]);
+  }, [mergedLiveStreamDescriptors, historicalStreamScreens]);
 
   const modalStream = useMemo<SessionScreenCard | null>(() => {
     if (!liveStreamModalId) {
@@ -1026,6 +1305,12 @@ export function SessionViewerDialog({
     }
   }, [isExportDialogOpen]);
 
+  useEffect(() => {
+    if (!isCreateToolDialogOpen) {
+      setToolCopyStatus('idle');
+    }
+  }, [isCreateToolDialogOpen]);
+
   const computedDefaultImproveStartDirectory = useMemo(() => {
     if (defaultImproveStartDirectory && defaultImproveStartDirectory.trim().length > 0) {
       return defaultImproveStartDirectory.trim();
@@ -1078,208 +1363,367 @@ export function SessionViewerDialog({
     }
   }, [exportJson, session]);
 
-  const content = (
-    <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-2 sm:p-4">
-        {/* Close button floating on backdrop */}
-        <button
-          type="button"
-          onClick={onClose}
-          className="absolute top-4 right-4 z-10 p-2 rounded-full bg-slate-800/90 hover:bg-slate-700/90 transition-colors duration-200 border border-slate-600/50"
-          aria-label="Close dialog"
-        >
-          <X className="h-5 w-5 sm:h-6 sm:w-6 text-slate-300" />
-        </button>
+  const showSidebar = !inlineMode;
+  const headerVariantToUse = headerVariant ?? (inlineMode ? 'compact' : 'default');
+  const effectiveHideActionButtons = hideActionButtons || headerVariantToUse === 'compact';
 
-        <div className="relative w-[98vw] max-w-7xl h-[80vh] max-h-[80vh] overflow-hidden rounded-2xl">
-          <div className="flex h-full w-full flex-col gap-3 overflow-y-auto lg:flex-row lg:items-stretch lg:justify-center lg:overflow-hidden">
-            <div className="flex w-full min-h-0 lg:w-[82%] lg:min-w-0 lg:max-w-[calc(0.82*98vw)]">
-              <div className="rounded-2xl border border-slate-700 bg-slate-900/90 shadow-2xl flex flex-1 min-h-0 flex-col overflow-hidden">
-                <SessionViewerHeader
-                  session={session}
-                  providerLabel={providerLabel}
-                  modelLabel={modelLabel}
-                  onAgentClick={handleAgentClick}
-                  onOpenExportDialog={() => setIsExportDialogOpen(true)}
-                  canExport={Boolean(exportJson)}
-                  formatTimestamp={formatTimestamp}
-                  hideActionButtons={Boolean(hideActionButtons)}
-                  showImproveAgentButton={Boolean(showImproveAgentButton)}
-                  isDefaultAgent={Boolean(isDefaultAgent)}
-                  onRequestAgentImprovement={onRequestAgentImprovement}
-                  defaultImproveStartDirectory={computedDefaultImproveStartDirectory ?? null}
-                  enhancementSummary={enhancementSummary ?? null}
-                  getProviderIcon={getProviderIcon}
-                  agentPicture={agentDetails.picture}
-                  agentVersionOverride={agentDetails.version}
-                  agentToolNames={agentDetails.toolNames}
-                  securityProfiles={securityProfiles}
-                  onNavigateToSecurityProfile={handleSecurityProfileNavigate}
-                  onPublishSession={onPublishSession}
-                  onEvaluateSession={onEvaluateSession}
-                  publishDisabled={disablePublish}
-                  publishLoading={publishLoading}
-                  evaluateDisabled={disableEvaluate}
-                  evaluateLoading={evaluateLoading}
-                />
+  const defaultCreateToolHandler = useCallback(
+    (targetSession: SessionConversation) => {
+      const executions = targetSession?.toolExecutions ?? [];
+      const relevantExecutions = executions.filter(execution => execution && execution.toolName);
 
-                {/* Content */}
-                <div className="flex-1 min-h-0 flex flex-col gap-4 p-4 sm:p-6">
-                  {/* System Prompt Section - Always show at top if present */}
-                  {/* {systemPrompt && (
-                    <div className="flex justify-end mb-4">
-                      <div className="w-2/3 p-4 rounded-lg bg-slate-700/30 border border-slate-600/40">
-                        <div className="flex items-center gap-2 mb-2">
-                          <MessageCircle size={14} className="text-slate-400" />
-                          <span className="text-xs font-semibold uppercase text-slate-300">
-                            System Prompt
-                          </span>
-                        </div>
-                        <div className="text-sm text-slate-200 max-h-[10rem] overflow-y-auto leading-relaxed whitespace-pre-wrap">
-                          <MarkdownRenderer
-                            content={systemPrompt}
-                            className="text-sm text-slate-200 prose prose-invert prose-sm max-w-none"
-                            enableBreaks
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  )} */}
+      if (relevantExecutions.length === 0) {
+        toast.error('This session does not contain any tool executions to convert into actions.');
+        return;
+      }
 
-                  {delegationState && (
-                    <div className="flex justify-start mb-4">
-                      <div
-                        className={`w-2/3 p-4 rounded-lg border flex items-center gap-3 ${
-                          delegationState.status === 'running'
-                            ? 'border-amber-400/40 bg-amber-500/10 text-amber-200'
-                            : 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200'
-                        }`}
-                      >
-                        <Bot
-                          size={16}
-                          className={
-                            delegationState.status === 'running'
-                              ? 'text-amber-300'
-                              : 'text-emerald-300'
-                          }
-                        />
-                        <div className="flex flex-col">
-                          <span className="text-sm font-semibold">
-                            {delegationState.status === 'running'
-                              ? 'Delegating to'
-                              : 'Delegation completed by'}{' '}
-                            {delegationState.targetAgentName}
-                          </span>
-                          <span className="text-xs opacity-80">
-                            {delegationState.status === 'running'
-                              ? 'Awaiting delegated agent results…'
-                              : 'Results received. Original agent resuming.'}
-                          </span>
-                          {delegationState.delegatedChatId && (
-                            <span className="text-[11px] opacity-70 font-mono">
-                              Chat ID: {delegationState.delegatedChatId}
-                            </span>
-                          )}
-                        </div>
-                        {delegationState.status === 'running' ? (
-                          <span className="ml-auto flex gap-1">
-                            <span className="w-2 h-2 rounded-full bg-amber-300 animate-ping" />
-                            <span
-                              className="w-2 h-2 rounded-full bg-amber-300 animate-ping"
-                              style={{ animationDelay: '150ms' }}
-                            />
-                            <span
-                              className="w-2 h-2 rounded-full bg-amber-300 animate-ping"
-                              style={{ animationDelay: '300ms' }}
-                            />
-                          </span>
-                        ) : (
-                          <span className="ml-auto text-emerald-300">✓</span>
-                        )}
-                      </div>
-                    </div>
-                  )}
+      const actions = relevantExecutions.map((execution, index) => {
+        const toolId =
+          (execution.metadata?.resolvedId as string | undefined) ||
+          (execution.metadata?.toolId as string | undefined) ||
+          execution.toolName;
 
-                  {session ? (
-                    <div className="flex-1 min-h-0 flex flex-col">
-                      <SessionViewerTimeline
-                        items={filteredTimeline}
-                        session={session}
-                        latestAssistantMessage={latestAssistantMessage}
-                        collapsedMessages={collapsedMessages}
-                        onToggleMessageCollapsed={toggleMessageCollapsed}
-                        expandedTools={expandedTools}
-                        expandedArgs={expandedArgs}
-                        onToggleToolExpanded={toggleToolExpanded}
-                        onToggleArgsExpanded={toggleArgsExpanded}
-                        pendingToolApproval={pendingToolApproval}
-                        onApproveTool={onApproveTool}
-                        onRejectTool={onRejectTool}
-                        formatTimestamp={formatTimestamp}
-                        isStreaming={isStreaming}
-                      />
-                    </div>
-                  ) : null}
-                </div>
+        const baseAction: Record<string, unknown> = {
+          id: `step-${index + 1}`,
+          label: execution.metadata?.label || execution.toolName,
+          description:
+            execution.metadata?.description || `Execute ${execution.toolName} (step ${index + 1})`,
+          tool: toolId,
+          arguments: execution.arguments ?? {},
+        };
 
-                {onSendFollowUp && onFollowUpMessageChange ? (
-                  <SessionFollowUpPanel
-                    providerOptions={followUpProviderOptions}
-                    currentProvider={followUpProvider}
-                    onProviderChange={onFollowUpProviderChange}
-                    isSending={Boolean(isSendingFollowUp)}
-                    isStreaming={Boolean(isStreaming)}
-                    showUnsafeWarning={Boolean(showUnsafeMessageWarning)}
-                    followUpMessage={followUpMessage ?? ''}
-                    placeholder={placeholderText}
-                    onMessageChange={onFollowUpMessageChange!}
-                    fileInputRef={fileInputRef}
-                    onFileSelect={handleFileSelect}
-                    onAttachmentClick={handleAttachmentClick}
-                    onAbort={onAbort}
-                    onMicrophoneClick={handleMicrophoneClick}
-                    recordingState={recordingState}
-                    onSendClick={handleSendClick}
-                    followUpDisabled={followUpDisabled}
-                    followUpHelperText={followUpHelperText}
+        if (execution.isError) {
+          baseAction['stopOnError'] = true;
+          baseAction['notes'] = 'Marking stopOnError because the original execution reported an error.';
+        }
+
+        return baseAction;
+      });
+
+      const payload = {
+        version: 1,
+        generatedAt: new Date().toISOString(),
+        generatedFromSession: targetSession.id,
+        agentId: targetSession.agentId,
+        actions,
+      };
+
+      setGeneratedToolActions(JSON.stringify(payload, null, 2));
+      setToolCopyStatus('idle');
+      setIsCreateToolDialogOpen(true);
+    },
+    [toast],
+  );
+
+  const viewerLayout = (
+    <div
+      className={`flex h-full w-full flex-col gap-3 overflow-y-auto ${
+        showSidebar ? 'lg:flex-row lg:items-stretch lg:justify-center lg:overflow-hidden' : ''
+      }`}
+    >
+      <div
+        className={
+          showSidebar
+            ? 'flex w-full min-h-0 lg:w-[82%] lg:min-w-0 lg:max-w-[calc(0.82*98vw)]'
+            : 'flex w-full min-h-0'
+        }
+      >
+        <div className="rounded-2xl border border-slate-700 bg-slate-900/90 shadow-2xl flex flex-1 min-h-0 flex-col overflow-hidden">
+          <SessionViewerHeader
+            session={session}
+            providerLabel={providerLabel}
+            modelLabel={modelLabel}
+            onAgentClick={handleAgentClick}
+            onOpenExportDialog={() => setIsExportDialogOpen(true)}
+            canExport={Boolean(exportJson)}
+            formatTimestamp={formatTimestamp}
+            hideActionButtons={Boolean(effectiveHideActionButtons)}
+            showImproveAgentButton={Boolean(showImproveAgentButton)}
+            isDefaultAgent={Boolean(isDefaultAgent)}
+            onRequestAgentImprovement={onRequestAgentImprovement}
+            defaultImproveStartDirectory={computedDefaultImproveStartDirectory ?? null}
+            enhancementSummary={enhancementSummary ?? null}
+            getProviderIcon={getProviderIcon}
+            agentPicture={agentDetails.picture}
+            agentVersionOverride={agentDetails.version}
+            agentToolNames={agentDetails.toolNames}
+            securityProfiles={securityProfiles}
+            onNavigateToSecurityProfile={handleSecurityProfileNavigate}
+            onPublishSession={onPublishSession}
+            onEvaluateSession={onEvaluateSession}
+            onCreateToolFromSession={createToolFromSessionOverride ?? defaultCreateToolHandler}
+            publishDisabled={disablePublish}
+            publishLoading={publishLoading}
+            evaluateDisabled={disableEvaluate}
+            evaluateLoading={evaluateLoading}
+            createToolDisabled={
+              disableCreateTool ||
+              !session ||
+              !session.toolExecutions ||
+              session.toolExecutions.length === 0
+            }
+            createToolLoading={createToolLoading}
+            variant={headerVariantToUse}
+          />
+
+          <div className="flex-1 min-h-0 flex flex-col gap-4 p-4 sm:p-6">
+            {delegationState && (
+              <div className="flex justify-start mb-4">
+                <div
+                  className={`w-2/3 p-4 rounded-lg border flex items-center gap-3 ${
+                    delegationState.status === 'running'
+                      ? 'border-amber-400/40 bg-amber-500/10 text-amber-200'
+                      : 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200'
+                  }`}
+                >
+                  <Bot
+                    size={16}
+                    className={
+                      delegationState.status === 'running' ? 'text-amber-300' : 'text-emerald-300'
+                    }
                   />
-                ) : null}
-            </div>
-            <SessionViewerSidebar
-              streams={liveStreamScreens}
-              onOpenLiveStream={handleOpenLiveStream}
-              onCloseLiveStream={handleCloseLiveStream}
-              shouldShowLiveTestPanel={shouldShowLiveTestPanel}
-              builderHighlights={builderHighlights}
-              builderSyncing={builderSyncing}
-              onTestTool={onTestTool}
-              onTestAgent={onTestAgent}
-              examplePhrases={examplePhrases}
-              delegationConnections={delegationConnections}
-              currentSessionId={currentSessionId}
-              onNavigateToSession={onNavigateToSession}
-              onClose={onClose}
-            />
+                  <div className="flex flex-col">
+                    <span className="text-sm font-semibold">
+                      {delegationState.status === 'running' ? 'Delegating to' : 'Delegation completed by'}{' '}
+                      {delegationState.targetAgentName}
+                    </span>
+                    <span className="text-xs opacity-80">
+                      {delegationState.status === 'running'
+                        ? 'Awaiting delegated agent results…'
+                        : 'Results received. Original agent resuming.'}
+                    </span>
+                    {delegationState.delegatedChatId && (
+                      <span className="text-[11px] opacity-70 font-mono">
+                        Chat ID: {delegationState.delegatedChatId}
+                      </span>
+                    )}
+                  </div>
+                  {delegationState.status === 'running' ? (
+                    <span className="ml-auto flex gap-1">
+                      <span className="w-2 h-2 rounded-full bg-amber-300 animate-ping" />
+                      <span
+                        className="w-2 h-2 rounded-full bg-amber-300 animate-ping"
+                        style={{ animationDelay: '150ms' }}
+                      />
+                      <span
+                        className="w-2 h-2 rounded-full bg-amber-300 animate-ping"
+                        style={{ animationDelay: '300ms' }}
+                      />
+                    </span>
+                  ) : (
+                    <span className="ml-auto text-emerald-300">✓</span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {session ? (
+              <div className="flex-1 min-h-0 flex flex-col">
+                <SessionViewerTimeline
+                  items={filteredTimeline}
+                  session={session}
+                  latestAssistantMessage={latestAssistantMessage}
+                  collapsedMessages={collapsedMessages}
+                  onToggleMessageCollapsed={toggleMessageCollapsed}
+                  expandedTools={expandedTools}
+                  expandedArgs={expandedArgs}
+                  onToggleToolExpanded={toggleToolExpanded}
+                  onToggleArgsExpanded={toggleArgsExpanded}
+                  pendingToolApproval={pendingToolApproval}
+                  onApproveTool={onApproveTool}
+                  onRejectTool={onRejectTool}
+                  formatTimestamp={formatTimestamp}
+                  isStreaming={isStreaming}
+                />
+              </div>
+            ) : null}
           </div>
+
+          {onSendFollowUp && onFollowUpMessageChange ? (
+            <SessionFollowUpPanel
+              providerOptions={followUpProviderOptions}
+              currentProvider={followUpProvider}
+              onProviderChange={onFollowUpProviderChange}
+              isSending={Boolean(isSendingFollowUp)}
+              isStreaming={Boolean(isStreaming)}
+              showUnsafeWarning={Boolean(showUnsafeMessageWarning)}
+              followUpMessage={followUpMessage ?? ''}
+              placeholder={placeholderText}
+              onMessageChange={onFollowUpMessageChange!}
+              fileInputRef={fileInputRef}
+              onFileSelect={handleFileSelect}
+              onAttachmentClick={handleAttachmentClick}
+              onAbort={onAbort}
+            onMicrophoneClick={handleMicrophoneClick}
+            recordingState={recordingState}
+            onSendClick={handleSendClick}
+            followUpDisabled={followUpDisabled}
+            followUpHelperText={followUpHelperText}
+            layout={inlineMode ? 'inline' : 'default'}
+          />
+          ) : null}
         </div>
       </div>
+      {showSidebar ? (
+        <SessionViewerSidebar
+          streams={liveStreamScreens}
+          onOpenLiveStream={handleOpenLiveStream}
+          onCloseLiveStream={handleCloseLiveStream}
+          shouldShowLiveTestPanel={shouldShowLiveTestPanel}
+          builderHighlights={builderHighlights}
+          builderSyncing={builderSyncing}
+          onTestTool={onTestTool}
+          onTestAgent={onTestAgent}
+          examplePhrases={examplePhrases}
+          delegationConnections={delegationConnections}
+          currentSessionId={currentSessionId}
+          onNavigateToSession={onNavigateToSession}
+          onClose={onClose}
+        />
+      ) : null}
+      {!showSidebar && liveStreamScreens.length > 0 ? (
+        <div className="rounded-2xl border border-slate-700 bg-slate-900/90 shadow-2xl p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="text-sm font-semibold uppercase tracking-wide text-sky-300">
+              Active Streams
+            </h3>
+            <button
+              type="button"
+              onClick={() => handleOpenLiveStream(liveStreamScreens[0]?.streamId)}
+              className="text-xs text-sky-300 underline underline-offset-2"
+            >
+              Open Latest
+            </button>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {liveStreamScreens.map(stream => (
+              <SessionLiveStreamPreview
+                key={stream.id}
+                stream={stream}
+                onOpen={handleOpenLiveStream}
+                onClose={handleCloseLiveStream}
+              />
+            ))}
+          </div>
+        </div>
+      ) : null}
     </div>
-    <SessionViewerLiveStreamModal
-      isOpen={isLiveStreamModalOpen}
-      modalStream={modalStream}
-      onClose={handleCloseLiveStreamModal}
-      formatRelativeTime={formatLiveRelativeTime}
-    />
-    <SessionViewerExportDialog
-      isOpen={isExportDialogOpen}
-      onClose={() => setIsExportDialogOpen(false)}
-      exportJson={exportJson ?? null}
-      copyStatus={copyStatus}
-      onDownload={handleDownloadExport}
-      onCopy={handleCopyExport}
-    />
+  );
+
+  const modalContainerClass =
+    'relative w-[98vw] max-w-7xl h-[80vh] max-h-[80vh] overflow-hidden rounded-2xl';
+  const inlineContainerClass =
+    'relative mx-auto h-full w-full max-w-7xl overflow-hidden rounded-2xl';
+
+  const viewerContainer = (
+    <div className={inlineMode ? inlineContainerClass : modalContainerClass}>{viewerLayout}</div>
+  );
+
+  const modalContent = (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-2 sm:p-4">
+      <button
+        type="button"
+        onClick={onClose}
+        className="absolute top-4 right-4 z-10 rounded-full border border-slate-600/50 bg-slate-800/90 p-2 text-slate-300 transition-colors duration-200 hover:bg-slate-700/90"
+        aria-label="Close dialog"
+      >
+        <X className="h-5 w-5 sm:h-6 sm:w-6" />
+      </button>
+      {viewerContainer}
+    </div>
+  );
+
+  const inlineContent = (
+    <div className="flex h-full w-full items-stretch justify-center bg-transparent p-2 sm:p-4">
+      {viewerContainer}
+    </div>
+  );
+
+  const viewerContent = inlineMode ? inlineContent : modalContent;
+
+  const auxiliaryModals = (
+    <>
+      <SessionViewerLiveStreamModal
+        isOpen={isLiveStreamModalOpen}
+        modalStream={modalStream}
+        onClose={handleCloseLiveStreamModal}
+        formatRelativeTime={formatLiveRelativeTime}
+      />
+      <SessionViewerExportDialog
+        isOpen={isExportDialogOpen}
+        onClose={() => setIsExportDialogOpen(false)}
+        exportJson={exportJson ?? null}
+        copyStatus={copyStatus}
+        onDownload={handleDownloadExport}
+        onCopy={handleCopyExport}
+      />
+      <Dialog
+        isOpen={isCreateToolDialogOpen}
+        onClose={() => setIsCreateToolDialogOpen(false)}
+        title="Generated Tool Actions"
+        maxWidth="2xl"
+      >
+        <div className="space-y-4 text-sm text-slate-200">
+          <p>
+            Copy the generated <code>main.actions</code> payload below and paste it into a new tool. It
+            captures each tool execution from this session as a declarative sequence.
+          </p>
+          <div className="rounded-xl border border-slate-700 bg-slate-900/70 p-4">
+            <textarea
+              value={generatedToolActions}
+              readOnly
+              className="h-64 w-full resize-none rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-xs text-slate-100 focus:outline-none"
+            />
+          </div>
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(generatedToolActions);
+                  setToolCopyStatus('copied');
+                  setTimeout(() => setToolCopyStatus('idle'), 2000);
+                } catch (error) {
+                  console.error('❌ [SessionViewerDialog] Failed to copy tool actions:', error);
+                  setToolCopyStatus('error');
+                  setTimeout(() => setToolCopyStatus('idle'), 2500);
+                }
+              }}
+              className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-slate-100 transition hover:border-slate-500 hover:bg-slate-700"
+            >
+              {toolCopyStatus === 'copied'
+                ? 'Copied'
+                : toolCopyStatus === 'error'
+                  ? 'Copy failed'
+                  : 'Copy to clipboard'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsCreateToolDialogOpen(false)}
+              className="text-xs uppercase tracking-wide text-slate-400 hover:text-slate-200"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </Dialog>
     </>
   );
 
-  return ReactDOM.createPortal(content, document.body);
+  if (inlineMode) {
+    return (
+      <div className="relative h-full w-full">
+        {viewerContent}
+        {auxiliaryModals}
+      </div>
+    );
+  }
+
+  return ReactDOM.createPortal(
+    <>
+      {viewerContent}
+      {auxiliaryModals}
+    </>,
+    document.body
+  );
 }

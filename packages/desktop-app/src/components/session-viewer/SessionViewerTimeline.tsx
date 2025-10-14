@@ -6,6 +6,11 @@ import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 import { Bot, ChevronDown, ChevronUp, MessageCircle, Wrench } from 'lucide-react';
 
 import MarkdownRenderer from '../MarkdownRenderer';
+import {
+  buildSessionAssetUrl as convertSessionAssetUri,
+  SESSION_ASSET_SCHEME,
+  resolveSessionAssetSrc,
+} from '../../utils/sessionAssetUtils';
 
 const flattenStructuredData = (value: unknown, prefix: string): string[] => {
   const lines: string[] = [];
@@ -146,35 +151,6 @@ const getToolResultContentItems = (result: any): any[] => {
   return [];
 };
 
-const SESSION_ASSET_SCHEME = 'aglit-session://';
-
-const buildSessionAssetUrl = (sessionUri: string | undefined | null): string | null => {
-  if (typeof sessionUri !== 'string' || sessionUri.length === 0) {
-    return null;
-  }
-
-  if (!sessionUri.startsWith(SESSION_ASSET_SCHEME)) {
-    return sessionUri;
-  }
-
-  const relativePath = sessionUri.slice(SESSION_ASSET_SCHEME.length);
-  const segments = relativePath.split('/').filter(Boolean);
-  if (segments.length < 4 || segments[0] !== 'agents' || segments[2] !== 'sessions') {
-    return sessionUri;
-  }
-
-  const agentId = segments[1];
-  const sessionId = segments[3];
-  const assetSegments = segments.slice(4).map(segment => encodeURIComponent(segment));
-  const encodedAgent = encodeURIComponent(agentId);
-  const encodedSession = encodeURIComponent(sessionId);
-  const assetPath = assetSegments.join('/');
-
-  return assetPath
-    ? `/session-assets/${encodedAgent}/${encodedSession}/${assetPath}`
-    : `/session-assets/${encodedAgent}/${encodedSession}`;
-};
-
 const resolveResourceLinkUri = (contentItem: any): string | undefined => {
   if (!contentItem || typeof contentItem !== 'object') {
     return undefined;
@@ -186,20 +162,13 @@ const resolveResourceLinkUri = (contentItem: any): string | undefined => {
   );
 
   for (const candidate of candidateUris) {
-    const sessionAssetUrl = buildSessionAssetUrl(candidate);
-    if (sessionAssetUrl && sessionAssetUrl.startsWith('/')) {
+    const sessionAssetUrl = resolveSessionAssetSrc([candidate]);
+    if (sessionAssetUrl) {
       return sessionAssetUrl;
     }
 
     if (candidate.startsWith('file://') || candidate.startsWith('data:')) {
       return encodeURI(candidate);
-    }
-
-    if (candidate.startsWith(SESSION_ASSET_SCHEME)) {
-      const resolved = buildSessionAssetUrl(candidate);
-      if (resolved) {
-        return resolved.startsWith('/api/session-assets') ? resolved : encodeURI(resolved);
-      }
     }
 
     if (candidate.startsWith('http://') || candidate.startsWith('https://')) {
@@ -209,18 +178,38 @@ const resolveResourceLinkUri = (contentItem: any): string | undefined => {
 
   const fallbackUri = contentItem.uri;
   if (typeof fallbackUri === 'string' && fallbackUri.length > 0) {
+    const assetFallback = resolveSessionAssetSrc([fallbackUri]);
+    if (assetFallback) {
+      return assetFallback;
+    }
     if (fallbackUri.startsWith('file://') || fallbackUri.startsWith('data:')) {
       return encodeURI(fallbackUri);
-    }
-    if (fallbackUri.startsWith(SESSION_ASSET_SCHEME)) {
-      const fallbackSessionUri = buildSessionAssetUrl(fallbackUri);
-      if (fallbackSessionUri) {
-        return fallbackSessionUri;
-      }
     }
     return fallbackUri;
   }
 
+  return undefined;
+};
+
+const formatSessionAssetDisplay = (
+  ...candidates: Array<string | null | undefined>
+): string | undefined => {
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string' || candidate.length === 0) {
+      continue;
+    }
+    const resolved = convertSessionAssetUri(candidate);
+    if (resolved) {
+      return resolved;
+    }
+    if (candidate.startsWith('/')) {
+      return candidate;
+    }
+    if (candidate.startsWith('~')) {
+      continue;
+    }
+    return candidate;
+  }
   return undefined;
 };
 
@@ -285,18 +274,25 @@ const isBrowserToolExecution = (execution: ToolExecutionRecord): boolean =>
 
 const renderToolContentBlocks = (
   contentItems: any[],
-  fallbackText: string | null
+  fallbackText: string | null,
+  options: { markdown?: boolean } = {}
 ): JSX.Element | null => {
+  const useMarkdown = options.markdown !== false;
+
   if (!contentItems || contentItems.length === 0) {
     if (!fallbackText) {
       return null;
     }
-    return (
+    return useMarkdown ? (
       <MarkdownRenderer
         content={fallbackText}
         className="prose prose-invert prose-sm max-w-none"
         enableBreaks
       />
+    ) : (
+      <pre className="max-h-96 whitespace-pre-wrap overflow-y-auto overflow-x-auto bg-slate-950/60 p-3 text-[11px] font-mono text-slate-200">
+        {fallbackText}
+      </pre>
     );
   }
 
@@ -309,12 +305,21 @@ const renderToolContentBlocks = (
 
     if (item.type === 'text' && typeof item.text === 'string') {
       blocks.push(
-        <MarkdownRenderer
-          key={`tool-content-text-${index}`}
-          content={item.text}
-          className="prose prose-invert prose-sm max-w-none"
-          enableBreaks
-        />
+        useMarkdown ? (
+          <MarkdownRenderer
+            key={`tool-content-text-${index}`}
+            content={item.text}
+            className="prose prose-invert prose-sm max-w-none"
+            enableBreaks
+          />
+        ) : (
+          <pre
+            key={`tool-content-text-${index}`}
+            className="max-h-96 whitespace-pre-wrap overflow-y-auto overflow-x-auto bg-slate-950/60 p-3 text-[11px] font-mono text-slate-200"
+          >
+            {item.text}
+          </pre>
+        )
       );
       return;
     }
@@ -323,11 +328,10 @@ const renderToolContentBlocks = (
       const meta = (item as any)._meta ?? {};
       const subtype = typeof meta?.['x-type-subtype'] === 'string' ? meta['x-type-subtype'] : null;
       const displayLabel =
-        typeof meta?.screenshotPath === 'string'
-          ? meta.screenshotPath
-          : typeof item.description === 'string'
-            ? item.description
-            : 'Screenshot';
+        typeof item.description === 'string' && item.description.trim().length > 0
+          ? item.description
+          : formatSessionAssetDisplay(meta.sessionAssetUri, meta.screenshotPath, item.uri) ??
+            'Screenshot';
       const resolvedUri = resolveResourceLinkUri({
         ...item,
         _meta: meta,
@@ -352,7 +356,8 @@ const renderToolContentBlocks = (
               href={resolvedUri}
               className="text-[11px] text-slate-300 underline underline-offset-2 break-all"
             >
-              {meta?.screenshotPath || item.uri}
+              {formatSessionAssetDisplay(meta.sessionAssetUri, meta.screenshotPath, item.uri) ||
+                resolvedUri}
             </a>
           </div>
         );
@@ -370,10 +375,14 @@ const renderToolContentBlocks = (
               href={resolvedUri}
               className="text-blue-300 underline underline-offset-2 break-all"
             >
-              {meta?.screenshotPath || item.uri}
+              {formatSessionAssetDisplay(meta.sessionAssetUri, meta.screenshotPath, item.uri) ||
+                resolvedUri}
             </a>
           ) : (
-            <span className="text-slate-400 break-all">{item.uri}</span>
+            <span className="text-slate-400 break-all">
+              {formatSessionAssetDisplay(meta.sessionAssetUri, meta.screenshotPath, item.uri) ||
+                item.uri}
+            </span>
           )}
         </div>
       );
@@ -408,7 +417,7 @@ const renderToolContentBlocks = (
         typeof resource.blob === 'string'
       ) {
         const videoSrc = `data:${resource.mimeType};base64,${resource.blob}`;
-        const resourceUri = buildSessionAssetUrl(resource.uri) ?? resource.uri ?? undefined;
+        const resourceUri = convertSessionAssetUri(resource.uri) ?? resource.uri ?? undefined;
         blocks.push(
           <div key={`tool-content-video-${index}`} className="flex flex-col gap-2">
             <span className="text-xs uppercase tracking-wide text-slate-400">Recording</span>
@@ -726,9 +735,11 @@ export function SessionViewerTimeline({
         : null;
     const expandedBrowserContentBlock =
       isBrowserExecution && fullBrowserItems.length > 0
-        ? renderToolContentBlocks(fullBrowserItems, null)
+        ? renderToolContentBlocks(fullBrowserItems, null, { markdown: false })
         : null;
-    const expandedContentBlocks = renderToolContentBlocks(toolContentItems, resultPreview);
+    const expandedContentBlocks = renderToolContentBlocks(toolContentItems, resultPreview, {
+      markdown: false,
+    });
     const expandedPlainText = getToolExpandedPlainText(
       toolContentItems,
       resultPreview,

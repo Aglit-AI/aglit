@@ -4,7 +4,7 @@ import {
   SessionConversation,
   TerminalSecuritySettings as ContainerSecuritySettings,
 } from '@aglit-ai/types';
-import { History, Info, RotateCcw, Shield, Trash2 } from 'lucide-react';
+import { Copy, History, Info, RotateCcw, Shield, Terminal, Trash2 } from 'lucide-react';
 
 import {
   ActionConfig,
@@ -27,6 +27,7 @@ import { createBuildAction } from '../../utils/buildAction';
 
 // Container Profile interface extending BaseListItem
 interface ContainerProfile extends BaseListItem {
+  isDefault?: boolean;
   categories?: string[];
   settings?: {
     securitySettings?: ContainerSecuritySettings;
@@ -252,6 +253,7 @@ export function ContainersPage() {
   const [profileSaveSignal, setProfileSaveSignal] = useState(0);
   const [securitySaveSignal, setSecuritySaveSignal] = useState(0);
   const [resetSignal, setResetSignal] = useState(0);
+  const [cloneContainerLoading, setCloneContainerLoading] = useState(false);
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
@@ -421,17 +423,25 @@ export function ContainersPage() {
   };
 
   const handleDeleteProfile = async (profileId: string) => {
-    if (window.confirm('Are you sure you want to delete this container profile?')) {
-      try {
-        await api.call({ method: 'DELETE', path: `/terminals/profiles/${profileId}` });
-        setProfiles(prev => prev.filter(p => p.id !== profileId));
-        if (selectedProfileId === profileId) {
-          setSelectedProfileId(null);
-        }
-      } catch (error) {
-        console.error('Failed to delete container profile:', error);
-        toast.error('Failed to delete container profile.');
+    const profile = profiles.find(p => p.id === profileId);
+    if (profile?.isDefault || profile?.settings?.metadata?.managed) {
+      toast.error('Default container profiles cannot be deleted.');
+      return;
+    }
+
+    if (!window.confirm('Are you sure you want to delete this container profile?')) {
+      return;
+    }
+
+    try {
+      await api.call({ method: 'DELETE', path: `/terminals/profiles/${profileId}` });
+      setProfiles(prev => prev.filter(p => p.id !== profileId));
+      if (selectedProfileId === profileId) {
+        setSelectedProfileId(null);
       }
+    } catch (error) {
+      console.error('Failed to delete container profile:', error);
+      toast.error('Failed to delete container profile.');
     }
   };
 
@@ -583,7 +593,9 @@ export function ContainersPage() {
     }
   }, [requiresContainer]);
 
-  const isSelectedProfileManaged = Boolean(selectedProfile?.settings?.metadata?.managed);
+  const isSelectedProfileManaged = Boolean(
+    selectedProfile?.isDefault || selectedProfile?.settings?.metadata?.managed
+  );
 
   const filteredProfiles = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -781,6 +793,71 @@ export function ContainersPage() {
     [buildContainerProfileEnhancementPrompt, fetchPreferredProvider, selectedProfile, toast]
   );
 
+  const generateContainerCloneName = useCallback(
+    (baseName: string) => {
+      const existing = new Set(profiles.map(profile => profile.name.trim()));
+      const trimmed = baseName.trim() || 'Container Profile';
+      let candidate = `${trimmed} (Copy)`;
+      let counter = 2;
+      while (existing.has(candidate)) {
+        candidate = `${trimmed} (Copy ${counter})`;
+        counter += 1;
+      }
+      return candidate;
+    },
+    [profiles]
+  );
+
+  const handleCloneProfile = useCallback(async () => {
+    if (!selectedProfile) return;
+    setCloneContainerLoading(true);
+    try {
+      const cloneName = generateContainerCloneName(selectedProfile.name || 'Container Profile');
+      const clonedSettings = JSON.parse(JSON.stringify(selectedProfile.settings ?? {}));
+      if (clonedSettings?.metadata) {
+        const { managed, slug, ...restMetadata } = clonedSettings.metadata;
+        clonedSettings.metadata = restMetadata;
+      }
+
+      const response = await api.call<{ profile?: ContainerProfile }>({
+        method: 'POST',
+        path: '/terminals/profiles',
+        body: {
+          name: cloneName,
+          description: selectedProfile.description || '',
+          settings: clonedSettings,
+        },
+      });
+
+      const createdProfile = response?.profile
+        ? normalizeContainerProfile(response.profile as ContainerProfile)
+        : null;
+
+      if (createdProfile) {
+        setProfiles(prev => {
+          const next = [...prev, createdProfile].sort((a, b) => a.name.localeCompare(b.name));
+          return next;
+        });
+        setSelectedProfileId(createdProfile.id);
+        toast.success('Container profile cloned.');
+      } else {
+        await loadProfiles();
+      }
+    } catch (error) {
+      console.error('Failed to clone container profile:', error);
+      toast.error('Failed to clone container profile.');
+    } finally {
+      setCloneContainerLoading(false);
+    }
+  }, [
+    generateContainerCloneName,
+    loadProfiles,
+    selectedProfile,
+    setProfiles,
+    setSelectedProfileId,
+    toast,
+  ]);
+
   // Actions for detail panel
   const actions: ActionConfig[] = selectedProfile
     ? [
@@ -970,6 +1047,21 @@ export function ContainersPage() {
             selectedProfile
               ? selectedProfile.description || 'Document how to use this container profile.'
               : undefined
+          }
+          quickActions={
+            selectedProfile
+              ? [
+                  {
+                    id: 'clone-container-profile',
+                    icon: <Copy size={14} />, 
+                    onClick: () => {
+                      void handleCloneProfile();
+                    },
+                    title: 'Clone container profile',
+                    disabled: cloneContainerLoading,
+                  },
+                ]
+              : []
           }
           emptyStateTitle="Select a container profile to view details"
           emptyStateDescription="Create a new profile or choose one from the list"

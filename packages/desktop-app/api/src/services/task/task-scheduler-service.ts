@@ -161,6 +161,22 @@ function normalizeCronField(field: string): string[] {
     .filter(Boolean);
 }
 
+function getValueAtPath(source: unknown, path?: string | null): unknown {
+  if (!path) {
+    return source;
+  }
+
+  const segments = path.split('.').map(part => part.trim()).filter(Boolean);
+  let current: any = source;
+  for (const segment of segments) {
+    if (current == null) {
+      return undefined;
+    }
+    current = current[segment as keyof typeof current];
+  }
+  return current;
+}
+
 function matchesCronField(value: number, field: string): boolean {
   if (field === '*') {
     return true;
@@ -864,6 +880,174 @@ export class TaskSchedulerService {
       status: 'succeeded',
       result,
     };
+  }
+
+  private executeMapNode(
+    node: Extract<TaskActionNode, { type: 'map' }>,
+    context: WorkflowContext,
+  ): NodeExecutionResult {
+    const source = context.results[node.config.sourceKey];
+    const resolved = getValueAtPath(source, node.config.sourcePath);
+    const items = Array.isArray(resolved)
+      ? resolved
+      : Array.isArray((resolved as any)?.items)
+        ? (resolved as any).items
+        : [];
+
+    const finishedAt = new Date().toISOString();
+    context.nodes[node.id] = {
+      ...context.nodes[node.id],
+      finishedAt,
+      status: 'succeeded',
+      result: {
+        itemsPreview: items.length > 5 ? items.slice(0, 5) : items,
+        totalItems: items.length,
+        sourceKey: node.config.sourceKey,
+        sourcePath: node.config.sourcePath ?? null,
+      },
+    };
+
+    context.results[node.id] = items;
+
+    this.appendLog(
+      context,
+      'info',
+      `Map node ${node.id} prepared ${items.length} item${items.length === 1 ? '' : 's'} for iteration.`,
+      {
+        sourceKey: node.config.sourceKey,
+        sourcePath: node.config.sourcePath ?? null,
+        totalItems: items.length,
+      },
+    );
+
+    return {
+      status: 'succeeded',
+      result: items,
+    };
+  }
+
+  private async executeFromNode(
+    task: Task,
+    nodeId: string,
+    context: WorkflowContext,
+    nodeMap: Map<string, TaskActionNode>,
+    edgesByFrom: Map<string, TaskSequenceEdge[]>,
+    activeStack: Set<string>,
+  ): Promise<{ status: 'succeeded' | 'failed'; nodeId?: string; error?: Error }> {
+    const node = nodeMap.get(nodeId);
+    if (!node) {
+      return { status: 'succeeded' };
+    }
+
+    if (activeStack.has(nodeId)) {
+      const error = new Error(`Detected workflow cycle involving node ${nodeId}`);
+      this.appendLog(context, 'error', error.message);
+      return { status: 'failed', nodeId, error };
+    }
+
+    const nextStack = new Set(activeStack);
+    nextStack.add(nodeId);
+
+    const result = await this.executeNode(task, node, context);
+    if (result.status === 'failed') {
+      return { status: 'failed', nodeId, error: result.error };
+    }
+
+    const outgoing = edgesByFrom.get(nodeId) ?? [];
+
+    if (node.type === 'condition') {
+      const desiredOutcome = result.outcome ?? 'default';
+      const target =
+        outgoing.find(edge => edge.conditionOutcome === desiredOutcome) ??
+        outgoing.find(edge => !edge.conditionOutcome || edge.conditionOutcome === 'default');
+      if (!target) {
+        return { status: 'succeeded' };
+      }
+      return await this.executeFromNode(task, target.to, context, nodeMap, edgesByFrom, nextStack);
+    }
+
+    if (node.type === 'map') {
+      const iterable = Array.isArray(result.result)
+        ? result.result
+        : Array.isArray((result.result as any)?.items)
+          ? (result.result as any).items
+          : [];
+      const itemKey = node.config.itemContextKey || `${node.id}__currentItem`;
+      const previousValue = context.results[itemKey];
+      const totalItems = iterable.length;
+      const maxItems =
+        node.config.maxItems && node.config.maxItems > 0
+          ? Math.min(node.config.maxItems, totalItems)
+          : totalItems;
+
+      if (totalItems === 0) {
+        this.appendLog(context, 'info', `Map node ${node.id} had no iterable items.`);
+        return { status: 'succeeded' };
+      }
+
+      for (let index = 0; index < maxItems; index += 1) {
+        const item = iterable[index];
+        context.results[itemKey] = item;
+        context.nodes[node.id] = {
+          ...context.nodes[node.id],
+          metadata: {
+            ...(context.nodes[node.id]?.metadata || {}),
+            currentIndex: index,
+            totalItems,
+            itemContextKey: itemKey,
+          },
+        };
+
+        for (const edge of outgoing) {
+          if (edge.conditionOutcome && edge.conditionOutcome !== 'default') {
+            continue;
+          }
+          const traverse = await this.executeFromNode(
+            task,
+            edge.to,
+            context,
+            nodeMap,
+            edgesByFrom,
+            nextStack,
+          );
+          if (traverse.status === 'failed') {
+            if (previousValue === undefined) {
+              delete context.results[itemKey];
+            } else {
+              context.results[itemKey] = previousValue;
+            }
+            return traverse;
+          }
+        }
+      }
+
+      if (previousValue === undefined) {
+        delete context.results[itemKey];
+      } else {
+        context.results[itemKey] = previousValue;
+      }
+
+      return { status: 'succeeded' };
+    }
+
+    for (const edge of outgoing) {
+      if (edge.conditionOutcome && edge.conditionOutcome !== 'default') {
+        continue;
+      }
+      const traverse = await this.executeFromNode(
+        task,
+        edge.to,
+        context,
+        nodeMap,
+        edgesByFrom,
+        nextStack,
+      );
+      if (traverse.status === 'failed') {
+        return traverse;
+      }
+    }
+
+    return { status: 'succeeded' };
   }
 
   private appendLog(

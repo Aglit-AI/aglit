@@ -119,18 +119,15 @@ export function PublicChatPage() {
 
   // Render the session dialog in always-open mode, full screen
   return (
-    <div className="h-screen w-full overflow-hidden">
-      {/* API Key Login Dialog */}
+    <div className="h-screen w-full overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950">
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
 
-      {/* Only render AgentSessionDialog after authentication */}
-      {isAuthenticated && agent && agentId && (
-        <>
+      {isAuthenticated && agent && agentId ? (
+        <div className="flex h-full w-full items-stretch justify-center p-2 sm:p-4">
           <AgentSessionDialog
             isOpen={true}
             onClose={() => {
-              // In public mode, closing just reloads or goes nowhere
-              // Optionally redirect to a landing page
+              // In public mode, closing just reloads or navigates elsewhere
             }}
             agentId={agentId}
             provider="claude"
@@ -140,27 +137,12 @@ export function PublicChatPage() {
             shouldPrefillInitialMessage={false}
             initialSession={null}
             messagePlaceholder="Type your message..."
-            // Override modal styles to make it fullscreen
             enhancementTarget={null}
+            allowSessionActions={true}
+            headerVariant="compact"
           />
-          <style>{`
-        /* Override AgentSessionDialog modal styles for full-screen in public chat */
-        [role="dialog"] {
-          max-height: 100vh !important;
-          height: 100vh !important;
-          max-width: 100vw !important;
-          width: 100vw !important;
-          margin: 0 !important;
-          border-radius: 0 !important;
-        }
-        /* Ensure the dialog content takes full height */
-        [role="dialog"] > div {
-          height: 100% !important;
-          max-height: 100vh !important;
-        }
-      `}</style>
-        </>
-      )}
+        </div>
+      ) : null}
     </div>
   );
 }

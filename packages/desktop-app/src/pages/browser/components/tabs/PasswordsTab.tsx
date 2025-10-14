@@ -9,13 +9,10 @@ import { useToast } from '../../../../hooks/useToast';
 interface BrowserCredentialSummary {
   id: string;
   profileId: string;
-  label: string;
-  siteUrl?: string;
-  usernameIdentifier: string;
-  passwordIdentifier: string;
+  siteUrl: string;
+  siteIdentifier: string;
   username: string;
   hasPassword: boolean;
-  notes?: string;
   createdAt: string;
   updatedAt: string;
   lastUsedAt?: string;
@@ -28,21 +25,15 @@ interface PasswordsTabProps {
 }
 
 interface CredentialFormState {
-  label: string;
   siteUrl: string;
   username: string;
   password: string;
-  usernameIdentifier: string;
-  passwordIdentifier: string;
 }
 
 const emptyFormState: CredentialFormState = {
-  label: '',
   siteUrl: '',
   username: '',
   password: '',
-  usernameIdentifier: '',
-  passwordIdentifier: '',
 };
 
 const formatDateTime = (value?: string) => {
@@ -54,6 +45,15 @@ const formatDateTime = (value?: string) => {
     return 'Never used';
   }
   return date.toLocaleString();
+};
+
+const formatSiteLabel = (siteUrl: string) => {
+  try {
+    const parsed = new URL(siteUrl);
+    return parsed.hostname;
+  } catch {
+    return siteUrl;
+  }
 };
 
 export function PasswordsTab({ profileId, profileName, disabled = false }: PasswordsTabProps) {
@@ -80,7 +80,7 @@ export function PasswordsTab({ profileId, profileName, disabled = false }: Passw
           params: { profileId },
         });
         if (!cancelled) {
-          setCredentials((response.credentials || []).sort((a, b) => a.label.localeCompare(b.label)));
+          setCredentials(response.credentials || []);
         }
       } catch (err) {
         console.error('Failed to load browser credentials', err);
@@ -111,7 +111,10 @@ export function PasswordsTab({ profileId, profileName, disabled = false }: Passw
       credentials.slice().sort((a, b) => {
         const lastUsedA = a.lastUsedAt ? new Date(a.lastUsedAt).getTime() : 0;
         const lastUsedB = b.lastUsedAt ? new Date(b.lastUsedAt).getTime() : 0;
-        return lastUsedB - lastUsedA || a.label.localeCompare(b.label);
+        if (lastUsedA !== lastUsedB) {
+          return lastUsedB - lastUsedA;
+        }
+        return a.siteUrl.localeCompare(b.siteUrl);
       }),
     [credentials]
   );
@@ -127,14 +130,12 @@ export function PasswordsTab({ profileId, profileName, disabled = false }: Passw
         return;
       }
 
-      const trimmedLabel = createForm.label.trim();
-      const trimmedUsername = createForm.username.trim();
-      const trimmedPassword = createForm.password;
-      const trimmedUsernameIdentifier = createForm.usernameIdentifier.trim();
-      const trimmedPasswordIdentifier = createForm.passwordIdentifier.trim();
+      const siteUrl = createForm.siteUrl.trim();
+      const username = createForm.username.trim();
+      const password = createForm.password;
 
-      if (!trimmedLabel || !trimmedUsername || !trimmedPassword || !trimmedUsernameIdentifier || !trimmedPasswordIdentifier) {
-        toast.error('Label, username, password, and identifiers are required.');
+      if (!siteUrl || !username || password.trim().length === 0) {
+        toast.error('Website, username, and password are required.');
         return;
       }
 
@@ -145,12 +146,9 @@ export function PasswordsTab({ profileId, profileName, disabled = false }: Passw
           path: '/browser-profiles/:profileId/credentials',
           params: { profileId },
           body: {
-            label: trimmedLabel,
-            siteUrl: createForm.siteUrl.trim() || undefined,
-            username: trimmedUsername,
-            password: trimmedPassword,
-            usernameIdentifier: trimmedUsernameIdentifier,
-            passwordIdentifier: trimmedPasswordIdentifier,
+            siteUrl,
+            username,
+            password,
           },
         });
         toast.success('Credential saved.');
@@ -159,7 +157,7 @@ export function PasswordsTab({ profileId, profileName, disabled = false }: Passw
         refresh();
       } catch (err) {
         console.error('Failed to create credential', err);
-        toast.error('Failed to save credential.');
+        toast.error(err instanceof Error ? err.message : 'Failed to save credential.');
       } finally {
         setCreateSubmitting(false);
       }
@@ -173,7 +171,7 @@ export function PasswordsTab({ profileId, profileName, disabled = false }: Passw
         return;
       }
       const confirmed = confirm(
-        `Delete credential "${credential.label}"? This will remove stored access for ${profileName}.`
+        `Delete credentials for ${formatSiteLabel(credential.siteUrl)}? This will remove stored access for ${profileName}.`
       );
       if (!confirmed) {
         return;
@@ -203,28 +201,22 @@ export function PasswordsTab({ profileId, profileName, disabled = false }: Passw
       }
 
       const formData = new FormData(event.currentTarget);
-      const label = (formData.get('label') as string).trim();
       const siteUrl = (formData.get('siteUrl') as string).trim();
       const username = (formData.get('username') as string).trim();
-      const password = (formData.get('password') as string).trim();
-      const usernameIdentifier = (formData.get('usernameIdentifier') as string).trim();
-      const passwordIdentifier = (formData.get('passwordIdentifier') as string).trim();
+      const rawPassword = (formData.get('password') as string) ?? '';
 
-      if (!label || !username || !usernameIdentifier || !passwordIdentifier) {
-        toast.error('Label, username, and identifiers cannot be empty.');
+      if (!siteUrl || !username) {
+        toast.error('Website and username cannot be empty.');
         return;
       }
 
       const payload: Record<string, unknown> = {
-        label,
-        siteUrl: siteUrl || null,
-        usernameIdentifier,
-        passwordIdentifier,
+        siteUrl,
         username,
       };
 
-      if (password) {
-        payload.password = password;
+      if (rawPassword.length > 0) {
+        payload.password = rawPassword;
       }
 
       setEditSubmitting(true);
@@ -240,7 +232,7 @@ export function PasswordsTab({ profileId, profileName, disabled = false }: Passw
         refresh();
       } catch (err) {
         console.error('Failed to update credential', err);
-        toast.error('Failed to update credential.');
+        toast.error(err instanceof Error ? err.message : 'Failed to update credential.');
       } finally {
         setEditSubmitting(false);
       }
@@ -277,33 +269,18 @@ export function PasswordsTab({ profileId, profileName, disabled = false }: Passw
             onSubmit={handleCreateCredential}
             className="mt-4 grid gap-4 rounded-xl border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-700 dark:bg-neutral-950"
           >
-            <div className="grid gap-2 md:grid-cols-2">
-              <div>
-                <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                  Label
-                </label>
-                <input
-                  value={createForm.label}
-                  onChange={event => setCreateForm(prev => ({ ...prev, label: event.target.value }))}
-                  className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-                  placeholder="Acme Portal"
-                  disabled={createSubmitting}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                  Site URL (optional)
-                </label>
-                <input
-                  value={createForm.siteUrl}
-                  onChange={event => setCreateForm(prev => ({ ...prev, siteUrl: event.target.value }))}
-                  className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-                  placeholder="https://app.acme.com/login"
-                  disabled={createSubmitting}
-                />
-              </div>
+            <div>
+              <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                Website
+              </label>
+              <input
+                value={createForm.siteUrl}
+                onChange={event => setCreateForm(prev => ({ ...prev, siteUrl: event.target.value }))}
+                className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                placeholder="https://app.example.com/login"
+                disabled={createSubmitting}
+              />
             </div>
-
             <div className="grid gap-2 md:grid-cols-2">
               <div>
                 <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
@@ -331,38 +308,6 @@ export function PasswordsTab({ profileId, profileName, disabled = false }: Passw
                 />
               </div>
             </div>
-
-            <div className="grid gap-2 md:grid-cols-2">
-              <div>
-                <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                  Username identifier
-                </label>
-                <input
-                  value={createForm.usernameIdentifier}
-                  onChange={event =>
-                    setCreateForm(prev => ({ ...prev, usernameIdentifier: event.target.value }))
-                  }
-                  className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-                  placeholder="acme-prod-user"
-                  disabled={createSubmitting}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                  Password identifier
-                </label>
-                <input
-                  value={createForm.passwordIdentifier}
-                  onChange={event =>
-                    setCreateForm(prev => ({ ...prev, passwordIdentifier: event.target.value }))
-                  }
-                  className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-                  placeholder="acme-prod-password"
-                  disabled={createSubmitting}
-                />
-              </div>
-            </div>
-
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
@@ -411,26 +356,18 @@ export function PasswordsTab({ profileId, profileName, disabled = false }: Passw
                     <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
                       <div className="space-y-2">
                         <div className="text-sm font-medium text-neutral-800 dark:text-neutral-100">
-                          {credential.label}
+                          {formatSiteLabel(credential.siteUrl)}
                         </div>
-                        {credential.siteUrl && (
-                          <a
-                            href={credential.siteUrl}
-                            className="block text-xs text-sky-600 hover:underline dark:text-sky-400"
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            {credential.siteUrl}
-                          </a>
-                        )}
+                        <a
+                          href={credential.siteUrl}
+                          className="block text-xs text-sky-600 hover:underline dark:text-sky-400"
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {credential.siteUrl}
+                        </a>
                         <div className="text-xs text-neutral-500 dark:text-neutral-400">
                           Username: {credential.username}
-                        </div>
-                        <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                          Username identifier: <code>{credential.usernameIdentifier}</code>
-                        </div>
-                        <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                          Password identifier: <code>{credential.passwordIdentifier}</code>
                         </div>
                         <div className="flex items-center gap-1 text-xs text-neutral-400 dark:text-neutral-500">
                           <Clock className="h-3 w-3" />
@@ -469,22 +406,11 @@ export function PasswordsTab({ profileId, profileName, disabled = false }: Passw
                     >
                       <div className="md:col-span-2">
                         <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                          Label
-                        </label>
-                        <input
-                          name="label"
-                          defaultValue={credential.label}
-                          className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-                          disabled={editSubmitting}
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                          Site URL
+                          Website
                         </label>
                         <input
                           name="siteUrl"
-                          defaultValue={credential.siteUrl || ''}
+                          defaultValue={credential.siteUrl}
                           className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
                           disabled={editSubmitting}
                         />
@@ -508,28 +434,6 @@ export function PasswordsTab({ profileId, profileName, disabled = false }: Passw
                           name="password"
                           type="password"
                           placeholder="••••••••"
-                          className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-                          disabled={editSubmitting}
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                          Username identifier
-                        </label>
-                        <input
-                          name="usernameIdentifier"
-                          defaultValue={credential.usernameIdentifier}
-                          className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-                          disabled={editSubmitting}
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                          Password identifier
-                        </label>
-                        <input
-                          name="passwordIdentifier"
-                          defaultValue={credential.passwordIdentifier}
                           className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
                           disabled={editSubmitting}
                         />
