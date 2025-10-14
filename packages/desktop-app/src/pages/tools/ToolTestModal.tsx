@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { Code, Eye, Globe, Play, Sparkles, Terminal, X } from 'lucide-react';
@@ -39,6 +39,59 @@ interface ToolTestModalProps {
 
 const DEFAULT_BROWSER_PROFILE_ID = 'browser-profile-no-sandbox';
 
+let cachedBrowserProfiles: BrowserProfile[] | null = null;
+let browserProfilesPromise: Promise<BrowserProfile[]> | null = null;
+let cachedTerminalProfiles: TerminalProfile[] | null = null;
+let terminalProfilesPromise: Promise<TerminalProfile[]> | null = null;
+
+async function requestBrowserProfiles(): Promise<BrowserProfile[]> {
+  if (cachedBrowserProfiles) {
+    return cachedBrowserProfiles;
+  }
+
+  if (!browserProfilesPromise) {
+    browserProfilesPromise = api
+      .call({
+        method: 'GET',
+        path: '/browser-profiles',
+      })
+      .then(response => {
+        const profiles: BrowserProfile[] = response?.profiles || [];
+        cachedBrowserProfiles = profiles;
+        return profiles;
+      })
+      .finally(() => {
+        browserProfilesPromise = null;
+      });
+  }
+
+  return browserProfilesPromise;
+}
+
+async function requestTerminalProfiles(): Promise<TerminalProfile[]> {
+  if (cachedTerminalProfiles) {
+    return cachedTerminalProfiles;
+  }
+
+  if (!terminalProfilesPromise) {
+    terminalProfilesPromise = api
+      .call({
+        method: 'GET',
+        path: '/terminals/profiles',
+      })
+      .then(response => {
+        const profiles: TerminalProfile[] = response?.profiles || [];
+        cachedTerminalProfiles = profiles;
+        return profiles;
+      })
+      .finally(() => {
+        terminalProfilesPromise = null;
+      });
+  }
+
+  return terminalProfilesPromise;
+}
+
 export function ToolTestModal({
   tool,
   isOpen,
@@ -57,9 +110,19 @@ export function ToolTestModal({
   const [loadingProfiles, setLoadingProfiles] = useState(false);
   const [renderAsMarkdown, setRenderAsMarkdown] = useState(true);
   const [sessionId, setSessionId] = useState<string>('');
+  const isMountedRef = useRef(false);
 
   const isBrowserTool = tool ? isToolBrowserRelated(tool) : false;
   const isTerminalTool = tool ? isToolTerminalRelated(tool) : false;
+
+  const selectDefaultBrowserProfileId = useCallback((profiles: BrowserProfile[]): string => {
+    if (!profiles || profiles.length === 0) {
+      return '';
+    }
+    const preferred = profiles.find(profile => profile.id === DEFAULT_BROWSER_PROFILE_ID);
+    const active = profiles.find(profile => profile.isActive);
+    return preferred?.id ?? active?.id ?? profiles[0].id;
+  }, []);
 
   // Load browser and terminal profiles
   useEffect(() => {
@@ -67,6 +130,29 @@ export function ToolTestModal({
       void loadProfiles(isBrowserTool, isTerminalTool);
     }
   }, [isOpen, isBrowserTool, isTerminalTool]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isBrowserTool && !cachedBrowserProfiles && !browserProfilesPromise) {
+      void requestBrowserProfiles().catch(error => {
+        console.error('Failed to prefetch browser profiles:', error);
+      });
+    }
+  }, [isBrowserTool]);
+
+  useEffect(() => {
+    if (isTerminalTool && !cachedTerminalProfiles && !terminalProfilesPromise) {
+      void requestTerminalProfiles().catch(error => {
+        console.error('Failed to prefetch terminal profiles:', error);
+      });
+    }
+  }, [isTerminalTool]);
 
   const loadProfiles = async (loadBrowserProfiles: boolean, loadTerminalProfiles: boolean) => {
     if (!loadBrowserProfiles && !loadTerminalProfiles) {
@@ -78,49 +164,57 @@ export function ToolTestModal({
       return;
     }
 
-    setLoadingProfiles(true);
-    try {
-      if (loadBrowserProfiles) {
-        const browserData = await api.call({
-          method: 'GET',
-          path: '/browser-profiles',
-        });
-        const profiles: BrowserProfile[] = browserData.profiles || [];
-        setBrowserProfiles(profiles);
+    const needsNetworkFetch =
+      (loadBrowserProfiles && !cachedBrowserProfiles) ||
+      (loadTerminalProfiles && !cachedTerminalProfiles);
+    setLoadingProfiles(needsNetworkFetch);
 
-        const activeBrowser = profiles.find((p: BrowserProfile) => p.isActive);
-        const defaultBrowser =
-          activeBrowser || profiles.find(p => p.id === DEFAULT_BROWSER_PROFILE_ID) || profiles[0];
-        setSelectedBrowserProfile(defaultBrowser?.id ?? '');
-      } else {
-        setBrowserProfiles([]);
-        setSelectedBrowserProfile('');
+    if (loadBrowserProfiles && cachedBrowserProfiles) {
+      setBrowserProfiles(cachedBrowserProfiles);
+      setSelectedBrowserProfile(selectDefaultBrowserProfileId(cachedBrowserProfiles));
+    } else if (!loadBrowserProfiles) {
+      setBrowserProfiles([]);
+      setSelectedBrowserProfile('');
+    }
+
+    if (loadTerminalProfiles && cachedTerminalProfiles) {
+      setTerminalProfiles(cachedTerminalProfiles);
+      const activeTerminal = cachedTerminalProfiles.find(profile => profile.isActive);
+      const fallbackTerminal = activeTerminal || (cachedTerminalProfiles.length === 1 ? cachedTerminalProfiles[0] : undefined);
+      setSelectedTerminalProfile(fallbackTerminal?.id ?? '');
+    } else if (!loadTerminalProfiles) {
+      setTerminalProfiles([]);
+      setSelectedTerminalProfile('');
+    }
+
+    try {
+      if (loadBrowserProfiles && !cachedBrowserProfiles) {
+        const profiles = await requestBrowserProfiles();
+        if (!isMountedRef.current) {
+          return;
+        }
+        cachedBrowserProfiles = profiles;
+        setBrowserProfiles(profiles);
+        setSelectedBrowserProfile(selectDefaultBrowserProfileId(profiles));
       }
 
-      if (loadTerminalProfiles) {
-        const terminalData = await api.call({
-          method: 'GET',
-          path: '/terminals/profiles',
-        });
-        const terminalList: TerminalProfile[] = terminalData.profiles || [];
-        setTerminalProfiles(terminalList);
-
-        const activeTerminal = terminalList.find((p: TerminalProfile) => p.isActive);
-        if (activeTerminal) {
-          setSelectedTerminalProfile(activeTerminal.id);
-        } else if (terminalList.length === 1) {
-          setSelectedTerminalProfile(terminalList[0].id);
-        } else {
-          setSelectedTerminalProfile('');
+      if (loadTerminalProfiles && !cachedTerminalProfiles) {
+        const profiles = await requestTerminalProfiles();
+        if (!isMountedRef.current) {
+          return;
         }
-      } else {
-        setTerminalProfiles([]);
-        setSelectedTerminalProfile('');
+        cachedTerminalProfiles = profiles;
+        setTerminalProfiles(profiles);
+        const activeTerminal = profiles.find(profile => profile.isActive);
+        const fallbackTerminal = activeTerminal || (profiles.length === 1 ? profiles[0] : undefined);
+        setSelectedTerminalProfile(fallbackTerminal?.id ?? '');
       }
     } catch (err) {
       console.error('Failed to load profiles:', err);
     } finally {
-      setLoadingProfiles(false);
+      if (needsNetworkFetch && isMountedRef.current) {
+        setLoadingProfiles(false);
+      }
     }
   };
 
@@ -183,7 +277,7 @@ export function ToolTestModal({
     return examples;
   };
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (tool && isOpen) {
       const exampleParams = getExampleParameters(tool);
       const { sanitizedParams, extractedSessionId } = extractSessionIdFromParameters(exampleParams);

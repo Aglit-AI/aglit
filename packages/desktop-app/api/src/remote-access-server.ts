@@ -144,6 +144,48 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   const MAIN_SERVER_PORT = process.env.SERVER_PORT || '49117';
   const MAIN_SERVER_URL = `http://localhost:${MAIN_SERVER_PORT}`;
 
+  // Proxy /session-assets requests to the main server (requires API key)
+  app.use('/session-assets', requireApiKey, async (req: any, res: any) => {
+    try {
+      const agentId = req.resolvedAgent?.agentId;
+      const rawPath = req.path || '/';
+      const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+
+      const segments = normalizedPath.split('/').filter(Boolean);
+      if (!agentId || segments.length === 0 || segments[0] !== agentId) {
+        return res.status(403).json({
+          error: 'Forbidden',
+          message: 'Agent ID mismatch for session asset request',
+        });
+      }
+
+      const targetUrl = `${MAIN_SERVER_URL}/session-assets${normalizedPath}`;
+      const response = await fetch(targetUrl, {
+        method: 'GET',
+      });
+
+      res.status(response.status);
+      response.headers.forEach((value, key) => {
+        res.setHeader(key, value);
+      });
+
+      if (!response.ok) {
+        const errorBody = await response.text();
+        res.send(errorBody);
+        return;
+      }
+
+      const arrayBuffer = await response.arrayBuffer();
+      res.end(Buffer.from(arrayBuffer));
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to proxy session asset request:', error);
+      res.status(500).json({
+        error: 'Proxy Error',
+        message: error instanceof Error ? error.message : 'Failed to proxy session asset request',
+      });
+    }
+  });
+
   // Proxy /provider-invocations/* endpoints (agent ID derived from subdomain)
   // Requires API key authentication
   app.use('/provider-invocations', requireApiKey, async (req: any, res: any) => {

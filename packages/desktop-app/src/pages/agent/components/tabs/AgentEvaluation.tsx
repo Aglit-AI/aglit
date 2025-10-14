@@ -20,6 +20,7 @@ import { SessionViewerDialog } from '../../../../components/session-viewer/Sessi
 import api from '../../../../hooks/api';
 import { Agent } from '../../../../stores/agentStore';
 import { useSessionNavigationStore } from '../../../../stores/sessionNavigationStore';
+import { EVALUATION_TOGGLE_DESCRIPTION } from '../../../../constants/evaluation-tools';
 
 interface AgentEvaluationProps {
   agent: Agent;
@@ -28,6 +29,9 @@ interface AgentEvaluationProps {
     versions: Array<{ version: string; createdAt: string; createdBy: string; changelog?: string }>;
     currentVersion: string;
   } | null;
+  evaluationToolsEnabled: boolean;
+  onEvaluationToolsToggle: (enabled: boolean) => void;
+  evaluationToggleDisabled?: boolean;
 }
 
 type EvaluationEntry = {
@@ -47,7 +51,13 @@ type EvaluationEntry = {
 
 const TRY_AGAIN_MESSAGE = 'Try again';
 
-export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps) {
+export function AgentEvaluation({
+  agent,
+  versionHistory,
+  evaluationToolsEnabled,
+  onEvaluationToolsToggle,
+  evaluationToggleDisabled = false,
+}: AgentEvaluationProps) {
   // Evaluation pagination state
   const [evaluationPage, setEvaluationPage] = useState(1);
   const [evaluationPageSize] = useState(3);
@@ -499,6 +509,51 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
 
     return entries;
   }, [agent?.id, evaluationData, sessionErrors]);
+
+  const hasEvaluationEntries = evaluationEntries.length > 0;
+
+  const evaluationToolsCard = (
+    <DetailSectionCard
+      title="Evaluation Tools"
+      description="Automatically manage the Submit Evaluation tools for this agent."
+    >
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-sm text-neutral-600 dark:text-neutral-300">
+          {EVALUATION_TOGGLE_DESCRIPTION}
+        </p>
+        <div className="flex items-center gap-3">
+          <span className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            {evaluationToolsEnabled ? 'Enabled' : 'Disabled'}
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={evaluationToolsEnabled}
+            aria-label="Toggle Submit Evaluation tools"
+            disabled={evaluationToggleDisabled}
+            onClick={() => {
+              if (evaluationToggleDisabled) return;
+              onEvaluationToolsToggle(!evaluationToolsEnabled);
+            }}
+            className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
+              evaluationToolsEnabled ? 'bg-emerald-500' : 'bg-neutral-300 dark:bg-neutral-700'
+            } ${evaluationToggleDisabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
+          >
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                evaluationToolsEnabled ? 'translate-x-5' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+      </div>
+      {evaluationToggleDisabled && (
+        <p className="mt-3 text-xs text-neutral-500 dark:text-neutral-500">
+          Default agents cannot change tool access.
+        </p>
+      )}
+    </DetailSectionCard>
+  );
 
   // Handle viewing session
   const handleViewSession = async (sessionId: string, agentId: string) => {
@@ -1030,9 +1085,10 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
     </>
   );
 
-  if (evaluationEntries.length === 0) {
+  if (!hasEvaluationEntries) {
     return (
-      <div className="space-y-6 py-8">
+      <div className="space-y-6 py-8 h-full overflow-y-auto">
+        {evaluationToolsCard}
         <DetailSectionCard
           title="Evaluation History"
           description="Once this agent runs the Submit Evaluation tool, trend data and feedback summaries will appear here."
@@ -1053,6 +1109,7 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
 
   return (
     <div className="space-y-6 py-8 h-full overflow-y-auto">
+      {evaluationToolsCard}
       <DetailSectionCard
         title="Weighted Average Score"
         description={`A weighted score between 1-100 for ${agent.name} based on recent evaluations.`}

@@ -88,6 +88,9 @@ export async function truncateToolOutput(
     .map((c: any) => c.text)
     .join('\n\n');
 
+  const nonTextContent = result.content.filter((c: any) => c.type !== 'text');
+  const preservedContent = nonTextContent.slice(0, 5); // keep a few non-text entries (screenshots, etc.)
+
   // Keep first ~3900 chars, leave room for truncation notice
   const truncatedText = textContent.substring(0, 3900);
 
@@ -98,13 +101,16 @@ export async function truncateToolOutput(
 📁 Full output: ${fullPath}/response.json`;
 
   // Return truncated result
+  const truncatedContent: CallToolResult['content'] = [
+    {
+      type: 'text',
+      text: truncatedText + truncationNotice
+    },
+    ...preservedContent
+  ];
+
   return {
-    content: [
-      {
-        type: 'text',
-        text: truncatedText + truncationNotice
-      }
-    ],
+    content: truncatedContent,
     isError: result.isError,
     _meta: {
       ...result._meta,

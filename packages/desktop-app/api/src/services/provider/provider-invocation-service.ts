@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'child_process';
-import { spawn, execSync } from 'child_process';
+import { execSync, spawn } from 'child_process';
 import { randomUUID } from 'crypto';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
@@ -11,18 +11,18 @@ import { inject, injectable } from 'tsyringe';
 import { AgentConfig, PathManager, TerminalSecuritySettings } from '@aglit-ai/types';
 
 import {
-  TerminalService,
-  type TerminalSecurityOptions,
-  type TerminalSession,
-} from '../core/terminal-service';
-import type { ContainerUserContext } from '../core/container-service';
-import {
   CONTAINER_CLAUDE_USER,
   CONTAINER_CLAUDE_USER_HOME_DIR,
   CONTAINER_CODEX_USER,
   CONTAINER_CODEX_USER_HOME_DIR,
   CONTAINER_SESSION_ROOT,
 } from '../core/container-paths';
+import type { ContainerUserContext } from '../core/container-service';
+import {
+  TerminalService,
+  type TerminalSecurityOptions,
+  type TerminalSession,
+} from '../core/terminal-service';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { TerminalProfile, TerminalProfileService } from '../profile/terminal-profile-service';
@@ -503,23 +503,13 @@ export class ProviderInvocationService {
 
     return await this.withBridgeLock(sessionId, async () => {
       console.log(`🚀 [ProviderInvocationService] Starting container invocation for ${sessionId} (provider ${provider})`);
-  
-      if (this.activeBridges.has(sessionId)) {
-        try {
-          await this.cleanupPrewarmedResources(sessionId);
-        } catch (cleanupError) {
-          console.warn(
-            `⚠️ [ProviderInvocationService] Failed to cleanup stale MCP bridge for session ${sessionId}:`,
-            cleanupError
-          );
-        }
-      }
+
       const providerArgs = this.computeProviderArgs(
         provider,
         request.providerArgs ?? [],
         agentConfig ?? null
       );
-  
+
       const adapter = this.getProviderAdapter(provider);
       const sanitized = adapter.sanitizeArgs(providerArgs, prompt);
       const commandSpec = adapter.getCommandSpec(requirement.useContainer, nodeExecutable, sanitized);
@@ -529,22 +519,12 @@ export class ProviderInvocationService {
         .map(arg => (arg.includes(' ') ? `"${arg}"` : arg))
         .join(' ');
       const hostHomeDir = os.homedir();
-  
+
       const requiresBridge = provider === 'claude' || provider === 'codex';
       let stagedBridgePaths: McpBridgePaths | null = null;
-  
+
       if (requiresBridge) {
         console.log(`🔄 [ProviderInvocationService] Preparing MCP bridge assets for ${sessionId}`);
-        if (this.activeBridges.has(sessionId)) {
-          try {
-            await this.cleanupPrewarmedResources(sessionId);
-          } catch (cleanupError) {
-            console.warn(
-              `⚠️ [ProviderInvocationService] Failed to cleanup stale MCP bridge for session ${sessionId}:`,
-              cleanupError
-            );
-          }
-        }
         stagedBridgePaths = this.ensureMcpBridgeAssets({
           hostHomeDir,
           mcpStandalonePath,
@@ -555,9 +535,9 @@ export class ProviderInvocationService {
           console.log('[ProviderInvocationService] Staged MCP assets:', stagedBridgePaths);
         }
       }
-  
+
       const containerSessionPath = requirement.useContainer ? '/workspace' : sessionPath;
-  
+
       const invocationEnv: NodeJS.ProcessEnv = { ...baseEnv };
       if (requiresBridge) {
         delete invocationEnv.AGLIT_MCP_USE_LOCAL_SERVICES;
@@ -565,11 +545,11 @@ export class ProviderInvocationService {
         invocationEnv.AGLIT_MCP_USE_LOCAL_SERVICES = '1';
       }
       let bridgeHandle: McpBridgeHandle | null = null;
-  
+
       if (requiresBridge) {
         invocationEnv.AGLIT_NODE_PATH = 'node';
         invocationEnv.AGLIT_MCP_BRIDGE_HOSTS = bridgeHostList;
-  
+
         const hostStandalonePath = mcpStandalonePath;
         const hostBridgeEntryPath = mcpBridgeEntryPath;
         const containerStandalonePath = requirement.useContainer
@@ -578,27 +558,33 @@ export class ProviderInvocationService {
         const containerBridgeEntryPath = requirement.useContainer
           ? (stagedBridgePaths?.containerBridgeEntryPath ?? hostBridgeEntryPath)
           : hostBridgeEntryPath;
-  
+
         invocationEnv.AGLIT_MCP_ORIGINAL_PATH = hostStandalonePath;
         invocationEnv.AGLIT_MCP_ORIGINAL_CONTAINER_PATH = containerStandalonePath;
         invocationEnv.AGLIT_MCP_ORIGINAL_NODE = nodeExecutable;
         invocationEnv.AGLIT_MCP_BRIDGE_ENTRY_PATH = hostBridgeEntryPath;
         invocationEnv.AGLIT_MCP_BRIDGE_ENTRY_CONTAINER_PATH = containerBridgeEntryPath;
-  
+
         const hostNodePath = path.join(cwd, 'node_modules');
         if (fsExistsSync(hostNodePath)) {
           invocationEnv.NODE_PATH = hostNodePath;
         }
-  
+
         invocationEnv.SERVER_HOST = 'localhost';
-  
+
+        const existingBridge = this.activeBridges.get(sessionId) ?? null;
+        if (existingBridge) {
+          console.log(`♻️ [ProviderInvocationService] Reusing MCP bridge for ${sessionId} on port ${existingBridge.port}`);
+          bridgeHandle = existingBridge;
+        }
+
         // Note: Bridge creation moved to ensureTerminalContainerSession()
         // It will be created there if requiresBridge is true
       }
-  
+
       const shouldLaunchTerminal =
         Boolean(launchInteractiveTerminal) && process.env.AGLIT_INTERACTIVE_TERMINAL_LAUNCHED !== '1';
-  
+
       if (isInteractive && !requirement.useContainer) {
         const hostHandle = this.startHostInteractiveSession({
           provider,
@@ -611,15 +597,15 @@ export class ProviderInvocationService {
         });
         return hostHandle;
       }
-  
+
       if (requirement.useContainer) {
         const containerEnvBase: NodeJS.ProcessEnv = {
           ...invocationEnv,
         };
-  
+
         try {
           // Create terminal session with MCP bridge if needed
-        console.log(`🛠️ [ProviderInvocationService] Requesting container session for ${sessionId} (bridge=${requiresBridge})`);
+          console.log(`🛠️ [ProviderInvocationService] Requesting container session for ${sessionId} (bridge=${requiresBridge})`);
           const result = await this.ensureTerminalContainerSession(
             {
               sessionId,
@@ -642,11 +628,11 @@ export class ProviderInvocationService {
                 }
               : undefined
           );
-  
+
           const terminalSession = result.session;
           console.log(`✅ [ProviderInvocationService] Container session ready for ${sessionId} (container ${terminalSession.containerSession?.containerId ?? "unknown"})`);
           bridgeHandle = result.bridgeHandle;
-  
+
           const containerRuntime = terminalSession.containerSession?.runtime ?? requirement.runtime;
           const containerId = terminalSession.containerSession!.containerId;
           const containerSessionRoot = path.posix.join(CONTAINER_SESSION_ROOT, sessionId);
@@ -668,7 +654,7 @@ export class ProviderInvocationService {
           );
           const executionUserSpec = executionUser?.userSpec;
           console.log(`📂 [DEBUG] Container working directory: ${containerWorkingDir}`);
-  
+
           if (hasCustomHostDir) {
             const externalDir = path.posix.join(containerSessionRoot, 'external');
             const ensureWorkspaceScript = [
@@ -688,11 +674,11 @@ export class ProviderInvocationService {
               );
             }
           }
-  
+
           // Write provider config inside the container (after container is created)
           console.log(`🔍 [DEBUG] Writing ${provider} config to container ${containerId}`);
           const adapter = this.getProviderAdapter(provider);
-  
+
           // Prepare bridge env if needed (for Codex)
           const bridgeEnv =
             requiresBridge && bridgeHandle
@@ -708,7 +694,7 @@ export class ProviderInvocationService {
                   AGLIT_MCP_BRIDGE_TIMEOUT_MS: invocationEnv.AGLIT_MCP_BRIDGE_TIMEOUT_MS,
                 }
               : {};
-  
+
           console.log(`📝 [ProviderInvocationService] Writing adapter config for ${sessionId} using ${provider}`);
           await adapter.writeConfigToContainer(containerRuntime, containerId, {
             agentId,
@@ -723,7 +709,11 @@ export class ProviderInvocationService {
                 }
               : undefined,
           });
-  
+
+          if (bridgeHandle) {
+            this.activeBridges.set(sessionId, bridgeHandle);
+          }
+
           const envForContainerBase: NodeJS.ProcessEnv = {
             ...terminalSession.environmentVariables,
             ...containerEnvBase,
@@ -732,7 +722,7 @@ export class ProviderInvocationService {
             AGLIT_SESSION_PATH_HOST: sessionPath,
             PWD: containerWorkingDir,
           };
-  
+
           // Add provider-specific environment variables
           const providerEnv = adapter.buildEnvironment({
             sessionPath,
@@ -743,10 +733,10 @@ export class ProviderInvocationService {
             containerSessionPath: containerWorkingDir,
           });
           Object.assign(envForContainerBase, providerEnv);
-  
+
           envForContainerBase.CI = envForContainerBase.CI || '1';
           envForContainerBase.CLAUDE_DISABLE_TUI = '1';
-  
+
           if (requiresBridge) {
             if (envForContainerBase.AGLIT_MCP_BRIDGE_DEBUG_LOG) {
               delete envForContainerBase.AGLIT_MCP_BRIDGE_DEBUG_LOG;
@@ -769,36 +759,36 @@ export class ProviderInvocationService {
               });
             }
           }
-  
+
           const envForContainer = this.prepareContainerEnvironment(
             envForContainerBase,
             executionUser ?? containerUser
           );
-  
+
           if (isInteractive && shouldLaunchTerminal) {
             const interactiveEnv = this.filterStringEnv(envForContainer);
-  
+
             // Always run inline when launched from CLI (AGLIT_CLI_SOURCE indicates CLI invocation)
             const isCliInvocation = baseEnv.AGLIT_CLI_SOURCE === 'aglit-cli';
-  
+
             if (isCliInvocation) {
               // Run the container exec command directly in the current terminal
               const displayCommand = `${containerRuntime} exec -it${executionUserSpec ? ` --user ${executionUserSpec}` : ''} ${containerId} ${terminalCommand}`;
               console.log(`🌐 Terminal Profile: ${agentId} (Container)`);
               console.log(`⚡ Session: ${sessionId}`);
               console.log(`🫙 Container: ${containerId}`);
-  
+
               console.log(`📂 Working directory: ${containerWorkingDir}`);
-  
+
               const envArgs = this.buildEnvArgs(envForContainer);
-  
+
               // Wrap provider command in shell so user stays in container after Ctrl+C
               const providerCommand = [commandExecutable, ...commandArgs]
                 .map(arg => `'${arg.replace(/'/g, "'\\''")}'`)
                 .join(' ');
               const escapedWorkingDir = containerWorkingDir.replace(/'/g, "'\\''");
               const shellScript = `cd '${escapedWorkingDir}' && ${providerCommand}; exec /bin/sh`;
-  
+
               const execArgs: string[] = ['exec'];
               execArgs.push('-it');
               if (executionUserSpec) {
@@ -807,7 +797,7 @@ export class ProviderInvocationService {
               execArgs.push(...envArgs);
               execArgs.push('-w', containerWorkingDir);
               execArgs.push(containerId, '/bin/sh', '-c', shellScript);
-  
+
               const interactiveHandle = this.startHostInteractiveSession({
                 provider,
                 commandExecutable: containerRuntime,
@@ -830,9 +820,9 @@ export class ProviderInvocationService {
                 undefined,
                 terminalCommand
               );
-  
+
               process.env.AGLIT_INTERACTIVE_TERMINAL_LAUNCHED = '1';
-  
+
               const interactiveHandle = this.createInteractiveTerminalHandle({
                 provider,
                 displayCommand: `${containerRuntime} exec -it${executionUserSpec ? ` --user ${executionUserSpec}` : ''} ${containerId} ${terminalCommand}`,
@@ -841,9 +831,9 @@ export class ProviderInvocationService {
               return interactiveHandle;
             }
           }
-  
+
           const envArgs = this.buildEnvArgs(envForContainer);
-  
+
           const execArgs = ['exec'];
           if (isInteractive && shouldLaunchTerminal) {
             execArgs.push('-i');
@@ -864,20 +854,20 @@ export class ProviderInvocationService {
           execArgs.push('-w', containerWorkingDir);
           execArgs.push(containerId);
           execArgs.push(commandExecutable, ...commandArgs);
-  
+
           const displayCommand = `${containerRuntime} ${this.stringifyArgs(execArgs)}`;
-  
+
           const cleanup = async () => {
             // Keep terminal session and bridge alive for all container invocations
             // This allows the container to be reused across multiple messages
             // Session cleanup will be handled when the session is explicitly closed or times out
             console.log(`📌 [DEBUG] Keeping terminal session ${sessionId} alive for potential reuse`);
           };
-  
+
           if (process.env.AGLIT_DEBUG_CLI === '1') {
             console.log(`[ProviderInvocationService] Launching container exec: ${displayCommand}`);
           }
-  
+
           // Verify bridge is still alive before starting Codex
           if (bridgeHandle) {
             console.log(
@@ -887,9 +877,9 @@ export class ProviderInvocationService {
               `🔍 [DEBUG] Codex will try to connect to host.containers.internal:${bridgeHandle.port}`
             );
           }
-  
+
           const terminate = async (_signal?: NodeJS.Signals) => {};
-  
+
           console.log(`🚀 [ProviderInvocationService] Spawning container invocation for ${sessionId}`);
           const handle = this.spawnInvocation({
             provider,
@@ -913,7 +903,7 @@ export class ProviderInvocationService {
           throw error;
         }
       }
-  
+
       const displayCommand = `${commandExecutable} ${this.stringifyArgs(commandArgs)}`;
       const hostEnv: NodeJS.ProcessEnv = {
         ...invocationEnv,
@@ -922,7 +912,7 @@ export class ProviderInvocationService {
         AGLIT_SESSION_PATH_HOST: sessionPath,
         PWD: cwd,
       };
-  
+
       // Add provider-specific environment variables
       const providerEnv = adapter.buildEnvironment({
         sessionPath,
@@ -932,11 +922,11 @@ export class ProviderInvocationService {
         useContainer: false,
       });
       Object.assign(hostEnv, providerEnv);
-  
+
       // Write provider config to host filesystem
       // Note: For non-container cases, bridgeHandle is null since bridge creation only happens for container cases
       const hostBridgeEnv = undefined;
-  
+
       adapter.writeConfigToHost({
         agentId,
         sessionId,
@@ -957,7 +947,7 @@ export class ProviderInvocationService {
           : undefined,
         bridgeEnv: hostBridgeEnv,
       });
-  
+
       console.log(`🚀 [ProviderInvocationService] Spawning host invocation for ${sessionId}`);
       return this.spawnInvocation({
         provider,
@@ -1095,17 +1085,18 @@ export class ProviderInvocationService {
   ): string[] {
     const args = [...baseArgs];
     const hasTerminalType = this.agentHasTerminalTypeTool(agentConfig);
+    const disableProviderDefaultTools = Boolean(agentConfig?.disableProviderDefaultTools);
+    const enforceMcpOnly = disableProviderDefaultTools || !hasTerminalType;
 
     const hasFlag = (candidates: string[]): boolean =>
       args.some(arg => candidates.some(flag => arg === flag || arg.startsWith(`${flag}=`)));
 
     if (provider === 'claude') {
-      if (!hasTerminalType && !hasFlag(['--allowed-tools', '--allowedTools'])) {
+      if (enforceMcpOnly && !hasFlag(['--allowed-tools', '--allowedTools'])) {
         args.push('--allowed-tools=MCP');
       }
 
-      if (!hasTerminalType && !hasFlag(['--disallowed-tools', '--disallowedTools'])) {
-        // Block core built-in tools when terminal tooling is unavailable
+      if (enforceMcpOnly && !hasFlag(['--disallowed-tools', '--disallowedTools'])) {
         const claudeDisallowed = ['Bash', 'Edit', 'ReadFile', 'WriteFile', 'Search'].join(',');
         args.push(`--disallowed-tools=${claudeDisallowed}`);
       }
@@ -1142,7 +1133,7 @@ export class ProviderInvocationService {
         args.push('--config', `${key}=${value}`);
       };
 
-      if (!hasTerminalType) {
+      if (enforceMcpOnly) {
         ensureConfigOverride('experimental_use_exec_command_tool', 'false');
         ensureConfigOverride('experimental_use_unified_exec_tool', 'false');
       }

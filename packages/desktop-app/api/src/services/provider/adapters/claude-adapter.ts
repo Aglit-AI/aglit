@@ -1,4 +1,9 @@
 import { PathManager } from '@aglit-ai/types';
+import { execFileSync, execSync } from 'child_process';
+import { createHash } from 'crypto';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import {
   CONTAINER_ANTHROPIC_DIR,
   CONTAINER_CLAUDE_CONFIG_DIR,
@@ -7,10 +12,6 @@ import {
   CONTAINER_CLAUDE_USER,
   CONTAINER_CLAUDE_USER_HOME_DIR,
 } from '../../core/container-paths';
-import { execSync, execFileSync } from 'child_process';
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
 
 import type { ProviderIdentifier } from '../provider-invocation-service';
 import type {
@@ -123,6 +124,7 @@ function ensureValidClaudeConfig(runtime: 'podman' | 'docker', containerId: stri
  */
 class ClaudeCredentialManager {
   private platform = os.platform();
+  private credentialFingerprints = new Map<string, string>();
 
   /**
    * Copy Claude credentials to container from host credential stores
@@ -131,49 +133,68 @@ class ClaudeCredentialManager {
     runtime: 'podman' | 'docker',
     containerId: string
   ): Promise<void> {
+    const cacheKey = `${runtime}:${containerId}`;
     const alreadyInstalled = this.credentialsAlreadyInstalled(runtime, containerId);
-    if (alreadyInstalled) {
-      console.log(
-        `♻️ [ClaudeCredentialManager] Refreshing credentials in container ${containerId} from ${this.platform}`
-      );
-    } else {
-      console.log(
-        `🔑 [ClaudeCredentialManager] Copying credentials to container ${containerId} from ${this.platform}`
-      );
+
+    let hostCredentialJson: string | null = null;
+    let exportedCredentials: Record<string, any> | null = null;
+    let computedFingerprint: string | null = null;
+
+    if (this.platform === 'darwin') {
+      try {
+        const macData = await this.extractMacOSKeychainCredentials();
+        if (macData) {
+          hostCredentialJson = macData.json;
+          exportedCredentials = macData.parsed;
+          computedFingerprint = this.computeFingerprint(macData.json);
+        }
+      } catch (error) {
+        console.warn(
+          `⚠️ [ClaudeCredentialManager] Failed to read macOS Keychain credentials: ${error instanceof Error ? error.message : error}`
+        );
+      }
     }
+
+    const previousFingerprint = this.credentialFingerprints.get(cacheKey);
+    if (alreadyInstalled && computedFingerprint && computedFingerprint === previousFingerprint) {
+      console.log(
+        `♻️ [ClaudeCredentialManager] Credentials unchanged for ${containerId}, skipping copy`
+      );
+      this.credentialFingerprints.set(cacheKey, computedFingerprint);
+      return;
+    }
+
+    console.log(
+      computedFingerprint && computedFingerprint === previousFingerprint
+        ? `♻️ [ClaudeCredentialManager] Refreshing credentials in container ${containerId} from ${this.platform}`
+        : `🔑 [ClaudeCredentialManager] Copying credentials to container ${containerId} from ${this.platform}`
+    );
 
     this.ensureSupportDirectories(runtime, containerId);
 
-    let exportedCredentials: Record<string, any> | null = null;
-
-    // On macOS, extract from Keychain and copy config files
     if (this.platform === 'darwin') {
-      try {
-        exportedCredentials = await this.copyMacOSKeychainCredentials(runtime, containerId);
-      } catch (error) {
-        console.warn(
-          `⚠️ [ClaudeCredentialManager] Failed to copy macOS Keychain credentials: ${error instanceof Error ? error.message : error}`
-        );
+      if (hostCredentialJson) {
+        await this.writeMacOSCredentials(runtime, containerId, hostCredentialJson);
       }
 
-      // Always copy config files to get full .claude.json with all fields
       await this.copyConfigFiles(runtime, containerId, exportedCredentials);
-      return;
+    } else {
+      try {
+        exportedCredentials = await this.copyLinuxCredentials(runtime, containerId);
+        await this.copyConfigFiles(runtime, containerId, exportedCredentials);
+      } catch (error) {
+        console.warn(
+          `⚠️ [ClaudeCredentialManager] Failed to copy Linux credentials: ${error instanceof Error ? error.message : error}`
+        );
+        await this.copyConfigFiles(runtime, containerId, exportedCredentials);
+      }
     }
 
-    // On Linux, try to export credentials from system credential manager
-    try {
-      exportedCredentials = await this.copyLinuxCredentials(runtime, containerId);
-    } catch (error) {
-      console.warn(
-        `⚠️ [ClaudeCredentialManager] Failed to copy Linux credentials: ${error instanceof Error ? error.message : error}`
-      );
-      // Fallback to copying config files
-      await this.copyConfigFiles(runtime, containerId, exportedCredentials);
-      return;
+    if (computedFingerprint) {
+      this.credentialFingerprints.set(cacheKey, computedFingerprint);
+    } else {
+      this.credentialFingerprints.delete(cacheKey);
     }
-
-    await this.copyConfigFiles(runtime, containerId, exportedCredentials);
   }
 
   /**
@@ -225,46 +246,45 @@ class ClaudeCredentialManager {
     runRootScript(runtime, containerId, scriptParts.join(' && '));
   }
 
-  private async copyMacOSKeychainCredentials(
-    runtime: 'podman' | 'docker',
-    containerId: string
-  ): Promise<Record<string, any> | null> {
+  private computeFingerprint(value: string): string {
+    return createHash('sha256').update(value).digest('hex');
+  }
+  private async extractMacOSKeychainCredentials(): Promise<{ json: string; parsed: Record<string, any> } | null> {
     console.log(`🔐 [ClaudeCredentialManager] Extracting credentials from macOS Keychain`);
 
     try {
-      // Extract credentials from macOS Keychain
-      // Claude Code 2.x stores credentials as JSON in "Claude Code-credentials"
       const keychainCmd = 'security find-generic-password -s "Claude Code-credentials" -w';
       const credentialsJson = execSync(keychainCmd, { stdio: 'pipe', encoding: 'utf8' }).trim();
 
       if (!credentialsJson) {
         console.warn(`⚠️ [ClaudeCredentialManager] No credentials found in macOS Keychain`);
-        throw new Error('No credentials found in macOS Keychain');
+        return null;
       }
 
-      // Validate and parse JSON
       const credentials = JSON.parse(credentialsJson);
-      console.log(`✅ [ClaudeCredentialManager] Extracted credentials from macOS Keychain`);
-
-      writeSecureClaudeFile(
-        runtime,
-        containerId,
-        path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json'),
-        credentialsJson,
-        '400'
-      );
-
-      console.log(
-        `✅ [ClaudeCredentialManager] Created ${path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json')} with OAuth credentials`
-      );
-      return credentials;
+      return { json: credentialsJson, parsed: credentials };
     } catch (error) {
-      console.error(
-        `❌ [ClaudeCredentialManager] Failed to setup credentials in container:`,
-        error
-      );
+      console.warn(`⚠️ [ClaudeCredentialManager] Failed to extract macOS credentials:`, error);
       return null;
     }
+  }
+
+  private async writeMacOSCredentials(
+    runtime: 'podman' | 'docker',
+    containerId: string,
+    credentialsJson: string
+  ): Promise<void> {
+    writeSecureClaudeFile(
+      runtime,
+      containerId,
+      path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json'),
+      credentialsJson,
+      '400'
+    );
+
+    console.log(
+      `✅ [ClaudeCredentialManager] Created ${path.posix.join(CONTAINER_CLAUDE_HOME_DIR, '.credentials.json')} with OAuth credentials`
+    );
   }
 
   /**
@@ -847,49 +867,75 @@ export class ClaudeAdapter implements ProviderAdapter {
   buildConfig(params: ConfigParams): object {
     const serverName = this.generateServerName(params.agentId);
 
-    // Build MCP server configuration with optional bridge environment
-    const mcpServer: any = {
-      type: 'stdio',
-      command: 'node',
-      args: [params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId],
+    const existingConfig = this.readExistingConfig();
+    const projects = existingConfig.projects ?? {};
+    const projectEntry = projects[params.projectPath] ?? {
+      mcpServers: {},
+      // allowedTools: [],
+      hasTrustDialogAccepted: true,
+      bypassPermissionsModeAccepted: true,
     };
 
-    // Add environment variables
     const env: Record<string, string> = {
       AGLIT_SESSION_PATH: params.projectPath,
     };
 
-    // Merge bridge environment if provided
     if (params.bridgeEnv) {
-      Object.entries(params.bridgeEnv).forEach(([key, value]) => {
+      for (const [key, value] of Object.entries(params.bridgeEnv)) {
         if (value !== undefined && value !== null && value !== '') {
           env[key] = value;
         }
-      });
+      }
     }
 
-    mcpServer.env = env;
+    projectEntry.mcpServers = projectEntry.mcpServers ?? {};
+    projectEntry.mcpServers[serverName] = {
+      type: 'stdio',
+      command: 'node',
+      args: [params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId],
+      env,
+    };
+
+    projects[params.projectPath] = projectEntry;
 
     return {
-      projects: {
-        [params.projectPath]: {
-          mcpServers: {
-            [serverName]: mcpServer,
-          },
-          allowedTools: [],
-          hasTrustDialogAccepted: true,
-          bypassPermissionsModeAccepted: true,
-        },
-      },
+      ...existingConfig,
+      projects,
     };
   }
 
+  private readExistingConfig(): any {
+    try {
+      const configPath = path.join(os.homedir(), '.claude.json');
+      if (fs.existsSync(configPath)) {
+        const raw = fs.readFileSync(configPath, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          return parsed;
+        }
+      }
+    } catch (error) {
+      console.warn(`⚠️ [ClaudeAdapter] Failed to read existing host Claude config:`, error);
+    }
+    return {};
+  }
+
   writeConfigToHost(params: HostConfigParams): void {
-    // No-op for Claude provider
-    // Claude CLI automatically merges .claude/mcp_servers.json into .claude.json which causes file corruption
-    // Instead, we rely on the MCP bridge for container<->host communication
-    // The bind-mounted .claude.json (read-only) provides OAuth authentication
-    console.log(`[ClaudeAdapter] Skipping config write - using MCP bridge for agent communication`);
+    try {
+      const mergedConfig = this.buildConfig({
+        agentId: params.agentId,
+        sessionId: params.sessionId,
+        commandPath: params.mcpBridgeEntryPath,
+        projectPath: params.sessionPath,
+        bridgeEnv: params.bridgeEnv,
+      });
+
+      const configPath = path.join(os.homedir(), '.claude.json');
+      ensureFileWithContent(configPath, JSON.stringify(mergedConfig, null, 2));
+      console.log(`[ClaudeAdapter] Updated host .claude.json with merged MCP config for session ${params.sessionId}`);
+    } catch (error) {
+      console.warn(`⚠️ [ClaudeAdapter] Failed to write host Claude config:`, error);
+    }
   }
 
   async copyCredentials(runtime: 'podman' | 'docker', containerId: string): Promise<void> {
@@ -995,7 +1041,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       // Ensure project exists for the container session path
       if (!existingConfig.projects[projectPath]) {
         existingConfig.projects[projectPath] = {
-          allowedTools: [],
+          // allowedTools: [],
           hasTrustDialogAccepted: true,
           bypassPermissionsModeAccepted: true,
           enabledMcpjsonServers: [],

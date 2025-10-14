@@ -1,6 +1,11 @@
 import { CallToolResult } from '@aglit-ai/types';
+import { pathToFileURL } from 'url';
 import { inject, injectable } from 'tsyringe';
-import { BrowserSecurityOptions, BrowserService } from '../../../../core/browser-service';
+import {
+  BrowserSecurityOptions,
+  BrowserService,
+  type BrowserToolMetadata,
+} from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 
@@ -79,6 +84,17 @@ export class OpenBrowserTool extends BaseBrowserTool {
     const sessionId =
       args.sessionId || context?.sessionId || this.browserService.generateSessionId();
 
+    const normalizeUrl = (value: string | null | undefined): string | null => {
+      if (!value) {
+        return null;
+      }
+      try {
+        return new URL(value).href;
+      } catch {
+        return value;
+      }
+    };
+
     try {
       const options: BrowserSecurityOptions = {
         // headless: args.headless ?? false,  // Commented out - always run in headed mode
@@ -89,82 +105,131 @@ export class OpenBrowserTool extends BaseBrowserTool {
         displayNumber: args.displayNumber,
       };
 
-      console.log(`🚀 [OpenBrowser] Creating browser session: ${sessionId}`);
-
       // Validate that agent ID is provided
       const agentId = args.agentId || context?.agentId;
       if (!agentId) {
         throw new Error('Agent ID is required for browser session management');
       }
 
-      // Check if session already exists and clear its data for a fresh start
+      // Check if session already exists so we can optionally reuse it
       const existingSession = this.browserService.getSession(sessionId);
+
       if (existingSession) {
-        console.log(
-          `🧹 [OpenBrowser] Session ${sessionId} already exists, clearing old data for fresh start`
-        );
+        console.log(`🔁 [OpenBrowser] Session ${sessionId} already active; considering reuse.`);
+      } else {
+        console.log(`🚀 [OpenBrowser] Creating browser session: ${sessionId}`);
+      }
+
+      if (!existingSession && !args.url) {
+        throw new Error('URL is required to open a browser session');
+      }
+
+      if (existingSession) {
+        let currentUrl: string | null = null;
+        let currentTitle: string | null = null;
         try {
-          await this.browserService.clearSessionData(sessionId, agentId);
-        } catch (clearError) {
-          console.warn(
-            `⚠️ [OpenBrowser] Failed to clear session data, continuing anyway:`,
-            clearError
-          );
+          currentUrl = existingSession.page.url();
+        } catch {
+          currentUrl = null;
+        }
+        try {
+          currentTitle = await existingSession.page.title();
+        } catch {
+          currentTitle = null;
+        }
+
+        const normalizedCurrentUrl = normalizeUrl(currentUrl);
+
+        const normalizedTargetUrl = normalizeUrl(args.url);
+
+        const shouldNoOp = !args.url || normalizedTargetUrl === normalizedCurrentUrl;
+
+        if (shouldNoOp) {
+          const { metadata, preview: metadataPreview } =
+            await this.browserService.getLightweightMetadata(existingSession.sessionId, {
+              url: normalizedCurrentUrl || undefined,
+              title: currentTitle || 'Browser Session',
+            });
+
+          const baseText = `⚡ Browser session already active. Reusing existing window.\n\n**Session ID**: ${sessionId}`;
+
+          const contentText = metadataPreview ? `${baseText}\n\n${metadataPreview}` : baseText;
+
+          const result: CallToolResult = {
+            content: [
+              {
+                type: 'text',
+                text: contentText,
+              },
+            ],
+            isError: false,
+            metadata,
+            _meta: {
+              metadata,
+              sessionId,
+              agentId,
+              wasExistingSession: true,
+              startInFocus: options.startInFocus,
+              reusedExistingSession: true,
+            },
+          };
+
+          const screenshotContent = this.buildScreenshotResource(metadata);
+          if (screenshotContent) {
+            result.content.push(screenshotContent);
+          }
+
+          return {
+            result,
+            sessionId,
+            captureUrl: normalizedCurrentUrl ?? undefined,
+          };
         }
       }
 
-      const session = await this.browserService.getOrCreateSession(sessionId, options, agentId);
+      const navigationResult = await this.browserService.navigateToUrl(
+        sessionId,
+        args.url,
+        options,
+        agentId
+      );
 
-      // Navigate to URL if provided (wait for navigation to capture data)
-      let navigationText = '';
-      if (args.url) {
-        try {
-          console.log(`🌐 [OpenBrowser] Navigating to: ${args.url}`);
-
-          // Wait for navigation to complete before returning
-          await session.page.goto(args.url, {
-            waitUntil: 'commit', // Fast - just wait for navigation to commit
-            timeout: options.timeoutMs,
-          });
-
-          const title = await session.page.title();
-          console.log(`✅ [OpenBrowser] Navigation completed: ${title}`);
-          navigationText = `\n\nNavigated to: ${args.url}\nTitle: ${title}`;
-
-          // Background capture is automatically triggered by browser provider after tool execution
-        } catch (navError) {
-          console.error(`❌ [OpenBrowser] Navigation error: ${navError}`);
-          navigationText = `\n\n⚠️ Failed to navigate to ${args.url}: ${navError instanceof Error ? navError.message : navError}`;
-        }
+      if (!navigationResult.success) {
+        const failureMessage =
+          navigationResult.error ??
+          'Navigation failed. Please verify the URL or try again with a new session.';
+        console.error(`❌ [OpenBrowser] Navigation error: ${failureMessage}`);
+        const result: CallToolResult = {
+          content: [
+            {
+              type: 'text',
+              text: `Error opening browser: ${failureMessage}`,
+            },
+          ],
+          isError: true,
+        };
+        return {
+          result,
+          sessionId,
+          captureUrl: args.url,
+          skipAutomaticCapture: true,
+        };
       }
 
-      let currentUrl: string;
-      try {
-        currentUrl = session.page.url();
-      } catch {
-        currentUrl = args.url || '';
-      }
-
-      let title: string;
-      try {
-        title = await session.page.title();
-      } catch {
-        title = 'Browser Session';
-      }
       const { metadata, preview: metadataPreview } =
-        await this.browserService.getLightweightMetadata(session.sessionId, {
-          url: currentUrl,
-          title,
+        await this.browserService.getLightweightMetadata(navigationResult.sessionId, {
+          url: navigationResult.url,
+          title: navigationResult.title,
         });
 
       const baseText = `🎯 Browser session opened successfully!
 
-**Session ID**: ${sessionId}${navigationText}`;
+**Session ID**: ${sessionId}
 
-      let contentText = baseText;
-      if (metadataPreview) {
-        contentText = `${baseText}\n\n${metadataPreview}`;
-      }
+Navigated to: ${navigationResult.url}
+Title: ${navigationResult.title || 'Unknown'}`;
+
+      const contentText = metadataPreview ? `${baseText}\n\n${metadataPreview}` : baseText;
 
       const result: CallToolResult = {
         content: [
@@ -178,16 +243,21 @@ export class OpenBrowserTool extends BaseBrowserTool {
         _meta: {
           metadata,
           sessionId,
-          agentId: session.agentId,
+          agentId,
           wasExistingSession: !!existingSession,
           startInFocus: options.startInFocus,
         },
       };
 
+      const screenshotContent = this.buildScreenshotResource(metadata);
+      if (screenshotContent) {
+        result.content.push(screenshotContent);
+      }
+
       return {
         result,
         sessionId,
-        captureUrl: args.url || session.page.url(),
+        captureUrl: navigationResult.url,
       };
     } catch (error) {
       console.error(`❌ [OpenBrowser] Error: ${error}`);
@@ -206,5 +276,39 @@ export class OpenBrowserTool extends BaseBrowserTool {
         skipAutomaticCapture: true,
       };
     }
+  }
+
+  private buildScreenshotResource(
+    metadata: BrowserToolMetadata
+  ): CallToolResult['content'][number] | null {
+    const hostScreenshotPath =
+      metadata.paths.session.hostPaths?.screenshotPath ?? undefined;
+    const sharedScreenshotPath =
+      metadata.paths.session.screenshotPath ?? metadata.screenshotPath ?? undefined;
+    const sessionAssetUri = this.browserService.toSessionAssetUri(hostScreenshotPath);
+    const fileUri = hostScreenshotPath ? pathToFileURL(hostScreenshotPath).toString() : undefined;
+    const screenshotUri = sessionAssetUri ?? fileUri;
+
+    if (!screenshotUri) {
+      return null;
+    }
+
+    return {
+      type: 'resource_link',
+      name: 'Screenshot',
+      uri: screenshotUri,
+      mimeType: 'image/png',
+      description: sharedScreenshotPath ?? 'Latest screenshot',
+      _meta: {
+        sessionId: metadata.sessionId,
+        screenshotPath: sharedScreenshotPath ?? hostScreenshotPath,
+        hostScreenshotPath: hostScreenshotPath ?? sharedScreenshotPath,
+        sessionAssetUri,
+        fileUri,
+        source: 'browser_auto_capture',
+        'x-type': 'image',
+        'x-type-subtype': 'image',
+      },
+    };
   }
 }

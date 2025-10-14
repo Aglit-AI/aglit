@@ -1,7 +1,7 @@
 import { Fragment, useMemo } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
-import { Download, Sparkles } from 'lucide-react';
+import { Download, Sparkles, Globe, Terminal as TerminalIcon } from 'lucide-react';
 
 import { EnhancementSummaryCard } from '../EnhancementSummaryCard';
 import { GradientButton } from '../GradientButton';
@@ -36,6 +36,11 @@ interface SessionViewerHeaderProps {
   getProviderIcon: (provider: string) => JSX.Element | null;
   agentPicture?: string | null;
   agentVersionOverride?: number | null;
+  securityProfiles?: {
+    browser?: { id: string; name?: string | null };
+    terminal?: { id: string; name?: string | null };
+  };
+  onNavigateToSecurityProfile?: (type: 'browser' | 'terminal', profileId: string) => void;
 }
 
 export function SessionViewerHeader({
@@ -55,6 +60,8 @@ export function SessionViewerHeader({
   getProviderIcon,
   agentPicture,
   agentVersionOverride,
+  securityProfiles,
+  onNavigateToSecurityProfile,
 }: SessionViewerHeaderProps) {
   const agentInitials = useMemo(() => {
     return (session.agentName || 'Agent')
@@ -76,17 +83,17 @@ export function SessionViewerHeader({
     <button
       type="button"
       onClick={onAgentClick}
-      className="flex items-center gap-2 text-blue-400 hover:text-blue-300 hover:underline transition-colors"
+      className="flex items-center gap-1.5 text-blue-400 hover:text-blue-300 hover:underline transition-colors"
     >
       {agentPicture ? (
         <img
           src={agentPicture}
           alt={session.agentName}
-          className="h-8 w-8 rounded-lg object-cover border border-blue-400/30"
+          className="h-4 w-4 rounded-lg object-cover border border-blue-400/30"
           loading="lazy"
         />
       ) : (
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-cyan-500/20 text-xs font-semibold text-cyan-200 border border-cyan-400/40">
+        <div className="flex h-4 w-4 items-center justify-center rounded-lg bg-cyan-500/20 text-[10px] font-semibold text-cyan-200 border border-cyan-400/40">
           {agentInitials}
         </div>
       )}
@@ -109,6 +116,45 @@ export function SessionViewerHeader({
   }
   infoItems.push(providerItem, modelItem);
 
+  const securityBadges = useMemo(() => {
+    const badges: Array<{
+      key: string;
+      label: string;
+      display: string;
+      icon: JSX.Element;
+      onClick?: () => void;
+    }> = [];
+    const canNavigate = typeof onNavigateToSecurityProfile === 'function';
+
+    if (securityProfiles?.browser?.id) {
+      const displayName = securityProfiles.browser.name || securityProfiles.browser.id;
+      badges.push({
+        key: `browser-${securityProfiles.browser.id}`,
+        label: 'Browser Profile',
+        display: displayName,
+        icon: <Globe size={12} className="text-emerald-300" />,
+        onClick: canNavigate
+          ? () => onNavigateToSecurityProfile?.('browser', securityProfiles.browser!.id)
+          : undefined,
+      });
+    }
+
+    if (securityProfiles?.terminal?.id) {
+      const displayName = securityProfiles.terminal.name || securityProfiles.terminal.id;
+      badges.push({
+        key: `terminal-${securityProfiles.terminal.id}`,
+        label: 'Terminal Profile',
+        display: displayName,
+        icon: <TerminalIcon size={12} className="text-emerald-300" />,
+        onClick: canNavigate
+          ? () => onNavigateToSecurityProfile?.('terminal', securityProfiles.terminal!.id)
+          : undefined,
+      });
+    }
+
+    return badges;
+  }, [onNavigateToSecurityProfile, securityProfiles]);
+
   return (
     <div className="p-4 sm:p-6 border-b border-slate-700 flex-shrink-0">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
@@ -125,6 +171,32 @@ export function SessionViewerHeader({
               </Fragment>
             ))}
           </div>
+          {securityBadges.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-300">
+              <span className="uppercase tracking-wide text-slate-500">Security</span>
+              {securityBadges.map(badge => (
+                badge.onClick ? (
+                  <button
+                    key={badge.key}
+                    type="button"
+                    onClick={badge.onClick}
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-100 hover:border-emerald-400/60 hover:text-emerald-50"
+                  >
+                    {badge.icon}
+                    <span>{badge.display}</span>
+                  </button>
+                ) : (
+                  <span
+                    key={badge.key}
+                    className="inline-flex items-center gap-1 rounded-full border border-slate-700/40 bg-slate-800/40 px-2 py-1 text-[11px] font-medium text-slate-300"
+                  >
+                    {badge.icon}
+                    <span>{badge.display}</span>
+                  </span>
+                )
+              ))}
+            </div>
+          )}
         </div>
         <div className="flex w-full flex-col gap-3 lg:w-72 lg:flex-shrink-0 lg:items-end lg:max-w-[25%]">
           <div className="flex justify-end gap-2 flex-wrap">

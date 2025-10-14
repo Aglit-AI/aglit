@@ -12,7 +12,6 @@ import {
   Settings,
   Shield,
   SlidersHorizontal,
-  Sparkles,
   Terminal,
   Trash2,
   Zap,
@@ -53,6 +52,7 @@ import {
   toolToFormState,
   validateFormState,
 } from './utils';
+import { createBuildAction } from '../../utils/buildAction';
 
 type ToolFilter = string;
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
@@ -1586,15 +1586,11 @@ export function ToolsPage() {
           loading: isTesting,
           onClick: () => handleTestTool(selectedTool.id),
         },
-        {
-          id: 'enhance',
-          label: 'Build',
-          variant: 'secondary',
-          icon: <Sparkles size={16} />,
+        createBuildAction({
+          disabled: selectedTool.isDefault,
           onClick: () => {
             void handleEnhanceTool();
           },
-          disabled: selectedTool.isDefault,
           examplePhrases: latestFeedback
             ? [{ phrase: 'Improve the tool with the feedback collected' }]
             : [
@@ -1602,7 +1598,7 @@ export function ToolsPage() {
                 { phrase: 'Make the tool handle these edge cases better' },
                 { phrase: 'Add better error messages to this tool' },
               ],
-        },
+        }),
       ]
     : [];
 

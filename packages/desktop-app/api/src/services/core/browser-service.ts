@@ -1425,7 +1425,7 @@ app.on('window-all-closed', () => {
     options: BrowserSecurityOptions = {},
     agentId: string
   ): Promise<BrowserNavigationResult> {
-    try {
+    const attemptNavigation = async () => {
       const session = await this.getOrCreateSession(sessionId, options, agentId);
 
       // Sync to truly active page before navigating
@@ -1438,10 +1438,19 @@ app.on('window-all-closed', () => {
         timeout: options.timeoutMs || 30000,
       });
 
-      // Wait for page to stabilize
+      let title = '';
+      let currentUrl = url;
+      try {
+        title = await session.page.title();
+      } catch (titleError) {
+        console.warn('⚠️ [BrowserService] Title not available after navigation:', titleError);
+      }
+      try {
+        currentUrl = session.page.url();
+      } catch (urlError) {
+        console.warn('⚠️ [BrowserService] Current URL not available after navigation:', urlError);
+      }
 
-      const title = await session.page.title();
-      const currentUrl = session.page.url();
       const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
 
       // Create session folder if it doesn't exist
@@ -1453,7 +1462,13 @@ app.on('window-all-closed', () => {
       // Save network logs and console logs to disk
       await this.saveSessionLogs(session, sessionPath);
 
-      console.log(`✅ [BrowserService] Navigation completed: ${title}`);
+      console.log(`✅ [BrowserService] Navigation completed: ${title || currentUrl}`);
+
+      return { title, currentUrl, sessionPath };
+    };
+
+    try {
+      const { title, currentUrl, sessionPath } = await attemptNavigation();
 
       return {
         sessionId,
@@ -1463,13 +1478,46 @@ app.on('window-all-closed', () => {
         sessionPath,
       };
     } catch (error) {
-      console.error(`❌ [BrowserService] Navigation failed: ${error}`);
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      console.error(`❌ [BrowserService] Navigation failed: ${errorMessage}`);
+
+      if (/Target page, context or browser has been closed/i.test(errorMessage)) {
+        console.log(
+          `🔄 [BrowserService] Session ${sessionId} was closed during navigation. Retrying with a fresh session.`
+        );
+        try {
+          await this.closeSession(sessionId).catch(() => {
+            // Ignore close errors
+          });
+          const { title, currentUrl, sessionPath } = await attemptNavigation();
+          return {
+            sessionId,
+            url: currentUrl,
+            title,
+            success: true,
+            sessionPath,
+          };
+        } catch (retryError) {
+          const retryMessage = retryError instanceof Error ? retryError.message : String(retryError);
+          console.error(
+            `❌ [BrowserService] Navigation retry failed for session ${sessionId}: ${retryMessage}`
+          );
+          return {
+            sessionId,
+            url,
+            title: '',
+            success: false,
+            error: retryMessage,
+          };
+        }
+      }
+
       return {
         sessionId,
         url,
         title: '',
         success: false,
-        error: error instanceof Error ? error.message : String(error),
+        error: errorMessage,
       };
     }
   }
@@ -1511,7 +1559,14 @@ app.on('window-all-closed', () => {
         const logPrefix = toolName ? `[${toolName}]` : '[BackgroundCapture]';
         console.log(`📄 ${logPrefix} Starting background capture for session: ${sessionId}`);
         await this.saveFullPageCapture(sessionId, url);
-        await this.takeTraceSnapshot(sessionId);
+        const session = this.sessions.get(sessionId);
+        if (session?.tracingSupported && session.tracingActive) {
+          await this.takeTraceSnapshot(sessionId);
+        } else {
+          console.log(
+            `ℹ️ ${logPrefix} Tracing inactive for session ${sessionId}; skipping trace snapshot.`
+          );
+        }
         console.log(`✅ ${logPrefix} Background capture completed`);
       } catch (error) {
         console.warn(`⚠️ ${toolName || 'BackgroundCapture'} Background capture failed:`, error);
@@ -1689,7 +1744,22 @@ app.on('window-all-closed', () => {
       const snapshotPath = path.join(traceDataPath, `snapshot-${timestamp}.zip`);
 
       // Use chunk() to get a partial trace without stopping
-      await session.context.tracing.stop({ path: snapshotPath });
+      try {
+        await session.context.tracing.stop({ path: snapshotPath });
+      } catch (stopError) {
+        if (
+          stopError instanceof Error &&
+          /Must start tracing before stopping/i.test(stopError.message)
+        ) {
+          console.log(
+            `ℹ️ [BrowserService] Trace snapshot skipped for session ${sessionId}; tracing never started.`
+          );
+          session.tracingActive = false;
+          session.tracingSupported = false;
+          return null;
+        }
+        throw stopError;
+      }
       session.tracingActive = false;
 
       // Extract the trace data into organized folders
@@ -2266,7 +2336,22 @@ app.on('window-all-closed', () => {
       console.log(`📄 [BrowserService] Stopping trace to capture network data...`);
 
       // Stop trace and save to file
-      await session.context.tracing.stop({ path: tempTracePath });
+      try {
+        await session.context.tracing.stop({ path: tempTracePath });
+      } catch (stopError) {
+        if (
+          stopError instanceof Error &&
+          /Must start tracing before stopping/i.test(stopError.message)
+        ) {
+          console.log(
+            `ℹ️ [BrowserService] Network capture skipped; tracing never started for session ${session.sessionId}.`
+          );
+          session.tracingActive = false;
+          session.tracingSupported = false;
+          return;
+        }
+        throw stopError;
+      }
       session.tracingActive = false;
 
       // Extract network data from the trace file
@@ -2891,7 +2976,22 @@ Remember: This data persists until the browser session is closed. Use it to unde
             chunkError
           );
 
-          await session.context.tracing.stop({ path: dumpPath });
+          try {
+            await session.context.tracing.stop({ path: dumpPath });
+          } catch (stopError) {
+            if (
+              stopError instanceof Error &&
+              /Must start tracing before stopping/i.test(stopError.message)
+            ) {
+              console.log(
+                `ℹ️ [BrowserService] Periodic trace dump skipped; tracing never started for session ${session.sessionId}.`
+              );
+              session.tracingActive = false;
+              session.tracingSupported = false;
+              return;
+            }
+            throw stopError;
+          }
           session.tracingActive = false;
 
           // Skip extraction here too for speed

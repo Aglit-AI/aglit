@@ -1,4 +1,5 @@
 import { Dialog } from '../Dialog';
+import { TerminalStreamView } from '../terminal/TerminalStreamView';
 import type { SessionScreenCard } from '../ToolActivityPanel';
 
 interface SessionViewerLiveStreamModalProps {
@@ -24,11 +25,11 @@ export function SessionViewerLiveStreamModal({
     >
       {modalStream ? (
         <div className="flex flex-col gap-4">
-          <div className="rounded-2xl border border-slate-700 bg-slate-950/85 p-4">
+          <div className="rounded-2xl border border-[#2b3038] bg-[#1c1f24] p-4 shadow-[0_30px_60px_rgba(0,0,0,0.45)]">
             {modalStream.media?.kind === 'video' ? (
               <video
                 key={modalStream.lastUpdatedAt ?? modalStream.timestamp.getTime()}
-                className="w-full max-h-[70vh] rounded-xl border border-slate-800 bg-black"
+                className="w-full max-h-[70vh] rounded-xl border border-[#2b3038] bg-black"
                 src={modalStream.media.src}
                 autoPlay
                 muted
@@ -44,10 +45,17 @@ export function SessionViewerLiveStreamModal({
                 key={modalStream.lastUpdatedAt ?? modalStream.timestamp.getTime()}
                 src={modalStream.media.src}
                 alt={modalStream.media.label ?? modalStream.title}
-                className="w-full max-h-[70vh] rounded-xl border border-slate-800 bg-slate-950 object-contain"
+                className="w-full max-h-[70vh] rounded-xl border border-[#2b3038] bg-[#0f1114] object-contain"
+              />
+            ) : modalStream.media?.kind === 'text' && modalStream.media?.format === 'ansi' ? (
+              <TerminalStreamView
+                content={modalStream.media.text}
+                className="h-[70vh]"
+                variant="full"
+                title={modalStream.title ?? 'Terminal Stream'}
               />
             ) : modalStream.media?.kind === 'text' ? (
-              <div className="max-h-[70vh] overflow-auto rounded-xl border border-slate-800 bg-slate-950/95 p-4">
+              <div className="max-h-[70vh] overflow-auto rounded-xl border border-[#2b3038] bg-[#0f1114] p-4">
                 <pre className="whitespace-pre-wrap text-sm leading-relaxed text-slate-100">
                   <code>{modalStream.media.text}</code>
                 </pre>
