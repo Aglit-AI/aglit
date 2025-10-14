@@ -50,6 +50,8 @@ interface SecurityProfileSummary {
   id: string;
   name?: string | null;
   type: 'browser' | 'container';
+  runtime?: string | null;
+  executionMode?: string | null;
 }
 
 const browserProfileCache = new Map<string, { id: string; name?: string | null }>();
@@ -139,6 +141,12 @@ interface SessionViewerDialogProps {
   liveStreams?: LiveStreamDescriptor[];
   onOpenStream?: (streamId: string) => void;
   onCloseStream?: (streamId: string) => void;
+  onPublishSession?: () => void;
+  publishLoading?: boolean;
+  disablePublish?: boolean;
+  onBuildEvaluation?: () => void;
+  buildLoading?: boolean;
+  disableBuild?: boolean;
 }
 
 export function SessionViewerDialog({
@@ -180,6 +188,12 @@ export function SessionViewerDialog({
   liveStreams = [],
   onOpenStream,
   onCloseStream,
+  onPublishSession,
+  publishLoading = false,
+  disablePublish = false,
+  onBuildEvaluation,
+  buildLoading = false,
+  disableBuild = false,
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
@@ -280,19 +294,41 @@ export function SessionViewerDialog({
         let summary = containerProfileCache.get(cacheKey);
         if (!summary) {
           try {
-            const response = await api.call<{ profile?: { id: string; name?: string | null } }>({
+            const response = await api.call<{
+              profile?: {
+                id: string;
+                name?: string | null;
+                settings?: {
+                  securitySettings?: {
+                    containerRuntime?: string | null;
+                    executionMode?: string | null;
+                  };
+                  sandbox?: {
+                    containerRuntime?: string | null;
+                    executionMode?: string | null;
+                  };
+                };
+              };
+            }>({
               method: 'GET',
               path: `/terminals/profiles/${encodeURIComponent(containerProfileId)}`,
             });
             const profile = response.profile;
+            const security =
+              profile?.settings?.securitySettings || profile?.settings?.sandbox || {};
             summary = {
               id: containerProfileId,
               name: profile?.name ?? containerProfileId,
+              runtime: security.containerRuntime ?? null,
+              executionMode: security.executionMode ?? null,
             };
           } catch (error) {
             console.warn('⚠️ [SessionViewerDialog] Failed to load container profile summary:', error);
             summary = {
               id: containerProfileId,
+              name: containerProfileId,
+              runtime: null,
+              executionMode: null,
             };
           }
           containerProfileCache.set(cacheKey, summary);
@@ -1023,6 +1059,12 @@ export function SessionViewerDialog({
                   agentVersionOverride={agentDetails.version}
                   securityProfiles={securityProfiles}
                   onNavigateToSecurityProfile={handleSecurityProfileNavigate}
+                  onPublishSession={onPublishSession}
+                  onBuildEvaluation={onBuildEvaluation}
+                  publishDisabled={disablePublish}
+                  publishLoading={publishLoading}
+                  buildDisabled={disableBuild}
+                  buildLoading={buildLoading}
                 />
 
                 {/* Content */}

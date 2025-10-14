@@ -46,6 +46,45 @@ const ansiRegex = /[\u001B\u009B][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A
 
 const stripAnsi = (value: string): string => value.replace(ansiRegex, '');
 
+const CODEX_DIAGNOSTIC_LINE_REGEX =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+(?:TRACE|DEBUG|INFO|WARN|ERROR)\s+codex_[a-zA-Z0-9_:]+:/;
+
+const CODEX_DIAGNOSTIC_CONTINUATION_REGEX =
+  /^(?:Caused by:|Stack backtrace:|\d+:|\d+\s+-|\s*at\s+)/i;
+
+const createCodexDiagnosticFilter = () => {
+  let suppressingDiagnostics = false;
+
+  return {
+    shouldSkip(line: string): boolean {
+      const trimmed = line.trim();
+      if (trimmed.length === 0) {
+        suppressingDiagnostics = false;
+        return false;
+      }
+
+      if (CODEX_DIAGNOSTIC_LINE_REGEX.test(trimmed)) {
+        suppressingDiagnostics = true;
+        return true;
+      }
+
+      if (!suppressingDiagnostics) {
+        return false;
+      }
+
+      if (
+        CODEX_DIAGNOSTIC_CONTINUATION_REGEX.test(trimmed) ||
+        trimmed.toLowerCase().startsWith('caused by:')
+      ) {
+        return true;
+      }
+
+      suppressingDiagnostics = false;
+      return false;
+    },
+  };
+};
+
 const extractFinalCodexMessage = (rawOutput: string): string => {
   if (!rawOutput) {
     return '';
@@ -1886,8 +1925,20 @@ export function createProviderInvocationRouter(
           let plainTextBuffer = '';
           let plainTextTimestamp: Date | null = null;
           let plainTextTail = '';
+          const codexDiagnosticFilter = createCodexDiagnosticFilter();
 
           const flushPlainTextBuffer = () => {
+            if (isCodexProvider && !plainTextTail.includes('\n')) {
+              const sanitizedTail = stripAnsi(plainTextTail.trim());
+              if (
+                sanitizedTail.length > 0 &&
+                codexDiagnosticFilter.shouldSkip(sanitizedTail)
+              ) {
+                plainTextTail = '';
+                return;
+              }
+            }
+
             const tailToFlush = plainTextTail.trimEnd();
             if (tailToFlush.length > 0) {
               if (!plainTextTimestamp) {
@@ -1962,9 +2013,23 @@ export function createProviderInvocationRouter(
 
               // Handle non-JSON lines (plain text output from Claude/Codex)
               if (!line.startsWith('{')) {
-                // Plain text fallback - accumulate before sending
                 if (line.length > 0) {
                   const normalizedLine = stripAnsi(line);
+
+                  if (isCodexProvider && codexDiagnosticFilter.shouldSkip(normalizedLine)) {
+                    const rawLineLength = rawLine.length;
+                    const consumeLength = rawLineLength + 1;
+                    if (consumeLength > 0) {
+                      if (plainTextTail.length >= consumeLength) {
+                        plainTextTail = plainTextTail.slice(consumeLength);
+                      } else {
+                        plainTextTail = '';
+                      }
+                    }
+
+                    newlineIndex = jsonLineBuffer.indexOf('\n');
+                    continue;
+                  }
 
                   // Track timestamp of first line
                   if (!plainTextTimestamp) {

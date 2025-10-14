@@ -1,7 +1,7 @@
 import { Fragment, useMemo } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
-import { Download, Sparkles, Globe, Terminal as TerminalIcon } from 'lucide-react';
+import { Download, Sparkles, Globe, Terminal as TerminalIcon, Share2 } from 'lucide-react';
 
 import { EnhancementSummaryCard } from '../EnhancementSummaryCard';
 import { GradientButton } from '../GradientButton';
@@ -38,9 +38,20 @@ interface SessionViewerHeaderProps {
   agentVersionOverride?: number | null;
   securityProfiles?: {
     browser?: { id: string; name?: string | null };
-    container?: { id: string; name?: string | null };
+    container?: {
+      id: string;
+      name?: string | null;
+      executionMode?: string | null;
+      runtime?: string | null;
+    };
   };
   onNavigateToSecurityProfile?: (type: 'browser' | 'container', profileId: string) => void;
+  onPublishSession?: () => void;
+  onBuildEvaluation?: () => void;
+  publishDisabled?: boolean;
+  publishLoading?: boolean;
+  buildDisabled?: boolean;
+  buildLoading?: boolean;
 }
 
 export function SessionViewerHeader({
@@ -62,6 +73,12 @@ export function SessionViewerHeader({
   agentVersionOverride,
   securityProfiles,
   onNavigateToSecurityProfile,
+  onPublishSession,
+  onBuildEvaluation,
+  publishDisabled = false,
+  publishLoading = false,
+  buildDisabled = false,
+  buildLoading = false,
 }: SessionViewerHeaderProps) {
   const agentInitials = useMemo(() => {
     return (session.agentName || 'Agent')
@@ -79,11 +96,14 @@ export function SessionViewerHeader({
         ? session.metadata.agentVersion
         : null;
 
+  const showPrimaryActions =
+    !hideActionButtons && (onPublishSession || onBuildEvaluation || enhancementSummary);
+
   const agentButton = (
     <button
       type="button"
       onClick={onAgentClick}
-      className="flex items-center gap-1.5 text-blue-400 hover:text-blue-300 hover:underline transition-colors"
+      className="flex items-center gap-1.5 text-sky-300 hover:text-sky-200 hover:underline transition-colors"
     >
       {agentPicture ? (
         <img
@@ -102,156 +122,203 @@ export function SessionViewerHeader({
   );
 
   const providerItem = (
-    <div className="flex items-center gap-1.5">
+    <div className="flex items-center gap-1.5 text-slate-300">
       {getProviderIcon(providerLabel)}
       <span className="capitalize whitespace-nowrap">{providerLabel}</span>
     </div>
   );
 
-  const modelItem = <span className="capitalize whitespace-nowrap">{modelLabel}</span>;
+  const modelItem = (
+    <span className="capitalize whitespace-nowrap text-slate-300">{modelLabel}</span>
+  );
 
-  const infoItems = [agentButton];
-  if (agentVersion !== null) {
-    infoItems.push(<span key="version">v{agentVersion}</span>);
+  const canNavigateToProfiles = typeof onNavigateToSecurityProfile === 'function';
+
+  const securityItems: JSX.Element[] = [];
+
+  if (securityProfiles?.browser?.id) {
+    const browserDisplay = securityProfiles.browser.name || securityProfiles.browser.id;
+    const browserContent = (
+      <span className="inline-flex items-center gap-1 whitespace-nowrap text-sky-300">
+        <Globe size={12} className="text-sky-300" />
+        <span>Browser ({browserDisplay})</span>
+      </span>
+    );
+    if (canNavigateToProfiles) {
+      securityItems.push(
+        <button
+          key="browser-security-button"
+          type="button"
+          onClick={() => onNavigateToSecurityProfile?.('browser', securityProfiles.browser!.id)}
+          className="inline-flex items-center gap-1 whitespace-nowrap text-sky-300 hover:text-sky-200 transition-colors"
+        >
+          {browserContent}
+        </button>
+      );
+    } else {
+      securityItems.push(
+        <span key="browser-security-static" className="inline-flex items-center gap-1 whitespace-nowrap text-sky-300">
+          <Globe size={12} className="text-sky-300" />
+          <span>Browser ({browserDisplay})</span>
+        </span>
+      );
+    }
   }
-  infoItems.push(providerItem, modelItem);
 
-  const securityBadges = useMemo(() => {
-    const badges: Array<{
-      key: string;
-      label: string;
-      display: string;
-      icon: JSX.Element;
-      onClick?: () => void;
-    }> = [];
-    const canNavigate = typeof onNavigateToSecurityProfile === 'function';
-
-    if (securityProfiles?.browser?.id) {
-      const displayName = securityProfiles.browser.name || securityProfiles.browser.id;
-      badges.push({
-        key: `browser-${securityProfiles.browser.id}`,
-        label: 'Browser Profile',
-        display: displayName,
-        icon: <Globe size={12} className="text-emerald-300" />,
-        onClick: canNavigate
-          ? () => onNavigateToSecurityProfile?.('browser', securityProfiles.browser!.id)
-          : undefined,
-      });
+  if (securityProfiles?.container?.id) {
+    const containerDisplay = securityProfiles.container.name || securityProfiles.container.id;
+    const details: string[] = [];
+    if (containerDisplay) {
+      details.push(containerDisplay);
     }
-
-    if (securityProfiles?.container?.id) {
-      const displayName = securityProfiles.container.name || securityProfiles.container.id;
-      badges.push({
-        key: `container-${securityProfiles.container.id}`,
-        label: 'Container Profile',
-        display: displayName,
-        icon: <TerminalIcon size={12} className="text-emerald-300" />,
-        onClick: canNavigate
-          ? () => onNavigateToSecurityProfile?.('container', securityProfiles.container!.id)
-          : undefined,
-      });
+    if (securityProfiles.container.executionMode) {
+      details.push(securityProfiles.container.executionMode);
     }
+    if (securityProfiles.container.runtime) {
+      details.push(securityProfiles.container.runtime);
+    }
+    const containerLabel = details.join(' • ');
+    const containerContent = (
+      <span className="inline-flex items-center gap-1 whitespace-nowrap text-sky-300">
+        <TerminalIcon size={12} className="text-sky-300" />
+        <span>{containerLabel ? `Container (${containerLabel})` : 'Container'}</span>
+      </span>
+    );
+    if (canNavigateToProfiles) {
+      securityItems.push(
+        <button
+          key="container-security-button"
+          type="button"
+          onClick={() =>
+            onNavigateToSecurityProfile?.('container', securityProfiles.container!.id)
+          }
+          className="inline-flex items-center gap-1 whitespace-nowrap text-sky-300 hover:text-sky-200 transition-colors"
+        >
+          {containerContent}
+        </button>
+      );
+    } else {
+      securityItems.push(
+        <span key="container-security-static" className="inline-flex items-center gap-1 whitespace-nowrap text-sky-300">
+          <TerminalIcon size={12} className="text-sky-300" />
+          <span>{containerLabel ? `Container (${containerLabel})` : 'Container'}</span>
+        </span>
+      );
+    }
+  }
 
-    return badges;
-  }, [onNavigateToSecurityProfile, securityProfiles]);
+  const inlineInfo: JSX.Element[] = [
+    agentButton,
+    ...securityItems,
+    ...(agentVersion !== null
+      ? [<span key="version" className="text-slate-300">v{agentVersion}</span>]
+      : []),
+    providerItem,
+    modelItem,
+  ];
+
+  const renderDownloadButton =
+    !hideActionButtons && onOpenExportDialog
+      ? (
+          <button
+            type="button"
+            onClick={onOpenExportDialog}
+            disabled={!canExport}
+            className={`inline-flex items-center gap-1.5 rounded-md border border-slate-700/70 bg-slate-800/40 px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              canExport
+                ? 'text-slate-200 hover:bg-slate-800/80 focus:outline-none focus:ring-2 focus:ring-blue-500/40'
+                : 'text-slate-500 opacity-50 cursor-not-allowed'
+            }`}
+          >
+            <Download size={14} />
+            <span className="hidden sm:inline">Download</span>
+            <span className="sm:hidden">DL</span>
+          </button>
+        )
+      : null;
 
   return (
-    <div className="p-4 sm:p-6 border-b border-slate-700 flex-shrink-0">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+    <div className="px-4 py-3 sm:px-6 sm:py-4 border-b border-slate-700 flex-shrink-0">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div className="flex-1 min-w-0">
-          <h2 className="text-xl font-semibold text-white truncate">{session.title}</h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-lg font-semibold text-white truncate">{session.title}</h2>
+            {renderDownloadButton}
+          </div>
           <div className="mt-1 text-xs text-slate-500 flex flex-wrap items-center gap-2">
             <span>{formatTimestamp(session.startTime)}</span>
           </div>
-          <div className="flex items-center gap-2 mt-3 text-sm text-slate-400 flex-wrap">
-            {infoItems.map((item, index) => (
-              <Fragment key={index}>
-                {index > 0 ? <span>•</span> : null}
-                {item}
-              </Fragment>
+          <div className="flex items-center gap-2 mt-2 text-xs sm:text-sm text-slate-400 flex-wrap">
+            {inlineInfo.map((item, index) => (
+              <Fragment key={index}>{item}</Fragment>
             ))}
           </div>
-          {securityBadges.length > 0 && (
-            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-300">
-              <span className="uppercase tracking-wide text-slate-500">Security</span>
-              {securityBadges.map(badge => (
-                badge.onClick ? (
-                  <button
-                    key={badge.key}
-                    type="button"
-                    onClick={badge.onClick}
-                    className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-100 hover:border-emerald-400/60 hover:text-emerald-50"
-                  >
-                    {badge.icon}
-                    <span>{badge.display}</span>
-                  </button>
-                ) : (
-                  <span
-                    key={badge.key}
-                    className="inline-flex items-center gap-1 rounded-full border border-slate-700/40 bg-slate-800/40 px-2 py-1 text-[11px] font-medium text-slate-300"
-                  >
-                    {badge.icon}
-                    <span>{badge.display}</span>
+        </div>
+        {showPrimaryActions ? (
+          <div className="flex w-full flex-col gap-3 lg:w-80 lg:flex-shrink-0 lg:items-end lg:max-w-[26%]">
+            <div className="flex justify-end gap-2 flex-wrap">
+              {onPublishSession ? (
+                <GradientButton
+                  onClick={onPublishSession}
+                  disabled={publishDisabled || publishLoading}
+                  variant="primary"
+                  size="sm"
+                  className="min-w-[110px]"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Share2 size={16} className={publishLoading ? 'animate-pulse' : ''} />
+                    <span>{publishLoading ? 'Opening…' : 'Publish'}</span>
                   </span>
-                )
-              ))}
+                </GradientButton>
+              ) : null}
+              {onBuildEvaluation ? (
+                <GradientButton
+                  onClick={onBuildEvaluation}
+                  disabled={buildDisabled || buildLoading}
+                  variant="secondary"
+                  size="sm"
+                  className="min-w-[110px]"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Sparkles size={16} className={buildLoading ? 'animate-pulse' : ''} />
+                    <span>{buildLoading ? 'Preparing…' : 'Build'}</span>
+                  </span>
+                </GradientButton>
+              ) : showImproveAgentButton && !isDefaultAgent && onRequestAgentImprovement ? (
+                <GradientButton
+                  onClick={() => {
+                    void Promise.resolve(
+                      onRequestAgentImprovement({
+                        additionalNotes: '',
+                        startDirectory: defaultImproveStartDirectory || null,
+                      })
+                    ).catch(() => undefined);
+                  }}
+                  variant="secondary"
+                  size="sm"
+                  className="min-w-[110px]"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Sparkles size={16} />
+                    <span>Enhance</span>
+                  </span>
+                </GradientButton>
+              ) : null}
             </div>
-          )}
-        </div>
-        <div className="flex w-full flex-col gap-3 lg:w-72 lg:flex-shrink-0 lg:items-end lg:max-w-[25%]">
-          <div className="flex justify-end gap-2 flex-wrap">
-            {!hideActionButtons &&
-            showImproveAgentButton &&
-            !isDefaultAgent &&
-            onRequestAgentImprovement ? (
-              <GradientButton
-                onClick={() => {
-                  void Promise.resolve(
-                    onRequestAgentImprovement({
-                      additionalNotes: '',
-                      startDirectory: defaultImproveStartDirectory || null,
-                    })
-                  ).catch(() => undefined);
-                }}
-                variant="secondary"
-                size="sm"
-                className="min-w-[110px]"
-              >
-                <span className="inline-flex items-center gap-2">
-                  <Sparkles size={16} />
-                  <span>Enhance</span>
-                </span>
-              </GradientButton>
+            {enhancementSummary ? (
+              <EnhancementSummaryCard
+                title={enhancementSummary.title ?? 'Enhancing Agent'}
+                name={enhancementSummary.name}
+                version={enhancementSummary.version}
+                description={enhancementSummary.description}
+                updatedAt={enhancementSummary.updatedAt}
+                recentVersion={enhancementSummary.recentVersion}
+                recentUpdateAt={enhancementSummary.recentUpdateAt}
+                className="w-full"
+              />
             ) : null}
-            {!hideActionButtons && (
-              <button
-                type="button"
-                onClick={onOpenExportDialog}
-                disabled={!canExport}
-                className={`inline-flex items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-800/40 px-3 py-2 text-xs font-semibold text-slate-200 transition-colors ${
-                  canExport
-                    ? 'hover:bg-slate-800/70 focus:outline-none focus:ring-2 focus:ring-blue-500/40'
-                    : 'opacity-40 cursor-not-allowed'
-                }`}
-              >
-                <Download size={16} />
-                <span className="hidden sm:inline">Export</span>
-              </button>
-            )}
           </div>
-          {enhancementSummary ? (
-            <EnhancementSummaryCard
-              title={enhancementSummary.title ?? 'Enhancing Agent'}
-              name={enhancementSummary.name}
-              version={enhancementSummary.version}
-              description={enhancementSummary.description}
-              updatedAt={enhancementSummary.updatedAt}
-              recentVersion={enhancementSummary.recentVersion}
-              recentUpdateAt={enhancementSummary.recentUpdateAt}
-              className="w-full"
-            />
-          ) : null}
-        </div>
+        ) : null}
       </div>
     </div>
   );

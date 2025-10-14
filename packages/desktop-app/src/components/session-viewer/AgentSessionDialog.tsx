@@ -845,6 +845,90 @@ const buildAgentImprovementPrompt = ({
   return sections.filter(Boolean).join('\n\n');
 };
 
+const extractMessageContent = (value: any): string => {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const joined = value
+      .map(entry => {
+        if (!entry) return '';
+        if (typeof entry === 'string') return entry;
+        if (typeof entry === 'object' && typeof entry.text === 'string') {
+          return entry.text;
+        }
+        if (typeof entry === 'object' && typeof entry.value === 'string') {
+          return entry.value;
+        }
+        return '';
+      })
+      .filter(Boolean)
+      .join('\n');
+    if (joined.trim().length > 0) {
+      return joined;
+    }
+  }
+  if (value && typeof value === 'object' && typeof value.text === 'string') {
+    return value.text;
+  }
+  return safePrettyJson(value);
+};
+
+const buildSessionEvaluationPrompt = (session: SessionConversation): string => {
+  const messages = Array.isArray(session.messages) ? session.messages : [];
+  const toolExecutions = Array.isArray(session.toolExecutions) ? session.toolExecutions : [];
+
+  const messageSnapshots = messages.slice(-12).map(message => ({
+    id: message.id,
+    role: message.role,
+    timestamp: formatDateIso(message.timestamp),
+    contentPreview: truncateText(extractMessageContent(message.content), 800),
+  }));
+
+  const toolSnapshots = toolExecutions.slice(-10).map(execution => ({
+    id: execution.id,
+    toolName: execution.toolName,
+    timestamp: formatDateIso(execution.timestamp),
+    isError: execution.isError,
+    approvalStatus:
+      execution.approvalStatus ??
+      (execution.requiresApproval ? 'pending' : execution.isError ? 'errored' : 'completed'),
+    arguments: execution.arguments,
+    resultPreview: truncateText(safePrettyJson(execution.result), 600),
+    metadata: execution.metadata ?? null,
+  }));
+
+  const failedTools = toolSnapshots.filter(entry => entry.isError);
+
+  const sessionMetadata = {
+    sessionId: session.id,
+    agentId: session.agentId,
+    title: session.title,
+    startedAt: formatDateIso(session.startTime),
+    lastActivity: formatDateIso(session.lastActivity),
+    totalMessages: messages.length,
+    totalToolExecutions: toolExecutions.length,
+    projectPath: session.metadata?.project ?? null,
+  };
+
+  const sections: Array<string | null> = [
+    'You are the Agent Evaluator. Review the recent agent session below, identify failure modes, and determine how the agent could improve its performance and safety.',
+    `Session metadata:\n${safePrettyJson(sessionMetadata)}`,
+    messageSnapshots.length > 0
+      ? `Recent message timeline:\n${safePrettyJson(messageSnapshots)}`
+      : null,
+    toolSnapshots.length > 0
+      ? `Tool execution summary:\n${safePrettyJson(toolSnapshots)}`
+      : null,
+    failedTools.length > 0
+      ? `Tool runs that failed or returned unexpected results:\n${safePrettyJson(failedTools)}`
+      : null,
+    'How could we have improved this session? Call out failing tools, gaps in reasoning, or missing guardrails. Provide actionable feedback and, when ready, submit your findings via the evaluation tooling (for example, `submit_evaluation`).',
+  ];
+
+  return sections.filter(Boolean).join('\n\n');
+};
+
 interface BuilderCatalogEntry<T> {
   id: string;
   name: string;
@@ -988,10 +1072,24 @@ function AgentQuickTestModal({
         const payload = event.data || {};
         const sessionKey = resolveStreamSessionId(payload);
         if (sessionKey) {
+          const streamId = getBrowserStreamId(sessionKey);
           clearLiveStream(sessionKey);
           markSessionActive(sessionKey, {
-            streamId: getBrowserStreamId(sessionKey),
+            streamId,
             lastActivity: Date.now(),
+          });
+          updateLiveStream(sessionKey, {
+            streamId,
+            title: BROWSER_STREAM_DEFAULT_LABEL,
+            media: {
+              kind: 'text',
+              text: 'Connecting to browser stream…',
+              label: BROWSER_STREAM_DEFAULT_LABEL,
+              format: 'plain',
+            },
+            updatedAt: Date.now(),
+            toolName: BROWSER_STREAM_DEFAULT_LABEL,
+            status: 'running',
           });
           lastStreamSessionIdRef.current = sessionKey;
         }
@@ -1572,6 +1670,14 @@ export function AgentSessionDialog({
   const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
   const [agentImprovementSession, setAgentImprovementSession] =
     useState<AgentImprovementSessionState | null>(null);
+  const [publishDialogOpen, setPublishDialogOpen] = useState(false);
+  const [publishAgentConfig, setPublishAgentConfig] = useState<AgentConfig | null>(null);
+  const [publishLoading, setPublishLoading] = useState(false);
+  const [agentEvaluationSession, setAgentEvaluationSession] = useState<{
+    isOpen: boolean;
+    initialMessage: string;
+    provider: Provider;
+  } | null>(null);
   const streamCleanupRef = useRef<(() => void) | null>(null);
   const cancelRequestedRef = useRef(false);
   const codexStreamBufferRef = useRef('');
@@ -2441,6 +2547,50 @@ export function AgentSessionDialog({
     setShowAgentTestModal(true);
   }, []);
 
+  const handleOpenPublishDialog = useCallback(async () => {
+    const activeSession = currentSession ?? persistedSessionRef.current;
+    if (!activeSession?.agentId) {
+      showError('This session is missing agent metadata, so publishing is unavailable.');
+      return;
+    }
+
+    setPublishLoading(true);
+    setPublishAgentConfig(null);
+    try {
+      const agentConfig = await api.call<AgentConfig>({
+        method: 'GET',
+        path: `/agents/${activeSession.agentId}`,
+      });
+      setPublishAgentConfig(agentConfig);
+      setPublishDialogOpen(true);
+    } catch (error) {
+      console.error('❌ [AgentSessionDialog] Failed to load agent for publish dialog:', error);
+      showError('Unable to load agent details for publishing. Please try again.');
+    } finally {
+      setPublishLoading(false);
+    }
+  }, [api, currentSession, showError]);
+
+  const handleClosePublishDialog = useCallback(() => {
+    setPublishDialogOpen(false);
+    setPublishAgentConfig(null);
+  }, []);
+
+  const handleLaunchEvaluationSession = useCallback(() => {
+    const activeSession = currentSession ?? persistedSessionRef.current;
+    if (!activeSession) {
+      showError('Session data is still loading. Try again once the session finishes initializing.');
+      return;
+    }
+
+    const evaluationPrompt = buildSessionEvaluationPrompt(activeSession);
+    setAgentEvaluationSession({
+      isOpen: true,
+      initialMessage: evaluationPrompt,
+      provider: selectedProvider,
+    });
+  }, [currentSession, selectedProvider, showError]);
+
   const handleRequestAgentImprovement = useCallback(
     async ({ additionalNotes, startDirectory }: ImprovementRequestOptions) => {
       const activeSession = currentSession ?? persistedSessionRef.current;
@@ -3236,10 +3386,24 @@ export function AgentSessionDialog({
             const payload = event.data || {};
             const sessionKey = resolveStreamSessionId(payload, trackedSessionId || sessionToUse);
             if (sessionKey) {
+              const streamId = getBrowserStreamId(sessionKey);
               clearLiveStream(sessionKey);
               markSessionActive(sessionKey, {
-                streamId: getBrowserStreamId(sessionKey),
+                streamId,
                 lastActivity: Date.now(),
+              });
+              updateLiveStream(sessionKey, {
+                streamId,
+                title: BROWSER_STREAM_DEFAULT_LABEL,
+                media: {
+                  kind: 'text',
+                  text: 'Connecting to browser stream…',
+                  label: BROWSER_STREAM_DEFAULT_LABEL,
+                  format: 'plain',
+                },
+                updatedAt: Date.now(),
+                toolName: BROWSER_STREAM_DEFAULT_LABEL,
+                status: 'running',
               });
             }
             setSessionStreamMedia(null);
@@ -5033,6 +5197,8 @@ export function AgentSessionDialog({
 
   const displayedSession = currentSession ?? persistedSessionRef.current;
   const displayedSessionId = displayedSession?.id || null;
+  const canPublishSession = Boolean(displayedSession?.agentId);
+  const canBuildEvaluation = Boolean(displayedSession?.agentId);
 
   const viewerDefaultStartDirectory = (() => {
     if (agent?.startDirectory && agent.startDirectory.trim().length > 0) {
