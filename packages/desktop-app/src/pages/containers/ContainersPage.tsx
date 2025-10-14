@@ -255,7 +255,7 @@ export function ContainersPage() {
       return;
     }
     const request = pendingProfileNavigation;
-    if (!request || request.type !== 'containers') {
+    if (!request || request.type !== 'container') {
       return;
     }
 

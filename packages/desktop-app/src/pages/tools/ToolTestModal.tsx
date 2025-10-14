@@ -15,7 +15,7 @@ interface BrowserProfile {
   isActive: boolean;
 }
 
-interface TerminalProfile {
+interface ContainerProfile {
   id: string;
   name: string;
   description: string;
@@ -30,19 +30,19 @@ interface ToolTestModalProps {
     tool: MCPTool,
     parameters: Record<string, any>,
     browserProfileId?: string,
-    terminalProfileId?: string,
+    containerProfileId?: string,
     sessionId?: string
   ) => Promise<any>;
   chatId?: string; // Optional chat context for variable substitution
-  hideBrowserAndTerminalProfiles?: boolean; // Hide browser/terminal profiles for agent-based testing
+  hideBrowserAndContainerProfiles?: boolean; // Hide browser/container profiles for agent-based testing
 }
 
 const DEFAULT_BROWSER_PROFILE_ID = 'browser-profile-no-sandbox';
 
 let cachedBrowserProfiles: BrowserProfile[] | null = null;
 let browserProfilesPromise: Promise<BrowserProfile[]> | null = null;
-let cachedTerminalProfiles: TerminalProfile[] | null = null;
-let terminalProfilesPromise: Promise<TerminalProfile[]> | null = null;
+let cachedContainerProfiles: ContainerProfile[] | null = null;
+let containerProfilesPromise: Promise<ContainerProfile[]> | null = null;
 
 async function requestBrowserProfiles(): Promise<BrowserProfile[]> {
   if (cachedBrowserProfiles) {
@@ -68,28 +68,28 @@ async function requestBrowserProfiles(): Promise<BrowserProfile[]> {
   return browserProfilesPromise;
 }
 
-async function requestTerminalProfiles(): Promise<TerminalProfile[]> {
-  if (cachedTerminalProfiles) {
-    return cachedTerminalProfiles;
+async function requestContainerProfiles(): Promise<ContainerProfile[]> {
+  if (cachedContainerProfiles) {
+    return cachedContainerProfiles;
   }
 
-  if (!terminalProfilesPromise) {
-    terminalProfilesPromise = api
+  if (!containerProfilesPromise) {
+    containerProfilesPromise = api
       .call({
         method: 'GET',
         path: '/terminals/profiles',
       })
       .then(response => {
-        const profiles: TerminalProfile[] = response?.profiles || [];
-        cachedTerminalProfiles = profiles;
+        const profiles: ContainerProfile[] = response?.profiles || [];
+        cachedContainerProfiles = profiles;
         return profiles;
       })
       .finally(() => {
-        terminalProfilesPromise = null;
+        containerProfilesPromise = null;
       });
   }
 
-  return terminalProfilesPromise;
+  return containerProfilesPromise;
 }
 
 export function ToolTestModal({
@@ -97,23 +97,23 @@ export function ToolTestModal({
   isOpen,
   onClose,
   onExecuteTool,
-  hideBrowserAndTerminalProfiles = false,
+  hideBrowserAndContainerProfiles = false,
 }: ToolTestModalProps) {
   const [parameters, setParameters] = useState<Record<string, any>>({});
   const [result, setResult] = useState<any>(null);
   const [isExecuting, setIsExecuting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
-  const [terminalProfiles, setTerminalProfiles] = useState<TerminalProfile[]>([]);
+  const [containerProfiles, setContainerProfiles] = useState<ContainerProfile[]>([]);
   const [selectedBrowserProfile, setSelectedBrowserProfile] = useState<string>('');
-  const [selectedTerminalProfile, setSelectedTerminalProfile] = useState<string>('');
+  const [selectedContainerProfile, setSelectedContainerProfile] = useState<string>('');
   const [loadingProfiles, setLoadingProfiles] = useState(false);
   const [renderAsMarkdown, setRenderAsMarkdown] = useState(true);
   const [sessionId, setSessionId] = useState<string>('');
   const isMountedRef = useRef(false);
 
   const isBrowserTool = tool ? isToolBrowserRelated(tool) : false;
-  const isTerminalTool = tool ? isToolTerminalRelated(tool) : false;
+  const isContainerTool = tool ? isToolContainerRelated(tool) : false;
 
   const selectDefaultBrowserProfileId = useCallback((profiles: BrowserProfile[]): string => {
     if (!profiles || profiles.length === 0) {
@@ -124,12 +124,12 @@ export function ToolTestModal({
     return preferred?.id ?? active?.id ?? profiles[0].id;
   }, []);
 
-  // Load browser and terminal profiles
+  // Load browser and container profiles
   useEffect(() => {
     if (isOpen) {
-      void loadProfiles(isBrowserTool, isTerminalTool);
+      void loadProfiles(isBrowserTool, isContainerTool);
     }
-  }, [isOpen, isBrowserTool, isTerminalTool]);
+  }, [isOpen, isBrowserTool, isContainerTool]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -147,26 +147,26 @@ export function ToolTestModal({
   }, [isBrowserTool]);
 
   useEffect(() => {
-    if (isTerminalTool && !cachedTerminalProfiles && !terminalProfilesPromise) {
-      void requestTerminalProfiles().catch(error => {
-        console.error('Failed to prefetch terminal profiles:', error);
+    if (isContainerTool && !cachedContainerProfiles && !containerProfilesPromise) {
+      void requestContainerProfiles().catch(error => {
+        console.error('Failed to prefetch container profiles:', error);
       });
     }
-  }, [isTerminalTool]);
+  }, [isContainerTool]);
 
-  const loadProfiles = async (loadBrowserProfiles: boolean, loadTerminalProfiles: boolean) => {
-    if (!loadBrowserProfiles && !loadTerminalProfiles) {
+  const loadProfiles = async (loadBrowserProfiles: boolean, loadContainerProfiles: boolean) => {
+    if (!loadBrowserProfiles && !loadContainerProfiles) {
       setBrowserProfiles([]);
       setSelectedBrowserProfile('');
-      setTerminalProfiles([]);
-      setSelectedTerminalProfile('');
+      setContainerProfiles([]);
+      setSelectedContainerProfile('');
       setLoadingProfiles(false);
       return;
     }
 
     const needsNetworkFetch =
       (loadBrowserProfiles && !cachedBrowserProfiles) ||
-      (loadTerminalProfiles && !cachedTerminalProfiles);
+      (loadContainerProfiles && !cachedContainerProfiles);
     setLoadingProfiles(needsNetworkFetch);
 
     if (loadBrowserProfiles && cachedBrowserProfiles) {
@@ -177,14 +177,15 @@ export function ToolTestModal({
       setSelectedBrowserProfile('');
     }
 
-    if (loadTerminalProfiles && cachedTerminalProfiles) {
-      setTerminalProfiles(cachedTerminalProfiles);
-      const activeTerminal = cachedTerminalProfiles.find(profile => profile.isActive);
-      const fallbackTerminal = activeTerminal || (cachedTerminalProfiles.length === 1 ? cachedTerminalProfiles[0] : undefined);
-      setSelectedTerminalProfile(fallbackTerminal?.id ?? '');
-    } else if (!loadTerminalProfiles) {
-      setTerminalProfiles([]);
-      setSelectedTerminalProfile('');
+    if (loadContainerProfiles && cachedContainerProfiles) {
+      setContainerProfiles(cachedContainerProfiles);
+      const activeContainer = cachedContainerProfiles.find(profile => profile.isActive);
+      const fallbackContainer =
+        activeContainer || (cachedContainerProfiles.length === 1 ? cachedContainerProfiles[0] : undefined);
+      setSelectedContainerProfile(fallbackContainer?.id ?? '');
+    } else if (!loadContainerProfiles) {
+      setContainerProfiles([]);
+      setSelectedContainerProfile('');
     }
 
     try {
@@ -198,16 +199,16 @@ export function ToolTestModal({
         setSelectedBrowserProfile(selectDefaultBrowserProfileId(profiles));
       }
 
-      if (loadTerminalProfiles && !cachedTerminalProfiles) {
-        const profiles = await requestTerminalProfiles();
+      if (loadContainerProfiles && !cachedContainerProfiles) {
+        const profiles = await requestContainerProfiles();
         if (!isMountedRef.current) {
           return;
         }
-        cachedTerminalProfiles = profiles;
-        setTerminalProfiles(profiles);
-        const activeTerminal = profiles.find(profile => profile.isActive);
-        const fallbackTerminal = activeTerminal || (profiles.length === 1 ? profiles[0] : undefined);
-        setSelectedTerminalProfile(fallbackTerminal?.id ?? '');
+        cachedContainerProfiles = profiles;
+        setContainerProfiles(profiles);
+        const activeContainer = profiles.find(profile => profile.isActive);
+        const fallbackContainer = activeContainer || (profiles.length === 1 ? profiles[0] : undefined);
+        setSelectedContainerProfile(fallbackContainer?.id ?? '');
       }
     } catch (err) {
       console.error('Failed to load profiles:', err);
@@ -282,14 +283,14 @@ export function ToolTestModal({
       const exampleParams = getExampleParameters(tool);
       const { sanitizedParams, extractedSessionId } = extractSessionIdFromParameters(exampleParams);
       const defaultSessionId =
-        extractedSessionId || (isBrowserTool || isTerminalTool ? 'default' : '');
+        extractedSessionId || (isBrowserTool || isContainerTool ? 'default' : '');
 
       setParameters(sanitizedParams);
       setSessionId(defaultSessionId);
       setResult(null);
       setError(null);
     }
-  }, [tool, isOpen, isBrowserTool, isTerminalTool]);
+  }, [tool, isOpen, isBrowserTool, isContainerTool]);
 
   function isToolBrowserRelated(target: MCPTool): boolean {
     const providerId = (target.providerId || '').toLowerCase();
@@ -313,16 +314,21 @@ export function ToolTestModal({
     return false;
   }
 
-  function isToolTerminalRelated(target: MCPTool): boolean {
+  function isToolContainerRelated(target: MCPTool): boolean {
     const providerId = (target.providerId || '').toLowerCase();
+    const categories = (target.categories || []).map(category => category.toLowerCase());
 
-    // Only match tools from the actual terminal provider
-    // Don't match terminal-builder or other providers that just have "terminal" in the name
-    if (providerId === 'terminal') {
+    // Match tools from the container or terminal providers
+    if (providerId.includes('terminal') || providerId.includes('container')) {
       return true;
     }
 
-    // Custom/MCP tools support terminal profiles
+    // Check categories for container/terminal semantics
+    if (categories.some(category => category.includes('terminal') || category.includes('container'))) {
+      return true;
+    }
+
+    // Custom/MCP tools support container profiles
     if (isCustomTool(target)) {
       return true;
     }
@@ -334,7 +340,14 @@ export function ToolTestModal({
     const providerId = (target.providerId || '').toLowerCase();
 
     // First-party providers (these are not custom)
-    const firstPartyProviders = ['terminal', 'browser', '1p-tools', 'terminalbrowser'];
+    const firstPartyProviders = [
+      'terminal',
+      'container',
+      'browser',
+      '1p-tools',
+      'terminalbrowser',
+      'container-builder',
+    ];
 
     // If it's not a first-party provider, it's a custom/MCP tool
     if (!firstPartyProviders.includes(providerId)) {
@@ -360,7 +373,7 @@ export function ToolTestModal({
         tool,
         preparedParameters,
         isBrowserTool ? selectedBrowserProfile || undefined : undefined,
-        isTerminalTool ? selectedTerminalProfile || undefined : undefined,
+        isContainerTool ? selectedContainerProfile || undefined : undefined,
         sessionId || undefined
       );
       setResult(result);
@@ -442,7 +455,7 @@ export function ToolTestModal({
   };
 
   const shouldShowSecuritySection =
-    !hideBrowserAndTerminalProfiles && (isBrowserTool || isTerminalTool);
+    !hideBrowserAndContainerProfiles && (isBrowserTool || isContainerTool);
 
   return ReactDOM.createPortal(
     <div
@@ -575,29 +588,29 @@ export function ToolTestModal({
                           </div>
                         )}
 
-                        {isTerminalTool && (
+                        {isContainerTool && (
                           <div>
                             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                               <Terminal size={16} className="inline mr-1" />
-                              Terminal Profile
+                              Container Profile
                             </label>
                             <select
-                              value={selectedTerminalProfile}
-                              onChange={e => setSelectedTerminalProfile(e.target.value)}
+                              value={selectedContainerProfile}
+                              onChange={e => setSelectedContainerProfile(e.target.value)}
                               className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
                               disabled={loadingProfiles}
                             >
-                              <option value="">No terminal profile</option>
-                              {terminalProfiles.map(profile => (
+                              <option value="">No container profile</option>
+                              {containerProfiles.map(profile => (
                                 <option key={profile.id} value={profile.id}>
                                   {profile.name} {profile.isActive ? '(Active)' : ''}
                                 </option>
                               ))}
                             </select>
-                            {selectedTerminalProfile && (
+                            {selectedContainerProfile && (
                               <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
                                 {
-                                  terminalProfiles.find(p => p.id === selectedTerminalProfile)
+                                  containerProfiles.find(p => p.id === selectedContainerProfile)
                                     ?.description
                                 }
                               </p>

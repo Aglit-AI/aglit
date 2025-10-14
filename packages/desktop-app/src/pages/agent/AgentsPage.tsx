@@ -1659,7 +1659,7 @@ export function AgentsPage() {
       tool: MCPTool,
       parameters: Record<string, any>,
       browserProfileId?: string,
-      terminalProfileId?: string
+      containerProfileId?: string
     ) => {
       try {
         const agentId = current?.id || 'default';
@@ -1672,10 +1672,10 @@ export function AgentsPage() {
         };
 
         // Add profile information if provided
-        if (browserProfileId || terminalProfileId) {
+        if (browserProfileId || containerProfileId) {
           body.profiles = {};
           if (browserProfileId) body.profiles.browser = browserProfileId;
-          if (terminalProfileId) body.profiles.terminal = terminalProfileId;
+          if (containerProfileId) body.profiles.terminal = containerProfileId;
         }
 
         const result = await api.call({
@@ -2179,7 +2179,7 @@ export function AgentsPage() {
         isOpen={toolTestModalState.isOpen}
         onClose={closeToolTestModal}
         onExecuteTool={handleExecuteTool}
-        hideBrowserAndTerminalProfiles={true}
+        hideBrowserAndContainerProfiles={true}
       />
     </div>
   );

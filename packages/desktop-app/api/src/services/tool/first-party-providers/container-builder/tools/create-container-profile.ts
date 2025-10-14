@@ -1,41 +1,41 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import {
-  CreateTerminalProfileRequest,
-  TerminalSecuritySettings,
+  CreateTerminalProfileRequest as CreateContainerProfileRequest,
+  TerminalSecuritySettings as ContainerSecuritySettings,
 } from '../../../../profile/terminal-profile-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { BaseTerminalBuilderTool } from '../base-terminal-builder-tool';
+import { BaseContainerBuilderTool } from '../base-container-builder-tool';
 
 interface CreateArgs {
   name: string;
   description?: string;
-  securitySettings?: TerminalSecuritySettings;
+  securitySettings?: ContainerSecuritySettings;
   settings?: Record<string, any>;
 }
 
-export class CreateTerminalProfileTool extends BaseTerminalBuilderTool {
+export class CreateContainerProfileTool extends BaseContainerBuilderTool {
   get id(): string {
-    return '1p_terminal_builder_create_terminal_profile';
+    return '1p_container_builder_create_container_profile';
   }
 
   get name(): string {
-    return 'Create Terminal Profile';
+    return 'Create Container Profile';
   }
 
   get description(): string {
-    return 'Create a new terminal sandbox profile with optional command and filesystem restrictions.';
+    return 'Create a new container sandbox profile with optional command and filesystem restrictions.';
   }
 
   get shortDescription(): string {
-    return 'Create terminal profile';
+    return 'Create container profile';
   }
 
   get categories(): string[] {
-    return ['Profiles', 'Terminal'];
+    return ['Profiles', 'Container'];
   }
 
   get providerId(): string {
-    return 'terminal-builder';
+    return 'container-builder';
   }
 
   get autoExecute(): boolean {
@@ -49,7 +49,7 @@ export class CreateTerminalProfileTool extends BaseTerminalBuilderTool {
       properties: {
         name: {
           type: 'string',
-          description: 'Display name for the terminal profile'
+          description: 'Display name for the container profile'
         },
         description: {
           type: 'string',
@@ -57,7 +57,7 @@ export class CreateTerminalProfileTool extends BaseTerminalBuilderTool {
         },
         securitySettings: {
           type: 'object',
-          description: 'Terminal sandbox configuration',
+          description: 'Container sandbox configuration',
           properties: {
             shell: { type: 'string' },
             workingDirectory: { type: 'string' },
@@ -101,7 +101,7 @@ export class CreateTerminalProfileTool extends BaseTerminalBuilderTool {
       properties: {
         profile: {
           type: 'object',
-          description: 'Created terminal profile serialized with ISO timestamps'
+          description: 'Created container profile serialized with ISO timestamps'
         }
       },
       required: ['profile']
@@ -113,12 +113,12 @@ export class CreateTerminalProfileTool extends BaseTerminalBuilderTool {
     const { name, description, securitySettings, settings } = rawArgs as CreateArgs;
 
     if (!name || typeof name !== 'string' || !name.trim()) {
-      return this.createErrorResult('Name is required to create a terminal profile.');
+      return this.createErrorResult('Name is required to create a container profile.');
     }
 
     try {
       const service = this.ensureService();
-      const payload: CreateTerminalProfileRequest = {
+      const payload: CreateContainerProfileRequest = {
         name: name.trim(),
         description: description?.trim() || '',
         settings: {}
@@ -143,11 +143,11 @@ export class CreateTerminalProfileTool extends BaseTerminalBuilderTool {
 
       return this.createSuccessResult(
         { profile: serialized },
-        `Terminal profile created successfully. Current state:\n\n${JSON.stringify(serialized, null, 2)}`
+        `Container profile created successfully. Current state:\n\n${JSON.stringify(serialized, null, 2)}`
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Failed to create terminal profile: ${message}`);
+      return this.createErrorResult(`Failed to create container profile: ${message}`);
     }
   }
 }

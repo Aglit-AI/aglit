@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { AgentSecurityConfig, TerminalProfile } from '@aglit-ai/types';
+import { AgentSecurityConfig, TerminalProfile as ContainerProfile } from '@aglit-ai/types';
 import { Globe, Terminal } from 'lucide-react';
 
 import { GradientButton } from '../../../../components/GradientButton';
@@ -40,7 +40,7 @@ export function AgentSecurity({
   securityConfigOverride,
 }: AgentSecurityProps) {
   const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
-  const [terminalProfiles, setTerminalProfiles] = useState<TerminalProfile[]>([]);
+  const [containerProfiles, setContainerProfiles] = useState<ContainerProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // Guard clause for undefined agent
@@ -78,20 +78,20 @@ export function AgentSecurity({
         setBrowserProfiles([]);
       }
 
-      // Load terminal profiles
+      // Load container profiles
       try {
-        const terminalResponse = await api.call<{ profiles: any[] }>({
+        const containerResponse = await api.call<{ profiles: any[] }>({
           method: 'GET',
           path: '/terminals/profiles',
         });
-        setTerminalProfiles(terminalResponse.profiles || []);
-      } catch (terminalError: any) {
-        // Silently handle 404 - terminal profiles feature not implemented yet
-        if (terminalError?.message?.includes('404') || terminalError?.status === 404) {
-          setTerminalProfiles([]);
+        setContainerProfiles(containerResponse.profiles || []);
+      } catch (containerError: any) {
+        // Silently handle 404 - container profiles feature not implemented yet
+        if (containerError?.message?.includes('404') || containerError?.status === 404) {
+          setContainerProfiles([]);
         } else {
-          console.warn('Terminal profiles not available:', terminalError);
-          setTerminalProfiles([]);
+          console.warn('Container profiles not available:', containerError);
+          setContainerProfiles([]);
         }
       }
     } catch (err) {
@@ -110,7 +110,7 @@ export function AgentSecurity({
     onSecurityConfigChange(updatedConfig);
   };
 
-  const handleTerminalProfileChange = (profileId: string) => {
+  const handleContainerProfileChange = (profileId: string) => {
     const updatedConfig = {
       ...(effectiveSecurityConfig || {}),
       terminalProfileId: profileId || undefined,
@@ -184,38 +184,38 @@ export function AgentSecurity({
         )}
       </div>
 
-      {/* Terminal Profile Section */}
+      {/* Container Profile Section */}
       <div>
         <div className="flex items-center gap-2 mb-3">
           <Terminal className="w-4 h-4 text-green-500" />
           <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-            Terminal Profile
+            Container Profile
           </h3>
         </div>
         <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
-          Select which terminal profile to use for command execution
+          Select which containerized profile to use for command execution
         </p>
         <select
           value={
             effectiveSecurityConfig?.terminalProfileId ??
-            terminalProfiles.find(profile => profile.id === 'terminal-profile-no-sandbox')?.id ??
-            terminalProfiles[0]?.id ??
+            containerProfiles.find(profile => profile.id === 'terminal-profile-no-sandbox')?.id ??
+            containerProfiles[0]?.id ??
             ''
           }
-          onChange={e => handleTerminalProfileChange(e.target.value)}
+          onChange={e => handleContainerProfileChange(e.target.value)}
           className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-          disabled={disabled || terminalProfiles.length === 0}
+          disabled={disabled || containerProfiles.length === 0}
         >
-          {terminalProfiles.map(profile => (
+          {containerProfiles.map(profile => (
             <option key={profile.id} value={profile.id}>
               {profile.name}
               {profile.description ? ` • ${profile.description}` : ''}
             </option>
           ))}
         </select>
-        {terminalProfiles.length === 0 && (
+        {containerProfiles.length === 0 && (
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
-            No terminal profiles available. Create one in the Terminal page.
+            No container profiles available. Create one in the Container page.
           </p>
         )}
       </div>

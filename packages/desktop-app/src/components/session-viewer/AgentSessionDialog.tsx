@@ -2380,7 +2380,7 @@ export function AgentSessionDialog({
       tool: MCPTool,
       parameters: Record<string, any>,
       browserProfileId?: string,
-      terminalProfileId?: string,
+      containerProfileId?: string,
       sessionId?: string
     ) => {
       try {
@@ -2411,10 +2411,10 @@ export function AgentSessionDialog({
           }
         }
 
-        if (browserProfileId || terminalProfileId) {
+        if (browserProfileId || containerProfileId) {
           body.profiles = {};
           if (browserProfileId) body.profiles.browser = browserProfileId;
-          if (terminalProfileId) body.profiles.terminal = terminalProfileId;
+          if (containerProfileId) body.profiles.terminal = containerProfileId;
         }
 
         return await api.call({
