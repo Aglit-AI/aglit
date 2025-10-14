@@ -39,7 +39,13 @@ interface ActiveSessionEntry extends Omit<ActiveSessionMetadata, 'pausedAction'>
 
 type LiveStreamMedia =
   | {
-      kind: 'image' | 'video';
+      kind: 'image';
+      src: string;
+      mimeType: string;
+      label?: string | null;
+    }
+  | {
+      kind: 'video';
       src: string;
       mimeType: string;
       label?: string | null;
@@ -58,7 +64,7 @@ interface LiveStreamEntry {
   updatedAt?: number;
   toolName?: string | null;
   format?: string;
-  status?: 'running' | 'ended' | 'error';
+  status?: 'running' | 'ended' | 'completed' | 'error';
 }
 
 type SessionLiveStreamMap = Record<string, LiveStreamEntry>;

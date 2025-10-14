@@ -2,7 +2,7 @@ import { Fragment, forwardRef, memo, useEffect, useRef, useState } from 'react';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 import type { ItemProps } from 'react-virtuoso';
 
-import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
+import type { SessionConversation, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { Bot, ChevronDown, ChevronUp, MessageCircle, Wrench } from 'lucide-react';
 
 import MarkdownRenderer from '../MarkdownRenderer';
@@ -95,7 +95,7 @@ interface SessionViewerTimelineProps {
   expandedArgs: Set<number>;
   onToggleToolExpanded: (index: number) => void;
   onToggleArgsExpanded: (index: number) => void;
-  pendingToolApproval: ToolExecutionRecord | null;
+  pendingToolApproval: SessionPausedAction | null;
   onApproveTool?: (executionId: string, payload?: unknown) => Promise<void>;
   onRejectTool?: (executionId: string) => Promise<void>;
   formatTimestamp: (date: Date) => string;
@@ -717,7 +717,20 @@ export function SessionViewerTimeline({
     const toolContentItems = getToolResultContentItems(rawResultData);
     const previewContentItems =
       toolContentItems.length > 0
-        ? [toolContentItems[toolContentItems.length - 1]]
+        ? (() => {
+            for (let i = toolContentItems.length - 1; i >= 0; i -= 1) {
+              const candidate = toolContentItems[i];
+              if (
+                candidate &&
+                typeof candidate === 'object' &&
+                candidate.type &&
+                candidate.type !== 'text'
+              ) {
+                return [candidate];
+              }
+            }
+            return [toolContentItems[toolContentItems.length - 1]];
+          })()
         : toolContentItems;
     const resultPreview = previewText;
     const previewBrowserItems = previewContentItems.filter(

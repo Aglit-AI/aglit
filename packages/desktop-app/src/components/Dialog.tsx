@@ -10,6 +10,7 @@ interface DialogProps {
   children: React.ReactNode;
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl' | '5xl' | '6xl' | '7xl';
   showCloseButton?: boolean;
+  className?: string;
 }
 
 export function Dialog({
@@ -19,6 +20,7 @@ export function Dialog({
   children,
   maxWidth = 'md',
   showCloseButton = true,
+  className,
 }: DialogProps) {
   // Handle escape key
   React.useEffect(() => {
@@ -78,7 +80,7 @@ export function Dialog({
       )}
 
       <div
-        className={`relative w-full max-h-[95vh] sm:max-h-[90vh] flex flex-col bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden ${maxWidthClass}`}
+        className={`relative w-full max-h-[95vh] sm:max-h-[90vh] flex flex-col bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden ${maxWidthClass} ${className || ''}`.trim()}
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}

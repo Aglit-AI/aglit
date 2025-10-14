@@ -25,7 +25,6 @@ interface SessionViewerHeaderProps {
   canExport: boolean;
   formatTimestamp: (date: Date) => string;
   hideActionButtons: boolean;
-  showImproveAgentButton: boolean;
   isDefaultAgent: boolean;
   onRequestAgentImprovement?: (options: {
     additionalNotes: string;
@@ -49,14 +48,8 @@ interface SessionViewerHeaderProps {
   };
   onNavigateToSecurityProfile?: (type: 'browser' | 'container', profileId: string) => void;
   onPublishSession?: () => void;
-  onEvaluateSession?: () => void;
   publishDisabled?: boolean;
   publishLoading?: boolean;
-  evaluateDisabled?: boolean;
-  evaluateLoading?: boolean;
-  onCreateToolFromSession?: (session: SessionConversation) => void;
-  createToolDisabled?: boolean;
-  createToolLoading?: boolean;
   variant?: 'default' | 'compact';
 }
 
@@ -69,10 +62,9 @@ export function SessionViewerHeader({
   canExport,
   formatTimestamp,
   hideActionButtons,
-  showImproveAgentButton,
   isDefaultAgent,
-  onRequestAgentImprovement,
-  defaultImproveStartDirectory,
+  onRequestAgentImprovement: _onRequestAgentImprovement,
+  defaultImproveStartDirectory: _defaultImproveStartDirectory,
   enhancementSummary,
   getProviderIcon: _getProviderIcon,
   agentPicture,
@@ -81,16 +73,12 @@ export function SessionViewerHeader({
   securityProfiles,
   onNavigateToSecurityProfile: _onNavigateToSecurityProfile,
   onPublishSession,
-  onEvaluateSession,
   publishDisabled = false,
   publishLoading = false,
-  evaluateDisabled = false,
-  evaluateLoading = false,
-  onCreateToolFromSession,
-  createToolDisabled = false,
-  createToolLoading = false,
   variant = 'default',
 }: SessionViewerHeaderProps) {
+  void _onRequestAgentImprovement;
+  void _defaultImproveStartDirectory;
   const agentInitials = useMemo(() => {
     return (session.agentName || 'Agent')
       .split(' ')
@@ -109,6 +97,36 @@ export function SessionViewerHeader({
 
   void _getProviderIcon;
   void _onNavigateToSecurityProfile;
+
+  const isCompactVariant = variant === 'compact';
+
+  if (isCompactVariant) {
+    const agentDisplay = session.agentName || session.title || 'Session';
+    return (
+      <div className="px-4 py-3 border-b border-slate-700 flex-shrink-0 bg-slate-900/70">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[11px] uppercase tracking-wide text-slate-500">Chatting with</p>
+            <h2 className="text-base sm:text-lg font-semibold text-white truncate">
+              {agentDisplay}
+            </h2>
+          </div>
+          {agentPicture ? (
+            <img
+              src={agentPicture}
+              alt={agentDisplay}
+              className="h-8 w-8 rounded-xl object-cover border border-blue-400/30"
+              loading="lazy"
+            />
+          ) : (
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-cyan-500/20 text-sm font-semibold text-cyan-100 border border-cyan-400/40">
+              {agentInitials}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   const browserDisplay =
     securityProfiles?.browser?.name ||
@@ -178,21 +196,16 @@ export function SessionViewerHeader({
     </button>
   );
 
-  const metaRow =
-    variant === 'compact'
-      ? null
-      : (
-          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-slate-400">
-            <div className="flex items-center gap-2">
-              {agentButton}
-              {agentVersion !== null ? (
-                <span className="text-slate-300">v{agentVersion}</span>
-              ) : null}
-            </div>
-            <span className="text-slate-600">•</span>
-            <span>{formatTimestamp(session.startTime)}</span>
-          </div>
-        );
+  const metaRow = (
+    <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-slate-400">
+      <div className="flex items-center gap-2">
+        {agentButton}
+        {agentVersion !== null ? <span className="text-slate-300">v{agentVersion}</span> : null}
+      </div>
+      <span className="text-slate-600">•</span>
+      <span>{formatTimestamp(session.startTime)}</span>
+    </div>
+  );
 
   const renderDownloadButton =
     !hideActionButtons && onOpenExportDialog
@@ -213,39 +226,23 @@ export function SessionViewerHeader({
         )
       : null;
 
-  const renderActionButtons =
-    !hideActionButtons &&
-    (onPublishSession ||
-      onEvaluateSession ||
-      onCreateToolFromSession ||
-      (showImproveAgentButton && !isDefaultAgent && onRequestAgentImprovement));
+  const renderActionButtons = !hideActionButtons && onPublishSession;
 
-  const headerTitle =
-    variant === 'compact'
-      ? session.agentName || session.title || 'Session'
-      : session.title || 'Session';
+  const headerTitle = session.title || 'Session';
 
   return (
-    <div
-      className={`px-4 py-3 sm:px-6 sm:py-4 border-b border-slate-700 flex-shrink-0 ${
-        variant === 'compact' ? 'bg-slate-900/70' : ''
-      }`}
-    >
+    <div className="px-4 py-3 sm:px-6 sm:py-4 border-b border-slate-700 flex-shrink-0">
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <h2
-              className={`${
-                variant === 'compact'
-                  ? 'text-base sm:text-lg font-semibold text-white'
-                  : 'text-lg font-semibold text-white'
-              } truncate`}
+              className="text-lg font-semibold text-white truncate"
             >
               {headerTitle}
             </h2>
-            {variant === 'compact' ? null : renderDownloadButton}
+            {renderDownloadButton}
           </div>
-          {variant !== 'compact' && renderActionButtons ? (
+          {renderActionButtons ? (
             <div className="flex items-center gap-2 ml-auto">
               {onPublishSession ? (
                 <GradientButton
@@ -256,44 +253,6 @@ export function SessionViewerHeader({
                   className="py-2.5 px-4"
                 >
                   {publishLoading ? 'Opening…' : 'Publish'}
-                </GradientButton>
-              ) : null}
-              {onCreateToolFromSession ? (
-                <GradientButton
-                  onClick={() => onCreateToolFromSession(session)}
-                  disabled={createToolDisabled || createToolLoading}
-                  variant="secondary"
-                  size="md"
-                  className="py-2.5 px-4"
-                >
-                  {createToolLoading ? 'Creating…' : 'Create Tool'}
-                </GradientButton>
-              ) : null}
-              {onEvaluateSession ? (
-                <GradientButton
-                  onClick={onEvaluateSession}
-                  disabled={evaluateDisabled || evaluateLoading}
-                  variant="secondary"
-                  size="md"
-                  className="py-2.5 px-4"
-                >
-                  {evaluateLoading ? 'Evaluating…' : 'Evaluate'}
-                </GradientButton>
-              ) : showImproveAgentButton && !isDefaultAgent && onRequestAgentImprovement ? (
-                <GradientButton
-                  onClick={() => {
-                    void Promise.resolve(
-                      onRequestAgentImprovement({
-                        additionalNotes: '',
-                        startDirectory: defaultImproveStartDirectory || null,
-                      })
-                    ).catch(() => undefined);
-                  }}
-                  variant="secondary"
-                  size="md"
-                  className="py-2.5 px-4"
-                >
-                  Enhance
                 </GradientButton>
               ) : null}
             </div>

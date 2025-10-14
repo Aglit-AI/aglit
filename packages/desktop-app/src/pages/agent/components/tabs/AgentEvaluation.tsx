@@ -612,13 +612,18 @@ export function AgentEvaluation({
       return;
     }
 
-    const examplePhrases = Array.isArray(agent.examplePhrases)
-      ? agent.examplePhrases
-          .map(phrase =>
-            typeof phrase === 'string' ? phrase.trim() : (phrase?.phrase || '').trim()
-          )
-          .filter(Boolean)
+    const examplePhraseCandidates = Array.isArray(agent.examplePhrases)
+      ? (agent.examplePhrases as Array<{ phrase?: string } | string>)
       : [];
+    const examplePhrases = examplePhraseCandidates
+      .map(phrase => {
+        if (typeof phrase === 'string') {
+          return phrase.trim();
+        }
+        const text = typeof phrase?.phrase === 'string' ? phrase.phrase : '';
+        return text.trim();
+      })
+      .filter(Boolean);
 
     const phrasesSection =
       examplePhrases.length > 0
@@ -1343,7 +1348,6 @@ export function AgentEvaluation({
           autoLaunch
           shouldPrefillInitialMessage={true}
           messagePlaceholder="Running automated evaluations for this agent."
-          showImproveAgentButton={false}
         />
       ) : null}
       {promptSetDialogOpen && activePromptSet ? (

@@ -1183,22 +1183,22 @@ export function AgentsPage() {
     setSaveStatus('saving');
     const selectedToolIds = enhancedTools
       .filter(t => selected[t.id])
-      .map(t => t.id);
+      .map(t => t.id as ToolName);
 
-    const namesSet = new Set<string>(selectedToolIds);
+    const namesSet = new Set<ToolName>(selectedToolIds);
 
     if (evaluationToolsEnabled) {
       EVALUATION_TOOL_IDS.forEach(toolId => {
-        namesSet.add(toolId);
+        namesSet.add(toolId as ToolName);
       });
     } else {
       EVALUATION_TOOL_IDS.forEach(toolId => {
-        namesSet.delete(toolId);
+        namesSet.delete(toolId as ToolName);
       });
     }
 
     const names = Array.from(namesSet);
-    setAgentTools(current.id, selectedToolIds as ToolName[]);
+    setAgentTools(current.id, selectedToolIds);
 
     try {
       selectedToolIds.forEach(toolId => {
@@ -1208,7 +1208,7 @@ export function AgentsPage() {
         }
       });
 
-      const contextToPersist: Partial<Record<string, AgentToolContext>> = {};
+      const contextToPersist: Partial<Record<ToolName, AgentToolContext>> = {};
 
       selectedToolIds.forEach(toolId => {
         const context = toolIdToAgentSpecificToolContext[toolId];

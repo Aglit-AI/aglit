@@ -1752,13 +1752,24 @@ export function ToolsPage() {
       const displayDescription =
         isSelected && formState ? formState.description : item.description;
 
-      const tags = Array.isArray(item.tags)
-        ? item.tags.map((tag, index) =>
-            typeof tag === 'string'
-              ? { id: `tag-${index}-${tag}`, name: tag }
-              : { id: tag.id ?? `tag-${index}-${tag.name}`, name: tag.name, color: tag.color }
-          )
-        : [];
+      const tags: Array<{ id: string; name: string; color?: string }> = [];
+      if (Array.isArray(item.tags)) {
+        (item.tags as Array<string | { id?: string; name?: string; color?: string }>).forEach(
+          (tag, index) => {
+            if (typeof tag === 'string') {
+              tags.push({ id: `tag-${index}-${tag}`, name: tag });
+              return;
+            }
+            if (tag && typeof tag === 'object') {
+              tags.push({
+                id: tag.id ?? `tag-${index}-${tag.name ?? 'tag'}`,
+                name: tag.name ?? '',
+                color: tag.color,
+              });
+            }
+          }
+        );
+      }
 
       return (
         <div
