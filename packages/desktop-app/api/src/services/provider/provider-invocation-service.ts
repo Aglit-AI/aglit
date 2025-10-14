@@ -502,6 +502,7 @@ export class ProviderInvocationService {
       request;
 
     return await this.withBridgeLock(sessionId, async () => {
+      console.log(`🚀 [ProviderInvocationService] Starting container invocation for ${sessionId} (provider ${provider})`);
   
       if (this.activeBridges.has(sessionId)) {
         try {
@@ -533,6 +534,7 @@ export class ProviderInvocationService {
       let stagedBridgePaths: McpBridgePaths | null = null;
   
       if (requiresBridge) {
+        console.log(`🔄 [ProviderInvocationService] Preparing MCP bridge assets for ${sessionId}`);
         if (this.activeBridges.has(sessionId)) {
           try {
             await this.cleanupPrewarmedResources(sessionId);
@@ -617,6 +619,7 @@ export class ProviderInvocationService {
   
         try {
           // Create terminal session with MCP bridge if needed
+        console.log(`🛠️ [ProviderInvocationService] Requesting container session for ${sessionId} (bridge=${requiresBridge})`);
           const result = await this.ensureTerminalContainerSession(
             {
               sessionId,
@@ -641,6 +644,7 @@ export class ProviderInvocationService {
           );
   
           const terminalSession = result.session;
+          console.log(`✅ [ProviderInvocationService] Container session ready for ${sessionId} (container ${terminalSession.containerSession?.containerId ?? "unknown"})`);
           bridgeHandle = result.bridgeHandle;
   
           const containerRuntime = terminalSession.containerSession?.runtime ?? requirement.runtime;
@@ -705,6 +709,7 @@ export class ProviderInvocationService {
                 }
               : {};
   
+          console.log(`📝 [ProviderInvocationService] Writing adapter config for ${sessionId} using ${provider}`);
           await adapter.writeConfigToContainer(containerRuntime, containerId, {
             agentId,
             sessionId,
@@ -885,6 +890,7 @@ export class ProviderInvocationService {
   
           const terminate = async (_signal?: NodeJS.Signals) => {};
   
+          console.log(`🚀 [ProviderInvocationService] Spawning container invocation for ${sessionId}`);
           const handle = this.spawnInvocation({
             provider,
             command: containerRuntime,
@@ -952,6 +958,7 @@ export class ProviderInvocationService {
         bridgeEnv: hostBridgeEnv,
       });
   
+      console.log(`🚀 [ProviderInvocationService] Spawning host invocation for ${sessionId}`);
       return this.spawnInvocation({
         provider,
         command: commandExecutable,
