@@ -740,23 +740,17 @@ export function SessionViewerDialog({
 
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
   const setCurrentView = usePageStore(state => state.setCurrentView);
-  const agentDetails = useAgentStore(
-    useMemo(
-      () =>
-        (state: ReturnType<typeof useAgentStore.getState>) => {
-          if (!session?.agentId) {
-            return { picture: null, version: null };
-          }
-          const agent = state.agents.find(item => item.id === session.agentId);
-          return {
-            picture: agent?.picture ?? null,
-            version: typeof agent?.version === 'number' ? agent.version : null,
-          };
-        },
-      [session?.agentId]
-    ),
-    shallow
-  );
+  const agents = useAgentStore(state => state.agents);
+  const agentDetails = useMemo(() => {
+    if (!session?.agentId) {
+      return { picture: null, version: null };
+    }
+    const agent = agents.find(item => item.id === session.agentId);
+    return {
+      picture: agent?.picture ?? null,
+      version: typeof agent?.version === 'number' ? agent.version : null,
+    };
+  }, [agents, session?.agentId]);
 
   const handleAgentClick = useCallback(() => {
     if (!session?.agentId) {
@@ -879,9 +873,9 @@ export function SessionViewerDialog({
           <X className="h-5 w-5 sm:h-6 sm:w-6 text-slate-300" />
         </button>
 
-        <div className="relative w-[96vw] max-w-6xl h-[80vh] max-h-[80vh] overflow-hidden rounded-2xl">
+        <div className="relative w-[98vw] max-w-7xl h-[80vh] max-h-[80vh] overflow-hidden rounded-2xl">
           <div className="flex h-full w-full flex-col gap-3 overflow-y-auto lg:flex-row lg:items-stretch lg:justify-center lg:overflow-hidden">
-            <div className="flex w-full min-h-0 lg:w-[80%] lg:min-w-0 lg:max-w-[calc(0.8*96vw)]">
+            <div className="flex w-full min-h-0 lg:w-[82%] lg:min-w-0 lg:max-w-[calc(0.82*98vw)]">
               <div className="rounded-2xl border border-slate-700 bg-slate-900/90 shadow-2xl flex flex-1 min-h-0 flex-col overflow-hidden">
                 <SessionViewerHeader
                   session={session}

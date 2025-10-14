@@ -115,8 +115,6 @@ export function SessionViewerHeader({
         <div className="flex-1 min-w-0">
           <h2 className="text-xl font-semibold text-white truncate">{session.title}</h2>
           <div className="mt-1 text-xs text-slate-500 flex flex-wrap items-center gap-2">
-            <span className="font-mono text-slate-400">Session ID: {session.id}</span>
-            <span>•</span>
             <span>{formatTimestamp(session.startTime)}</span>
           </div>
           <div className="flex items-center gap-2 mt-3 text-sm text-slate-400 flex-wrap">

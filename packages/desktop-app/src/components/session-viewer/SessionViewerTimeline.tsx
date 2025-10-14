@@ -355,7 +355,6 @@ const MessageItem = memo(
         </div>
       </div>
     );
-  }
   },
   (prev, next) => {
     if (prev.item === next.item && prev.session === next.session) {
