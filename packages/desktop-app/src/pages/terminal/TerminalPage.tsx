@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { SessionConversation, TerminalSecuritySettings } from '@aglit-ai/types';
-import { History, Info, RotateCcw, Shield, Sparkles, Terminal, Trash2 } from 'lucide-react';
+import { History, Info, RotateCcw, Shield, Terminal, Trash2 } from 'lucide-react';
 
 import {
   ActionConfig,
@@ -19,6 +19,8 @@ import { useToast } from '../../hooks/useToast';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
+import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
+import { createBuildAction } from '../../utils/buildAction';
 
 // Terminal Profile interface extending BaseListItem
 interface TerminalProfile extends BaseListItem {
@@ -215,6 +217,8 @@ export function TerminalPage() {
   const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
     useState<SessionConversation | null>(null);
   const preferredProviderRef = useRef<SessionProvider>('claude');
+  const pendingProfileNavigation = useProfileNavigationStore(state => state.pendingRequest);
+  const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
   const toast = useToast();
 
   const loadProfiles = useCallback(async () => {
@@ -242,6 +246,19 @@ export function TerminalPage() {
   useEffect(() => {
     loadProfiles();
   }, [loadProfiles]);
+
+  useEffect(() => {
+    if (loading) {
+      return;
+    }
+    const request = pendingProfileNavigation;
+    if (!request || request.type !== 'terminal') {
+      return;
+    }
+
+    setSelectedProfileId(request.profileId);
+    consumeProfileNavigation();
+  }, [consumeProfileNavigation, loading, pendingProfileNavigation, profiles]);
 
   const handleQuickCreateProfile = useCallback(async () => {
     const baseName = 'New Terminal Profile';
@@ -734,11 +751,7 @@ export function TerminalPage() {
           loading: launchingProfiles.has(selectedProfile.id),
           onClick: () => handleLaunchProfile(selectedProfile.id),
         },
-        {
-          id: 'enhance',
-          label: 'Build',
-          variant: 'secondary',
-          icon: <Sparkles size={16} />,
+        createBuildAction({
           onClick: () => {
             void handleEnhanceProfile();
           },
@@ -754,7 +767,7 @@ export function TerminalPage() {
             { phrase: 'Allow git, npm, and vitest while keeping destructive commands blocked.' },
             { phrase: 'Document usage notes and validation steps for this sandbox.' },
           ],
-        },
+        }),
       ]
     : [];
 

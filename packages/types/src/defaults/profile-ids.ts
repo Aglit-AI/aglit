@@ -13,7 +13,6 @@ export type DefaultBrowserProfileId =
 
 export const DEFAULT_TERMINAL_PROFILE_IDS = {
   SESSION_SANDBOX: 'terminal-profile-session-sandboxed',
-  AGLIT_DEV: 'terminal-profile-aglit-dev',
   NO_SANDBOX: 'terminal-profile-no-sandbox',
   SESSION_HOME_READ_ONLY: 'terminal-profile-session-home-readonly',
 } as const;

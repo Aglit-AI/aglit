@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AgentToolContext } from '@aglit-ai/types';
 import { Filter, Search } from 'lucide-react';
 
+import { PROVIDER_NATIVE_TOOL_ID } from '../../../../constants/provider-native-tool';
 import { MCPTool } from '../../../../types/toolTypes';
 import { CategoryFilter } from './CategoryFilter';
 import { ToolCard } from './ToolCard';
@@ -257,22 +258,37 @@ export function AgentToolSelection({
             </div>
             <div className="flex-1 overflow-auto">
               <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {paginatedTools.map(tool => (
-                  <ToolCard
-                    key={tool.id}
-                    tool={tool}
-                    isSelected={selectedTools[tool.id]}
-                    toolContext={toolIdToAgentSpecificToolContext[tool.id]}
-                    showTestButtons={showTestButtons}
-                    onToggle={() => onToggleTool(tool.id)}
-                    onTestTool={() => handleTestTool(tool)}
-                    onConfigureTool={() => handleConfigureTool(tool)}
-                    onToolContextChange={context => onToolContextChange(tool.id, context)}
-                    getToolDisplayName={getToolDisplayName}
-                    isMandatory={SYSTEM_TOOLS.includes(tool.id) || SYSTEM_TOOLS.includes(tool.name)}
-                    disabled={disabled}
-                  />
-                ))}
+                {paginatedTools.map(tool => {
+                  const isProviderNativeTool = tool.id === PROVIDER_NATIVE_TOOL_ID;
+                  const showTestForTool = showTestButtons && !isProviderNativeTool;
+                  const showConfigureForTool = !isProviderNativeTool;
+
+                  return (
+                    <ToolCard
+                      key={tool.id}
+                      tool={tool}
+                      isSelected={selectedTools[tool.id]}
+                      toolContext={toolIdToAgentSpecificToolContext[tool.id]}
+                      showTestButtons={showTestForTool}
+                      showConfigureButton={showConfigureForTool}
+                      onToggle={() => onToggleTool(tool.id)}
+                      onTestTool={() => {
+                        if (!isProviderNativeTool) {
+                          void handleTestTool(tool);
+                        }
+                      }}
+                      onConfigureTool={() => {
+                        if (!isProviderNativeTool) {
+                          handleConfigureTool(tool);
+                        }
+                      }}
+                      onToolContextChange={context => onToolContextChange(tool.id, context)}
+                      getToolDisplayName={getToolDisplayName}
+                      isMandatory={SYSTEM_TOOLS.includes(tool.id) || SYSTEM_TOOLS.includes(tool.name)}
+                      disabled={disabled}
+                    />
+                  );
+                })}
               </div>
             </div>
 

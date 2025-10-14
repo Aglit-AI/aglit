@@ -3,6 +3,7 @@ import { container, inject, injectable } from 'tsyringe';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { BackgroundExecutionManager } from '../../../core/background-execution-manager';
 import { BrowserService } from '../../../core/browser-service';
+import { SessionManager } from '../../../core/session-manager';
 import { BrowserProfileService } from '../../../profile/browser-profile-service';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 import { ClickTool } from './tools/click';
@@ -20,6 +21,7 @@ import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
 import { SwitchTabTool } from './tools/switch-tab';
 import { TypeTool } from './tools/type';
+import { updateSessionProfiles } from '../../../utils/session-config-utils';
 
 @injectable()
 export class BrowserProvider {
@@ -30,7 +32,8 @@ export class BrowserProvider {
 
   constructor(
     @inject('BrowserService') private browserService: BrowserService,
-    @inject('BrowserProfileService') private browserProfileService: BrowserProfileService
+    @inject('BrowserProfileService') private browserProfileService: BrowserProfileService,
+    @inject('SessionManager') private sessionManager: SessionManager
   ) {
     this.backgroundManager = new BackgroundExecutionManager({
       defaultTimeout: 15000, // 15 seconds default for browser operations
@@ -165,6 +168,11 @@ export class BrowserProvider {
 
       // Get browser profile from agent configuration
       const browserProfileId = await this.getBrowserProfileFromAgent(context, toolArgs.browserProfileId);
+
+      if (browserProfileId && context.sessionId) {
+        const sessionPath = this.sessionManager.getSessionPath(context.agentId, context.sessionId);
+        await updateSessionProfiles(sessionPath, { browserProfileId });
+      }
 
       // Add agent context, session ID, and browser profile to args
       const toolArgsWithContext = {

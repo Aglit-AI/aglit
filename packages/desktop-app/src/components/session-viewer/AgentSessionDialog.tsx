@@ -72,8 +72,10 @@ type StreamMedia =
     };
 
 const BROWSER_STREAM_DEFAULT_LABEL = 'Browser';
+const TERMINAL_STREAM_DEFAULT_LABEL = 'Terminal';
 
 const getBrowserStreamId = (sessionId: string): string => `${sessionId}:browser-live`;
+const getTerminalStreamId = (sessionId: string): string => `${sessionId}:terminal-live`;
 
 const resolveStreamSessionId = (payload: any, fallback?: string | null): string | null => {
   if (payload && typeof payload === 'object') {
@@ -181,7 +183,74 @@ const decodeEscapedInput = (value: string): string =>
     .replace(/\\r/g, '\r')
     .replace(/\\x([0-9a-fA-F]{2})/g, (_: string, hex: string) =>
       String.fromCharCode(parseInt(hex, 16))
-    );
+    )
+    .replace(/[\u0000-\u001F\u007F]/g, char => {
+      const code = char.charCodeAt(0);
+      if (code === 0x0a || code === 0x0d || code === 0x09) {
+        return char;
+      }
+      if (code === 0x03) {
+        return '^C';
+      }
+      const caret = String.fromCharCode((code + 64) % 128);
+      return `^${caret}`;
+    });
+
+const extractCommandText = (payload: any): string => {
+  if (payload?.arguments) {
+    if (typeof payload.arguments.command === 'string') {
+      return payload.arguments.command;
+    }
+    if (typeof payload.arguments.text_to_be_typed === 'string') {
+      return decodeEscapedInput(payload.arguments.text_to_be_typed);
+    }
+  }
+  if (typeof payload?.command === 'string') {
+    return payload.command;
+  }
+  return '';
+};
+
+const stylizeFilesystemOutput = (command: string, text: string): string => {
+  const normalizedCommand = command.toLowerCase();
+  const shouldStyle =
+    normalizedCommand.includes('ls') ||
+    normalizedCommand.startsWith('dir') ||
+    normalizedCommand.includes('tree');
+  if (!shouldStyle) {
+    return text;
+  }
+
+  return text
+    .split('\n')
+    .map(line => {
+      if (!line.trim()) {
+        return line;
+      }
+      return line.replace(/\S+/g, token => {
+        if (token.includes('\u001b')) {
+          return token;
+        }
+        if (token === '.' || token === '..') {
+          return `${ANSI_DIM}${token}${ANSI_RESET}`;
+        }
+        if (token.endsWith('/') || token.endsWith('@')) {
+          return `${ANSI_DIR}${token}${ANSI_RESET}`;
+        }
+        if (token.endsWith('*')) {
+          return `${ANSI_EXEC}${token}${ANSI_RESET}`;
+        }
+        if (token.startsWith('.')) {
+          return `${ANSI_DOTFILE}${token}${ANSI_RESET}`;
+        }
+        if (!token.includes('.') && !token.includes(':') && token !== '-' && token !== '--') {
+          return `${ANSI_DIR}${token}${ANSI_RESET}`;
+        }
+        return token;
+      });
+    })
+    .join('\n');
+};
 
 const formatToolDisplayName = (toolName?: string | null): string => {
   if (!toolName) {
@@ -207,23 +276,23 @@ const COMMAND_KEYWORDS = [
   'exec',
   'execute',
   'python',
+  'ls',
+  'tree',
 ];
+
+const ANSI_RESET = '\u001b[0m';
+const ANSI_PROMPT = '\u001b[38;5;111m';
+const ANSI_DIM = '\u001b[38;5;242m';
+const ANSI_ERROR = '\u001b[38;5;203m';
+const ANSI_DIR = '\u001b[38;5;75m';
+const ANSI_DOTFILE = '\u001b[38;5;102m';
+const ANSI_EXEC = '\u001b[38;5;208m';
 
 const shouldStreamToolEvent = (
   toolName?: string | null,
   metadata?: Record<string, any> | null | undefined
 ): boolean => {
   const normalized = typeof toolName === 'string' ? toolName.toLowerCase() : '';
-  if (!normalized) {
-    return false;
-  }
-  if (normalized.includes('browser')) {
-    return false;
-  }
-  if (normalized.startsWith('mcp_')) {
-    return false;
-  }
-
   const sourceRaw =
     typeof metadata?.source === 'string'
       ? metadata.source.toLowerCase()
@@ -231,20 +300,33 @@ const shouldStreamToolEvent = (
         ? metadata.provider.toLowerCase()
         : '';
 
-  const hasCommandKeyword = COMMAND_KEYWORDS.some(keyword => normalized.includes(keyword));
+  const hasCommandKeyword = normalized
+    ? COMMAND_KEYWORDS.some(keyword => normalized.includes(keyword))
+    : false;
   const sourceHasCommandKeyword = sourceRaw
     ? COMMAND_KEYWORDS.some(keyword => sourceRaw.includes(keyword))
     : false;
+  const includesTerminalHint =
+    normalized.includes('terminal') ||
+    normalized.includes('shell') ||
+    normalized.includes('cli') ||
+    hasCommandKeyword;
+  const isFirstParty = normalized.startsWith('1p_');
+  const includesBrowser = normalized.includes('browser');
 
-  if (sourceRaw && sourceRaw.includes('mcp') && !sourceHasCommandKeyword) {
-    return false;
-  }
-
-  if (normalized.startsWith('1p_') || hasCommandKeyword || sourceHasCommandKeyword) {
+  if (isFirstParty || includesTerminalHint || sourceHasCommandKeyword || hasCommandKeyword) {
     return true;
   }
 
-  return false;
+  if (includesBrowser) {
+    return false;
+  }
+
+  if (sourceRaw && sourceRaw.includes('mcp')) {
+    return hasCommandKeyword || sourceHasCommandKeyword;
+  }
+
+  return Boolean(sourceRaw);
 };
 
 const summarizeArguments = (args: unknown): string | null => {
@@ -393,24 +475,47 @@ const appendToolStreamUpdate = ({
     (typeof payload.name === 'string' && payload.name) ||
     '';
 
-  const streamId = buildToolStreamId(sessionId, payload);
+  const canStream = shouldStreamToolEvent(toolName, payload.metadata);
+  const streamId = canStream ? getTerminalStreamId(sessionId) : buildToolStreamId(sessionId, payload);
   const storeState = useSessionStreamingStore.getState();
   const existing = storeState.liveStreams[sessionId]?.[streamId];
   const activeEntry = storeState.activeSessions[sessionId];
 
-  if (!shouldStreamToolEvent(toolName, payload.metadata) && !existing) {
+  if (canStream) {
+    const sessionStreams = storeState.liveStreams[sessionId];
+    if (sessionStreams) {
+      const staleStreamIds = Object.keys(sessionStreams).filter(
+        id => id.startsWith(`${sessionId}:tool:`) && id !== streamId
+      );
+      if (staleStreamIds.length > 0) {
+        const clearLiveStream = useSessionStreamingStore.getState().clearLiveStream;
+        staleStreamIds.forEach(staleId => {
+          clearLiveStream(sessionId, staleId);
+        });
+      }
+    }
+  }
+
+  if (!canStream && !existing) {
     return false;
   }
 
   const friendlyName = formatToolDisplayName(toolName);
   const existingText =
     existing && existing.media?.kind === 'text' ? existing.media.text : '';
+  const commandText = extractCommandText(payload);
 
   const segments: string[] = [];
 
   if (phase === 'start') {
     const summary = summarizeArguments(payload.arguments);
-    if (summary) {
+    if (canStream) {
+      if (summary) {
+        segments.push(`${ANSI_PROMPT}❯ ${sanitizeOutputText(summary).trimEnd()}${ANSI_RESET}\n`);
+      } else {
+        segments.push(`${ANSI_PROMPT}❯ ${friendlyName}${ANSI_RESET}\n`);
+      }
+    } else if (summary) {
       const normalized = sanitizeOutputText(summary).trimEnd();
       segments.push(`▶ ${friendlyName}`);
       segments.push(`\`\`\`\n${normalized}\n\`\`\``);
@@ -419,22 +524,39 @@ const appendToolStreamUpdate = ({
     }
   } else if (phase === 'complete') {
     const outputText = result ? extractToolOutputText(result) : null;
-    if (outputText && outputText.trim()) {
+    if (canStream) {
+      if (outputText && outputText.trim()) {
+        let normalized = sanitizeOutputText(outputText).trimEnd();
+        normalized = stylizeFilesystemOutput(commandText, normalized);
+        segments.push(`${normalized}\n`);
+      } else {
+        segments.push(`${ANSI_DIM}⎯⎯ (no output)${ANSI_RESET}\n`);
+      }
+    } else if (outputText && outputText.trim()) {
       const normalized = sanitizeOutputText(outputText).trimEnd();
-      segments.push(`⏹ ${friendlyName} output`);
+      segments.push(`⏹ ${friendlyName} output\n`);
       segments.push(`\`\`\`\n${normalized}\n\`\`\``);
     } else {
       segments.push(`⏹ ${friendlyName} completed`);
     }
   } else if (phase === 'error') {
     const message = sanitizeOutputText(errorText || 'Tool execution failed.').trim();
-    segments.push(`⛔ ${friendlyName} failed`);
-    if (message) {
-      segments.push(message);
+    if (canStream) {
+      segments.push(
+        message
+          ? `${ANSI_ERROR}✖ ${message}${ANSI_RESET}\n`
+          : `${ANSI_ERROR}✖ ${friendlyName}${ANSI_RESET}\n`
+      );
+    } else {
+      segments.push(`⛔ ${friendlyName} failed`);
+      if (message) {
+        segments.push(message);
+      }
     }
   }
 
-  const segmentText = segments.filter(Boolean).join('\n').trim();
+  const cleanedSegments = segments.filter(Boolean);
+  const segmentText = cleanedSegments.length > 0 ? cleanedSegments.join('') : '';
   if (!segmentText && !existingText) {
     return false;
   }
@@ -452,15 +574,15 @@ const appendToolStreamUpdate = ({
 
   updateLiveStream(sessionId, {
     streamId,
-    title: friendlyName,
+    title: canStream ? TERMINAL_STREAM_DEFAULT_LABEL : friendlyName,
     media: {
       kind: 'text',
       text: mergedText || `${friendlyName} activity`,
-      label: friendlyName,
-      format: 'plain',
+      label: canStream ? TERMINAL_STREAM_DEFAULT_LABEL : friendlyName,
+      format: canStream ? 'ansi' : 'plain',
     },
     updatedAt,
-    toolName: toolName || friendlyName,
+    toolName: canStream ? 'terminal' : toolName || friendlyName,
     status,
   });
 

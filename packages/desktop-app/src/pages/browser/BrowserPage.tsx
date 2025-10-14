@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
-import { Globe, History, Info, RotateCcw, Settings, Shield, Sparkles, Trash2 } from 'lucide-react';
+import { Globe, History, Info, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
 
 import {
   ActionConfig,
@@ -19,6 +19,8 @@ import { useToast } from '../../hooks/useToast';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
+import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
+import { createBuildAction } from '../../utils/buildAction';
 
 // Browser security settings interface
 interface BrowserSecuritySettings {
@@ -161,6 +163,8 @@ export function BrowserPage() {
   const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
     useState<SessionConversation | null>(null);
   const preferredProviderRef = useRef<SessionProvider>('claude');
+  const pendingProfileNavigation = useProfileNavigationStore(state => state.pendingRequest);
+  const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
 
   const loadProfiles = useCallback(async () => {
     try {
@@ -195,6 +199,19 @@ export function BrowserPage() {
   useEffect(() => {
     loadProfiles();
   }, [loadProfiles]);
+
+  useEffect(() => {
+    if (loading) {
+      return;
+    }
+    const request = pendingProfileNavigation;
+    if (!request || request.type !== 'browser') {
+      return;
+    }
+
+    setSelectedProfileId(request.profileId);
+    consumeProfileNavigation();
+  }, [consumeProfileNavigation, loading, pendingProfileNavigation, profiles]);
 
   // Get selected profile
   const selectedProfile = profiles.find(profile => profile.id === selectedProfileId) || null;
@@ -471,11 +488,7 @@ export function BrowserPage() {
           loading: launchingProfiles.has(selectedProfile.id),
           onClick: () => handleLaunchProfile(selectedProfile.id),
         },
-        {
-          id: 'enhance',
-          label: 'Build',
-          variant: 'secondary',
-          icon: <Sparkles size={16} />,
+        createBuildAction({
           onClick: () => {
             void handleEnhanceProfile();
           },
@@ -487,7 +500,7 @@ export function BrowserPage() {
             { phrase: 'Allow docs.google.com and drive.google.com as trusted origins.' },
             { phrase: 'Document how this profile should be used and validated.' },
           ],
-        },
+        }),
       ]
     : [];
 

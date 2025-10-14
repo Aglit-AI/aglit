@@ -18,7 +18,6 @@ import {
   RefreshCcw,
   RotateCcw,
   Save,
-  Sparkles,
   Trash2,
   Workflow,
 } from 'lucide-react';
@@ -47,6 +46,7 @@ import {
 } from '../../hooks/useTasks';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
+import { createBuildAction } from '../../utils/buildAction';
 
 interface TaskListItem extends BaseListItem {
   status: TaskStatus;
@@ -1287,13 +1287,6 @@ export function TasksPage() {
   const detailActions: ActionConfig[] = currentTask
     ? [
         {
-          id: 'enhance-task',
-          label: 'Build',
-          variant: 'secondary',
-          icon: <Sparkles size={14} />,
-          onClick: () => setIsEnhanceDialogOpen(true),
-        },
-        {
           id: 'test-task',
           label: 'Test',
           variant: 'primary',
@@ -1301,6 +1294,9 @@ export function TasksPage() {
           onClick: () => setIsTestDialogOpen(true),
           disabled: !actionForm.agentId || !actionForm.promptTemplate.trim(),
         },
+        createBuildAction({
+          onClick: () => setIsEnhanceDialogOpen(true),
+        }),
       ]
     : [];
 

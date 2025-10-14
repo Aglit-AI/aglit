@@ -8,6 +8,7 @@ interface ToolCardProps {
   isSelected: boolean;
   toolContext?: AgentToolContext;
   showTestButtons: boolean;
+  showConfigureButton?: boolean;
   onToggle: () => void;
   onTestTool: () => void;
   onConfigureTool: () => void;
@@ -21,6 +22,7 @@ export function ToolCard({
   tool,
   isSelected,
   showTestButtons,
+  showConfigureButton = true,
   onToggle,
   onTestTool,
   onConfigureTool,
@@ -100,17 +102,19 @@ export function ToolCard({
                 Test
               </button>
             )}
-            <button
-              onClick={e => {
-                e.stopPropagation();
-                onConfigureTool();
-              }}
-              className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-600"
-              title="Configure this tool"
-            >
-              <Settings className="h-3 w-3" />
-              Configure
-            </button>
+            {showConfigureButton && (
+              <button
+                onClick={e => {
+                  e.stopPropagation();
+                  onConfigureTool();
+                }}
+                className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-600"
+                title="Configure this tool"
+              >
+                <Settings className="h-3 w-3" />
+                Configure
+              </button>
+            )}
           </div>
         </div>
       </div>

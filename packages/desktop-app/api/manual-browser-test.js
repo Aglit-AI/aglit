@@ -1,6 +1,7 @@
 require('reflect-metadata');
 const { container } = require('tsyringe');
 const { BrowserProvider } = require('./dist/tools/providers/browser/browser-provider');
+const path = require('path');
 
 async function manualBrowserTest() {
   console.log('🧪 Starting manual browser test...');
@@ -15,6 +16,10 @@ async function manualBrowserTest() {
 
     // Register mock service in DI container
     container.registerInstance('BrowserProfileService', mockBrowserProfileService);
+    container.registerInstance('SessionManager', {
+      getSessionPath: (_agentId, _sessionId) => path.join(process.cwd(), '.manual-session'),
+      initializeSession: async () => path.join(process.cwd(), '.manual-session'),
+    });
 
     // Initialize browser provider
     const browserProvider = container.resolve(BrowserProvider);

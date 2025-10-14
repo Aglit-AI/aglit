@@ -29,6 +29,7 @@ import { SessionViewerHeader } from './SessionViewerHeader';
 import { SessionViewerLiveStreamModal } from './SessionViewerLiveStreamModal';
 import { SessionViewerSidebar } from './SessionViewerSidebar';
 import { SessionTimelineItem, SessionViewerTimeline } from './SessionViewerTimeline';
+import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 
 const BUILDER_ACTION_KEYWORDS = ['create_tool', 'update_tool', 'create_agent', 'update_agent'];
 
@@ -44,6 +45,15 @@ interface LiveStreamDescriptor {
   media?: SessionScreenMedia | null;
   lastUpdated?: number;
 }
+
+interface SecurityProfileSummary {
+  id: string;
+  name?: string | null;
+  type: 'browser' | 'terminal';
+}
+
+const browserProfileCache = new Map<string, { id: string; name?: string | null }>();
+const terminalProfileCache = new Map<string, { id: string; name?: string | null }>();
 
 const formatLiveRelativeTime = (value: number | Date): string => {
   const timestamp = value instanceof Date ? value.getTime() : value;
@@ -176,13 +186,107 @@ export function SessionViewerDialog({
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
+  const [securityProfiles, setSecurityProfiles] = useState<{
+    browser?: SecurityProfileSummary;
+    terminal?: SecurityProfileSummary;
+  }>({});
 
   // Audio recording
   const { recordingState, startRecording, stopRecording, cancelRecording, setProcessing, setIdle } =
     useAudioRecorder();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const wasAtBottomRef = useRef(true);
+
+  useEffect(() => {
+    if (!session) {
+      setSecurityProfiles({});
+      return;
+    }
+
+    const browserProfileId = session.metadata?.profiles?.browserProfileId;
+    const terminalProfileId = session.metadata?.profiles?.terminalProfileId;
+
+    if (!browserProfileId && !terminalProfileId) {
+      setSecurityProfiles({});
+      return;
+    }
+
+    let cancelled = false;
+
+    const fetchProfiles = async () => {
+      const nextState: {
+        browser?: SecurityProfileSummary;
+        terminal?: SecurityProfileSummary;
+      } = {};
+
+      if (browserProfileId) {
+        const cacheKey = browserProfileId;
+        let summary = browserProfileCache.get(cacheKey);
+        if (!summary) {
+          try {
+            const response = await api.call<{ profile?: { id: string; name?: string | null } }>({
+              method: 'GET',
+              path: `/browser-profiles/${encodeURIComponent(browserProfileId)}`,
+            });
+            const profile = response.profile;
+            summary = {
+              id: browserProfileId,
+              name: profile?.name ?? browserProfileId,
+            };
+          } catch (error) {
+            console.warn('⚠️ [SessionViewerDialog] Failed to load browser profile summary:', error);
+            summary = {
+              id: browserProfileId,
+            };
+          }
+          browserProfileCache.set(cacheKey, summary);
+        }
+        nextState.browser = {
+          id: summary.id,
+          name: summary.name,
+          type: 'browser',
+        };
+      }
+
+      if (terminalProfileId) {
+        const cacheKey = terminalProfileId;
+        let summary = terminalProfileCache.get(cacheKey);
+        if (!summary) {
+          try {
+            const response = await api.call<{ profile?: { id: string; name?: string | null } }>({
+              method: 'GET',
+              path: `/terminals/profiles/${encodeURIComponent(terminalProfileId)}`,
+            });
+            const profile = response.profile;
+            summary = {
+              id: terminalProfileId,
+              name: profile?.name ?? terminalProfileId,
+            };
+          } catch (error) {
+            console.warn('⚠️ [SessionViewerDialog] Failed to load terminal profile summary:', error);
+            summary = {
+              id: terminalProfileId,
+            };
+          }
+          terminalProfileCache.set(cacheKey, summary);
+        }
+        nextState.terminal = {
+          id: summary.id,
+          name: summary.name,
+          type: 'terminal',
+        };
+      }
+
+      if (!cancelled) {
+        setSecurityProfiles(nextState);
+      }
+    };
+
+    void fetchProfiles();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [session]);
 
   const latestAssistantMessage = useMemo(() => {
     if (!session?.messages) {
@@ -279,71 +383,6 @@ export function SessionViewerDialog({
       hasDelegationConnections
   );
 
-  // Track whether the user is near the bottom so we can resume auto-scroll when new content arrives
-  useEffect(() => {
-    const container = scrollContainerRef.current;
-    if (!container) {
-      wasAtBottomRef.current = true;
-      return undefined;
-    }
-
-    const handleScroll = () => {
-      const distanceFromBottom =
-        container.scrollHeight - container.scrollTop - container.clientHeight;
-      wasAtBottomRef.current = distanceFromBottom <= 48;
-    };
-
-    container.addEventListener('scroll', handleScroll);
-    // Initialize tracking state when dialog opens
-    handleScroll();
-
-    return () => {
-      container.removeEventListener('scroll', handleScroll);
-      wasAtBottomRef.current = true;
-    };
-  }, [isOpen]);
-
-  // Scroll to bottom once when the dialog opens
-  useEffect(() => {
-    if (!isOpen || !scrollContainerRef.current) {
-      return;
-    }
-
-    const rafId = requestAnimationFrame(() => {
-      const container = scrollContainerRef.current;
-      if (!container) {
-        return;
-      }
-      container.scrollTop = container.scrollHeight - container.clientHeight;
-      wasAtBottomRef.current = true;
-    });
-
-    return () => cancelAnimationFrame(rafId);
-  }, [isOpen]);
-
-  // Auto-scroll when new content arrives and the user stays near the bottom
-  useEffect(() => {
-    if (!isOpen || !scrollContainerRef.current) {
-      return undefined;
-    }
-
-    if (!wasAtBottomRef.current) {
-      return undefined;
-    }
-
-    const rafId = requestAnimationFrame(() => {
-      const container = scrollContainerRef.current;
-      if (!container || !wasAtBottomRef.current) {
-        return;
-      }
-
-      container.scrollTop = container.scrollHeight - container.clientHeight;
-      wasAtBottomRef.current = true;
-    });
-
-    return () => cancelAnimationFrame(rafId);
-  }, [isOpen, isStreaming, filteredTimeline.length, streamingOutput]);
-
   useEffect(() => {
     if (!session?.messages) {
       setCollapsedMessages({});
@@ -410,7 +449,15 @@ export function SessionViewerDialog({
     [storeLiveStreams]
   );
 
-  const storeHasStream = persistentStreams.length > 0 || Boolean(streamingEntry?.streamId);
+  const hasActivePersistentStream = useMemo(
+    () =>
+      persistentStreams.some(
+        stream => stream && stream.status !== 'ended' && stream.status !== 'error'
+      ),
+    [persistentStreams]
+  );
+
+  const storeHasStream = hasActivePersistentStream || Boolean(streamingEntry?.streamId);
   const storePending = Boolean(
     streamingEntry?.hasPendingApproval || streamingEntry?.pausedAction?.status === 'pending'
   );
@@ -641,10 +688,20 @@ export function SessionViewerDialog({
           typeof stream.lastUpdated === 'number' ? stream.lastUpdated : Date.now();
         const timestamp = new Date(Number.isFinite(timestampRaw) ? timestampRaw : Date.now());
         const media = stream.media ?? undefined;
+        const normalizedStreamId = stream.streamId || rawId;
+        const isTerminalStream =
+          stream.toolName === 'terminal' ||
+          (stream.media?.kind === 'text' &&
+            (stream.media.format === 'ansi' || normalizedStreamId.includes(':terminal')));
+        const resolvedKind = isTerminalStream
+          ? 'terminal'
+          : stream.toolName?.includes('browser')
+            ? 'browser'
+            : stream.kind ?? 'browser';
         return {
           id: cardId,
-          title: stream.title || 'Browser',
-          kind: (stream.kind ?? 'browser') as
+          title: stream.title || (resolvedKind === 'terminal' ? 'Terminal Stream' : 'Browser Stream'),
+          kind: resolvedKind as
             | 'browser'
             | 'terminal'
             | 'builder-tool'
@@ -657,7 +714,11 @@ export function SessionViewerDialog({
             | 'error'
             | 'proposed',
           timestamp,
-          description: stream.description ?? null,
+          description:
+            stream.description ??
+            (resolvedKind === 'terminal'
+              ? 'Live terminal activity.'
+              : 'Latest browser stream.'),
           thumbnail: media ?? undefined,
           media: media ?? undefined,
           streamId: rawId,
@@ -738,8 +799,27 @@ export function SessionViewerDialog({
     setLiveStreamModalId(null);
   }, []);
 
+  const requestProfileNavigation = useProfileNavigationStore(state => state.requestNavigation);
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
   const setCurrentView = usePageStore(state => state.setCurrentView);
+
+  const handleSecurityProfileNavigate = useCallback(
+    (type: 'browser' | 'terminal', profileId: string) => {
+      if (!profileId) {
+        return;
+      }
+
+      requestProfileNavigation({
+        type,
+        profileId,
+        createdAt: Date.now(),
+      });
+      onClose();
+      setCurrentView(type === 'browser' ? 'browser' : 'terminal');
+    },
+    [onClose, requestProfileNavigation, setCurrentView]
+  );
+
   const agents = useAgentStore(state => state.agents);
   const agentDetails = useMemo(() => {
     if (!session?.agentId) {
@@ -894,19 +974,12 @@ export function SessionViewerDialog({
                   getProviderIcon={getProviderIcon}
                   agentPicture={agentDetails.picture}
                   agentVersionOverride={agentDetails.version}
+                  securityProfiles={securityProfiles}
+                  onNavigateToSecurityProfile={handleSecurityProfileNavigate}
                 />
 
                 {/* Content */}
-                <div
-                  ref={scrollContainerRef}
-                  className="flex-1 overflow-y-auto p-4 sm:p-6 min-h-0"
-                  style={{
-                    WebkitOverflowScrolling: 'touch',
-                    backfaceVisibility: 'hidden',
-                    transform: 'translateZ(0)',
-                    willChange: 'transform',
-                  }}
-                >
+                <div className="flex-1 min-h-0 flex flex-col gap-4 p-4 sm:p-6">
                   {/* System Prompt Section - Always show at top if present */}
                   {/* {systemPrompt && (
                     <div className="flex justify-end mb-4">
@@ -983,22 +1056,24 @@ export function SessionViewerDialog({
                   )}
 
                   {session ? (
-                    <SessionViewerTimeline
-                      items={filteredTimeline}
-                      session={session}
-                      latestAssistantMessage={latestAssistantMessage}
-                      collapsedMessages={collapsedMessages}
-                      onToggleMessageCollapsed={toggleMessageCollapsed}
-                      expandedTools={expandedTools}
-                      expandedArgs={expandedArgs}
-                      onToggleToolExpanded={toggleToolExpanded}
-                      onToggleArgsExpanded={toggleArgsExpanded}
-                      pendingToolApproval={pendingToolApproval}
-                      onApproveTool={onApproveTool}
-                      onRejectTool={onRejectTool}
-                      formatTimestamp={formatTimestamp}
-                      isStreaming={isStreaming}
-                    />
+                    <div className="flex-1 min-h-0 flex flex-col">
+                      <SessionViewerTimeline
+                        items={filteredTimeline}
+                        session={session}
+                        latestAssistantMessage={latestAssistantMessage}
+                        collapsedMessages={collapsedMessages}
+                        onToggleMessageCollapsed={toggleMessageCollapsed}
+                        expandedTools={expandedTools}
+                        expandedArgs={expandedArgs}
+                        onToggleToolExpanded={toggleToolExpanded}
+                        onToggleArgsExpanded={toggleArgsExpanded}
+                        pendingToolApproval={pendingToolApproval}
+                        onApproveTool={onApproveTool}
+                        onRejectTool={onRejectTool}
+                        formatTimestamp={formatTimestamp}
+                        isStreaming={isStreaming}
+                      />
+                    </div>
                   ) : null}
                 </div>
 

@@ -77,6 +77,10 @@
       "type": "string",
       "description": "Override the default model for this agent. If not set, uses the provider's default model."
     },
+    "disableProviderDefaultTools": {
+      "type": "boolean",
+      "description": "When true, restrict provider invocations to Aglit MCP tools and disable default provider tools."
+    },
     "version": {
       "type": "number",
       "description": "Read-only version number populated by the backend."

@@ -41,7 +41,7 @@ const baseComponents: Components = {
   pre: ({ className, children, ...props }) => (
     <pre
       className={cn(
-        'overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 text-slate-900 shadow-sm dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-100 p-3',
+        'overflow-x-auto rounded-xl border border-slate-800/80 bg-slate-950/80 text-slate-100 shadow p-4',
         className
       )}
       {...props}
@@ -65,7 +65,7 @@ const baseComponents: Components = {
       return (
         <code
           className={cn(
-            'px-1.5 py-0.5 rounded border border-slate-200 bg-slate-100 font-mono text-[0.85em] text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100',
+            'px-1.5 py-0.5 rounded border border-slate-800/80 bg-slate-950/70 font-mono text-[0.85em] text-slate-100',
             className
           )}
           {...props}
@@ -78,7 +78,7 @@ const baseComponents: Components = {
     return (
       <code
         className={cn(
-          'block w-full font-mono text-sm leading-relaxed text-slate-800 dark:text-slate-100',
+          'block w-full font-mono text-sm leading-relaxed text-white',
           'bg-transparent',
           className
         )}
