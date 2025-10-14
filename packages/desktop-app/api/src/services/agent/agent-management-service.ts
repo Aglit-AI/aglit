@@ -31,7 +31,7 @@ import {
   registerPendingApproval,
   toSessionPausedAction,
 } from './pending-approval-registry';
-import { updateSessionProfiles } from '../utils/session-config-utils';
+import { updateSessionProfiles } from '../../utils/session-config-utils';
 
 import { AGENT_EVALUATOR } from './defaults/agent-evaluator-agent';
 import { AGLIT_AI_DEVELOPER_AGENT } from './defaults/aglit-ai-developer-agent';

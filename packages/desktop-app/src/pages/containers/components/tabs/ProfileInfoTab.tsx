@@ -4,7 +4,7 @@ import { AlertCircle, CheckCircle, Shield } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 
-interface TerminalProfile {
+interface ContainerProfile {
   id: string;
   name: string;
   description?: string;
@@ -15,7 +15,7 @@ interface TerminalProfile {
 }
 
 interface ProfileInfoTabProps {
-  item: TerminalProfile;
+  item: ContainerProfile;
   onUpdateProfile?: (
     profileId: string,
     details: { name: string; description: string; categories: string[] }
@@ -155,7 +155,7 @@ export function ProfileInfoTab({
       setCategoriesInput(parsedCategories.join(', '));
       setSuccessMessage('Profile details updated.');
     } catch (error) {
-      console.error('Failed to update terminal profile details:', error);
+      console.error('Failed to update container profile details:', error);
       setErrorMessage('Failed to update profile details. Please try again.');
     } finally {
       setSaving(false);
@@ -179,7 +179,7 @@ export function ProfileInfoTab({
     <div className="space-y-6 py-8">
       <DetailSectionCard
         title="Details"
-        description="Document what this terminal profile provides so teammates pick the right sandbox."
+        description="Document what this container profile provides so teammates pick the right sandbox."
       >
         {disabled && (
           <div className="flex items-center gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800/60 dark:text-neutral-300">
@@ -216,7 +216,7 @@ export function ProfileInfoTab({
               setSuccessMessage(null);
               setErrorMessage(null);
             }}
-            placeholder="Explain when to use this terminal profile, default directories, and security expectations."
+            placeholder="Explain when to use this container profile, default directories, and security expectations."
             rows={4}
             className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed"
             disabled={disabled}

@@ -21,7 +21,7 @@ import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
 import { SwitchTabTool } from './tools/switch-tab';
 import { TypeTool } from './tools/type';
-import { updateSessionProfiles } from '../../../utils/session-config-utils';
+import { updateSessionProfiles } from '../../../../utils/session-config-utils';
 
 @injectable()
 export class BrowserProvider {
