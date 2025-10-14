@@ -31,6 +31,7 @@ import { dedupeSessionToolExecutions, dedupeToolExecutions } from '../../utils/t
 import { Dialog } from '../Dialog';
 import { AgentHighlight, BuilderHighlight, ToolHighlight } from '../LiveTestPanel';
 import { SessionViewerDialog } from './SessionViewerDialog';
+import { SessionPublishDialog } from './SessionPublishDialog';
 
 type Provider = 'claude' | 'codex';
 
@@ -878,8 +879,8 @@ const buildSessionEvaluationPrompt = (session: SessionConversation): string => {
   const messages = Array.isArray(session.messages) ? session.messages : [];
   const toolExecutions = Array.isArray(session.toolExecutions) ? session.toolExecutions : [];
 
-  const messageSnapshots = messages.slice(-12).map(message => ({
-    id: message.id,
+  const messageSnapshots = messages.slice(-12).map((message, index) => ({
+    key: message.toolUseId ? `tool-${message.toolUseId}` : `message-${messages.length - 12 + index}`,
     role: message.role,
     timestamp: formatDateIso(message.timestamp),
     contentPreview: truncateText(extractMessageContent(message.content), 800),
@@ -974,6 +975,37 @@ function AgentQuickTestModal({
   const markSessionActive = useSessionStreamingStore(state => state.markActive);
   const updateLiveStream = useSessionStreamingStore(state => state.updateLiveStream);
   const clearLiveStream = useSessionStreamingStore(state => state.clearLiveStream);
+
+  const markStreamsEnded = useCallback((targetSessionId: string, targetStreamId?: string) => {
+    const storeState = useSessionStreamingStore.getState();
+    const sessionStreams = storeState.liveStreams[targetSessionId];
+    if (!sessionStreams) {
+      return;
+    }
+
+    if (targetStreamId) {
+      const existing = sessionStreams[targetStreamId];
+      if (existing) {
+        updateLiveStream(targetSessionId, {
+          ...existing,
+          status: 'ended',
+          updatedAt: Date.now(),
+        });
+      }
+      return;
+    }
+
+    Object.values(sessionStreams).forEach(existing => {
+      if (!existing) {
+        return;
+      }
+      updateLiveStream(targetSessionId, {
+        ...existing,
+        status: 'ended',
+        updatedAt: Date.now(),
+      });
+    });
+  }, [updateLiveStream]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -1340,8 +1372,6 @@ function AgentQuickTestModal({
         body: {
           provider,
           query: trimmed,
-          enableBrowserStream: browserStreamingEnabled,
-          enableDesktopStream: desktopStreamingEnabled,
         },
         signal: controller.signal,
         onStart: streamId => {
@@ -1677,7 +1707,9 @@ export function AgentSessionDialog({
     isOpen: boolean;
     initialMessage: string;
     provider: Provider;
+    autoLaunch: boolean;
   } | null>(null);
+  const [evaluationTriggered, setEvaluationTriggered] = useState(false);
   const streamCleanupRef = useRef<(() => void) | null>(null);
   const cancelRequestedRef = useRef(false);
   const codexStreamBufferRef = useRef('');
@@ -1706,10 +1738,10 @@ export function AgentSessionDialog({
     version: number;
     timestamp: number;
   } | null>(null);
-  const [streamPreferences, setStreamPreferences] = useState<{
-    browser: boolean;
-    desktop: boolean;
-  }>(() => ({ browser: true, desktop: false }));
+  const streamPreferences = useMemo(
+    () => ({ browser: true, desktop: false }),
+    []
+  );
 
   const { info, error: showError } = useToast();
   const agents = useAgentStore(state => state.agents);
@@ -1727,12 +1759,6 @@ export function AgentSessionDialog({
   const clearLiveStream = useSessionStreamingStore(state => state.clearLiveStream);
   const requestSessionNavigation = useSessionNavigationStore(state => state.requestNavigation);
   const agentName = agent?.name || agentId;
-  const handleStreamPreferencesChange = useCallback(
-    (prefs: { browser: boolean; desktop: boolean }) => {
-      setStreamPreferences(prefs);
-    },
-    []
-  );
   const markStreamsEnded = useCallback(
     (targetSessionId: string, targetStreamId?: string) => {
       const storeState = useSessionStreamingStore.getState();
@@ -2577,6 +2603,9 @@ export function AgentSessionDialog({
   }, []);
 
   const handleLaunchEvaluationSession = useCallback(() => {
+    if (evaluationTriggered) {
+      return;
+    }
     const activeSession = currentSession ?? persistedSessionRef.current;
     if (!activeSession) {
       showError('Session data is still loading. Try again once the session finishes initializing.');
@@ -2584,12 +2613,14 @@ export function AgentSessionDialog({
     }
 
     const evaluationPrompt = buildSessionEvaluationPrompt(activeSession);
+    setEvaluationTriggered(true);
     setAgentEvaluationSession({
       isOpen: true,
       initialMessage: evaluationPrompt,
       provider: selectedProvider,
+      autoLaunch: true,
     });
-  }, [currentSession, selectedProvider, showError]);
+  }, [currentSession, evaluationTriggered, selectedProvider, showError]);
 
   const handleRequestAgentImprovement = useCallback(
     async ({ additionalNotes, startDirectory }: ImprovementRequestOptions) => {
@@ -4645,7 +4676,7 @@ export function AgentSessionDialog({
                 exitCode !== 'unknown'
                   ? `Execution ended unsuccessfully (exit code ${exitCode}).`
                   : 'Execution ended unsuccessfully.';
-              setError(failureText);
+              showError(failureText);
               setCurrentSession(prev => {
                 if (!prev) return prev;
                 const messages = prev.messages ? [...prev.messages] : [];
@@ -4700,8 +4731,6 @@ export function AgentSessionDialog({
             sessionId: sessionToUse,
             ...(effectiveModel ? { model: effectiveModel } : {}),
             suppressUserMessageLog: !shouldRecordUser,
-            enableBrowserStream: browserStreamingEnabled,
-            enableDesktopStream: desktopStreamingEnabled,
           },
           signal: controller.signal,
           onStart: streamId => {
@@ -5197,8 +5226,11 @@ export function AgentSessionDialog({
 
   const displayedSession = currentSession ?? persistedSessionRef.current;
   const displayedSessionId = displayedSession?.id || null;
+  useEffect(() => {
+    setEvaluationTriggered(false);
+  }, [displayedSessionId]);
   const canPublishSession = Boolean(displayedSession?.agentId);
-  const canBuildEvaluation = Boolean(displayedSession?.agentId);
+  const canEvaluateSession = Boolean(displayedSession?.agentId && !evaluationTriggered);
 
   const viewerDefaultStartDirectory = (() => {
     if (agent?.startDirectory && agent.startDirectory.trim().length > 0) {
@@ -5242,6 +5274,8 @@ export function AgentSessionDialog({
   // Always render SessionViewerDialog when dialog is open
   if (displayedSession) {
     const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
+    const enableSessionActions =
+      !isPublicChatMode && agentId !== 'agent-builder' && agentId !== 'agent-evaluator';
 
     return (
       <SessionViewerDialog
@@ -5284,8 +5318,12 @@ export function AgentSessionDialog({
         showImproveAgentButton={showImproveAgentButton && agentId !== 'agent-builder'}
         isDefaultAgent={agent?.isDefault ?? false}
         hideActionButtons={isPublicChatMode}
-        streamPreferences={streamPreferences}
-        onStreamPreferencesChange={handleStreamPreferencesChange}
+        onPublishSession={enableSessionActions ? handleOpenPublishDialog : undefined}
+        publishLoading={publishLoading}
+        disablePublish={!canPublishSession || publishLoading}
+        onEvaluateSession={enableSessionActions ? handleLaunchEvaluationSession : undefined}
+        evaluateLoading={Boolean(agentEvaluationSession?.isOpen)}
+        disableEvaluate={!canEvaluateSession}
         onCloseStream={handleCloseStoredStream}
         onApproveTool={async (toolExecutionId: string) => {
           if (!pendingToolApproval) return;
@@ -5474,6 +5512,24 @@ export function AgentSessionDialog({
             setAgentTestCandidate(null);
             setAgentTestInitialMessage('');
           }}
+        />
+      ) : null}
+      <SessionPublishDialog
+        isOpen={publishDialogOpen}
+        agent={publishAgentConfig}
+        onClose={handleClosePublishDialog}
+      />
+      {agentEvaluationSession?.isOpen ? (
+        <AgentSessionDialog
+          isOpen={agentEvaluationSession.isOpen}
+          onClose={() => setAgentEvaluationSession(null)}
+          agentId="agent-evaluator"
+          provider={agentEvaluationSession.provider}
+          initialMessage={agentEvaluationSession.initialMessage}
+          autoLaunch={agentEvaluationSession.autoLaunch}
+          shouldPrefillInitialMessage={true}
+          messagePlaceholder="How could we have improved this session?"
+          showImproveAgentButton={false}
         />
       ) : null}
       {agentImprovementSession?.isOpen ? (
