@@ -1,10 +1,30 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { AgentConfig } from '@aglit-ai/types';
 
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { AgentSessionDialog } from '../components/session-viewer/AgentSessionDialog';
 import api from '../hooks/api';
+import { useSessionStreamingStore, type LiveStreamEntry } from '../stores/sessionStreamingStore';
+
+interface PersistedStreamSnapshot {
+  kind: 'image' | 'video' | 'text';
+  src?: string | null;
+  mimeType?: string | null;
+  text?: string | null;
+  format?: 'plain' | 'ansi' | 'markdown';
+  label?: string | null;
+  updatedAt?: number | null;
+}
+
+interface PublicChatConfigPayload {
+  preferences?: {
+    showDesktopStream?: boolean;
+    showTerminalStream?: boolean;
+  };
+  lastBrowserSnapshot?: PersistedStreamSnapshot | null;
+  lastTerminalSnapshot?: PersistedStreamSnapshot | null;
+}
 
 /**
  * PublicChatPage - A full-screen, mobile-friendly chat interface for public agents
@@ -17,6 +37,13 @@ export function PublicChatPage() {
   const [agentId, setAgentId] = useState<string | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [showLoginDialog, setShowLoginDialog] = useState(false);
+  const [streamPreferencesOverride, setStreamPreferencesOverride] = useState<{
+    browser?: boolean;
+    desktop?: boolean;
+    terminal?: boolean;
+  } | null>(null);
+  const [persistedSnapshotConfig, setPersistedSnapshotConfig] = useState<PublicChatConfigPayload | null>(null);
+  const liveStreamsBySession = useSessionStreamingStore(state => state.liveStreams);
 
   // Check for injected config first (always available, even without auth)
   useEffect(() => {
@@ -27,6 +54,23 @@ export function PublicChatPage() {
       console.log('Using injected agent config for public chat:', injectedAgentId);
       setAgentId(injectedAgentId);
       setAgent(injectedAgentConfig as AgentConfig);
+    }
+  }, []);
+
+  useEffect(() => {
+    const injectedConfig = (window as any).__PUBLIC_CHAT_CONFIG__ as
+      | PublicChatConfigPayload
+      | undefined;
+    if (injectedConfig) {
+      setPersistedSnapshotConfig(injectedConfig);
+      const showDesktop = injectedConfig.preferences?.showDesktopStream !== false;
+      const showTerminal = injectedConfig.preferences?.showTerminalStream !== false;
+      setStreamPreferencesOverride({
+        browser: showDesktop,
+        terminal: showTerminal,
+      });
+    } else {
+      setStreamPreferencesOverride(null);
     }
   }, []);
 
@@ -81,6 +125,90 @@ export function PublicChatPage() {
     loadAgent();
   }, [isAuthenticated, agent]);
 
+  useEffect(() => {
+    if (!agentId || !persistedSnapshotConfig) {
+      return;
+    }
+
+    const storeState = useSessionStreamingStore.getState();
+    const sessionKey = `public:${agentId}`;
+
+    const existingStreams = storeState.liveStreams[sessionKey];
+    if (existingStreams && Object.keys(existingStreams).length > 0) {
+      return;
+    }
+
+    storeState.clearLiveStream(sessionKey);
+
+    const showBrowserStream = streamPreferencesOverride?.browser !== false;
+    const showTerminalStream = streamPreferencesOverride?.terminal !== false;
+
+    if (showBrowserStream) {
+      const browserSnapshot = persistedSnapshotConfig.lastBrowserSnapshot;
+      if (browserSnapshot && browserSnapshot.src) {
+        const mediaKind = browserSnapshot.kind === 'video' ? 'video' : 'image';
+        const browserEntry: LiveStreamEntry = {
+          streamId: `${sessionKey}:browser`,
+          title: browserSnapshot.label || 'Browser Stream',
+          media: {
+            kind: mediaKind as 'image' | 'video',
+            src: browserSnapshot.src,
+            mimeType:
+              browserSnapshot.mimeType ||
+              (mediaKind === 'video' ? 'video/mp4' : 'image/png'),
+            label: browserSnapshot.label ?? 'Browser Stream',
+          },
+          updatedAt: browserSnapshot.updatedAt ?? Date.now(),
+          toolName: 'browser_snapshot',
+          format: browserSnapshot.format ?? undefined,
+          status: 'completed',
+        };
+        storeState.updateLiveStream(sessionKey, browserEntry);
+      }
+    }
+
+    if (showTerminalStream) {
+      const terminalSnapshot = persistedSnapshotConfig.lastTerminalSnapshot;
+      if (terminalSnapshot) {
+        if (terminalSnapshot.kind === 'text' && terminalSnapshot.text) {
+          const terminalEntry: LiveStreamEntry = {
+            streamId: `${sessionKey}:terminal`,
+            title: terminalSnapshot.label || 'Terminal Stream',
+            media: {
+              kind: 'text',
+              text: terminalSnapshot.text,
+              label: terminalSnapshot.label ?? 'Terminal Stream',
+              format: terminalSnapshot.format ?? 'ansi',
+            },
+            updatedAt: terminalSnapshot.updatedAt ?? Date.now(),
+            toolName: 'terminal',
+            format: terminalSnapshot.format ?? 'ansi',
+            status: 'completed',
+          };
+          storeState.updateLiveStream(sessionKey, terminalEntry);
+        } else if (terminalSnapshot.src && (terminalSnapshot.kind === 'image' || terminalSnapshot.kind === 'video')) {
+          const terminalEntry: LiveStreamEntry = {
+            streamId: `${sessionKey}:terminal`,
+            title: terminalSnapshot.label || 'Terminal Stream',
+            media: {
+              kind: terminalSnapshot.kind,
+              src: terminalSnapshot.src,
+              mimeType:
+                terminalSnapshot.mimeType ||
+                (terminalSnapshot.kind === 'video' ? 'video/mp4' : 'image/png'),
+              label: terminalSnapshot.label ?? 'Terminal Stream',
+            },
+            updatedAt: terminalSnapshot.updatedAt ?? Date.now(),
+            toolName: 'terminal',
+            format: terminalSnapshot.format ?? undefined,
+            status: 'completed',
+          };
+          storeState.updateLiveStream(sessionKey, terminalEntry);
+        }
+      }
+    }
+  }, [agentId, persistedSnapshotConfig, streamPreferencesOverride]);
+
   const handleLoginSuccess = (apiKey: string) => {
     setShowLoginDialog(false);
     setIsAuthenticated(true);
@@ -117,32 +245,206 @@ export function PublicChatPage() {
     );
   }
 
+  const flattenedLiveStreams = useMemo(() => {
+    const entries: LiveStreamEntry[] = [];
+    const seen = new Set<string>();
+
+    Object.values(liveStreamsBySession).forEach(streamMap => {
+      if (!streamMap) {
+        return;
+      }
+      Object.values(streamMap).forEach(entry => {
+        if (!entry || !entry.streamId || seen.has(entry.streamId)) {
+          return;
+        }
+        seen.add(entry.streamId);
+        entries.push(entry);
+      });
+    });
+
+    return entries.sort((a, b) => {
+      const aTime = typeof a.updatedAt === 'number' ? a.updatedAt : 0;
+      const bTime = typeof b.updatedAt === 'number' ? b.updatedAt : 0;
+      return bTime - aTime;
+    });
+  }, [liveStreamsBySession]);
+
+  const displayedStreams = flattenedLiveStreams.slice(0, 2);
+  const hasLiveStreams = displayedStreams.length > 0;
+
   // Render the session dialog in always-open mode, full screen
   return (
     <div className="h-screen w-full overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950">
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
 
       {isAuthenticated && agent && agentId ? (
-        <div className="flex h-full w-full items-stretch justify-center p-2 sm:p-4">
-          <AgentSessionDialog
-            isOpen={true}
-            onClose={() => {
-              // In public mode, closing just reloads or navigates elsewhere
-            }}
-            agentId={agentId}
-            provider="claude"
-            initialMessage=""
-            autoLaunch={false}
-            onAutoLaunchComplete={() => {}}
-            shouldPrefillInitialMessage={false}
-            initialSession={null}
-            messagePlaceholder="Type your message..."
-            enhancementTarget={null}
-            allowSessionActions={false}
-            headerVariant="compact"
-            inlineModeOverride={true}
-          />
+        <div className="flex h-full w-full flex-col gap-3 p-2 sm:p-4">
+          <div className="w-full">
+            <div className="mx-auto w-full max-w-2xl rounded-3xl border border-slate-800/80 bg-slate-900/80 shadow-[0_20px_60px_rgba(15,23,42,0.55)] backdrop-blur-sm">
+              <div className="flex items-center justify-between px-4 py-3 sm:px-5 sm:py-4 border-b border-slate-800/70">
+                <div>
+                  <p className="text-[11px] uppercase tracking-[0.18em] text-slate-400">
+                    Live Stream
+                  </p>
+                  <h2 className="text-base font-semibold text-white sm:text-lg">
+                    Real-time activity preview
+                  </h2>
+                </div>
+                {hasLiveStreams ? (
+                  <span className="inline-flex items-center gap-2 rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-200 border border-emerald-400/40">
+                    <span className="h-2 w-2 rounded-full bg-emerald-300 animate-pulse" />
+                    Live
+                  </span>
+                ) : (
+                  <span className="text-xs text-slate-500">Awaiting activity</span>
+                )}
+              </div>
+
+              <div className="space-y-3 p-4 sm:p-5">
+                {hasLiveStreams ? (
+                  displayedStreams.map(stream => (
+                    <PublicLiveStreamPreview key={stream.streamId} stream={stream} />
+                  ))
+                ) : (
+                  <div className="flex min-h-[140px] w-full flex-col items-center justify-center rounded-2xl border border-dashed border-slate-800/80 bg-slate-900/70 px-4 py-10 text-center">
+                    <p className="text-sm font-medium text-slate-200">
+                      Live streams will appear here once the agent shares activity.
+                    </p>
+                    <p className="mt-2 text-xs text-slate-500 max-w-sm">
+                      Browser and terminal activity will show up in real-time while the agent is working.
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex-1 flex items-stretch justify-center">
+            <AgentSessionDialog
+              isOpen={true}
+              onClose={() => {
+                // In public mode, closing just reloads or navigates elsewhere
+              }}
+              agentId={agentId}
+              provider="claude"
+              initialMessage=""
+              autoLaunch={false}
+              onAutoLaunchComplete={() => {}}
+              shouldPrefillInitialMessage={false}
+              initialSession={null}
+              messagePlaceholder="Type your message..."
+              enhancementTarget={null}
+              allowSessionActions={true}
+              headerVariant="compact"
+              inlineModeOverride={true}
+              streamPreferencesOverride={streamPreferencesOverride ?? undefined}
+            />
+          </div>
         </div>
+      ) : null}
+    </div>
+  );
+}
+
+function PublicLiveStreamPreview({ stream }: { stream: LiveStreamEntry }) {
+  const status = stream.status ?? 'running';
+  const statusBadge = (() => {
+    switch (status) {
+      case 'running':
+        return 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40';
+      case 'completed':
+      case 'ended':
+        return 'bg-sky-500/20 text-sky-200 border border-sky-400/40';
+      case 'error':
+        return 'bg-rose-500/20 text-rose-200 border border-rose-400/40';
+      default:
+        return 'bg-slate-700/40 text-slate-200 border border-slate-600/40';
+    }
+  })();
+
+  const statusLabel = (() => {
+    switch (status) {
+      case 'running':
+        return 'Live';
+      case 'completed':
+        return 'Completed';
+      case 'ended':
+        return 'Ended';
+      case 'error':
+        return 'Error';
+      default:
+        return 'Status';
+    }
+  })();
+
+  const renderMedia = () => {
+    if (!stream.media) {
+      return (
+        <div className="flex h-40 items-center justify-center rounded-xl bg-slate-900 text-sm text-slate-400">
+          Preview unavailable.
+        </div>
+      );
+    }
+
+    if (stream.media.kind === 'image') {
+      return (
+        <img
+          src={stream.media.src}
+          alt={stream.media.label ?? stream.title}
+          className="h-52 w-full rounded-xl border border-slate-800/60 object-cover"
+        />
+      );
+    }
+
+    if (stream.media.kind === 'video') {
+      return (
+        <video
+          src={stream.media.src}
+          className="h-52 w-full rounded-xl border border-slate-800/60 bg-black object-contain"
+          autoPlay
+          muted
+          loop
+          playsInline
+          controls
+        >
+          Your browser does not support live video playback.
+        </video>
+      );
+    }
+
+    const textContent = stream.media.text ?? '';
+
+    return (
+      <div className="max-h-48 overflow-hidden rounded-xl border border-slate-800/60 bg-slate-950/80 p-3 text-left text-xs text-slate-200">
+        <pre className="whitespace-pre-wrap">{textContent}</pre>
+      </div>
+    );
+  };
+
+  return (
+    <div className="rounded-2xl border border-slate-800/80 bg-slate-900/70 p-4 shadow-[0_12px_30px_rgba(9,12,18,0.55)]">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[11px] uppercase tracking-[0.2em] text-slate-500">
+            {stream.toolName ? stream.toolName : 'Live Stream'}
+          </p>
+          <h3 className="truncate text-sm font-semibold text-white">{stream.title || 'Activity Stream'}</h3>
+        </div>
+        <span className={`inline-flex items-center gap-2 rounded-full px-2.5 py-1 text-[11px] font-semibold ${statusBadge}`}>
+          <span className="h-1.5 w-1.5 rounded-full bg-current" />
+          {statusLabel}
+        </span>
+      </div>
+
+      <div>{renderMedia()}</div>
+
+      {stream.media?.label ? (
+        <p className="mt-3 text-xs text-slate-400">{stream.media.label}</p>
+      ) : null}
+      {stream.toolName ? (
+        <p className="mt-1 text-[11px] uppercase tracking-[0.18em] text-slate-500">
+          Source: {stream.toolName}
+        </p>
       ) : null}
     </div>
   );

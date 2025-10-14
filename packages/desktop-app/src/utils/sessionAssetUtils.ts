@@ -152,9 +152,9 @@ const rewriteForBrowserCsp = (src: string): string => {
 
     const relativePath = `${url.pathname}${url.search}${url.hash}`;
     if (!relativePath.startsWith('/')) {
-      return `${pageOrigin}/${relativePath}`;
+      return `/${relativePath}`;
     }
-    return `${pageOrigin}${relativePath}`;
+    return relativePath;
   } catch {
     return src;
   }

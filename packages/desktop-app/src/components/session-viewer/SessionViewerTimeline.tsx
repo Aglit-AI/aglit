@@ -717,7 +717,7 @@ export function SessionViewerTimeline({
     const previewText = getToolResultText(rawResultData);
     const toolContentItems = getToolResultContentItems(rawResultData);
     const previewContentItems =
-      toolContentItems.length > 0
+      !isToolExpanded && toolContentItems.length > 0
         ? (() => {
             for (let i = toolContentItems.length - 1; i >= 0; i -= 1) {
               const candidate = toolContentItems[i];
@@ -734,12 +734,14 @@ export function SessionViewerTimeline({
           })()
         : toolContentItems;
     const resultPreview = previewText;
-    const previewBrowserItems = previewContentItems.filter(
-      (contentItem: any) =>
-        contentItem && typeof contentItem === 'object' && contentItem.type !== 'text'
-    );
+    const previewBrowserItems = isToolExpanded
+      ? []
+      : previewContentItems.filter(
+          (contentItem: any) =>
+            contentItem && typeof contentItem === 'object' && contentItem.type !== 'text'
+        );
     const browserContentBlock =
-      isBrowserExecution && previewBrowserItems.length > 0
+      !isToolExpanded && isBrowserExecution && previewBrowserItems.length > 0
         ? renderToolContentBlocks(previewBrowserItems, null)
         : null;
     const expandedPlainText = getToolExpandedPlainText(

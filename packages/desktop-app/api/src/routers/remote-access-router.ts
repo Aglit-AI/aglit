@@ -24,10 +24,10 @@ import {
   PersistedStreamSnapshot,
   RateLimitError,
   RegistrationError,
-  RemoteAccessChatConfig,
   RemoteAccessService,
   TunnelError,
 } from '../services/remote/remote-access-service.js';
+import type { RemoteAccessChatConfig } from '../services/remote/remote-access-service.js';
 import { BaseRouter } from '../utils/base-router.js';
 import { resolveDesktopIndexHtmlPath } from '../utils/dist-path-resolver.js';
 

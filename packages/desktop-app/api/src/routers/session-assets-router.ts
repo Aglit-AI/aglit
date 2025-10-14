@@ -56,6 +56,10 @@ export function createSessionAssetsRouter(
         .catch(() => null);
 
       if (!stat || !stat.isFile()) {
+        console.warn(
+          '⚠️ [SessionAssetsRouter] Asset not found',
+          JSON.stringify({ agentId, sessionId, assetPath, sessionRoot }, null, 2)
+        );
         return res.status(404).json({ error: 'Asset not found' });
       }
 
