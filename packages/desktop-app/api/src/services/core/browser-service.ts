@@ -45,6 +45,7 @@ export interface BrowserSession {
   debuggingPort?: number;
   tracingSupported: boolean;
   tracingActive: boolean;
+  latestScreenshotPath?: string | null;
 }
 
 interface BrowserProfileSessionRecord {
@@ -276,13 +277,85 @@ export class BrowserService {
     return latestKey;
   }
 
-  private getSession(sessionId: string, agentId?: string): BrowserSession | undefined {
+  private resolveScreencastKey(sessionId: string, agentId?: string): string | undefined {
+    const internal = this.resolveInternalSessionId(sessionId, agentId);
+    if (internal && this.screencastSessions.has(internal)) {
+      return internal;
+    }
+    if (this.screencastSessions.has(sessionId)) {
+      return sessionId;
+    }
+    for (const key of this.screencastSessions.keys()) {
+      if (key.endsWith(`::${sessionId}`)) {
+        return key;
+      }
+    }
+    return undefined;
+  }
+
+  private readLatestScreenshotPath(sessionPath: string): string | null {
+    const pointerPath = path.join(sessionPath, 'latest-screenshot.txt');
+    try {
+      const relative = fs.readFileSync(pointerPath, 'utf-8').trim();
+      if (relative) {
+        const resolved = path.resolve(sessionPath, relative);
+        if (this.isPathWithin(resolved, sessionPath) && fs.existsSync(resolved)) {
+          return resolved;
+        }
+      }
+    } catch {
+      // ignore pointer read errors
+    }
+
+    const legacyPath = path.join(sessionPath, 'screenshot.png');
+    if (fs.existsSync(legacyPath)) {
+      return legacyPath;
+    }
+
+    const screenshotsRoot = path.join(sessionPath, 'screenshots');
+    try {
+      if (fs.existsSync(screenshotsRoot)) {
+        const domainEntries = fs.readdirSync(screenshotsRoot, { withFileTypes: true });
+        let latest: { path: string; mtime: number } | null = null;
+
+        for (const entry of domainEntries) {
+          if (!entry.isDirectory()) {
+            continue;
+          }
+
+          const domainPath = path.join(screenshotsRoot, entry.name);
+          const files = fs.readdirSync(domainPath, { withFileTypes: true });
+          for (const fileEntry of files) {
+            if (!fileEntry.isFile()) {
+              continue;
+            }
+            const candidatePath = path.join(domainPath, fileEntry.name);
+            const stats = fs.statSync(candidatePath);
+            const modified = stats.mtimeMs;
+            if (!latest || modified > latest.mtime) {
+              latest = { path: candidatePath, mtime: modified };
+            }
+          }
+        }
+
+        if (latest && fs.existsSync(latest.path)) {
+          return latest.path;
+        }
+      }
+    } catch {
+      // ignore directory scan errors
+    }
+
+    return null;
+  }
+
+  private findSession(sessionId: string, agentId?: string): BrowserSession | undefined {
     const key = this.resolveInternalSessionId(sessionId, agentId);
     return key ? this.sessions.get(key) : undefined;
   }
 
-  private getSessionOrThrow(sessionId: string, agentId?: string): BrowserSession {
-    const session = this.getSession(sessionId, agentId);
+  private requireSession(sessionId: string, agentId?: string): BrowserSession {
+    const session = this.findSession(sessionId, agentId);
     if (!session) {
       throw new Error(
         `Session not found: ${sessionId}${agentId ? ` (agent: ${agentId})` : ''}`
@@ -548,7 +621,7 @@ export class BrowserService {
       return undefined;
     }
 
-    const session = this.getSession(resolvedSessionId, agentId);
+    const session = this.findSession(resolvedSessionId, agentId);
     if (session) {
       this.updateAgentActiveSession(agentId, session.sessionId);
     }
@@ -636,7 +709,8 @@ export class BrowserService {
       throw new Error('Agent ID is required for browser session management');
     }
 
-    let existingSession = this.sessions.get(sessionId);
+    const internalSessionId = this.buildInternalSessionId(sessionId, agentId);
+    let existingSession = this.sessions.get(internalSessionId);
     const requestedRuntime = options.runtime;
     const runtime = requestedRuntime ?? existingSession?.runtime ?? 'chromium';
 
@@ -647,7 +721,7 @@ export class BrowserService {
         console.log(
           `🔁 [BrowserService] Closing session ${sessionId} for runtime switch: ${existingRuntime} → ${requestedRuntime}`
         );
-        await this.closeSession(sessionId).catch(closeError => {
+        await this.closeSession(sessionId, agentId).catch(closeError => {
           console.warn(
             `⚠️ [BrowserService] Failed to close session during runtime switch: ${closeError}`
           );
@@ -656,13 +730,6 @@ export class BrowserService {
       } else {
         if (existingRuntime !== runtime) {
           existingSession.runtime = runtime;
-        }
-
-        if (existingSession.agentId !== agentId) {
-          console.log(
-            `🔧 [BrowserService] Updating session ${sessionId} agentId: ${existingSession.agentId} → ${agentId}`
-          );
-          existingSession.agentId = agentId;
         }
 
         console.log(
@@ -741,7 +808,7 @@ export class BrowserService {
     let debuggingPort: number | undefined;
     if (runtime === 'chromium') {
       debuggingPort = this.getNextDebuggingPort();
-      this.sessionPorts.set(sessionId, debuggingPort);
+      this.sessionPorts.set(internalSessionId, debuggingPort);
     }
 
     const sessionProfilePath = await this.prepareSessionProfile(
@@ -853,6 +920,7 @@ export class BrowserService {
         context,
         page,
         sessionId,
+        internalSessionId,
         browserProfileId,
         networkLogs: [],
         consoleLogs: [],
@@ -864,9 +932,10 @@ export class BrowserService {
         debuggingPort,
         tracingSupported: false,
         tracingActive: false,
+        latestScreenshotPath: this.readLatestScreenshotPath(sessionPath) ?? undefined,
       };
 
-      this.sessions.set(sessionId, session);
+      this.registerSessionInstance(session);
       this.updateAgentActiveSession(agentId, sessionId);
       this.registerProfileSessionStart(session);
 
@@ -910,7 +979,7 @@ export class BrowserService {
       return session;
     } catch (error) {
       if (runtime === 'chromium') {
-        this.sessionPorts.delete(sessionId);
+        this.sessionPorts.delete(internalSessionId);
       }
 
       if (browserProfileId && !forkProfile && this.isProfileInUseError(error)) {
@@ -1570,7 +1639,7 @@ app.on('window-all-closed', () => {
           `🔄 [BrowserService] Session ${sessionId} was closed during navigation. Retrying with a fresh session.`
         );
         try {
-          await this.closeSession(sessionId).catch(() => {
+          await this.closeSession(sessionId, session.agentId).catch(() => {
             // Ignore close errors
           });
           const { title, currentUrl, sessionPath } = await attemptNavigation();
@@ -1610,10 +1679,7 @@ app.on('window-all-closed', () => {
    * Save complete page capture with all assets and data
    */
   async saveFullPageCapture(sessionId: string, url?: string): Promise<string> {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
+    const session = this.getSessionOrThrow(sessionId);
 
     const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
     const captureUrl = url || session.page.url();
@@ -1643,7 +1709,7 @@ app.on('window-all-closed', () => {
         const logPrefix = toolName ? `[${toolName}]` : '[BackgroundCapture]';
         console.log(`📄 ${logPrefix} Starting background capture for session: ${sessionId}`);
         await this.saveFullPageCapture(sessionId, url);
-        const session = this.sessions.get(sessionId);
+        const session = this.findSession(sessionId);
         if (session?.tracingSupported && session.tracingActive) {
           await this.takeTraceSnapshot(sessionId);
         } else {
@@ -1662,10 +1728,7 @@ app.on('window-all-closed', () => {
    * Save final trace data when session closes (stops tracing)
    */
   async saveTraceData(sessionId: string): Promise<string | null> {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
+    const session = this.requireSession(sessionId);
 
     if (this.isContextClosed(session)) {
       session.tracingActive = false;
@@ -1758,7 +1821,7 @@ app.on('window-all-closed', () => {
    * Trigger an on-demand trace dump for analysis (called by browser_analyze tool)
    */
   async triggerAnalysisTraceDump(sessionId: string): Promise<string | null> {
-    const session = this.sessions.get(sessionId);
+    const session = this.findSession(sessionId);
     if (!session) {
       console.warn(`⚠️ [BrowserService] Session not found for analysis trace dump: ${sessionId}`);
       return null;
@@ -1787,7 +1850,7 @@ app.on('window-all-closed', () => {
    * Take a trace snapshot without stopping tracing (for intermediate saves)
    */
   async takeTraceSnapshot(sessionId: string): Promise<string | null> {
-    const session = this.sessions.get(sessionId);
+    const session = this.findSession(sessionId);
     if (!session) {
       console.warn(`⚠️ [BrowserService] Session not found for trace snapshot: ${sessionId}`);
       return null;
@@ -3002,7 +3065,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
    * Take a periodic trace dump (similar to snapshot but optimized for real-time use)
    */
   private async takePeriodicTraceDump(sessionId: string): Promise<void> {
-    const session = this.sessions.get(sessionId);
+    const session = this.findSession(sessionId);
     if (!session) {
       return; // Session might have been closed
     }
@@ -3108,7 +3171,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     sessionId: string,
     timestamp: string
   ): Promise<string | null> {
-    const session = this.sessions.get(sessionId);
+    const session = this.findSession(sessionId);
     if (!session) {
       return null;
     }
@@ -3308,7 +3371,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
    * Get existing session
    */
   getSession(sessionId: string): BrowserSession | undefined {
-    return this.sessions.get(sessionId);
+    return this.findSession(sessionId);
   }
 
   /**
@@ -3323,10 +3386,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     listener: (frame: { data: string; metadata: Record<string, any>; format: string }) => void,
     options?: { format?: 'jpeg' | 'png'; quality?: number; everyNthFrame?: number }
   ): Promise<() => Promise<void>> {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
-      throw new Error(`Browser session not found: ${sessionId}`);
-    }
+    const session = this.requireSession(sessionId);
 
     if (session.runtime !== 'chromium') {
       throw new Error(`Screencast is only supported for chromium sessions (session: ${sessionId})`);
@@ -3336,7 +3396,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const quality = format === 'jpeg' ? (options?.quality ?? 70) : undefined;
     const everyNthFrame = Math.max(1, options?.everyNthFrame ?? 3);
 
-    let screencast = this.screencastSessions.get(sessionId);
+    const screencastKey = session.internalSessionId;
+    let screencast = this.screencastSessions.get(screencastKey);
 
     if (!screencast) {
       const cdpSession = await session.context.newCDPSession(session.page);
@@ -3397,19 +3458,19 @@ Remember: This data persists until the browser session is closed. Use it to unde
         quality: quality ?? 0,
       };
 
-      this.screencastSessions.set(sessionId, screencast);
+      this.screencastSessions.set(screencastKey, screencast);
     }
 
     screencast.listeners.add(listener);
 
     const unsubscribe = async () => {
-      const existing = this.screencastSessions.get(sessionId);
+      const existing = this.screencastSessions.get(screencastKey);
       if (!existing) {
         return;
       }
       existing.listeners.delete(listener);
       if (existing.listeners.size === 0) {
-        await this.stopScreencast(sessionId).catch(error =>
+        await this.stopScreencast(sessionId, session.agentId).catch(error =>
           console.warn(`⚠️ [BrowserService] Failed to stop screencast for ${sessionId}:`, error)
         );
       }
@@ -3418,8 +3479,13 @@ Remember: This data persists until the browser session is closed. Use it to unde
     return unsubscribe;
   }
 
-  async stopScreencast(sessionId: string): Promise<void> {
-    const screencast = this.screencastSessions.get(sessionId);
+  async stopScreencast(sessionId: string, agentId?: string): Promise<void> {
+    const screencastKey = this.resolveScreencastKey(sessionId, agentId);
+    if (!screencastKey) {
+      return;
+    }
+
+    const screencast = this.screencastSessions.get(screencastKey);
     if (!screencast) {
       return;
     }
@@ -3440,7 +3506,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     screencast.listeners.clear();
-    this.screencastSessions.delete(sessionId);
+    this.screencastSessions.delete(screencastKey);
   }
 
   /**
@@ -3471,7 +3537,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     const results = Array.from(history.values()).map(record => {
-      const activeSession = this.sessions.get(record.sessionId);
+      const activeSession = this.findSession(record.sessionId, record.agentId);
       let isActive = false;
       let currentUrl = record.lastUrl || 'about:blank';
 
@@ -3522,15 +3588,15 @@ Remember: This data persists until the browser session is closed. Use it to unde
   /**
    * Close a specific session
    */
-  async closeSession(sessionId: string): Promise<void> {
-    const session = this.sessions.get(sessionId);
+  async closeSession(sessionId: string, agentId?: string): Promise<void> {
+    const session = this.findSession(sessionId, agentId);
     if (!session) {
       console.warn(`⚠️ [BrowserService] Session not found: ${sessionId}`);
       return;
     }
 
     try {
-      await this.stopScreencast(sessionId).catch(error => {
+      await this.stopScreencast(sessionId, session.agentId).catch(error => {
         console.warn(
           `⚠️ [BrowserService] Failed to stop screencast during close for ${sessionId}:`,
           error
@@ -3558,8 +3624,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
       await this.ensureChromeTerminated(session);
 
-      this.sessions.delete(sessionId);
-      this.sessionPorts.delete(sessionId);
+      this.unregisterSessionInstance(session);
+      this.sessionPorts.delete(session.internalSessionId);
       if (session.agentId) {
         this.refreshAgentActiveSession(session.agentId);
       }
@@ -3591,8 +3657,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
    * Close all sessions
    */
   async closeAllSessions(): Promise<void> {
-    const sessionIds = Array.from(this.sessions.keys());
-    await Promise.all(sessionIds.map(id => this.closeSession(id)));
+    const activeSessions = Array.from(this.sessions.values());
+    await Promise.all(
+      activeSessions.map(session => this.closeSession(session.sessionId, session.agentId))
+    );
 
     // Reset port counter
     BrowserService.nextAvailablePort = BrowserService.REMOTE_DEBUG_PORT;
@@ -3835,10 +3903,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
    * Extract high-level page overview for analysis
    */
   async extractPageOverview(sessionId: string): Promise<any> {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
+    const session = this.requireSession(sessionId);
 
     try {
       const page = session.page;
@@ -3896,10 +3961,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
    * Get clickable elements on the page
    */
   async getClickableElements(sessionId: string): Promise<any[]> {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
+    const session = this.requireSession(sessionId);
 
     try {
       const clickableElements = await session.page.evaluate(() => {
@@ -4024,23 +4086,63 @@ Remember: This data persists until the browser session is closed. Use it to unde
    * Capture screenshot for a session and save to session folder
    */
   async captureScreenshot(sessionId: string, sessionPath?: string): Promise<string | null> {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
+    const session = this.requireSession(sessionId);
 
     try {
-      const screenshotName = `screenshot.png`;
-      const screenshotPath = path.join(
-        sessionPath || this.getSessionFolderPath(sessionId, session.agentId),
-        screenshotName
-      );
+      const sessionRootPath = this.getSessionFolderPath(sessionId, session.agentId);
+      const basePath = sessionPath ? sessionPath : sessionRootPath;
+      const isSessionRoot = path.resolve(basePath) === path.resolve(sessionRootPath);
+      const pageUrl = (() => {
+        try {
+          return session.page.url();
+        } catch {
+          return null;
+        }
+      })();
 
-      // Ensure directory exists
-      await fs.promises.mkdir(path.dirname(screenshotPath), { recursive: true });
+      let domain = 'unknown-site';
+      if (pageUrl) {
+        try {
+          const parsed = new URL(pageUrl);
+          domain = parsed.hostname || domain;
+        } catch {
+          domain = 'unknown-site';
+        }
+      }
+
+      const domainSlug = domain
+        .toLowerCase()
+        .replace(/[^a-z0-9.-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 120) || 'unknown-site';
+
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const screenshotDir = path.join(basePath, 'screenshots', domainSlug);
+      const screenshotPath = path.join(screenshotDir, `${timestamp}.png`);
+
+      await fs.promises.mkdir(screenshotDir, { recursive: true });
 
       const captured = await this.writeScreenshot(session, screenshotPath, { fullPage: false });
-      return captured ? screenshotPath : null;
+      if (!captured) {
+        return null;
+      }
+
+      if (isSessionRoot) {
+        session.latestScreenshotPath = screenshotPath;
+
+        try {
+          const latestPointer = path.join(basePath, 'latest-screenshot.txt');
+          const relativePath = path.relative(basePath, screenshotPath);
+          await fs.promises.writeFile(latestPointer, relativePath, 'utf-8');
+        } catch (pointerError) {
+          console.warn(
+            `⚠️ [BrowserService] Failed to update latest screenshot pointer for ${sessionId}:`,
+            pointerError
+          );
+        }
+      }
+
+      return screenshotPath;
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to capture screenshot: ${error}`);
       return null;
@@ -4067,10 +4169,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
    * Click at specific coordinates
    */
   async clickAtCoordinates(sessionId: string, x: number, y: number): Promise<any> {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
+    const session = this.requireSession(sessionId);
 
     try {
       // Sync to truly active page before clicking
@@ -4155,10 +4254,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
    * Get current page screenshot as base64
    */
   async getPageScreenshot(sessionId: string): Promise<string | null> {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
+    const session = this.requireSession(sessionId);
 
     try {
       const buffer = await this.captureScreenshotBuffer(session, { fullPage: true });
@@ -4177,10 +4273,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     text: string,
     options: { pressEnter?: boolean; specialKeys?: string[] } = {}
   ): Promise<any> {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
+    const session = this.requireSession(sessionId);
 
     try {
       // Sync to truly active page before typing
@@ -4234,7 +4327,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
    * Get session statistics
    */
   getSessionStats(sessionId: string): any {
-    const session = this.sessions.get(sessionId);
+    const session = this.findSession(sessionId);
     if (!session) {
       return null;
     }
@@ -4250,20 +4343,70 @@ Remember: This data persists until the browser session is closed. Use it to unde
     };
   }
 
-  private buildSessionPathDetails(sessionPath: string): BrowserSessionPathDetails {
-    const hostScreenshotPath = path.join(sessionPath, 'screenshot.png');
+  private buildSessionPathDetails(
+    sessionPath: string,
+    latestScreenshotPath?: string | null
+  ): BrowserSessionPathDetails {
+    let hostScreenshotPath: string | undefined;
+
+    if (latestScreenshotPath) {
+      const normalizedLatest = path.resolve(latestScreenshotPath);
+      if (this.isPathWithin(normalizedLatest, sessionPath) && fs.existsSync(normalizedLatest)) {
+        hostScreenshotPath = normalizedLatest;
+      }
+    }
+
+    if (!hostScreenshotPath) {
+      const pointerPath = path.join(sessionPath, 'latest-screenshot.txt');
+      try {
+        const relative = fs.readFileSync(pointerPath, 'utf-8').trim();
+        if (relative) {
+          const resolved = path.resolve(sessionPath, relative);
+          if (this.isPathWithin(resolved, sessionPath) && fs.existsSync(resolved)) {
+            hostScreenshotPath = resolved;
+          }
+        }
+      } catch {
+        // ignore pointer failures
+      }
+    }
+
+    if (!hostScreenshotPath) {
+      const legacyPath = path.join(sessionPath, 'screenshot.png');
+      if (fs.existsSync(legacyPath)) {
+        hostScreenshotPath = legacyPath;
+      } else {
+        hostScreenshotPath = path.join(sessionPath, 'screenshots', 'latest.png');
+      }
+    }
+
     const hostNetworkPath = path.join(sessionPath, 'network-requests');
     const hostConsolePath = path.join(sessionPath, 'console-logs.json');
     const hostMetadataPath = path.join(sessionPath, 'page-metadata.json');
     const hostActionsPath = path.join(sessionPath, 'user-actions.json');
 
     return {
-      sessionPath: this.toSharedPath(sessionPath) ?? sessionPath,
-      screenshotPath: this.toSharedPath(hostScreenshotPath) ?? hostScreenshotPath,
-      networkRequestsPath: this.toSharedPath(hostNetworkPath) ?? hostNetworkPath,
-      consoleLogsPath: this.toSharedPath(hostConsolePath) ?? hostConsolePath,
-      pageMetadataPath: this.toSharedPath(hostMetadataPath) ?? hostMetadataPath,
-      userActionsPath: this.toSharedPath(hostActionsPath) ?? hostActionsPath,
+      sessionPath: this.toSessionAssetUri(sessionPath) ?? this.toSharedPath(sessionPath) ?? sessionPath,
+      screenshotPath:
+        this.toSessionAssetUri(hostScreenshotPath) ??
+        this.toSharedPath(hostScreenshotPath) ??
+        hostScreenshotPath,
+      networkRequestsPath:
+        this.toSessionAssetUri(hostNetworkPath) ??
+        this.toSharedPath(hostNetworkPath) ??
+        hostNetworkPath,
+      consoleLogsPath:
+        this.toSessionAssetUri(hostConsolePath) ??
+        this.toSharedPath(hostConsolePath) ??
+        hostConsolePath,
+      pageMetadataPath:
+        this.toSessionAssetUri(hostMetadataPath) ??
+        this.toSharedPath(hostMetadataPath) ??
+        hostMetadataPath,
+      userActionsPath:
+        this.toSessionAssetUri(hostActionsPath) ??
+        this.toSharedPath(hostActionsPath) ??
+        hostActionsPath,
       hostPaths: {
         sessionPath,
         screenshotPath: hostScreenshotPath,
@@ -4289,12 +4432,22 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const metadataHost = path.join(hostCapturePath, 'page-metadata.json');
 
     return {
-      capturePath: this.toSharedPath(hostCapturePath) ?? hostCapturePath,
-      screenshotPath: this.toSharedPath(screenshotHost) ?? screenshotHost,
-      indexHtmlPath: this.toSharedPath(indexHost) ?? indexHost,
-      networkRequestsPath: this.toSharedPath(networkHost) ?? networkHost,
-      consoleLogsPath: this.toSharedPath(consoleHost) ?? consoleHost,
-      pageMetadataPath: this.toSharedPath(metadataHost) ?? metadataHost,
+      capturePath:
+        this.toSessionAssetUri(hostCapturePath) ??
+        this.toSharedPath(hostCapturePath) ??
+        hostCapturePath,
+      screenshotPath:
+        this.toSessionAssetUri(screenshotHost) ??
+        this.toSharedPath(screenshotHost) ??
+        screenshotHost,
+      indexHtmlPath:
+        this.toSessionAssetUri(indexHost) ?? this.toSharedPath(indexHost) ?? indexHost,
+      networkRequestsPath:
+        this.toSessionAssetUri(networkHost) ?? this.toSharedPath(networkHost) ?? networkHost,
+      consoleLogsPath:
+        this.toSessionAssetUri(consoleHost) ?? this.toSharedPath(consoleHost) ?? consoleHost,
+      pageMetadataPath:
+        this.toSessionAssetUri(metadataHost) ?? this.toSharedPath(metadataHost) ?? metadataHost,
       hostPaths: {
         capturePath: hostCapturePath,
         screenshotPath: screenshotHost,
@@ -4313,10 +4466,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     sessionId: string,
     capturePath?: string
   ): Promise<BrowserToolMetadata> {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
+    const session = this.requireSession(sessionId);
 
     const timestamp = new Date().toISOString();
     const title = await session.page.title();
@@ -4351,7 +4501,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
-    const sessionPaths = this.buildSessionPathDetails(sessionPath);
+    const sessionPaths = this.buildSessionPathDetails(sessionPath, session.latestScreenshotPath);
 
     const capturePaths = this.buildCapturePathDetails(capturePath);
     if (capturePaths) {
@@ -4402,10 +4552,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     sessionId: string,
     options?: { url?: string; title?: string; capturePath?: string }
   ): Promise<BrowserToolMetadata> {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
+    const session = this.requireSession(sessionId);
 
     const timestamp = new Date().toISOString();
 
@@ -4428,7 +4575,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
-    const sessionPaths = this.buildSessionPathDetails(sessionPath);
+    const sessionPaths = this.buildSessionPathDetails(sessionPath, session.latestScreenshotPath);
 
     const capturePaths = this.buildCapturePathDetails(options?.capturePath);
 
@@ -4618,14 +4765,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     const sessionStats = this.getSessionStats(session.sessionId);
     const sessionPath = this.getSessionFolderPath(session.sessionId, session.agentId);
-    const sessionPaths: BrowserSessionPathDetails = {
-      sessionPath,
-      screenshotPath: path.join(sessionPath, 'screenshot.png'),
-      networkRequestsPath: path.join(sessionPath, 'network-requests'),
-      consoleLogsPath: path.join(sessionPath, 'console-logs.json'),
-      pageMetadataPath: path.join(sessionPath, 'page-metadata.json'),
-      userActionsPath: path.join(sessionPath, 'user-actions.json'),
-    };
+    const sessionPaths = this.buildSessionPathDetails(sessionPath, session.latestScreenshotPath);
 
     return {
       sessionId: session.sessionId,
@@ -4660,10 +4800,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     sessionId: string,
     capturePath?: string
   ): Promise<{ metadata: BrowserToolMetadata; preview: string }> {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
+    const session = this.requireSession(sessionId);
 
     let metadata: BrowserToolMetadata;
     try {
@@ -4801,10 +4938,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
   async getAllPages(
     sessionId: string
   ): Promise<{ index: number; url: string; title: string; isActive: boolean }[]> {
-    const session = this.getSession(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
+    const session = this.requireSession(sessionId);
 
     // Sync to truly active page first
     await this.syncToTrulyActivePage(session);
@@ -4849,10 +4983,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     sessionId: string,
     pageIndex: number
   ): Promise<{ success: boolean; url: string; title: string }> {
-    const session = this.getSession(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
+    const session = this.requireSession(sessionId);
 
     const allPages = session.context.pages();
 
@@ -4887,10 +5018,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     sessionId: string,
     url?: string
   ): Promise<{ success: boolean; pageIndex: number; url: string; title: string }> {
-    const session = this.getSession(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
+    const session = this.requireSession(sessionId);
 
     if (session.runtime === 'electron') {
       throw new Error('Electron runtime does not support opening additional tabs.');
@@ -4929,10 +5057,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     sessionId: string,
     pageIndex: number
   ): Promise<{ success: boolean; remainingPages: number }> {
-    const session = this.getSession(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
+    const session = this.requireSession(sessionId);
 
     if (session.runtime === 'electron') {
       throw new Error(
@@ -5103,7 +5228,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     ]);
 
     console.log(
-      `📄 [BrowserService] Saved current page data to session root: console-logs.json, user-actions.json, screenshot.png. Network extraction happens during analysis.`
+      `📄 [BrowserService] Saved current page data: console-logs.json, user-actions.json, and a timestamped screenshot. Network extraction happens during analysis.`
     );
   }
 
@@ -5115,10 +5240,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     url: string,
     agentId: string
   ): Promise<string> {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
+    const session = this.requireSession(sessionId, agentId);
 
     const sessionPath = this.getSessionFolderPath(sessionId, agentId);
     const capturePath = await this.createCaptureFolder(sessionId, url, agentId);
@@ -5172,10 +5294,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
   async startVideoRecording(
     sessionId: string
   ): Promise<{ isRecording: boolean; recordingPath?: string; startTime?: number; video?: any }> {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
+    const session = this.requireSession(sessionId);
 
     // Check if already recording
     if (session.context && (session.context as any).videoRecording?.isRecording) {
@@ -5234,10 +5353,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
   async stopVideoRecording(
     sessionId: string
   ): Promise<{ isRecording: boolean; recordingPath?: string; startTime?: number } | null> {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
+    const session = this.requireSession(sessionId);
 
     const recordingState = (session.context as any)?.videoRecording;
     if (!recordingState || !recordingState.isRecording) {
@@ -5294,7 +5410,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
    * Check if a session is currently recording
    */
   isRecording(sessionId: string): boolean {
-    const session = this.sessions.get(sessionId);
+    const session = this.findSession(sessionId);
     if (!session) {
       return false;
     }
@@ -5308,7 +5424,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
   getRecordingStatus(
     sessionId: string
   ): { isRecording: boolean; recordingPath?: string; startTime?: number } | null {
-    const session = this.sessions.get(sessionId);
+    const session = this.findSession(sessionId);
     if (!session) {
       return null;
     }
@@ -5346,6 +5462,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
         'page-metadata.json',
         'user-actions.json',
         'screenshot.png',
+        'latest-screenshot.txt',
+        'screenshots',
         'history',
         'network-requests',
         'trace-data',
@@ -5370,7 +5488,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       }
 
       // Clear in-memory session data if session exists
-      const session = this.sessions.get(sessionId);
+      const session = this.findSession(sessionId, agentId);
       if (session) {
         session.networkLogs = [];
         session.consoleLogs = [];

@@ -1,8 +1,12 @@
+import { useCallback, useMemo } from 'react';
+
+import { Globe } from 'lucide-react';
+
+import { usePageStore } from '../../stores/pageStore';
+import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { Dialog } from '../Dialog';
 import { TerminalStreamView } from '../terminal/TerminalStreamView';
 import type { SessionScreenCard } from '../ToolActivityPanel';
-import { Notebook } from 'lucide-react';
-import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 
 interface SessionViewerLiveStreamModalProps {
   isOpen: boolean;
@@ -17,6 +21,43 @@ export function SessionViewerLiveStreamModal({
   onClose,
   formatRelativeTime,
 }: SessionViewerLiveStreamModalProps) {
+  const liveStreams = useSessionStreamingStore(state => state.liveStreams);
+  const markActive = useSessionStreamingStore(state => state.markActive);
+  const setCurrentView = usePageStore(state => state.setCurrentView);
+
+  const normalizedStreamId = useMemo(() => {
+    if (!modalStream) return null;
+    return modalStream.streamId ?? modalStream.id.replace(/^live:/, '');
+  }, [modalStream]);
+
+  const owningSessionId = useMemo(() => {
+    if (!normalizedStreamId) {
+      return null;
+    }
+    for (const [sessionId, streams] of Object.entries(liveStreams)) {
+      if (streams && streams[normalizedStreamId]) {
+        return sessionId;
+      }
+    }
+    return null;
+  }, [liveStreams, normalizedStreamId]);
+
+  const handleFocusBrowser = useCallback(() => {
+    if (!modalStream || modalStream.kind !== 'browser' || !normalizedStreamId) {
+      return;
+    }
+
+    if (owningSessionId) {
+      markActive(owningSessionId, {
+        streamId: normalizedStreamId,
+        lastActivity: Date.now(),
+      });
+    }
+
+    onClose();
+    setCurrentView('browser');
+  }, [markActive, modalStream, normalizedStreamId, onClose, owningSessionId, setCurrentView]);
+
   return (
     <Dialog
       isOpen={isOpen && Boolean(modalStream)}
@@ -27,6 +68,19 @@ export function SessionViewerLiveStreamModal({
     >
       {modalStream ? (
         <div className="flex flex-col gap-4">
+          {modalStream.kind === 'browser' ? (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={handleFocusBrowser}
+                disabled={!owningSessionId}
+                className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-xs font-semibold text-blue-100 shadow-sm transition hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Globe size={14} className="text-blue-200" />
+                View Live Browser
+              </button>
+            </div>
+          ) : null}
           <div className="rounded-2xl border border-[#2b3038] bg-[#1c1f24] p-4 shadow-[0_30px_60px_rgba(0,0,0,0.45)]">
             {modalStream.media?.kind === 'video' ? (
               <video

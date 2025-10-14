@@ -77,10 +77,15 @@ export class StartRecordingTool extends BaseBrowserTool {
       // Start video recording
       const recordingInfo = await this.browserService.startVideoRecording(sessionId);
 
+      const recordingAssetPath =
+        this.browserService.toSessionAssetUri(recordingInfo.recordingPath) ??
+        this.browserService.toSharedPath(recordingInfo.recordingPath) ??
+        recordingInfo.recordingPath;
+
       // Create serializable response (remove non-serializable video object)
       const serializableRecordingInfo = {
         isRecording: recordingInfo.isRecording,
-        recordingPath: recordingInfo.recordingPath,
+        recordingPath: recordingAssetPath,
         startTime: recordingInfo.startTime
       };
 
@@ -90,7 +95,7 @@ export class StartRecordingTool extends BaseBrowserTool {
           text: `🎥 Video recording started successfully!
 
 **Session**: ${sessionId}
-**Recording Path**: ${recordingInfo.recordingPath}
+**Recording Path**: ${recordingAssetPath}
 **Started At**: ${new Date(recordingInfo.startTime!).toLocaleString()}
 
 The browser session is now being recorded. All interactions, page changes, and animations will be captured in the video file. Use \`stop_recording\` to stop recording and save the video.
@@ -101,6 +106,7 @@ The browser session is now being recorded. All interactions, page changes, and a
         _meta: {
           sessionId,
           recordingInfo: serializableRecordingInfo,
+          hostRecordingPath: recordingInfo.recordingPath,
           isRecording: true
         }
       };

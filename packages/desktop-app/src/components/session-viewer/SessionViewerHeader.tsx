@@ -1,7 +1,7 @@
 import { Fragment, useMemo } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
-import { Download, Sparkles, Globe, Terminal as TerminalIcon, Share2 } from 'lucide-react';
+import { Download, ClipboardList, Globe, Sparkles, Terminal as TerminalIcon, Share2 } from 'lucide-react';
 
 import { EnhancementSummaryCard } from '../EnhancementSummaryCard';
 import { GradientButton } from '../GradientButton';
@@ -47,11 +47,11 @@ interface SessionViewerHeaderProps {
   };
   onNavigateToSecurityProfile?: (type: 'browser' | 'container', profileId: string) => void;
   onPublishSession?: () => void;
-  onBuildEvaluation?: () => void;
+  onEvaluateSession?: () => void;
   publishDisabled?: boolean;
   publishLoading?: boolean;
-  buildDisabled?: boolean;
-  buildLoading?: boolean;
+  evaluateDisabled?: boolean;
+  evaluateLoading?: boolean;
 }
 
 export function SessionViewerHeader({
@@ -74,11 +74,11 @@ export function SessionViewerHeader({
   securityProfiles,
   onNavigateToSecurityProfile,
   onPublishSession,
-  onBuildEvaluation,
+  onEvaluateSession,
   publishDisabled = false,
   publishLoading = false,
-  buildDisabled = false,
-  buildLoading = false,
+  evaluateDisabled = false,
+  evaluateLoading = false,
 }: SessionViewerHeaderProps) {
   const agentInitials = useMemo(() => {
     return (session.agentName || 'Agent')
@@ -97,7 +97,7 @@ export function SessionViewerHeader({
         : null;
 
   const showPrimaryActions =
-    !hideActionButtons && (onPublishSession || onBuildEvaluation || enhancementSummary);
+    (!hideActionButtons && (onPublishSession || onEvaluateSession)) || Boolean(enhancementSummary);
 
   const agentButton = (
     <button
@@ -256,55 +256,57 @@ export function SessionViewerHeader({
         </div>
         {showPrimaryActions ? (
           <div className="flex w-full flex-col gap-3 lg:w-80 lg:flex-shrink-0 lg:items-end lg:max-w-[26%]">
-            <div className="flex justify-end gap-2 flex-wrap">
-              {onPublishSession ? (
-                <GradientButton
-                  onClick={onPublishSession}
-                  disabled={publishDisabled || publishLoading}
-                  variant="primary"
-                  size="sm"
-                  className="min-w-[110px]"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Share2 size={16} className={publishLoading ? 'animate-pulse' : ''} />
-                    <span>{publishLoading ? 'Opening…' : 'Publish'}</span>
-                  </span>
-                </GradientButton>
-              ) : null}
-              {onBuildEvaluation ? (
-                <GradientButton
-                  onClick={onBuildEvaluation}
-                  disabled={buildDisabled || buildLoading}
-                  variant="secondary"
-                  size="sm"
-                  className="min-w-[110px]"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Sparkles size={16} className={buildLoading ? 'animate-pulse' : ''} />
-                    <span>{buildLoading ? 'Preparing…' : 'Build'}</span>
-                  </span>
-                </GradientButton>
-              ) : showImproveAgentButton && !isDefaultAgent && onRequestAgentImprovement ? (
-                <GradientButton
-                  onClick={() => {
-                    void Promise.resolve(
-                      onRequestAgentImprovement({
-                        additionalNotes: '',
-                        startDirectory: defaultImproveStartDirectory || null,
-                      })
-                    ).catch(() => undefined);
-                  }}
-                  variant="secondary"
-                  size="sm"
-                  className="min-w-[110px]"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Sparkles size={16} />
-                    <span>Enhance</span>
-                  </span>
-                </GradientButton>
-              ) : null}
-            </div>
+            {!hideActionButtons ? (
+              <div className="flex justify-end gap-2 flex-wrap">
+                {onPublishSession ? (
+                  <GradientButton
+                    onClick={onPublishSession}
+                    disabled={publishDisabled || publishLoading}
+                    variant="primary"
+                    size="sm"
+                    className="min-w-[110px]"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Share2 size={16} className={publishLoading ? 'animate-pulse' : ''} />
+                      <span>{publishLoading ? 'Opening…' : 'Publish'}</span>
+                    </span>
+                  </GradientButton>
+                ) : null}
+                {onEvaluateSession ? (
+                  <GradientButton
+                    onClick={onEvaluateSession}
+                    disabled={evaluateDisabled || evaluateLoading}
+                    variant="secondary"
+                    size="sm"
+                    className="min-w-[110px]"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <ClipboardList size={16} className={evaluateLoading ? 'animate-pulse' : ''} />
+                      <span>{evaluateLoading ? 'Evaluating…' : 'Evaluate'}</span>
+                    </span>
+                  </GradientButton>
+                ) : showImproveAgentButton && !isDefaultAgent && onRequestAgentImprovement ? (
+                  <GradientButton
+                    onClick={() => {
+                      void Promise.resolve(
+                        onRequestAgentImprovement({
+                          additionalNotes: '',
+                          startDirectory: defaultImproveStartDirectory || null,
+                        })
+                      ).catch(() => undefined);
+                    }}
+                    variant="secondary"
+                    size="sm"
+                    className="min-w-[110px]"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Sparkles size={16} />
+                      <span>Enhance</span>
+                    </span>
+                  </GradientButton>
+                ) : null}
+              </div>
+            ) : null}
             {enhancementSummary ? (
               <EnhancementSummaryCard
                 title={enhancementSummary.title ?? 'Enhancing Agent'}

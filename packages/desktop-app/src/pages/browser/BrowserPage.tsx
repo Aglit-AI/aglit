@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
-import { Globe, History, Info, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
+import { Globe, History, Info, Key, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
 
 import {
   ActionConfig,
@@ -19,6 +19,7 @@ import { useToast } from '../../hooks/useToast';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
+import { PasswordsTab } from './components/tabs/PasswordsTab';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
 
@@ -140,6 +141,24 @@ const SecuritySettingsTabContent = ({
 const SessionHistoryTabContent = ({ item }: { item: BrowserProfile }) => (
   <SessionHistoryTab item={item as any} />
 );
+
+const PasswordsTabContent = ({
+  item,
+  disabled,
+}: {
+  item: BrowserProfile | null;
+  disabled: boolean;
+}) => {
+  if (!item) {
+    return (
+      <div className="px-4 py-8 text-sm text-neutral-500 dark:text-neutral-400">
+        Select a browser profile to manage stored credentials.
+      </div>
+    );
+  }
+
+  return <PasswordsTab profileId={item.id} profileName={item.name} disabled={disabled} />;
+};
 
 export function BrowserPage() {
   const toast = useToast();
@@ -398,6 +417,15 @@ export function BrowserPage() {
         },
       },
       {
+        id: 'passwords',
+        label: 'Passwords',
+        icon: <Key size={16} />,
+        component: PasswordsTabContent,
+        additionalProps: {
+          disabled: isSelectedProfileDefault,
+        },
+      },
+      {
         id: 'history',
         label: 'Sessions',
         icon: <History size={16} />,
@@ -407,9 +435,14 @@ export function BrowserPage() {
     [
       handleProfileDetailsUpdate,
       handleProfileInfoDirtyChange,
+      handleProfileInfoSavingChange,
       handleSecurityDirtyChange,
+      handleSecuritySavingChange,
       loadProfiles,
       resetSignal,
+      profileSaveSignal,
+      securitySaveSignal,
+      isSelectedProfileDefault,
     ]
   );
 

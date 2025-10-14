@@ -54,8 +54,8 @@ interface SecurityProfileSummary {
   executionMode?: string | null;
 }
 
-const browserProfileCache = new Map<string, { id: string; name?: string | null }>();
-const containerProfileCache = new Map<string, { id: string; name?: string | null }>();
+const browserProfileCache = new Map<string, SecurityProfileSummary>();
+const containerProfileCache = new Map<string, SecurityProfileSummary>();
 
 const formatLiveRelativeTime = (value: number | Date): string => {
   const timestamp = value instanceof Date ? value.getTime() : value;
@@ -144,9 +144,9 @@ interface SessionViewerDialogProps {
   onPublishSession?: () => void;
   publishLoading?: boolean;
   disablePublish?: boolean;
-  onBuildEvaluation?: () => void;
-  buildLoading?: boolean;
-  disableBuild?: boolean;
+  onEvaluateSession?: () => void;
+  evaluateLoading?: boolean;
+  disableEvaluate?: boolean;
 }
 
 export function SessionViewerDialog({
@@ -191,9 +191,9 @@ export function SessionViewerDialog({
   onPublishSession,
   publishLoading = false,
   disablePublish = false,
-  onBuildEvaluation,
-  buildLoading = false,
-  disableBuild = false,
+  onEvaluateSession,
+  evaluateLoading = false,
+  disableEvaluate = false,
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
@@ -273,20 +273,26 @@ export function SessionViewerDialog({
             summary = {
               id: browserProfileId,
               name: profile?.name ?? browserProfileId,
+              type: 'browser',
             };
           } catch (error) {
             console.warn('⚠️ [SessionViewerDialog] Failed to load browser profile summary:', error);
             summary = {
               id: browserProfileId,
+              name: browserProfileId,
+              type: 'browser',
             };
           }
           browserProfileCache.set(cacheKey, summary);
+        } else {
+          summary = {
+            id: summary.id,
+            name: summary.name,
+            type: 'browser',
+          };
+          browserProfileCache.set(cacheKey, summary);
         }
-        nextState.browser = {
-          id: summary.id,
-          name: summary.name,
-          type: 'browser',
-        };
+        nextState.browser = summary;
       }
 
       if (containerProfileId) {
@@ -321,6 +327,7 @@ export function SessionViewerDialog({
               name: profile?.name ?? containerProfileId,
               runtime: security.containerRuntime ?? null,
               executionMode: security.executionMode ?? null,
+              type: 'container',
             };
           } catch (error) {
             console.warn('⚠️ [SessionViewerDialog] Failed to load container profile summary:', error);
@@ -329,15 +336,20 @@ export function SessionViewerDialog({
               name: containerProfileId,
               runtime: null,
               executionMode: null,
+              type: 'container',
             };
           }
-          containerProfileCache.set(cacheKey, summary);
+        } else {
+          summary = {
+            id: summary.id,
+            name: summary.name,
+            runtime: summary.runtime ?? null,
+            executionMode: summary.executionMode ?? null,
+            type: 'container',
+          };
         }
-        nextState.container = {
-          id: summary.id,
-          name: summary.name,
-          type: 'container',
-        };
+        containerProfileCache.set(cacheKey, summary);
+        nextState.container = summary;
       }
 
       if (!cancelled) {
@@ -743,7 +755,7 @@ export function SessionViewerDialog({
       return [];
     }
 
-    return mergedLiveStreamDescriptors
+    const screens = mergedLiveStreamDescriptors
       .filter(stream => stream && typeof stream.id === 'string')
       .map(stream => {
         const rawId = stream.id;
@@ -789,12 +801,9 @@ export function SessionViewerDialog({
           isLive: stream.status !== 'ended' && stream.status !== 'error',
           lastUpdatedAt: stream.lastUpdated ?? timestamp.getTime(),
         } as SessionScreenCard;
-      })
-      .sort((a, b) => {
-        const aTime = a.lastUpdatedAt ?? a.timestamp.getTime();
-        const bTime = b.lastUpdatedAt ?? b.timestamp.getTime();
-        return bTime - aTime;
       });
+
+    return screens;
   }, [mergedLiveStreamDescriptors]);
 
   const modalStream = useMemo<SessionScreenCard | null>(() => {
@@ -1060,11 +1069,11 @@ export function SessionViewerDialog({
                   securityProfiles={securityProfiles}
                   onNavigateToSecurityProfile={handleSecurityProfileNavigate}
                   onPublishSession={onPublishSession}
-                  onBuildEvaluation={onBuildEvaluation}
+                  onEvaluateSession={onEvaluateSession}
                   publishDisabled={disablePublish}
                   publishLoading={publishLoading}
-                  buildDisabled={disableBuild}
-                  buildLoading={buildLoading}
+                  evaluateDisabled={disableEvaluate}
+                  evaluateLoading={evaluateLoading}
                 />
 
                 {/* Content */}

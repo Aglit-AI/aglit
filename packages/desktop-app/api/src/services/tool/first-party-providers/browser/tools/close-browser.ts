@@ -174,7 +174,7 @@ The browser window has been closed and resources cleaned up.`
           sessionId,
           captureUrl: currentUrl,
           afterCapture: async () => {
-            await this.browserService.closeSession(sessionId);
+            await this.browserService.closeSession(sessionId, session.agentId);
           }
         };
       }
