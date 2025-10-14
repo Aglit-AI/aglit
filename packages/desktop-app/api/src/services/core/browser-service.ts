@@ -3,6 +3,7 @@ import { exec, execFile } from 'child_process';
 import { screen } from 'electron';
 import * as fs from 'fs';
 import * as http from 'http';
+import * as net from 'net';
 import * as path from 'path';
 import type { Browser, BrowserContext, CDPSession, ElectronApplication, Page } from 'playwright';
 import { container, inject, injectable } from 'tsyringe';
@@ -184,7 +185,10 @@ export class BrowserService {
 
   // Remote debugging configuration (avoid Electron default debugging port 9222)
   private static readonly REMOTE_DEBUG_PORT = 9422;
+  private static readonly MAX_DEBUG_PORT = 65535;
   private static nextAvailablePort = BrowserService.REMOTE_DEBUG_PORT;
+  private static readonly activeDebuggingPorts: Set<number> = new Set();
+  private static portLock: Promise<void> = Promise.resolve();
   private sessionPorts: Map<string, number> = new Map();
   private profileSessionHistory: Map<string, Map<string, BrowserProfileSessionRecord>> = new Map();
   private agentActiveSessions: Map<string, string> = new Map();
@@ -629,12 +633,78 @@ export class BrowserService {
   }
 
   /**
-   * Get the next available debugging port
+   * Acquire a debugging port for a session, ensuring uniqueness across processes.
    */
-  private getNextDebuggingPort(): number {
-    const port = BrowserService.nextAvailablePort;
-    BrowserService.nextAvailablePort++;
-    return port;
+  private async acquireDebuggingPort(internalSessionId: string): Promise<number> {
+    return BrowserService.runWithPortLock(async () => {
+      let port = BrowserService.nextAvailablePort;
+      const maxAttempts =
+        BrowserService.MAX_DEBUG_PORT - BrowserService.REMOTE_DEBUG_PORT + 1;
+
+      for (let attempts = 0; attempts < maxAttempts; attempts++) {
+        if (port > BrowserService.MAX_DEBUG_PORT) {
+          port = BrowserService.REMOTE_DEBUG_PORT;
+        }
+
+        if (BrowserService.activeDebuggingPorts.has(port)) {
+          port++;
+          continue;
+        }
+
+        if (!(await this.isPortAvailable(port))) {
+          port++;
+          continue;
+        }
+
+        BrowserService.activeDebuggingPorts.add(port);
+        BrowserService.nextAvailablePort = port + 1;
+        this.sessionPorts.set(internalSessionId, port);
+        return port;
+      }
+
+      throw new Error('No available debugging ports found for browser session');
+    });
+  }
+
+  private static async runWithPortLock<T>(fn: () => Promise<T>): Promise<T> {
+    let release!: () => void;
+    const waitForRelease = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const previousLock = BrowserService.portLock;
+    BrowserService.portLock = previousLock.then(() => waitForRelease);
+    await previousLock;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+
+  private async isPortAvailable(port: number): Promise<boolean> {
+    return new Promise(resolve => {
+      const server = net.createServer();
+      server.unref();
+      server.once('error', () => resolve(false));
+      server.once('listening', () => {
+        server.close(() => resolve(true));
+      });
+      server.listen(port, '127.0.0.1');
+    });
+  }
+
+  private releaseDebuggingPort(internalSessionId: string): void {
+    const port = this.sessionPorts.get(internalSessionId);
+    if (port === undefined) {
+      return;
+    }
+
+    BrowserService.activeDebuggingPorts.delete(port);
+    this.sessionPorts.delete(internalSessionId);
+
+    if (port < BrowserService.nextAvailablePort) {
+      BrowserService.nextAvailablePort = Math.max(port, BrowserService.REMOTE_DEBUG_PORT);
+    }
   }
 
   /**
@@ -807,8 +877,7 @@ export class BrowserService {
 
     let debuggingPort: number | undefined;
     if (runtime === 'chromium') {
-      debuggingPort = this.getNextDebuggingPort();
-      this.sessionPorts.set(internalSessionId, debuggingPort);
+      debuggingPort = await this.acquireDebuggingPort(internalSessionId);
     }
 
     const sessionProfilePath = await this.prepareSessionProfile(
@@ -979,7 +1048,7 @@ export class BrowserService {
       return session;
     } catch (error) {
       if (runtime === 'chromium') {
-        this.sessionPorts.delete(internalSessionId);
+        this.releaseDebuggingPort(internalSessionId);
       }
 
       if (browserProfileId && !forkProfile && this.isProfileInUseError(error)) {
@@ -3628,7 +3697,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
       await this.ensureChromeTerminated(session);
 
       this.unregisterSessionInstance(session);
-      this.sessionPorts.delete(session.internalSessionId);
       if (session.agentId) {
         this.refreshAgentActiveSession(session.agentId);
       }
@@ -3653,6 +3721,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
       console.log(`🔄 [BrowserService] Closed session: ${sessionId}`);
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Error closing session ${sessionId}: ${error}`);
+    } finally {
+      this.releaseDebuggingPort(session.internalSessionId);
     }
   }
 
@@ -3666,6 +3736,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
     );
 
     // Reset port counter
+    BrowserService.activeDebuggingPorts.clear();
+    this.sessionPorts.clear();
     BrowserService.nextAvailablePort = BrowserService.REMOTE_DEBUG_PORT;
     this.agentActiveSessions.clear();
     console.log(`🔄 [BrowserService] All sessions closed, port counter reset`);

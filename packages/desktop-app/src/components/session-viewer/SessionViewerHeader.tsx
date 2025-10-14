@@ -1,7 +1,7 @@
 import { Fragment, useMemo } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
-import { Download, Globe, Terminal as TerminalIcon } from 'lucide-react';
+import { Download } from 'lucide-react';
 
 import { EnhancementSummaryCard } from '../EnhancementSummaryCard';
 import { GradientButton } from '../GradientButton';
@@ -36,13 +36,15 @@ interface SessionViewerHeaderProps {
   getProviderIcon: (provider: string) => JSX.Element | null;
   agentPicture?: string | null;
   agentVersionOverride?: number | null;
+  agentToolNames?: string[];
   securityProfiles?: {
-    browser?: { id: string; name?: string | null };
+    browser?: { id: string; name?: string | null; isDefault?: boolean };
     container?: {
       id: string;
       name?: string | null;
       executionMode?: string | null;
       runtime?: string | null;
+      isDefault?: boolean;
     };
   };
   onNavigateToSecurityProfile?: (type: 'browser' | 'container', profileId: string) => void;
@@ -68,11 +70,12 @@ export function SessionViewerHeader({
   onRequestAgentImprovement,
   defaultImproveStartDirectory,
   enhancementSummary,
-  getProviderIcon,
+  getProviderIcon: _getProviderIcon,
   agentPicture,
   agentVersionOverride,
+  agentToolNames = [],
   securityProfiles,
-  onNavigateToSecurityProfile,
+  onNavigateToSecurityProfile: _onNavigateToSecurityProfile,
   onPublishSession,
   onEvaluateSession,
   publishDisabled = false,
@@ -96,11 +99,60 @@ export function SessionViewerHeader({
         ? session.metadata.agentVersion
         : null;
 
+  void _getProviderIcon;
+  void _onNavigateToSecurityProfile;
+
+  const browserDisplay =
+    securityProfiles?.browser?.name ||
+    securityProfiles?.browser?.id ||
+    'Default (No Sandbox)';
+
+  const containerDisplay =
+    securityProfiles?.container?.name ||
+    securityProfiles?.container?.id ||
+    'Default (No Sandbox)';
+
+  const formatLabeledValue = (value: string | null | undefined, label: string): string | null => {
+    if (!value) {
+      return null;
+    }
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const lowered = trimmed.toLowerCase();
+    const prefixed = `${label.toLowerCase()}:`;
+    if (lowered.startsWith(prefixed)) {
+      return trimmed;
+    }
+    return `${label}: ${trimmed}`;
+  };
+
+  const providerSection = formatLabeledValue(providerLabel, 'Provider');
+  const modelSection = formatLabeledValue(modelLabel, 'Model');
+  const browserSection = formatLabeledValue(browserDisplay, 'Browser');
+  const containerSection = formatLabeledValue(containerDisplay, 'Container');
+  const toolsSection =
+    agentToolNames.length > 0
+      ? ['Tools:', ...agentToolNames.map(name => `* ${name}`)].join('\n')
+      : null;
+
+  const tooltipSections = [
+    browserSection,
+    containerSection,
+    providerSection,
+    modelSection,
+    toolsSection,
+  ].filter((section): section is string => Boolean(section));
+
+  const agentTooltip = tooltipSections.length > 0 ? tooltipSections.join('\n') : undefined;
+
   const agentButton = (
     <button
       type="button"
       onClick={onAgentClick}
       className="flex items-center gap-1.5 text-sky-300 hover:text-sky-200 hover:underline transition-colors"
+      title={agentTooltip}
     >
       {agentPicture ? (
         <img
@@ -118,103 +170,19 @@ export function SessionViewerHeader({
     </button>
   );
 
-  const providerItem = (
-    <div className="flex items-center gap-1.5 text-slate-300">
-      {getProviderIcon(providerLabel)}
-      <span className="capitalize whitespace-nowrap">{providerLabel}</span>
-    </div>
-  );
-
-  const modelItem = (
-    <span className="capitalize whitespace-nowrap text-slate-300">{modelLabel}</span>
-  );
-
-  const canNavigateToProfiles = typeof onNavigateToSecurityProfile === 'function';
-
-  const securityItems: JSX.Element[] = [];
-
-  if (securityProfiles?.browser?.id) {
-    const browserDisplay = securityProfiles.browser.name || securityProfiles.browser.id;
-    const browserContent = (
-      <span className="inline-flex items-center gap-1 whitespace-nowrap text-sky-300">
-        <Globe size={12} className="text-sky-300" />
-        <span>Browser ({browserDisplay})</span>
-      </span>
-    );
-    if (canNavigateToProfiles) {
-      securityItems.push(
-        <button
-          key="browser-security-button"
-          type="button"
-          onClick={() => onNavigateToSecurityProfile?.('browser', securityProfiles.browser!.id)}
-          className="inline-flex items-center gap-1 whitespace-nowrap text-sky-300 hover:text-sky-200 hover:underline transition-colors"
-        >
-          {browserContent}
-        </button>
-      );
-    } else {
-      securityItems.push(
-        <span key="browser-security-static" className="inline-flex items-center gap-1 whitespace-nowrap text-sky-300">
-          <Globe size={12} className="text-sky-300" />
-          <span>Browser ({browserDisplay})</span>
-        </span>
-      );
-    }
-  }
-
-  if (securityProfiles?.container?.id) {
-    const containerDisplay = securityProfiles.container.name || securityProfiles.container.id;
-    const details: string[] = [];
-    if (containerDisplay) {
-      details.push(containerDisplay);
-    }
-    if (securityProfiles.container.executionMode) {
-      details.push(securityProfiles.container.executionMode);
-    }
-    if (securityProfiles.container.runtime) {
-      details.push(securityProfiles.container.runtime);
-    }
-    const containerLabel = details.join(' • ');
-    const containerContent = (
-      <span className="inline-flex items-center gap-1 whitespace-nowrap text-sky-300">
-        <TerminalIcon size={12} className="text-sky-300" />
-        <span>{containerLabel ? `Container (${containerLabel})` : 'Container'}</span>
-      </span>
-    );
-    if (canNavigateToProfiles) {
-      securityItems.push(
-        <button
-          key="container-security-button"
-          type="button"
-          onClick={() =>
-            onNavigateToSecurityProfile?.('container', securityProfiles.container!.id)
-          }
-          className="inline-flex items-center gap-1 whitespace-nowrap text-sky-300 hover:text-sky-200 hover:underline transition-colors"
-        >
-          {containerContent}
-        </button>
-      );
-    } else {
-      securityItems.push(
-        <span key="container-security-static" className="inline-flex items-center gap-1 whitespace-nowrap text-sky-300">
-          <TerminalIcon size={12} className="text-sky-300" />
-          <span>{containerLabel ? `Container (${containerLabel})` : 'Container'}</span>
-        </span>
-      );
-    }
-  }
-
   const inlineInfo: Array<{ key: string; node: JSX.Element }> = [
     { key: 'agent', node: agentButton },
-    ...securityItems.map((item, index) => ({
-      key: `security-${index}`,
-      node: item,
-    })),
+    {
+      key: 'timestamp',
+      node: (
+        <span className="text-slate-500">
+          {formatTimestamp(session.startTime)}
+        </span>
+      ),
+    },
     ...(agentVersion !== null
       ? [{ key: 'version', node: <span className="text-slate-300">v{agentVersion}</span> }]
       : []),
-    { key: 'provider', node: providerItem },
-    { key: 'model', node: modelItem },
   ];
 
   const renderDownloadButton =
@@ -292,9 +260,6 @@ export function SessionViewerHeader({
               ) : null}
             </div>
           ) : null}
-        </div>
-        <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
-          <span>{formatTimestamp(session.startTime)}</span>
         </div>
         <div className="flex items-center gap-2 text-xs sm:text-sm text-slate-400 flex-wrap">
           {inlineInfo.map(({ key, node }, index) => (

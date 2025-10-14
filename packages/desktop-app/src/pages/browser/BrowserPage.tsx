@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
-import { Globe, History, Info, Key, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
+import { History, Info, Key, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
 
 import {
   ActionConfig,
@@ -68,10 +68,48 @@ const deriveCategories = (profile: BrowserProfile): string[] => {
   return tagCategories;
 };
 
-const normalizeProfile = (profile: BrowserProfile): BrowserProfile => ({
-  ...profile,
-  categories: deriveCategories(profile),
-});
+const createTagFromLabel = (label: string, index: number) => {
+  const trimmed = label.trim();
+  const slug = trimmed
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+  return {
+    id: slug ? `tag-${slug}` : `tag-${index}`,
+    name: trimmed,
+  };
+};
+
+const normalizeProfile = (profile: BrowserProfile): BrowserProfile => {
+  const categories = deriveCategories(profile);
+  const rawTags = Array.isArray(profile.tags) ? profile.tags : [];
+  const normalizedTags =
+    rawTags.length > 0
+      ? rawTags
+          .map((tag, index) => {
+            if (typeof tag === 'string') {
+              return createTagFromLabel(tag, index);
+            }
+            if (!tag?.name) {
+              return null;
+            }
+            return {
+              id: tag.id || createTagFromLabel(tag.name, index).id,
+              name: tag.name,
+              color: tag.color,
+            };
+          })
+          .filter((tag): tag is { id: string; name: string; color?: string } => Boolean(tag))
+      : categories.map((category, index) => createTagFromLabel(category, index));
+
+  return {
+    ...profile,
+    categories,
+    tags: normalizedTags,
+  };
+};
 
 const primaryCategory = (profile: BrowserProfile): string =>
   profile.categories?.[0] || 'Uncategorized';
@@ -708,28 +746,27 @@ export function BrowserPage() {
       ]
     : [];
 
-  // Custom list item renderer to include browser-specific icon
+  // Custom list item renderer matching task card layout (no icons, tags at bottom)
   const renderListItem = useCallback(
-    (item: BrowserProfile, isSelected: boolean, onClick: () => void) => (
-      <div
-        onClick={onClick}
-        className={`relative px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
-          isSelected
-            ? 'sidebar-selected text-white shadow-lg'
-            : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
-        }`}
-      >
-        <div className="flex items-start gap-3 pr-6">
-          <div
-            className={`p-2 rounded-lg ${
-              isSelected
-                ? 'bg-white/15 text-white'
-                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
-            }`}
-          >
-            <Globe className="w-5 h-5" />
-          </div>
-          <div className="flex-1 min-w-0">
+    (item: BrowserProfile, isSelected: boolean, onClick: () => void) => {
+      const tags = Array.isArray(item.tags)
+        ? item.tags.map((tag, index) =>
+            typeof tag === 'string'
+              ? { id: `${item.id}-tag-${index}`, name: tag }
+              : { id: tag.id ?? `${item.id}-tag-${index}`, name: tag.name, color: tag.color }
+          )
+        : [];
+
+      return (
+        <div
+          onClick={onClick}
+          className={`relative px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
+            isSelected
+              ? 'sidebar-selected text-white shadow-lg'
+              : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
+          }`}
+        >
+          <div className="flex flex-col gap-2 pr-2">
             <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
               {item.name}
             </div>
@@ -740,26 +777,42 @@ export function BrowserPage() {
             >
               {item.description || 'No description available'}
             </div>
-            {item.categories && item.categories.length > 0 && (
-              <div className="mt-2 flex flex-wrap gap-1">
-                {item.categories.map(category => (
+            {tags.length > 0 && (
+              <div className="flex items-center gap-1 overflow-hidden flex-nowrap">
+                {tags.slice(0, 2).map(tag => (
                   <span
-                    key={`${item.id}-${category}`}
-                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                    key={tag.id}
+                    className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${
                       isSelected
-                        ? 'bg-white/15 text-white'
-                        : 'bg-neutral-100 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-200'
+                        ? 'bg-white/20 text-white'
+                        : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300'
                     }`}
                   >
-                    {category}
+                    {tag.name}
                   </span>
                 ))}
+                {tags.length > 2 && (
+                  <span
+                    className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${
+                      isSelected ? 'bg-white/20 text-white' : 'bg-slate-900/50 text-slate-100'
+                    }`}
+                  >
+                    +{tags.length - 2}
+                  </span>
+                )}
+              </div>
+            )}
+            {(item.settings?.securitySettings?.workingDirectory ||
+              item.settings?.sandbox?.workingDirectory) && (
+              <div className={`text-xs ${isSelected ? 'text-blue-300' : 'text-blue-600'}`}>
+                {item.settings?.securitySettings?.workingDirectory ||
+                  item.settings?.sandbox?.workingDirectory}
               </div>
             )}
           </div>
         </div>
-      </div>
-    ),
+      );
+    },
     []
   );
 

@@ -497,31 +497,6 @@ const ChatTabContent = ({ item }: { item: Agent }) => <ChatTab item={item as any
 // Company configuration for Local Test modal
 // Memoized Agent Card Component for performance
 
-// Helper function to get agent icon
-const getAgentIcon = (agent: Agent | AgentListItem) => {
-  const initials = (agent.name || 'Agent')
-    .split(' ')
-    .map(part => part.charAt(0))
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
-
-  if (agent.picture) {
-    return (
-      <img
-        src={agent.picture}
-        alt={agent.name}
-        className="w-5 h-5 rounded-lg object-cover shadow-sm"
-      />
-    );
-  }
-  return (
-    <div className="flex h-5 w-5 items-center justify-center rounded-lg bg-cyan-500/20 text-[10px] font-semibold text-cyan-300 border border-cyan-400/30">
-      {initials}
-    </div>
-  );
-};
-
 export function AgentsPage() {
   const toast = useToast();
   const {
@@ -1909,36 +1884,47 @@ export function AgentsPage() {
         }`}
         onClick={onClick}
       >
-        <div className="flex items-start gap-3 relative">
-          {/* Online Status Indicator */}
-          <div className="absolute top-0 right-0">
-            <AgentStatusIndicator agentId={agent.id} size="sm" />
-          </div>
-
-          {/* Agent Icon */}
-          <div
-            className={`p-2 rounded-lg ${
-              isSelected
-                ? 'bg-white/15 text-white'
-                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
-            }`}
-          >
-            {getAgentIcon(agent)}
-          </div>
-
-          {/* Agent Content */}
-          <div className="flex-1 min-w-0 pr-6">
+        <div className="flex flex-col gap-2">
+          <div className="flex items-start justify-between gap-2">
             <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
               {agent.name}
             </div>
-            <div
-              className={`text-xs leading-relaxed line-clamp-2 ${
-                isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
-              }`}
-            >
-              {agent.description}
+            <div className="flex-shrink-0">
+              <AgentStatusIndicator agentId={agent.id} size="sm" />
             </div>
           </div>
+          <div
+            className={`text-xs leading-relaxed line-clamp-2 ${
+              isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
+            }`}
+          >
+            {agent.description}
+          </div>
+          {agent.tags && agent.tags.length > 0 && (
+            <div className="flex items-center gap-1 overflow-hidden flex-nowrap">
+              {agent.tags.slice(0, 2).map(tag => (
+                <span
+                  key={tag.id}
+                  className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${
+                    isSelected
+                      ? 'bg-white/20 text-white'
+                      : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300'
+                  }`}
+                >
+                  {tag.name}
+                </span>
+              ))}
+              {agent.tags.length > 2 && (
+                <span
+                  className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${
+                    isSelected ? 'bg-white/20 text-white' : 'bg-slate-900/50 text-slate-100'
+                  }`}
+                >
+                  +{agent.tags.length - 2}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
     ),

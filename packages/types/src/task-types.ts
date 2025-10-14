@@ -21,7 +21,7 @@ export type TaskTrigger = TimeBasedTrigger;
 
 export const DEFAULT_WORKFLOW_CONTEXT_ENV = 'AGLIT_WORKFLOW_CONTEXT';
 
-export type TaskActionType = 'ask-llm' | 'call-tool' | 'condition';
+export type TaskActionType = 'ask-llm' | 'call-tool' | 'condition' | 'map';
 
 export interface TaskActionNodeBase {
   id: string;
@@ -77,7 +77,24 @@ export interface ConditionActionNode extends TaskActionNodeBase {
   config: ConditionActionConfig;
 }
 
-export type TaskActionNode = AskLLMActionNode | ToolActionNode | ConditionActionNode;
+export interface MapActionConfig {
+  sourceKey: string;
+  sourcePath?: string;
+  itemContextKey?: string;
+  maxItems?: number;
+  metadata?: Record<string, unknown>;
+}
+
+export interface MapActionNode extends TaskActionNodeBase {
+  type: 'map';
+  config: MapActionConfig;
+}
+
+export type TaskActionNode =
+  | AskLLMActionNode
+  | ToolActionNode
+  | ConditionActionNode
+  | MapActionNode;
 
 export interface TaskSequenceEdge {
   from: string;

@@ -52,10 +52,25 @@ interface SecurityProfileSummary {
   type: 'browser' | 'container';
   runtime?: string | null;
   executionMode?: string | null;
+  isDefault?: boolean;
 }
 
 const browserProfileCache = new Map<string, SecurityProfileSummary>();
 const containerProfileCache = new Map<string, SecurityProfileSummary>();
+
+const DEFAULT_BROWSER_PROFILE_SUMMARY: SecurityProfileSummary = {
+  id: 'browser-profile-no-sandbox',
+  name: 'Default (No Sandbox)',
+  type: 'browser',
+  isDefault: true,
+};
+
+const DEFAULT_CONTAINER_PROFILE_SUMMARY: SecurityProfileSummary = {
+  id: 'terminal-profile-no-sandbox',
+  name: 'Default (No Sandbox)',
+  type: 'container',
+  isDefault: true,
+};
 
 const formatLiveRelativeTime = (value: number | Date): string => {
   const timestamp = value instanceof Date ? value.getTime() : value;
@@ -247,11 +262,6 @@ export function SessionViewerDialog({
     const browserProfileId = resolvedBrowserProfileId;
     const containerProfileId = resolvedContainerProfileId;
 
-    if (!browserProfileId && !containerProfileId) {
-      setSecurityProfiles({});
-      return;
-    }
-
     let cancelled = false;
 
     const fetchProfiles = async () => {
@@ -274,6 +284,7 @@ export function SessionViewerDialog({
               id: browserProfileId,
               name: profile?.name ?? browserProfileId,
               type: 'browser',
+              isDefault: false,
             };
           } catch (error) {
             console.warn('⚠️ [SessionViewerDialog] Failed to load browser profile summary:', error);
@@ -281,6 +292,7 @@ export function SessionViewerDialog({
               id: browserProfileId,
               name: browserProfileId,
               type: 'browser',
+              isDefault: false,
             };
           }
           browserProfileCache.set(cacheKey, summary);
@@ -289,10 +301,13 @@ export function SessionViewerDialog({
             id: summary.id,
             name: summary.name,
             type: 'browser',
+            isDefault: false,
           };
           browserProfileCache.set(cacheKey, summary);
         }
         nextState.browser = summary;
+      } else {
+        nextState.browser = { ...DEFAULT_BROWSER_PROFILE_SUMMARY };
       }
 
       if (containerProfileId) {
@@ -328,6 +343,7 @@ export function SessionViewerDialog({
               runtime: security.containerRuntime ?? null,
               executionMode: security.executionMode ?? null,
               type: 'container',
+              isDefault: false,
             };
           } catch (error) {
             console.warn('⚠️ [SessionViewerDialog] Failed to load container profile summary:', error);
@@ -337,6 +353,7 @@ export function SessionViewerDialog({
               runtime: null,
               executionMode: null,
               type: 'container',
+              isDefault: false,
             };
           }
         } else {
@@ -346,10 +363,13 @@ export function SessionViewerDialog({
             runtime: summary.runtime ?? null,
             executionMode: summary.executionMode ?? null,
             type: 'container',
+            isDefault: false,
           };
         }
         containerProfileCache.set(cacheKey, summary);
         nextState.container = summary;
+      } else {
+        nextState.container = { ...DEFAULT_CONTAINER_PROFILE_SUMMARY };
       }
 
       if (!cancelled) {
@@ -915,12 +935,38 @@ export function SessionViewerDialog({
 
   const agentDetails = useMemo(() => {
     if (!session?.agentId) {
-      return { picture: null, version: null };
+      return { picture: null, version: null, toolNames: [] as string[] };
     }
     const agent = agents.find(item => item.id === session.agentId);
+    const seen = new Set<string>();
+    const toolNames =
+      agent && Array.isArray(agent.toolIds)
+        ? agent.toolIds
+            .map(toolId => {
+              const metadataName =
+                agent.toolIdToAgentSpecificToolContext?.[toolId]?.toolMetadata?.name;
+              const candidate =
+                typeof metadataName === 'string' && metadataName.trim().length > 0
+                  ? metadataName.trim()
+                  : toolId;
+              return candidate?.trim() ?? '';
+            })
+            .filter(name => {
+              if (!name) {
+                return false;
+              }
+              if (seen.has(name)) {
+                return false;
+              }
+              seen.add(name);
+              return true;
+            })
+        : [];
+
     return {
       picture: agent?.picture ?? null,
       version: typeof agent?.version === 'number' ? agent.version : null,
+      toolNames,
     };
   }, [agents, session?.agentId]);
 
@@ -1066,6 +1112,7 @@ export function SessionViewerDialog({
                   getProviderIcon={getProviderIcon}
                   agentPicture={agentDetails.picture}
                   agentVersionOverride={agentDetails.version}
+                  agentToolNames={agentDetails.toolNames}
                   securityProfiles={securityProfiles}
                   onNavigateToSecurityProfile={handleSecurityProfileNavigate}
                   onPublishSession={onPublishSession}
