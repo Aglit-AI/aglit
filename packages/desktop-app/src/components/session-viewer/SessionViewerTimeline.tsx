@@ -1,5 +1,6 @@
-import { Fragment, memo, useEffect, useRef, useState } from 'react';
+import { Fragment, forwardRef, memo, useEffect, useRef, useState } from 'react';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
+import type { ItemProps } from 'react-virtuoso';
 
 import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 import { Bot, ChevronDown, ChevronUp, MessageCircle, Wrench } from 'lucide-react';
@@ -77,6 +78,132 @@ const getToolResultContentItems = (result: any): any[] => {
   return [];
 };
 
+const SESSION_ASSET_SCHEME = 'aglit-session://';
+
+const buildSessionAssetUrl = (sessionUri: string | undefined | null): string | null => {
+  if (typeof sessionUri !== 'string' || sessionUri.length === 0) {
+    return null;
+  }
+
+  if (!sessionUri.startsWith(SESSION_ASSET_SCHEME)) {
+    return sessionUri;
+  }
+
+  const relativePath = sessionUri.slice(SESSION_ASSET_SCHEME.length);
+  const segments = relativePath.split('/').filter(Boolean);
+  if (segments.length < 4 || segments[0] !== 'agents' || segments[2] !== 'sessions') {
+    return sessionUri;
+  }
+
+  const agentId = segments[1];
+  const sessionId = segments[3];
+  const assetSegments = segments.slice(4).map(segment => encodeURIComponent(segment));
+  const encodedAgent = encodeURIComponent(agentId);
+  const encodedSession = encodeURIComponent(sessionId);
+  const assetPath = assetSegments.join('/');
+
+  return assetPath
+    ? `/session-assets/${encodedAgent}/${encodedSession}/${assetPath}`
+    : `/session-assets/${encodedAgent}/${encodedSession}`;
+};
+
+const resolveResourceLinkUri = (contentItem: any): string | undefined => {
+  if (!contentItem || typeof contentItem !== 'object') {
+    return undefined;
+  }
+
+  const meta = contentItem._meta ?? {};
+  const candidateUris = [meta.sessionAssetUri, meta.fileUri, contentItem.uri].filter(
+    (value): value is string => typeof value === 'string' && value.length > 0
+  );
+
+  for (const candidate of candidateUris) {
+    const sessionAssetUrl = buildSessionAssetUrl(candidate);
+    if (sessionAssetUrl && sessionAssetUrl.startsWith('/')) {
+      return sessionAssetUrl;
+    }
+
+    if (candidate.startsWith('file://') || candidate.startsWith('data:')) {
+      return encodeURI(candidate);
+    }
+
+    if (candidate.startsWith(SESSION_ASSET_SCHEME)) {
+      const resolved = buildSessionAssetUrl(candidate);
+      if (resolved) {
+        return resolved.startsWith('/api/session-assets') ? resolved : encodeURI(resolved);
+      }
+    }
+
+    if (candidate.startsWith('http://') || candidate.startsWith('https://')) {
+      return candidate;
+    }
+  }
+
+  const fallbackUri = contentItem.uri;
+  if (typeof fallbackUri === 'string' && fallbackUri.length > 0) {
+    if (fallbackUri.startsWith('file://') || fallbackUri.startsWith('data:')) {
+      return encodeURI(fallbackUri);
+    }
+    if (fallbackUri.startsWith(SESSION_ASSET_SCHEME)) {
+      const fallbackSessionUri = buildSessionAssetUrl(fallbackUri);
+      if (fallbackSessionUri) {
+        return fallbackSessionUri;
+      }
+    }
+    return fallbackUri;
+  }
+
+  return undefined;
+};
+
+const getToolExpandedPlainText = (
+  contentItems: any[],
+  fallbackText: string | null,
+  rawResult: any
+): string | null => {
+  const segments: string[] = [];
+
+  contentItems.forEach(item => {
+    if (!item || typeof item !== 'object') {
+      return;
+    }
+
+    if (item.type === 'text' && typeof item.text === 'string') {
+      segments.push(item.text);
+    } else if (item.type === 'json') {
+      const value = item.value ?? item.data ?? item.json ?? null;
+      try {
+        segments.push(typeof value === 'string' ? value : JSON.stringify(value, null, 2));
+      } catch {
+        segments.push(String(value));
+      }
+    }
+  });
+
+  if (fallbackText && fallbackText.trim().length > 0) {
+    segments.push(fallbackText);
+  } else if (typeof rawResult === 'string' && rawResult.trim().length > 0) {
+    segments.push(rawResult);
+  }
+
+  if (segments.length === 0 && rawResult && typeof rawResult === 'object') {
+    try {
+      return JSON.stringify(rawResult, null, 2);
+    } catch {
+      return String(rawResult);
+    }
+  }
+
+  if (segments.length === 0) {
+    return null;
+  }
+
+  return segments
+    .map(segment => segment.replace(/\r\n?/g, '\n'))
+    .join('\n\n')
+    .trim();
+};
+
 const resolveToolId = (execution: ToolExecutionRecord): string => {
   const resolvedId =
     (typeof execution.metadata?.resolvedToolId === 'string'
@@ -133,14 +260,15 @@ const renderToolContentBlocks = (
           : typeof item.description === 'string'
             ? item.description
             : 'Screenshot';
-      const resolvedUri =
-        item.uri.startsWith('file://') ||
-        item.uri.startsWith('data:') ||
-        item.uri.startsWith('aglit-session://')
-          ? encodeURI(item.uri)
-          : item.uri;
+      const resolvedUri = resolveResourceLinkUri({
+        ...item,
+        _meta: meta,
+      });
 
       if (subtype === 'image') {
+        if (!resolvedUri) {
+          return;
+        }
         blocks.push(
           <div
             key={`tool-content-resource-link-${index}`}
@@ -152,8 +280,11 @@ const renderToolContentBlocks = (
               className="max-h-[28rem] w-full rounded border border-slate-800 bg-slate-900 object-contain"
               loading="lazy"
             />
-            <a href={resolvedUri} className="text-[11px] text-slate-300 underline underline-offset-2 break-all">
-              {item.uri}
+            <a
+              href={resolvedUri}
+              className="text-[11px] text-slate-300 underline underline-offset-2 break-all"
+            >
+              {meta?.screenshotPath || item.uri}
             </a>
           </div>
         );
@@ -166,9 +297,16 @@ const renderToolContentBlocks = (
           className="flex flex-col gap-1 rounded-lg border border-slate-700/40 bg-slate-950/30 p-3 text-xs text-slate-300"
         >
           <span className="font-semibold">{displayLabel}</span>
-          <a href={resolvedUri} className="text-blue-300 underline underline-offset-2 break-all">
-            {item.uri}
-          </a>
+          {resolvedUri ? (
+            <a
+              href={resolvedUri}
+              className="text-blue-300 underline underline-offset-2 break-all"
+            >
+              {meta?.screenshotPath || item.uri}
+            </a>
+          ) : (
+            <span className="text-slate-400 break-all">{item.uri}</span>
+          )}
         </div>
       );
       return;
@@ -202,6 +340,7 @@ const renderToolContentBlocks = (
         typeof resource.blob === 'string'
       ) {
         const videoSrc = `data:${resource.mimeType};base64,${resource.blob}`;
+        const resourceUri = buildSessionAssetUrl(resource.uri) ?? resource.uri ?? undefined;
         blocks.push(
           <div key={`tool-content-video-${index}`} className="flex flex-col gap-2">
             <span className="text-xs uppercase tracking-wide text-slate-400">Recording</span>
@@ -212,8 +351,13 @@ const renderToolContentBlocks = (
               <source src={videoSrc} type={resource.mimeType} />
               Your browser does not support the video element.
             </video>
-            {resource.uri ? (
-              <span className="text-[11px] text-slate-500 break-all">Saved to: {resource.uri}</span>
+            {resourceUri ? (
+              <a
+                href={resourceUri}
+                className="text-[11px] text-slate-400 underline underline-offset-2 break-all"
+              >
+                {resourceUri}
+              </a>
             ) : null}
           </div>
         );
@@ -282,11 +426,7 @@ const MessageItem = memo(
     const showGradientOverlay = isCollapsed && shouldCollapseAssistant;
 
     return (
-      <div
-        className={
-          isUserMessage || isSystemMessage ? 'flex justify-end mb-4' : 'flex justify-start mb-4'
-        }
-      >
+      <div className={isUserMessage || isSystemMessage ? 'flex justify-end' : 'flex justify-start'}>
         <div
           className={`w-2/3 p-4 rounded-lg ${
             isUserMessage
@@ -386,6 +526,23 @@ const MessageItem = memo(
 
 MessageItem.displayName = 'MessageItem';
 
+const TimelineItemContainer = forwardRef<HTMLDivElement, ItemProps<SessionTimelineItem>>(
+  ({ children, style, ...itemProps }, ref) => (
+    <div
+      {...itemProps}
+      ref={ref}
+      style={{
+        ...style,
+        paddingBottom: 16,
+      }}
+    >
+      {children}
+    </div>
+  )
+);
+
+TimelineItemContainer.displayName = 'TimelineItemContainer';
+
 export function SessionViewerTimeline({
   items,
   session,
@@ -406,17 +563,23 @@ export function SessionViewerTimeline({
   const [isAtBottom, setIsAtBottom] = useState(true);
 
   useEffect(() => {
-    if (!items.length || !virtuosoRef.current) {
+    if (!items.length || !virtuosoRef.current || !isAtBottom) {
       return;
     }
 
-    if (isAtBottom) {
+    const handle = requestAnimationFrame(() => {
+      if (!virtuosoRef.current) {
+        return;
+      }
+
       virtuosoRef.current.scrollToIndex({
         index: items.length - 1,
-        behavior: 'auto',
+        behavior: 'smooth',
         align: 'end',
       });
-    }
+    });
+
+    return () => cancelAnimationFrame(handle);
   }, [items.length, isStreaming, isAtBottom]);
 
   const renderTimelineItem = (item: SessionTimelineItem, index: number): JSX.Element | null => {
@@ -460,11 +623,24 @@ export function SessionViewerTimeline({
       (contentItem: any) =>
         contentItem && typeof contentItem === 'object' && contentItem.type !== 'text'
     );
+    const fullBrowserItems = toolContentItems.filter(
+      (contentItem: any) =>
+        contentItem && typeof contentItem === 'object' && contentItem.type !== 'text'
+    );
     const browserContentBlock =
       isBrowserExecution && previewBrowserItems.length > 0
         ? renderToolContentBlocks(previewBrowserItems, null)
         : null;
+    const expandedBrowserContentBlock =
+      isBrowserExecution && fullBrowserItems.length > 0
+        ? renderToolContentBlocks(fullBrowserItems, null)
+        : null;
     const expandedContentBlocks = renderToolContentBlocks(toolContentItems, resultPreview);
+    const expandedPlainText = getToolExpandedPlainText(
+      toolContentItems,
+      resultPreview,
+      rawResultData
+    );
     const isRejected = execution.approvalStatus === 'rejected';
     const rejectionMessage = (() => {
       const result = execution.result as Record<string, unknown> | undefined;
@@ -533,7 +709,7 @@ export function SessionViewerTimeline({
       ? 'border-red-500/40 bg-red-500/15'
       : 'border-slate-700/40 bg-slate-900/40';
     return (
-      <div className="mb-4 flex justify-start">
+      <div className="flex justify-start">
         <div className="w-2/3 rounded-xl border border-slate-700/60 bg-slate-800/60 p-4 shadow-lg">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
             <Wrench size={12} className="text-slate-200" />
@@ -671,13 +847,22 @@ export function SessionViewerTimeline({
                 >
                   {isToolExpanded ? 'Collapse' : 'Expand'}
                 </button>
-                </div>
+              </div>
                 <div className="px-4 py-3 text-sm text-slate-200">
                 {isToolExpanded ? (
                   isRejected ? (
                     <span className="text-xs text-rose-300">
                       {rejectionMessage ?? 'Tool execution was rejected by the user.'}
                     </span>
+                  ) : expandedPlainText || expandedBrowserContentBlock ? (
+                    <div className="flex flex-col gap-3">
+                      {expandedBrowserContentBlock}
+                      {expandedPlainText ? (
+                        <pre className="max-h-96 overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
+                          {expandedPlainText}
+                        </pre>
+                      ) : null}
+                    </div>
                   ) : expandedContentBlocks ? (
                     expandedContentBlocks
                   ) : resultPreview ? (
@@ -764,12 +949,46 @@ export function SessionViewerTimeline({
       <Virtuoso
         ref={virtuosoRef}
         style={{ height: '100%' }}
-        className="session-timeline-virtuoso"
+        className="session-timeline-virtuoso h-full"
         data={items}
         overscan={256}
+        increaseViewportBy={{ top: 256, bottom: 512 }}
         atBottomStateChange={setIsAtBottom}
         followOutput={isAtBottom ? 'smooth' : false}
         initialTopMostItemIndex={Math.max(items.length - 1, 0)}
+        components={{
+          Item: TimelineItemContainer,
+          Footer: () =>
+            isStreaming && !pendingToolApproval ? (
+              <div className="pt-4">
+                <div className="flex justify-start">
+                  <div className="w-2/3 p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
+                    <div className="flex items-center gap-2">
+                      <Bot size={14} className="text-emerald-400" />
+                      <span className="text-xs font-semibold uppercase text-emerald-300">
+                        {session.agentName}
+                      </span>
+                      <span className="text-xs text-emerald-200/80">thinking…</span>
+                      <span className="flex gap-1 ml-auto">
+                        <span
+                          className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
+                          style={{ animationDelay: '0ms' }}
+                        />
+                        <span
+                          className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
+                          style={{ animationDelay: '150ms' }}
+                        />
+                        <span
+                          className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
+                          style={{ animationDelay: '300ms' }}
+                        />
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : null,
+        }}
         computeItemKey={(index, item) =>
           item.type === 'message'
             ? `message-${session.id}-${index}-${item.timestamp.getTime()}`
@@ -777,34 +996,6 @@ export function SessionViewerTimeline({
         }
         itemContent={(index, item) => renderTimelineItem(item, index)}
       />
-
-      {isStreaming && !pendingToolApproval && (
-        <div className="flex justify-start mt-4">
-          <div className="w-2/3 p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-            <div className="flex items-center gap-2">
-              <Bot size={14} className="text-emerald-400" />
-              <span className="text-xs font-semibold uppercase text-emerald-300">
-                {session.agentName}
-              </span>
-              <span className="text-xs text-emerald-200/80">thinking…</span>
-              <span className="flex gap-1 ml-auto">
-                <span
-                  className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
-                  style={{ animationDelay: '0ms' }}
-                />
-                <span
-                  className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
-                  style={{ animationDelay: '150ms' }}
-                />
-                <span
-                  className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
-                  style={{ animationDelay: '300ms' }}
-                />
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
     </Fragment>
   );
 }

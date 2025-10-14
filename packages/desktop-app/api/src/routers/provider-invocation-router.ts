@@ -556,9 +556,8 @@ export function createProviderInvocationRouter(
           throw new Error(`Unknown provider: ${effectiveProvider}`);
         }
 
-        // Use actual project directory for working directory, not sessionPath
-        // This ensures MCP bridge paths map correctly to container mounts
-        const workingDir = PathManager.getAppInstallationPath?.() || process.cwd();
+        // Ensure provider invocation runs inside the session directory so all tools share it
+        const workingDir = path.resolve(sessionPath);
 
         providerInvocationService
           .startInvocation({

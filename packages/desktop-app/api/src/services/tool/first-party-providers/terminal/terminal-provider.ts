@@ -6,6 +6,7 @@
 import { CallToolResult, ManualSetupConfig, SetupContext, SetupResult, SetupStatus, ToolExecutionOptions } from '@aglit-ai/types';
 import { container, inject, injectable } from 'tsyringe';
 import { BackgroundExecutionManager } from '../../../core/background-execution-manager';
+import { SessionManager } from '../../../core/session-manager';
 import { TerminalService } from '../../../core/terminal-service';
 import { TerminalProfileService } from '../../../profile/terminal-profile-service';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
@@ -14,6 +15,7 @@ import { OpenTerminalTool } from './tools/open-terminal';
 import { TerminalSnapshotTool } from './tools/snapshot';
 import { TypeTool } from './tools/type-tool';
 import { ViewTerminalTool } from './tools/view-terminal';
+import { updateSessionProfiles } from '../../../utils/session-config-utils';
 
 @injectable()
 export class TerminalProvider {
@@ -26,7 +28,8 @@ export class TerminalProvider {
 
   constructor(
     @inject('TerminalProfileService') private terminalProfileService: TerminalProfileService,
-    @inject('TerminalService') terminalService: TerminalService
+    @inject('TerminalService') terminalService: TerminalService,
+    @inject('SessionManager') private sessionManager: SessionManager
   ) {
     this.terminalService = terminalService;
     this.backgroundManager = new BackgroundExecutionManager({
@@ -172,6 +175,11 @@ export class TerminalProvider {
           }
         } catch (profileError) {
           console.warn(`⚠️ [TerminalProvider] Failed to load terminal profile ${terminalProfileId}:`, profileError);
+        }
+
+        if (context?.agentId && context?.sessionId) {
+          const sessionPath = this.sessionManager.getSessionPath(context.agentId, context.sessionId);
+          await updateSessionProfiles(sessionPath, { terminalProfileId });
         }
       }
 

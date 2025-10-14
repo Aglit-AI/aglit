@@ -1,8 +1,12 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+
+import {
+  type BrowserSecurityOptions,
+  BrowserService,
+} from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
-import { BrowserService } from '../../../../core/browser-service';
 
 /**
  * Navigate tool - navigates to a URL and captures page data
@@ -71,7 +75,7 @@ export class NavigateTool extends BaseBrowserTool {
     }
 
     try {
-      new URL(args.url);
+      void new URL(args.url);
     } catch {
       throw new Error('url must be a valid URL');
     }
@@ -101,51 +105,44 @@ export class NavigateTool extends BaseBrowserTool {
       sessionId = this.browserService.generateSessionId();
     }
 
+    const navigationOptions: BrowserSecurityOptions = {
+      browserProfileId: args.browserProfileId,
+      displayNumber: args.displayNumber,
+      timeoutMs: 15000,
+    };
+
     try {
-      const session = await this.browserService.getOrCreateSession(
+      const navigationResult = await this.browserService.navigateToUrl(
         sessionId,
-        {
-          browserProfileId: args.browserProfileId,
-          displayNumber: args.displayNumber,
-        },
+        args.url,
+        navigationOptions,
         agentId
       );
 
-      console.log(`🌐 [Navigate] Navigating to: ${args.url} (session: ${session.sessionId})`);
-
-      const timeoutMs = 15000;
-
-      await session.page.goto(args.url, {
-        waitUntil: 'commit',
-        timeout: timeoutMs,
-      });
-
-      try {
-        await session.page.waitForLoadState('domcontentloaded', { timeout: 5000 });
-      } catch (loadError) {
-        console.warn('⚠️ [Navigate] domcontentloaded wait skipped:', loadError);
+      if (!navigationResult.success) {
+        const failureMessage =
+          navigationResult.error ??
+          'Navigation failed. Please verify the URL or try again with a new session.';
+        console.error(`❌ [Navigate] Navigation error: ${failureMessage}`);
+        const result: CallToolResult = {
+          content: [
+            {
+              type: 'text',
+              text: `Navigation failed: ${failureMessage}`,
+            },
+          ],
+          isError: true,
+        };
+        return { result, sessionId, captureUrl: args.url, skipAutomaticCapture: true };
       }
 
-      let title = 'Unknown page';
-      let currentUrl = args.url;
-      try {
-        title = await session.page.title();
-      } catch (titleError) {
-        console.warn('⚠️ [Navigate] title not available yet:', titleError);
-      }
-      try {
-        currentUrl = session.page.url();
-      } catch (urlError) {
-        console.warn('⚠️ [Navigate] current URL unavailable:', urlError);
-      }
-
-      console.log(`✅ [Navigate] Navigation completed: ${title}`);
-
+      const resolvedSessionId = navigationResult.sessionId || sessionId;
       const { metadata, preview: metadataPreview } =
-        await this.browserService.getLightweightMetadata(session.sessionId, {
-          url: currentUrl,
-          title,
+        await this.browserService.getLightweightMetadata(resolvedSessionId, {
+          url: navigationResult.url,
+          title: navigationResult.title,
         });
+
       const stats = metadata.sessionStats;
       const consoleErrorCount =
         metadata.pageOverview?.activity?.consoleLogs?.filter((log: any) => log.type === 'error')
@@ -155,8 +152,8 @@ export class NavigateTool extends BaseBrowserTool {
         summary: {
           success: true,
           sessionId: metadata.sessionId,
-          title,
-          url: currentUrl,
+          title: navigationResult.title,
+          url: navigationResult.url,
         },
         capture: {
           screenshotPath: metadata.screenshotPath,
@@ -175,16 +172,16 @@ export class NavigateTool extends BaseBrowserTool {
       };
 
       const contentText = [
-        `Navigation completed`,
-        ``,
-        `Title: ${title}`,
-        `URL: ${currentUrl}`,
-        ``,
+        'Navigation completed',
+        '',
+        `Title: ${navigationResult.title}`,
+        `URL: ${navigationResult.url}`,
+        '',
         `Session: ${metadata.sessionId}`,
-        ``,
-        `\`\`\`json`,
+        '',
+        '```json',
         JSON.stringify(responsePayload, null, 2),
-        `\`\`\``,
+        '```',
         metadataPreview ? `\n${metadataPreview}` : '',
       ]
         .filter(Boolean)
@@ -204,8 +201,8 @@ export class NavigateTool extends BaseBrowserTool {
           action: 'navigate',
           sessionId: metadata.sessionId,
           agentId: metadata.agentId,
-          url: currentUrl,
-          title,
+          url: navigationResult.url,
+          title: navigationResult.title,
           timestamp: metadata.timestamp,
           humanReadableContent: metadata.humanReadableContent,
           pageText: metadata.pageOverview?.pageText,
@@ -228,179 +225,21 @@ export class NavigateTool extends BaseBrowserTool {
 
       return {
         result,
-        sessionId,
-        captureUrl: currentUrl,
+        sessionId: resolvedSessionId,
+        captureUrl: navigationResult.url,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-
-      if (errorMessage.includes('Target page, context or browser has been closed')) {
-        console.log(`🔄 [Navigate] Browser was closed, reopening session and retrying...`);
-
-        try {
-          await this.browserService.closeSession(sessionId).catch(() => {
-            // Ignore errors if session already closed
-          });
-
-          const newSession = await this.browserService.getOrCreateSession(
-            sessionId,
-            {
-              browserProfileId: args.browserProfileId,
-            },
-            agentId
-          );
-
-          await newSession.page.goto(args.url, {
-            waitUntil: 'commit',
-            timeout: 15000,
-          });
-
-          try {
-            await newSession.page.waitForLoadState('domcontentloaded', { timeout: 5000 });
-          } catch (loadError) {
-            console.warn('⚠️ [Navigate] domcontentloaded wait skipped (retry):', loadError);
-          }
-
-          let title = 'Unknown page';
-          let currentUrl = args.url;
-          try {
-            title = await newSession.page.title();
-          } catch (titleError) {
-            console.warn('⚠️ [Navigate] title not available yet (retry):', titleError);
-          }
-          try {
-            currentUrl = newSession.page.url();
-          } catch (urlError) {
-            console.warn('⚠️ [Navigate] current URL unavailable (retry):', urlError);
-          }
-
-          console.log(`✅ [Navigate] Navigation completed after reopening: ${title}`);
-
-          const { metadata, preview: metadataPreview } =
-            await this.browserService.getLightweightMetadata(newSession.sessionId, {
-              url: currentUrl,
-              title,
-            });
-          const stats = metadata.sessionStats;
-          const consoleErrorCount =
-            metadata.pageOverview?.activity?.consoleLogs?.filter((log: any) => log.type === 'error')
-              .length || 0;
-
-          const retryPayload = {
-            summary: {
-              success: true,
-              retried: true,
-              sessionId: metadata.sessionId,
-              title,
-              url: currentUrl,
-            },
-            capture: {
-              screenshotPath: metadata.screenshotPath,
-              consoleLogsPath: metadata.consoleLogsPath,
-              networkRequestsPath: metadata.networkRequestsPath,
-              pageMetadataPath: metadata.paths.session.pageMetadataPath,
-            },
-            stats: {
-              consoleLogs: stats.consoleLogs,
-              consoleErrors: consoleErrorCount,
-              networkRequests: 'captured_via_tracing',
-              viewport: metadata.pageOverview?.page?.viewport,
-            },
-            metadataPreview: metadataPreview || undefined,
-            metadata,
-          };
-
-          const retryContentText = [
-            `Navigation completed (reopened session)`,
-            ``,
-            `Title: ${title}`,
-            `URL: ${currentUrl}`,
-            ``,
-            `Session: ${metadata.sessionId}`,
-            ``,
-            `\`\`\`json`,
-            JSON.stringify(retryPayload, null, 2),
-            `\`\`\``,
-            metadataPreview ? `\n${metadataPreview}` : '',
-          ]
-            .filter(Boolean)
-            .join('\n');
-
-          const result: CallToolResult = {
-            content: [
-              {
-                type: 'text',
-                text: retryContentText,
-              },
-            ],
-            isError: false,
-            metadata,
-            _meta: {
-              metadata,
-              action: 'navigate',
-              sessionId: metadata.sessionId,
-              agentId: metadata.agentId,
-              url: currentUrl,
-              title,
-              timestamp: metadata.timestamp,
-              humanReadableContent: metadata.humanReadableContent,
-              pageText: metadata.pageOverview?.pageText,
-              stats: {
-                consoleLogs: stats.consoleLogs,
-                consoleErrors: consoleErrorCount,
-                networkRequests: 'captured_via_tracing',
-                viewport: metadata.pageOverview?.page?.viewport,
-              },
-              paths: {
-                sessionPath: metadata.paths.session.sessionPath,
-                screenshotPath: metadata.screenshotPath,
-                consoleLogsPath: metadata.consoleLogsPath,
-                networkRequestsPath: metadata.networkRequestsPath,
-                pageMetadataPath: metadata.paths.session.pageMetadataPath,
-              },
-              responseText: retryContentText,
-            },
-          };
-
-          return {
-            result,
-            sessionId,
-            captureUrl: currentUrl,
-          };
-        } catch (retryError) {
-          console.error(`❌ [Navigate] Error after reopening session: ${retryError}`);
-          const result: CallToolResult = {
-            content: [
-              {
-                type: 'text',
-                text: `Error during navigation (retry failed): ${retryError instanceof Error ? retryError.message : retryError}`,
-              },
-            ],
-            isError: true,
-          };
-          return {
-            result,
-            sessionId,
-            skipAutomaticCapture: true,
-          };
-        }
-      }
-
-      console.error(`❌ [Navigate] Error: ${error}`);
       const result: CallToolResult = {
         content: [
           {
             type: 'text',
-            text: `Error during navigation: ${errorMessage}`,
+            text: `Navigation failed: ${errorMessage}`,
           },
         ],
         isError: true,
       };
-      return {
-        result,
-        sessionId,
-        skipAutomaticCapture: true,
-      };
+      return { result, sessionId, captureUrl: args.url, skipAutomaticCapture: true };
     }
   }
 }

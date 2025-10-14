@@ -1,4 +1,5 @@
 import * as crypto from 'crypto';
+import * as fs from 'fs';
 import { Request, Response } from 'express';
 import { inject, injectable } from 'tsyringe';
 
@@ -30,6 +31,7 @@ import {
   registerPendingApproval,
   toSessionPausedAction,
 } from './pending-approval-registry';
+import { updateSessionProfiles } from '../utils/session-config-utils';
 
 import { AGENT_EVALUATOR } from './defaults/agent-evaluator-agent';
 import { AGLIT_AI_DEVELOPER_AGENT } from './defaults/aglit-ai-developer-agent';
@@ -1291,6 +1293,19 @@ export class AgentManagementService {
       }
       (requestToolContext as any).agentId = agentId;
 
+      if (sessionPath) {
+        await updateSessionProfiles(sessionPath, {
+          browserProfileId:
+            typeof args.browserProfileId === 'string' && args.browserProfileId.trim().length > 0
+              ? args.browserProfileId.trim()
+              : undefined,
+          terminalProfileId:
+            typeof args.terminalProfileId === 'string' && args.terminalProfileId.trim().length > 0
+              ? args.terminalProfileId.trim()
+              : undefined,
+        });
+      }
+
       if (stream) {
         // Set up Server-Sent Events streaming response
         res.writeHead(200, {
@@ -1664,7 +1679,6 @@ export class AgentManagementService {
         return;
       }
 
-      const fs = require('fs');
       const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
 
       // Extract result content
@@ -1756,7 +1770,6 @@ export class AgentManagementService {
         return;
       }
 
-      const fs = require('fs');
       const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
 
       const toolLogEntry = {
@@ -1981,7 +1994,6 @@ export class AgentManagementService {
     try {
       if (!sessionPath) return;
 
-      const fs = require('fs');
       const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
 
       const toolLogEntry = {

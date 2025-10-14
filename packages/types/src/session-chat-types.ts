@@ -48,6 +48,10 @@ export interface SessionConversation {
     provider: string; // LLM provider used (claude, codex, etc.)
     model?: string; // Model name (undefined = "default")
     agentVersion?: number; // Agent version used in this session
+    profiles?: {
+      browserProfileId?: string;
+      terminalProfileId?: string;
+    };
   };
 }
 

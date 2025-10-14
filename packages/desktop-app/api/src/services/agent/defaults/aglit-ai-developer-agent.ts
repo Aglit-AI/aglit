@@ -1,7 +1,6 @@
 import { AgentConfig } from '@aglit-ai/types';
 
 const AGLIT_BROWSER_PROFILE_ID = 'browser-profile-aglit-dev-localhost';
-const AGLIT_TERMINAL_PROFILE_ID = 'terminal-profile-aglit-dev';
 const isDevelopment = process.env.NODE_ENV === 'development';
 
 export const AGLIT_AI_DEVELOPER_AGENT: AgentConfig = {
@@ -64,7 +63,6 @@ In the system prompt, make sure to hint for the agent to sleep after making code
   startDirectory: "/Users/allen/Projects/aglit-ai",
   securityConfig: {
     browserProfileId: AGLIT_BROWSER_PROFILE_ID,
-    terminalProfileId: AGLIT_TERMINAL_PROFILE_ID,
   },
   toolIds: [
     // '1p_system_get_system_prompt',

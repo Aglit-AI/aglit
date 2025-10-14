@@ -3,6 +3,7 @@ import type { MouseEvent } from 'react';
 import { Maximize2, X } from 'lucide-react';
 
 import type { SessionScreenCard } from '../ToolActivityPanel';
+import { TerminalStreamView } from '../terminal/TerminalStreamView';
 
 interface LiveStreamPreviewProps {
   stream: SessionScreenCard;
@@ -13,6 +14,8 @@ interface LiveStreamPreviewProps {
 export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStreamPreviewProps) {
   const isVideo = stream.media?.kind === 'video';
   const isText = stream.media?.kind === 'text';
+  const isTerminal =
+    isText && (stream.media?.format === 'ansi' || stream.kind === 'terminal' || stream.id.includes(':terminal'));
   const textPreview =
     stream.media?.kind === 'text'
       ? stream.media.text.split('\n').slice(-8).join('\n')
@@ -34,7 +37,7 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
   };
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-slate-700 bg-slate-900/85 shadow-xl">
+    <div className="relative overflow-hidden rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl">
       {onClose ? (
         <button
           type="button"
@@ -68,6 +71,14 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
               <source src={stream.media?.src} type={stream.media?.mimeType} />
               Your browser does not support live video playback.
             </video>
+          ) : isTerminal ? (
+            <TerminalStreamView
+              content={stream.media?.kind === 'text' ? stream.media.text : ''}
+              className="h-40"
+              autoScroll={false}
+              variant="preview"
+              title="Terminal Stream"
+            />
           ) : stream.media?.kind === 'image' ? (
             <img
               key={mediaKey}
@@ -76,7 +87,7 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
               className="w-full rounded-2xl border border-slate-800/70 bg-slate-950 object-contain"
             />
           ) : isText ? (
-            <div className="h-48 w-full overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950/95 p-3 text-left">
+            <div className="h-48 w-full overflow-hidden rounded-2xl border border-[#2b3038] bg-[#1c1f24] p-3 text-left">
               <pre className="h-full w-full overflow-hidden text-xs text-slate-200">
                 <code>{textPreview}</code>
               </pre>
@@ -87,10 +98,10 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
             </div>
           )}
           {isInteractive ? (
-            <div className="absolute bottom-3 right-3 z-20 rounded-full bg-slate-900/75 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-100 shadow-[0_0_18px_rgba(15,23,42,0.65)]">
+            <div className="absolute bottom-3 right-3 z-20 rounded-full bg-[#1f2937]/95 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-100 shadow-[0_10px_28px_rgba(9,12,18,0.6)] backdrop-blur-sm">
               <span className="inline-flex items-center gap-2">
                 <Maximize2 size={12} className="text-slate-200" />
-                Open Stream
+                {isTerminal ? 'Open Terminal Stream' : 'Open Browser Stream'}
               </span>
             </div>
           ) : null}

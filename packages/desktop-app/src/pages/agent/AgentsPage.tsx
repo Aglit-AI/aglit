@@ -54,6 +54,9 @@ import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import type { Agent } from '../../stores/agentStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
+import { EVALUATION_TOOL_IDS } from '../../constants/evaluation-tools';
+import { PROVIDER_NATIVE_TOOL, PROVIDER_NATIVE_TOOL_ID } from '../../constants/provider-native-tool';
+import { createBuildAction } from '../../utils/buildAction';
 import { MCPTool } from '../../types/toolTypes';
 import { generateDefaultAgentName } from '../../utils/agentName';
 import { ToolTestModal } from '../tools/ToolTestModal';
@@ -448,7 +451,26 @@ const SecurityTabContent = ({
 
 const VersionsTabContent = ({ item }: { item: Agent }) => <VersionsTab item={item} />;
 
-const EvaluationTabContent = ({ item }: { item: Agent }) => <AgentEvaluation agent={item} />;
+interface EvaluationTabContentProps {
+  item: Agent;
+  evaluationToolsEnabled: boolean;
+  onEvaluationToolsToggle: (enabled: boolean) => void;
+  evaluationToggleDisabled: boolean;
+}
+
+const EvaluationTabContent = ({
+  item,
+  evaluationToolsEnabled,
+  onEvaluationToolsToggle,
+  evaluationToggleDisabled,
+}: EvaluationTabContentProps) => (
+  <AgentEvaluation
+    agent={item}
+    evaluationToolsEnabled={evaluationToolsEnabled}
+    onEvaluationToolsToggle={onEvaluationToolsToggle}
+    evaluationToggleDisabled={evaluationToggleDisabled}
+  />
+);
 
 interface ConnectorsTabContentProps {
   item: Agent;
@@ -707,6 +729,8 @@ export function AgentsPage() {
   });
 
   const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [providerNativeToolsEnabled, setProviderNativeToolsEnabled] = useState<boolean>(true);
+  const [evaluationToolsEnabled, setEvaluationToolsEnabled] = useState<boolean>(false);
   const current = (backendAgents || []).find(a => a.id === currentAgentId) || null;
   const currentAgentStatus = useAgentStatusStore(state =>
     currentAgentId ? state.getAgentStatus(currentAgentId) : null
@@ -789,8 +813,19 @@ export function AgentsPage() {
 
     const savedTools = [...(agentConfig.toolIds || [])].sort();
 
-    return JSON.stringify(currentSelectedTools) !== JSON.stringify(savedTools);
-  }, [selected, agentConfig]);
+    const toolsChanged =
+      JSON.stringify(currentSelectedTools) !== JSON.stringify(savedTools);
+
+    const savedProviderEnabled = !(agentConfig.disableProviderDefaultTools ?? false);
+    const providerToggleChanged = savedProviderEnabled !== providerNativeToolsEnabled;
+
+    const savedEvaluationEnabled = EVALUATION_TOOL_IDS.every(toolId =>
+      (agentConfig.toolIds || []).includes(toolId as ToolName)
+    );
+    const evaluationToggleChanged = savedEvaluationEnabled !== evaluationToolsEnabled;
+
+    return toolsChanged || providerToggleChanged || evaluationToggleChanged;
+  }, [selected, agentConfig, providerNativeToolsEnabled, evaluationToolsEnabled]);
 
   // Check if tool contexts have changed
   const hasToolContextChanges = useMemo(() => {
@@ -1050,6 +1085,21 @@ export function AgentsPage() {
     });
   }, [allTools, agentConfig?.toolIdToAgentSpecificToolContext]);
 
+  const toolsForSelection = useMemo(() => {
+    return [...enhancedTools, PROVIDER_NATIVE_TOOL];
+  }, [enhancedTools]);
+
+  const selectedToolsForUI = useMemo(() => {
+    const selection: Record<string, boolean> = {
+      ...selected,
+      [PROVIDER_NATIVE_TOOL_ID]: providerNativeToolsEnabled,
+    };
+    EVALUATION_TOOL_IDS.forEach(toolId => {
+      selection[toolId] = evaluationToolsEnabled;
+    });
+    return selection satisfies Record<string, boolean>;
+  }, [selected, providerNativeToolsEnabled, evaluationToolsEnabled]);
+
   useEffect(() => {
     if (!agentConfig || agentLoading || !currentAgentId) return;
 
@@ -1060,6 +1110,11 @@ export function AgentsPage() {
     const map: Record<string, boolean> = {};
     toolIds.forEach(t => (map[t] = true));
     setSelected(map);
+    setProviderNativeToolsEnabled(!(agentConfig.disableProviderDefaultTools ?? false));
+    const evaluationEnabled = EVALUATION_TOOL_IDS.every(toolId =>
+      toolIds.includes(toolId as ToolName)
+    );
+    setEvaluationToolsEnabled(evaluationEnabled);
 
     // Set agent-specific tool context from consolidated field
     settoolIdToAgentSpecificToolContext(agentConfig.toolIdToAgentSpecificToolContext || {});
@@ -1101,9 +1156,28 @@ export function AgentsPage() {
     resolvedExamplePhrases,
   ]);
 
-  const handleToggle = useCallback((name: string) => {
-    setSelected(prev => ({ ...prev, [name]: !prev[name] }));
-  }, []);
+  const handleToggle = useCallback(
+    (name: string) => {
+      if (name === PROVIDER_NATIVE_TOOL_ID) {
+        setProviderNativeToolsEnabled(prev => !prev);
+        return;
+      }
+      setSelected(prev => {
+        const nextValue = !prev[name];
+        const next = { ...prev, [name]: nextValue };
+
+        if (EVALUATION_TOOL_IDS.includes(name as typeof EVALUATION_TOOL_IDS[number])) {
+          const shouldEnable = EVALUATION_TOOL_IDS.every(id =>
+            id === name ? nextValue : Boolean(next[id])
+          );
+          setEvaluationToolsEnabled(shouldEnable);
+        }
+
+        return next;
+      });
+    },
+    [setProviderNativeToolsEnabled]
+  );
 
   const handleToolContextChange = useCallback(
     (toolId: string, context: Partial<AgentToolContext>) => {
@@ -1115,11 +1189,38 @@ export function AgentsPage() {
     []
   );
 
+  const handleEvaluationToolsToggle = useCallback((enabled: boolean) => {
+    setEvaluationToolsEnabled(enabled);
+    setSelected(prev => {
+      const next = { ...prev };
+      EVALUATION_TOOL_IDS.forEach(toolId => {
+        next[toolId] = enabled;
+      });
+      return next;
+    });
+  }, []);
+
   const handleSave = useCallback(async () => {
     if (!current) return;
     setSaveStatus('saving');
-    const names = enhancedTools.filter(t => selected[t.id]).map(t => t.id as ToolName);
-    setAgentTools(current.id, names);
+    const selectedToolIds = enhancedTools
+      .filter(t => selected[t.id])
+      .map(t => t.id);
+
+    const namesSet = new Set<string>(selectedToolIds);
+
+    if (evaluationToolsEnabled) {
+      EVALUATION_TOOL_IDS.forEach(toolId => {
+        namesSet.add(toolId);
+      });
+    } else {
+      EVALUATION_TOOL_IDS.forEach(toolId => {
+        namesSet.delete(toolId);
+      });
+    }
+
+    const names = Array.from(namesSet);
+    setAgentTools(current.id, selectedToolIds as ToolName[]);
 
     try {
       names.forEach(toolId => {
@@ -1140,8 +1241,18 @@ export function AgentsPage() {
         }
       });
 
-      const updatedAgent = await updateAgentTools(current.id, names, contextToPersist);
+      const disableProviderDefaults = !providerNativeToolsEnabled;
+
+      const updatedAgent = await updateAgentTools(current.id, names, contextToPersist, {
+        disableProviderDefaultTools: disableProviderDefaults,
+      });
       settoolIdToAgentSpecificToolContext(updatedAgent.toolIdToAgentSpecificToolContext || {});
+      setProviderNativeToolsEnabled(!(updatedAgent.disableProviderDefaultTools ?? false));
+      const updatedEvaluationEnabled = EVALUATION_TOOL_IDS.every(toolId =>
+        (updatedAgent.toolIds || []).includes(toolId as ToolName)
+      );
+      setEvaluationToolsEnabled(updatedEvaluationEnabled);
+      await refetchAgentConfig();
       setSaveStatus('saved');
       toast.success('Agent saved successfully');
       setTimeout(() => setSaveStatus('idle'), 1500);
@@ -1158,6 +1269,11 @@ export function AgentsPage() {
     setAgentToolContext,
     updateAgentTools,
     settoolIdToAgentSpecificToolContext,
+    providerNativeToolsEnabled,
+    refetchAgentConfig,
+    setProviderNativeToolsEnabled,
+    evaluationToolsEnabled,
+    setEvaluationToolsEnabled,
   ]);
 
   const handleRevert = useCallback(async () => {
@@ -1168,8 +1284,21 @@ export function AgentsPage() {
     setSelected(sel);
 
     settoolIdToAgentSpecificToolContext(agentConfig.toolIdToAgentSpecificToolContext || {});
+    setProviderNativeToolsEnabled(!(agentConfig.disableProviderDefaultTools ?? false));
+    const evaluationEnabled = EVALUATION_TOOL_IDS.every(toolId =>
+      agentConfig.toolIds.includes(toolId as ToolName)
+    );
+    setEvaluationToolsEnabled(evaluationEnabled);
     setSaveStatus('idle');
-  }, [agentConfig, current, setSelected, settoolIdToAgentSpecificToolContext, setSaveStatus]);
+  }, [
+    agentConfig,
+    current,
+    setSelected,
+    settoolIdToAgentSpecificToolContext,
+    setSaveStatus,
+    setProviderNativeToolsEnabled,
+    setEvaluationToolsEnabled,
+  ]);
 
   const handleDelete = async () => {
     if (!current) return;
@@ -1599,21 +1728,16 @@ export function AgentsPage() {
         disabled: current.disabled === true,
         tooltip: current.disabled ? 'This agent is disabled in this environment' : undefined,
       },
-      {
-        id: 'enhance',
-        label: 'Build',
-        variant: 'secondary',
-        icon: <Sparkles size={16} />,
+      createBuildAction({
+        disabled: current.isDefault || current.disabled,
         onClick: () => {
           void handleEnhanceAgent();
         },
         onPhraseClick: phrase => {
           void handleEnhanceAgent(phrase.phrase);
         },
-        disabled: current.isDefault || current.disabled,
-        tooltip: current.disabled ? 'This agent is disabled in this environment' : undefined,
         examplePhrases: enhancePhrases,
-      },
+      }),
     ];
   }, [current, handleLaunchAgent, handleEnhanceAgent, resolvedExamplePhrases, hasEvaluations]);
 
@@ -1679,10 +1803,10 @@ export function AgentsPage() {
         icon: <Wrench size={16} />,
         component: ToolsTabContent,
         additionalProps: {
-          allTools: enhancedTools,
+          allTools: toolsForSelection,
           toolsLoading,
           toolsError,
-          selectedTools: selected,
+          selectedTools: selectedToolsForUI,
           toolIdToAgentSpecificToolContext,
           onToggleTool: handleToggle,
           onToolContextChange: handleToolContextChange,
@@ -1733,6 +1857,11 @@ export function AgentsPage() {
         label: 'Evaluations',
         icon: <MessageSquare size={16} />,
         component: EvaluationTabContent,
+        additionalProps: {
+          evaluationToolsEnabled,
+          onEvaluationToolsToggle: handleEvaluationToolsToggle,
+          evaluationToggleDisabled: current?.isDefault ?? false,
+        },
       },
     ],
     [
@@ -1742,10 +1871,10 @@ export function AgentsPage() {
       handleDetailsRevert,
       detailsSaveStatus,
       handleDetailsSystemPromptChange,
-      enhancedTools,
+      toolsForSelection,
       toolsLoading,
       toolsError,
-      selected,
+      selectedToolsForUI,
       toolIdToAgentSpecificToolContext,
       handleToggle,
       handleToolContextChange,
@@ -1754,6 +1883,9 @@ export function AgentsPage() {
       handleRevert,
       saveStatus,
       delegationAgents,
+      evaluationToolsEnabled,
+      handleEvaluationToolsToggle,
+      current?.isDefault,
       handleLaunchAgent,
       onSecurityConfigChange,
       handleSecuritySave,

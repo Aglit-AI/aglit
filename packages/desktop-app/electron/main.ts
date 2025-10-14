@@ -90,6 +90,7 @@ import {
   createProviderInvocationRouter,
   createRemoteAccessRouter,
   createSessionHistoryRouter,
+  createSessionAssetsRouter,
   createSetupRouter,
   createSubdomainResolver,
   createSubscriptionRouter,
@@ -960,6 +961,17 @@ async function initializeServices() {
       });
       console.log('✅ Session history router created');
 
+      console.log('🔧 Creating session assets router...');
+      const sessionAssetsRouter = createSessionAssetsRouter(
+        {
+          storageManager,
+        },
+        {
+          prefix: 'session-assets',
+        }
+      );
+      console.log('✅ Session assets router created');
+
       // Create and mount the tasks router
       console.log('🔧 Creating tasks router...');
       const taskService = container.resolve<TaskService>(TaskService);
@@ -1300,6 +1312,7 @@ async function initializeServices() {
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
       validateAndMountRouter('/sessions', sessionHistoryRouter, 'Session History');
+      validateAndMountRouter('/session-assets', sessionAssetsRouter, 'Session Assets');
       validateAndMountRouter('/tool-providers', toolProvidersRouter, 'Tool Providers');
       validateAndMountRouter('/vms', vmRouter, 'VM');
       validateAndMountRouter('/vm-profiles', vmProfileRouter, 'VM Profile');

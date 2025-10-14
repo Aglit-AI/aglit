@@ -14,6 +14,17 @@ import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 import { AgentManagementService } from './agent/agent-management-service';
 import { FileStorageManager } from './core/file-storage-manager';
+import { readSessionConfig } from '../utils/session-config-utils';
+
+type ExtractedLLMInfo = {
+  provider: string;
+  model?: string;
+  agentVersion?: number;
+  profiles?: {
+    browserProfileId?: string;
+    terminalProfileId?: string;
+  };
+};
 
 interface ConversationCacheEntry {
   conversation: SessionConversation;
@@ -341,7 +352,7 @@ export class SessionsService {
     const agentName = await this.loadAgentName(sessionPath, agentId);
 
     // Extract provider/model/agentVersion from conversation messages
-    const { provider, model, agentVersion } = await this.extractLLMInfo(sessionPath);
+    const { provider, model, agentVersion, profiles } = await this.extractLLMInfo(sessionPath);
 
     // Build metadata
     const hasPendingApproval = Boolean(pausedAction);
@@ -353,6 +364,7 @@ export class SessionsService {
       ...(model ? { model } : {}),
       ...(agentVersion ? { agentVersion } : {}),
       hasPendingApproval,
+      ...(profiles ? { profiles } : {}),
     };
 
     return {
@@ -728,41 +740,26 @@ export class SessionsService {
   /**
    * Extract provider from conversation.jsonl metadata
    */
-  private async extractLLMInfo(
-    sessionPath: string
-  ): Promise<{ provider: string; model?: string; agentVersion?: number }> {
-    const sessionConfigPath = path.join(sessionPath, 'session-config.json');
+  private async extractLLMInfo(sessionPath: string): Promise<ExtractedLLMInfo> {
+    const sessionConfig = readSessionConfig(sessionPath);
+    const configProfiles = sessionConfig?.profiles;
 
-    if (fs.existsSync(sessionConfigPath)) {
-      try {
-        const configRaw = fs.readFileSync(sessionConfigPath, 'utf-8');
-        const config = JSON.parse(configRaw) as {
-          provider?: string;
-          model?: string | null;
-          agentVersion?: number | null;
+    if (sessionConfig?.provider && typeof sessionConfig.provider === 'string') {
+      const provider = sessionConfig.provider.trim();
+      if (provider === 'claude' || provider === 'codex') {
+        const model =
+          typeof sessionConfig.model === 'string' && sessionConfig.model.trim().length > 0
+            ? sessionConfig.model.trim()
+            : undefined;
+        const agentVersion =
+          typeof sessionConfig.agentVersion === 'number' ? sessionConfig.agentVersion : undefined;
+
+        return {
+          provider,
+          ...(model ? { model } : {}),
+          ...(agentVersion ? { agentVersion } : {}),
+          ...(configProfiles ? { profiles: configProfiles } : {}),
         };
-
-        if (config.provider && typeof config.provider === 'string') {
-          const provider = config.provider.trim();
-          if (provider === 'claude' || provider === 'codex') {
-            const model =
-              typeof config.model === 'string' && config.model.trim().length > 0
-                ? config.model.trim()
-                : undefined;
-            const agentVersion =
-              typeof config.agentVersion === 'number' ? config.agentVersion : undefined;
-            return {
-              provider,
-              ...(model ? { model } : {}),
-              ...(agentVersion ? { agentVersion } : {}),
-            };
-          }
-        }
-      } catch (configError) {
-        console.warn(
-          '⚠️  [SessionHistoryService] Failed to read session-config.json:',
-          configError
-        );
       }
     }
 
@@ -784,6 +781,7 @@ export class SessionsService {
               return {
                 provider: entry.metadata.provider || 'unknown',
                 model: entry.metadata.model,
+                ...(configProfiles ? { profiles: configProfiles } : {}),
               };
             }
           } catch (error) {
@@ -796,7 +794,10 @@ export class SessionsService {
     }
 
     // Fallback to defaults if provider/model metadata not found
-    return { provider: 'unknown' };
+    return {
+      provider: 'unknown',
+      ...(configProfiles ? { profiles: configProfiles } : {}),
+    };
   }
 
   /**

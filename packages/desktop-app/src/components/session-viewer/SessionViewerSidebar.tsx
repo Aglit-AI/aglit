@@ -51,13 +51,13 @@ export function SessionViewerSidebar({
             ))}
           </div>
         ) : (
-          <div className="flex h-48 items-center justify-center rounded-2xl border border-slate-700 bg-slate-900/80 text-center text-xs text-slate-400">
+          <div className="flex h-48 items-center justify-center rounded-2xl border border-[#2b3038] bg-[#1c1f24] text-center text-xs text-slate-400">
             Live streams will appear here as the agent captures new activity.
           </div>
         )}
       </div>
       {shouldShowLiveTestPanel ? (
-        <div className="flex-shrink-0 rounded-2xl border border-slate-700 bg-slate-900/85 p-2">
+        <div className="flex-shrink-0 rounded-2xl border border-[#2b3038] bg-[#1c1f24] p-2">
           <LiveTestPanel
             highlights={builderHighlights}
             isLoading={builderSyncing}
