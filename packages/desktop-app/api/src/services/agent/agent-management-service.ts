@@ -45,6 +45,7 @@ import { BROWSER_PROFILE_BUILDER_AGENT } from './system/browser-profile-builder-
 import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
 import { CONTAINER_PROFILE_BUILDER_AGENT } from './system/container-profile-builder-agent';
 import { TOOL_BUILDER } from './system/tool-builder-agent';
+import { WORKFLOW_BUILDER_AGENT } from './system/workflow-builder-agent';
 
 const DEFAULT_AGENTS: AgentConfig[] = [
   AGENT_BUILDER,
@@ -53,6 +54,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
   BROWSER_EXPLORER,
   BROWSER_PROFILE_BUILDER_AGENT,
   TOOL_BUILDER,
+  WORKFLOW_BUILDER_AGENT,
   CONTAINER_PROFILE_BUILDER_AGENT,
   ROOT_AGENT,
   EXECUTIVE_ASSISTANT,

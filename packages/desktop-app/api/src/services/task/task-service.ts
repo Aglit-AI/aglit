@@ -14,6 +14,7 @@ import {
 } from '@aglit-ai/types';
 
 import { FileStorageManager } from '../core/file-storage-manager';
+import { createDefaultWorkflows } from './default-workflows';
 
 const TASK_DATABASE = 'tasks';
 const TASK_KEY_PREFIX = 'task:';
@@ -28,6 +29,9 @@ export class TaskService {
   constructor(
     @inject('StorageManager') private readonly storageManager: FileStorageManager
   ) {}
+
+  private defaultTasksSeeded = false;
+  private defaultTasksInitPromise: Promise<void> | null = null;
 
   private getTaskKey(taskId: string): string {
     return `${TASK_KEY_PREFIX}${taskId}`;
@@ -49,7 +53,54 @@ export class TaskService {
     return [...runs].sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
   }
 
+  private async ensureDefaultTasksSeeded(): Promise<void> {
+    if (this.defaultTasksSeeded) {
+      return;
+    }
+
+    if (!this.defaultTasksInitPromise) {
+      this.defaultTasksInitPromise = (async () => {
+        try {
+          const existingKeys = await this.storageManager.list(TASK_DATABASE, TASK_KEY_PREFIX);
+          const existingIds = new Set(
+            existingKeys.map(key => key.slice(TASK_KEY_PREFIX.length))
+          );
+
+          const defaults = createDefaultWorkflows();
+          const seeded: string[] = [];
+
+          for (const task of defaults) {
+            const id = String(task.id);
+            if (existingIds.has(id)) {
+              continue;
+            }
+            await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), task);
+            seeded.push(id);
+          }
+
+          if (seeded.length > 0) {
+            console.log(
+              `✅ [TaskService] Seeded default workflows: ${seeded.join(', ')}`
+            );
+          } else {
+            console.log('ℹ️ [TaskService] Default workflows already present, skipping seed.');
+          }
+        } catch (error) {
+          console.error('❌ [TaskService] Failed to seed default workflows:', error);
+        } finally {
+          this.defaultTasksSeeded = true;
+        }
+      })().finally(() => {
+        this.defaultTasksInitPromise = null;
+      });
+    }
+
+    await this.defaultTasksInitPromise;
+  }
+
   async listTasks(): Promise<Task[]> {
+    await this.ensureDefaultTasksSeeded();
+
     const keys = await this.storageManager.list(TASK_DATABASE, TASK_KEY_PREFIX);
     const tasks: Task[] = [];
 
@@ -64,6 +115,7 @@ export class TaskService {
   }
 
   async getTask(taskId: string): Promise<Task | null> {
+    await this.ensureDefaultTasksSeeded();
     return await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId));
   }
 

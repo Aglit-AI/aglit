@@ -7,6 +7,74 @@ import { Bot, ChevronDown, ChevronUp, MessageCircle, Wrench } from 'lucide-react
 
 import MarkdownRenderer from '../MarkdownRenderer';
 
+const flattenStructuredData = (value: unknown, prefix: string): string[] => {
+  const lines: string[] = [];
+
+  const append = (linePrefix: string, primitive: unknown) => {
+    if (primitive === undefined) {
+      lines.push(`${linePrefix}: undefined`);
+    } else if (primitive === null) {
+      lines.push(`${linePrefix}: null`);
+    } else if (primitive instanceof Date) {
+      lines.push(`${linePrefix}: ${primitive.toISOString()}`);
+    } else if (typeof primitive === 'object') {
+      lines.push(`${linePrefix}: ${JSON.stringify(primitive, null, 2)}`);
+    } else {
+      lines.push(`${linePrefix}: ${String(primitive)}`);
+    }
+  };
+
+  const walk = (current: unknown, currentPrefix: string) => {
+    if (current === null || current === undefined) {
+      append(currentPrefix, current);
+      return;
+    }
+
+    if (Array.isArray(current)) {
+      if (current.length === 0) {
+        append(currentPrefix, '[]');
+        return;
+      }
+      current.forEach((item, index) => {
+        const nextPrefix = `${currentPrefix}[${index}]`;
+        if (typeof item === 'object' && item !== null) {
+          walk(item, nextPrefix);
+        } else {
+          append(nextPrefix, item);
+        }
+      });
+      return;
+    }
+
+    if (current instanceof Date) {
+      append(currentPrefix, current.toISOString());
+      return;
+    }
+
+    if (typeof current === 'object') {
+      const entries = Object.entries(current as Record<string, unknown>);
+      if (entries.length === 0) {
+        append(currentPrefix, '{}');
+        return;
+      }
+      entries.forEach(([key, nested]) => {
+        const nextPrefix = currentPrefix ? `${currentPrefix}.${key}` : key;
+        if (typeof nested === 'object' && nested !== null && !(nested instanceof Date)) {
+          walk(nested, nextPrefix);
+        } else {
+          append(nextPrefix, nested);
+        }
+      });
+      return;
+    }
+
+    append(currentPrefix, current);
+  };
+
+  walk(value, prefix);
+  return lines;
+};
+
 export interface SessionTimelineItem {
   type: 'message' | 'tool';
   timestamp: Date;
@@ -602,11 +670,36 @@ export function SessionViewerTimeline({
     const isBrowserExecution = isBrowserToolExecution(execution);
     const rawToolName = execution.toolName || 'Unnamed tool';
     const displayToolName = rawToolName.length > 12 ? `…${rawToolName.slice(-12)}` : rawToolName;
-    const fullArgsJson = JSON.stringify(execution.arguments ?? {}, null, 2);
-    const hasDetailedArgs = fullArgsJson && fullArgsJson !== '{}' && fullArgsJson !== 'null';
+    const rawArgs = execution.arguments as unknown;
+    const hasDetailedArgs = (() => {
+      if (rawArgs === null || rawArgs === undefined) {
+        return false;
+      }
+      if (typeof rawArgs === 'string' || typeof rawArgs === 'number' || typeof rawArgs === 'boolean') {
+        return String(rawArgs).length > 0;
+      }
+      if (Array.isArray(rawArgs)) {
+        return rawArgs.length > 0;
+      }
+      if (typeof rawArgs === 'object') {
+        return Object.keys(rawArgs as Record<string, unknown>).length > 0;
+      }
+      return false;
+    })();
+    const flattenedArgsLines = hasDetailedArgs
+      ? flattenStructuredData(rawArgs, 'arguments')
+      : [];
+    const fullArgsText = flattenedArgsLines.join('\n');
     const isArgsExpanded = expandedArgs.has(index);
     const argsPreview = hasDetailedArgs
-      ? `${fullArgsJson.slice(0, 240)}${fullArgsJson.length > 240 ? '…' : ''}`
+      ? (() => {
+          if (flattenedArgsLines.length <= 6) {
+            return flattenedArgsLines.join('\n');
+          }
+          const previewLines = flattenedArgsLines.slice(0, 6);
+          previewLines.push('…');
+          return previewLines.join('\n');
+        })()
       : '';
     const fullToolData = (execution as any).fullToolData;
     const rawResultData = (fullToolData && typeof fullToolData === 'object'
@@ -786,11 +879,11 @@ export function SessionViewerTimeline({
             {hasDetailedArgs ? (
               isArgsExpanded ? (
                 <pre className="mt-2 max-h-60 overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/40 p-3 text-[11px] font-mono text-slate-200/80">
-                  {fullArgsJson}
+                  {fullArgsText}
                 </pre>
               ) : (
                 <pre className="mt-2 whitespace-pre-wrap bg-slate-950/30 p-3 text-[11px] font-mono text-slate-200/80 overflow-x-auto">
-                  {argsPreview || 'No arguments provided.'}
+                  {argsPreview}
                 </pre>
               )
             ) : (

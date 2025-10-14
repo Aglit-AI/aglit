@@ -772,6 +772,74 @@ const safePrettyJson = (value: unknown): string => {
   }
 };
 
+const flattenStructuredData = (value: unknown, prefix: string): string[] => {
+  const lines: string[] = [];
+
+  const append = (linePrefix: string, primitive: unknown) => {
+    if (primitive === undefined) {
+      lines.push(`${linePrefix}: undefined`);
+    } else if (primitive === null) {
+      lines.push(`${linePrefix}: null`);
+    } else if (primitive instanceof Date) {
+      lines.push(`${linePrefix}: ${primitive.toISOString()}`);
+    } else if (typeof primitive === 'object') {
+      lines.push(`${linePrefix}: ${safePrettyJson(primitive)}`);
+    } else {
+      lines.push(`${linePrefix}: ${String(primitive)}`);
+    }
+  };
+
+  const walk = (current: unknown, currentPrefix: string) => {
+    if (current === null || current === undefined) {
+      append(currentPrefix, current);
+      return;
+    }
+
+    if (Array.isArray(current)) {
+      if (current.length === 0) {
+        append(currentPrefix, '[]');
+        return;
+      }
+      current.forEach((item, index) => {
+        const nextPrefix = `${currentPrefix}[${index}]`;
+        if (typeof item === 'object' && item !== null) {
+          walk(item, nextPrefix);
+        } else {
+          append(nextPrefix, item);
+        }
+      });
+      return;
+    }
+
+    if (current instanceof Date) {
+      append(currentPrefix, current.toISOString());
+      return;
+    }
+
+    if (typeof current === 'object') {
+      const entries = Object.entries(current as Record<string, unknown>);
+      if (entries.length === 0) {
+        append(currentPrefix, '{}');
+        return;
+      }
+      entries.forEach(([key, nested]) => {
+        const nextPrefix = currentPrefix ? `${currentPrefix}.${key}` : key;
+        if (typeof nested === 'object' && nested !== null && !(nested instanceof Date)) {
+          walk(nested, nextPrefix);
+        } else {
+          append(nextPrefix, nested);
+        }
+      });
+      return;
+    }
+
+    append(currentPrefix, current);
+  };
+
+  walk(value, prefix);
+  return lines;
+};
+
 const buildAgentImprovementPrompt = ({
   agentConfig,
   session,
@@ -836,10 +904,18 @@ const buildAgentImprovementPrompt = ({
     'You are the Agent Builder. Review the agent configuration below and recommend targeted improvements focused on safety, capability, reliability, and maintainability.',
     additionalNotes.trim().length > 0 ? `Operator notes:\n${additionalNotes.trim()}` : null,
     `Preferred working directory: ${chosenStartDir || 'Not specified (use the existing configuration or confirm with the operator).'}`,
-    'Current agent configuration snapshot:',
-    safePrettyJson(configurationSnapshot),
-    'Recent session summary:',
-    safePrettyJson(sessionSummary),
+    (() => {
+      const lines = flattenStructuredData(configurationSnapshot, 'configuration');
+      return lines.length > 0
+        ? `Current agent configuration snapshot:\n${lines.join('\n')}`
+        : 'Current agent configuration snapshot:\nconfiguration: (empty)';
+    })(),
+    (() => {
+      const lines = flattenStructuredData(sessionSummary, 'session');
+      return lines.length > 0
+        ? `Recent session summary:\n${lines.join('\n')}`
+        : 'Recent session summary:\nsession: (empty)';
+    })(),
     'Provide concrete recommendations for updates (system prompt revisions, tool changes, guardrails, or missing capabilities) and explain the rationale for each change before applying them.',
   ];
 
@@ -914,15 +990,18 @@ const buildSessionEvaluationPrompt = (session: SessionConversation): string => {
 
   const sections: Array<string | null> = [
     'You are the Agent Evaluator. Review the recent agent session below, identify failure modes, and determine how the agent could improve its performance and safety.',
-    `Session metadata:\n${safePrettyJson(sessionMetadata)}`,
+    (() => {
+      const lines = flattenStructuredData(sessionMetadata, 'session');
+      return lines.length > 0 ? `Session metadata:\n${lines.join('\n')}` : 'Session metadata:\nsession: (empty)';
+    })(),
     messageSnapshots.length > 0
-      ? `Recent message timeline:\n${safePrettyJson(messageSnapshots)}`
+      ? `Recent message timeline:\n${flattenStructuredData(messageSnapshots, 'messages').join('\n')}`
       : null,
     toolSnapshots.length > 0
-      ? `Tool execution summary:\n${safePrettyJson(toolSnapshots)}`
+      ? `Tool execution summary:\n${flattenStructuredData(toolSnapshots, 'tools').join('\n')}`
       : null,
     failedTools.length > 0
-      ? `Tool runs that failed or returned unexpected results:\n${safePrettyJson(failedTools)}`
+      ? `Tool runs that failed or returned unexpected results:\n${flattenStructuredData(failedTools, 'failedTools').join('\n')}`
       : null,
     'How could we have improved this session? Call out failing tools, gaps in reasoning, or missing guardrails. Provide actionable feedback and, when ready, submit your findings via the evaluation tooling (for example, `submit_evaluation`).',
   ];
@@ -1710,6 +1789,7 @@ export function AgentSessionDialog({
     autoLaunch: boolean;
   } | null>(null);
   const [evaluationTriggered, setEvaluationTriggered] = useState(false);
+  const evaluationHistoryRef = useRef<Set<string>>(new Set());
   const streamCleanupRef = useRef<(() => void) | null>(null);
   const cancelRequestedRef = useRef(false);
   const codexStreamBufferRef = useRef('');
@@ -2613,6 +2693,9 @@ export function AgentSessionDialog({
     }
 
     const evaluationPrompt = buildSessionEvaluationPrompt(activeSession);
+    if (activeSession.id) {
+      evaluationHistoryRef.current.add(activeSession.id);
+    }
     setEvaluationTriggered(true);
     setAgentEvaluationSession({
       isOpen: true,
@@ -5227,7 +5310,11 @@ export function AgentSessionDialog({
   const displayedSession = currentSession ?? persistedSessionRef.current;
   const displayedSessionId = displayedSession?.id || null;
   useEffect(() => {
-    setEvaluationTriggered(false);
+    if (!displayedSessionId) {
+      setEvaluationTriggered(false);
+      return;
+    }
+    setEvaluationTriggered(evaluationHistoryRef.current.has(displayedSessionId));
   }, [displayedSessionId]);
   const canPublishSession = Boolean(displayedSession?.agentId);
   const canEvaluateSession = Boolean(displayedSession?.agentId && !evaluationTriggered);
