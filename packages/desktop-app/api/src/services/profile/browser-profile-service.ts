@@ -4,12 +4,27 @@ import { inject, injectable } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import {
   MANAGED_BROWSER_PROFILE_DEFINITIONS,
+  type BrowserProfileMetadataDefinition,
+  type BrowserProfileSettingsDefinition,
+  type BrowserSecuritySettingsDefinition,
   ManagedBrowserProfileDefinition,
 } from './defaults';
 
-export interface BrowserSecuritySettings {
-  allowedOrigins?: string[]; // e.g., ["https://company.com", "https://*.trusted.com"] - empty = allow all
-}
+export type BrowserSecuritySettings = BrowserSecuritySettingsDefinition;
+
+export type BrowserProfileSettings = Omit<
+  BrowserProfileSettingsDefinition,
+  'securitySettings' | 'metadata'
+> & {
+  securitySettings?: BrowserSecuritySettings;
+  metadata?: (BrowserProfileMetadataDefinition & Record<string, unknown>) | undefined;
+  networkAccessControls?: {
+    allowAllByDefault?: boolean;
+    allowedDomains?: string[];
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+};
 
 export interface BrowserProfile {
   id: string;
@@ -19,12 +34,9 @@ export interface BrowserProfile {
   updatedAt: Date;
   lastUsed?: Date;
   isActive: boolean;
+  isDefault?: boolean;
   version?: number;
-  settings: {
-    securitySettings?: BrowserSecuritySettings;
-    // Future extensibility for profile-specific settings
-    [key: string]: any;
-  };
+  settings: BrowserProfileSettings;
 }
 
 export interface CreateProfileRequest {
@@ -95,6 +107,7 @@ export class BrowserProfileService {
           };
 
           profile.version = typeof storedProfile.version === 'number' ? storedProfile.version : 1;
+          profile.isDefault = profile.settings?.metadata?.managed === true;
 
           this.profiles.set(profileId, profile);
         } catch (error) {
@@ -124,6 +137,8 @@ export class BrowserProfileService {
 
   private async saveProfile(profile: BrowserProfile): Promise<void> {
     try {
+      profile.isDefault = profile.settings?.metadata?.managed === true;
+
       const serializedProfile = {
         ...profile,
         createdAt: profile.createdAt.toISOString(),
@@ -185,6 +200,7 @@ export class BrowserProfileService {
       createdAt: now,
       updatedAt: now,
       isActive: false,
+      isDefault: false,
       version: 1,
       settings: request.settings || {}
     };
@@ -289,6 +305,10 @@ export class BrowserProfileService {
     const profile = this.profiles.get(profileId);
     if (!profile) {
       throw new Error(`Profile not found: ${profileId}`);
+    }
+
+    if (profile.settings?.metadata?.managed || profile.isDefault) {
+      throw new Error('Default browser profiles cannot be deleted.');
     }
 
     try {
@@ -494,9 +514,12 @@ export class BrowserProfileService {
     const now = new Date();
     const baseProfile = existingById || existingByNameEntry?.[1] || null;
 
-    const definitionSettings = definition.settings || {};
-    const definitionSecurity = (definitionSettings.securitySettings || {}) as BrowserSecuritySettings;
-    const definitionMetadata = definitionSettings.metadata || {};
+    const {
+      metadata: definitionMetadata = {},
+      securitySettings: definitionSecurityRaw = {},
+      ...definitionSettingsRest
+    } = definition.settings;
+    const definitionSecurity = definitionSecurityRaw as BrowserSecuritySettings;
 
     if (existingById) {
       const existingSecurity = existingById.settings?.securitySettings || {};
@@ -513,6 +536,27 @@ export class BrowserProfileService {
       }
     }
 
+    const existingMetadata = (baseProfile?.settings?.metadata || {}) as BrowserProfileMetadataDefinition & Record<string, unknown>;
+    const existingCategories = Array.isArray(existingMetadata.categories)
+      ? existingMetadata.categories.filter(Boolean)
+      : [];
+    const definitionCategories = Array.isArray(definitionMetadata.categories)
+      ? definitionMetadata.categories.filter(Boolean)
+      : [];
+    const metadataCategories =
+      existingCategories.length > 0 ? existingCategories : definitionCategories;
+
+    const mergedMetadata: NonNullable<BrowserProfileSettings['metadata']> = {
+      ...existingMetadata,
+      ...definitionMetadata,
+      managed: true,
+      slug: definition.slug,
+    };
+
+    if (metadataCategories.length > 0) {
+      mergedMetadata.categories = metadataCategories;
+    }
+
     const managedProfile: BrowserProfile = {
       id: definition.id,
       name: definition.name,
@@ -521,21 +565,17 @@ export class BrowserProfileService {
       updatedAt: now,
       lastUsed: baseProfile?.lastUsed,
       isActive: baseProfile?.isActive ?? false,
+      isDefault: true,
       version: baseProfile
         ? (baseProfile.version ?? 1) + 1
         : definition.version ?? 1,
       settings: {
         ...(baseProfile?.settings || {}),
-        ...definitionSettings,
+        ...definitionSettingsRest,
         securitySettings: {
           ...definitionSecurity,
         },
-        metadata: {
-          ...(baseProfile?.settings?.metadata || {}),
-          ...definitionMetadata,
-          managed: true,
-          slug: definition.slug,
-        },
+        metadata: mergedMetadata,
       },
     };
 

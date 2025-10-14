@@ -250,7 +250,17 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
     } catch (error) {
       console.error('Create browser credential error:', error);
       const message = error instanceof Error ? error.message : 'Failed to create credential';
-      const status = message.includes('identifier') || message.includes('required') ? 400 : 500;
+      const lower = message.toLowerCase();
+      const status =
+        lower.includes('required') ||
+        lower.includes('empty') ||
+        lower.includes('website') ||
+        lower.includes('username') ||
+        lower.includes('password') ||
+        lower.includes('duplicate') ||
+        lower.includes('invalid')
+          ? 400
+          : 500;
       res.status(status).json({ error: message });
     }
   };
@@ -280,12 +290,19 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
       let status = 500;
       if (message.includes('Credential not found')) {
         status = 404;
-      } else if (
-        message.includes('identifier') ||
-        message.includes('required') ||
-        message.includes('empty')
-      ) {
-        status = 400;
+      } else {
+        const lower = message.toLowerCase();
+        if (
+          lower.includes('required') ||
+          lower.includes('empty') ||
+          lower.includes('website') ||
+          lower.includes('username') ||
+          lower.includes('password') ||
+          lower.includes('duplicate') ||
+          lower.includes('invalid')
+        ) {
+          status = 400;
+        }
       }
       res.status(status).json({ error: message });
     }

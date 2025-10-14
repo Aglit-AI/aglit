@@ -26,6 +26,7 @@ export interface TerminalProfile {
   updatedAt: Date;
   lastUsed?: Date;
   isActive: boolean;
+  isDefault?: boolean;
   version?: number;
   settings: {
     securitySettings?: TerminalSecuritySettings;
@@ -181,6 +182,7 @@ export class TerminalProfileService {
           };
 
           profile.version = typeof storedProfile.version === 'number' ? storedProfile.version : 1;
+          profile.isDefault = profile.settings?.metadata?.managed === true;
 
           this.profiles.set(profileId, profile);
         } catch (error) {
@@ -214,6 +216,8 @@ export class TerminalProfileService {
 
   private async saveProfile(profile: TerminalProfile): Promise<void> {
     try {
+      profile.isDefault = profile.settings?.metadata?.managed === true;
+
       const serializedProfile = {
         ...profile,
         createdAt: profile.createdAt.toISOString(),
@@ -274,6 +278,7 @@ export class TerminalProfileService {
       createdAt: now,
       updatedAt: now,
       isActive: false,
+      isDefault: false,
       version: 1,
       settings: request.settings || {}
     };
@@ -470,6 +475,10 @@ export class TerminalProfileService {
       throw new Error(`Profile not found: ${profileId}`);
     }
 
+    if (profile.settings?.metadata?.managed || profile.isDefault) {
+      throw new Error('Default container profiles cannot be deleted.');
+    }
+
     try {
       // Delete from database
       this.profiles.delete(profileId);
@@ -595,6 +604,7 @@ export class TerminalProfileService {
       updatedAt: now,
       lastUsed: baseProfile?.lastUsed,
       isActive: baseProfile?.isActive ?? false,
+      isDefault: true,
       version: baseProfile
         ? (baseProfile.version ?? 1) + 1
         : definition.version ?? 1,

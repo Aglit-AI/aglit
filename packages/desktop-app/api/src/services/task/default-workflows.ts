@@ -265,6 +265,21 @@ function buildLinkedInRecruiterWorkflow(timestamp: string): Task {
       },
     },
     {
+      id: 'map-recruiter-messages',
+      type: 'map',
+      label: 'Iterate recruiter messages',
+      description:
+        'Loop through each recruiter-style email so downstream nodes can craft individual drafts.',
+      config: {
+        sourceKey: 'recruiterEmailSearch',
+        sourcePath: 'structuredContent',
+        itemContextKey: 'currentRecruiterEmail',
+        metadata: {
+          previewFields: ['subject', 'from', 'date'],
+        },
+      },
+    },
+    {
       id: 'draft-decline-email',
       type: 'ask-llm',
       label: 'Draft polite decline',
@@ -275,6 +290,7 @@ function buildLinkedInRecruiterWorkflow(timestamp: string): Task {
         promptTemplate: [
           'You are preparing a draft reply to a recruiter outreach (likely sourced from LinkedIn).',
           'Use the workflow context result stored under `recruiterEmailSearch` to understand the sender, their company, and the message snippet.',
+          'Focus on the currently mapped message stored under `currentRecruiterEmail`.',
           '',
           'Instructions:',
           '- Begin with a short acknowledgment summarising the opportunity.',
@@ -316,8 +332,12 @@ function buildLinkedInRecruiterWorkflow(timestamp: string): Task {
     },
     {
       from: 'confirm-recruiter-intent',
-      to: 'draft-decline-email',
+      to: 'map-recruiter-messages',
       conditionOutcome: 'true',
+    },
+    {
+      from: 'map-recruiter-messages',
+      to: 'draft-decline-email',
     },
     {
       from: 'confirm-recruiter-intent',

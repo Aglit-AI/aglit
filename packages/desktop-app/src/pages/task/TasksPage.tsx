@@ -3,8 +3,10 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AskLLMActionNode,
   Task,
+  TaskActionNode,
   TaskRun,
   TaskRunDetail,
+  TaskSequenceEdge,
   TaskStatus,
   TimeBasedTaskFrequency,
   TimeBasedTrigger,
@@ -13,6 +15,7 @@ import {
   AlertCircle,
   CalendarClock,
   Clock,
+  Copy,
   ListChecks,
   PlayCircle,
   RefreshCcw,
@@ -35,7 +38,6 @@ import {
   type TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
-import { useAgents } from '../../hooks/useAgents';
 import {
   useCreateTask,
   useDeleteTask,
@@ -63,14 +65,9 @@ interface DetailsFormState {
 
 interface TriggerFormState extends TimeBasedTrigger {}
 
-interface ActionFormState {
-  nodeId: string;
-  label: string;
-  description: string;
-  agentId: string;
-  promptTemplate: string;
-  handoffStrategy: 'create-chat' | 'append-to-chat';
-  inputVariablesText: string;
+interface WorkflowFormState {
+  nodes: TaskActionNode[];
+  edges: TaskSequenceEdge[];
 }
 
 interface TaskDetailsTabProps {
@@ -88,9 +85,8 @@ interface TaskTriggerTabProps {
 
 interface TaskActionTabProps {
   item: Task;
-  form: ActionFormState;
-  onChange: (updates: Partial<ActionFormState>) => void;
-  agents: Array<{ id: string; name: string }>;
+  workflow: WorkflowFormState;
+  onChange: (next: WorkflowFormState) => void;
 }
 
 interface TaskRunsTabProps {
@@ -135,15 +131,6 @@ function getDefaultTrigger(): TriggerFormState {
     timeOfDay: DEFAULT_TIME,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
   };
-}
-
-function extractActionNode(task: Task | null): AskLLMActionNode | null {
-  if (!task) {
-    return null;
-  }
-
-  const node = task.sequence.nodes.find(n => n.type === 'ask-llm');
-  return node ? (node as AskLLMActionNode) : null;
 }
 
 const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onChange }) => {
@@ -360,93 +347,764 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
   );
 };
 
-const TaskActionTab: React.FC<TaskActionTabProps> = ({ item: _item, form, onChange, agents }) => {
+interface WorkflowEditorProps {
+  nodes: TaskActionNode[];
+  edges: TaskSequenceEdge[];
+  onChange: (next: WorkflowFormState) => void;
+}
+
+const DEFAULT_WORKFLOW_CONTEXT_ENV = 'AGLIT_WORKFLOW_CONTEXT';
+
+const NODE_WIDTH = 220;
+const NODE_HEIGHT = 120;
+const HORIZONTAL_GAP = 160;
+const VERTICAL_GAP = 40;
+
+function generateNodeId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function createDefaultNode(type: TaskActionNode['type']): TaskActionNode {
+  switch (type) {
+    case 'call-tool':
+      return {
+        id: generateNodeId('tool'),
+        type: 'call-tool',
+        label: 'Call tool',
+        description: 'Invoke an MCP tool',
+        config: {
+          toolId: '',
+          arguments: {},
+          resultKey: '',
+          injectWorkflowContext: true,
+        },
+      };
+    case 'condition':
+      return {
+        id: generateNodeId('condition'),
+        type: 'condition',
+        label: 'Condition',
+        description: 'Evaluate workflow state',
+        config: {
+          script: {
+            language: 'javascript',
+            source: 'return false;',
+            timeoutMs: 2000,
+          },
+          expectedResult: 'boolean',
+        },
+      } as TaskActionNode;
+    case 'map':
+      return {
+        id: generateNodeId('map'),
+        type: 'map',
+        label: 'Map items',
+        description: 'Iterate over an array result',
+        config: {
+          sourceKey: '',
+          sourcePath: '',
+          itemContextKey: '',
+        },
+      };
+    case 'ask-llm':
+    default:
+      return {
+        id: generateNodeId('ask-llm'),
+        type: 'ask-llm',
+        label: 'Ask agent',
+        description: 'Send prompt to an agent',
+        config: {
+          agentId: '',
+          promptTemplate: '',
+          handoffStrategy: 'append-to-chat',
+        },
+      };
+  }
+}
+
+function findIncoming(edges: TaskSequenceEdge[], nodeId: string): TaskSequenceEdge[] {
+  return edges.filter(edge => edge.to === nodeId);
+}
+
+function findStartNodeIds(nodes: TaskActionNode[], edges: TaskSequenceEdge[]): string[] {
+  const allIds = nodes.map(node => node.id);
+  const nodesWithIncoming = new Set(edges.map(edge => edge.to));
+  const starters = allIds.filter(id => !nodesWithIncoming.has(id));
+  if (starters.length > 0) {
+    return starters;
+  }
+  return nodes.length > 0 ? [nodes[0].id] : [];
+}
+
+function computeLayout(nodes: TaskActionNode[], edges: TaskSequenceEdge[]): Map<string, { column: number }> {
+  const startNodes = findStartNodeIds(nodes, edges);
+  const layout = new Map<string, { column: number }>();
+  const queue = [...startNodes];
+  const visited = new Set<string>();
+
+  while (queue.length > 0) {
+    const nodeId = queue.shift()!;
+    if (visited.has(nodeId)) continue;
+    visited.add(nodeId);
+    const incoming = findIncoming(edges, nodeId);
+    const column =
+      incoming.length === 0
+        ? 0
+        : Math.max(
+            ...incoming.map(edge => (layout.get(edge.from)?.column ?? 0) + 1),
+          );
+    layout.set(nodeId, { column });
+
+    const outgoing = edges.filter(edge => edge.from === nodeId);
+    outgoing.forEach(edge => queue.push(edge.to));
+  }
+
+  nodes.forEach(node => {
+    if (!layout.has(node.id)) {
+      layout.set(node.id, { column: 0 });
+    }
+  });
+
+  return layout;
+}
+
+const NODE_TYPES: Array<{ type: TaskActionNode['type']; label: string }> = [
+  { type: 'call-tool', label: 'Call tool' },
+  { type: 'condition', label: 'Condition' },
+  { type: 'map', label: 'Map items' },
+  { type: 'ask-llm', label: 'Ask agent' },
+];
+
+const WorkflowEditor: React.FC<WorkflowEditorProps> = ({ nodes, edges, onChange }) => {
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [newEdgeFrom, setNewEdgeFrom] = useState<string>('');
+  const [newEdgeTo, setNewEdgeTo] = useState<string>('');
+  const [newEdgeOutcome, setNewEdgeOutcome] = useState<'' | 'true' | 'false'>('');
+
+  useEffect(() => {
+    if (!selectedNodeId && nodes.length > 0) {
+      setSelectedNodeId(nodes[0].id);
+    } else if (selectedNodeId && !nodes.find(node => node.id === selectedNodeId)) {
+      setSelectedNodeId(nodes[0]?.id ?? null);
+    }
+  }, [nodes, selectedNodeId]);
+
+  const layout = useMemo(() => computeLayout(nodes, edges), [nodes, edges]);
+
+  const positions = useMemo(() => {
+    const columnBuckets = new Map<number, TaskActionNode[]>();
+    nodes.forEach(node => {
+      const column = layout.get(node.id)?.column ?? 0;
+      const bucket = columnBuckets.get(column) ?? [];
+      bucket.push(node);
+      columnBuckets.set(column, bucket);
+    });
+
+    const pos = new Map<string, { x: number; y: number }>();
+    Array.from(columnBuckets.entries())
+      .sort(([a], [b]) => a - b)
+      .forEach(([column, bucket]) => {
+        bucket.forEach((node, index) => {
+          const x = column * (NODE_WIDTH + HORIZONTAL_GAP);
+          const y = index * (NODE_HEIGHT + VERTICAL_GAP);
+          pos.set(node.id, { x, y });
+        });
+      });
+    return pos;
+  }, [nodes, layout]);
+
+  const canvasSize = useMemo(() => {
+    const columns = Math.max(...Array.from(layout.values()).map(entry => entry.column), 0) + 1;
+    const rowsByColumn = new Map<number, number>();
+    positions.forEach((_, nodeId) => {
+      const column = layout.get(nodeId)?.column ?? 0;
+      rowsByColumn.set(column, (rowsByColumn.get(column) ?? 0) + 1);
+    });
+    const rows = Math.max(...Array.from(rowsByColumn.values()), nodes.length > 0 ? 1 : 0);
+    return {
+      width: columns * (NODE_WIDTH + HORIZONTAL_GAP) + NODE_WIDTH,
+      height: rows * (NODE_HEIGHT + VERTICAL_GAP) + NODE_HEIGHT,
+    };
+  }, [layout, positions, nodes.length]);
+
+  const handleUpdateNodes = useCallback(
+    (updater: (current: TaskActionNode[]) => TaskActionNode[]) => {
+      const nextNodes = updater(nodes);
+      onChange({ nodes: nextNodes, edges });
+    },
+    [nodes, edges, onChange],
+  );
+
+  const handleUpdateEdges = useCallback(
+    (updater: (current: TaskSequenceEdge[]) => TaskSequenceEdge[]) => {
+      const nextEdges = updater(edges);
+      onChange({ nodes, edges: nextEdges });
+    },
+    [nodes, edges, onChange],
+  );
+
+  const handleAddNode = (type: TaskActionNode['type']) => {
+    const newNode = createDefaultNode(type);
+    handleUpdateNodes(current => [...current, newNode]);
+
+    if (selectedNodeId) {
+      handleUpdateEdges(current => [...current, { from: selectedNodeId, to: newNode.id }]);
+    } else if (nodes.length > 0) {
+      handleUpdateEdges(current => [...current, { from: nodes[nodes.length - 1].id, to: newNode.id }]);
+    }
+
+    setSelectedNodeId(newNode.id);
+  };
+
+  const handleAddChildNode = (parentId: string, type: TaskActionNode['type']) => {
+    const newNode = createDefaultNode(type);
+    handleUpdateNodes(current => [...current, newNode]);
+    handleUpdateEdges(current => [...current, { from: parentId, to: newNode.id }]);
+    setSelectedNodeId(newNode.id);
+  };
+
+  const handleRemoveNode = (nodeId: string) => {
+    handleUpdateNodes(current => current.filter(node => node.id !== nodeId));
+    handleUpdateEdges(current => current.filter(edge => edge.from !== nodeId && edge.to !== nodeId));
+  };
+
+  const handleEdgeCreate = () => {
+    if (!newEdgeFrom || !newEdgeTo || newEdgeFrom === newEdgeTo) {
+      return;
+    }
+
+    handleUpdateEdges(current => {
+      const exists = current.some(edge => edge.from === newEdgeFrom && edge.to === newEdgeTo && (edge.conditionOutcome ?? 'default') === (newEdgeOutcome || 'default'));
+      if (exists) {
+        return current;
+      }
+      const outcome = newEdgeOutcome === '' ? undefined : newEdgeOutcome;
+      return outcome
+        ? [...current, { from: newEdgeFrom, to: newEdgeTo, conditionOutcome: outcome }]
+        : [...current, { from: newEdgeFrom, to: newEdgeTo }];
+    });
+
+    setNewEdgeFrom('');
+    setNewEdgeTo('');
+    setNewEdgeOutcome('');
+  };
+
+  const selectedNode = nodes.find(node => node.id === selectedNodeId) ?? null;
+
+  const handleNodeFieldChange = <T extends keyof TaskActionNode>(field: T, value: TaskActionNode[T]) => {
+    if (!selectedNode) return;
+    handleUpdateNodes(current =>
+      current.map(node =>
+        node.id === selectedNode.id
+          ? {
+              ...node,
+              [field]: value,
+            }
+          : node,
+      ),
+    );
+  };
+
+  const handleNodeConfigChange = (updates: Record<string, unknown>) => {
+    if (!selectedNode) return;
+    handleUpdateNodes(current =>
+      current.map(node =>
+        node.id === selectedNode.id
+          ? {
+              ...node,
+              config: {
+                ...(node.config as Record<string, unknown>),
+                ...updates,
+              } as any,
+            }
+          : node,
+      ),
+    );
+  };
+
+  const positionsArray = Array.from(positions.entries());
+
   return (
-    <div className="space-y-6 py-8">
-      <section className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-900/5 dark:bg-neutral-900 dark:ring-neutral-700">
-        <h3 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">
-          Ask an agent
-        </h3>
-        <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-          Configure the agent and prompt this task should send when it runs.
-        </p>
+    <div className="space-y-6">
+      <div className="rounded-2xl border border-neutral-200 bg-white px-4 py-3 text-xs text-neutral-500 shadow-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-400">
+        Click a node to edit it. Hover to reveal quick actions. Use the “Add next” buttons that
+        appear below each node to link the next step—similar to n8n.
+      </div>
 
-        <div className="mt-6 space-y-4">
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Label
-            </label>
-            <input
-              value={form.label}
-              onChange={e => onChange({ label: e.target.value })}
-              placeholder="Generate weekly summary"
-              className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
-            />
-          </div>
+      <div
+        className="relative rounded-2xl border border-neutral-200 bg-white p-6 dark:border-neutral-700 dark:bg-neutral-950"
+        style={{ minHeight: Math.max(canvasSize.height + 160, 360) }}
+      >
+        <svg className="pointer-events-none absolute inset-0" width={canvasSize.width} height={canvasSize.height}>
+          {edges.map(edge => {
+            const from = positions.get(edge.from);
+            const to = positions.get(edge.to);
+            if (!from || !to) return null;
+            const startX = from.x + NODE_WIDTH;
+            const startY = from.y + NODE_HEIGHT / 2;
+            const endX = to.x;
+            const endY = to.y + NODE_HEIGHT / 2;
+            const controlX = (startX + endX) / 2;
+            const strokeColor = edge.conditionOutcome === 'true' ? '#0ea5e9' : edge.conditionOutcome === 'false' ? '#f97316' : '#94a3b8';
+            return (
+              <path
+                key={`${edge.from}-${edge.to}-${edge.conditionOutcome ?? 'default'}`}
+                d={`M ${startX} ${startY} C ${controlX} ${startY}, ${controlX} ${endY}, ${endX} ${endY}`}
+                stroke={strokeColor}
+                strokeWidth={2}
+                fill="none"
+                markerEnd="url(#arrowhead)"
+              />
+            );
+          })}
+          <defs>
+            <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="10" refY="3.5" orient="auto">
+              <polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8" />
+            </marker>
+          </defs>
+        </svg>
 
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Agent
-            </label>
-            <select
-              value={form.agentId}
-              onChange={e => onChange({ agentId: e.target.value })}
-              className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+        {positionsArray.map(([nodeId, pos]) => {
+          const node = nodes.find(candidate => candidate.id === nodeId);
+          if (!node) return null;
+          const isSelected = node.id === selectedNodeId;
+          return (
+            <div
+              key={node.id}
+              style={{
+                position: 'absolute',
+                left: pos.x,
+                top: pos.y,
+                width: NODE_WIDTH,
+                height: NODE_HEIGHT,
+              }}
+              className={`group rounded-xl border p-4 text-left shadow-sm transition ${
+                isSelected
+                  ? 'border-sky-400 bg-sky-50 dark:border-sky-500 dark:bg-sky-950/30'
+                  : 'border-neutral-200 bg-white hover:border-sky-200 dark:border-neutral-700 dark:bg-neutral-900 dark:hover:border-sky-700'
+              }`}
             >
-              <option value="">Select an agent</option>
-              {agents.map(agent => (
-                <option key={agent.id} value={agent.id}>
-                  {agent.name}
-                </option>
-              ))}
-            </select>
-          </div>
+              <div
+                className="absolute right-2 top-2 hidden items-center gap-2 group-hover:flex"
+                onClick={event => event.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  className="rounded-full border border-neutral-300 bg-white px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-500 hover:border-sky-300 hover:text-sky-600 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:border-sky-500 dark:hover:text-sky-300"
+                  onClick={() => setSelectedNodeId(node.id)}
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  className="rounded-full border border-rose-300 bg-rose-50 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-rose-600 hover:border-rose-500 dark:border-rose-600 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:border-rose-400"
+                  onClick={() => handleRemoveNode(node.id)}
+                >
+                  Remove
+                </button>
+              </div>
 
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Prompt template
-            </label>
-            <textarea
-              value={form.promptTemplate}
-              onChange={e => onChange({ promptTemplate: e.target.value })}
-              rows={6}
-              placeholder="Summarize the Jira issues updated this week and highlight any blockers."
-              className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
-            />
-          </div>
+              <button
+                type="button"
+                onClick={() => setSelectedNodeId(node.id)}
+                className="h-full w-full text-left focus:outline-none"
+              >
+                <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                  {node.type === 'call-tool'
+                    ? 'Call tool'
+                    : node.type === 'condition'
+                      ? 'Condition'
+                      : node.type === 'map'
+                        ? 'Map items'
+                        : 'Ask agent'}
+                </div>
+                <div className="mt-1 text-sm font-semibold text-neutral-800 dark:text-neutral-100">
+                  {node.label || '(untitled)'}
+                </div>
+                {node.description ? (
+                  <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400 line-clamp-2">
+                    {node.description}
+                  </div>
+                ) : null}
+              </button>
 
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Input variables (comma separated)
-            </label>
-            <input
-              value={form.inputVariablesText}
-              onChange={e => onChange({ inputVariablesText: e.target.value })}
-              placeholder="team_name, timeframe"
-              className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
-            />
-            <p className="mt-2 text-xs text-neutral-400 dark:text-neutral-500">
-              These dynamic values will be substituted before the prompt is sent.
-            </p>
-          </div>
+              <div
+                className="absolute -bottom-10 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-lg border border-sky-200 bg-white px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-sky-600 opacity-0 shadow-sm transition group-hover:opacity-100 dark:border-sky-700 dark:bg-neutral-950 dark:text-sky-300"
+                onClick={event => event.stopPropagation()}
+              >
+                <span>Add next:</span>
+                {NODE_TYPES.map(option => (
+                  <button
+                    key={`${node.id}-${option.type}`}
+                    type="button"
+                    className="rounded border border-transparent px-2 py-0.5 text-[10px] text-neutral-600 transition hover:border-sky-300 hover:text-sky-600 dark:text-neutral-300 dark:hover:border-sky-500 dark:hover:text-sky-200"
+                    onClick={() => handleAddChildNode(node.id, option.type)}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
 
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Handoff strategy
-            </label>
-            <select
-              value={form.handoffStrategy}
-              onChange={e =>
-                onChange({ handoffStrategy: e.target.value as ActionFormState['handoffStrategy'] })
-              }
-              className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+          Add new starting node:
+        </span>
+        {NODE_TYPES.map(option => (
+          <button
+            key={`root-${option.type}`}
+            type="button"
+            className="rounded-lg border border-neutral-300 px-3 py-1 text-xs text-neutral-600 transition hover:border-sky-300 hover:text-sky-600 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-sky-500 dark:hover:text-sky-200"
+            onClick={() => handleAddNode(option.type)}
+          >
+            + {option.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-700 dark:bg-neutral-950">
+        <h4 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">Edges</h4>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <select
+            value={newEdgeFrom}
+            onChange={e => setNewEdgeFrom(e.target.value)}
+            className="rounded-lg border border-neutral-300 px-3 py-1 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+          >
+            <option value="">From node</option>
+            {nodes.map(node => (
+              <option key={node.id} value={node.id}>
+                {node.label || node.id}
+              </option>
+            ))}
+          </select>
+          <select
+            value={newEdgeTo}
+            onChange={e => setNewEdgeTo(e.target.value)}
+            className="rounded-lg border border-neutral-300 px-3 py-1 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+          >
+            <option value="">To node</option>
+            {nodes.map(node => (
+              <option key={node.id} value={node.id}>
+                {node.label || node.id}
+              </option>
+            ))}
+          </select>
+          <select
+            value={newEdgeOutcome}
+            onChange={e => setNewEdgeOutcome(e.target.value as '' | 'true' | 'false')}
+            className="rounded-lg border border-neutral-300 px-3 py-1 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+          >
+            <option value="">Default</option>
+            <option value="true">True branch</option>
+            <option value="false">False branch</option>
+          </select>
+          <button
+            type="button"
+            onClick={handleEdgeCreate}
+            className="rounded-lg border border-neutral-300 px-3 py-1 text-sm transition hover:border-sky-400 hover:text-sky-600 dark:border-neutral-700 dark:text-neutral-200 dark:hover:border-sky-500"
+          >
+            Add edge
+          </button>
+        </div>
+
+        <ul className="mt-3 space-y-2 text-sm">
+          {edges.map(edge => {
+            const fromNode = nodes.find(node => node.id === edge.from);
+            const toNode = nodes.find(node => node.id === edge.to);
+            return (
+              <li
+                key={`${edge.from}-${edge.to}-${edge.conditionOutcome ?? 'default'}`}
+                className="flex items-center justify-between rounded-lg border border-neutral-200 px-3 py-2 dark:border-neutral-700"
+              >
+                <div className="flex flex-col">
+                  <span className="font-medium text-neutral-700 dark:text-neutral-200">
+                    {fromNode?.label || edge.from} → {toNode?.label || edge.to}
+                  </span>
+                  <span className="text-xs text-neutral-500 dark:text-neutral-400">
+                    {edge.conditionOutcome ? `Outcome: ${edge.conditionOutcome}` : 'Default'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {fromNode?.type === 'condition' ? (
+                    <select
+                      value={edge.conditionOutcome ?? 'default'}
+                      onChange={e => {
+                        const value = e.target.value === 'default' ? undefined : (e.target.value as 'true' | 'false');
+                        handleUpdateEdges(current =>
+                          current.map(candidate =>
+                            candidate === edge
+                              ? value
+                                ? { ...candidate, conditionOutcome: value }
+                                : { from: candidate.from, to: candidate.to }
+                              : candidate,
+                          ),
+                        );
+                      }}
+                      className="rounded border border-neutral-300 px-2 py-1 text-xs dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100"
+                    >
+                      <option value="default">Default</option>
+                      <option value="true">True</option>
+                      <option value="false">False</option>
+                    </select>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUpdateEdges(current => current.filter(candidate => candidate !== edge))
+                    }
+                    className="rounded border border-transparent px-2 py-1 text-xs text-rose-600 hover:border-rose-400 hover:bg-rose-50 dark:text-rose-300 dark:hover:border-rose-500 dark:hover:bg-rose-950/40"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+          {edges.length === 0 ? (
+            <li className="rounded-lg border border-dashed border-neutral-300 px-3 py-2 text-xs text-neutral-500 dark:border-neutral-700 dark:text-neutral-400">
+              No edges configured yet.
+            </li>
+          ) : null}
+        </ul>
+      </div>
+
+      {selectedNode ? (
+        <div className="rounded-2xl border border-neutral-200 bg-white p-6 dark:border-neutral-700 dark:bg-neutral-950">
+          <div className="flex items-center justify-between">
+            <div>
+              <h4 className="text-sm font-semibold text-neutral-800 dark:text-neutral-100">Node details</h4>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                Configure the selected workflow node.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleRemoveNode(selectedNode.id)}
+              className="rounded border border-rose-300 px-3 py-1 text-xs text-rose-600 transition hover:border-rose-500 hover:bg-rose-50 dark:border-rose-600 dark:text-rose-300 dark:hover:border-rose-400 dark:hover:bg-rose-950/50"
             >
-              <option value="append-to-chat">Append to existing chat</option>
-              <option value="create-chat">Start a new chat</option>
-            </select>
+              Remove node
+            </button>
+          </div>
+
+          <div className="mt-4 space-y-3">
+            <div>
+              <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                Label
+              </label>
+              <input
+                value={selectedNode.label ?? ''}
+                onChange={e => handleNodeFieldChange('label', e.target.value)}
+                className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                Description
+              </label>
+              <textarea
+                value={selectedNode.description ?? ''}
+                onChange={e => handleNodeFieldChange('description', e.target.value)}
+                rows={3}
+                className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+              />
+            </div>
+
+            {selectedNode.type === 'call-tool' ? (
+              <>
+                <div>
+                  <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                    Tool ID
+                  </label>
+                  <input
+                    value={selectedNode.config.toolId}
+                    onChange={e => handleNodeConfigChange({ toolId: e.target.value })}
+                    placeholder="1p_apple_send_message"
+                    className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                    Arguments (JSON)
+                  </label>
+                  <textarea
+                    value={JSON.stringify(selectedNode.config.arguments ?? {}, null, 2)}
+                    onChange={e => {
+                      try {
+                        const parsed = JSON.parse(e.target.value || '{}');
+                        handleNodeConfigChange({ arguments: parsed });
+                      } catch {
+                        // ignore parse errors
+                      }
+                    }}
+                    rows={4}
+                    className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 font-mono text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                      Result key
+                    </label>
+                    <input
+                      value={selectedNode.config.resultKey ?? ''}
+                      onChange={e => handleNodeConfigChange({ resultKey: e.target.value })}
+                      placeholder="toolResult"
+                      className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                      Context env var
+                    </label>
+                    <input
+                      value={selectedNode.config.contextEnvironmentVariable ?? ''}
+                      onChange={e => handleNodeConfigChange({ contextEnvironmentVariable: e.target.value })}
+                      placeholder={DEFAULT_WORKFLOW_CONTEXT_ENV}
+                      className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                    />
+                  </div>
+                </div>
+              </>
+            ) : null}
+
+            {selectedNode.type === 'condition' ? (
+              <div>
+                <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                  Script (must return boolean)
+                </label>
+                <textarea
+                  value={selectedNode.config.script.source}
+                  onChange={e =>
+                    handleNodeConfigChange({
+                      script: {
+                        ...selectedNode.config.script,
+                        source: e.target.value,
+                      },
+                    })
+                  }
+                  rows={8}
+                  className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 font-mono text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                />
+              </div>
+            ) : null}
+
+            {selectedNode.type === 'map' ? (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                    Source key
+                  </label>
+                  <input
+                    value={selectedNode.config.sourceKey}
+                    onChange={e => handleNodeConfigChange({ sourceKey: e.target.value })}
+                    placeholder="recruiterEmailSearch"
+                    className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                    Source path
+                  </label>
+                  <input
+                    value={selectedNode.config.sourcePath ?? ''}
+                    onChange={e => handleNodeConfigChange({ sourcePath: e.target.value })}
+                    placeholder="structuredContent"
+                    className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                    Item context key
+                  </label>
+                  <input
+                    value={selectedNode.config.itemContextKey ?? ''}
+                    onChange={e => handleNodeConfigChange({ itemContextKey: e.target.value })}
+                    placeholder="currentItem"
+                    className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                    Max items (optional)
+                  </label>
+                  <input
+                    value={selectedNode.config.maxItems ?? ''}
+                    onChange={e => {
+                      const value = e.target.value.trim();
+                      handleNodeConfigChange({ maxItems: value ? Number.parseInt(value, 10) || undefined : undefined });
+                    }}
+                    placeholder="All"
+                    className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                  />
+                </div>
+              </div>
+            ) : null}
+
+            {selectedNode.type === 'ask-llm' ? (
+              <>
+                <div>
+                  <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                    Agent ID
+                  </label>
+                  <input
+                    value={selectedNode.config.agentId}
+                    onChange={e => handleNodeConfigChange({ agentId: e.target.value })}
+                    placeholder="executive-assistant-default"
+                    className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                    Prompt template
+                  </label>
+                  <textarea
+                    value={selectedNode.config.promptTemplate}
+                    onChange={e => handleNodeConfigChange({ promptTemplate: e.target.value })}
+                    rows={8}
+                    className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                    Handoff strategy
+                  </label>
+                  <select
+                    value={selectedNode.config.handoffStrategy ?? 'append-to-chat'}
+                    onChange={e => handleNodeConfigChange({ handoffStrategy: e.target.value as 'append-to-chat' | 'create-chat' })}
+                    className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                  >
+                    <option value="append-to-chat">Append to existing chat</option>
+                    <option value="create-chat">Create new chat</option>
+                  </select>
+                </div>
+              </>
+            ) : null}
           </div>
         </div>
-      </section>
+      ) : (
+        <div className="rounded-2xl border border-dashed border-neutral-300 bg-neutral-50 p-6 text-sm text-neutral-500 dark:border-neutral-700 dark:bg-neutral-900/40 dark:text-neutral-400">
+          Select a node to edit its details.
+        </div>
+      )}
+    </div>
+  );
+};
+
+const TaskActionTab: React.FC<TaskActionTabProps> = ({ item: _item, workflow, onChange }) => {
+  return (
+    <div className="py-8">
+      <WorkflowEditor
+        nodes={workflow.nodes}
+        edges={workflow.edges}
+        onChange={onChange}
+      />
     </div>
   );
 };
@@ -721,33 +1379,54 @@ function normalizeDays(days?: number[]): number[] | undefined {
   return unique.length > 0 ? unique.sort((a, b) => a - b) : undefined;
 }
 
-function normalizeActionForm(node: AskLLMActionNode | null): ActionFormState {
-  const inputVars = node?.config.inputVariables || [];
+function createDefaultWorkflowForm(): WorkflowFormState {
+  const defaultNode = createDefaultNode('ask-llm') as AskLLMActionNode;
+  defaultNode.label = 'Ask AI';
+  defaultNode.description = 'Send a prompt to an agent';
+  defaultNode.config.promptTemplate = 'Describe the task that should be performed.';
+  defaultNode.config.agentId = '';
   return {
-    nodeId:
-      node?.id ||
-      (typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `node-${Date.now()}`),
-    label: node?.label || 'Ask the agent',
-    description: node?.description || 'Send context to the agent',
-    agentId: node?.config.agentId || '',
-    promptTemplate: node?.config.promptTemplate || '',
-    handoffStrategy: node?.config.handoffStrategy || 'append-to-chat',
-    inputVariablesText: inputVars.join(', '),
+    nodes: [defaultNode],
+    edges: [],
   };
 }
 
-function parseInputVariables(text: string): string[] {
-  return text
-    .split(',')
-    .map(token => token.trim())
-    .filter(Boolean);
+function cloneWorkflowFromTask(task: Task | null): WorkflowFormState {
+  if (!task || !task.sequence || !task.sequence.nodes || task.sequence.nodes.length === 0) {
+    return createDefaultWorkflowForm();
+  }
+
+  const nodes = task.sequence.nodes.map(node =>
+    JSON.parse(JSON.stringify(node)) as TaskActionNode,
+  );
+  const edges = (task.sequence.edges ?? []).map(edge => ({ ...edge }));
+  return { nodes, edges };
+}
+
+function serializeWorkflow(form: WorkflowFormState): string {
+  const nodes = form.nodes.map(node => ({
+    ...node,
+    config: node.config ?? {},
+  }));
+  nodes.sort((a, b) => a.id.localeCompare(b.id));
+
+  const edges = form.edges.map(edge => ({ ...edge }));
+  edges.sort((a, b) => {
+    const left = `${a.from}->${a.to}:${a.conditionOutcome ?? 'default'}`;
+    const right = `${b.from}->${b.to}:${b.conditionOutcome ?? 'default'}`;
+    return left.localeCompare(right);
+  });
+
+  return JSON.stringify({ nodes, edges });
+}
+
+function findFirstAskNode(form: WorkflowFormState): AskLLMActionNode | null {
+  const node = form.nodes.find(candidate => candidate.type === 'ask-llm');
+  return node ? (node as AskLLMActionNode) : null;
 }
 
 export function TasksPage() {
   const { data: tasks = [], isLoading, error } = useTasks();
-  const { data: agentsData } = useAgents();
   const createTaskMutation = useCreateTask();
   const updateTaskMutation = useUpdateTask();
   const deleteTaskMutation = useDeleteTask();
@@ -765,12 +1444,13 @@ export function TasksPage() {
     status: 'draft',
   });
   const [triggerForm, setTriggerForm] = useState<TriggerFormState>(getDefaultTrigger);
-  const [actionForm, setActionForm] = useState<ActionFormState>(() => normalizeActionForm(null));
+  const [workflowForm, setWorkflowForm] = useState<WorkflowFormState>(createDefaultWorkflowForm);
 
   const [isSavingAll, setIsSavingAll] = useState(false);
   const [isTestDialogOpen, setIsTestDialogOpen] = useState(false);
   const [isEnhanceDialogOpen, setIsEnhanceDialogOpen] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [isCloneDialogOpen, setIsCloneDialogOpen] = useState(false);
 
   useEffect(() => {
     if (!selectedTaskId && tasks.length > 0) {
@@ -791,7 +1471,7 @@ export function TasksPage() {
     if (!currentTask) {
       setDetailsForm({ name: '', description: '', categories: [], status: 'draft' });
       setTriggerForm(getDefaultTrigger());
-      setActionForm(normalizeActionForm(null));
+      setWorkflowForm(createDefaultWorkflowForm());
       return;
     }
 
@@ -811,9 +1491,7 @@ export function TasksPage() {
       ...trigger,
       daysOfWeek: normalizeDays(trigger.daysOfWeek),
     });
-
-    const actionNode = extractActionNode(currentTask);
-    setActionForm(normalizeActionForm(actionNode));
+    setWorkflowForm(cloneWorkflowFromTask(currentTask));
   }, [currentTask]);
 
   const {
@@ -905,13 +1583,6 @@ export function TasksPage() {
     [filterCounts]
   );
 
-  const agentOptions = useMemo(() => {
-    return (agentsData || []).map(agent => ({
-      id: agent.id,
-      name: agent.name || 'Untitled agent',
-    }));
-  }, [agentsData]);
-
   const updateDetailsForm = useCallback((updates: Partial<DetailsFormState>) => {
     setDetailsForm(prev => ({ ...prev, ...updates }));
   }, []);
@@ -922,10 +1593,6 @@ export function TasksPage() {
       ...updates,
       daysOfWeek: updates.daysOfWeek ? normalizeDays(updates.daysOfWeek) : prev.daysOfWeek,
     }));
-  }, []);
-
-  const updateActionForm = useCallback((updates: Partial<ActionFormState>) => {
-    setActionForm(prev => ({ ...prev, ...updates }));
   }, []);
 
   const toggleDayOfWeek = useCallback((dayIndex: number) => {
@@ -978,30 +1645,14 @@ export function TasksPage() {
   }, [currentTask, triggerForm]);
 
   const hasActionChanges = useMemo(() => {
-    if (!currentTask) return false;
-    const node = extractActionNode(currentTask);
-    const normalized = normalizeActionForm(node);
+    if (!currentTask) {
+      return false;
+    }
 
-    const currentSnapshot = JSON.stringify({
-      label: actionForm.label || '',
-      description: actionForm.description || '',
-      agentId: actionForm.agentId || '',
-      promptTemplate: actionForm.promptTemplate || '',
-      handoffStrategy: actionForm.handoffStrategy || '',
-      inputVariablesText: actionForm.inputVariablesText || '',
-    });
-
-    const savedSnapshot = JSON.stringify({
-      label: normalized.label || '',
-      description: normalized.description || '',
-      agentId: normalized.agentId || '',
-      promptTemplate: normalized.promptTemplate || '',
-      handoffStrategy: normalized.handoffStrategy || '',
-      inputVariablesText: normalized.inputVariablesText || '',
-    });
-
+    const savedSnapshot = serializeWorkflow(cloneWorkflowFromTask(currentTask));
+    const currentSnapshot = serializeWorkflow(workflowForm);
     return currentSnapshot !== savedSnapshot;
-  }, [currentTask, actionForm]);
+  }, [currentTask, workflowForm]);
 
   const hasFormChanges = hasDetailsChanges || hasTriggerChanges || hasActionChanges;
   const hasAnyUnsaved = hasFormChanges;
@@ -1045,6 +1696,50 @@ export function TasksPage() {
     }
   }, [currentTask, deleteTaskMutation, tasks, toast]);
 
+  const handleCloneTask = useCallback(async () => {
+    if (!currentTask) return;
+    try {
+      const existingNames = new Set(
+        tasks.map(task => (task.name || '').trim()).filter(Boolean)
+      );
+      const baseName = (currentTask.name || 'Task').trim() || 'Task';
+      let candidate = `${baseName} (Copy)`;
+      let counter = 2;
+      while (existingNames.has(candidate)) {
+        candidate = `${baseName} (Copy ${counter})`;
+        counter += 1;
+      }
+
+      const triggerClone = JSON.parse(
+        JSON.stringify(currentTask.trigger ?? getDefaultTrigger())
+      );
+      const sequenceClone = JSON.parse(
+        JSON.stringify(
+          currentTask.sequence ?? {
+            nodes: [],
+            edges: [],
+          }
+        )
+      );
+
+      const payload = {
+        name: candidate,
+        description: currentTask.description ?? '',
+        categories: [...(currentTask.categories ?? [])],
+        status: currentTask.status === 'active' ? 'draft' : currentTask.status,
+        trigger: triggerClone,
+        sequence: sequenceClone,
+      };
+
+      const newTask = await createTaskMutation.mutateAsync(payload);
+      toast.success('Task cloned');
+      setSelectedTaskId(newTask.id);
+    } catch (error) {
+      console.error('Failed to clone task:', error);
+      toast.error('Failed to clone task');
+    }
+  }, [createTaskMutation, currentTask, tasks, toast]);
+
   const handleSaveAll = useCallback(async () => {
     if (!currentTask) return;
     try {
@@ -1081,34 +1776,12 @@ export function TasksPage() {
       }
 
       if (hasActionChanges) {
-        const existingNode = extractActionNode(currentTask);
-        const nodeId = existingNode?.id || actionForm.nodeId;
-        const updatedNode: AskLLMActionNode = {
-          id: nodeId,
-          type: 'ask-llm',
-          label: actionForm.label,
-          description: actionForm.description,
-          config: {
-            agentId: actionForm.agentId,
-            promptTemplate: actionForm.promptTemplate,
-            inputVariables: parseInputVariables(actionForm.inputVariablesText),
-            handoffStrategy: actionForm.handoffStrategy,
-          },
-        };
-
-        const existingNodes = currentTask.sequence.nodes || [];
-        const nodes = existingNodes.length
-          ? existingNodes.map(node => (node.id === nodeId ? updatedNode : node))
-          : [updatedNode];
-
-        const edges = currentTask.sequence.edges || [];
-
         await updateTaskMutation.mutateAsync({
           taskId: currentTask.id,
           updates: {
             sequence: {
-              nodes,
-              edges,
+              nodes: workflowForm.nodes,
+              edges: workflowForm.edges,
             },
           },
         });
@@ -1130,7 +1803,7 @@ export function TasksPage() {
     hasActionChanges,
     detailsForm,
     triggerForm,
-    actionForm,
+    workflowForm,
     updateTaskMutation,
     toast,
   ]);
@@ -1154,27 +1827,32 @@ export function TasksPage() {
       daysOfWeek: normalizeDays(trigger.daysOfWeek),
     });
 
-    const actionNode = extractActionNode(currentTask);
-    setActionForm(normalizeActionForm(actionNode));
+    setWorkflowForm(cloneWorkflowFromTask(currentTask));
   }, [currentTask]);
 
   const handleSimulateRun = useCallback(async () => {
     if (!currentTask) return;
 
-    if (!actionForm.agentId) {
-      toast.error('Select an agent before running the task');
+    const askNode = findFirstAskNode(workflowForm);
+    if (!askNode) {
+      toast.error('Add an ask-llm node before running the task');
       return;
     }
 
-    if (!actionForm.promptTemplate.trim()) {
-      toast.error('Provide a prompt template before running the task');
+    if (!askNode.config.agentId) {
+      toast.error('Select an agent on the ask-llm node before running the task');
+      return;
+    }
+
+    if (!askNode.config.promptTemplate.trim()) {
+      toast.error('Provide a prompt template on the ask-llm node before running the task');
       return;
     }
 
     const now = new Date().toISOString();
-    const inputVariables = parseInputVariables(actionForm.inputVariablesText);
 
     try {
+      const workflowSnapshot = JSON.parse(JSON.stringify(workflowForm));
       const run = await recordRunMutation.mutateAsync({
         taskId: currentTask.id,
         run: {
@@ -1188,11 +1866,13 @@ export function TasksPage() {
             nextRunAt: currentTask.nextRunAt ?? null,
           },
           actionSnapshot: {
-            type: 'ask-llm',
-            agentId: actionForm.agentId,
-            promptTemplate: actionForm.promptTemplate,
-            handoffStrategy: actionForm.handoffStrategy,
-            inputVariables,
+            workflow: workflowSnapshot,
+            primaryAskNode: {
+              id: askNode.id,
+              agentId: askNode.config.agentId,
+              promptTemplate: askNode.config.promptTemplate,
+              handoffStrategy: askNode.config.handoffStrategy,
+            },
           },
           logs: [
             {
@@ -1200,8 +1880,8 @@ export function TasksPage() {
               level: 'info',
               message: 'Manual task execution triggered from Tasks UI',
               metadata: {
-                agentId: actionForm.agentId,
-                inputVariablesCount: inputVariables.length,
+                agentId: askNode.config.agentId,
+                workflowNodeCount: workflowSnapshot.nodes.length,
               },
             },
           ],
@@ -1215,7 +1895,7 @@ export function TasksPage() {
       toast.error('Failed to record run');
       console.error('Failed to record run:', err);
     }
-  }, [currentTask, actionForm, recordRunMutation, toast, refetchRuns]);
+  }, [currentTask, workflowForm, recordRunMutation, toast, refetchRuns]);
 
   const tabs: TabConfig[] = useMemo(
     () => [
@@ -1242,13 +1922,12 @@ export function TasksPage() {
       },
       {
         id: 'actions',
-        label: 'Action',
+        label: 'Actions',
         icon: <Workflow size={14} />,
         component: TaskActionTab as React.ComponentType<{ item: any; [key: string]: any }>,
         additionalProps: {
-          form: actionForm,
-          onChange: updateActionForm,
-          agents: agentOptions,
+          workflow: workflowForm,
+          onChange: setWorkflowForm,
         },
       },
       {
@@ -1272,9 +1951,8 @@ export function TasksPage() {
       triggerForm,
       updateTriggerForm,
       toggleDayOfWeek,
-      actionForm,
-      updateActionForm,
-      agentOptions,
+      workflowForm,
+      setWorkflowForm,
       runs,
       runsLoading,
       refetchRuns,
@@ -1284,6 +1962,11 @@ export function TasksPage() {
     ]
   );
 
+  const canExecuteWorkflow = useMemo(() => {
+    const askNode = findFirstAskNode(workflowForm);
+    return !!(askNode && askNode.config.agentId && askNode.config.promptTemplate.trim());
+  }, [workflowForm]);
+
   const detailActions: ActionConfig[] = currentTask
     ? [
         {
@@ -1292,7 +1975,7 @@ export function TasksPage() {
           variant: 'primary',
           icon: <PlayCircle size={14} />,
           onClick: () => setIsTestDialogOpen(true),
-          disabled: !actionForm.agentId || !actionForm.promptTemplate.trim(),
+          disabled: !canExecuteWorkflow,
         },
         createBuildAction({
           onClick: () => setIsEnhanceDialogOpen(true),
@@ -1365,6 +2048,18 @@ export function TasksPage() {
           actions={detailActions}
           title={currentTask?.name || 'Select a task'}
           subtitle={currentTask ? formatStatus(currentTask.status) : 'Choose a task from the list'}
+          quickActions={
+            currentTask
+              ? [
+                  {
+                    id: 'clone-task',
+                    icon: <Copy size={14} />,
+                    onClick: () => setIsCloneDialogOpen(true),
+                    title: 'Clone task',
+                  },
+                ]
+              : []
+          }
           emptyStateTitle="Select a task to configure"
           emptyStateDescription="Choose a task or create a new one to begin"
           footerLeftActions={footerLeftActions}
@@ -1379,6 +2074,21 @@ export function TasksPage() {
         title="Run task now"
         message="Run this task immediately using the latest configuration? This ignores scheduling triggers and will execute the action right away."
         confirmText="Run now"
+      />
+
+      <ConfirmDialog
+        isOpen={isCloneDialogOpen}
+        onClose={() => setIsCloneDialogOpen(false)}
+        onConfirm={() => {
+          void handleCloneTask();
+        }}
+        title="Clone Task"
+        message={
+          currentTask
+            ? `Create a copy of "${currentTask.name}" using the same schedule and workflow? The clone will be created as a draft so you can review before activating.`
+            : 'Create a copy of this task?'
+        }
+        confirmText="Clone task"
       />
 
       <Dialog

@@ -62,13 +62,10 @@ export class InputLoginTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
-        usernameIdentifier: {
+        siteUrl: {
           type: 'string',
-          description: 'Unique identifier for the stored username credential (configured by the user).',
-        },
-        passwordIdentifier: {
-          type: 'string',
-          description: 'Unique identifier for the stored password credential (configured by the user).',
+          description:
+            'Website whose stored credentials should be used (e.g., https://app.example.com). The hostname must match a credential saved on this browser profile.',
         },
         usernameField: {
           type: 'object',
@@ -148,7 +145,7 @@ export class InputLoginTool extends BaseBrowserTool {
           default: 500,
         },
       },
-      required: ['usernameIdentifier', 'passwordIdentifier', 'usernameField', 'passwordField'],
+      required: ['siteUrl', 'usernameField', 'passwordField'],
     };
   }
 
@@ -157,8 +154,7 @@ export class InputLoginTool extends BaseBrowserTool {
       throw new Error('Arguments must be provided for input_login.');
     }
 
-    this.assertNonEmptyString(args.usernameIdentifier, 'usernameIdentifier');
-    this.assertNonEmptyString(args.passwordIdentifier, 'passwordIdentifier');
+    this.assertNonEmptyString(args.siteUrl, 'siteUrl');
     this.validateLocatorConfig(args.usernameField, 'usernameField');
     this.validateLocatorConfig(args.passwordField, 'passwordField');
 
@@ -209,14 +205,14 @@ export class InputLoginTool extends BaseBrowserTool {
       sessionId = session.sessionId;
 
       const { username, password, credential } =
-        await this.browserCredentialService.resolveCredentialSecrets(
+        await this.browserCredentialService.resolveCredentialForSite(
           profileId,
-          args.usernameIdentifier,
-          args.passwordIdentifier
+          args.siteUrl,
+          session.page.url()
         );
 
       console.log(
-        `🔐 [InputLoginTool] Filling login form using credential "${credential.label}" (${credential.id})`
+        `🔐 [InputLoginTool] Filling login form for ${credential.siteUrl} (${credential.id})`
       );
 
       await this.fillField(session.page, args.usernameField, username, 'username');
@@ -238,7 +234,7 @@ export class InputLoginTool extends BaseBrowserTool {
         content: [
           {
             type: 'text',
-            text: `✅ Login fields filled using stored credential "${credential.label}". Sensitive values were substituted directly in the page.`,
+            text: `✅ Login fields filled using stored credential for ${credential.siteUrl}. Sensitive values were substituted directly in the page.`,
           },
         ],
         isError: false,
@@ -247,8 +243,7 @@ export class InputLoginTool extends BaseBrowserTool {
           action: 'input_login',
           credentialId: credential.id,
           browserProfileId: profileId,
-          usernameIdentifier: args.usernameIdentifier,
-          passwordIdentifier: args.passwordIdentifier,
+          siteUrl: credential.siteUrl,
           agentId,
           sessionId: session.sessionId,
         },

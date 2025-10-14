@@ -28,6 +28,7 @@ interface SessionFollowUpPanelProps {
   onSendClick: () => void;
   followUpDisabled: boolean;
   followUpHelperText?: string;
+  layout?: 'default' | 'inline';
 }
 
 export function SessionFollowUpPanel({
@@ -49,7 +50,12 @@ export function SessionFollowUpPanel({
   onSendClick,
   followUpDisabled,
   followUpHelperText,
+  layout = 'default',
 }: SessionFollowUpPanelProps) {
+  const textareaBaseClasses =
+    'w-full pr-24 pl-4 py-3 bg-slate-800/60 border border-slate-600/50 rounded-lg text-slate-200 placeholder-slate-400/60 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none';
+  const textareaSizeClasses =
+    layout === 'inline' ? 'min-h-[6rem] sm:min-h-[7.5rem] pr-28 pl-12' : 'h-20 sm:h-28 pr-24 pl-4';
   return (
     <div className="border-t border-slate-700 bg-slate-900/80 p-4 sm:p-6 flex-shrink-0 space-y-4">
       {onProviderChange && currentProvider && (
@@ -91,7 +97,7 @@ export function SessionFollowUpPanel({
             value={followUpMessage}
             onChange={event => onMessageChange(event.target.value)}
             placeholder={placeholder}
-            className="w-full h-20 sm:h-28 pr-24 pl-4 py-3 bg-slate-800/60 border border-slate-600/50 rounded-lg text-slate-200 placeholder-slate-400/60 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
+            className={`${textareaBaseClasses} ${textareaSizeClasses}`}
           />
           <input
             ref={fileInputRef}

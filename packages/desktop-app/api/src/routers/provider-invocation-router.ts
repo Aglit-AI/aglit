@@ -17,6 +17,7 @@ import {
   ProviderInvocationService,
   registerProviderInvocation,
   unregisterProviderInvocation,
+  killProviderInvocation,
 } from '../services/provider/provider-invocation-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
@@ -2254,6 +2255,10 @@ export function createProviderInvocationRouter(
                         !isMcpToolExecution &&
                         typeof item.text === 'string');
 
+                    const isFileChange =
+                      normalizedItemType === 'file_change' ||
+                      (Array.isArray(item.changes) && item.changes.length > 0);
+
                     if (isReasoning && item.text) {
                       // Reasoning/thinking output - log as assistant message
                       console.log('💭 [Codex] Reasoning:', item.text);
@@ -2375,6 +2380,126 @@ export function createProviderInvocationRouter(
                           }
                         }
                       }
+                    } else if (isFileChange) {
+                      const toolId = (typeof item.id === 'string' && item.id) || crypto.randomUUID();
+                      const timestamp = new Date();
+                      const changes: Array<{
+                        path?: string;
+                        kind?: string;
+                        status?: string;
+                      }> = Array.isArray(item.changes) ? item.changes : [];
+
+                      const summaryLines = changes.map(change => {
+                        const changeRecord = change as Record<string, unknown>;
+                        const kind =
+                          (typeof changeRecord.kind === 'string' && changeRecord.kind) ||
+                          (typeof changeRecord.status === 'string' && changeRecord.status) ||
+                          'update';
+                        const pathValue =
+                          (typeof changeRecord.path === 'string' && changeRecord.path) ||
+                          (typeof changeRecord.file === 'string' && changeRecord.file) ||
+                          (typeof changeRecord.target === 'string' && changeRecord.target) ||
+                          'unknown file';
+                        const statusValue = change.status && change.status !== kind ? ` (${change.status})` : '';
+                        return `${kind}${statusValue}: ${pathValue}`;
+                      });
+                      const resultText = summaryLines.length > 0
+                        ? summaryLines.join('\n')
+                        : typeof item.text === 'string'
+                          ? item.text
+                          : 'Files modified.';
+
+                      const metadata: Record<string, unknown> = {
+                        provider: effectiveProvider,
+                        source: 'codex_file_change',
+                        sessionId: actualSessionId,
+                      };
+
+                      const argumentsPayload = {
+                        changes: changes.map(raw => {
+                          const change = raw as Record<string, unknown>;
+                          return {
+                            path:
+                              (typeof change.path === 'string' && change.path) ||
+                              (typeof change.file === 'string' && change.file) ||
+                              (typeof change.target === 'string' && change.target) ||
+                              undefined,
+                            kind: typeof change.kind === 'string' ? change.kind : undefined,
+                            status: typeof change.status === 'string' ? change.status : undefined,
+                          };
+                        }),
+                      };
+
+                      const existingIndex = toolExecutions.findIndex(
+                        tool => typeof tool?.id === 'string' && tool.id === toolId
+                      );
+
+                      if (existingIndex === -1) {
+                        toolExecutions.push({
+                          id: toolId,
+                          toolName: 'File Change',
+                          arguments: argumentsPayload,
+                          result: resultText,
+                          isError: false,
+                          timestamp,
+                          metadata,
+                          sessionId: actualSessionId,
+                        });
+                      } else {
+                        toolExecutions[existingIndex] = {
+                          ...toolExecutions[existingIndex],
+                          toolName: 'File Change',
+                          arguments: argumentsPayload,
+                          result: resultText,
+                          isError: false,
+                          timestamp,
+                          sessionId: actualSessionId,
+                          metadata: {
+                            ...(toolExecutions[existingIndex].metadata || {}),
+                            ...metadata,
+                          },
+                        };
+                      }
+
+                      safeWrite({
+                        type: 'tool_complete',
+                        data: {
+                          id: toolId,
+                          toolName: 'File Change',
+                          arguments: argumentsPayload,
+                          result: resultText,
+                          isError: false,
+                          timestamp,
+                          metadata,
+                        },
+                      });
+
+                      // Log to conversation for history parity
+                      try {
+                        const toolLogEntry = {
+                          role: 'tool',
+                          tool_name: 'File Change',
+                          tool_use_id: toolId,
+                          content: resultText,
+                          arguments: argumentsPayload,
+                          is_error: false,
+                          timestamp: timestamp.toISOString(),
+                          metadata: {
+                            provider: effectiveProvider,
+                            mode: 'one-shot',
+                          },
+                        };
+                        fs.appendFileSync(
+                          conversationLogPath,
+                          JSON.stringify(toolLogEntry) + '\n',
+                          'utf-8'
+                        );
+                      } catch (error) {
+                        console.warn(
+                          '⚠️  [ProviderInvocationRouter] Failed to log file change execution:',
+                          error
+                        );
+                      }
                     } else if (isAssistantMessage && item.text) {
                       // Assistant message - log immediately as separate message
                       logAssistantMessage(item.text);
@@ -2407,21 +2532,51 @@ export function createProviderInvocationRouter(
                       normalizedItemType === 'mcp_tool_execution' ||
                       normalizedItemType === 'mcp_tool' ||
                       typeof item.tool_name === 'string';
+                    const isFileChange =
+                      normalizedItemType === 'file_change' ||
+                      (Array.isArray(item.changes) && item.changes.length > 0);
 
-                    if (isCommandExecution || isMcpToolExecution) {
+                    if (isCommandExecution || isMcpToolExecution || isFileChange) {
                       const toolId =
                         (typeof item.id === 'string' && item.id) || crypto.randomUUID();
-                      const toolName = isCommandExecution ? 'Bash' : item.tool_name || 'Unknown';
+                      const toolName = isCommandExecution
+                        ? 'Bash'
+                        : isFileChange
+                          ? 'File Change'
+                          : item.tool_name || 'Unknown';
                       const toolArguments = isCommandExecution
                         ? { command: item.command }
-                        : item.arguments || {};
+                        : isFileChange
+                          ? {
+                              changes: Array.isArray(item.changes)
+                                ? item.changes.map((raw: unknown) => {
+                                    const change = raw as Record<string, unknown>;
+                                    return {
+                                      path:
+                                        (typeof change.path === 'string' && change.path) ||
+                                        (typeof change.file === 'string' && change.file) ||
+                                        (typeof change.target === 'string' && change.target) ||
+                                        undefined,
+                                      kind:
+                                        (typeof change.kind === 'string' && change.kind) ||
+                                        (typeof change.status === 'string' && change.status) ||
+                                        undefined,
+                                    };
+                                  })
+                                : [],
+                            }
+                          : item.arguments || {};
                       const timestampIso =
                         (typeof item.created_at === 'string' && item.created_at) ||
                         new Date().toISOString();
 
                       const metadata: Record<string, unknown> = {
                         provider: effectiveProvider,
-                        source: isMcpToolExecution ? 'codex_mcp' : 'codex_command',
+                        source: isFileChange
+                          ? 'codex_file_change'
+                          : isMcpToolExecution
+                            ? 'codex_mcp'
+                            : 'codex_command',
                         isExecuting: true,
                         sessionId: actualSessionId,
                       };
@@ -2773,6 +2928,20 @@ export function createProviderInvocationRouter(
       method: 'POST',
       handler: executeInvocationHandler,
       streaming: true,
+    },
+    {
+      path: '/streams/:streamId/cancel',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const { streamId } = req.params ?? {};
+        if (!streamId) {
+          res.status(400).json({ success: false, error: 'Stream ID is required' });
+          return;
+        }
+
+        const killed = killProviderInvocation(streamId, 'SIGTERM');
+        res.json({ success: killed });
+      },
     },
   ]);
 

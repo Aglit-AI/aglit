@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
-import { History, Info, Key, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
+import { Copy, Globe, History, Info, Key, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
 
 import {
   ActionConfig,
@@ -16,12 +16,12 @@ import {
 import { AgentSessionDialog } from '../../components/session-viewer/AgentSessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
+import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
+import { createBuildAction } from '../../utils/buildAction';
+import { PasswordsTab } from './components/tabs/PasswordsTab';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
-import { PasswordsTab } from './components/tabs/PasswordsTab';
-import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
-import { createBuildAction } from '../../utils/buildAction';
 
 // Browser security settings interface
 interface BrowserSecuritySettings {
@@ -214,6 +214,7 @@ export function BrowserPage() {
   const [profileSaveSignal, setProfileSaveSignal] = useState(0);
   const [securitySaveSignal, setSecuritySaveSignal] = useState(0);
   const [resetSignal, setResetSignal] = useState(0);
+  const [cloneProfileLoading, setCloneProfileLoading] = useState(false);
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
@@ -524,6 +525,11 @@ export function BrowserPage() {
   const handleDeleteProfile = async () => {
     if (!selectedProfile) return;
 
+    if (selectedProfile.isDefault) {
+      toast.error('Default browser profiles cannot be deleted.');
+      return;
+    }
+
     if (
       confirm('Are you sure you want to delete this browser profile? This action cannot be undone.')
     ) {
@@ -543,7 +549,7 @@ export function BrowserPage() {
         console.log('✅ Browser profile deleted successfully');
       } catch (error) {
         console.error('Failed to delete browser profile:', error);
-        // TODO: Show error notification to user
+        toast.error('Failed to delete browser profile.');
       }
     }
   };
@@ -596,6 +602,72 @@ export function BrowserPage() {
     setProfileSaveSignal(prev => prev + 1);
     setSecuritySaveSignal(prev => prev + 1);
   }, [hasUnsavedChanges, isSelectedProfileDefault, profileInfoSaving, securitySaving]);
+
+  const generateProfileCloneName = useCallback(
+    (baseName: string) => {
+      const existing = new Set(profiles.map(profile => profile.name.trim()));
+      const trimmed = baseName.trim() || 'Browser Profile';
+      let candidate = `${trimmed} (Copy)`;
+      let counter = 2;
+      while (existing.has(candidate)) {
+        candidate = `${trimmed} (Copy ${counter})`;
+        counter += 1;
+      }
+      return candidate;
+    },
+    [profiles]
+  );
+
+  const handleCloneProfile = useCallback(async () => {
+    if (!selectedProfile) return;
+    setCloneProfileLoading(true);
+    try {
+      const cloneName = generateProfileCloneName(selectedProfile.name || 'Browser Profile');
+      const clonedSettings = JSON.parse(JSON.stringify(selectedProfile.settings ?? {}));
+      if (clonedSettings?.metadata) {
+        const { managed, slug, ...restMetadata } = clonedSettings.metadata;
+        clonedSettings.metadata = restMetadata;
+      }
+
+      const response = await api.call<{ profile?: BrowserProfile }>({
+        method: 'POST',
+        path: '/browser-profiles',
+        body: {
+          name: cloneName,
+          description: selectedProfile.description || '',
+          settings: clonedSettings,
+        },
+      });
+
+      const createdProfile = response?.profile
+        ? normalizeProfile(response.profile as BrowserProfile)
+        : null;
+
+      if (createdProfile) {
+        setProfiles(prev => {
+          const next = [...prev, createdProfile].sort((a, b) => a.name.localeCompare(b.name));
+          return next;
+        });
+        setSelectedProfileId(createdProfile.id);
+        toast.success('Browser profile cloned.');
+      } else {
+        await loadProfiles();
+      }
+    } catch (error) {
+      console.error('Failed to clone browser profile:', error);
+      toast.error('Failed to clone browser profile.');
+    } finally {
+      setCloneProfileLoading(false);
+    }
+  }, [
+    generateProfileCloneName,
+    loadProfiles,
+    selectedProfile,
+    setProfiles,
+    setSelectedProfileId,
+    toast,
+  ]);
+
 
   const buildBrowserProfileEnhancementPrompt = useCallback(
     (profile: BrowserProfile, userPrompt?: string): string => {
@@ -860,6 +932,21 @@ export function BrowserPage() {
               ? selectedProfile.description ||
                 'Add context so teammates know when to use this profile.'
               : undefined
+          }
+          quickActions={
+            selectedProfile
+              ? [
+                  {
+                    id: 'clone-browser-profile',
+                    icon: <Copy size={14} />, 
+                    onClick: () => {
+                      void handleCloneProfile();
+                    },
+                    title: 'Clone browser profile',
+                    disabled: cloneProfileLoading,
+                  },
+                ]
+              : []
           }
           emptyStateTitle="Select a browser profile to view details"
           emptyStateDescription="Create a new profile or choose one from the list"

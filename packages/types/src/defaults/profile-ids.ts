@@ -1,15 +1,13 @@
-/**
- * Default profile identifiers shared between backend and desktop app
- */
-
-export const DEFAULT_BROWSER_PROFILE_IDS = {
-  LOCALHOST: 'browser-profile-localhost',
-  AGLIT_DEV_LOCALHOST: 'browser-profile-aglit-dev-localhost',
-  NO_SANDBOX: 'browser-profile-no-sandbox',
-} as const;
-
-export type DefaultBrowserProfileId =
-  (typeof DEFAULT_BROWSER_PROFILE_IDS)[keyof typeof DEFAULT_BROWSER_PROFILE_IDS];
+export {
+  DEFAULT_BROWSER_PROFILE_IDS,
+  MANAGED_BROWSER_PROFILE_DEFINITIONS,
+  MANAGED_BROWSER_PROFILES,
+  type DefaultBrowserProfileId,
+  type BrowserSecuritySettingsDefinition,
+  type BrowserProfileMetadataDefinition,
+  type BrowserProfileSettingsDefinition,
+  type ManagedBrowserProfileDefinition,
+} from './browser-profiles';
 
 export const DEFAULT_TERMINAL_PROFILE_IDS = {
   SESSION_SANDBOX: 'terminal-profile-session-sandboxed',

@@ -6,19 +6,11 @@ export const AGENT_BUILDER: AgentConfig = {
     shortDescription: 'Design, test, and validate AI agents with specialized tools',
     examplePhrases: [
         {
-            phrase: 'Watch what I do in the browser and turn it into a reusable automation tool for a recruiter agent.',
-            safeForAutoLaunch: true
-        },
-        {
             phrase: 'Create a news briefing agent that pulls the top Yahoo News headlines and writes a British-accent-style narration script.',
             safeForAutoLaunch: true
         },
         {
             phrase: 'Create a crypto accountant agent that checks an Ethereum wallet balance and highlights recent large transactions.',
-            safeForAutoLaunch: true
-        },
-        {
-            phrase: 'Clone the web dev agent and add support for opening a GitHub pull request with a concise release summary.',
             safeForAutoLaunch: true
         },
         {

@@ -54,6 +54,10 @@ interface SessionViewerHeaderProps {
   publishLoading?: boolean;
   evaluateDisabled?: boolean;
   evaluateLoading?: boolean;
+  onCreateToolFromSession?: (session: SessionConversation) => void;
+  createToolDisabled?: boolean;
+  createToolLoading?: boolean;
+  variant?: 'default' | 'compact';
 }
 
 export function SessionViewerHeader({
@@ -82,6 +86,10 @@ export function SessionViewerHeader({
   publishLoading = false,
   evaluateDisabled = false,
   evaluateLoading = false,
+  onCreateToolFromSession,
+  createToolDisabled = false,
+  createToolLoading = false,
+  variant = 'default',
 }: SessionViewerHeaderProps) {
   const agentInitials = useMemo(() => {
     return (session.agentName || 'Agent')
@@ -170,20 +178,21 @@ export function SessionViewerHeader({
     </button>
   );
 
-  const inlineInfo: Array<{ key: string; node: JSX.Element }> = [
-    { key: 'agent', node: agentButton },
-    {
-      key: 'timestamp',
-      node: (
-        <span className="text-slate-500">
-          {formatTimestamp(session.startTime)}
-        </span>
-      ),
-    },
-    ...(agentVersion !== null
-      ? [{ key: 'version', node: <span className="text-slate-300">v{agentVersion}</span> }]
-      : []),
-  ];
+  const metaRow =
+    variant === 'compact'
+      ? null
+      : (
+          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-slate-400">
+            <div className="flex items-center gap-2">
+              {agentButton}
+              {agentVersion !== null ? (
+                <span className="text-slate-300">v{agentVersion}</span>
+              ) : null}
+            </div>
+            <span className="text-slate-600">•</span>
+            <span>{formatTimestamp(session.startTime)}</span>
+          </div>
+        );
 
   const renderDownloadButton =
     !hideActionButtons && onOpenExportDialog
@@ -208,17 +217,35 @@ export function SessionViewerHeader({
     !hideActionButtons &&
     (onPublishSession ||
       onEvaluateSession ||
+      onCreateToolFromSession ||
       (showImproveAgentButton && !isDefaultAgent && onRequestAgentImprovement));
 
+  const headerTitle =
+    variant === 'compact'
+      ? session.agentName || session.title || 'Session'
+      : session.title || 'Session';
+
   return (
-    <div className="px-4 py-3 sm:px-6 sm:py-4 border-b border-slate-700 flex-shrink-0">
+    <div
+      className={`px-4 py-3 sm:px-6 sm:py-4 border-b border-slate-700 flex-shrink-0 ${
+        variant === 'compact' ? 'bg-slate-900/70' : ''
+      }`}
+    >
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 min-w-0">
-            <h2 className="text-lg font-semibold text-white truncate">{session.title}</h2>
-            {renderDownloadButton}
+            <h2
+              className={`${
+                variant === 'compact'
+                  ? 'text-base sm:text-lg font-semibold text-white'
+                  : 'text-lg font-semibold text-white'
+              } truncate`}
+            >
+              {headerTitle}
+            </h2>
+            {variant === 'compact' ? null : renderDownloadButton}
           </div>
-          {renderActionButtons ? (
+          {variant !== 'compact' && renderActionButtons ? (
             <div className="flex items-center gap-2 ml-auto">
               {onPublishSession ? (
                 <GradientButton
@@ -229,6 +256,17 @@ export function SessionViewerHeader({
                   className="py-2.5 px-4"
                 >
                   {publishLoading ? 'Opening…' : 'Publish'}
+                </GradientButton>
+              ) : null}
+              {onCreateToolFromSession ? (
+                <GradientButton
+                  onClick={() => onCreateToolFromSession(session)}
+                  disabled={createToolDisabled || createToolLoading}
+                  variant="secondary"
+                  size="md"
+                  className="py-2.5 px-4"
+                >
+                  {createToolLoading ? 'Creating…' : 'Create Tool'}
                 </GradientButton>
               ) : null}
               {onEvaluateSession ? (
@@ -261,16 +299,9 @@ export function SessionViewerHeader({
             </div>
           ) : null}
         </div>
-        <div className="flex items-center gap-2 text-xs sm:text-sm text-slate-400 flex-wrap">
-          {inlineInfo.map(({ key, node }, index) => (
-            <Fragment key={key}>
-              {index > 0 ? <span className="text-slate-600">•</span> : null}
-              {node}
-            </Fragment>
-          ))}
-        </div>
+        {metaRow}
       </div>
-      {enhancementSummary ? (
+      {enhancementSummary && variant !== 'compact' ? (
         <div className="mt-3">
           <EnhancementSummaryCard
             title={enhancementSummary.title ?? 'Enhancing Agent'}
