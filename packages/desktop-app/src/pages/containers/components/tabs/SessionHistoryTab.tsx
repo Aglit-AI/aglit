@@ -5,7 +5,7 @@ import { Terminal, Timer, X } from 'lucide-react';
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import api from '../../../../hooks/api';
 
-interface TerminalProfile {
+interface ContainerProfile {
   id: string;
   name: string;
   isActive: boolean;
@@ -24,7 +24,7 @@ interface SessionHistoryEntry {
 }
 
 interface SessionHistoryTabProps {
-  item: TerminalProfile;
+  item: ContainerProfile;
 }
 
 function formatRelativeTime(dateString: string): string {
@@ -62,7 +62,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
           setLoading(true);
         }
 
-        // Try to get real terminal session data from the terminal service
+        // Try to get real container session data from the terminal service
         try {
           const response = await api.call<{ sessions: any[] }>({
             method: 'GET',
@@ -74,7 +74,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
               id: session.sessionId || session.id,
               status: session.isActive ? 'active' : 'completed',
               startTime: session.createdAt || session.startTime,
-              command: session.lastCommand || session.command || 'Terminal session',
+              command: session.lastCommand || session.command || 'Container session',
               duration: session.isActive ? 'Current session' : 'Completed',
               profileId: item.id,
               folder: session.workingDirectory || session.folder,
@@ -84,7 +84,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
             return;
           }
         } catch (error) {
-          console.log('Terminal session endpoint not available, using fallback data');
+          console.log('Container session endpoint not available, using fallback data');
         }
 
         // Fallback: create session entries based on profile state
@@ -96,7 +96,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
             id: `${item.id}-current`,
             status: 'active',
             startTime: item.lastUsed || new Date().toISOString(),
-            command: 'echo "Terminal session started"',
+            command: 'echo "Container session started"',
             duration: 'Active session',
             profileId: item.id,
             folder: '~',
@@ -109,7 +109,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
             id: `${item.id}-last`,
             status: 'completed',
             startTime: item.lastUsed,
-            command: 'Previous terminal session',
+            command: 'Previous container session',
             duration: 'Session completed',
             profileId: item.id,
             folder: '~',
@@ -147,10 +147,10 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
     };
   }, [item.id, item.isActive, loadSessionHistory]);
 
-  const handleCloseAllTerminals = async () => {
+  const handleCloseAllSessions = async () => {
     try {
       setIsClosingAll(true);
-      console.log('Closing all terminal sessions...');
+      console.log('Closing all container sessions...');
 
       // Root Agent ID: root-agent
       await api.call({
@@ -166,10 +166,10 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
         },
       });
 
-      console.log('✅ All terminal sessions closed successfully');
+      console.log('✅ All container sessions closed successfully');
       await loadSessionHistory({ silent: true });
     } catch (error) {
-      console.error('Failed to close terminals:', error);
+      console.error('Failed to close container sessions:', error);
     } finally {
       setIsClosingAll(false);
     }
@@ -183,7 +183,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
   const sessionsByFolder = useMemo(() => {
     return currentSessions.reduce(
       (acc, session) => {
-        const folder = session.folder || 'Terminal sessions';
+        const folder = session.folder || 'Container sessions';
         if (!acc[folder]) {
           acc[folder] = [];
         }
@@ -200,7 +200,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
         {activeSessionCount} active
       </span>
       <button
-        onClick={handleCloseAllTerminals}
+        onClick={handleCloseAllSessions}
         disabled={isClosingAll || activeSessionCount === 0}
         className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-sm font-medium text-rose-600 transition-colors hover:border-rose-300 hover:bg-rose-100 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-100 disabled:text-neutral-400 dark:border-rose-500/40 dark:bg-rose-900/20 dark:text-rose-200 dark:hover:border-rose-400/60 dark:hover:bg-rose-900/30 dark:disabled:border-neutral-700 dark:disabled:bg-neutral-800 dark:disabled:text-neutral-600"
       >
@@ -214,7 +214,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
     <div className="space-y-6 py-8">
       <DetailSectionCard
         title="Session history"
-        description="Inspect recent terminal sessions launched from this profile."
+        description="Inspect recent container sessions launched from this profile."
         headerRight={headerActions}
       >
         {loading ? (
@@ -230,7 +230,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                 No sessions yet
               </div>
               <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                Launch this profile to start tracking terminal history.
+                Launch this profile to start tracking container history.
               </p>
             </div>
           </div>
