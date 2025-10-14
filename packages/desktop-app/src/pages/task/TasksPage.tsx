@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
+  AskLLMActionConfig,
   AskLLMActionNode,
+  ConditionActionConfig,
+  MapActionConfig,
   Task,
   TaskActionNode,
   TaskRun,
@@ -10,6 +13,7 @@ import {
   TaskStatus,
   TimeBasedTaskFrequency,
   TimeBasedTrigger,
+  ToolActionConfig,
 } from '@aglit-ai/types';
 import {
   AlertCircle,
@@ -69,6 +73,12 @@ interface WorkflowFormState {
   nodes: TaskActionNode[];
   edges: TaskSequenceEdge[];
 }
+
+type TaskActionConfigUnion =
+  | AskLLMActionConfig
+  | ToolActionConfig
+  | ConditionActionConfig
+  | MapActionConfig;
 
 interface TaskDetailsTabProps {
   item: Task;
@@ -608,20 +618,50 @@ const WorkflowEditor: React.FC<WorkflowEditorProps> = ({ nodes, edges, onChange 
     );
   };
 
-  const handleNodeConfigChange = (updates: Record<string, unknown>) => {
+  const handleNodeConfigChange = (updates: Partial<TaskActionConfigUnion>) => {
     if (!selectedNode) return;
     handleUpdateNodes(current =>
-      current.map(node =>
-        node.id === selectedNode.id
-          ? {
+      current.map(node => {
+        if (node.id !== selectedNode.id) {
+          return node;
+        }
+        switch (node.type) {
+          case 'ask-llm':
+            return {
               ...node,
               config: {
-                ...(node.config as Record<string, unknown>),
-                ...updates,
-              } as any,
-            }
-          : node,
-      ),
+                ...node.config,
+                ...(updates as Partial<AskLLMActionConfig>),
+              },
+            };
+          case 'call-tool':
+            return {
+              ...node,
+              config: {
+                ...node.config,
+                ...(updates as Partial<ToolActionConfig>),
+              },
+            };
+          case 'condition':
+            return {
+              ...node,
+              config: {
+                ...node.config,
+                ...(updates as Partial<ConditionActionConfig>),
+              },
+            };
+          case 'map':
+            return {
+              ...node,
+              config: {
+                ...node.config,
+                ...(updates as Partial<MapActionConfig>),
+              },
+            };
+          default:
+            return node;
+        }
+      }),
     );
   };
 

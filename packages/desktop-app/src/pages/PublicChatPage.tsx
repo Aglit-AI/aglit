@@ -140,6 +140,7 @@ export function PublicChatPage() {
             enhancementTarget={null}
             allowSessionActions={false}
             headerVariant="compact"
+            inlineModeOverride={true}
           />
         </div>
       ) : null}

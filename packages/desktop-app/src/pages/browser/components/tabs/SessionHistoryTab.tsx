@@ -11,6 +11,11 @@ interface BrowserProfile {
   isActive: boolean;
   lastUsed?: string;
   createdAt: string;
+  usageStats?: {
+    totalSessions?: number;
+    completedSessions?: number;
+    activeSessions?: number;
+  };
 }
 
 interface SessionHistoryEntry {
@@ -23,6 +28,7 @@ interface SessionHistoryEntry {
   duration: string;
   endTime?: string;
   runtime?: string;
+  isActive?: boolean;
 }
 
 interface SessionHistoryTabProps {
@@ -84,11 +90,28 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
   const [isClosingAll, setIsClosingAll] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [sessionsPerPage] = useState(10);
+  const totalSessionsCount = item.usageStats?.totalSessions ?? sessions.length;
 
-  const activeSessionCount = useMemo(
-    () => sessions.filter(session => session.status === 'active').length,
-    [sessions]
-  );
+  const activeSessionCount = useMemo(() => {
+    const derived = sessions.reduce((count, session) => {
+      if (session.isActive === true) {
+        return count + 1;
+      }
+      if (session.isActive === undefined && session.status === 'active') {
+        return count + 1;
+      }
+      return count;
+    }, 0);
+
+    if (derived > 0 || sessions.length > 0) {
+      return derived;
+    }
+
+    return item.usageStats?.activeSessions ?? 0;
+  }, [item.usageStats, sessions]);
+
+  const completedSessionsCount =
+    item.usageStats?.completedSessions ?? Math.max(totalSessionsCount - activeSessionCount, 0);
 
   const loadSessionHistory = useCallback(
     async (options?: { silent?: boolean }) => {
@@ -108,8 +131,19 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
 
           if (response.sessions) {
             const sessionEntries: SessionHistoryEntry[] = response.sessions.map((session: any) => {
-              const status: 'active' | 'completed' =
-                session.status || (session.isActive ? 'active' : 'completed');
+              const rawStatus =
+                typeof session.status === 'string' ? session.status.toLowerCase() : undefined;
+
+              let isActive: boolean;
+              if (rawStatus === 'active') {
+                isActive = true;
+              } else if (rawStatus === 'completed') {
+                isActive = false;
+              } else {
+                isActive = Boolean(session.isActive);
+              }
+
+              const status: 'active' | 'completed' = isActive ? 'active' : 'completed';
               const startTime: string =
                 session.createdAt || session.startTime || new Date().toISOString();
               const endTime: string | undefined = session.endedAt || session.endTime;
@@ -118,6 +152,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
               return {
                 id: session.sessionId || session.id,
                 status,
+                isActive,
                 startTime,
                 endTime,
                 url: currentUrl,
@@ -128,7 +163,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                   session.sessionPath ||
                   'Browser Sessions',
                 runtime: session.runtime,
-                duration: formatDuration(startTime, endTime, status === 'active'),
+                duration: formatDuration(startTime, endTime, isActive),
               };
             });
 
@@ -147,6 +182,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
           sessionEntries.push({
             id: `${item.id}-current`,
             status: 'active',
+            isActive: true,
             startTime: item.lastUsed || new Date().toISOString(),
             url: 'https://google.com', // Default URL from launch
             profileId: item.id,
@@ -160,6 +196,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
           sessionEntries.push({
             id: `${item.id}-last`,
             status: 'completed',
+            isActive: false,
             startTime: item.lastUsed,
             url: 'Previously visited site',
             profileId: item.id,
@@ -210,7 +247,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
         path: '/agents/root-agent/tools/execute',
         body: {
           params: {
-            name: '1p_close_browser',
+            name: '1p_browser_close_browser',
             arguments: {
               closeAll: true,
             },
@@ -379,13 +416,13 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
         title="Usage overview"
         description="Quick stats to understand how frequently this profile runs."
       >
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70">
             <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
               Total sessions
             </div>
             <div className="mt-2 text-2xl font-semibold text-neutral-800 dark:text-neutral-100">
-              {sessions.length}
+              {totalSessionsCount}
             </div>
           </div>
           <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70">
@@ -394,6 +431,14 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
             </div>
             <div className="mt-2 text-2xl font-semibold text-neutral-800 dark:text-neutral-100">
               {activeSessionCount}
+            </div>
+          </div>
+          <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70">
+            <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              Completed sessions
+            </div>
+            <div className="mt-2 text-2xl font-semibold text-neutral-800 dark:text-neutral-100">
+              {completedSessionsCount}
             </div>
           </div>
         </div>

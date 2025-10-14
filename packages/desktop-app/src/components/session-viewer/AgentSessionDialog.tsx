@@ -59,7 +59,14 @@ interface AgentImprovementSessionState {
 
 type StreamMedia =
   | {
-      kind: 'image' | 'video';
+      kind: 'image';
+      src: string;
+      mimeType: string;
+      label?: string | null;
+      metadata?: Record<string, any> | null;
+    }
+  | {
+      kind: 'video';
       src: string;
       mimeType: string;
       label?: string | null;
@@ -1701,7 +1708,7 @@ function AgentQuickTestModal({
                               </figcaption>
                             ) : null}
                           </figure>
-                        ) : (
+                        ) : streamMedia.kind === 'video' ? (
                           <video
                             src={streamMedia.src}
                             className="h-full w-full rounded-lg border border-blue-400/20 shadow-[0_0_30px_rgba(56,189,248,0.25)] group-hover:border-blue-300/40"
@@ -1712,6 +1719,10 @@ function AgentQuickTestModal({
                           >
                             Your browser does not support embedded video.
                           </video>
+                        ) : (
+                          <pre className="whitespace-pre-wrap bg-slate-950/60 p-3 text-xs font-mono text-blue-200/70">
+                            {streamMedia.text}
+                          </pre>
                         )}
                         {output ? (
                           <pre className="mt-auto whitespace-pre-wrap text-xs text-blue-200/70">
@@ -1785,7 +1796,7 @@ function StreamPreviewDialog({
               alt={media.label || 'Browser stream preview'}
               className="w-full rounded-xl border border-blue-400/30 object-contain shadow-[0_0_40px_rgba(56,189,248,0.35)]"
             />
-          ) : (
+          ) : media.kind === 'video' ? (
             <video
               src={media.src}
               className="w-full rounded-xl border border-blue-400/30 shadow-[0_0_40px_rgba(56,189,248,0.35)]"
@@ -1796,6 +1807,10 @@ function StreamPreviewDialog({
             >
               Your browser does not support embedded video.
             </video>
+          ) : (
+            <pre className="max-h-[60vh] whitespace-pre-wrap overflow-y-auto bg-slate-950/60 p-4 text-sm text-blue-200/80">
+              {media.text}
+            </pre>
           )}
         </div>
 
@@ -1829,9 +1844,9 @@ interface AgentSessionDialogProps {
     updatedAt?: string | null;
     summaryTitle?: string;
   } | null;
-  showImproveAgentButton?: boolean;
   allowSessionActions?: boolean;
   headerVariant?: 'default' | 'compact';
+  inlineModeOverride?: boolean;
 }
 
 export function AgentSessionDialog({
@@ -1847,9 +1862,9 @@ export function AgentSessionDialog({
   messagePlaceholder,
   maxMessageLines = 10,
   enhancementTarget = null,
-  showImproveAgentButton = true,
   allowSessionActions,
   headerVariant,
+  inlineModeOverride,
 }: AgentSessionDialogProps) {
   const [message, setMessage] = useState(() =>
     shouldPrefillInitialMessage ? initialMessage || '' : ''
@@ -2780,7 +2795,7 @@ export function AgentSessionDialog({
     setPublishAgentConfig(null);
   }, []);
 
-  const handleLaunchEvaluationSession = useCallback(() => {
+const handleLaunchEvaluationSession = useCallback(() => {
     if (evaluationTriggered) {
       return;
     }
@@ -2803,6 +2818,7 @@ export function AgentSessionDialog({
       autoLaunch: true,
     });
   }, [currentSession, evaluationTriggered, selectedProvider, showError]);
+  void handleLaunchEvaluationSession;
 
   const handleRequestAgentImprovement = useCallback(
     async ({ additionalNotes, startDirectory }: ImprovementRequestOptions) => {
@@ -5425,21 +5441,8 @@ export function AgentSessionDialog({
     setEvaluationTriggered(evaluationHistoryRef.current.has(displayedSessionId));
   }, [displayedSessionId]);
   const canPublishSession = Boolean(displayedSession?.agentId);
-  const canEvaluateSession = Boolean(displayedSession?.agentId && !evaluationTriggered);
-
-  const viewerDefaultStartDirectory = (() => {
-    if (agent?.startDirectory && agent.startDirectory.trim().length > 0) {
-      return agent.startDirectory.trim();
-    }
-    const projectPath = displayedSession?.metadata?.project;
-    if (projectPath && projectPath.trim().length > 0) {
-      return projectPath.trim();
-    }
-    if (import.meta.env?.DEV) {
-      return '/Users/allen/Projects/aglit-ai';
-    }
-    return '';
-  })();
+const canEvaluateSession = Boolean(displayedSession?.agentId && !evaluationTriggered);
+  void canEvaluateSession;
 
   const delegationConnections = displayedSessionId
     ? (() => {
@@ -5468,7 +5471,10 @@ export function AgentSessionDialog({
     : null;
   // Always render SessionViewerDialog when dialog is open
   if (displayedSession) {
-    const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
+    const isPublicChatMode =
+      typeof inlineModeOverride === 'boolean'
+        ? inlineModeOverride
+        : typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
     const actionsAllowed =
       typeof allowSessionActions === 'boolean'
         ? allowSessionActions
@@ -5512,21 +5518,11 @@ export function AgentSessionDialog({
         pendingToolApproval={pendingToolApproval}
         onNavigateToSession={handleNavigateToSession}
         currentSessionId={displayedSessionId || undefined}
-        onRequestAgentImprovement={
-          showImproveAgentButton && agentId !== 'agent-builder'
-            ? handleRequestAgentImprovement
-            : undefined
-        }
-        defaultImproveStartDirectory={viewerDefaultStartDirectory}
-        showImproveAgentButton={showImproveAgentButton && agentId !== 'agent-builder'}
         isDefaultAgent={agent?.isDefault ?? false}
         hideActionButtons={!actionsAllowed}
         onPublishSession={enableSessionActions ? handleOpenPublishDialog : undefined}
         publishLoading={publishLoading}
         disablePublish={!canPublishSession || publishLoading}
-        onEvaluateSession={enableSessionActions ? handleLaunchEvaluationSession : undefined}
-        evaluateLoading={Boolean(agentEvaluationSession?.isOpen)}
-        disableEvaluate={!canEvaluateSession}
         onCloseStream={handleCloseStoredStream}
         headerVariant={headerVariantValue}
         onApproveTool={async (toolExecutionId: string) => {
@@ -5739,7 +5735,6 @@ export function AgentSessionDialog({
           autoLaunch={agentEvaluationSession.autoLaunch}
           shouldPrefillInitialMessage={true}
           messagePlaceholder="How could we have improved this session?"
-          showImproveAgentButton={false}
           headerVariant="default"
         />
       ) : null}
@@ -5753,7 +5748,6 @@ export function AgentSessionDialog({
           shouldPrefillInitialMessage={true}
           messagePlaceholder="Describe what should change about this agent."
           enhancementTarget={agentImprovementSession.enhancementTarget}
-          showImproveAgentButton={false}
           headerVariant="default"
         />
       ) : null}
