@@ -1578,8 +1578,11 @@ app.on('window-all-closed', () => {
     options: BrowserSecurityOptions = {},
     agentId: string
   ): Promise<BrowserNavigationResult> {
+    let lastKnownAgentId: string | undefined = agentId;
+
     const attemptNavigation = async () => {
       const session = await this.getOrCreateSession(sessionId, options, agentId);
+      lastKnownAgentId = session.agentId;
 
       // Sync to truly active page before navigating
       await this.syncToTrulyActivePage(session);
@@ -1639,7 +1642,7 @@ app.on('window-all-closed', () => {
           `🔄 [BrowserService] Session ${sessionId} was closed during navigation. Retrying with a fresh session.`
         );
         try {
-          await this.closeSession(sessionId, session.agentId).catch(() => {
+          await this.closeSession(sessionId, lastKnownAgentId).catch(() => {
             // Ignore close errors
           });
           const { title, currentUrl, sessionPath } = await attemptNavigation();
@@ -1679,7 +1682,7 @@ app.on('window-all-closed', () => {
    * Save complete page capture with all assets and data
    */
   async saveFullPageCapture(sessionId: string, url?: string): Promise<string> {
-    const session = this.getSessionOrThrow(sessionId);
+    const session = this.requireSession(sessionId);
 
     const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
     const captureUrl = url || session.page.url();

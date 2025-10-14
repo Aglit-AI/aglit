@@ -1,7 +1,7 @@
 import { Fragment, useMemo } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
-import { Download, ClipboardList, Globe, Sparkles, Terminal as TerminalIcon, Share2 } from 'lucide-react';
+import { Download, Globe, Terminal as TerminalIcon } from 'lucide-react';
 
 import { EnhancementSummaryCard } from '../EnhancementSummaryCard';
 import { GradientButton } from '../GradientButton';
@@ -96,9 +96,6 @@ export function SessionViewerHeader({
         ? session.metadata.agentVersion
         : null;
 
-  const showPrimaryActions =
-    (!hideActionButtons && (onPublishSession || onEvaluateSession)) || Boolean(enhancementSummary);
-
   const agentButton = (
     <button
       type="button"
@@ -150,7 +147,7 @@ export function SessionViewerHeader({
           key="browser-security-button"
           type="button"
           onClick={() => onNavigateToSecurityProfile?.('browser', securityProfiles.browser!.id)}
-          className="inline-flex items-center gap-1 whitespace-nowrap text-sky-300 hover:text-sky-200 transition-colors"
+          className="inline-flex items-center gap-1 whitespace-nowrap text-sky-300 hover:text-sky-200 hover:underline transition-colors"
         >
           {browserContent}
         </button>
@@ -192,7 +189,7 @@ export function SessionViewerHeader({
           onClick={() =>
             onNavigateToSecurityProfile?.('container', securityProfiles.container!.id)
           }
-          className="inline-flex items-center gap-1 whitespace-nowrap text-sky-300 hover:text-sky-200 transition-colors"
+          className="inline-flex items-center gap-1 whitespace-nowrap text-sky-300 hover:text-sky-200 hover:underline transition-colors"
         >
           {containerContent}
         </button>
@@ -207,14 +204,17 @@ export function SessionViewerHeader({
     }
   }
 
-  const inlineInfo: JSX.Element[] = [
-    agentButton,
-    ...securityItems,
+  const inlineInfo: Array<{ key: string; node: JSX.Element }> = [
+    { key: 'agent', node: agentButton },
+    ...securityItems.map((item, index) => ({
+      key: `security-${index}`,
+      node: item,
+    })),
     ...(agentVersion !== null
-      ? [<span key="version" className="text-slate-300">v{agentVersion}</span>]
+      ? [{ key: 'version', node: <span className="text-slate-300">v{agentVersion}</span> }]
       : []),
-    providerItem,
-    modelItem,
+    { key: 'provider', node: providerItem },
+    { key: 'model', node: modelItem },
   ];
 
   const renderDownloadButton =
@@ -224,104 +224,101 @@ export function SessionViewerHeader({
             type="button"
             onClick={onOpenExportDialog}
             disabled={!canExport}
-            className={`inline-flex items-center gap-1.5 rounded-md border border-slate-700/70 bg-slate-800/40 px-2.5 py-1.5 text-xs font-medium transition-colors ${
+            className={`inline-flex items-center justify-center transition-colors ${
               canExport
-                ? 'text-slate-200 hover:bg-slate-800/80 focus:outline-none focus:ring-2 focus:ring-blue-500/40'
-                : 'text-slate-500 opacity-50 cursor-not-allowed'
+                ? 'text-slate-300 hover:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/40'
+                : 'text-slate-600 opacity-60 cursor-not-allowed'
             }`}
+            aria-label="Download session transcript"
           >
-            <Download size={14} />
-            <span className="hidden sm:inline">Download</span>
-            <span className="sm:hidden">DL</span>
+            <Download size={16} />
           </button>
         )
       : null;
 
+  const renderActionButtons =
+    !hideActionButtons &&
+    (onPublishSession ||
+      onEvaluateSession ||
+      (showImproveAgentButton && !isDefaultAgent && onRequestAgentImprovement));
+
   return (
     <div className="px-4 py-3 sm:px-6 sm:py-4 border-b border-slate-700 flex-shrink-0">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2 min-w-0">
             <h2 className="text-lg font-semibold text-white truncate">{session.title}</h2>
             {renderDownloadButton}
           </div>
-          <div className="mt-1 text-xs text-slate-500 flex flex-wrap items-center gap-2">
-            <span>{formatTimestamp(session.startTime)}</span>
-          </div>
-          <div className="flex items-center gap-2 mt-2 text-xs sm:text-sm text-slate-400 flex-wrap">
-            {inlineInfo.map((item, index) => (
-              <Fragment key={index}>{item}</Fragment>
-            ))}
-          </div>
+          {renderActionButtons ? (
+            <div className="flex items-center gap-2 ml-auto">
+              {onPublishSession ? (
+                <GradientButton
+                  onClick={onPublishSession}
+                  disabled={publishDisabled || publishLoading}
+                  variant="primary"
+                  size="md"
+                  className="py-2.5 px-4"
+                >
+                  {publishLoading ? 'Opening…' : 'Publish'}
+                </GradientButton>
+              ) : null}
+              {onEvaluateSession ? (
+                <GradientButton
+                  onClick={onEvaluateSession}
+                  disabled={evaluateDisabled || evaluateLoading}
+                  variant="secondary"
+                  size="md"
+                  className="py-2.5 px-4"
+                >
+                  {evaluateLoading ? 'Evaluating…' : 'Evaluate'}
+                </GradientButton>
+              ) : showImproveAgentButton && !isDefaultAgent && onRequestAgentImprovement ? (
+                <GradientButton
+                  onClick={() => {
+                    void Promise.resolve(
+                      onRequestAgentImprovement({
+                        additionalNotes: '',
+                        startDirectory: defaultImproveStartDirectory || null,
+                      })
+                    ).catch(() => undefined);
+                  }}
+                  variant="secondary"
+                  size="md"
+                  className="py-2.5 px-4"
+                >
+                  Enhance
+                </GradientButton>
+              ) : null}
+            </div>
+          ) : null}
         </div>
-        {showPrimaryActions ? (
-          <div className="flex w-full flex-col gap-3 lg:w-80 lg:flex-shrink-0 lg:items-end lg:max-w-[26%]">
-            {!hideActionButtons ? (
-              <div className="flex justify-end gap-2 flex-wrap">
-                {onPublishSession ? (
-                  <GradientButton
-                    onClick={onPublishSession}
-                    disabled={publishDisabled || publishLoading}
-                    variant="primary"
-                    size="sm"
-                    className="min-w-[110px]"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <Share2 size={16} className={publishLoading ? 'animate-pulse' : ''} />
-                      <span>{publishLoading ? 'Opening…' : 'Publish'}</span>
-                    </span>
-                  </GradientButton>
-                ) : null}
-                {onEvaluateSession ? (
-                  <GradientButton
-                    onClick={onEvaluateSession}
-                    disabled={evaluateDisabled || evaluateLoading}
-                    variant="secondary"
-                    size="sm"
-                    className="min-w-[110px]"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <ClipboardList size={16} className={evaluateLoading ? 'animate-pulse' : ''} />
-                      <span>{evaluateLoading ? 'Evaluating…' : 'Evaluate'}</span>
-                    </span>
-                  </GradientButton>
-                ) : showImproveAgentButton && !isDefaultAgent && onRequestAgentImprovement ? (
-                  <GradientButton
-                    onClick={() => {
-                      void Promise.resolve(
-                        onRequestAgentImprovement({
-                          additionalNotes: '',
-                          startDirectory: defaultImproveStartDirectory || null,
-                        })
-                      ).catch(() => undefined);
-                    }}
-                    variant="secondary"
-                    size="sm"
-                    className="min-w-[110px]"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <Sparkles size={16} />
-                      <span>Enhance</span>
-                    </span>
-                  </GradientButton>
-                ) : null}
-              </div>
-            ) : null}
-            {enhancementSummary ? (
-              <EnhancementSummaryCard
-                title={enhancementSummary.title ?? 'Enhancing Agent'}
-                name={enhancementSummary.name}
-                version={enhancementSummary.version}
-                description={enhancementSummary.description}
-                updatedAt={enhancementSummary.updatedAt}
-                recentVersion={enhancementSummary.recentVersion}
-                recentUpdateAt={enhancementSummary.recentUpdateAt}
-                className="w-full"
-              />
-            ) : null}
-          </div>
-        ) : null}
+        <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
+          <span>{formatTimestamp(session.startTime)}</span>
+        </div>
+        <div className="flex items-center gap-2 text-xs sm:text-sm text-slate-400 flex-wrap">
+          {inlineInfo.map(({ key, node }, index) => (
+            <Fragment key={key}>
+              {index > 0 ? <span className="text-slate-600">•</span> : null}
+              {node}
+            </Fragment>
+          ))}
+        </div>
       </div>
+      {enhancementSummary ? (
+        <div className="mt-3">
+          <EnhancementSummaryCard
+            title={enhancementSummary.title ?? 'Enhancing Agent'}
+            name={enhancementSummary.name}
+            version={enhancementSummary.version}
+            description={enhancementSummary.description}
+            updatedAt={enhancementSummary.updatedAt}
+            recentVersion={enhancementSummary.recentVersion}
+            recentUpdateAt={enhancementSummary.recentUpdateAt}
+            className="w-full"
+          />
+        </div>
+      ) : null}
     </div>
   );
 }

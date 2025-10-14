@@ -48,9 +48,27 @@ type EvaluationEntry = {
   subscores?: Record<string, any>;
   sessionId?: string;
   agentId?: string;
+  promptSetId?: string | null;
+  promptId?: string | null;
+  promptText?: string | null;
 };
 
 const TRY_AGAIN_MESSAGE = 'Try again';
+
+interface PromptSetPrompt {
+  id: string;
+  phrase: string;
+  description?: string | null;
+}
+
+interface PromptSet {
+  id: string;
+  name: string;
+  description?: string | null;
+  prompts: PromptSetPrompt[];
+  metadata?: Record<string, any>;
+  updatedAt?: string | null;
+}
 
 export function AgentEvaluation({
   agent,
@@ -518,6 +536,40 @@ export function AgentEvaluation({
 
   const hasEvaluationEntries = evaluationEntries.length > 0;
 
+  const handleRunEvaluations = useCallback(() => {
+    if (!agent) {
+      return;
+    }
+
+    const examplePhrases = Array.isArray(agent.examplePhrases)
+      ? agent.examplePhrases
+          .map(phrase =>
+            typeof phrase === 'string' ? phrase.trim() : (phrase?.phrase || '').trim()
+          )
+          .filter(Boolean)
+      : [];
+
+    const phrasesSection =
+      examplePhrases.length > 0
+        ? examplePhrases.map((phrase, index) => `${index + 1}. ${phrase}`).join('\n')
+        : 'No example phrases were provided. If necessary, identify representative tasks before testing.';
+
+    const promptSegments = [
+      `You are the Agent Evaluator. Run a comprehensive quality evaluation for the agent "${agent.name}" (ID: ${agent.id}).`,
+      'For each example phrase below:\n- Use the `test_agent` tool to execute the agent with that phrase.\n- Wait 45–60 seconds for the run to complete and logs to flush.\n- Inspect the resulting session with `view_session`, capturing tool usage, errors, and responses.',
+      `Example phrases:\n${phrasesSection}`,
+      'While reviewing the runs, note:\n- Tool executions that failed or produced incorrect output.\n- Missing guardrails or risky behavior.\n- Latency, reasoning gaps, or other regressions.\n- Additional edge cases worth testing.',
+      'After completing all runs, submit a consolidated evaluation with `submit_evaluation` that includes:\n- An overall score (0-100) with justification.\n- Specific feedback on failures and opportunities.\n- Recommendations for next steps or follow-up tests.',
+    ];
+
+    const provider = resolveRetryProvider();
+    setRunEvaluationsDialog({
+      isOpen: true,
+      prompt: promptSegments.join('\n\n'),
+      provider,
+    });
+  }, [agent, resolveRetryProvider]);
+
   const evaluationToolsCard = (
     <DetailSectionCard
       title="Evaluation Tools"
@@ -527,30 +579,41 @@ export function AgentEvaluation({
         <p className="text-sm text-neutral-600 dark:text-neutral-300">
           {EVALUATION_TOGGLE_DESCRIPTION}
         </p>
-        <div className="flex items-center gap-3">
-          <span className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-            {evaluationToolsEnabled ? 'Enabled' : 'Disabled'}
-          </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={evaluationToolsEnabled}
-            aria-label="Toggle Submit Evaluation tools"
-            disabled={evaluationToggleDisabled}
-            onClick={() => {
-              if (evaluationToggleDisabled) return;
-              onEvaluationToolsToggle(!evaluationToolsEnabled);
-            }}
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
-              evaluationToolsEnabled ? 'bg-emerald-500' : 'bg-neutral-300 dark:bg-neutral-700'
-            } ${evaluationToggleDisabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
+        <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:gap-3">
+          <GradientButton
+            onClick={handleRunEvaluations}
+            disabled={Boolean(runEvaluationsDialog?.isOpen)}
+            variant="secondary"
+            size="sm"
+            className="justify-center"
           >
-            <span
-              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-                evaluationToolsEnabled ? 'translate-x-5' : 'translate-x-1'
-              }`}
-            />
-          </button>
+            Run Evaluations
+          </GradientButton>
+          <div className="flex items-center gap-3">
+            <span className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              {evaluationToolsEnabled ? 'Enabled' : 'Disabled'}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={evaluationToolsEnabled}
+              aria-label="Toggle Submit Evaluation tools"
+              disabled={evaluationToggleDisabled}
+              onClick={() => {
+                if (evaluationToggleDisabled) return;
+                onEvaluationToolsToggle(!evaluationToolsEnabled);
+              }}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
+                evaluationToolsEnabled ? 'bg-emerald-500' : 'bg-neutral-300 dark:bg-neutral-700'
+              } ${evaluationToggleDisabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
+            >
+              <span
+                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                  evaluationToolsEnabled ? 'translate-x-5' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
         </div>
       </div>
       {evaluationToggleDisabled && (
@@ -1088,6 +1151,20 @@ export function AgentEvaluation({
           shouldPrefillInitialMessage={false}
         />
       )}
+      {runEvaluationsDialog?.isOpen ? (
+        <AgentSessionDialog
+          key="run-evaluations-dialog"
+          isOpen={runEvaluationsDialog.isOpen}
+          onClose={() => setRunEvaluationsDialog(null)}
+          agentId="agent-evaluator"
+          provider={runEvaluationsDialog.provider}
+          initialMessage={runEvaluationsDialog.prompt}
+          autoLaunch
+          shouldPrefillInitialMessage={true}
+          messagePlaceholder="Running automated evaluations for this agent."
+          showImproveAgentButton={false}
+        />
+      ) : null}
     </>
   );
 

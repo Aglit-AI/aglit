@@ -1,4 +1,5 @@
 import type { AgentId } from './message-types';
+import type { ToolId } from './generated/tool-ids';
 
 export type TaskId = string & { readonly __brand: unique symbol };
 
@@ -18,13 +19,22 @@ export interface TimeBasedTrigger {
 
 export type TaskTrigger = TimeBasedTrigger;
 
-export type TaskActionType = 'ask-llm';
+export const DEFAULT_WORKFLOW_CONTEXT_ENV = 'AGLIT_WORKFLOW_CONTEXT';
+
+export type TaskActionType = 'ask-llm' | 'call-tool' | 'condition';
 
 export interface TaskActionNodeBase {
   id: string;
   type: TaskActionType;
   label?: string;
   description?: string;
+}
+
+export interface TaskScriptConfig {
+  language: 'javascript' | 'typescript' | 'python' | 'bash';
+  source: string;
+  environmentVariable?: string;
+  timeoutMs?: number;
 }
 
 export interface AskLLMActionConfig {
@@ -39,11 +49,40 @@ export interface AskLLMActionNode extends TaskActionNodeBase {
   config: AskLLMActionConfig;
 }
 
-export type TaskActionNode = AskLLMActionNode;
+export interface ToolActionConfig {
+  toolId: ToolId | string;
+  arguments?: Record<string, unknown>;
+  resultKey?: string;
+  injectWorkflowContext?: boolean;
+  contextEnvironmentVariable?: string;
+  stopOnError?: boolean;
+  timeoutMs?: number;
+  metadata?: Record<string, unknown>;
+}
+
+export interface ToolActionNode extends TaskActionNodeBase {
+  type: 'call-tool';
+  config: ToolActionConfig;
+}
+
+export interface ConditionActionConfig {
+  script: TaskScriptConfig;
+  expectedResult?: 'boolean';
+  contextEnvironmentVariable?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface ConditionActionNode extends TaskActionNodeBase {
+  type: 'condition';
+  config: ConditionActionConfig;
+}
+
+export type TaskActionNode = AskLLMActionNode | ToolActionNode | ConditionActionNode;
 
 export interface TaskSequenceEdge {
   from: string;
   to: string;
+  conditionOutcome?: 'true' | 'false' | 'default';
 }
 
 export interface TaskSequenceGraph {

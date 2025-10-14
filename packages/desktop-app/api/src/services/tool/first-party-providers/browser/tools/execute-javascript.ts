@@ -1,10 +1,13 @@
 import { CallToolResult } from '@aglit-ai/types';
+import { inject, injectable } from 'tsyringe';
+
 import { BrowserService } from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 
+@injectable()
 export class ExecuteJavaScriptTool extends BaseBrowserTool {
-  constructor(browserService: BrowserService) {
+  constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
