@@ -25,7 +25,9 @@ export interface TimeBasedTrigger {
 
 export type TaskTrigger = TimeBasedTrigger;
 
-export type TaskActionType = 'ask-llm';
+export const DEFAULT_WORKFLOW_CONTEXT_ENV = 'AGLIT_WORKFLOW_CONTEXT';
+
+export type TaskActionType = 'ask-llm' | 'call-tool' | 'condition';
 
 export interface TaskActionNodeBase {
   /** Stable identifier for the node inside the sequence graph. */
@@ -39,6 +41,17 @@ export interface TaskActionNodeBase {
 }
 
 export type TaskHandoffStrategy = 'create-chat' | 'append-to-chat';
+
+export interface TaskScriptConfig {
+  /** Language runtime the automation runner should execute. */
+  language: 'javascript' | 'typescript' | 'python' | 'bash';
+  /** Source code to execute. Must evaluate to the expected result for the node. */
+  source: string;
+  /** Environment variable name containing the serialized workflow context. */
+  environmentVariable?: string;
+  /** Optional timeout in milliseconds for the script. */
+  timeoutMs?: number;
+}
 
 export interface AskLLMActionConfig {
   /** Agent that will receive the prompt when the task executes. */
@@ -56,13 +69,55 @@ export interface AskLLMActionNode extends TaskActionNodeBase {
   config: AskLLMActionConfig;
 }
 
-export type TaskActionNode = AskLLMActionNode;
+export interface ToolActionConfig {
+  /** Tool identifier to invoke. */
+  toolId: string;
+  /** Arguments forwarded to the tool. */
+  arguments?: Record<string, unknown>;
+  /** Key used to store the tool result inside the workflow context. */
+  resultKey?: string;
+  /** Whether to expose the workflow context as an environment variable when invoking. */
+  injectWorkflowContext?: boolean;
+  /** Environment variable name for the workflow context (defaults to AGLIT_WORKFLOW_CONTEXT). */
+  contextEnvironmentVariable?: string;
+  /** When true the workflow should halt on tool errors, otherwise continue. */
+  stopOnError?: boolean;
+  /** Optional timeout in milliseconds for the tool invocation. */
+  timeoutMs?: number;
+  /** Extensible metadata blob for runner-specific hints. */
+  metadata?: Record<string, unknown>;
+}
+
+export interface ToolActionNode extends TaskActionNodeBase {
+  type: 'call-tool';
+  config: ToolActionConfig;
+}
+
+export interface ConditionActionConfig {
+  /** Script definition evaluated to determine branch selection. Must return a boolean. */
+  script: TaskScriptConfig;
+  /** Expected return type (currently always boolean). */
+  expectedResult?: 'boolean';
+  /** Environment variable name containing the workflow context JSON. */
+  contextEnvironmentVariable?: string;
+  /** Extensible metadata blob for runner-specific hints. */
+  metadata?: Record<string, unknown>;
+}
+
+export interface ConditionActionNode extends TaskActionNodeBase {
+  type: 'condition';
+  config: ConditionActionConfig;
+}
+
+export type TaskActionNode = AskLLMActionNode | ToolActionNode | ConditionActionNode;
 
 export interface TaskSequenceEdge {
   /** Source node id. */
   from: string;
   /** Destination node id. */
   to: string;
+  /** Optional outcome hint for condition branches. */
+  conditionOutcome?: 'true' | 'false' | 'default';
 }
 
 export interface TaskSequenceGraph {
