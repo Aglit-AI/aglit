@@ -32,7 +32,7 @@ export function HomePage() {
   }, []);
 
   return (
-    <div className="home-page relative flex min-h-screen flex-col bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 overflow-hidden">
+    <div className="home-page safe-area-container relative flex flex-col bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 overflow-hidden">
       {/* Epic animated mesh background */}
       <div className="absolute inset-0 overflow-hidden">
         {/* Large animated orbs */}
@@ -248,7 +248,7 @@ export function HomePage() {
         <div className="mx-auto max-w-7xl px-6">
           <div className="home-page__footer flex flex-wrap items-center justify-between gap-2 sm:gap-4">
             <p className="text-sm text-blue-200/60 font-medium">
-              © {new Date().getFullYear()} Aglit AI Inc. All rights reserved.
+              © {new Date().getFullYear()} Aglit AI
             </p>
             <div className="flex items-center gap-2 sm:gap-4">
               <button

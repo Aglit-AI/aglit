@@ -255,6 +255,14 @@ async function main() {
     watchers.push(runCommandBackground('npm', ['run', 'dev:web', '--workspace=@aglit-ai/desktop-app'], ROOT_DIR, 'DESKTOP-UI'));
     watchers.push(
       runCommandBackground(
+        'npm',
+        ['run', 'dev:public-chat', '--workspace=@aglit-ai/desktop-app'],
+        ROOT_DIR,
+        'PUBLIC-CHAT-BUILD'
+      )
+    );
+    watchers.push(
+      runCommandBackground(
         'npx',
         ['--yes', 'tsc', '-p', './cli/tsconfig.json', '--watch'],
         DESKTOP_APP_DIR,

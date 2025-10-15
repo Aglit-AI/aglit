@@ -414,9 +414,6 @@ export function SessionViewerDialog({
     container?: SecurityProfileSummary;
   }>({});
 
-  if (!isOpen) {
-    return null;
-  }
   const agents = useAgentStore(state => state.agents);
 
   // Audio recording
@@ -1333,24 +1330,50 @@ export function SessionViewerDialog({
     }
   }, [exportJson, session]);
 
+  if (!isOpen) {
+    return null;
+  }
+
   const showSidebar = !inlineMode;
+  const sidebarHasContent = showSidebar && (liveStreamScreens.length > 0 || shouldShowLiveTestPanel);
   const headerVariantToUse = headerVariant ?? (inlineMode ? 'compact' : 'default');
   const effectiveHideActionButtons = hideActionButtons || headerVariantToUse === 'compact';
+  const inlineModeWithoutStreams = inlineMode && liveStreamScreens.length === 0;
+
+  const mainWrapperClass = (() => {
+    if (showSidebar) {
+      return sidebarHasContent
+        ? 'flex min-h-0 w-full transition-all duration-300 lg:w-[82%] lg:min-w-0 lg:max-w-[calc(0.82*98vw)]'
+        : 'flex min-h-0 w-full transition-all duration-300 lg:w-full lg:max-w-6xl lg:mx-auto';
+    }
+    if (inlineModeWithoutStreams) {
+      return 'flex min-h-0 w-full justify-center px-1 sm:px-3 transition-all duration-300';
+    }
+    return 'flex min-h-0 w-full transition-all duration-300';
+  })();
+
+  const mainPanelFlexClass = (() => {
+    if (showSidebar) {
+      return sidebarHasContent ? 'flex-1' : 'flex-none w-full max-w-6xl mx-auto';
+    }
+    if (inlineModeWithoutStreams) {
+      return 'flex-none w-full max-w-6xl mx-auto';
+    }
+    return 'flex-1';
+  })();
 
   const viewerLayout = (
     <div
-      className={`flex h-full w-full flex-col gap-3 overflow-y-auto ${
-        showSidebar ? 'lg:flex-row lg:items-stretch lg:justify-center lg:overflow-hidden' : ''
+      className={`flex h-full w-full flex-col gap-3 overflow-y-auto transition-all duration-300 ${
+        showSidebar ? 'lg:flex-row lg:items-stretch lg:overflow-hidden' : ''
+      } ${!sidebarHasContent && showSidebar ? 'lg:justify-center' : ''} ${
+        inlineModeWithoutStreams ? 'items-center justify-center' : ''
       }`}
     >
-      <div
-        className={
-          showSidebar
-            ? 'flex w-full min-h-0 lg:w-[82%] lg:min-w-0 lg:max-w-[calc(0.82*98vw)]'
-            : 'flex w-full min-h-0'
-        }
-      >
-        <div className="rounded-2xl border border-slate-700 bg-slate-900/90 shadow-2xl flex flex-1 min-h-0 flex-col overflow-hidden">
+      <div className={mainWrapperClass}>
+        <div
+          className={`rounded-2xl border border-slate-700 bg-slate-900/90 shadow-2xl flex min-h-0 flex-col overflow-hidden transition-all duration-300 ${mainPanelFlexClass}`}
+        >
           <SessionViewerHeader
             session={session}
             providerLabel={providerLabel}
@@ -1487,6 +1510,7 @@ export function SessionViewerDialog({
           currentSessionId={currentSessionId}
           onNavigateToSession={onNavigateToSession}
           onClose={onClose}
+          isVisible={sidebarHasContent}
         />
       ) : null}
       {!showSidebar && liveStreamScreens.length > 0 ? (
@@ -1520,8 +1544,9 @@ export function SessionViewerDialog({
 
   const modalContainerClass =
     'relative w-[98vw] max-w-7xl h-[80vh] max-h-[80vh] overflow-hidden rounded-2xl';
-  const inlineContainerClass =
-    'relative mx-auto h-full w-full max-w-7xl overflow-hidden rounded-2xl';
+  const inlineContainerClass = inlineModeWithoutStreams
+    ? 'relative mx-auto h-full w-full max-w-4xl overflow-hidden rounded-2xl'
+    : 'relative mx-auto h-full w-full max-w-7xl overflow-hidden rounded-2xl';
 
   const viewerContainer = (
     <div className={inlineMode ? inlineContainerClass : modalContainerClass}>{viewerLayout}</div>
@@ -1541,11 +1566,11 @@ export function SessionViewerDialog({
     </div>
   );
 
-  const inlineContent = (
-    <div className="flex h-full w-full items-stretch justify-center bg-transparent p-2 sm:p-4">
-      {viewerContainer}
-    </div>
-  );
+  const inlineContentClass = inlineModeWithoutStreams
+    ? 'flex h-full w-full items-center justify-center bg-transparent px-2 py-4 sm:px-4'
+    : 'flex h-full w-full items-stretch justify-center bg-transparent p-2 sm:p-4';
+
+  const inlineContent = <div className={inlineContentClass}>{viewerContainer}</div>;
 
   const viewerContent = inlineMode ? inlineContent : modalContent;
 
