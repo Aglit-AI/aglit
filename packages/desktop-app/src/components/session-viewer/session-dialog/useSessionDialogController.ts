@@ -553,6 +553,7 @@ export function useSessionDialogController({
   streamPreferencesOverride,
   agentConfigOverride = null,
   hideToolEvents = false,
+  sessionApiConfig,
 }: ControllerConfig): SessionDialogController {
   const [message, setMessage] = useState(() =>
     shouldPrefillInitialMessage ? initialMessage ?? '' : ''
@@ -600,6 +601,131 @@ export function useSessionDialogController({
   }, [streamPreferencesOverride]);
 
   const agents = useAgentStore(state => state.agents);
+
+  const resolveInitSessionPath = useCallback(
+    (targetAgentId: string | null | undefined, providerParam: Provider) => {
+      const buildOverride = sessionApiConfig?.buildInitSessionPath;
+      if (buildOverride) {
+        try {
+          const overridePath = buildOverride(targetAgentId ?? null, providerParam);
+          if (typeof overridePath === 'string' && overridePath.trim().length > 0) {
+            return overridePath.trim();
+          }
+        } catch (error) {
+          console.warn('⚠️ Failed to resolve custom init session path:', error);
+        }
+      }
+      if (!targetAgentId) {
+        return null;
+      }
+      return `/agents/${encodeURIComponent(targetAgentId)}/sessions/init`;
+    },
+    [sessionApiConfig]
+  );
+
+  const resolveGetSessionPath = useCallback(
+    (targetSessionId: string, targetAgentId: string | null | undefined) => {
+      if (!targetSessionId) {
+        return null;
+      }
+      const builder = sessionApiConfig?.buildGetSessionPath;
+      if (builder) {
+        try {
+          const overridePath = builder(targetSessionId, targetAgentId ?? null);
+          if (overridePath && overridePath.trim().length > 0) {
+            return overridePath;
+          }
+        } catch (error) {
+          console.warn('⚠️ Failed to resolve custom get session path:', error);
+        }
+      }
+      const encodedSessionId = encodeURIComponent(targetSessionId);
+      const basePath = `/sessions/${encodedSessionId}`;
+      if (!targetAgentId) {
+        return basePath;
+      }
+      const separator = basePath.includes('?') ? '&' : '?';
+      return `${basePath}${separator}agentId=${encodeURIComponent(targetAgentId)}`;
+    },
+    [sessionApiConfig]
+  );
+
+  const hydrateSession = useCallback(
+    async (targetSessionId: string, { force }: { force?: boolean } = {}) => {
+      if (!targetSessionId) {
+        return;
+      }
+      if (!force && hydratedSessionsRef.current.has(targetSessionId)) {
+        return;
+      }
+      const sessionPath = resolveGetSessionPath(targetSessionId, agentId);
+      if (!sessionPath) {
+        return;
+      }
+      hydratedSessionsRef.current.add(targetSessionId);
+      try {
+        const result = await api.call<{
+          success: boolean;
+          conversation: SessionConversation;
+        }>({
+          method: 'GET',
+          path: sessionPath,
+        });
+        if (result.success && result.conversation) {
+          setCurrentSession(dedupeSessionToolExecutions(result.conversation));
+        }
+      } catch (error) {
+        console.warn('⚠️ Failed to hydrate session history:', error);
+      }
+    },
+    [agentId, resolveGetSessionPath]
+  );
+
+  const resolveApproveToolPath = useCallback(
+    (toolExecutionId: string, targetAgentId: string | null | undefined) => {
+      if (!toolExecutionId || !targetAgentId) {
+        return null;
+      }
+      const builder = sessionApiConfig?.buildApproveToolPath;
+      if (builder) {
+        try {
+          const overridePath = builder(toolExecutionId, targetAgentId);
+          if (overridePath && overridePath.trim().length > 0) {
+            return overridePath;
+          }
+        } catch (error) {
+          console.warn('⚠️ Failed to resolve custom approve tool path:', error);
+        }
+      }
+      return `/agents/${encodeURIComponent(targetAgentId)}/tools/approval/${encodeURIComponent(
+        toolExecutionId
+      )}/approve`;
+    },
+    [sessionApiConfig]
+  );
+
+  const resolveRejectToolPath = useCallback(
+    (toolExecutionId: string, targetAgentId: string | null | undefined) => {
+      if (!toolExecutionId || !targetAgentId) {
+        return null;
+      }
+      const builder = sessionApiConfig?.buildRejectToolPath;
+      if (builder) {
+        try {
+          const overridePath = builder(toolExecutionId, targetAgentId);
+          if (overridePath && overridePath.trim().length > 0) {
+            return overridePath;
+          }
+        } catch (error) {
+          console.warn('⚠️ Failed to resolve custom reject tool path:', error);
+        }
+      }
+      return `/agents/${encodeURIComponent(targetAgentId)}/tools/approval/${encodeURIComponent(
+        toolExecutionId
+      )}/reject`;
+    },
+    [sessionApiConfig]
+  );
 
   const resolvedAgent = useMemo<SessionAgentSummary | null>(() => {
     if (agentConfigOverride) {
@@ -684,36 +810,21 @@ export function useSessionDialogController({
 
     const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
     const hasTools = (currentSession?.toolExecutions?.length ?? 0) > 0;
-    const alreadyHydrated = hydratedSessionsRef.current.has(targetSessionId);
-
     if (hasMessages || hasTools) {
       hydratedSessionsRef.current.add(targetSessionId);
       return;
     }
 
-    if (alreadyHydrated) {
-      return;
-    }
-
-    hydratedSessionsRef.current.add(targetSessionId);
-
-    void (async () => {
-      try {
-        const result = await api.call<{
-          success: boolean;
-          conversation: SessionConversation;
-        }>({
-          method: 'GET',
-          path: `/sessions/${targetSessionId}?agentId=${agentId}`,
-        });
-        if (result.success && result.conversation) {
-          setCurrentSession(dedupeSessionToolExecutions(result.conversation));
-        }
-      } catch (error) {
-        console.warn('⚠️ Failed to hydrate session history:', error);
-      }
-    })();
-  }, [agentId, currentSession?.messages?.length, currentSession?.toolExecutions?.length, initialSession?.id, isOpen, sessionId]);
+    void hydrateSession(targetSessionId);
+  }, [
+    agentId,
+    currentSession?.messages?.length,
+    currentSession?.toolExecutions?.length,
+    hydrateSession,
+    initialSession?.id,
+    isOpen,
+    sessionId,
+  ]);
 
   const resetAndClose = useCallback(() => {
     if (loading && abortControllerRef.current) {
@@ -738,9 +849,13 @@ export function useSessionDialogController({
         setPendingToolApproval(prev =>
           prev && prev.id === toolExecutionId ? { ...prev, status: 'approved' } : prev
         );
+        const path = resolveApproveToolPath(toolExecutionId, agentId);
+        if (!path) {
+          throw new Error('Unable to resolve approval endpoint');
+        }
         await api.call({
           method: 'POST',
-          path: `/agents/${agentId}/tools/approval/${toolExecutionId}/approve`,
+          path,
         });
         setPendingToolApproval(null);
         info('Tool approved. Waiting for results…');
@@ -752,7 +867,7 @@ export function useSessionDialogController({
         );
       }
     },
-    [agentId, info, pendingToolApproval, showError]
+    [agentId, info, pendingToolApproval, resolveApproveToolPath, showError]
   );
 
   const handleRejectTool = useCallback(
@@ -760,9 +875,13 @@ export function useSessionDialogController({
       if (!pendingToolApproval) return;
       try {
         setPendingToolApproval(null);
+        const path = resolveRejectToolPath(toolExecutionId, agentId);
+        if (!path) {
+          throw new Error('Unable to resolve rejection endpoint');
+        }
         await api.call({
           method: 'POST',
-          path: `/agents/${agentId}/tools/approval/${toolExecutionId}/reject`,
+          path,
           body: { reason: 'User rejected the request.' },
         });
         info('Tool rejected. You can continue with a follow-up message.');
@@ -771,7 +890,7 @@ export function useSessionDialogController({
         showError('Unable to reject tool. Please try again.');
       }
     },
-    [agentId, info, pendingToolApproval, showError]
+    [agentId, info, pendingToolApproval, resolveRejectToolPath, showError]
   );
 
   const updateSessionMessages = useCallback(
@@ -1046,6 +1165,10 @@ export function useSessionDialogController({
 
       if (!resolvedSessionId) {
         try {
+          const initPath = resolveInitSessionPath(agentId, provider);
+          if (!initPath) {
+            throw new Error('Unable to resolve session initialisation endpoint');
+          }
           const init = await api.call<{
             success: boolean;
             sessionId?: string;
@@ -1053,7 +1176,7 @@ export function useSessionDialogController({
             model?: string | null;
           }>({
             method: 'POST',
-            path: `/agents/${agentId}/sessions/init`,
+            path: initPath,
             body: { provider },
           });
 
@@ -1181,6 +1304,7 @@ export function useSessionDialogController({
           },
           onEvent: processEventWrapper,
         });
+        await hydrateSession(resolvedSessionId, { force: true });
       } catch (error) {
         handleError(error);
       } finally {
@@ -1199,6 +1323,7 @@ export function useSessionDialogController({
       currentSession,
       markSessionActive,
       markSessionComplete,
+      hydrateSession,
       processStreamEvent,
       provider,
       sessionId,
@@ -1207,6 +1332,7 @@ export function useSessionDialogController({
       streamPreferences.desktop,
       streamPreferences.terminal,
       onAutoLaunchComplete,
+      resolveInitSessionPath,
     ]
   );
 
