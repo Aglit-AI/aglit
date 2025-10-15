@@ -1503,21 +1503,6 @@ export function SessionViewerDialog({
               </div>
             )}
 
-            {inlineMode && examplePhrases && examplePhrases.length > 0 ? (
-              <div className="mb-3 flex gap-2 overflow-x-auto pb-1 pr-1 [scrollbar-color:#38bdf8_transparent]">
-                {examplePhrases.map((phrase, index) => (
-                  <button
-                    key={`${phrase}-${index}`}
-                    type="button"
-                    onClick={() => handleExamplePhraseSelect(phrase)}
-                    className="flex-shrink-0 rounded-full border border-sky-400/40 bg-slate-800/70 px-3 py-1 text-xs font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-700/70"
-                  >
-                    “{phrase}”
-                  </button>
-                ))}
-              </div>
-            ) : null}
-
             {session ? (
               <div className="flex-1 min-h-0 flex flex-col">
                 <SessionViewerTimeline
