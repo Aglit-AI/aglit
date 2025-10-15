@@ -14,14 +14,13 @@ import {
   Copy,
   Globe,
   MessageCircle,
-  MessageSquare,
   Plus,
   Search,
   Settings,
   Shield,
   Sparkles,
   Trash2,
-  Wrench,
+  Wrench
 } from 'lucide-react';
 
 import { GradientButton } from '../../components/GradientButton';
@@ -61,7 +60,7 @@ import { generateDefaultAgentName } from '../../utils/agentName';
 import { createBuildAction } from '../../utils/buildAction';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
-import { AgentEvaluation } from './components/tabs/AgentEvaluation';
+import { AgentEvaluation } from './components/tabs/AgentEvaluationTab';
 import { ChatTab } from './components/tabs/ChatTab';
 import { ConnectorsTab } from './components/tabs/ConnectorsTab';
 import { DetailsTab } from './components/tabs/DetailsTab';
@@ -1828,17 +1827,17 @@ export function AgentsPage() {
         icon: <Clock size={16} />,
         component: VersionsTabContent,
       },
-      {
-        id: 'evaluations',
-        label: 'Evaluations',
-        icon: <MessageSquare size={16} />,
-        component: EvaluationTabContent,
-        additionalProps: {
-          evaluationToolsEnabled,
-          onEvaluationToolsToggle: handleEvaluationToolsToggle,
-          evaluationToggleDisabled: current?.isDefault ?? false,
-        },
-      },
+      // {
+      //   id: 'evaluations',
+      //   label: 'Evaluations',
+      //   icon: <MessageSquare size={16} />,
+      //   component: EvaluationTabContent,
+      //   additionalProps: {
+      //     evaluationToolsEnabled,
+      //     onEvaluationToolsToggle: handleEvaluationToolsToggle,
+      //     evaluationToggleDisabled: current?.isDefault ?? false,
+      //   },
+      // },
     ],
     [
       detailsFormData,
