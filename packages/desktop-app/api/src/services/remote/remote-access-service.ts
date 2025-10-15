@@ -34,7 +34,7 @@ export class RegistrationError extends Error {
 }
 
 export interface ChatStreamPreferences {
-  showDesktopStream: boolean;
+  showBrowserStream: boolean;
   showTerminalStream: boolean;
 }
 
@@ -46,10 +46,13 @@ export interface PersistedStreamSnapshot {
   format?: 'plain' | 'ansi' | 'markdown';
   label?: string | null;
   updatedAt?: number | null;
+  sessionId?: string | null;
+  metadata?: Record<string, any> | null;
 }
 
 export interface RemoteAccessChatConfig {
   preferences: ChatStreamPreferences;
+  requireApiKey: boolean;
   lastBrowserSnapshot: PersistedStreamSnapshot | null;
   lastTerminalSnapshot: PersistedStreamSnapshot | null;
   updatedAt: string;
@@ -78,6 +81,7 @@ export interface RemoteAccessMapping {
   chatStreamPreferences?: ChatStreamPreferences;
   lastBrowserSnapshot?: PersistedStreamSnapshot | null;
   lastTerminalSnapshot?: PersistedStreamSnapshot | null;
+  requireApiKey?: boolean;
 }
 
 export interface AgentRouterInfo {
@@ -215,7 +219,7 @@ export class RemoteAccessService extends EventEmitter {
 
   private getDefaultChatStreamPreferences(): ChatStreamPreferences {
     return {
-      showDesktopStream: true,
+      showBrowserStream: true,
       showTerminalStream: true,
     };
   }
@@ -227,11 +231,18 @@ export class RemoteAccessService extends EventEmitter {
     if (!preferences) {
       return defaults;
     }
+    const legacyDesktopFlag =
+      typeof (preferences as any)?.showDesktopStream === 'boolean'
+        ? (preferences as any).showDesktopStream
+        : undefined;
+
     return {
-      showDesktopStream:
-        typeof preferences.showDesktopStream === 'boolean'
-          ? preferences.showDesktopStream
-          : defaults.showDesktopStream,
+      showBrowserStream:
+        typeof preferences.showBrowserStream === 'boolean'
+          ? preferences.showBrowserStream
+          : typeof legacyDesktopFlag === 'boolean'
+            ? legacyDesktopFlag
+            : defaults.showBrowserStream,
       showTerminalStream:
         typeof preferences.showTerminalStream === 'boolean'
           ? preferences.showTerminalStream
@@ -250,6 +261,21 @@ export class RemoteAccessService extends EventEmitter {
       return null;
     }
 
+    const normalizedMetadata =
+      snapshot.metadata && typeof snapshot.metadata === 'object'
+        ? { ...snapshot.metadata }
+        : null;
+
+    const metadataSessionId =
+      normalizedMetadata && typeof normalizedMetadata.sessionId === 'string'
+        ? normalizedMetadata.sessionId.trim()
+        : null;
+
+    const directSessionId =
+      typeof snapshot.sessionId === 'string' && snapshot.sessionId.trim().length > 0
+        ? snapshot.sessionId.trim()
+        : null;
+
     return {
       kind: snapshot.kind,
       src: snapshot.src ?? null,
@@ -261,6 +287,8 @@ export class RemoteAccessService extends EventEmitter {
         typeof snapshot.updatedAt === 'number' && Number.isFinite(snapshot.updatedAt)
           ? snapshot.updatedAt
           : Date.now(),
+      sessionId: directSessionId ?? metadataSessionId ?? null,
+      metadata: normalizedMetadata,
     };
   }
 
@@ -268,6 +296,8 @@ export class RemoteAccessService extends EventEmitter {
     mapping.chatStreamPreferences = this.normalizeChatPreferences(mapping.chatStreamPreferences);
     mapping.lastBrowserSnapshot = this.normalizePersistedSnapshot(mapping.lastBrowserSnapshot);
     mapping.lastTerminalSnapshot = this.normalizePersistedSnapshot(mapping.lastTerminalSnapshot);
+    mapping.requireApiKey =
+      typeof mapping.requireApiKey === 'boolean' ? mapping.requireApiKey : true;
     return mapping;
   }
 
@@ -276,10 +306,18 @@ export class RemoteAccessService extends EventEmitter {
     const updatedAt = normalized.updatedAt || new Date().toISOString();
     return {
       preferences: normalized.chatStreamPreferences ?? this.getDefaultChatStreamPreferences(),
+      requireApiKey: normalized.requireApiKey !== false,
       lastBrowserSnapshot: normalized.lastBrowserSnapshot ?? null,
       lastTerminalSnapshot: normalized.lastTerminalSnapshot ?? null,
       updatedAt,
     };
+  }
+
+  public async updateChatPreferences(
+    agentId: string,
+    preferences: Partial<ChatStreamPreferences>
+  ): Promise<RemoteAccessChatConfig> {
+    return this.updateChatSettings(agentId, { preferences });
   }
 
   /**
@@ -618,6 +656,9 @@ export class RemoteAccessService extends EventEmitter {
         chatStreamPreferences: this.normalizeChatPreferences(existingMapping?.chatStreamPreferences),
         lastBrowserSnapshot: this.normalizePersistedSnapshot(existingMapping?.lastBrowserSnapshot),
         lastTerminalSnapshot: this.normalizePersistedSnapshot(existingMapping?.lastTerminalSnapshot),
+        requireApiKey: typeof existingMapping?.requireApiKey === 'boolean'
+          ? existingMapping.requireApiKey
+          : true,
       };
 
       // Step 4: Add to enabled agents set (heartbeat will handle tunnel and registration)
@@ -753,27 +794,36 @@ export class RemoteAccessService extends EventEmitter {
     return this.toChatConfig(mapping);
   }
 
-  async updateChatPreferences(
+  async updateChatSettings(
     agentId: string,
-    preferences: Partial<ChatStreamPreferences>
+    updates: {
+      preferences?: Partial<ChatStreamPreferences>;
+      requireApiKey?: boolean;
+    }
   ): Promise<RemoteAccessChatConfig> {
     const mapping = await this.getRemoteAccessMapping(agentId);
     if (!mapping) {
       throw new Error(`Remote access is not configured for agent ${agentId}`);
     }
 
-    const mergedPreferences = this.normalizeChatPreferences({
-      ...mapping.chatStreamPreferences,
-      ...preferences,
-    });
+    const mergedPreferences = updates.preferences
+      ? this.normalizeChatPreferences({
+          ...mapping.chatStreamPreferences,
+          ...updates.preferences,
+        })
+      : this.normalizeChatPreferences(mapping.chatStreamPreferences);
 
     const updatedMapping: RemoteAccessMapping = {
       ...mapping,
       chatStreamPreferences: mergedPreferences,
+      requireApiKey:
+        typeof updates.requireApiKey === 'boolean'
+          ? updates.requireApiKey
+          : mapping.requireApiKey ?? true,
       updatedAt: new Date().toISOString(),
     };
 
-    if (mergedPreferences.showDesktopStream === false) {
+    if (mergedPreferences.showBrowserStream === false) {
       updatedMapping.lastBrowserSnapshot = null;
     }
     if (mergedPreferences.showTerminalStream === false) {
@@ -807,7 +857,7 @@ export class RemoteAccessService extends EventEmitter {
     };
 
     const preferences = this.normalizeChatPreferences(updatedMapping.chatStreamPreferences);
-    if (preferences.showDesktopStream === false) {
+    if (preferences.showBrowserStream === false) {
       updatedMapping.lastBrowserSnapshot = null;
     }
     if (preferences.showTerminalStream === false) {

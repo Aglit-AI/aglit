@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 
 import { Maximize2, X } from 'lucide-react';
 
@@ -39,8 +39,19 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
     onClose?.(streamKey);
   };
 
+  const [isEntering, setIsEntering] = useState(false);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setIsEntering(true));
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl">
+    <div
+      className={`relative overflow-hidden rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl transition-all duration-300 ease-out transform ${
+        isEntering ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-2 scale-[0.98]'
+      }`}
+    >
       {onClose && !isTerminal ? (
         <button
           type="button"

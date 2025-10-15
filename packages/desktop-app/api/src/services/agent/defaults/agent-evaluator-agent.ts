@@ -14,7 +14,7 @@ export const AGENT_EVALUATOR: AgentConfig = {
       safeForAutoLaunch: true,
     },
     {
-      phrase: 'Evaluate the file-explorer agent and submit detailed feedback',
+      phrase: 'Evaluate the terminal-explorer agent and submit detailed feedback',
       safeForAutoLaunch: true,
     },
   ],

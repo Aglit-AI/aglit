@@ -972,6 +972,37 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
     }
   };
 
+  const renameApiKeyHandler = async (req: any, res: any) => {
+    try {
+      const { agentId, keyId } = req.params;
+      const { name } = req.body as { name?: string };
+
+      if (!name || typeof name !== 'string' || !name.trim()) {
+        return res.status(400).json({ error: 'API key name is required' });
+      }
+
+      const agent = await agentManagementService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).json({ error: 'Agent not found' });
+      }
+
+      const updatedKey = await apiKeyService.renameApiKey(agentId, keyId, name.trim());
+
+      res.json({
+        id: updatedKey.id,
+        name: updatedKey.name,
+        createdAt: updatedKey.createdAt,
+        lastUsed: updatedKey.lastUsed,
+        key: apiKeyService.truncateApiKey(updatedKey.key),
+      });
+    } catch (error) {
+      console.error('❌ [API Keys] Rename API key error:', error);
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Failed to rename API key',
+      });
+    }
+  };
+
   const deleteApiKeyHandler = async (req: any, res: any) => {
     try {
       const { agentId, keyId } = req.params;
@@ -1380,6 +1411,11 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       path: '/:agentId/api-keys',
       method: 'POST',
       handler: createApiKeyHandler,
+    },
+    {
+      path: '/:agentId/api-keys/:keyId',
+      method: 'PUT',
+      handler: renameApiKeyHandler,
     },
     {
       path: '/:agentId/api-keys/:keyId',

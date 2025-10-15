@@ -111,6 +111,81 @@ const resolveStreamSessionId = (payload: any, fallback?: string | null): string 
   return null;
 };
 
+const extractSessionIdFromSegments = (segments: string[]): string | null => {
+  if (segments.length >= 4 && segments[0] === 'agents' && segments[2] === 'sessions') {
+    return segments[3];
+  }
+  if (segments.length >= 3 && segments[0] === 'session-assets') {
+    return segments[2];
+  }
+  if (segments.length >= 2 && segments[0] === 'sessions') {
+    return segments[1];
+  }
+  if (segments.length >= 2 && segments[0] === 'agents') {
+    const sessionsIndex = segments.indexOf('sessions');
+    if (sessionsIndex >= 0 && sessionsIndex + 1 < segments.length) {
+      return segments[sessionsIndex + 1];
+    }
+  }
+  return null;
+};
+
+const extractSessionIdFromCandidate = (candidate?: unknown): string | null => {
+  if (typeof candidate !== 'string') {
+    return null;
+  }
+
+  const trimmed = candidate.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const normalizeAndExtract = (value: string): string | null => {
+    const segments = value.split(/[\\/]/).filter(Boolean);
+    if (segments.length === 0) {
+      return null;
+    }
+    const sessionId = extractSessionIdFromSegments(segments);
+    return sessionId ? sessionId.trim() : null;
+  };
+
+  const stripSchemes = (value: string) =>
+    value
+      .replace(/^aglit-session:\/\//i, '')
+      .replace(/^session-assets:\/\//i, '')
+      .replace(/^https?:\/\/[^/]+/i, '');
+
+  if (trimmed.startsWith('~/.aglit-ai') || trimmed.startsWith('/~/.aglit-ai')) {
+    const normalized = trimmed.replace(/^\/?~\/\.aglit-ai\/?/, '');
+    const result = normalizeAndExtract(normalized);
+    if (result) {
+      return result;
+    }
+  }
+
+  if (trimmed.includes('/session-assets/')) {
+    const match = trimmed.match(/\/session-assets\/([^/]+)\/([^/]+)/i);
+    if (match && match[2]) {
+      try {
+        return decodeURIComponent(match[2]);
+      } catch {
+        return match[2];
+      }
+    }
+  }
+
+  const stripped = stripSchemes(trimmed);
+  if (stripped !== trimmed) {
+    const result = normalizeAndExtract(stripped);
+    if (result) {
+      return result;
+    }
+  }
+
+  const result = normalizeAndExtract(trimmed.startsWith('/') ? trimmed.slice(1) : trimmed);
+  return result;
+};
+
 interface ParsedFrameMedia {
   kind: 'image' | 'video';
   src: string;
@@ -127,6 +202,8 @@ interface PersistedStreamSnapshotPayload {
   format?: 'plain' | 'ansi' | 'markdown';
   label?: string | null;
   updatedAt?: number | null;
+  sessionId?: string | null;
+  metadata?: Record<string, any> | null;
 }
 
 const parseBrowserStreamFrame = (payload: any): ParsedFrameMedia | null => {
@@ -185,6 +262,7 @@ const toStoreLiveStreamMedia = (
       text: media.text,
       label: media.label ?? null,
       format: media.format,
+      metadata: media.metadata ?? null,
     };
   }
   return {
@@ -192,6 +270,7 @@ const toStoreLiveStreamMedia = (
     src: media.src,
     mimeType: media.mimeType,
     label: media.label ?? null,
+    metadata: media.metadata ?? null,
   };
 };
 
@@ -2095,6 +2174,35 @@ export function AgentSessionDialog({
         return null;
       }
 
+      const rawMetadata = (media as any)?.metadata;
+      const metadata =
+        rawMetadata && typeof rawMetadata === 'object' ? { ...rawMetadata } : null;
+      const metadataSessionId =
+        metadata && (metadata.sessionId || metadata.session_id || metadata['session-id'])
+          ? extractSessionIdFromCandidate(
+              metadata.sessionId ?? metadata.session_id ?? metadata['session-id']
+            )
+          : null;
+      const metadataUriCandidates: Array<unknown> = metadata
+        ? [
+            metadata.sessionAssetUri,
+            metadata.sessionAssetURL,
+            metadata.screenshotPath,
+            metadata.hostScreenshotPath,
+            metadata.fileUri,
+            metadata.capturePath,
+          ]
+        : [];
+      const metadataUriSessionId =
+        metadataUriCandidates
+          .map(candidate => extractSessionIdFromCandidate(candidate))
+          .find((value): value is string => typeof value === 'string' && value.length > 0) ?? null;
+      const srcSessionId =
+        typeof (media as any).src === 'string'
+          ? extractSessionIdFromCandidate((media as any).src)
+          : null;
+      const inferredSessionId = metadataSessionId ?? metadataUriSessionId ?? srcSessionId ?? null;
+
       if (media.kind === 'text') {
         if (!media.text) {
           return null;
@@ -2105,6 +2213,8 @@ export function AgentSessionDialog({
           format: media.format ?? normalizeFormat(formatHint) ?? 'plain',
           label: media.label ?? null,
           updatedAt,
+          sessionId: inferredSessionId,
+          metadata,
         };
       }
 
@@ -2118,6 +2228,8 @@ export function AgentSessionDialog({
           mimeType: media.mimeType ?? null,
           label: media.label ?? null,
           updatedAt,
+          sessionId: inferredSessionId,
+          metadata,
         };
       }
 
@@ -3330,6 +3442,11 @@ const handleLaunchEvaluationSession = useCallback(() => {
             ? '/sessions/init'
             : `/agents/${agentId}/sessions/init`;
 
+          const initRequestBody: Record<string, any> = {};
+          if (!isPublicChatMode) {
+            initRequestBody.provider = provider;
+          }
+
           const init = await api.call<{
             success: boolean;
             sessionId?: string;
@@ -3338,9 +3455,7 @@ const handleLaunchEvaluationSession = useCallback(() => {
           }>({
             method: 'POST',
             path: sessionInitPath,
-            body: {
-              provider,
-            },
+            body: initRequestBody,
           });
 
           if (!init?.success || typeof init.sessionId !== 'string' || !init.sessionId.trim()) {
@@ -3585,6 +3700,14 @@ const handleLaunchEvaluationSession = useCallback(() => {
             ? '/sessions/init'
             : `/agents/${agentId}/sessions/init`;
 
+          const initRequestBody: Record<string, any> = {};
+          if (!isPublicChatMode) {
+            initRequestBody.provider = providerForRequest;
+          }
+          if (modelForRequest) {
+            initRequestBody.model = modelForRequest;
+          }
+
           const init = await api.call<{
             success: boolean;
             sessionId?: string;
@@ -3593,10 +3716,7 @@ const handleLaunchEvaluationSession = useCallback(() => {
           }>({
             method: 'POST',
             path: sessionInitPath,
-            body: {
-              provider: providerForRequest,
-              ...(modelForRequest ? { model: modelForRequest } : {}),
-            },
+            body: initRequestBody,
           });
 
           if (!(init?.success && typeof init.sessionId === 'string' && init.sessionId.trim())) {

@@ -44,24 +44,18 @@ export function SessionViewerSidebar({
 }: SessionViewerSidebarProps) {
   return (
     <div className="flex w-full flex-col gap-3 lg:w-1/5 lg:min-w-[calc(1/5*90vw)] lg:max-w-[calc(1/5*90vw)] lg:flex-shrink-0 lg:min-h-0 lg:pl-3 lg:self-stretch lg:h-full">
-      <div className="flex flex-col gap-3">
-        {streams.length > 0 ? (
-          <div className="flex flex-col gap-3 overflow-y-auto pr-1 max-h-[60vh]">
-            {streams.map(stream => (
-              <SessionLiveStreamPreview
-                key={stream.id}
-                stream={stream}
-                onOpen={onOpenLiveStream}
-                onClose={onCloseLiveStream}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="flex h-48 items-center justify-center rounded-2xl border border-[#2b3038] bg-[#1c1f24] text-center text-xs text-slate-400">
-            Live streams will appear here as the agent captures new activity.
-          </div>
-        )}
-      </div>
+      {streams.length > 0 ? (
+        <div className="flex flex-col gap-3 overflow-y-auto pr-1 max-h-[60vh]">
+          {streams.map(stream => (
+            <SessionLiveStreamPreview
+              key={stream.id}
+              stream={stream}
+              onOpen={onOpenLiveStream}
+              onClose={onCloseLiveStream}
+            />
+          ))}
+        </div>
+      ) : null}
       {shouldShowLiveTestPanel ? (
         <div className="flex-shrink-0 rounded-2xl border border-[#2b3038] bg-[#1c1f24] p-2">
           <LiveTestPanel
