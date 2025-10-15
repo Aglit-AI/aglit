@@ -27,7 +27,7 @@ import {
   RemoteAccessService,
   TunnelError,
 } from '../services/remote/remote-access-service.js';
-import type { RemoteAccessChatConfig } from '../services/remote/remote-access-service.js';
+import type { ChatStreamPreferences } from '../services/remote/remote-access-service.js';
 import { BaseRouter } from '../utils/base-router.js';
 import { resolveDesktopIndexHtmlPath } from '../utils/dist-path-resolver.js';
 
@@ -318,20 +318,27 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
         });
       }
 
-      const updates: Partial<RemoteAccessChatConfig['preferences']> = {};
-      if (typeof req.body?.showDesktopStream === 'boolean') {
-        updates.showDesktopStream = req.body.showDesktopStream;
-      }
-      if (typeof req.body?.showTerminalStream === 'boolean') {
-        updates.showTerminalStream = req.body.showTerminalStream;
-      }
-
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
 
-      const config =
-        Object.keys(updates).length > 0
-          ? await remoteAccessService.updateChatPreferences(agentId, updates)
-          : await remoteAccessService.getChatConfig(agentId);
+      const preferenceUpdates: Partial<ChatStreamPreferences> = {};
+      let hasPreferenceUpdates = false;
+
+      if (typeof req.body?.showBrowserStream === 'boolean') {
+        preferenceUpdates.showBrowserStream = req.body.showBrowserStream;
+        hasPreferenceUpdates = true;
+      }
+      if (typeof req.body?.showTerminalStream === 'boolean') {
+        preferenceUpdates.showTerminalStream = req.body.showTerminalStream;
+        hasPreferenceUpdates = true;
+      }
+
+      const requireApiKeyUpdate =
+        typeof req.body?.requireApiKey === 'boolean' ? req.body.requireApiKey : undefined;
+
+      const config = await remoteAccessService.updateChatSettings(agentId, {
+        preferences: hasPreferenceUpdates ? preferenceUpdates : undefined,
+        requireApiKey: requireApiKeyUpdate,
+      });
 
       if (!config) {
         return res.status(404).json({
@@ -640,13 +647,27 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
         const agentId = req.agentId!; // Set by chatSecurity middleware
         const agent = req.agent!; // Set by chatSecurity middleware
 
-        // API key validation strategy:
-        // 1. If no API key provided → serve React app (will show login dialog)
-        // 2. If API key provided but invalid → return 401 JSON error
-        // 3. If API key provided and valid → serve React app with config
-        const apiKey = req.headers['x-api-key'] as string;
+        const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+        const chatConfig = await remoteAccessService.getChatConfig(agentId);
+        const requireApiKey = chatConfig?.requireApiKey !== false;
 
-        if (apiKey) {
+        const apiKey = req.headers['x-api-key'] as string;
+        if (requireApiKey) {
+          if (!apiKey) {
+            console.log(
+              '🔐 [ChatPage] No API key provided; public chat will prompt for authentication.'
+            );
+          } else {
+            const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
+            const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
+            if (!isValid) {
+              return res.status(401).json({
+                error: 'Unauthorized',
+                message: 'Invalid API key',
+              });
+            }
+          }
+        } else if (apiKey) {
           const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
           const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
           if (!isValid) {
@@ -657,8 +678,6 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
           }
         }
 
-        const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-        const chatConfig = await remoteAccessService.getChatConfig(agentId);
         const serializedChatConfig = JSON.stringify(chatConfig ?? null).replace(/</g, '\\u003c');
 
         // Serve the HTML that loads the React app in public chat mode

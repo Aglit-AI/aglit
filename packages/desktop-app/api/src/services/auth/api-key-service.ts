@@ -137,6 +137,45 @@ export class ApiKeyService {
     }
   }
 
+  async renameApiKey(agentId: string, keyId: string, name: string): Promise<ApiKey> {
+    if (!name || typeof name !== 'string' || !name.trim()) {
+      throw new Error('API key name is required');
+    }
+
+    try {
+      console.log(`🔑 [ApiKeyService] Renaming API key ${keyId} for agent: ${agentId}`);
+
+      const currentKeys = await this.getApiKeys(agentId);
+      const targetIndex = currentKeys.findIndex(key => key.id === keyId);
+
+      if (targetIndex === -1) {
+        throw new Error(`API key ${keyId} not found for agent ${agentId}`);
+      }
+
+      const trimmedName = name.trim();
+      const duplicateName = currentKeys.some(
+        (key, index) => index !== targetIndex && key.name.toLowerCase() === trimmedName.toLowerCase()
+      );
+
+      if (duplicateName) {
+        throw new Error(`API key name "${trimmedName}" already exists. Please choose a different name.`);
+      }
+
+      currentKeys[targetIndex] = {
+        ...currentKeys[targetIndex],
+        name: trimmedName,
+      };
+
+      await this.storageManager.put(`${this.API_KEYS_FOLDER}/${agentId}`, 'keys', currentKeys);
+
+      console.log(`✅ [ApiKeyService] Renamed API key ${keyId} to "${trimmedName}" for agent ${agentId}`);
+      return currentKeys[targetIndex];
+    } catch (error) {
+      console.error(`❌ [ApiKeyService] Failed to rename API key ${keyId} for agent ${agentId}:`, error);
+      throw error;
+    }
+  }
+
   /**
    * Update last used timestamp for an API key
    */

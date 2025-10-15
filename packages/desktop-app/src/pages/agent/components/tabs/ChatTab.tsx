@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { AgentConfig } from '@aglit-ai/types';
-import { Switch } from '@headlessui/react';
-import { ExternalLink, MessageCircle, Share2, Sparkles } from 'lucide-react';
+import { AlertTriangle, ExternalLink, Key, MessageCircle, Share2, Sparkles } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { GradientButton } from '../../../../components/GradientButton';
+import { Dialog } from '../../../../components/Dialog';
 import api from '../../../../hooks/api';
 import { type RemoteAccessResult, useDomainSetup } from '../../../../hooks/useDomainSetup';
 import { useUserContext } from '../../../../hooks/useUser';
@@ -17,6 +17,50 @@ interface ChatTabProps {
   item: AgentConfig;
 }
 
+interface GeneratedApiKey {
+  id: string;
+  name: string;
+  key: string;
+  createdAt: string;
+  lastUsed?: string;
+}
+
+function ToggleButton({
+  value,
+  onChange,
+  disabled,
+  ariaLabel,
+}: {
+  value: boolean;
+  onChange: (next: boolean) => void;
+  disabled?: boolean;
+  ariaLabel: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={value}
+      aria-label={ariaLabel}
+      onClick={() => {
+        if (!disabled) {
+          onChange(!value);
+        }
+      }}
+      disabled={disabled}
+      className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors duration-200 ${
+        value ? 'bg-blue-500' : 'bg-slate-500'
+      } ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
+    >
+      <span
+        className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform duration-200 ${
+          value ? 'translate-x-5' : 'translate-x-1'
+        }`}
+      />
+    </button>
+  );
+}
+
 export function ChatTab({ item: agent }: ChatTabProps) {
   const [publishingEnabled, setPublishingEnabled] = useState(false);
   const [remoteAccessResult, setRemoteAccessResult] = useState<RemoteAccessResult | null>(null);
@@ -24,18 +68,23 @@ export function ChatTab({ item: agent }: ChatTabProps) {
   const [copiedUrl, setCopiedUrl] = useState(false);
   const defaultChatPreferences = useMemo(
     () => ({
-      showDesktopStream: true,
+      showBrowserStream: true,
       showTerminalStream: true,
     }),
     []
   );
   const [chatPreferences, setChatPreferences] = useState(() => ({
-    showDesktopStream: defaultChatPreferences.showDesktopStream,
+    showBrowserStream: defaultChatPreferences.showBrowserStream,
     showTerminalStream: defaultChatPreferences.showTerminalStream,
   }));
+  const [requireApiKey, setRequireApiKey] = useState(true);
   const [isLoadingChatConfig, setIsLoadingChatConfig] = useState(false);
   const [chatConfigError, setChatConfigError] = useState<string | null>(null);
   const [updatingPreference, setUpdatingPreference] = useState<Record<string, boolean>>({});
+  const [isPublishDialogOpen, setIsPublishDialogOpen] = useState(false);
+  const [generatedApiKey, setGeneratedApiKey] = useState<GeneratedApiKey | null>(null);
+  const [generateError, setGenerateError] = useState<string | null>(null);
+  const [generatingApiKey, setGeneratingApiKey] = useState(false);
 
   // Get user subscription info
   const {
@@ -199,7 +248,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
         success: boolean;
         config?: {
           preferences?: {
-            showDesktopStream?: boolean;
+            showBrowserStream?: boolean;
             showTerminalStream?: boolean;
           };
         };
@@ -210,23 +259,25 @@ export function ChatTab({ item: agent }: ChatTabProps) {
       .then(response => {
         if (!isSubscribed) return;
 
-        if (response?.success && response.config?.preferences) {
-          const { preferences } = response.config;
+        if (response?.success && response.config) {
+          const preferences = response.config.preferences;
           setChatPreferences({
-            showDesktopStream:
-              typeof preferences.showDesktopStream === 'boolean'
-                ? preferences.showDesktopStream
-                : defaultChatPreferences.showDesktopStream,
+            showBrowserStream:
+              typeof preferences?.showBrowserStream === 'boolean'
+                ? preferences.showBrowserStream
+                : defaultChatPreferences.showBrowserStream,
             showTerminalStream:
-              typeof preferences.showTerminalStream === 'boolean'
+              typeof preferences?.showTerminalStream === 'boolean'
                 ? preferences.showTerminalStream
                 : defaultChatPreferences.showTerminalStream,
           });
+          setRequireApiKey(response.config.requireApiKey !== false);
         } else {
           setChatPreferences({
-            showDesktopStream: defaultChatPreferences.showDesktopStream,
+            showBrowserStream: defaultChatPreferences.showBrowserStream,
             showTerminalStream: defaultChatPreferences.showTerminalStream,
           });
+          setRequireApiKey(true);
         }
       })
       .catch(error => {
@@ -234,9 +285,10 @@ export function ChatTab({ item: agent }: ChatTabProps) {
         const message = error instanceof Error ? error.message : String(error);
         if (message.includes('404')) {
           setChatPreferences({
-            showDesktopStream: defaultChatPreferences.showDesktopStream,
+            showBrowserStream: defaultChatPreferences.showBrowserStream,
             showTerminalStream: defaultChatPreferences.showTerminalStream,
           });
+          setRequireApiKey(true);
         } else {
           console.warn('⚠️ Failed to load chat stream preferences:', error);
           setChatConfigError('Unable to load stream preferences right now.');
@@ -252,6 +304,111 @@ export function ChatTab({ item: agent }: ChatTabProps) {
       isSubscribed = false;
     };
   }, [agent?.id, defaultChatPreferences]);
+
+  const updateChatConfig = useCallback(
+    async (changes: {
+      showBrowserStream?: boolean;
+      showTerminalStream?: boolean;
+      requireApiKey?: boolean;
+    }) => {
+      if (!agent?.id) {
+        return;
+      }
+
+      const updateKeys = Object.keys(changes) as Array<
+        'showBrowserStream' | 'showTerminalStream' | 'requireApiKey'
+      >;
+      if (updateKeys.length === 0) {
+        return;
+      }
+
+      const previousPreferences = { ...chatPreferences };
+      const previousRequire = requireApiKey;
+
+      setChatConfigError(null);
+      setUpdatingPreference(prev => {
+        const next = { ...prev };
+        updateKeys.forEach(key => {
+          next[key] = true;
+        });
+        return next;
+      });
+
+      if (Object.prototype.hasOwnProperty.call(changes, 'showBrowserStream')) {
+        setChatPreferences(prev => ({
+          ...prev,
+          showBrowserStream:
+            typeof changes.showBrowserStream === 'boolean'
+              ? changes.showBrowserStream
+              : prev.showBrowserStream,
+        }));
+      }
+      if (Object.prototype.hasOwnProperty.call(changes, 'showTerminalStream')) {
+        setChatPreferences(prev => ({
+          ...prev,
+          showTerminalStream:
+            typeof changes.showTerminalStream === 'boolean'
+              ? changes.showTerminalStream
+              : prev.showTerminalStream,
+        }));
+      }
+      if (Object.prototype.hasOwnProperty.call(changes, 'requireApiKey')) {
+        if (typeof changes.requireApiKey === 'boolean') {
+          setRequireApiKey(changes.requireApiKey);
+        }
+      }
+
+      try {
+        const response = await api.call<{
+          success: boolean;
+          config?: {
+            preferences?: {
+              showBrowserStream?: boolean;
+              showTerminalStream?: boolean;
+            };
+            requireApiKey?: boolean;
+          };
+        }>({
+          method: 'PUT',
+          path: `/remote-access/agent/${agent.id}/chat-config`,
+          body: changes,
+        });
+
+        if (response?.success && response.config) {
+          const preferences = response.config.preferences;
+          setChatPreferences({
+            showBrowserStream:
+              typeof preferences?.showBrowserStream === 'boolean'
+                ? preferences.showBrowserStream
+                : defaultChatPreferences.showBrowserStream,
+            showTerminalStream:
+              typeof preferences?.showTerminalStream === 'boolean'
+                ? preferences.showTerminalStream
+                : defaultChatPreferences.showTerminalStream,
+          });
+          setRequireApiKey(response.config.requireApiKey !== false);
+        } else {
+          throw new Error('Failed to update chat configuration');
+        }
+      } catch (error) {
+        console.error('Failed to update chat stream preferences:', error);
+        setChatConfigError(
+          error instanceof Error ? error.message : 'Failed to update stream preferences'
+        );
+        setChatPreferences(previousPreferences);
+        setRequireApiKey(previousRequire);
+      } finally {
+        setUpdatingPreference(prev => {
+          const next = { ...prev };
+          updateKeys.forEach(key => {
+            delete next[key];
+          });
+          return next;
+        });
+      }
+    },
+    [agent?.id, chatPreferences, requireApiKey, defaultChatPreferences]
+  );
 
   const handlePublish = useCallback(async () => {
     if (!agent?.id || domainStatus === 'running') return;
@@ -305,68 +462,20 @@ export function ChatTab({ item: agent }: ChatTabProps) {
   }, [publicChatUrl]);
 
   const handlePreferenceToggle = useCallback(
-    async (preference: 'showDesktopStream' | 'showTerminalStream', value: boolean) => {
-      if (!agent?.id) {
-        return;
-      }
-
-      setChatPreferences(prev => ({
-        ...prev,
-        [preference]: value,
-      }));
-      setUpdatingPreference(prev => ({
-        ...prev,
-        [preference]: true,
-      }));
-
-      try {
-        const response = await api.call<{
-          success: boolean;
-          config?: {
-            preferences?: {
-              showDesktopStream?: boolean;
-              showTerminalStream?: boolean;
-            };
-          };
-        }>({
-          method: 'PUT',
-          path: `/remote-access/agent/${agent.id}/chat-config`,
-          body: {
-            [preference]: value,
-          },
-        });
-
-        if (response?.success && response.config?.preferences) {
-          const { preferences } = response.config;
-          setChatPreferences({
-            showDesktopStream:
-              typeof preferences.showDesktopStream === 'boolean'
-                ? preferences.showDesktopStream
-                : defaultChatPreferences.showDesktopStream,
-            showTerminalStream:
-              typeof preferences.showTerminalStream === 'boolean'
-                ? preferences.showTerminalStream
-                : defaultChatPreferences.showTerminalStream,
-          });
-        }
-      } catch (error) {
-        console.error('❌ Failed to update chat stream preference:', error);
-        setChatPreferences(prev => ({
-          ...prev,
-          [preference]: !value,
-        }));
-      } finally {
-        setUpdatingPreference(prev => ({
-          ...prev,
-          [preference]: false,
-        }));
+    (preference: 'showBrowserStream' | 'showTerminalStream' | 'requireApiKey', value: boolean) => {
+      if (preference === 'showBrowserStream') {
+        void updateChatConfig({ showBrowserStream: value });
+      } else if (preference === 'showTerminalStream') {
+        void updateChatConfig({ showTerminalStream: value });
+      } else {
+        void updateChatConfig({ requireApiKey: value });
       }
     },
-    [agent?.id, defaultChatPreferences]
+    [updateChatConfig]
   );
 
   const isPreferenceDisabled = useCallback(
-    (preference: 'showDesktopStream' | 'showTerminalStream') =>
+    (preference: 'showBrowserStream' | 'showTerminalStream' | 'requireApiKey') =>
       isLoadingChatConfig || Boolean(updatingPreference[preference]),
     [isLoadingChatConfig, updatingPreference]
   );
@@ -392,26 +501,18 @@ export function ChatTab({ item: agent }: ChatTabProps) {
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                      Show Desktop Stream
+                      Show Browser Stream
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Allow public viewers to see live browser or desktop streams.
+                      Allow public viewers to see the agent's live browser feed.
                     </p>
                   </div>
-                  <Switch
-                    checked={chatPreferences.showDesktopStream}
-                    onChange={value => handlePreferenceToggle('showDesktopStream', value)}
-                    disabled={isPreferenceDisabled('showDesktopStream')}
-                    className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition ${
-                      chatPreferences.showDesktopStream ? 'bg-blue-500' : 'bg-slate-400'
-                    } ${isPreferenceDisabled('showDesktopStream') ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
-                  >
-                    <span
-                      className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
-                        chatPreferences.showDesktopStream ? 'translate-x-5' : 'translate-x-1'
-                      }`}
-                    />
-                  </Switch>
+                  <ToggleButton
+                    value={chatPreferences.showBrowserStream}
+                    onChange={value => handlePreferenceToggle('showBrowserStream', value)}
+                    disabled={isPreferenceDisabled('showBrowserStream')}
+                    ariaLabel="Toggle browser stream visibility"
+                  />
                 </div>
                 <div className="flex items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-700 pt-3">
                   <div>
@@ -422,20 +523,28 @@ export function ChatTab({ item: agent }: ChatTabProps) {
                       Share real-time terminal output with public viewers.
                     </p>
                   </div>
-                  <Switch
-                    checked={chatPreferences.showTerminalStream}
+                  <ToggleButton
+                    value={chatPreferences.showTerminalStream}
                     onChange={value => handlePreferenceToggle('showTerminalStream', value)}
                     disabled={isPreferenceDisabled('showTerminalStream')}
-                    className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition ${
-                      chatPreferences.showTerminalStream ? 'bg-blue-500' : 'bg-slate-400'
-                    } ${isPreferenceDisabled('showTerminalStream') ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
-                  >
-                    <span
-                      className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
-                        chatPreferences.showTerminalStream ? 'translate-x-5' : 'translate-x-1'
-                      }`}
-                    />
-                  </Switch>
+                    ariaLabel="Toggle terminal stream visibility"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-700 pt-3">
+                  <div>
+                    <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                      Require API Key
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Enforce authentication before anyone can access this public chat.
+                    </p>
+                  </div>
+                  <ToggleButton
+                    value={requireApiKey}
+                    onChange={value => handlePreferenceToggle('requireApiKey', value)}
+                    disabled={isPreferenceDisabled('requireApiKey')}
+                    ariaLabel="Toggle API key requirement"
+                  />
                 </div>
                 {chatConfigError ? (
                   <p className="text-xs text-amber-600 dark:text-amber-400">{chatConfigError}</p>

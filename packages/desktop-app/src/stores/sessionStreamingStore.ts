@@ -43,18 +43,21 @@ type LiveStreamMedia =
       src: string;
       mimeType: string;
       label?: string | null;
+      metadata?: Record<string, any> | null;
     }
   | {
       kind: 'video';
       src: string;
       mimeType: string;
       label?: string | null;
+      metadata?: Record<string, any> | null;
     }
   | {
       kind: 'text';
       text: string;
       label?: string | null;
       format?: 'plain' | 'ansi' | 'markdown';
+      metadata?: Record<string, any> | null;
     };
 
 interface LiveStreamEntry {

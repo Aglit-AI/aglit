@@ -1,6 +1,6 @@
 import * as crypto from 'crypto';
-import * as fs from 'fs';
 import { Request, Response } from 'express';
+import * as fs from 'fs';
 import { inject, injectable } from 'tsyringe';
 
 import type { ToolId } from '@aglit-ai/types';
@@ -17,6 +17,7 @@ import {
 } from '@aglit-ai/types';
 import os from 'os';
 import path from 'path';
+import { updateSessionProfiles } from '../../utils/session-config-utils';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
 import {
@@ -31,19 +32,18 @@ import {
   registerPendingApproval,
   toSessionPausedAction,
 } from './pending-approval-registry';
-import { updateSessionProfiles } from '../../utils/session-config-utils';
 
 import { AGENT_EVALUATOR } from './defaults/agent-evaluator-agent';
 import { AGLIT_AI_DEVELOPER_AGENT } from './defaults/aglit-ai-developer-agent';
 import { BIBLE_EXPERT } from './defaults/bible-expert-agent';
 import { BROWSER_EXPLORER } from './defaults/browser-explorer-agent';
 import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
-import { FILE_EXPLORER } from './defaults/file-explorer-agent';
+import { TERMINAL_EXPLORER } from './defaults/terminal-explorer-agent';
 import { WEB_DEVELOPMENT_AGENT } from './defaults/web-development-agent';
 import { AGENT_BUILDER } from './system/agent-builder-agent';
 import { BROWSER_PROFILE_BUILDER_AGENT } from './system/browser-profile-builder-agent';
-import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
 import { CONTAINER_PROFILE_BUILDER_AGENT } from './system/container-profile-builder-agent';
+import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
 import { TOOL_BUILDER } from './system/tool-builder-agent';
 import { WORKFLOW_BUILDER_AGENT } from './system/workflow-builder-agent';
 
@@ -58,7 +58,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
   CONTAINER_PROFILE_BUILDER_AGENT,
   ROOT_AGENT,
   EXECUTIVE_ASSISTANT,
-  FILE_EXPLORER,
+  TERMINAL_EXPLORER,
   AGENT_EVALUATOR,
   BIBLE_EXPERT,
 ];
