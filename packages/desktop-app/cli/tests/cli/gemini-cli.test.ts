@@ -20,7 +20,7 @@ describe('Gemini CLI Integration', () => {
 
       expect(result.success).toBe(true);
       expect(result.stdout).toContain('🚀 [Aglit CLI] Configuring gemini-cli');
-      expect(result.stdout).toContain('aglit-executive-assistant-default');
+      expect(result.stdout).toContain('aglit-executive-assistant-default-apple');
       expect(result.stdout).toContain('Starting Gemini CLI with MCP server restriction');
     });
 
@@ -32,7 +32,7 @@ describe('Gemini CLI Integration', () => {
       });
 
       expect(result.success).toBe(true);
-      expect(result.stdout).toContain('aglit-executive-assistant-default');
+      expect(result.stdout).toContain('aglit-executive-assistant-default-apple');
       expect(result.stdout).toContain('--allowed-mcp-server-names');
     });
 
@@ -107,7 +107,7 @@ describe('Gemini CLI Integration', () => {
       expect(command).toBeTruthy();
       expect(command).toContain('gemini');
       expect(command).toContain('--allowed-mcp-server-names');
-      expect(command).toContain('aglit-executive-assistant-default');
+      expect(command).toContain('aglit-executive-assistant-default-apple');
     });
 
     test('should include additional arguments in final command', async () => {
@@ -138,7 +138,7 @@ describe('Gemini CLI Integration', () => {
       // Should provide instructions even if no MCP servers are configured
       expect(result.stdout).toContain('MCP Server Configuration Required') ||
              expect(result.stdout).toContain('Using available server') ||
-             expect(result.stdout).toContain('aglit-executive-assistant-default');
+             expect(result.stdout).toContain('aglit-executive-assistant-default-apple');
     });
 
     test('should provide configuration guidance', async () => {
@@ -217,7 +217,7 @@ describe('Gemini CLI Integration', () => {
       // Verify the CLI sets up Gemini to use only the specific MCP server
       const command = CLITestHelper.extractCommandFromOutput(result.stdout);
       expect(command).toContain('--allowed-mcp-server-names');
-      expect(command).toContain('aglit-executive-assistant-default');
+      expect(command).toContain('aglit-executive-assistant-default-apple');
 
       // This restricts Gemini to only use tools from our agent
       expect(result.stdout).toContain('Only the specified MCP server will be available');
@@ -249,7 +249,7 @@ describe('Gemini CLI Integration', () => {
 
       expect(result.success).toBe(true);
       expect(result.stdout).toContain('📡 Allowed MCP server:');
-      expect(result.stdout).toContain('aglit-executive-assistant-default');
+      expect(result.stdout).toContain('aglit-executive-assistant-default-apple');
     });
   });
 

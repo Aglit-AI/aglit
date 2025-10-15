@@ -11,7 +11,7 @@ echo ""
 # Configuration
 BASE_URL="http://localhost:8081"
 TEST_SUBDOMAIN="test-$(date +%s)"
-TEST_AGENT_ID="executive-assistant-default"
+TEST_AGENT_ID="executive-assistant-default-apple"
 
 # Colors for output
 RED='\033[0;31m'

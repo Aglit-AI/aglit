@@ -168,7 +168,7 @@ async function createTestEvaluationData() {
       body: JSON.stringify({
         title: 'Simple Math Question',
         initialMessage: 'What is 15 + 27?',
-        agentId: 'executive-assistant-default'
+        agentId: 'executive-assistant-default-apple'
       })
     });
 

@@ -26,7 +26,7 @@ import { initializeCliEnvironment, type CliBootstrapServices } from '../bootstra
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
 const SERVER_PORT = process.env.SERVER_PORT || '49117';
-const DEFAULT_AGENT_ID = 'executive-assistant-default';
+const DEFAULT_AGENT_ID = 'executive-assistant-default-apple';
 
 // Parse command line arguments
 const args = process.argv.slice(2);
@@ -322,7 +322,7 @@ function setupMCPHandlers(server: Server) {
 
       // Note: Tool approval is handled by the desktop app via SSE streaming for desktop sessions.
       // MCP clients (like Claude CLI) execute tools directly without approval checks.
-      // The desktop app's AgentSessionDialog detects tool_start events and shows approval UI when needed.
+      // The desktop app's SessionDialog detects tool_start events and shows approval UI when needed.
 
       // Call the agent tool execution endpoint with version support
       const versionPath = agentVersion ? `/${agentVersion}` : '';

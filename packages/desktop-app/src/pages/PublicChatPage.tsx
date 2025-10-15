@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AgentConfig } from '@aglit-ai/types';
 
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
-import { AgentSessionDialog } from '../components/session-viewer/AgentSessionDialog';
+import { SessionDialog } from '../components/session-viewer/SessionDialog';
 import api from '../hooks/api';
 import { type LiveStreamEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
 
@@ -72,7 +72,7 @@ const normalizeAgentForPublicChat = (agent: AgentConfig | null | undefined): Age
 
 /**
  * PublicChatPage - A full-screen, mobile-friendly chat interface for public agents
- * This reuses the AgentSessionDialog component but renders it in a standalone page context
+ * This reuses the SessionDialog component but renders it in a standalone page context
  */
 export function PublicChatPage() {
   const [agent, setAgent] = useState<AgentConfig | null>(null);
@@ -441,7 +441,7 @@ export function PublicChatPage() {
                 className="pointer-events-none absolute inset-0 rounded-[30px] shadow-[0_0_120px_rgba(56,189,248,0.55)]"
               />
               <div className="relative z-10 flex-1">
-                <AgentSessionDialog
+                <SessionDialog
                   isOpen={true}
                   onClose={() => {
                     // In public mode, closing just reloads or navigates elsewhere
@@ -453,10 +453,7 @@ export function PublicChatPage() {
                   onAutoLaunchComplete={() => {}}
                   shouldPrefillInitialMessage={false}
                   initialSession={null}
-                  enhancementTarget={null}
                   allowSessionActions={true}
-                  headerVariant="compact"
-                  inlineModeOverride={true}
                   streamPreferencesOverride={streamPreferencesOverride ?? undefined}
                   hideToolEvents={streamPreferencesOverride?.hideToolUse === true}
                   agentConfigOverride={agent}
