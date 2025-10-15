@@ -1213,10 +1213,10 @@ export function useSessionDialogController({
   const handleSendMessage = useCallback(async () => {
     const trimmed = message.trim();
     if (!trimmed) return;
+    setMessage('');
     await handleStream({
       message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
     });
-    setMessage('');
   }, [resolvedAgent?.name, agentId, handleStream, message]);
 
   useEffect(() => {
