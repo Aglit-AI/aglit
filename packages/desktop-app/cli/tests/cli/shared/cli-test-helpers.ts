@@ -169,7 +169,7 @@ export class CLITestHelper {
 
 export const TEST_AGENTS = {
   BROWSER_EXPLORER: 'browser-explorer',
-  EXECUTIVE_ASSISTANT: 'executive-assistant-default',
+  EXECUTIVE_ASSISTANT: 'executive-assistant-default-apple',
   AGENT_BUILDER: 'agent-builder',
   WEB_DEVELOPMENT: 'web-development-agent-codex'
 };

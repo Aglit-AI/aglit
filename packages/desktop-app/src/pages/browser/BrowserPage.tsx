@@ -14,7 +14,7 @@ import {
   TwoPaneLayout,
 } from '../../components/layouts';
 import { Dialog } from '../../components/Dialog';
-import { AgentSessionDialog } from '../../components/session-viewer/AgentSessionDialog';
+import { SessionDialog } from '../../components/session-viewer/SessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
@@ -964,7 +964,7 @@ export function BrowserPage() {
         />
       </TwoPaneLayout>
 
-      <AgentSessionDialog
+      <SessionDialog
         isOpen={showEnhanceSessionDialog}
         onClose={() => {
           setShowEnhanceSessionDialog(false);

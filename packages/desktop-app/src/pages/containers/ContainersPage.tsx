@@ -16,7 +16,7 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
-import { AgentSessionDialog } from '../../components/session-viewer/AgentSessionDialog';
+import { SessionDialog } from '../../components/session-viewer/SessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
@@ -1070,7 +1070,7 @@ export function ContainersPage() {
       </TwoPaneLayout>
 
       {/* Agent builder dialog */}
-      <AgentSessionDialog
+      <SessionDialog
         isOpen={showEnhanceSessionDialog}
         onClose={() => {
           setShowEnhanceSessionDialog(false);

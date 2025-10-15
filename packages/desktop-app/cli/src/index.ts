@@ -3,11 +3,11 @@
 // Removed unused imports for re-exec logic
 
 import { Command } from 'commander';
-import { PathManager as CliPathManager } from './utils/path-manager';
 import { ClaudeCliHandler } from './commands/claude-cli';
-import { GeminiCliHandler } from './commands/gemini-cli';
 import { CodexCliHandler } from './commands/codex-cli';
+import { GeminiCliHandler } from './commands/gemini-cli';
 import { GrokCliHandler } from './commands/grok-cli';
+import { PathManager as CliPathManager } from './utils/path-manager';
 
 if (!process.env.AGLIT_CLI_EMBEDDED) {
   process.env.AGLIT_CLI_EMBEDDED = '1';
@@ -208,7 +208,7 @@ Examples:
   # Configure agent with provider
   $ aglit -a agent-builder -p claude
   $ aglit -a browser-explorer -p gemini
-  $ aglit -a executive-assistant-default -p codex
+  $ aglit -a executive-assistant-default-apple -p codex
 
   # Run provider directly (no agent configuration)
   $ aglit -p claude

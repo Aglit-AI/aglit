@@ -125,20 +125,15 @@ export async function streamProviderInvocation(
   notifyStart(streamId);
 
   try {
-    // Include API key if available (for published chat pages)
-    // Read from sessionStorage (set by login page)
-    const apiKey =
-      typeof window !== 'undefined' ? sessionStorage.getItem('apiKey') || undefined : undefined;
-
     const response = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
-        ...(apiKey ? { 'x-api-key': apiKey } : {}),
       },
       body: JSON.stringify({ ...body, streamId }),
       signal: controller.signal,
+      credentials: typeof window !== 'undefined' ? 'include' : undefined,
     });
 
     if (!response.ok || !response.body) {

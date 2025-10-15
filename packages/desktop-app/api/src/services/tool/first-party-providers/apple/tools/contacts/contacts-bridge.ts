@@ -141,3 +141,13 @@ export async function searchContacts(options: {
 
   return runPythonScript<ContactsSearchResult>(args);
 }
+
+export async function getMeContact(): Promise<RunCommandResult<ContactRecord | null>> {
+  const response = await runPythonScript<ContactsSearchResult & { is_me?: boolean }>(['contacts', '--me']);
+  if (response.error) {
+    return { error: response.error };
+  }
+
+  const contact = response.data?.contacts?.[0] ?? null;
+  return { data: contact };
+}

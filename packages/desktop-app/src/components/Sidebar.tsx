@@ -32,7 +32,7 @@ import { useThemeStore } from '../stores/themeStore';
 import { ensureCliProviderLogin } from '../utils/cliAuth';
 import { Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
-import { AgentSessionDialog } from './session-viewer/AgentSessionDialog';
+import { SessionDialog } from './session-viewer/SessionDialog';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
 
 interface SidebarProps {
@@ -894,7 +894,7 @@ export function Sidebar({
 
       {/* Session Viewer Dialog */}
       {sessionDialogState.agentId && (
-        <AgentSessionDialog
+        <SessionDialog
           isOpen={sessionDialogState.isOpen}
           onClose={() =>
             setSessionDialogState({

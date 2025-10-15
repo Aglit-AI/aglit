@@ -54,7 +54,12 @@ const ENVIRONMENTS = [
 ];
 
 function findSystemPython() {
-  const candidates = ['python3', 'python'];
+  const candidates = [];
+  if (process.env.PYTHON3 && process.env.PYTHON3.trim().length > 0) {
+    candidates.push(process.env.PYTHON3.trim());
+  }
+
+  candidates.push('python3', 'python');
 
   for (const cmd of candidates) {
     const result = spawnSync(cmd, ['--version'], { encoding: 'utf8' });

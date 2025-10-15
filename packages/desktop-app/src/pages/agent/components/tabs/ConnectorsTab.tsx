@@ -1,8 +1,8 @@
 import { getAssetPath } from '@/utils/assets';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { AgentConfig } from '@aglit-ai/types';
-import { Sparkles } from 'lucide-react';
+import { Server, Sparkles, Terminal } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { GradientButton } from '../../../../components/GradientButton';
@@ -14,9 +14,10 @@ import { useAgentStore } from '../../../../stores/agentStore';
 import { useThemeStore } from '../../../../stores/themeStore';
 import { copyToClipboard, truncateUrl } from '../../../../utils/urlUtils';
 import { MCPEndpointSection } from '../shared/MCPEndpointSection';
+import { RemoteSdkSnippets } from '../shared/RemoteSdkSnippets';
 import { McpConfigManager } from '../shared/McpConfigManager';
 
-type Provider = 'claude-code' | 'claude-desktop' | 'claude-web' | 'chatgpt' | 'codex';
+type Provider = 'claude-code' | 'claude-desktop' | 'claude-web' | 'mcp' | 'stdio' | 'chatgpt' | 'codex';
 
 interface ConnectorsTabProps {
   item: AgentConfig;
@@ -321,6 +322,20 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
             className="w-5 h-5 rounded"
           />
         );
+      case 'mcp':
+        return (
+          <Server
+            className="w-5 h-5 text-neutral-500 dark:text-neutral-300"
+            aria-hidden="true"
+          />
+        );
+      case 'stdio':
+        return (
+          <Terminal
+            className="w-5 h-5 text-neutral-500 dark:text-neutral-300"
+            aria-hidden="true"
+          />
+        );
     }
   };
 
@@ -336,6 +351,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
         return 'ChatGPT';
       case 'codex':
         return 'Codex';
+      case 'mcp':
+        return 'MCP';
+      case 'stdio':
+        return 'StdIO';
     }
   };
 
@@ -351,6 +370,9 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
         return chatgptConfigStatus;
       case 'codex':
         return codexConfigStatus;
+      case 'mcp':
+      case 'stdio':
+        return 'idle';
     }
   };
 
@@ -366,6 +388,9 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
         return handleEnableForChatGPT;
       case 'codex':
         return handleEnableForCodex;
+      case 'mcp':
+      case 'stdio':
+        return undefined;
     }
   };
 
@@ -373,15 +398,208 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
     'claude-code',
     'claude-desktop',
     'claude-web',
+    'mcp',
+    'stdio',
     'chatgpt',
     'codex',
   ];
+
+  const remoteEndpointUrl = useMemo(() => {
+    const preferredDomain = remoteAccessDomain || remoteAccessResult?.domain;
+
+    if (subscription.tier !== 'free' && preferredDomain) {
+      return `https://${preferredDomain}`;
+    }
+    if (tunnelUrl) {
+      return `https://${tunnelUrl}`;
+    }
+    if (preferredDomain) {
+      return `https://${preferredDomain}`;
+    }
+    return '';
+  }, [subscription.tier, remoteAccessDomain, remoteAccessResult?.domain, tunnelUrl]);
+
+  const { sdkDomain, sdkSubdomain } = useMemo(() => {
+    const normalizeHost = (value?: string | null) =>
+      value?.replace(/^https?:\/\//, '').split('/')[0] ?? '';
+
+    const parseHost = (host: string, preferredSubdomain?: string) => {
+      if (!host) {
+        return { domain: '', subdomain: '' };
+      }
+
+      if (preferredSubdomain && host.startsWith(`${preferredSubdomain}.`)) {
+        return {
+          subdomain: preferredSubdomain,
+          domain: host.slice(preferredSubdomain.length + 1),
+        };
+      }
+
+      const segments = host.split('.').filter(Boolean);
+      if (segments.length >= 3) {
+        return {
+          subdomain: segments[0],
+          domain: segments.slice(1).join('.'),
+        };
+      }
+
+      return { domain: host, subdomain: '' };
+    };
+
+    const resultDomain = normalizeHost(remoteAccessResult?.domain);
+    const statusDomain = normalizeHost(remoteAccessDomain);
+
+    const candidateHost = resultDomain || statusDomain;
+    const parsedCandidate = parseHost(candidateHost, remoteAccessResult?.subdomain);
+
+    let domain = parsedCandidate.domain;
+    let subdomain = remoteAccessResult?.subdomain || parsedCandidate.subdomain;
+
+    if (!domain && remoteAccessResult?.domain) {
+      const parsed = parseHost(resultDomain, remoteAccessResult.subdomain);
+      domain = parsed.domain;
+      if (!subdomain) {
+        subdomain = parsed.subdomain;
+      }
+    }
+
+    if (!domain && statusDomain) {
+      const parsed = parseHost(statusDomain);
+      domain = parsed.domain;
+      if (!subdomain) {
+        subdomain = parsed.subdomain;
+      }
+    }
+
+    return {
+      sdkDomain: domain,
+      sdkSubdomain: subdomain,
+    };
+  }, [remoteAccessDomain, remoteAccessResult]);
+
+  const stdioCommand = useMemo(
+    () =>
+      `node $(node -e "const { PathManager } = require('@aglit-ai/types'); process.stdout.write(PathManager.getMCPStandalonePath());") --agent-id ${agent.id}`,
+    [agent.id]
+  );
+
+  const renderRemoteSection = (context: 'claude-web' | 'mcp') => {
+    const isAnthropic = context === 'claude-web';
+
+    return (
+      <div>
+        {remoteMcpEnabled ? (
+          <div className="space-y-3">
+            <MCPEndpointSection
+              displayUrl={remoteEndpointUrl}
+              agentId={agent.id}
+              subscription={subscription}
+              copyToClipboard={copyToClipboard}
+              truncateUrl={truncateUrl}
+              variant={isAnthropic ? 'anthropic' : 'openai'}
+              isLoadingSubscription={isLoadingSubscription}
+            />
+
+            {isAnthropic ? (
+              <div className="text-xs text-neutral-600 dark:text-neutral-400">
+                <p className="mb-2 font-medium">Setup Instructions:</p>
+                <ol className="list-decimal list-inside space-y-1 ml-2">
+                  <li>
+                    Go to{' '}
+                    <a
+                      href="https://claude.ai/settings/connectors"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 underline"
+                    >
+                      claude.ai/settings/connectors
+                    </a>
+                  </li>
+                  <li>Click "Add custom connector"</li>
+                  <li>Enter the MCP endpoint above</li>
+                  <br />
+                  <i>
+                    Note: We recommend disabling your other connectors to avoid confusing the LLM.
+                  </i>
+                </ol>
+              </div>
+            ) : (
+              <div className="space-y-3 text-xs text-neutral-600 dark:text-neutral-400">
+                <div>
+                  <p className="mb-2 font-medium">Setup Instructions:</p>
+                  <ol className="list-decimal list-inside space-y-1 ml-2">
+                    <li>Copy the MCP endpoint above and generate an API key.</li>
+                    <li>Add a new MCP server in clients like Cursor, Windsurf, or Claude Desktop.</li>
+                    <li>
+                      Use the copied endpoint URL and API key when the client prompts for connection
+                      details.
+                    </li>
+                    <br />
+                    <i>Most clients accept HTTPS MCP servers with optional bearer authentication.</i>
+                  </ol>
+                </div>
+                {sdkDomain && sdkSubdomain && (
+                  <div className="mt-4">
+                    <RemoteSdkSnippets
+                      agentId={agent.id}
+                      domain={sdkDomain}
+                      subdomain={sdkSubdomain}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {isAnthropic && (
+              <div className="mt-4">
+                <img
+                  src={`/anthropic-remote-guide-${theme}.png`}
+                  alt="Anthropic Remote Guide - How to add MCP connector in Claude.ai"
+                  className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
+                />
+              </div>
+            )}
+
+            <div className="flex justify-end pt-4">
+              <button
+                onClick={handleDisable}
+                className="px-4 py-2 rounded-lg border border-slate-600/60 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/50 transition-colors duration-300 text-sm"
+              >
+                Unpublish
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
+              {isAnthropic
+                ? 'Publish your agent to get an MCP endpoint that can be used with Claude Web/Mobile.'
+                : 'Publish your agent to get a secure MCP endpoint compatible with Cursor, Windsurf, Claude Desktop, and any other Model Context Protocol client.'}
+            </p>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-4">
+              Use the &quot;Publish&quot; button below to create an MCP endpoint.
+            </p>
+            <div className="flex justify-end">
+              <GradientButton
+                variant="primary"
+                onClick={handleEnableRemote}
+                disabled={domainStatus === 'running'}
+              >
+                <Sparkles className="h-4 w-4" />
+                <span>{domainStatus === 'running' ? 'Publishing...' : 'Publish'}</span>
+              </GradientButton>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
         title="Connectors"
-        description="Use these tools in other areas such as ChatGPT Web/Mobile, Claude Desktop, Codex, and Claude Web/Mobile."
+        description="Use these tools in other areas such as ChatGPT Web/Mobile, Claude Desktop, Codex, Claude Web/Mobile, generic MCP clients, and StdIO integrations."
       >
         <div className="space-y-6">
           <div className="overflow-x-auto">
@@ -404,92 +622,8 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
           </div>
 
           <div className="space-y-4">
-            {activeProvider === 'claude-web' && (
-              <div>
-            {remoteMcpEnabled ? (
-              <div className="space-y-3">
-                <MCPEndpointSection
-                  displayUrl={
-                    // For paid users, prioritize stable domain over temporary tunnel
-                    subscription.tier !== 'free' && remoteAccessDomain
-                      ? `https://${remoteAccessDomain}`
-                      : tunnelUrl
-                        ? `https://${tunnelUrl}`
-                        : remoteAccessDomain
-                          ? `https://${remoteAccessDomain}`
-                          : ''
-                  }
-                  agentId={agent.id}
-                  subscription={subscription}
-                  copyToClipboard={copyToClipboard}
-                  truncateUrl={truncateUrl}
-                  variant="anthropic"
-                  isLoadingSubscription={isLoadingSubscription}
-                />
-                <div className="text-xs text-neutral-600 dark:text-neutral-400">
-                  <p className="mb-2 font-medium">Setup Instructions:</p>
-                  <ol className="list-decimal list-inside space-y-1 ml-2">
-                    <li>
-                      Go to{' '}
-                      <a
-                        href="https://claude.ai/settings/connectors"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 underline"
-                      >
-                        claude.ai/settings/connectors
-                      </a>
-                    </li>
-                    <li>Click "Add custom connector"</li>
-                    <li>Enter the MCP endpoint above</li>
-                    <br />
-                    <i>
-                      Note: We recommend disabling your other connectors to avoid confusing the LLM.
-                    </i>
-                  </ol>
-                </div>
-                <div className="mt-4">
-                  <img
-                    src={`/anthropic-remote-guide-${theme}.png`}
-                    alt="Anthropic Remote Guide - How to add MCP connector in Claude.ai"
-                    className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
-                  />
-                </div>
-
-                {/* Unpublish button */}
-                <div className="flex justify-end pt-4">
-                  <button
-                    onClick={handleDisable}
-                    className="px-4 py-2 rounded-lg border border-slate-600/60 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/50 transition-colors duration-300 text-sm"
-                  >
-                    Unpublish
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div>
-                <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
-                  Publish your agent to get an MCP endpoint that can be used with Claude Web/Mobile.
-                </p>
-                <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-4">
-                  Use the "Publish" button below to create an MCP endpoint.
-                </p>
-
-                {/* Publish button */}
-                <div className="flex justify-end">
-                  <GradientButton
-                    variant="primary"
-                    onClick={handleEnableRemote}
-                    disabled={domainStatus === 'running'}
-                  >
-                    <Sparkles className="h-4 w-4" />
-                    <span>{domainStatus === 'running' ? 'Publishing...' : 'Publish'}</span>
-                  </GradientButton>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
+            {activeProvider === 'claude-web' && renderRemoteSection('claude-web')}
+            {activeProvider === 'mcp' && renderRemoteSection('mcp')}
 
         {activeProvider === 'claude-desktop' && (
           <div>
@@ -601,6 +735,51 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
                   {getProviderStatus(activeProvider) === 'idle' && 'Launch'}
                 </span>
               </GradientButton>
+            </div>
+          </div>
+        )}
+
+        {activeProvider === 'stdio' && (
+          <div>
+            <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3 space-y-1">
+              <p className="font-medium">Start the standalone MCP server over stdio:</p>
+              <ol className="list-decimal list-inside space-y-1 ml-2">
+                <li>Ensure Node.js 18+ is installed on your machine.</li>
+                <li>
+                  With the desktop app running, execute the command below in a terminal to launch
+                  the stdio bridge for this agent.
+                </li>
+                <li>
+                  Point your MCP client (e.g. Cursor, Windsurf, Claude Desktop custom server) at the
+                  launched process.
+                </li>
+              </ol>
+              <p className="pt-2">
+                The snippet resolves the correct packaged path via <code>@aglit-ai/types</code>, so
+                it works from any installation directory.
+              </p>
+            </div>
+
+            <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
+              <div className="flex items-center justify-between">
+                <code className="text-sm font-mono text-neutral-800 dark:text-neutral-200 break-all">
+                  {stdioCommand}
+                </code>
+                <button
+                  onClick={() => copyToClipboard(stdioCommand)}
+                  className="ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
+                  title="Copy command"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
+                    />
+                  </svg>
+                </button>
+              </div>
             </div>
           </div>
         )}

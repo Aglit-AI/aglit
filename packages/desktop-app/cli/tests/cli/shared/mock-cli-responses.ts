@@ -193,7 +193,7 @@ export const EXPECTED_TOOL_NAMES = [
 
 export const EXPECTED_TOOL_COUNTS = {
   'browser-explorer': 4,
-  'executive-assistant-default': 3,
+  'executive-assistant-default-apple': 3,
   'agent-builder': 2,
   'web-development-agent-codex': 7
 };

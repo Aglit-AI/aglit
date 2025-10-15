@@ -9,6 +9,7 @@ import re
 import sys
 import threading
 import time
+from typing import Any, Dict, List, Optional, Tuple
 
 try:
     import objc  # type: ignore
@@ -53,6 +54,17 @@ except ModuleNotFoundError as exc:  # pragma: no cover - import-time guard
 
 DEFAULT_START = _dt.datetime(1970, 1, 1, tzinfo=_dt.timezone.utc)
 DEFAULT_END = _dt.datetime(2100, 1, 1, tzinfo=_dt.timezone.utc)
+
+CONTACT_KEYS: List[str] = [
+    CNContactGivenNameKey,
+    CNContactFamilyNameKey,
+    CNContactPhoneNumbersKey,
+    CNContactEmailAddressesKey,
+    CNContactPostalAddressesKey,
+    CNContactOrganizationNameKey,
+    CNContactJobTitleKey,
+    CNContactNoteKey,
+]
 
 
 def _datetime_to_nsdate(value: _dt.datetime) -> NSDate:
@@ -105,9 +117,9 @@ def _request_access(store: EKEventStore, timeout: float = 30.0) -> bool:
     return result["granted"]
 
 
-def _collect_calendars(store: EKEventStore, name_filters: list[str] | None) -> tuple[list[object], list[str]]:
+def _collect_calendars(store: EKEventStore, name_filters: Optional[List[str]]) -> Tuple[List[object], List[str]]:
     calendars = store.calendarsForEntityType_(EKEntityTypeEvent)
-    missing: list[str] = []
+    missing: List[str] = []
 
     if not name_filters:
         return list(calendars), missing
@@ -130,7 +142,7 @@ def _collect_calendars(store: EKEventStore, name_filters: list[str] | None) -> t
     return matched, missing
 
 
-def _format_datetime(dt: _dt.datetime, all_day: bool) -> tuple[str, str | None, bool]:
+def _format_datetime(dt: _dt.datetime, all_day: bool) -> Tuple[str, Optional[str], bool]:
     if all_day:
         dt_date = dt.astimezone(_dt.timezone.utc).date()
         return dt_date.strftime("%Y%m%d"), "VALUE=DATE", False
@@ -147,7 +159,7 @@ def _format_datetime(dt: _dt.datetime, all_day: bool) -> tuple[str, str | None, 
     return local.strftime("%Y%m%dT%H%M%S"), f"TZID={tzname}", False
 
 
-def _build_ics_event(event, now_utc: _dt.datetime) -> list[str]:
+def _build_ics_event(event, now_utc: _dt.datetime) -> List[str]:
     title = _escape_text(str(event.title() or ""))
     location = _escape_text(str(event.location() or ""))
     notes = _escape_text(str(event.notes() or ""))
@@ -193,9 +205,9 @@ def _build_ics_event(event, now_utc: _dt.datetime) -> list[str]:
     return lines
 
 
-def export_calendars(store: EKEventStore, calendars: list[object], output_dir: str, start: _dt.datetime, end: _dt.datetime) -> list[dict[str, object]]:
+def export_calendars(store: EKEventStore, calendars: List[object], output_dir: str, start: _dt.datetime, end: _dt.datetime) -> List[Dict[str, object]]:
     os.makedirs(output_dir, exist_ok=True)
-    results: list[dict[str, object]] = []
+    results: List[Dict[str, object]] = []
     now_utc = _dt.datetime.now(tz=_dt.timezone.utc)
 
     start_nsdate = _datetime_to_nsdate(start)
@@ -245,11 +257,11 @@ def export_calendars(store: EKEventStore, calendars: list[object], output_dir: s
     return results
 
 
-def list_events(store: EKEventStore, calendars: list[object], start: _dt.datetime, end: _dt.datetime, limit: int | None) -> list[dict[str, object]]:
+def list_events(store: EKEventStore, calendars: List[object], start: _dt.datetime, end: _dt.datetime, limit: Optional[int]) -> List[Dict[str, object]]:
     start_nsdate = _datetime_to_nsdate(start)
     end_nsdate = _datetime_to_nsdate(end)
 
-    results: list[dict[str, object]] = []
+    results: List[Dict[str, object]] = []
 
     for calendar in calendars:
         predicate = store.predicateForEventsWithStartDate_endDate_calendars_(start_nsdate, end_nsdate, [calendar])
@@ -287,7 +299,7 @@ def list_events(store: EKEventStore, calendars: list[object], start: _dt.datetim
     return results
 
 
-def parse_datetime(value: str | None, default: _dt.datetime) -> _dt.datetime:
+def parse_datetime(value: Optional[str], default: _dt.datetime) -> _dt.datetime:
     if not value:
         return default
     try:
@@ -301,7 +313,7 @@ def parse_datetime(value: str | None, default: _dt.datetime) -> _dt.datetime:
 
 def create_event(store: EKEventStore, calendar, title: str, start: _dt.datetime, end: _dt.datetime,
                 all_day: bool = False, location: str = "", notes: str = "",
-                alarm_minutes: int | None = None) -> dict[str, object]:
+                alarm_minutes: Optional[int] = None) -> Dict[str, object]:
     """Create a new calendar event"""
     from EventKit import EKEvent, EKAlarm  # type: ignore
 
@@ -368,23 +380,73 @@ def _request_contacts_access(store: CNContactStore, timeout: float = 30.0) -> bo
     return result["granted"]
 
 
-def search_contacts(store: CNContactStore, query: str | None = None, limit: int | None = None) -> list[dict[str, object]]:
-    """Search contacts by name, email, or phone"""
-    keys_to_fetch = [
-        CNContactGivenNameKey,
-        CNContactFamilyNameKey,
-        CNContactPhoneNumbersKey,
-        CNContactEmailAddressesKey,
-        CNContactPostalAddressesKey,
-        CNContactOrganizationNameKey,
-        CNContactJobTitleKey,
-        CNContactNoteKey,
-    ]
+def _format_phone_numbers(phone_numbers) -> List[Dict[str, str]]:
+    phones: List[Dict[str, str]] = []
+    if phone_numbers:
+        for phone in phone_numbers:
+            label = str(phone.label() or "other").replace("_$!<", "").replace(">!$_", "")
+            phones.append({
+                "label": label,
+                "number": str(phone.value().stringValue() or "")
+            })
+    return phones
 
+
+def _format_email_addresses(email_addresses) -> List[Dict[str, str]]:
+    emails: List[Dict[str, str]] = []
+    if email_addresses:
+        for email in email_addresses:
+            label = str(email.label() or "other").replace("_$!<", "").replace(">!$_", "")
+            emails.append({
+                "label": label,
+                "address": str(email.value() or "")
+            })
+    return emails
+
+
+def _format_postal_addresses(postal_addresses) -> List[Dict[str, str]]:
+    addresses: List[Dict[str, str]] = []
+    if postal_addresses:
+        for addr in postal_addresses:
+            label = str(addr.label() or "other").replace("_$!<", "").replace(">!$_", "")
+            value = addr.value()
+            addresses.append({
+                "label": label,
+                "street": str(value.street() or ""),
+                "city": str(value.city() or ""),
+                "state": str(value.state() or ""),
+                "postalCode": str(value.postalCode() or ""),
+                "country": str(value.country() or "")
+            })
+    return addresses
+
+
+def _contact_to_dict(contact) -> Dict[str, object]:
+    note = ""
+    try:
+        note = str(contact.note() or "")
+    except Exception:  # pragma: no cover - defensive
+        note = ""
+
+    return {
+        "identifier": str(contact.identifier() or ""),
+        "givenName": str(contact.givenName() or ""),
+        "familyName": str(contact.familyName() or ""),
+        "organizationName": str(contact.organizationName() or ""),
+        "jobTitle": str(contact.jobTitle() or ""),
+        "phoneNumbers": _format_phone_numbers(contact.phoneNumbers()),
+        "emailAddresses": _format_email_addresses(contact.emailAddresses()),
+        "postalAddresses": _format_postal_addresses(contact.postalAddresses()),
+        "note": note
+    }
+
+
+def search_contacts(store: CNContactStore, query: Optional[str] = None, limit: Optional[int] = None) -> List[Dict[str, object]]:
+    """Search contacts by name, email, or phone"""
     contacts_list = []
 
     # Create fetch request
-    fetch_request = CNContactFetchRequest.alloc().initWithKeysToFetch_(keys_to_fetch)
+    fetch_request = CNContactFetchRequest.alloc().initWithKeysToFetch_(CONTACT_KEYS)
 
     # Fetch all contacts
     error = None
@@ -438,62 +500,7 @@ def search_contacts(store: CNContactStore, query: str | None = None, limit: int 
     # Convert to dict format
     results = []
     for contact in contacts_list:
-        # Get phone numbers
-        phones = []
-        phone_numbers = contact.phoneNumbers()
-        if phone_numbers:
-            for phone in phone_numbers:
-                label = str(phone.label() or "other").replace("_$!<", "").replace(">!$_", "")
-                phones.append({
-                    "label": label,
-                    "number": str(phone.value().stringValue() or "")
-                })
-
-        # Get email addresses
-        emails = []
-        email_addresses = contact.emailAddresses()
-        if email_addresses:
-            for email in email_addresses:
-                label = str(email.label() or "other").replace("_$!<", "").replace(">!$_", "")
-                emails.append({
-                    "label": label,
-                    "address": str(email.value() or "")
-                })
-
-        # Get postal addresses
-        addresses = []
-        postal_addresses = contact.postalAddresses()
-        if postal_addresses:
-            for addr in postal_addresses:
-                label = str(addr.label() or "other").replace("_$!<", "").replace(">!$_", "")
-                postal_addr = addr.value()
-                addresses.append({
-                    "label": label,
-                    "street": str(postal_addr.street() or ""),
-                    "city": str(postal_addr.city() or ""),
-                    "state": str(postal_addr.state() or ""),
-                    "postalCode": str(postal_addr.postalCode() or ""),
-                    "country": str(postal_addr.country() or "")
-                })
-
-        # Try to get note, but handle if not fetched
-        note = ""
-        try:
-            note = str(contact.note() or "")
-        except:
-            pass
-
-        results.append({
-            "identifier": str(contact.identifier() or ""),
-            "givenName": str(contact.givenName() or ""),
-            "familyName": str(contact.familyName() or ""),
-            "organizationName": str(contact.organizationName() or ""),
-            "jobTitle": str(contact.jobTitle() or ""),
-            "phoneNumbers": phones,
-            "emailAddresses": emails,
-            "postalAddresses": addresses,
-            "note": note
-        })
+        results.append(_contact_to_dict(contact))
 
     return results
 
@@ -527,6 +534,7 @@ def main() -> int:
     contacts_parser = subparsers.add_parser("contacts", help="Search contacts")
     contacts_parser.add_argument("--query", help="Search query (name, email, or phone)")
     contacts_parser.add_argument("--limit", type=int, help="Maximum number of results")
+    contacts_parser.add_argument("--me", action="store_true", help="Return only the current user's contact card")
 
     args = parser.parse_args()
 
@@ -536,8 +544,23 @@ def main() -> int:
         if not _request_contacts_access(contact_store):
             raise PermissionError("Contacts access was not granted. Please allow access to Contacts data.")
 
-        contacts_results = search_contacts(contact_store, args.query, args.limit)
-        result = {"contacts": contacts_results, "count": len(contacts_results)}
+        if getattr(args, "me", False):
+            me_contact = None
+            try:
+                me_contact, error = contact_store.unifiedMeContactWithKeysToFetch_error_(CONTACT_KEYS, None)
+                if error:
+                    raise RuntimeError(str(error))
+            except Exception as exc:  # pragma: no cover - defensive
+                result = {"contacts": [], "count": 0, "error": str(exc)}
+            else:
+                if me_contact is None:
+                    result = {"contacts": [], "count": 0}
+                else:
+                    payload = _contact_to_dict(me_contact)
+                    result = {"contacts": [payload], "count": 1, "is_me": True}
+        else:
+            contacts_results = search_contacts(contact_store, args.query, args.limit)
+            result = {"contacts": contacts_results, "count": len(contacts_results)}
 
         sys.stdout.write(json.dumps(result, ensure_ascii=False))
         sys.stdout.flush()

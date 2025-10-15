@@ -7,7 +7,8 @@ import { ExecuteAppleScriptTool } from './tools/execute-applescript';
 import { PhotosTool } from './tools/photos';
 
 // Modular Messages Tools
-import { SendMessageTool } from './tools/messages';
+import { ListMessagesTool, SendMessageTool } from './tools/messages';
+import { GetMyNumberTool, ListPhoneCallsTool } from './tools/phone';
 
 // Modular Contacts Tools
 import { ContactsTool } from './tools/contacts/contacts';
@@ -63,6 +64,9 @@ export class AppleProvider {
     // Register all Apple Script tools dynamically
     this.registerTools([
       SendMessageTool,
+      ListMessagesTool,
+      ListPhoneCallsTool,
+      GetMyNumberTool,
       // MakeCallTool, // HIDDEN FOR NOW
       ExecuteAppleScriptTool,
       PhotosTool,
