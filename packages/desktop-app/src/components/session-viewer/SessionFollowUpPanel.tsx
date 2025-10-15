@@ -61,7 +61,7 @@ export function SessionFollowUpPanel({
 
   if (layout === 'inline') {
     return (
-      <div className="border-t border-slate-700 bg-slate-900/80 p-4 sm:p-6 flex-shrink-0 space-y-3">
+      <div className="border-t border-slate-700 bg-slate-900/80 p-4 sm:p-6 flex-shrink-0 space-y-3 text-[0.85rem] sm:text-[0.95rem]">
         {showUnsafeWarning && (
           <div className="px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-lg">
             <p className="text-xs text-amber-200/90">

@@ -209,42 +209,6 @@ export function PublicChatPage() {
     }
   }, [agentId, persistedSnapshotConfig, streamPreferencesOverride]);
 
-  const handleLoginSuccess = (apiKey: string) => {
-    setShowLoginDialog(false);
-    setIsAuthenticated(true);
-  };
-
-  // Show loading only if we're initializing AND not showing login dialog
-  if (isInitializing && !showLoginDialog) {
-    return (
-      <div className="h-screen w-full flex items-center justify-center bg-gradient-to-br from-slate-50 to-blue-50 dark:from-slate-900 dark:to-blue-950">
-        <div className="text-center space-y-4">
-          <div className="w-12 h-12 mx-auto border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
-          <p className="text-neutral-600 dark:text-neutral-400">Loading chat interface...</p>
-        </div>
-      </div>
-    );
-  }
-
-  // Show error only if we have an error OR (no agent/agentId AND not showing login dialog AND not initializing)
-  if (error || ((!agent || !agentId) && !showLoginDialog && !isInitializing)) {
-    return (
-      <div className="h-screen w-full flex items-center justify-center bg-gradient-to-br from-slate-50 to-blue-50 dark:from-slate-900 dark:to-blue-950">
-        <div className="text-center space-y-4 max-w-md mx-auto px-4">
-          <div className="w-12 h-12 mx-auto bg-red-100 dark:bg-red-900/20 rounded-full flex items-center justify-center">
-            <span className="text-2xl">⚠️</span>
-          </div>
-          <h1 className="text-xl font-semibold text-neutral-900 dark:text-neutral-100">
-            Failed to Load
-          </h1>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400">
-            {error || 'Agent not found'}
-          </p>
-        </div>
-      </div>
-    );
-  }
-
   const flattenedLiveStreams = useMemo(() => {
     const entries: LiveStreamEntry[] = [];
     const seen = new Set<string>();
@@ -272,74 +236,128 @@ export function PublicChatPage() {
   const displayedStreams = flattenedLiveStreams.slice(0, 2);
   const hasLiveStreams = displayedStreams.length > 0;
 
+  const handleLoginSuccess = (apiKey: string) => {
+    setShowLoginDialog(false);
+    setIsAuthenticated(true);
+  };
+
+  const containerClass = hasLiveStreams
+    ? 'flex h-full w-full flex-col gap-4 p-4 sm:p-6 pb-4'
+    : 'mx-auto flex h-full w-full max-w-6xl flex-col gap-6 p-4 sm:p-6 pb-5';
+
+  // Show loading only if we're initializing AND not showing login dialog
+  if (isInitializing && !showLoginDialog) {
+    return (
+      <div className="safe-area-container w-full flex items-center justify-center bg-gradient-to-br from-slate-50 to-blue-50 dark:from-slate-900 dark:to-blue-950">
+        <div className="text-center space-y-4">
+          <div className="w-12 h-12 mx-auto border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
+          <p className="text-neutral-600 dark:text-neutral-400">Loading chat interface...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Show error only if we have an error OR (no agent/agentId AND not showing login dialog AND not initializing)
+  if (error || ((!agent || !agentId) && !showLoginDialog && !isInitializing)) {
+    return (
+      <div className="safe-area-container w-full flex items-center justify-center bg-gradient-to-br from-slate-50 to-blue-50 dark:from-slate-900 dark:to-blue-950">
+        <div className="text-center space-y-4 max-w-md mx-auto px-4">
+          <div className="w-12 h-12 mx-auto bg-red-100 dark:bg-red-900/20 rounded-full flex items-center justify-center">
+            <span className="text-2xl">⚠️</span>
+          </div>
+          <h1 className="text-xl font-semibold text-neutral-900 dark:text-neutral-100">
+            Failed to Load
+          </h1>
+          <p className="text-sm text-neutral-600 dark:text-neutral-400">
+            {error || 'Agent not found'}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   // Render the session dialog in always-open mode, full screen
   return (
-    <div className="h-screen w-full overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950">
+    <div className="safe-area-container w-full overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950">
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
 
       {isAuthenticated && agent && agentId ? (
-        <div className="flex h-full w-full flex-col gap-3 p-2 sm:p-4">
-          <div className="w-full">
-            <div className="mx-auto w-full max-w-2xl rounded-3xl border border-slate-800/80 bg-slate-900/80 shadow-[0_20px_60px_rgba(15,23,42,0.55)] backdrop-blur-sm">
-              <div className="flex items-center justify-between px-4 py-3 sm:px-5 sm:py-4 border-b border-slate-800/70">
-                <div>
-                  <p className="text-[11px] uppercase tracking-[0.18em] text-slate-400">
-                    Live Stream
-                  </p>
-                  <h2 className="text-base font-semibold text-white sm:text-lg">
-                    Real-time activity preview
-                  </h2>
-                </div>
-                {hasLiveStreams ? (
-                  <span className="inline-flex items-center gap-2 rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-200 border border-emerald-400/40">
-                    <span className="h-2 w-2 rounded-full bg-emerald-300 animate-pulse" />
-                    Live
-                  </span>
-                ) : (
-                  <span className="text-xs text-slate-500">Awaiting activity</span>
-                )}
-              </div>
+        <div className={containerClass}>
+          <div className="flex w-full justify-center pb-4 sm:pb-5">
+            <a
+              href="https://aglit.ai"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="group inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-blue-600/18 via-slate-800/22 to-sky-500/20 border border-blue-300/45 px-4 py-2.5 backdrop-blur-2xl shadow-[0_0_45px_rgba(56,189,248,0.35)] transition-all duration-500 hover:shadow-[0_0_95px_rgba(56,189,248,0.7)] hover:scale-110"
+            >
+              <img
+                src="/logo.png"
+                alt="Aglit AI logo"
+                className="h-4 w-4 brightness-0 invert transition-transform duration-700 group-hover:scale-125 group-hover:rotate-[360deg]"
+              />
+              <span className="text-[0.62rem] font-bold uppercase tracking-[0.45em] bg-gradient-to-r from-white via-blue-100 to-cyan-200 bg-clip-text text-transparent whitespace-nowrap drop-shadow-[0_0_30px_rgba(148,197,255,0.65)] transition-colors duration-500 group-hover:from-white group-hover:via-cyan-100 group-hover:to-white">
+                Made with Aglit AI
+              </span>
+            </a>
+          </div>
 
-              <div className="space-y-3 p-4 sm:p-5">
-                {hasLiveStreams ? (
-                  displayedStreams.map(stream => (
-                    <PublicLiveStreamPreview key={stream.streamId} stream={stream} />
-                  ))
-                ) : (
-                  <div className="flex min-h-[140px] w-full flex-col items-center justify-center rounded-2xl border border-dashed border-slate-800/80 bg-slate-900/70 px-4 py-10 text-center">
-                    <p className="text-sm font-medium text-slate-200">
-                      Live streams will appear here once the agent shares activity.
-                    </p>
-                    <p className="mt-2 text-xs text-slate-500 max-w-sm">
-                      Browser and terminal activity will show up in real-time while the agent is working.
-                    </p>
-                  </div>
-                )}
+          <div
+            className={`w-full transition-all duration-500 ease-out ${
+              hasLiveStreams
+                ? 'opacity-100 translate-y-0'
+                : 'opacity-0 translate-y-4 pointer-events-none select-none'
+            }`}
+          >
+            <div className="mx-auto flex w-full max-w-4xl flex-wrap justify-center gap-3 sm:grid sm:grid-cols-2">
+              {displayedStreams.map(stream => (
+                <PublicLiveStreamPreview key={stream.streamId} stream={stream} />
+              ))}
+            </div>
+          </div>
+
+          <div
+            className={`flex min-h-0 flex-1 items-stretch justify-center ${
+              hasLiveStreams ? '' : 'mx-auto w-full max-w-6xl'
+            }`}
+          >
+            <div
+              className={`relative flex w-full overflow-hidden rounded-[30px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] ${
+                hasLiveStreams ? 'max-w-5xl' : 'max-w-6xl'
+              }`}
+            >
+              <span
+                aria-hidden
+                className="pointer-events-none absolute -inset-[12px] rounded-[40px] bg-gradient-to-r from-blue-600/25 via-cyan-500/25 to-sky-500/25 blur-3xl opacity-90"
+              />
+              <span
+                aria-hidden
+                className="pointer-events-none absolute inset-0 rounded-[30px] shadow-[0_0_120px_rgba(56,189,248,0.55)]"
+              />
+              <div className="relative z-10 flex-1">
+                <AgentSessionDialog
+                  isOpen={true}
+                  onClose={() => {
+                    // In public mode, closing just reloads or navigates elsewhere
+                  }}
+                  agentId={agentId}
+                  provider="claude"
+                  initialMessage=""
+                  autoLaunch={false}
+                  onAutoLaunchComplete={() => {}}
+                  shouldPrefillInitialMessage={false}
+                  initialSession={null}
+                  messagePlaceholder="Type your message..."
+                  enhancementTarget={null}
+                  allowSessionActions={true}
+                  headerVariant="compact"
+                  inlineModeOverride={true}
+                  streamPreferencesOverride={streamPreferencesOverride ?? undefined}
+                />
               </div>
             </div>
           </div>
 
-          <div className="flex-1 flex items-stretch justify-center">
-            <AgentSessionDialog
-              isOpen={true}
-              onClose={() => {
-                // In public mode, closing just reloads or navigates elsewhere
-              }}
-              agentId={agentId}
-              provider="claude"
-              initialMessage=""
-              autoLaunch={false}
-              onAutoLaunchComplete={() => {}}
-              shouldPrefillInitialMessage={false}
-              initialSession={null}
-              messagePlaceholder="Type your message..."
-              enhancementTarget={null}
-              allowSessionActions={true}
-              headerVariant="compact"
-              inlineModeOverride={true}
-              streamPreferencesOverride={streamPreferencesOverride ?? undefined}
-            />
-          </div>
+          <div className="h-10 sm:h-12" />
         </div>
       ) : null}
     </div>

@@ -27,7 +27,10 @@ import {
   RemoteAccessService,
   TunnelError,
 } from '../services/remote/remote-access-service.js';
-import type { ChatStreamPreferences } from '../services/remote/remote-access-service.js';
+import type {
+  ChatStreamPreferences,
+  StreamSnapshotUpdates,
+} from '../services/remote/remote-access-service.js';
 import { BaseRouter } from '../utils/base-router.js';
 import { resolveDesktopIndexHtmlPath } from '../utils/dist-path-resolver.js';
 
@@ -380,10 +383,42 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
       }
 
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-      const config = await remoteAccessService.updateStreamSnapshots(agentId, {
-        browserSnapshot: req.body?.browserSnapshot as PersistedStreamSnapshot | null | undefined,
-        terminalSnapshot: req.body?.terminalSnapshot as PersistedStreamSnapshot | null | undefined,
-      });
+      const rawBrowserSnapshots =
+        typeof req.body?.browserSnapshots === 'object' && req.body.browserSnapshots
+          ? (req.body.browserSnapshots as Record<string, PersistedStreamSnapshot | null | undefined>)
+          : undefined;
+      const rawTerminalSnapshots =
+        typeof req.body?.terminalSnapshots === 'object' && req.body.terminalSnapshots
+          ? (req.body.terminalSnapshots as Record<string, PersistedStreamSnapshot | null | undefined>)
+          : undefined;
+
+      const legacyBrowserSnapshot = req.body?.browserSnapshot as
+        | PersistedStreamSnapshot
+        | null
+        | undefined;
+      const legacyTerminalSnapshot = req.body?.terminalSnapshot as
+        | PersistedStreamSnapshot
+        | null
+        | undefined;
+
+      const snapshotUpdates: StreamSnapshotUpdates = {};
+      if (rawBrowserSnapshots) {
+        snapshotUpdates.browserSnapshots = rawBrowserSnapshots;
+      } else if (typeof legacyBrowserSnapshot !== 'undefined') {
+        snapshotUpdates.browserSnapshots = {
+          default: legacyBrowserSnapshot,
+        };
+      }
+
+      if (rawTerminalSnapshots) {
+        snapshotUpdates.terminalSnapshots = rawTerminalSnapshots;
+      } else if (typeof legacyTerminalSnapshot !== 'undefined') {
+        snapshotUpdates.terminalSnapshots = {
+          default: legacyTerminalSnapshot,
+        };
+      }
+
+      const config = await remoteAccessService.updateStreamSnapshots(agentId, snapshotUpdates);
 
       res.json({ success: true, config });
     } catch (error) {

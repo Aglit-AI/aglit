@@ -130,6 +130,24 @@ body,
 }
 html {
   color-scheme: light dark;
+  /* Ensure background extends into iOS safe areas - matches slate-950 */
+  background-color: #020617;
+}
+
+/* iOS safe area support - extend backgrounds to fill safe areas */
+.safe-area-container {
+  min-height: 100vh;
+  /* For iOS, ensure container fills the entire viewport including safe areas */
+  min-height: 100dvh;
+}
+
+/* Apply safe area padding to content inside safe-area containers */
+.safe-area-inset-top {
+  padding-top: env(safe-area-inset-top);
+}
+
+.safe-area-inset-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
 }
 
 /* Tech-forward color system with deep charcoal base and electric blue accents */
@@ -188,7 +206,7 @@ body {
 }
 
 .dark body {
-  background-color: #05070b;
+  background-color: #020617; /* slate-950 for consistency */
   color: #fafafa; /* Light text for dark mode */
 }
 

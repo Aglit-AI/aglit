@@ -428,14 +428,12 @@ export function ChatTab({ item: agent }: ChatTabProps) {
   }, [confirmingPublish, domainStatus]);
 
   const handleConfirmPublish = useCallback(async () => {
-    if (!agent?.id || domainStatus === 'running') return;
+    if (!agent?.id || domainStatus === 'running' || confirmingPublish) return;
 
-    setIsPublishDialogOpen(false);
-    setGenerateError(null);
-    setCopiedGeneratedKey(false);
+    setConfirmingPublish(true);
+    setPublishError(null);
 
     try {
-      // Set up remote chat (domain + enables remoteChatEnabled)
       const result = await setupRemoteAccess('chat');
       if (result) {
         setRemoteAccessResult(result);
@@ -444,11 +442,67 @@ export function ChatTab({ item: agent }: ChatTabProps) {
       setPublishingEnabled(true);
       await refreshAgents();
       await useAgentStatusStore.getState().refreshAgent(agent.id);
+      setIsPublishDialogOpen(false);
+      setGeneratedApiKey(null);
+      setGenerateError(null);
+      setCopiedGeneratedKey(false);
+      setPublishError(null);
     } catch (error) {
       console.error('Failed to publish chat:', error);
-      setGenerateError(error instanceof Error ? error.message : 'Failed to publish chat');
+      setPublishError(error instanceof Error ? error.message : 'Failed to publish chat');
+    } finally {
+      setConfirmingPublish(false);
     }
-  }, [agent?.id, domainStatus, setupRemoteAccess, refreshAgents]);
+  }, [agent?.id, domainStatus, confirmingPublish, setupRemoteAccess, refreshAgents]);
+
+  const handleClosePublishDialog = useCallback(() => {
+    if (confirmingPublish) {
+      return;
+    }
+    setIsPublishDialogOpen(false);
+    setPublishError(null);
+    setGenerateError(null);
+    setCopiedGeneratedKey(false);
+  }, [confirmingPublish]);
+
+  const handleGenerateApiKey = useCallback(async () => {
+    if (!agent?.id) {
+      return;
+    }
+
+    setGeneratingApiKey(true);
+    setGenerateError(null);
+    setCopiedGeneratedKey(false);
+
+    try {
+      const timestamp = new Date();
+      const formatted = timestamp.toISOString().replace('T', ' ').replace(/\..+$/, '');
+      const name = `Public Chat ${formatted}`;
+
+      const response = await api.call<GeneratedApiKey>({
+        method: 'POST',
+        path: `/agents/${agent.id}/api-keys`,
+        body: { name },
+      });
+
+      setGeneratedApiKey(response);
+    } catch (error) {
+      setGenerateError(error instanceof Error ? error.message : 'Failed to generate API key');
+    } finally {
+      setGeneratingApiKey(false);
+    }
+  }, [agent?.id]);
+
+  const handleCopyGeneratedKey = useCallback(async () => {
+    if (!generatedApiKey) {
+      return;
+    }
+    const success = await copyToClipboard(generatedApiKey.key);
+    if (success) {
+      setCopiedGeneratedKey(true);
+      setTimeout(() => setCopiedGeneratedKey(false), 2000);
+    }
+  }, [generatedApiKey]);
 
   const handleUnpublish = useCallback(async () => {
     if (!agent?.id) return;
