@@ -173,6 +173,19 @@ export function SessionDialog(props: SessionDialogProps) {
     [timelineItems]
   );
 
+  const exampleChipsVisible = useMemo(() => {
+    if (loading) {
+      return false;
+    }
+    if (message.trim().length > 0) {
+      return false;
+    }
+    if (streamingOutput && streamingOutput.length > 0) {
+      return false;
+    }
+    return timelineItems.length === 0;
+  }, [loading, message, streamingOutput, timelineItems.length]);
+
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
@@ -477,8 +490,7 @@ export function SessionDialog(props: SessionDialogProps) {
   }, [isOpen]);
 
   const showLiveStreams = liveStreams.length > 0;
-  const showSidebarStreams = showLiveStreams && !inlineMode;
-  const showInlineStreams = showLiveStreams && inlineMode;
+  const showInlineStreams = showLiveStreams && !renderInline;
   const sendDisabled = !canSend;
 
   const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
@@ -606,7 +618,7 @@ export function SessionDialog(props: SessionDialogProps) {
             agentShortDescription={resolvedAgentDescription}
             examplePhrases={examplePhrases}
             onExamplePhraseSelect={onExamplePhraseSelect}
-            showExampleChipsInEmptyState
+            showExampleChipsInEmptyState={exampleChipsVisible}
           />
         </div>
 
@@ -634,29 +646,7 @@ export function SessionDialog(props: SessionDialogProps) {
     </div>
   );
 
-  const dialogContent = (
-    <div className="relative w-full min-h-0 min-w-0">
-      {mainPanel}
-      {showSidebarStreams ? (
-        <div className="pointer-events-none absolute inset-y-6 right-4 hidden gap-3 lg:flex">
-          <SessionDialogLiveStreamsPanel
-            liveStreams={liveStreams}
-            variant="overlay"
-            onOpenStream={handleOpenLiveStream}
-          />
-        </div>
-      ) : null}
-      {showSidebarStreams ? (
-        <div className="mt-4 flex lg:hidden">
-          <SessionDialogLiveStreamsPanel
-            liveStreams={liveStreams}
-            variant="sidebar"
-            onOpenStream={handleOpenLiveStream}
-          />
-        </div>
-      ) : null}
-    </div>
-  );
+  const dialogContent = <div className="w-full min-h-0 min-w-0">{mainPanel}</div>;
 
   if (!isOpen) {
     return null;

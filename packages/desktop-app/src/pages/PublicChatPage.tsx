@@ -4,6 +4,12 @@ import { AgentConfig } from '@aglit-ai/types';
 
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { SessionDialog } from '../components/session-viewer/session-dialog/SessionDialog';
+import {
+  mapLiveStreamEntryToScreenCard,
+} from '../components/session-viewer/session-dialog/SessionDialogLiveStreamsPanel';
+import { SessionLiveStreamPreview } from '../components/session-viewer/live-stream/SessionLiveStreamPreview';
+import { SessionViewerLiveStreamModal } from '../components/session-viewer/live-stream/SessionViewerLiveStreamModal';
+import type { SessionScreenCard } from '../components/ToolActivityPanel';
 import api from '../hooks/api';
 import { type LiveStreamEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
 
@@ -90,6 +96,7 @@ export function PublicChatPage() {
   const [persistedSnapshotConfig, setPersistedSnapshotConfig] =
     useState<PublicChatConfigPayload | null>(null);
   const liveStreamsBySession = useSessionStreamingStore(state => state.liveStreams);
+  const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
 
   // Check for injected config first (always available, even without auth)
   useEffect(() => {
@@ -340,8 +347,55 @@ export function PublicChatPage() {
     });
   }, [liveStreamsBySession]);
 
-  const displayedStreams = flattenedLiveStreams.slice(0, 2);
-  const hasLiveStreams = displayedStreams.length > 0;
+  const displayedStreams = flattenedLiveStreams.slice(0, 4);
+  const streamCards = useMemo(
+    () => displayedStreams.map(mapLiveStreamEntryToScreenCard),
+    [displayedStreams]
+  );
+  const hasLiveStreams = streamCards.length > 0;
+
+  const handleOpenStream = useCallback((card: SessionScreenCard) => {
+    setActiveStreamCard(card);
+  }, []);
+
+  const handleCloseStream = useCallback(() => {
+    setActiveStreamCard(null);
+  }, []);
+
+  const formatRelativeStreamTime = useCallback((value: number | Date) => {
+    const date = typeof value === 'number' ? new Date(value) : value;
+    if (Number.isNaN(date.getTime())) {
+      return '';
+    }
+    const diffMs = Date.now() - date.getTime();
+    if (diffMs < 45_000) {
+      return 'just now';
+    }
+    if (diffMs < 3_600_000) {
+      const minutes = Math.round(diffMs / 60_000);
+      return `${minutes}m ago`;
+    }
+    if (diffMs < 86_400_000) {
+      const hours = Math.round(diffMs / 3_600_000);
+      return `${hours}h ago`;
+    }
+    const days = Math.round(diffMs / 86_400_000);
+    return `${days}d ago`;
+  }, []);
+
+  useEffect(() => {
+    if (!activeStreamCard) {
+      return;
+    }
+    const updated = streamCards.find(card => card.streamId === activeStreamCard.streamId);
+    if (!updated) {
+      setActiveStreamCard(null);
+      return;
+    }
+    if (activeStreamCard.lastUpdatedAt !== updated.lastUpdatedAt) {
+      setActiveStreamCard(updated);
+    }
+  }, [activeStreamCard, streamCards]);
 
   const handleLoginSuccess = () => {
     setShowLoginDialog(false);
@@ -409,24 +463,27 @@ export function PublicChatPage() {
           </div>
 
           <div
-            className={`w-full transition-all duration-500 ease-out ${
-              hasLiveStreams
+            className={`w-full overflow-hidden px-3 transition-all duration-500 ease-out sm:px-0 ${
+              streamCards.length > 0
                 ? 'opacity-100 translate-y-0'
-                : 'opacity-0 translate-y-4 pointer-events-none select-none'
-            } px-3 sm:px-0`}
+                : 'opacity-0 -translate-y-3 pointer-events-none select-none'
+            }`}
           >
-            <div className="mx-auto flex w-full max-w-4xl flex-wrap justify-center gap-3 sm:grid sm:grid-cols-2">
-              {displayedStreams.map(stream => (
-                <PublicLiveStreamPreview key={stream.streamId} stream={stream} />
+            <div className="flex gap-3 overflow-x-auto pb-2 pr-1 [-webkit-overflow-scrolling:touch] sm:justify-center">
+              {streamCards.map(card => (
+                <div key={card.id} className="min-w-[220px] sm:min-w-[260px]">
+                  <SessionLiveStreamPreview
+                    stream={card}
+                    onOpen={() => handleOpenStream(card)}
+                  />
+                </div>
               ))}
             </div>
           </div>
 
           <div className="flex min-h-0 flex-1 min-w-0 items-stretch justify-center px-1 pt-0 sm:px-1">
             <div
-              className={`relative flex min-w-0 w-full overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] ${
-                hasLiveStreams ? 'max-w-5xl' : 'max-w-[clamp(360px,96vw,1120px)]'
-              }`}
+              className="relative flex min-w-0 w-full overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] max-w-[clamp(360px,96vw,1120px)]"
             >
               <span
                 aria-hidden
@@ -462,116 +519,15 @@ export function PublicChatPage() {
             </div>
           </div>
 
+          <SessionViewerLiveStreamModal
+            isOpen={Boolean(activeStreamCard)}
+            modalStream={activeStreamCard}
+            onClose={handleCloseStream}
+            formatRelativeTime={formatRelativeStreamTime}
+          />
+
           <div className="h-10 sm:h-12" />
         </div>
-      ) : null}
-    </div>
-  );
-}
-
-function PublicLiveStreamPreview({ stream }: { stream: LiveStreamEntry }) {
-  const status = stream.status ?? 'running';
-  const statusBadge = (() => {
-    switch (status) {
-      case 'running':
-        return 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40';
-      case 'completed':
-      case 'ended':
-        return 'bg-sky-500/20 text-sky-200 border border-sky-400/40';
-      case 'error':
-        return 'bg-rose-500/20 text-rose-200 border border-rose-400/40';
-      default:
-        return 'bg-slate-700/40 text-slate-200 border border-slate-600/40';
-    }
-  })();
-
-  const statusLabel = (() => {
-    switch (status) {
-      case 'running':
-        return 'Live';
-      case 'completed':
-        return 'Completed';
-      case 'ended':
-        return 'Ended';
-      case 'error':
-        return 'Error';
-      default:
-        return 'Status';
-    }
-  })();
-
-  const renderMedia = () => {
-    if (!stream.media) {
-      return (
-        <div className="flex h-40 items-center justify-center rounded-xl bg-slate-900 text-sm text-slate-400">
-          Preview unavailable.
-        </div>
-      );
-    }
-
-    if (stream.media.kind === 'image') {
-      return (
-        <img
-          src={stream.media.src}
-          alt={stream.media.label ?? stream.title}
-          className="h-52 w-full rounded-xl border border-slate-800/60 object-cover"
-        />
-      );
-    }
-
-    if (stream.media.kind === 'video') {
-      return (
-        <video
-          src={stream.media.src}
-          className="h-52 w-full rounded-xl border border-slate-800/60 bg-black object-contain"
-          autoPlay
-          muted
-          loop
-          playsInline
-          controls
-        >
-          Your browser does not support live video playback.
-        </video>
-      );
-    }
-
-    const textContent = stream.media.text ?? '';
-
-    return (
-      <div className="max-h-48 overflow-hidden rounded-xl border border-slate-800/60 bg-slate-950/80 p-3 text-left text-xs text-slate-200">
-        <pre className="whitespace-pre-wrap">{textContent}</pre>
-      </div>
-    );
-  };
-
-  return (
-    <div className="rounded-2xl border border-slate-800/80 bg-slate-900/70 p-4 shadow-[0_12px_30px_rgba(9,12,18,0.55)]">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-[11px] uppercase tracking-[0.2em] text-slate-500">
-            {stream.toolName ? stream.toolName : 'Live Stream'}
-          </p>
-          <h3 className="truncate text-sm font-semibold text-white">
-            {stream.title || 'Activity Stream'}
-          </h3>
-        </div>
-        <span
-          className={`inline-flex items-center gap-2 rounded-full px-2.5 py-1 text-[11px] font-semibold ${statusBadge}`}
-        >
-          <span className="h-1.5 w-1.5 rounded-full bg-current" />
-          {statusLabel}
-        </span>
-      </div>
-
-      <div>{renderMedia()}</div>
-
-      {stream.media?.label ? (
-        <p className="mt-3 text-xs text-slate-400">{stream.media.label}</p>
-      ) : null}
-      {stream.toolName ? (
-        <p className="mt-1 text-[11px] uppercase tracking-[0.18em] text-slate-500">
-          Source: {stream.toolName}
-        </p>
       ) : null}
     </div>
   );

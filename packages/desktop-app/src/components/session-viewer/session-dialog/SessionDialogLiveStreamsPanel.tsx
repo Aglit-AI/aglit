@@ -132,7 +132,7 @@ export function SessionDialogLiveStreamsPanel({
   }
 
   return (
-    <div className="flex gap-3 overflow-x-auto pb-2 pr-2 [-webkit-overflow-scrolling:touch]">
+    <div className="flex gap-3 overflow-x-auto pb-2 pr-2 [-webkit-overflow-scrolling:touch] transition-all duration-300 ease-out">
       {cards.map(card => (
         <div key={card.id} className="relative min-w-[220px] sm:min-w-[260px]">
           <SessionLiveStreamPreview
