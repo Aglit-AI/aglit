@@ -1,69 +1,161 @@
-import React from 'react';
-import ReactDOM from 'react-dom';
+import type { ReactNode } from 'react';
 
-import { Upload } from 'lucide-react';
+import { ExternalLink, Loader2, Share2, Sparkles } from 'lucide-react';
+
+import { Dialog } from '../../../../components/Dialog';
+import { GradientButton } from '../../../../components/GradientButton';
 
 interface PublishModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onConfirm: () => void;
+  confirming: boolean;
+  status: 'idle' | 'running' | 'success' | 'error';
+  statusMessage?: string;
+  progress?: number;
+  errorMessage?: string | null;
+  agentName?: string | null;
+  isPublished: boolean;
+  publicChatUrl: string;
+  onCopyUrl: () => void;
+  onOpenUrl: () => void;
+  copiedUrl: boolean;
+  children?: ReactNode;
 }
 
-export function PublishModal({ isOpen, onClose }: PublishModalProps) {
-  if (!isOpen) return null;
+export function PublishModal({
+  isOpen,
+  onClose,
+  onConfirm,
+  confirming,
+  status,
+  statusMessage,
+  progress,
+  errorMessage,
+  agentName,
+  isPublished,
+  publicChatUrl,
+  onCopyUrl,
+  onOpenUrl,
+  copiedUrl,
+  children,
+}: PublishModalProps) {
+  const busy = confirming || status === 'running';
+  const shareReady = isPublished && publicChatUrl.trim().length > 0;
+  const effectiveStatus = statusMessage && statusMessage.trim().length > 0 ? statusMessage : null;
+  const effectiveError = errorMessage && errorMessage.trim().length > 0 ? errorMessage : null;
 
-  return ReactDOM.createPortal(
-    <div
-      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
-      onClick={onClose}
+  const handleClose = () => {
+    if (busy) {
+      return;
+    }
+    onClose();
+  };
+
+  if (!isOpen) {
+    return null;
+  }
+
+  return (
+    <Dialog
+      isOpen={isOpen}
+      onClose={handleClose}
+      title={agentName?.trim().length ? `Publish ${agentName.trim()}` : 'Publish Agent'}
+      maxWidth="5xl"
+      contentClassName="px-4 sm:px-8 py-6 space-y-6"
     >
-      <div
-        className="bg-white dark:bg-neutral-800 rounded-xl shadow-xl w-[480px] max-w-[95vw] overflow-hidden"
-        onClick={e => e.stopPropagation()}
-      >
-        {/* Modal Header */}
-        <div className="relative p-6 border-b border-neutral-200 dark:border-neutral-700">
-          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-            Enable Remotely
-          </h2>
-          <button
-            onClick={onClose}
-            className="absolute top-4 right-4 p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
-            aria-label="Close"
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 16 16"
-              fill="none"
-              xmlns="http://www.w3.org/2000/svg"
-            >
-              <path
-                d="M12 4L4 12M4 4l8 8"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </button>
-        </div>
+      {children}
 
-        {/* Content */}
-        <div className="p-6 text-center">
-          <div className="py-12">
-            <div className="text-neutral-400 dark:text-neutral-500 mb-4">
-              <Upload size={48} className="mx-auto" />
+      {status === 'running' ? (
+        <div className="rounded-xl border border-slate-700/40 bg-slate-900/50 px-4 py-3 text-xs text-slate-200">
+          <div>{effectiveStatus ?? 'Provisioning secure access…'}</div>
+          {typeof progress === 'number' ? (
+            <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-800/60">
+              <div
+                className="h-full rounded-full bg-cyan-400 transition-all duration-300"
+                style={{ width: `${Math.min(Math.max(progress, 8), 100)}%` }}
+              />
             </div>
-            <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-2">
-              Remote Configuration
-            </h3>
-            <p className="text-sm text-neutral-600 dark:text-neutral-400">
-              Remote agent configuration is coming soon.
-            </p>
-          </div>
+          ) : null}
         </div>
+      ) : effectiveStatus ? (
+        <p className="text-xs text-slate-400">{effectiveStatus}</p>
+      ) : null}
+
+      {status === 'error' && effectiveError ? (
+        <div className="rounded-xl border border-rose-600/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+          {effectiveError}
+        </div>
+      ) : null}
+
+      <div className="flex flex-col gap-3 border-t border-slate-700/50 pt-4">
+        {shareReady ? (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700/40 bg-slate-900/45 px-4 py-3">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-300">Public chat URL</p>
+                <p className="mt-1 truncate font-mono text-sm text-white">{publicChatUrl}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onCopyUrl}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70"
+                >
+                  <Share2 className="h-3 w-3" />
+                  {copiedUrl ? 'Copied!' : 'Copy'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenUrl}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  Open
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={handleClose}
+                className="rounded-md border border-slate-600/60 px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-800/70"
+              >
+                Done
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={handleClose}
+              disabled={busy}
+              className="rounded-md border border-slate-600/60 px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <GradientButton
+              onClick={onConfirm}
+              disabled={busy}
+              variant="primary"
+              className="px-4 py-2"
+            >
+              {busy ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Publishing…</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-4 w-4" />
+                  <span>Publish</span>
+                </>
+              )}
+            </GradientButton>
+          </div>
+        )}
       </div>
-    </div>,
-    document.body
+    </Dialog>
   );
 }

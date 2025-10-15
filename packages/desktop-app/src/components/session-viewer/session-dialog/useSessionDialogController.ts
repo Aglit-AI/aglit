@@ -1243,9 +1243,19 @@ export function useSessionDialogController({
     [liveStreamMap]
   );
 
-  const handleExamplePhraseClick = useCallback((phrase: string) => {
-    setMessage(phrase);
-  }, []);
+  const handleExamplePhraseClick = useCallback(
+    (phrase: string) => {
+      const trimmed = phrase.trim();
+      if (!trimmed) {
+        return;
+      }
+      setMessage('');
+      void handleStream({
+        message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
+      });
+    },
+    [agentId, handleStream, resolvedAgent?.name]
+  );
 
   const abortStreaming = useCallback(() => {
     if (abortControllerRef.current) {

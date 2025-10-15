@@ -1146,16 +1146,16 @@ export function SessionViewerTimeline({
         overscan={256}
         increaseViewportBy={{ top: 256, bottom: 512 }}
         atBottomStateChange={setIsAtBottom}
-        followOutput={isAtBottom ? 'smooth' : false}
+        followOutput={isStreaming ? 'smooth' : false}
         initialTopMostItemIndex={Math.max(items.length - 1, 0)}
         components={{
           Item: TimelineItemContainer,
           Footer: () =>
             isStreaming && !pendingToolApproval ? (
               <div className="pt-4">
-                <div className="flex justify-start">
-                  <div className="w-2/3 p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-                    <div className="flex items-center gap-2">
+                <div className="flex justify-start px-1 sm:px-3">
+                  <div className="w-full max-w-[640px] rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-5 shadow-[0_12px_28px_rgba(15,23,42,0.45)]">
+                    <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-300">
                       <Bot size={14} className="text-emerald-400" />
                       <span className="text-xs font-semibold uppercase text-emerald-300">
                         {session.agentName}

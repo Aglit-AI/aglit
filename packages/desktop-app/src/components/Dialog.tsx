@@ -120,7 +120,7 @@ export function Dialog({
       )}
 
         <div
-          className={`relative w-full max-h-[95vh] sm:max-h-[90vh] flex flex-col overflow-hidden ${containerBaseClasses} ${maxWidthClass} ${className || ''}`.trim()}
+          className={`relative w-full max-h-[96vh] sm:max-h-[94vh] flex flex-col overflow-hidden ${containerBaseClasses} ${maxWidthClass} ${className || ''}`.trim()}
           onClick={e => e.stopPropagation()}
         >
           {/* Header */}

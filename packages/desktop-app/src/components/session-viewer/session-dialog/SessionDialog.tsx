@@ -12,9 +12,14 @@ import { SessionPublishDialog } from '../SessionPublishDialog';
 import { SessionViewerExportDialog } from '../SessionViewerExportDialog';
 import { SessionViewerTimeline, type SessionTimelineItem } from '../SessionViewerTimeline';
 import { SessionDialogHeader } from './SessionDialogHeader';
-import { SessionDialogLiveStreamsPanel } from './SessionDialogLiveStreamsPanel';
+import {
+  SessionDialogLiveStreamsPanel,
+  mapLiveStreamEntryToScreenCard,
+} from './SessionDialogLiveStreamsPanel';
 import type { SessionDialogProps } from './types';
 import { useSessionDialogController } from './useSessionDialogController';
+import { SessionViewerLiveStreamModal } from '../live-stream/SessionViewerLiveStreamModal';
+import type { SessionScreenCard } from '../../ToolActivityPanel';
 
 const PROVIDER_LABELS: Record<string, string> = {
   claude: 'Claude',
@@ -476,6 +481,52 @@ export function SessionDialog(props: SessionDialogProps) {
   const showInlineStreams = showLiveStreams && inlineMode;
   const sendDisabled = !canSend;
 
+  const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
+
+  const handleOpenLiveStream = useCallback((card: SessionScreenCard) => {
+    setActiveStreamCard(card);
+  }, []);
+
+  const handleCloseLiveStream = useCallback(() => {
+    setActiveStreamCard(null);
+  }, []);
+
+  useEffect(() => {
+    if (!activeStreamCard) {
+      return;
+    }
+    const updated = liveStreams.find(stream => stream.streamId === activeStreamCard.streamId);
+    if (!updated) {
+      setActiveStreamCard(null);
+      return;
+    }
+    const updatedCard = mapLiveStreamEntryToScreenCard(updated);
+    if (activeStreamCard.lastUpdatedAt !== updatedCard.lastUpdatedAt) {
+      setActiveStreamCard(updatedCard);
+    }
+  }, [activeStreamCard, liveStreams]);
+
+  const formatRelativeStreamTime = useCallback((value: number | Date) => {
+    const date = typeof value === 'number' ? new Date(value) : value;
+    if (Number.isNaN(date.getTime())) {
+      return '';
+    }
+    const diffMs = Date.now() - date.getTime();
+    if (diffMs < 45_000) {
+      return 'just now';
+    }
+    if (diffMs < 3_600_000) {
+      const minutes = Math.round(diffMs / 60_000);
+      return `${minutes}m ago`;
+    }
+    if (diffMs < 86_400_000) {
+      const hours = Math.round(diffMs / 3_600_000);
+      return `${hours}h ago`;
+    }
+    const days = Math.round(diffMs / 86_400_000);
+    return `${days}d ago`;
+  }, []);
+
   const onExamplePhraseSelect = useCallback(
     (phrase: string) => {
       handleExamplePhraseClick(phrase);
@@ -503,6 +554,7 @@ export function SessionDialog(props: SessionDialogProps) {
       return undefined;
     }
     return {
+      height: 'calc(100vh - 110px)',
       maxHeight: 'calc(100vh - 110px)',
       minHeight: '640px',
     };
@@ -525,7 +577,11 @@ export function SessionDialog(props: SessionDialogProps) {
 
       <div className="flex flex-1 flex-col overflow-hidden">
         {showInlineStreams ? (
-          <SessionDialogLiveStreamsPanel liveStreams={liveStreams} variant="inline" />
+          <SessionDialogLiveStreamsPanel
+            liveStreams={liveStreams}
+            variant="inline"
+            onOpenStream={handleOpenLiveStream}
+          />
         ) : null}
         <div
           ref={scrollContainerRef}
@@ -579,11 +635,24 @@ export function SessionDialog(props: SessionDialogProps) {
   );
 
   const dialogContent = (
-    <div className="flex w-full min-h-0 min-w-0 flex-col gap-4 lg:flex-row">
+    <div className="relative w-full min-h-0 min-w-0">
       {mainPanel}
       {showSidebarStreams ? (
-        <div className="hidden min-h-0 flex-1 lg:flex">
-          <SessionDialogLiveStreamsPanel liveStreams={liveStreams} />
+        <div className="pointer-events-none absolute inset-y-6 right-4 hidden gap-3 lg:flex">
+          <SessionDialogLiveStreamsPanel
+            liveStreams={liveStreams}
+            variant="overlay"
+            onOpenStream={handleOpenLiveStream}
+          />
+        </div>
+      ) : null}
+      {showSidebarStreams ? (
+        <div className="mt-4 flex lg:hidden">
+          <SessionDialogLiveStreamsPanel
+            liveStreams={liveStreams}
+            variant="sidebar"
+            onOpenStream={handleOpenLiveStream}
+          />
         </div>
       ) : null}
     </div>
@@ -642,6 +711,12 @@ export function SessionDialog(props: SessionDialogProps) {
 
       {publishDialog}
       {exportDialog}
+      <SessionViewerLiveStreamModal
+        isOpen={Boolean(activeStreamCard)}
+        modalStream={activeStreamCard}
+        onClose={handleCloseLiveStream}
+        formatRelativeTime={formatRelativeStreamTime}
+      />
     </>
   );
 }
