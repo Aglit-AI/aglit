@@ -123,16 +123,12 @@
     },
     "AgentExamplePhrase": {
       "type": "object",
-      "description": "Structured example phrase used to guide users and optionally auto-launch sessions.",
+      "description": "Structured example phrase used to guide users.",
       "additionalProperties": false,
       "properties": {
         "phrase": {
           "type": "string",
           "minLength": 1
-        },
-        "safeForAutoLaunch": {
-          "type": "boolean",
-          "description": "When true, clicking this phrase should immediately launch the agent."
         }
       },
       "required": ["phrase"]
