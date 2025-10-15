@@ -17,6 +17,7 @@ import {
   type LiveStreamEntry,
   useSessionStreamingStore,
 } from '../../../stores/sessionStreamingStore';
+import { shallow } from 'zustand/shallow';
 import type { Agent } from '../../../stores/agentStore';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 
@@ -1160,11 +1161,17 @@ export function useSessionDialogController({
     void handleStream({ message: initial });
   }, [autoLaunch, handleStream, isOpen]);
 
-  const liveStreams = useSessionStreamingStore(
-    useCallback(state => {
-      if (!sessionId) return [];
-      return Object.values(state.liveStreams[sessionId] ?? {});
-    }, [sessionId])
+  const liveStreamMap = useSessionStreamingStore(
+    useCallback(
+      state => (sessionId ? state.liveStreams[sessionId] ?? null : null),
+      [sessionId]
+    ),
+    shallow
+  );
+
+  const liveStreams = useMemo(
+    () => (liveStreamMap ? Object.values(liveStreamMap) : []),
+    [liveStreamMap]
   );
 
   const handleExamplePhraseClick = useCallback((phrase: string) => {

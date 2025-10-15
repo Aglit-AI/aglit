@@ -35,7 +35,9 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
-import { SessionDialog } from '../../components/session-viewer/SessionDialog';
+import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
+import { EVALUATION_TOOL_IDS } from '../../constants/evaluation-tools';
+import { PROVIDER_NATIVE_TOOL, PROVIDER_NATIVE_TOOL_ID } from '../../constants/provider-native-tool';
 import api from '../../hooks/api';
 import {
   useAgents,
@@ -54,11 +56,9 @@ import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import type { Agent } from '../../stores/agentStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
-import { EVALUATION_TOOL_IDS } from '../../constants/evaluation-tools';
-import { PROVIDER_NATIVE_TOOL, PROVIDER_NATIVE_TOOL_ID } from '../../constants/provider-native-tool';
-import { createBuildAction } from '../../utils/buildAction';
 import { MCPTool } from '../../types/toolTypes';
 import { generateDefaultAgentName } from '../../utils/agentName';
+import { createBuildAction } from '../../utils/buildAction';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
 import { AgentEvaluation } from './components/tabs/AgentEvaluation';
