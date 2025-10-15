@@ -24,6 +24,77 @@ import { ApiKeyService } from './services/auth/api-key-service.js';
 import { RemoteAccessService } from './services/remote/remote-access-service.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
 
+const extractSessionIdFromSegments = (segments: string[]): string | null => {
+  if (segments.length >= 4 && segments[0] === 'agents' && segments[2] === 'sessions') {
+    return segments[3];
+  }
+  if (segments.length >= 3 && segments[0] === 'session-assets') {
+    return segments[2];
+  }
+  if (segments.length >= 2 && segments[0] === 'sessions') {
+    return segments[1];
+  }
+  const sessionsIndex = segments.indexOf('sessions');
+  if (sessionsIndex >= 0 && sessionsIndex + 1 < segments.length) {
+    return segments[sessionsIndex + 1];
+  }
+  return null;
+};
+
+const extractSessionIdFromCandidate = (candidate: unknown): string | null => {
+  if (typeof candidate !== 'string') {
+    return null;
+  }
+
+  const trimmed = candidate.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const normalize = (value: string) =>
+    value
+      .replace(/^aglit-session:\/\//i, '')
+      .replace(/^session-assets:\/\//i, '')
+      .replace(/^https?:\/\/[^/]+/i, '')
+      .replace(/^\/?~\/\.aglit-ai\/?/i, '');
+
+  const tryExtract = (value: string): string | null => {
+    const segments = value.split(/[\\/]/).filter(Boolean);
+    if (segments.length === 0) {
+      return null;
+    }
+    const sessionId = extractSessionIdFromSegments(segments);
+    return sessionId ? sessionId.trim() : null;
+  };
+
+  if (trimmed.includes('/session-assets/')) {
+    const match = trimmed.match(/\/session-assets\/([^/]+)\/([^/]+)/i);
+    if (match && match[2]) {
+      try {
+        return decodeURIComponent(match[2]);
+      } catch {
+        return match[2];
+      }
+    }
+  }
+
+  const normalized = normalize(trimmed);
+  const candidates = [
+    trimmed.startsWith('/') ? trimmed.slice(1) : trimmed,
+    normalized.startsWith('/') ? normalized.slice(1) : normalized,
+    normalized,
+  ];
+
+  for (const value of candidates) {
+    const sessionId = tryExtract(value);
+    if (sessionId) {
+      return sessionId;
+    }
+  }
+
+  return null;
+};
+
 export interface RemoteAccessServerConfig {
   port?: number;
   host?: string;
@@ -152,10 +223,77 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
 
       const segments = normalizedPath.split('/').filter(Boolean);
-      if (!agentId || segments.length === 0 || segments[0] !== agentId) {
+      if (!agentId || segments.length < 2 || segments[0] !== agentId) {
         return res.status(403).json({
           error: 'Forbidden',
           message: 'Agent ID mismatch for session asset request',
+        });
+      }
+
+      let requestedSessionId: string | null = null;
+      try {
+        requestedSessionId = decodeURIComponent(segments[1] ?? '').trim() || null;
+      } catch {
+        requestedSessionId = (segments[1] ?? '').trim() || null;
+      }
+
+      if (!requestedSessionId) {
+        return res.status(400).json({
+          error: 'Bad Request',
+          message: 'Session ID is required for session asset requests',
+        });
+      }
+
+      const mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
+      const allowedSessionIds = new Set<string>();
+
+      const addAllowedSessionId = (value: string | null) => {
+        if (typeof value === 'string' && value.trim().length > 0) {
+          allowedSessionIds.add(value.trim());
+        }
+      };
+
+      const collectSnapshotSessionIds = (snapshot: any) => {
+        if (!snapshot) {
+          return;
+        }
+
+        addAllowedSessionId(extractSessionIdFromCandidate(snapshot.sessionId));
+        addAllowedSessionId(extractSessionIdFromCandidate(snapshot.src));
+
+        const metadata = snapshot.metadata;
+        if (metadata && typeof metadata === 'object') {
+          addAllowedSessionId(
+            extractSessionIdFromCandidate(
+              metadata.sessionId ?? metadata.session_id ?? metadata['session-id']
+            )
+          );
+
+          const metadataCandidates: Array<unknown> = [
+            metadata.sessionAssetUri,
+            metadata.sessionAssetURL,
+            metadata.screenshotPath,
+            metadata.hostScreenshotPath,
+            metadata.fileUri,
+            metadata.capturePath,
+          ];
+
+          metadataCandidates.forEach(candidate => {
+            const sessionId = extractSessionIdFromCandidate(candidate);
+            if (sessionId) {
+              addAllowedSessionId(sessionId);
+            }
+          });
+        }
+      };
+
+      collectSnapshotSessionIds(mapping?.lastBrowserSnapshot);
+      collectSnapshotSessionIds(mapping?.lastTerminalSnapshot);
+
+      if (allowedSessionIds.size > 0 && !allowedSessionIds.has(requestedSessionId)) {
+        return res.status(403).json({
+          error: 'Forbidden',
+          message: 'Requested session asset is not available for this public chat session',
         });
       }
 
