@@ -8,6 +8,39 @@ export type StreamPreferences = {
   terminal: boolean;
 };
 
+export type SessionDialogApiConfig = {
+  /**
+   * Build the REST path for creating a new session.
+   * Return a truthy string to override the default `/agents/:agentId/sessions/init` endpoint.
+   */
+  buildInitSessionPath?: (
+    agentId: string | null | undefined,
+    provider: Provider
+  ) => string | null | undefined;
+  /**
+   * Build the REST path for fetching an existing session.
+   * Return a truthy string to override the default `/sessions/:sessionId?agentId=...` endpoint.
+   */
+  buildGetSessionPath?: (
+    sessionId: string,
+    agentId: string | null
+  ) => string | null | undefined;
+  /**
+   * Build the REST path for approving a pending tool execution.
+   */
+  buildApproveToolPath?: (
+    toolExecutionId: string,
+    agentId: string
+  ) => string | null | undefined;
+  /**
+   * Build the REST path for rejecting a pending tool execution.
+   */
+  buildRejectToolPath?: (
+    toolExecutionId: string,
+    agentId: string
+  ) => string | null | undefined;
+};
+
 export type SessionDialogProps = {
   isOpen: boolean;
   onClose: () => void;
@@ -28,6 +61,7 @@ export type SessionDialogProps = {
   renderInline?: boolean;
   allowAgentNavigation?: boolean;
   headerVariant?: 'default' | 'publicChat';
+  sessionApiConfig?: SessionDialogApiConfig;
 };
 
 export type SessionAgentSummary = {

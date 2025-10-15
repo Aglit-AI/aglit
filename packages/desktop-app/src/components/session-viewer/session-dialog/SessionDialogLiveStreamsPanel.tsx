@@ -19,7 +19,7 @@ const mapMedia = (media: LiveStreamEntry['media']): SessionScreenMedia | undefin
     return {
       kind: 'text',
       text: media.text ?? '',
-      label: media.label,
+      label: media.label ?? undefined,
       format: media.format,
     };
   }
@@ -27,18 +27,18 @@ const mapMedia = (media: LiveStreamEntry['media']): SessionScreenMedia | undefin
   if (media.kind === 'image') {
     return {
       kind: 'image',
-      src: media.src,
+      src: media.src ?? undefined,
       mimeType: media.mimeType ?? 'image/png',
-      label: media.label,
+      label: media.label ?? undefined,
     };
   }
 
   if (media.kind === 'video') {
     return {
       kind: 'video',
-      src: media.src,
+      src: media.src ?? undefined,
       mimeType: media.mimeType ?? 'video/mp4',
-      label: media.label,
+      label: media.label ?? undefined,
     };
   }
 
@@ -79,7 +79,7 @@ export const mapLiveStreamEntryToScreenCard = (
     description: entry.toolName ?? undefined,
     media,
     isLive: entry.status === 'running',
-    lastUpdatedAt: entry.updatedAt,
+    lastUpdatedAt: entry.updatedAt ?? undefined,
   };
 };
 
