@@ -27,6 +27,7 @@ export type SessionDialogProps = {
   useOverlayChrome?: boolean;
   renderInline?: boolean;
   allowAgentNavigation?: boolean;
+  headerVariant?: 'default' | 'publicChat';
 };
 
 export type SessionAgentSummary = {

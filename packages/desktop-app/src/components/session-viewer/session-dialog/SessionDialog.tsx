@@ -117,6 +117,7 @@ export function SessionDialog(props: SessionDialogProps) {
     useOverlayChrome = false,
     renderInline = false,
     allowAgentNavigation = true,
+    headerVariant = 'default',
   } = props;
 
   const {
@@ -491,10 +492,10 @@ export function SessionDialog(props: SessionDialogProps) {
     }
   }, [agent?.id, setCurrentView]);
 
-  const mainPanelBaseClasses = 'flex min-h-0 flex-1 flex-col overflow-hidden';
+  const mainPanelBaseClasses = 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden';
   const mainPanelDecoratedClasses =
     useOverlayChrome || renderInline
-      ? 'border border-slate-700/60 bg-slate-900/95 shadow-[0_35px_120px_rgba(14,84,143,0.45)]'
+      ? 'border border-slate-700/60 bg-slate-950/90 shadow-[0_35px_120px_rgba(14,84,143,0.45)]'
       : 'bg-slate-950/90 shadow-[0_40px_120px_rgba(15,23,42,0.45)]';
   const mainPanelClassName = `${mainPanelBaseClasses} ${mainPanelDecoratedClasses}`.trim();
   const mainPanelStyle = useMemo<React.CSSProperties | undefined>(() => {
@@ -502,8 +503,8 @@ export function SessionDialog(props: SessionDialogProps) {
       return undefined;
     }
     return {
-      maxHeight: 'calc(100vh - 180px)',
-      minHeight: '520px',
+      maxHeight: 'calc(100vh - 144px)',
+      minHeight: '624px',
     };
   }, [renderInline]);
 
@@ -519,6 +520,7 @@ export function SessionDialog(props: SessionDialogProps) {
         onDownload={exportJson ? () => setExportDialogOpen(true) : undefined}
         canDownload={Boolean(exportJson)}
         metadataTooltip={metadataTooltip}
+        variant={headerVariant}
       />
 
       <div className="flex flex-1 flex-col overflow-hidden">
@@ -577,7 +579,7 @@ export function SessionDialog(props: SessionDialogProps) {
   );
 
   const dialogContent = (
-    <div className="flex w-full flex-col gap-4 lg:flex-row">
+    <div className="flex w-full min-h-0 min-w-0 flex-col gap-4 lg:flex-row">
       {mainPanel}
       {showSidebarStreams ? (
         <div className="hidden min-h-0 flex-1 lg:flex">
