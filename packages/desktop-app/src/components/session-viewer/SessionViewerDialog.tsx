@@ -365,6 +365,7 @@ interface SessionViewerDialogProps {
     name?: string | null;
     shortDescription?: string | null;
   } | null;
+  hideToolEvents?: boolean;
 }
 
 export function SessionViewerDialog({
@@ -409,6 +410,7 @@ export function SessionViewerDialog({
   inlineMode = false,
   headerVariant = 'default',
   agentSummary = null,
+  hideToolEvents = false,
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
@@ -639,7 +641,10 @@ export function SessionViewerDialog({
     return items;
   }, [isOpen, session]);
 
-  const filteredTimeline = timelineItems;
+  const filteredTimeline = useMemo(
+    () => (hideToolEvents ? timelineItems.filter(item => item.type !== 'tool') : timelineItems),
+    [hideToolEvents, timelineItems]
+  );
 
   const lastTimelineEntry =
     timelineItems.length > 0 ? timelineItems[timelineItems.length - 1] : null;

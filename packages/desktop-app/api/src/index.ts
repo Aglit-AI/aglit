@@ -16,6 +16,7 @@ export { createRemoteAccessServer, startRemoteAccessServer } from './remote-acce
 export { createRemoteAccessRouter, getMCPRouterManager } from './routers/remote-access-router';
 // Deprecated - kept for rollback capability
 export { createRemoteAccessChatRouter } from './routers/remote-access-chat-router';
+export { createSessionAssetsRouter } from './routers/session-assets-router';
 export { createSessionHistoryRouter } from './routers/sessions-router';
 export { createSetupRouter } from './routers/setup-router';
 export { createSubscriptionRouter } from './routers/subscription-router';
@@ -23,14 +24,13 @@ export { createSystemRouter } from './routers/system-router';
 export { createTaskRouter } from './routers/task-router';
 export { createTerminalProfileRouter } from './routers/terminal-profile-router';
 export { createTerminalSessionsRouter } from './routers/terminal-sessions-router';
-export { createSessionAssetsRouter } from './routers/session-assets-router';
 export { createToolProvidersRouter } from './routers/tool-providers-router';
 export { createUserOAuthRouter } from './routers/user-oauth-router';
 export { createUserToolsRouter as createUserRouter } from './routers/user-tools-router';
 export {
   createVMInstallationRouter,
   createVMProfileRouter,
-  createVMRouter,
+  createVMRouter
 } from './routers/vm-router';
 
 // Export core services
@@ -42,19 +42,19 @@ export { ApiKeyOAuthProvider } from './services/auth/api-key-oauth-provider';
 export { ApiKeyService } from './services/auth/api-key-service';
 export { AutoUpdaterService } from './services/core/auto-updater-service';
 export { BrowserService } from './services/core/browser-service';
+export { ContainerBackendManager } from './services/core/container-service';
 export { SessionManager } from './services/core/session-manager';
 export { TerminalService } from './services/core/terminal-service';
-export { ContainerBackendManager } from './services/core/container-service';
 export { WarmSessionManager } from './services/core/warm-session-manager';
-export { BrowserProfileService } from './services/profile/browser-profile-service';
 export { BrowserCredentialService } from './services/profile/browser-credential-service';
+export { BrowserProfileService } from './services/profile/browser-profile-service';
 export { TerminalProfileService } from './services/profile/terminal-profile-service';
 export { ProviderInvocationService } from './services/provider/provider-invocation-service';
 export { OAuthCredentialService } from './services/remote/oauth-credential-service';
 export { SessionsService } from './services/sessions-service';
 export { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';
-export { TaskService } from './services/task/task-service';
 export { TaskSchedulerService } from './services/task/task-scheduler-service';
+export { TaskService } from './services/task/task-service';
 export { OAuthManager } from './services/tool/auth/oauth-manager';
 export { BrowserProvider } from './services/tool/first-party-providers/browser/browser-provider';
 export { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
@@ -71,13 +71,13 @@ export {
   type RSAKeypair,
   type SecureStoreResult,
   type SignatureResult,
-  type VerificationResult,
+  type VerificationResult
 } from './services/remote/rsa-key-manager-service';
 
 // Export storage services
 export {
   FileStorageManager,
-  FileStorageManager as StorageManager,
+  FileStorageManager as StorageManager
 } from './services/core/file-storage-manager';
 export { StorageFactory } from './services/core/storage-factory';
 // Storage interfaces now exported from @aglit-ai/types package
@@ -97,8 +97,8 @@ export {
   createSubdomainResolver,
   generateSubdomainForAgent,
   getResolvedAgentId,
-  hasVerifiedAgent,
-} from './middleware/subdomain-resolver';
+  hasVerifiedAgent
+} from './middleware/subdomain-resolver-middleware';
 
 // Re-export all types from the shared types package
 export * from '@aglit-ai/types';

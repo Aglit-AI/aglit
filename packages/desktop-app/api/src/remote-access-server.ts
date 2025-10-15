@@ -19,7 +19,7 @@ import express, { NextFunction, Response } from 'express';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
-import { createSubdomainResolver } from './middleware/subdomain-resolver.js';
+import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
 import { RemoteAccessService } from './services/remote/remote-access-service.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';

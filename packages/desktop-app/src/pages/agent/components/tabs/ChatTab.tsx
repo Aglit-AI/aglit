@@ -4,9 +4,11 @@ import { AgentConfig } from '@aglit-ai/types';
 import {
   AlertTriangle,
   ExternalLink,
+  EyeOff,
   Key,
   MessageCircle,
   Monitor,
+  Palette,
   Share2,
   ShieldCheck,
   Sparkles,
@@ -16,6 +18,7 @@ import {
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
 import { GradientButton } from '../../../../components/GradientButton';
+import { AgentSessionDialog } from '../../../../components/session-viewer/AgentSessionDialog';
 import { UpgradePlanDialog } from '../../../../components/UpgradePlanDialog';
 import api from '../../../../hooks/api';
 import { type RemoteAccessResult, useDomainSetup } from '../../../../hooks/useDomainSetup';
@@ -34,6 +37,22 @@ interface GeneratedApiKey {
   key: string;
   createdAt: string;
   lastUsed?: string;
+}
+
+const THEME_CSS_CHARACTER_LIMIT = 20000;
+
+interface ChatConfigApiResponse {
+  success: boolean;
+  config?: {
+    preferences?: {
+      showBrowserStream?: boolean;
+      showDesktopStream?: boolean;
+      showTerminalStream?: boolean;
+      hideToolUse?: boolean;
+    };
+    requireApiKey?: boolean;
+    customThemeCss?: string | null;
+  };
 }
 
 function ToggleButton({
@@ -81,12 +100,14 @@ export function ChatTab({ item: agent }: ChatTabProps) {
     () => ({
       showBrowserStream: true,
       showTerminalStream: true,
+      hideToolUse: false,
     }),
     []
   );
   const [chatPreferences, setChatPreferences] = useState(() => ({
     showBrowserStream: defaultChatPreferences.showBrowserStream,
     showTerminalStream: defaultChatPreferences.showTerminalStream,
+    hideToolUse: defaultChatPreferences.hideToolUse,
   }));
   const [requireApiKey, setRequireApiKey] = useState(true);
   const [isLoadingChatConfig, setIsLoadingChatConfig] = useState(false);
@@ -94,11 +115,18 @@ export function ChatTab({ item: agent }: ChatTabProps) {
   const [updatingPreference, setUpdatingPreference] = useState<Record<string, boolean>>({});
   const [isPublishDialogOpen, setIsPublishDialogOpen] = useState(false);
   const [confirmingPublish, setConfirmingPublish] = useState(false);
-  const [publishError, setPublishError] = useState<string | null>(null);
   const [generatedApiKey, setGeneratedApiKey] = useState<GeneratedApiKey | null>(null);
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [generatingApiKey, setGeneratingApiKey] = useState(false);
   const [copiedGeneratedKey, setCopiedGeneratedKey] = useState(false);
+
+  const [customThemeCss, setCustomThemeCss] = useState<string | null>(null);
+  const [themeCssDraft, setThemeCssDraft] = useState('');
+  const [isSavingThemeCss, setIsSavingThemeCss] = useState(false);
+  const [themeCssFeedback, setThemeCssFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [isChatBuilderOpen, setIsChatBuilderOpen] = useState(false);
+  const [chatBuilderPrompt, setChatBuilderPrompt] = useState<string | null>(null);
+  const [configRefreshIndex, setConfigRefreshIndex] = useState(0);
 
   // Get user subscription info
   const {
@@ -258,16 +286,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
     setChatConfigError(null);
 
     api
-      .call<{
-        success: boolean;
-        config?: {
-          preferences?: {
-            showBrowserStream?: boolean;
-            showTerminalStream?: boolean;
-          };
-          requireApiKey?: boolean;
-        };
-      }>({
+      .call<ChatConfigApiResponse>({
         method: 'GET',
         path: `/remote-access/agent/${agent.id}/chat-config`,
       })
@@ -280,19 +299,36 @@ export function ChatTab({ item: agent }: ChatTabProps) {
             showBrowserStream:
               typeof preferences?.showBrowserStream === 'boolean'
                 ? preferences.showBrowserStream
-                : defaultChatPreferences.showBrowserStream,
+                : typeof preferences?.showDesktopStream === 'boolean'
+                  ? preferences.showDesktopStream
+                  : defaultChatPreferences.showBrowserStream,
             showTerminalStream:
               typeof preferences?.showTerminalStream === 'boolean'
                 ? preferences.showTerminalStream
                 : defaultChatPreferences.showTerminalStream,
+            hideToolUse:
+              typeof preferences?.hideToolUse === 'boolean'
+                ? preferences.hideToolUse
+                : defaultChatPreferences.hideToolUse,
           });
           setRequireApiKey(response.config.requireApiKey !== false);
+          const themeCss =
+            typeof response.config.customThemeCss === 'string'
+              ? response.config.customThemeCss
+              : null;
+          setCustomThemeCss(themeCss);
+          setThemeCssDraft(themeCss ?? '');
+          setThemeCssFeedback(null);
         } else {
           setChatPreferences({
             showBrowserStream: defaultChatPreferences.showBrowserStream,
             showTerminalStream: defaultChatPreferences.showTerminalStream,
+            hideToolUse: defaultChatPreferences.hideToolUse,
           });
           setRequireApiKey(true);
+          setCustomThemeCss(null);
+          setThemeCssDraft('');
+          setThemeCssFeedback(null);
         }
       })
       .catch(error => {
@@ -302,8 +338,12 @@ export function ChatTab({ item: agent }: ChatTabProps) {
           setChatPreferences({
             showBrowserStream: defaultChatPreferences.showBrowserStream,
             showTerminalStream: defaultChatPreferences.showTerminalStream,
+            hideToolUse: defaultChatPreferences.hideToolUse,
           });
           setRequireApiKey(true);
+          setCustomThemeCss(null);
+          setThemeCssDraft('');
+          setThemeCssFeedback(null);
         } else {
           console.warn('⚠️ Failed to load chat stream preferences:', error);
           setChatConfigError('Unable to load stream preferences right now.');
@@ -318,12 +358,13 @@ export function ChatTab({ item: agent }: ChatTabProps) {
     return () => {
       isSubscribed = false;
     };
-  }, [agent?.id, defaultChatPreferences]);
+  }, [agent?.id, defaultChatPreferences, configRefreshIndex]);
 
   const updateChatConfig = useCallback(
     async (changes: {
       showBrowserStream?: boolean;
       showTerminalStream?: boolean;
+      hideToolUse?: boolean;
       requireApiKey?: boolean;
     }) => {
       if (!agent?.id) {
@@ -331,7 +372,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
       }
 
       const updateKeys = Object.keys(changes) as Array<
-        'showBrowserStream' | 'showTerminalStream' | 'requireApiKey'
+        'showBrowserStream' | 'showTerminalStream' | 'hideToolUse' | 'requireApiKey'
       >;
       if (updateKeys.length === 0) {
         return;
@@ -367,6 +408,15 @@ export function ChatTab({ item: agent }: ChatTabProps) {
               : prev.showTerminalStream,
         }));
       }
+      if (Object.prototype.hasOwnProperty.call(changes, 'hideToolUse')) {
+        setChatPreferences(prev => ({
+          ...prev,
+          hideToolUse:
+            typeof changes.hideToolUse === 'boolean'
+              ? changes.hideToolUse
+              : prev.hideToolUse,
+        }));
+      }
       if (Object.prototype.hasOwnProperty.call(changes, 'requireApiKey')) {
         if (typeof changes.requireApiKey === 'boolean') {
           setRequireApiKey(changes.requireApiKey);
@@ -379,16 +429,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
       }
 
       try {
-        const response = await api.call<{
-          success: boolean;
-          config?: {
-            preferences?: {
-              showBrowserStream?: boolean;
-              showTerminalStream?: boolean;
-            };
-            requireApiKey?: boolean;
-          };
-        }>({
+        const response = await api.call<ChatConfigApiResponse>({
           method: 'PUT',
           path: `/remote-access/agent/${agent.id}/chat-config`,
           body: changes,
@@ -405,8 +446,19 @@ export function ChatTab({ item: agent }: ChatTabProps) {
               typeof preferences?.showTerminalStream === 'boolean'
                 ? preferences.showTerminalStream
                 : defaultChatPreferences.showTerminalStream,
+            hideToolUse:
+              typeof preferences?.hideToolUse === 'boolean'
+                ? preferences.hideToolUse
+                : defaultChatPreferences.hideToolUse,
           });
           setRequireApiKey(response.config.requireApiKey !== false);
+          if (Object.prototype.hasOwnProperty.call(response.config, 'customThemeCss')) {
+            setCustomThemeCss(
+              typeof response.config.customThemeCss === 'string'
+                ? response.config.customThemeCss
+                : null
+            );
+          }
         } else {
           throw new Error('Failed to update chat configuration');
         }
@@ -437,7 +489,6 @@ export function ChatTab({ item: agent }: ChatTabProps) {
     setGeneratedApiKey(null);
     setGenerateError(null);
     setCopiedGeneratedKey(false);
-    setPublishError(null);
     setIsPublishDialogOpen(true);
   }, [confirmingPublish, domainStatus]);
 
@@ -445,7 +496,6 @@ export function ChatTab({ item: agent }: ChatTabProps) {
     if (!agent?.id || domainStatus === 'running' || confirmingPublish) return;
 
     setConfirmingPublish(true);
-    setPublishError(null);
 
     try {
       const result = await setupRemoteAccess('chat');
@@ -460,10 +510,8 @@ export function ChatTab({ item: agent }: ChatTabProps) {
       setGeneratedApiKey(null);
       setGenerateError(null);
       setCopiedGeneratedKey(false);
-      setPublishError(null);
     } catch (error) {
       console.error('Failed to publish chat:', error);
-      setPublishError(error instanceof Error ? error.message : 'Failed to publish chat');
     } finally {
       setConfirmingPublish(false);
     }
@@ -474,7 +522,6 @@ export function ChatTab({ item: agent }: ChatTabProps) {
       return;
     }
     setIsPublishDialogOpen(false);
-    setPublishError(null);
     setGenerateError(null);
     setCopiedGeneratedKey(false);
   }, [confirmingPublish]);
@@ -497,20 +544,11 @@ export function ChatTab({ item: agent }: ChatTabProps) {
         method: 'POST',
         path: `/agents/${agent.id}/api-keys`,
         body: { name },
+        throwOnHttpError: true,
       });
 
       setGeneratedApiKey(response);
 
-      // Persist with remote access service for public chat use
-      try {
-        await api.call({
-          method: 'POST',
-          path: `/remote-access/agent/${agent.id}/chat/api-keys`,
-          body: { keyId: response.id },
-        });
-      } catch (persistError) {
-        console.warn('⚠️ Failed to persist chat API key mapping:', persistError);
-      }
     } catch (error) {
       setGenerateError(error instanceof Error ? error.message : 'Failed to generate API key');
     } finally {
@@ -522,10 +560,12 @@ export function ChatTab({ item: agent }: ChatTabProps) {
     if (!generatedApiKey) {
       return;
     }
-    const success = await copyToClipboard(generatedApiKey.key);
-    if (success) {
+    try {
+      await copyToClipboard(generatedApiKey.key);
       setCopiedGeneratedKey(true);
       setTimeout(() => setCopiedGeneratedKey(false), 2000);
+    } catch (error) {
+      setGenerateError(error instanceof Error ? error.message : 'Failed to copy API key');
     }
   }, [generatedApiKey]);
 
@@ -563,11 +603,16 @@ export function ChatTab({ item: agent }: ChatTabProps) {
   }, [publicChatUrl]);
 
   const handlePreferenceToggle = useCallback(
-    (preference: 'showBrowserStream' | 'showTerminalStream' | 'requireApiKey', value: boolean) => {
+    (
+      preference: 'showBrowserStream' | 'showTerminalStream' | 'hideToolUse' | 'requireApiKey',
+      value: boolean
+    ) => {
       if (preference === 'showBrowserStream') {
         void updateChatConfig({ showBrowserStream: value });
       } else if (preference === 'showTerminalStream') {
         void updateChatConfig({ showTerminalStream: value });
+      } else if (preference === 'hideToolUse') {
+        void updateChatConfig({ hideToolUse: value });
       } else {
         void updateChatConfig({ requireApiKey: value });
       }
@@ -576,10 +621,123 @@ export function ChatTab({ item: agent }: ChatTabProps) {
   );
 
   const isPreferenceDisabled = useCallback(
-    (preference: 'showBrowserStream' | 'showTerminalStream' | 'requireApiKey') =>
+    (preference: 'showBrowserStream' | 'showTerminalStream' | 'hideToolUse' | 'requireApiKey') =>
       isLoadingChatConfig || Boolean(updatingPreference[preference]),
     [isLoadingChatConfig, updatingPreference]
   );
+
+  const isThemeCssDirty = themeCssDraft !== (customThemeCss ?? '');
+  const isThemeCssTooLarge = themeCssDraft.length > THEME_CSS_CHARACTER_LIMIT;
+  const canSaveThemeCss = isThemeCssDirty && !isSavingThemeCss && !isThemeCssTooLarge;
+
+  useEffect(() => {
+    if (themeCssFeedback?.type !== 'success') {
+      return;
+    }
+    const timeout = window.setTimeout(() => setThemeCssFeedback(null), 3000);
+    return () => window.clearTimeout(timeout);
+  }, [themeCssFeedback]);
+
+  const handleThemeCssChange = useCallback((value: string) => {
+    setThemeCssDraft(value);
+    setThemeCssFeedback(null);
+  }, []);
+
+  const handleResetThemeCss = useCallback(() => {
+    setThemeCssDraft(customThemeCss ?? '');
+    setThemeCssFeedback(null);
+  }, [customThemeCss]);
+
+  const handleSaveThemeCss = useCallback(async () => {
+    if (!agent?.id) {
+      return;
+    }
+
+    if (themeCssDraft.length > THEME_CSS_CHARACTER_LIMIT) {
+      setThemeCssFeedback({
+        type: 'error',
+        message: `Custom CSS must be under ${THEME_CSS_CHARACTER_LIMIT.toLocaleString()} characters.`,
+      });
+      return;
+    }
+
+    setIsSavingThemeCss(true);
+    setThemeCssFeedback(null);
+
+    try {
+      const payloadCss = themeCssDraft.trim().length > 0 ? themeCssDraft : null;
+      const response = await api.call<ChatConfigApiResponse>({
+        method: 'PUT',
+        path: `/remote-access/agent/${agent.id}/chat-config`,
+        body: { customThemeCss: payloadCss },
+      });
+
+      if (response?.success && response.config) {
+        const preferences = response.config.preferences;
+        setChatPreferences({
+          showBrowserStream:
+            typeof preferences?.showBrowserStream === 'boolean'
+              ? preferences.showBrowserStream
+              : typeof preferences?.showDesktopStream === 'boolean'
+                ? preferences.showDesktopStream
+                : defaultChatPreferences.showBrowserStream,
+          showTerminalStream:
+            typeof preferences?.showTerminalStream === 'boolean'
+              ? preferences.showTerminalStream
+              : defaultChatPreferences.showTerminalStream,
+          hideToolUse:
+            typeof preferences?.hideToolUse === 'boolean'
+              ? preferences.hideToolUse
+              : defaultChatPreferences.hideToolUse,
+        });
+        setRequireApiKey(response.config.requireApiKey !== false);
+        const nextCss =
+          typeof response.config.customThemeCss === 'string'
+            ? response.config.customThemeCss
+            : null;
+        setCustomThemeCss(nextCss);
+        setThemeCssDraft(nextCss ?? '');
+        setThemeCssFeedback({ type: 'success', message: 'Custom theme updated.' });
+        setConfigRefreshIndex(prev => prev + 1);
+      } else {
+        throw new Error('Failed to update chat configuration');
+      }
+    } catch (error) {
+      console.error('❌ Failed to update custom chat theme:', error);
+      setThemeCssFeedback({
+        type: 'error',
+        message:
+          error instanceof Error ? error.message : 'Failed to update custom theme.',
+      });
+    } finally {
+      setIsSavingThemeCss(false);
+    }
+  }, [agent?.id, themeCssDraft, defaultChatPreferences]);
+
+  const handleOpenChatBuilder = useCallback(() => {
+    if (!agent) {
+      return;
+    }
+    const togglesSummary = [
+      `- Browser stream: ${chatPreferences.showBrowserStream ? 'enabled' : 'hidden'}`,
+      `- Terminal stream: ${chatPreferences.showTerminalStream ? 'enabled' : 'hidden'}`,
+      `- Tool activity: ${chatPreferences.hideToolUse ? 'hidden' : 'visible'}`,
+      `- API key required: ${requireApiKey ? 'yes' : 'no'}`,
+    ].join('\n');
+    const cssExcerpt =
+      themeCssDraft.trim().length > 0
+        ? `Current CSS:\n${themeCssDraft}`
+        : 'There is no custom CSS applied yet.';
+    const prompt = `We are configuring the public chat experience for the agent \"${agent.name}\" (id: ${agent.id}).\nCurrent remote chat settings:\n${togglesSummary}\n\n${cssExcerpt}\n\nPlease propose improvements to the chat presentation, and use the 1p_chat_builder_update_chat_config tool to apply any changes (including toggles and CSS). When updating CSS, keep it concise and comment important sections.`;
+    setChatBuilderPrompt(prompt);
+    setIsChatBuilderOpen(true);
+  }, [agent, chatPreferences, requireApiKey, themeCssDraft]);
+
+  const handleChatBuilderClose = useCallback(() => {
+    setIsChatBuilderOpen(false);
+    setChatBuilderPrompt(null);
+    setConfigRefreshIndex(prev => prev + 1);
+  }, []);
 
   const isPublished = remoteChatEnabled && Boolean(publicChatUrl);
 
@@ -589,9 +747,9 @@ export function ChatTab({ item: agent }: ChatTabProps) {
         title="Public Chat Interface"
         description="Share your agent with others via a public chat interface. Anyone with the link can chat with your agent."
       >
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white/80 shadow-sm backdrop-blur dark:border-slate-700 dark:bg-slate-900/60">
+        <div className="space-y-6">
           <div
-            className={`flex flex-wrap items-center justify-between gap-4 px-5 py-4 text-white ${
+            className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-4 text-white ${
               isPublished
                 ? 'bg-gradient-to-r from-emerald-500/90 via-sky-500/90 to-blue-500/90'
                 : 'bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900'
@@ -626,7 +784,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
             </div>
           </div>
 
-          <div className="space-y-6 p-5">
+          <div className="space-y-6">
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
               <div className="flex items-start justify-between gap-4 rounded-xl border border-slate-200/70 bg-white p-4 shadow-sm dark:border-slate-700/70 dark:bg-slate-950/50">
                 <div className="flex items-start gap-3">
@@ -672,6 +830,27 @@ export function ChatTab({ item: agent }: ChatTabProps) {
               </div>
               <div className="flex items-start justify-between gap-4 rounded-xl border border-slate-200/70 bg-white p-4 shadow-sm dark:border-slate-700/70 dark:bg-slate-950/50">
                 <div className="flex items-start gap-3">
+                  <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-300">
+                    <EyeOff className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Hide Tool Activity
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      Remove tool execution details from the public conversation timeline.
+                    </p>
+                  </div>
+                </div>
+                <ToggleButton
+                  value={chatPreferences.hideToolUse}
+                  onChange={value => handlePreferenceToggle('hideToolUse', value)}
+                  disabled={!isPublished || isPreferenceDisabled('hideToolUse')}
+                  ariaLabel="Toggle tool activity visibility"
+                />
+              </div>
+              <div className="flex items-start justify-between gap-4 rounded-xl border border-slate-200/70 bg-white p-4 shadow-sm dark:border-slate-700/70 dark:bg-slate-950/50">
+                <div className="flex items-start gap-3">
                   <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-300">
                     <Key className="h-4 w-4" />
                   </div>
@@ -700,6 +879,94 @@ export function ChatTab({ item: agent }: ChatTabProps) {
             {chatConfigError ? (
               <p className="text-xs text-amber-600 dark:text-amber-400">{chatConfigError}</p>
             ) : null}
+
+            <div className="rounded-xl border border-slate-200/70 bg-white p-5 dark:border-slate-700/70 dark:bg-slate-950/50">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-100 text-indigo-600 dark:bg-indigo-900/40 dark:text-indigo-300">
+                    <Palette className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Custom Theme CSS
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      Style the public chat interface with optional CSS overrides.
+                    </p>
+                  </div>
+                </div>
+                {themeCssFeedback ? (
+                  <span
+                    className={`text-xs font-medium ${
+                      themeCssFeedback.type === 'success'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-amber-600 dark:text-amber-400'
+                    }`}
+                  >
+                    {themeCssFeedback.message}
+                  </span>
+                ) : null}
+              </div>
+              <textarea
+                value={themeCssDraft}
+                onChange={event => handleThemeCssChange(event.target.value)}
+                placeholder=".public-chat-container { background: #0b1120; }"
+                rows={6}
+                className="mt-4 w-full rounded-lg border border-slate-200 bg-white/70 px-3 py-2 text-sm font-mono text-slate-800 shadow-inner transition focus:border-sky-400 focus:outline-none dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-200 dark:focus:border-sky-500"
+              />
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-col gap-1 text-slate-500 dark:text-slate-400 sm:flex-row sm:items-center">
+                  <span
+                    className={isThemeCssTooLarge ? 'text-amber-600 dark:text-amber-400' : undefined}
+                  >
+                    {themeCssDraft.length.toLocaleString()} /{' '}
+                    {THEME_CSS_CHARACTER_LIMIT.toLocaleString()} characters
+                  </span>
+                  {isThemeCssTooLarge ? (
+                    <span className="text-amber-600 dark:text-amber-400">
+                      Trim your CSS to stay within the limit.
+                    </span>
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleResetThemeCss}
+                    disabled={!isThemeCssDirty || isSavingThemeCss}
+                    className={`rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-800/70 ${
+                      !isThemeCssDirty || isSavingThemeCss ? 'cursor-not-allowed opacity-60' : ''
+                    }`}
+                  >
+                    Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleSaveThemeCss();
+                    }}
+                    disabled={!canSaveThemeCss}
+                    className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-sky-500 disabled:cursor-not-allowed disabled:bg-sky-400/50 dark:bg-sky-500 dark:hover:bg-sky-400"
+                  >
+                    {isSavingThemeCss ? 'Saving…' : 'Save CSS'}
+                  </button>
+                </div>
+              </div>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-slate-300 bg-slate-50/70 px-3 py-3 text-xs text-slate-600 dark:border-slate-700/60 dark:bg-slate-900/40 dark:text-slate-400">
+                <span>
+                  Need a hand designing the public chat? Launch the Chat Builder Agent to iterate on
+                  these settings.
+                </span>
+                <button
+                  type="button"
+                  onClick={handleOpenChatBuilder}
+                  disabled={isChatBuilderOpen}
+                  className="inline-flex items-center gap-1 rounded-md bg-slate-900/90 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-slate-800/90 disabled:cursor-not-allowed disabled:bg-slate-700/50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Launch Builder Agent</span>
+                </button>
+              </div>
+            </div>
 
             <div className="space-y-4 rounded-xl border border-blue-200/80 bg-blue-50/70 p-5 dark:border-blue-900/50 dark:bg-blue-950/30">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -852,6 +1119,24 @@ export function ChatTab({ item: agent }: ChatTabProps) {
           </div>
         </div>
       </DetailSectionCard>
+      {isChatBuilderOpen ? (
+        <AgentSessionDialog
+          isOpen={isChatBuilderOpen}
+          onClose={handleChatBuilderClose}
+          agentId="chat-builder"
+          provider="claude"
+          initialMessage={chatBuilderPrompt ?? undefined}
+          autoLaunch={Boolean(chatBuilderPrompt)}
+          shouldPrefillInitialMessage={Boolean(chatBuilderPrompt)}
+          inlineModeOverride
+          streamPreferencesOverride={{
+            browser: chatPreferences.showBrowserStream,
+            terminal: chatPreferences.showTerminalStream,
+          }}
+          hideToolEvents={false}
+          agentConfigOverride={agent}
+        />
+      ) : null}
     </div>
   );
 }

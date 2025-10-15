@@ -283,6 +283,20 @@ export class RemoteAccessService extends EventEmitter {
     };
   }
 
+  private normalizeThemeCss(css: unknown): string | null {
+    if (typeof css !== 'string') {
+      return null;
+    }
+    const trimmed = css.trim();
+    if (!trimmed) {
+      return null;
+    }
+    if (trimmed.length > 20000) {
+      return trimmed.slice(0, 20000);
+    }
+    return trimmed;
+  }
+
   private normalizePersistedSnapshot(
     snapshot: PersistedStreamSnapshot | null | undefined
   ): PersistedStreamSnapshot | null {
@@ -355,6 +369,7 @@ export class RemoteAccessService extends EventEmitter {
 
   private applyMappingDefaults(mapping: RemoteAccessMapping): RemoteAccessMapping {
     mapping.chatStreamPreferences = this.normalizeChatPreferences(mapping.chatStreamPreferences);
+    mapping.chatThemeCss = this.normalizeThemeCss(mapping.chatThemeCss);
     const normalizedBrowserSnapshots = this.normalizeSnapshotRecord(mapping.browserSnapshots);
     const legacyBrowserSnapshot = this.normalizePersistedSnapshot(mapping.lastBrowserSnapshot);
     if (legacyBrowserSnapshot) {
@@ -394,6 +409,8 @@ export class RemoteAccessService extends EventEmitter {
       terminalSnapshots: Object.values(normalized.terminalSnapshots ?? {}),
       initialMessage:
         typeof normalized.initialMessage === 'string' ? normalized.initialMessage : null,
+      customThemeCss:
+        typeof normalized.chatThemeCss === 'string' ? normalized.chatThemeCss : null,
       updatedAt,
     };
   }
@@ -922,6 +939,7 @@ export class RemoteAccessService extends EventEmitter {
       preferences?: Partial<ChatStreamPreferences>;
       requireApiKey?: boolean;
       initialMessage?: string | null;
+      customThemeCss?: string | null;
     }
   ): Promise<RemoteAccessChatConfig> {
     const mapping = await this.getRemoteAccessMapping(agentId);
@@ -935,6 +953,11 @@ export class RemoteAccessService extends EventEmitter {
           ...updates.preferences,
         })
       : this.normalizeChatPreferences(mapping.chatStreamPreferences);
+
+    const normalizedThemeCss =
+      updates.customThemeCss === undefined
+        ? undefined
+        : this.normalizeThemeCss(updates.customThemeCss);
 
     const updatedMapping: RemoteAccessMapping = {
       ...mapping,
@@ -951,6 +974,8 @@ export class RemoteAccessService extends EventEmitter {
             : typeof mapping.initialMessage === 'string'
               ? mapping.initialMessage
               : null,
+      chatThemeCss:
+        normalizedThemeCss === undefined ? mapping.chatThemeCss ?? null : normalizedThemeCss,
       updatedAt: new Date().toISOString(),
     };
 

@@ -1985,6 +1985,7 @@ interface AgentSessionDialogProps {
     terminal?: boolean;
   };
   agentConfigOverride?: AgentConfig | null;
+  hideToolEvents?: boolean;
 }
 
 export function AgentSessionDialog({
@@ -2005,6 +2006,7 @@ export function AgentSessionDialog({
   inlineModeOverride,
   streamPreferencesOverride,
   agentConfigOverride = null,
+  hideToolEvents = false,
 }: AgentSessionDialogProps) {
   const [message, setMessage] = useState(() =>
     shouldPrefillInitialMessage ? initialMessage || '' : ''
@@ -2096,16 +2098,20 @@ export function AgentSessionDialog({
   const agents = useAgentStore(state => state.agents);
   const agent = agents.find(a => a.id === agentId) ?? agentConfigOverride ?? null;
   const examplePhraseList = useMemo(() => {
-    const phrases = agent?.examplePhrases ?? [];
+    const phrases =
+      (agent?.examplePhrases as Array<string | { phrase?: string | null } | null | undefined>) ??
+      [];
     return phrases
       .map(example => {
         if (!example) return '';
         if (typeof example === 'string') {
           return example.trim();
         }
-        const value =
-          typeof example === 'object' && typeof example.phrase === 'string' ? example.phrase : '';
-        return value.trim();
+        if (typeof example === 'object' && 'phrase' in example) {
+          const value = (example as { phrase?: string }).phrase ?? '';
+          return value.trim();
+        }
+        return '';
       })
       .filter((value): value is string => Boolean(value));
   }, [agent?.examplePhrases]);
@@ -5856,6 +5862,7 @@ export function AgentSessionDialog({
         onClose={resetAndClose}
         session={displayedSession}
         inlineMode={isPublicChatMode}
+        hideToolEvents={hideToolEvents}
         isStreaming={loading && !pendingToolApproval}
         streamingOutput={streamingOutput}
         onAbort={loading ? handleCancel : undefined}

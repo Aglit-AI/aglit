@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="description" content="AI-powered chat interface" />
     <meta name="theme-color" content="#020617" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#020617" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#020617" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>AI Chat</title>
     <style>
@@ -14,21 +16,33 @@
         box-sizing: border-box;
       }
 
-      html {
+      :root {
+        color-scheme: dark;
+      }
+
+      html,
+      body {
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
           'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
           sans-serif;
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
         background: linear-gradient(135deg, #020617 0%, #0f172a 100%);
+        background-position: top center;
         min-height: 100vh;
         min-height: 100dvh;
       }
 
+      body::before {
+        content: '';
+        position: fixed;
+        inset: 0;
+        z-index: -1;
+        background: inherit;
+        pointer-events: none;
+      }
+
       body {
-        background: linear-gradient(135deg, #020617 0%, #0f172a 100%);
-        min-height: 100vh;
-        min-height: 100dvh;
         overflow: hidden;
       }
 
