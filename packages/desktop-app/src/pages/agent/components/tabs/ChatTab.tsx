@@ -16,7 +16,7 @@ import {
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { GradientButton } from '../../../../components/GradientButton';
-import { SessionDialog } from '../../../../components/session-viewer/session-dialog/SessionDialog';
+import SessionDialog from '../../../../components/session-viewer/session-dialog/SessionDialog';
 import { UpgradePlanDialog } from '../../../../components/UpgradePlanDialog';
 import api from '../../../../hooks/api';
 import { type RemoteAccessResult, useDomainSetup } from '../../../../hooks/useDomainSetup';
@@ -759,7 +759,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
         description="Manage public chat availability and adjust what visitors can see."
       >
         <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-neutral-800">
             <div className="flex items-center gap-3">
               <span
                 className={`inline-flex h-2.5 w-2.5 rounded-full ${domainStatus === 'running' ? 'animate-pulse' : ''} ${isPublished ? 'bg-emerald-500' : 'bg-amber-400'}`}
@@ -793,85 +793,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
             </div>
           </div>
 
-          <div className="space-y-3">
-            <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
-              <div className="flex items-start gap-3">
-                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-100">
-                  <Monitor className="h-4 w-4" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Show Browser Stream</p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Allow viewers to follow the agent's live browsing session.</p>
-                </div>
-              </div>
-              <ToggleButton
-                value={chatPreferences.showBrowserStream}
-                onChange={value => handlePreferenceToggle('showBrowserStream', value)}
-                disabled={!isPublished || isPreferenceDisabled('showBrowserStream')}
-                ariaLabel="Toggle browser stream visibility"
-              />
-            </div>
-            <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
-              <div className="flex items-start gap-3">
-                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-100">
-                  <TerminalSquare className="h-4 w-4" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Show Terminal Stream</p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Share live command output with public viewers.</p>
-                </div>
-              </div>
-              <ToggleButton
-                value={chatPreferences.showTerminalStream}
-                onChange={value => handlePreferenceToggle('showTerminalStream', value)}
-                disabled={!isPublished || isPreferenceDisabled('showTerminalStream')}
-                ariaLabel="Toggle terminal stream visibility"
-              />
-            </div>
-            <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
-              <div className="flex items-start gap-3">
-                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-100">
-                  <EyeOff className="h-4 w-4" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Show Tool Activity</p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Display tool execution details within the public timeline.</p>
-                </div>
-              </div>
-              <ToggleButton
-                value={chatPreferences.showToolActivity}
-                onChange={value => handlePreferenceToggle('showToolActivity', value)}
-                disabled={!isPublished || isPreferenceDisabled('showToolActivity')}
-                ariaLabel="Toggle tool activity visibility"
-              />
-            </div>
-            <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
-              <div className="flex items-start gap-3">
-                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-100">
-                  <Key className="h-4 w-4" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Require API Key</p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Enforce authentication before anyone can access this chat.</p>
-                </div>
-              </div>
-              <ToggleButton
-                value={requireApiKey}
-                onChange={value => handlePreferenceToggle('requireApiKey', value)}
-                disabled={!isPublished || isPreferenceDisabled('requireApiKey')}
-                ariaLabel="Toggle API key requirement"
-              />
-            </div>
-          </div>
-
-          {!isPublished ? (
-            <p className="text-xs text-slate-600 dark:text-slate-400">Publish your chat to enable these viewer controls.</p>
-          ) : null}
-          {chatConfigError ? (
-            <p className="text-xs text-amber-600 dark:text-amber-400">{chatConfigError}</p>
-          ) : null}
-
-          <div className="space-y-5 rounded-lg border border-slate-200 bg-white px-4 py-4 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
+          <div className="space-y-5 rounded-lg border border-slate-200 bg-white px-4 py-4 shadow-sm dark:border-slate-700 dark:bg-neutral-800">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
                 <Share2 className="h-4 w-4" />
@@ -896,11 +818,11 @@ export function ChatTab({ item: agent }: ChatTabProps) {
                 </button>
               </div>
             </div>
-            <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 font-mono text-sm text-slate-800 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-100">
+            <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 font-mono text-sm text-slate-800 dark:border-slate-700 dark:bg-neutral-900 dark:text-slate-100">
               {isPublished && publicChatUrl ? publicChatUrl : 'Publish to generate a shareable URL'}
             </div>
             <div className="space-y-4 lg:flex lg:gap-4 lg:space-y-0">
-              <div className="flex-1 rounded-lg border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900/60">
+              <div className="flex-1 rounded-lg border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-neutral-800">
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Share this link with anyone</p>
                 <ul className="mt-3 space-y-2 text-xs text-slate-600 dark:text-slate-400">
                   <li className="flex items-start gap-2">
@@ -934,7 +856,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
                   )}
                 </ul>
               </div>
-              <div className="flex-1 rounded-lg border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900/60">
+              <div className="flex-1 rounded-lg border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-neutral-800">
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Access & safety reminders</p>
                 <div className="mt-3 space-y-2 text-xs text-slate-600 dark:text-slate-400">
                   <div className="flex items-start gap-2">
@@ -950,8 +872,86 @@ export function ChatTab({ item: agent }: ChatTabProps) {
             </div>
           </div>
 
+          <div className="space-y-3">
+            <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-neutral-800">
+              <div className="flex items-start gap-3">
+                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-100">
+                  <Monitor className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Show Browser Stream</p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Allow viewers to follow the agent's live browsing session.</p>
+                </div>
+              </div>
+              <ToggleButton
+                value={chatPreferences.showBrowserStream}
+                onChange={value => handlePreferenceToggle('showBrowserStream', value)}
+                disabled={!isPublished || isPreferenceDisabled('showBrowserStream')}
+                ariaLabel="Toggle browser stream visibility"
+              />
+            </div>
+            <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-neutral-800">
+              <div className="flex items-start gap-3">
+                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-100">
+                  <TerminalSquare className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Show Terminal Stream</p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Share live command output with public viewers.</p>
+                </div>
+              </div>
+              <ToggleButton
+                value={chatPreferences.showTerminalStream}
+                onChange={value => handlePreferenceToggle('showTerminalStream', value)}
+                disabled={!isPublished || isPreferenceDisabled('showTerminalStream')}
+                ariaLabel="Toggle terminal stream visibility"
+              />
+            </div>
+            <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-neutral-800">
+              <div className="flex items-start gap-3">
+                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-100">
+                  <EyeOff className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Show Tool Activity</p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Display tool execution details within the public timeline.</p>
+                </div>
+              </div>
+              <ToggleButton
+                value={chatPreferences.showToolActivity}
+                onChange={value => handlePreferenceToggle('showToolActivity', value)}
+                disabled={!isPublished || isPreferenceDisabled('showToolActivity')}
+                ariaLabel="Toggle tool activity visibility"
+              />
+            </div>
+            <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-neutral-800">
+              <div className="flex items-start gap-3">
+                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-100">
+                  <Key className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Require API Key</p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Enforce authentication before anyone can access this chat.</p>
+                </div>
+              </div>
+              <ToggleButton
+                value={requireApiKey}
+                onChange={value => handlePreferenceToggle('requireApiKey', value)}
+                disabled={!isPublished || isPreferenceDisabled('requireApiKey')}
+                ariaLabel="Toggle API key requirement"
+              />
+            </div>
+          </div>
+
+          {!isPublished ? (
+            <p className="text-xs text-slate-600 dark:text-slate-400">Publish your chat to enable these viewer controls.</p>
+          ) : null}
+          {chatConfigError ? (
+            <p className="text-xs text-amber-600 dark:text-amber-400">{chatConfigError}</p>
+          ) : null}
+
           {domainStatus === 'running' && (
-            <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-300">
+            <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-700 dark:border-slate-700 dark:bg-neutral-800 dark:text-slate-300">
               <div>{statusMessage || 'Setting up secure public access...'}</div>
               {progress !== undefined && (
                 <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
@@ -971,7 +971,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
           )}
         </div>
       </DetailSectionCard>
-      <DetailSectionCard
+      {/* <DetailSectionCard
         title="Custom Theme"
         description="Adjust optional CSS overrides for the public chat experience."
       >
@@ -1043,7 +1043,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
             </button>
           </div>
         </div>
-      </DetailSectionCard>
+      </DetailSectionCard> */}
 
       {isChatBuilderOpen ? (
         <SessionDialog
@@ -1054,6 +1054,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
           initialMessage={chatBuilderPrompt || undefined}
           autoLaunch={false}
           shouldPrefillInitialMessage={false}
+          inlineModeOverride
           streamPreferencesOverride={{
             browser: chatPreferences.showBrowserStream,
             terminal: chatPreferences.showTerminalStream,

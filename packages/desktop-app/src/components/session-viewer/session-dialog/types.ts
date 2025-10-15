@@ -20,9 +20,13 @@ export type SessionDialogProps = {
   shouldPrefillInitialMessage?: boolean;
   messagePlaceholder?: string;
   allowSessionActions?: boolean;
+  inlineModeOverride?: boolean;
   streamPreferencesOverride?: Partial<StreamPreferences>;
   agentConfigOverride?: AgentConfig | null;
   hideToolEvents?: boolean;
+  useOverlayChrome?: boolean;
+  renderInline?: boolean;
+  allowAgentNavigation?: boolean;
 };
 
 export type SessionAgentSummary = {
@@ -32,4 +36,5 @@ export type SessionAgentSummary = {
   description?: string;
   picture?: string | null;
   examplePhrases?: AgentExamplePhrase[];
+  version?: number | null;
 };

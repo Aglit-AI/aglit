@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 
 import {
   AgentConfig,
@@ -17,9 +17,9 @@ import {
   type LiveStreamEntry,
   useSessionStreamingStore,
 } from '../../../stores/sessionStreamingStore';
-import { shallow } from 'zustand/shallow';
 import type { Agent } from '../../../stores/agentStore';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
+import { dedupeSessionToolExecutions } from '../../../utils/toolExecutionUtils';
 
 import type {
   Provider,
@@ -77,14 +77,21 @@ const toAgentSummary = (
   if (!input) {
     return null;
   }
-  const withPicture = input as { picture?: string | null };
+  const withPicture = input as { picture?: string | null; avatarUrl?: string | null };
+  const resolvedPicture =
+    typeof withPicture.picture === 'string' && withPicture.picture.trim()
+      ? withPicture.picture
+      : typeof withPicture.avatarUrl === 'string' && withPicture.avatarUrl.trim()
+        ? withPicture.avatarUrl
+        : null;
   return {
     id: input.id,
     name: input.name,
     shortDescription: input.shortDescription,
     description: input.description,
-    picture: typeof withPicture.picture === 'string' ? withPicture.picture : withPicture.picture ?? null,
+    picture: resolvedPicture,
     examplePhrases: input.examplePhrases ?? [],
+    version: typeof input.version === 'number' ? input.version : null,
   };
 };
 
@@ -240,10 +247,12 @@ const extractToolOutputText = (result: unknown): string | null => {
   }
   if (typeof result === 'object') {
     const record = asRecord(result);
-    const metaRecord = asRecord(record?._meta);
-    const metadataRecord = asRecord(record?.metadata);
+    const metaRecord = asRecord(record ? record['_meta'] : undefined);
+    const metadataRecord = asRecord(record ? record['metadata'] : undefined);
     const terminalMetaRecord =
-      asRecord(metaRecord?.terminal) || asRecord(record?.terminal) || asRecord(metadataRecord?.terminal);
+      asRecord(metaRecord ? metaRecord['terminal'] : undefined) ||
+      asRecord(record ? record['terminal'] : undefined) ||
+      asRecord(metadataRecord ? metadataRecord['terminal'] : undefined);
 
     if (terminalMetaRecord) {
       const rawOutput = terminalMetaRecord['rawOutput'];
@@ -256,11 +265,11 @@ const extractToolOutputText = (result: unknown): string | null => {
       }
     }
 
-    const directOutput = record?.['output'];
+    const directOutput = record ? (record['output'] as unknown) : undefined;
     if (typeof directOutput === 'string') {
       return sanitizeOutputText(directOutput);
     }
-    const stdout = record?.['stdout'];
+    const stdout = record ? (record['stdout'] as unknown) : undefined;
     if (typeof stdout === 'string') {
       return sanitizeOutputText(stdout);
     }
@@ -507,7 +516,7 @@ type ControllerConfig = Omit<
 
 export type SessionDialogController = {
   message: string;
-  setMessage: (value: string) => void;
+  setMessage: Dispatch<SetStateAction<string>>;
   loading: boolean;
   sessionId: string | null;
   currentSession: SessionConversation | null;
@@ -527,6 +536,8 @@ export type SessionDialogController = {
   handleExamplePhraseClick: (phrase: string) => void;
   resetAndClose: () => void;
   clearErrorBanner: () => void;
+  abortStreaming: () => void;
+  streamPreferences: StreamPreferences;
 };
 
 export function useSessionDialogController({
@@ -549,7 +560,7 @@ export function useSessionDialogController({
   const [loading, setLoading] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(initialSession?.id ?? null);
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(
-    initialSession
+    initialSession ? dedupeSessionToolExecutions(initialSession) : null
   );
   const [streamingOutput, setStreamingOutput] = useState('');
   const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
@@ -560,6 +571,7 @@ export function useSessionDialogController({
   const autoLaunchTriggeredRef = useRef(false);
   const activeStreamSessionIdRef = useRef<string | null>(null);
   const streamCleanupRef = useRef<(() => void) | null>(null);
+  const hydratedSessionsRef = useRef<Set<string>>(new Set());
 
   const { info, error: showError } = useToast();
   const markSessionActive = useSessionStreamingStore(state => state.markActive);
@@ -621,7 +633,7 @@ export function useSessionDialogController({
 
   useEffect(() => {
     if (!isOpen) {
-      setCurrentSession(initialSession ?? null);
+      setCurrentSession(initialSession ? dedupeSessionToolExecutions(initialSession) : null);
       setSessionId(initialSession?.id ?? null);
       setStreamingOutput('');
       setPendingToolApproval(null);
@@ -636,6 +648,73 @@ export function useSessionDialogController({
       }
     }
   }, [isOpen, initialSession]);
+
+  useEffect(() => {
+    if (!isOpen || !initialSession) {
+      return;
+    }
+
+    setCurrentSession(prev => {
+      const normalized = dedupeSessionToolExecutions(initialSession);
+      if (!prev) {
+        return normalized;
+      }
+      if (prev.id !== normalized.id) {
+        return normalized;
+      }
+      const prevMessageCount = prev.messages?.length ?? 0;
+      const nextMessageCount = normalized.messages?.length ?? 0;
+      const prevToolCount = prev.toolExecutions?.length ?? 0;
+      const nextToolCount = normalized.toolExecutions?.length ?? 0;
+      if (prevMessageCount === nextMessageCount && prevToolCount === nextToolCount) {
+        return prev;
+      }
+      return normalized;
+    });
+    setSessionId(initialSession.id);
+  }, [initialSession, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    const targetSessionId = initialSession?.id || sessionId;
+    if (!targetSessionId || !agentId) {
+      return;
+    }
+
+    const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
+    const hasTools = (currentSession?.toolExecutions?.length ?? 0) > 0;
+    const alreadyHydrated = hydratedSessionsRef.current.has(targetSessionId);
+
+    if (hasMessages || hasTools) {
+      hydratedSessionsRef.current.add(targetSessionId);
+      return;
+    }
+
+    if (alreadyHydrated) {
+      return;
+    }
+
+    hydratedSessionsRef.current.add(targetSessionId);
+
+    void (async () => {
+      try {
+        const result = await api.call<{
+          success: boolean;
+          conversation: SessionConversation;
+        }>({
+          method: 'GET',
+          path: `/sessions/${targetSessionId}?agentId=${agentId}`,
+        });
+        if (result.success && result.conversation) {
+          setCurrentSession(dedupeSessionToolExecutions(result.conversation));
+        }
+      } catch (error) {
+        console.warn('⚠️ Failed to hydrate session history:', error);
+      }
+    })();
+  }, [agentId, currentSession?.messages?.length, currentSession?.toolExecutions?.length, initialSession?.id, isOpen, sessionId]);
 
   const resetAndClose = useCallback(() => {
     if (loading && abortControllerRef.current) {
@@ -1165,8 +1244,7 @@ export function useSessionDialogController({
     useCallback(
       state => (sessionId ? state.liveStreams[sessionId] ?? null : null),
       [sessionId]
-    ),
-    shallow
+    )
   );
 
   const liveStreams = useMemo(
@@ -1176,6 +1254,14 @@ export function useSessionDialogController({
 
   const handleExamplePhraseClick = useCallback((phrase: string) => {
     setMessage(phrase);
+  }, []);
+
+  const abortStreaming = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setLoading(false);
   }, []);
 
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
@@ -1189,11 +1275,11 @@ export function useSessionDialogController({
   return {
     message,
     setMessage,
-  loading,
-  sessionId,
-  currentSession,
-  agent: resolvedAgent,
-  examplePhrases,
+    loading,
+    sessionId,
+    currentSession,
+    agent: resolvedAgent,
+    examplePhrases,
     streamingOutput,
     errorBanner,
     pendingToolApproval,
@@ -1208,5 +1294,7 @@ export function useSessionDialogController({
     handleExamplePhraseClick,
     resetAndClose,
     clearErrorBanner,
+    abortStreaming,
+    streamPreferences,
   };
 }
