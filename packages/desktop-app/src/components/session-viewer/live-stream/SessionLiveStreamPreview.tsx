@@ -24,8 +24,6 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
   const streamKey = stream.streamId ?? stream.id.replace(/^live:/, '');
   const mediaKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
   const isInteractive = typeof onOpen === 'function';
-  const isEnded = !stream.isLive && (stream.status === 'done' || stream.status === 'error');
-  const showEndedBadge = isEnded && stream.kind === 'browser';
 
   const handleOpen = () => {
     if (!isInteractive) {
@@ -72,11 +70,6 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
         aria-label="Open stream preview"
       >
         <div className="relative">
-          {showEndedBadge ? (
-            <div className="pointer-events-none absolute left-3 top-3 z-20 rounded-full border border-[#facc15]/40 bg-[#facc15]/20 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#fde68a] shadow-[0_6px_20px_rgba(250,204,21,0.25)]">
-              Ended
-            </div>
-          ) : null}
           {videoMedia ? (
             <video
               key={mediaKey}
@@ -120,7 +113,7 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
             <div className="absolute bottom-3 right-3 z-20 rounded-full bg-[#1f2937]/95 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-100 shadow-[0_10px_28px_rgba(9,12,18,0.6)] backdrop-blur-sm">
               <span className="inline-flex items-center gap-2">
                 <Maximize2 size={12} className="text-slate-200" />
-                {isTerminal ? 'Open Terminal Stream' : 'Open Browser Stream'}
+                Expand
               </span>
             </div>
           ) : null}
