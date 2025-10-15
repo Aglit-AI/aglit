@@ -327,6 +327,10 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
         preferenceUpdates.showBrowserStream = req.body.showBrowserStream;
         hasPreferenceUpdates = true;
       }
+      if (typeof req.body?.showDesktopStream === 'boolean') {
+        preferenceUpdates.showBrowserStream = req.body.showDesktopStream;
+        hasPreferenceUpdates = true;
+      }
       if (typeof req.body?.showTerminalStream === 'boolean') {
         preferenceUpdates.showTerminalStream = req.body.showTerminalStream;
         hasPreferenceUpdates = true;
