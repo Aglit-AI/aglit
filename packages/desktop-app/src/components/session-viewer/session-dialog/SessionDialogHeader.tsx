@@ -13,6 +13,7 @@ type SessionDialogHeaderProps = {
   onDownload?: () => void;
   canDownload?: boolean;
   metadataTooltip?: string | null;
+  variant?: 'default' | 'publicChat';
 };
 
 export function SessionDialogHeader({
@@ -25,9 +26,14 @@ export function SessionDialogHeader({
   onDownload,
   canDownload = true,
   metadataTooltip = null,
+  variant = 'default',
 }: SessionDialogHeaderProps) {
   const avatarSrc = agent?.picture || null;
   const agentDisplayName = agent?.name ?? agentId;
+  const subtitleText =
+    variant === 'publicChat'
+      ? 'Chatting with'
+      : agent?.shortDescription || agent?.description || 'Interactive session';
 
   return (
     <header className="border-b border-slate-800/60 bg-slate-900/70 px-6 py-4">
@@ -45,6 +51,9 @@ export function SessionDialogHeader({
             </div>
           )}
           <div className="min-w-0 space-y-1">
+          {variant == "publicChat" && <p className="truncate text-xs text-slate-400">
+              {subtitleText}
+            </p>}
             <div className="flex items-center gap-2">
               {onAgentClick ? (
                 <button
@@ -75,9 +84,9 @@ export function SessionDialogHeader({
                 </button>
               ) : null}
             </div>
-            <p className="truncate text-xs text-slate-400">
-              {agent?.shortDescription || agent?.description || 'Interactive session'}
-            </p>
+            {variant == "default" && <p className="truncate text-xs text-slate-400">
+              {subtitleText}
+            </p>}
           </div>
         </div>
 
