@@ -527,7 +527,7 @@ export function SessionDialog(props: SessionDialogProps) {
         ) : null}
         <div
           ref={scrollContainerRef}
-          className="flex-1 overflow-hidden min-h-[360px] px-2 pb-6 pt-3 sm:px-4 sm:pb-7"
+          className="flex-1 overflow-hidden min-h-[360px] px-1 pb-5 pt-3 sm:px-3 sm:pb-6"
         >
           <SessionViewerTimeline
             items={timelineItems}

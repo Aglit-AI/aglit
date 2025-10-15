@@ -390,7 +390,7 @@ export function PublicChatPage() {
 
       {isAuthenticated && agent && agentId ? (
         <div className={containerClass}>
-          <div className="flex w-full justify-center pb-4 sm:pb-5">
+          <div className="flex w-full justify-center pb-2 sm:pb-2">
             <a
               href="https://aglit.ai"
               target="_blank"
@@ -422,7 +422,7 @@ export function PublicChatPage() {
             </div>
           </div>
 
-          <div className="flex min-h-0 flex-1 items-stretch justify-center px-3 pt-4 sm:px-4">
+          <div className="flex min-h-0 flex-1 items-stretch justify-center px-1 pt-2 sm:px-1">
             <div
               className={`relative flex w-full overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] ${
                 hasLiveStreams ? 'max-w-5xl' : 'max-w-[clamp(360px,96vw,1120px)]'
