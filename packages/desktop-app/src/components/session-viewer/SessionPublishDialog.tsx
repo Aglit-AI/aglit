@@ -1,7 +1,7 @@
 import type { AgentConfig } from '@aglit-ai/types';
 
-import { Dialog } from '../Dialog';
 import { ChatTab } from '../../pages/agent/components/tabs/ChatTab';
+import { Dialog } from '../Dialog';
 
 interface SessionPublishDialogProps {
   isOpen: boolean;
