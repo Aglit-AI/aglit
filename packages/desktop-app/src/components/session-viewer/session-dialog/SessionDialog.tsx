@@ -503,8 +503,8 @@ export function SessionDialog(props: SessionDialogProps) {
       return undefined;
     }
     return {
-      maxHeight: 'calc(100vh - 144px)',
-      minHeight: '624px',
+      maxHeight: 'calc(100vh - 110px)',
+      minHeight: '640px',
     };
   }, [renderInline]);
 
