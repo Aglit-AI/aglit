@@ -2,14 +2,18 @@ import { Fragment, forwardRef, memo, useEffect, useRef, useState } from 'react';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 import type { ItemProps } from 'react-virtuoso';
 
-import type { SessionConversation, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
+import type {
+  SessionConversation,
+  SessionPausedAction,
+  ToolExecutionRecord,
+} from '@aglit-ai/types';
 import { Bot, ChevronDown, ChevronUp, MessageCircle, Wrench } from 'lucide-react';
 
-import MarkdownRenderer from '../MarkdownRenderer';
 import {
   buildSessionAssetUrl as convertSessionAssetUri,
   resolveSessionAssetSrc,
 } from '../../utils/sessionAssetUtils';
+import MarkdownRenderer from '../MarkdownRenderer';
 
 const flattenStructuredData = (value: unknown, prefix: string): string[] => {
   const lines: string[] = [];
@@ -100,6 +104,9 @@ interface SessionViewerTimelineProps {
   onRejectTool?: (executionId: string) => Promise<void>;
   formatTimestamp: (date: Date) => string;
   isStreaming: boolean;
+  agentName?: string | null;
+  agentShortDescription?: string | null;
+  examplePhrases?: string[];
 }
 
 const getToolResultText = (result: any): string | null => {
@@ -329,8 +336,8 @@ const renderToolContentBlocks = (
       const displayLabel =
         typeof item.description === 'string' && item.description.trim().length > 0
           ? item.description
-          : formatSessionAssetDisplay(meta.sessionAssetUri, meta.screenshotPath, item.uri) ??
-            'Screenshot';
+          : (formatSessionAssetDisplay(meta.sessionAssetUri, meta.screenshotPath, item.uri) ??
+            'Screenshot');
       const resolvedUri = resolveResourceLinkUri({
         ...item,
         _meta: meta,
@@ -371,10 +378,7 @@ const renderToolContentBlocks = (
         >
           <span className="font-semibold">{displayLabel}</span>
           {resolvedUri ? (
-            <a
-              href={resolvedUri}
-              className="text-blue-300 underline underline-offset-2 break-all"
-            >
+            <a href={resolvedUri} className="text-blue-300 underline underline-offset-2 break-all">
               {formatSessionAssetDisplay(meta.sessionAssetUri, meta.screenshotPath, item.uri) ||
                 resolvedUri}
             </a>
@@ -635,6 +639,9 @@ export function SessionViewerTimeline({
   onRejectTool,
   formatTimestamp,
   isStreaming,
+  agentName,
+  agentShortDescription,
+  examplePhrases = [],
 }: SessionViewerTimelineProps) {
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const [isAtBottom, setIsAtBottom] = useState(true);
@@ -684,7 +691,11 @@ export function SessionViewerTimeline({
       if (rawArgs === null || rawArgs === undefined) {
         return false;
       }
-      if (typeof rawArgs === 'string' || typeof rawArgs === 'number' || typeof rawArgs === 'boolean') {
+      if (
+        typeof rawArgs === 'string' ||
+        typeof rawArgs === 'number' ||
+        typeof rawArgs === 'boolean'
+      ) {
         return String(rawArgs).length > 0;
       }
       if (Array.isArray(rawArgs)) {
@@ -695,9 +706,7 @@ export function SessionViewerTimeline({
       }
       return false;
     })();
-    const flattenedArgsLines = hasDetailedArgs
-      ? flattenStructuredData(rawArgs, 'arguments')
-      : [];
+    const flattenedArgsLines = hasDetailedArgs ? flattenStructuredData(rawArgs, 'arguments') : [];
     const fullArgsText = flattenedArgsLines.join('\n');
     const isArgsExpanded = expandedArgs.has(index);
     const argsPreview = hasDetailedArgs
@@ -711,9 +720,10 @@ export function SessionViewerTimeline({
         })()
       : '';
     const fullToolData = (execution as any).fullToolData;
-    const rawResultData = (fullToolData && typeof fullToolData === 'object'
-      ? (fullToolData as any).response
-      : undefined) ?? execution.result;
+    const rawResultData =
+      (fullToolData && typeof fullToolData === 'object'
+        ? (fullToolData as any).response
+        : undefined) ?? execution.result;
     const previewText = getToolResultText(rawResultData);
     const toolContentItems = getToolResultContentItems(rawResultData);
     const previewContentItems =
@@ -827,8 +837,6 @@ export function SessionViewerTimeline({
     );
     const showPendingState = awaitingApproval && !isExecuting;
     const showApprovalControls = Boolean(pendingMatches && onApproveTool && onRejectTool);
-
-    
 
     const resultContainerClass = execution.isError
       ? 'border-red-500/40 bg-red-500/15'
@@ -956,45 +964,45 @@ export function SessionViewerTimeline({
             !showPendingState && (
               <div className={`mt-3 rounded-lg border ${resultContainerClass}`}>
                 <div className="flex items-center justify-between gap-2 border-b border-slate-700/40 px-3 py-2">
-                <span
-                  className={
-                    execution.isError
-                      ? 'text-[11px] uppercase tracking-wide text-rose-200'
-                      : 'text-[11px] uppercase tracking-wide text-slate-400'
-                  }
-                >
-                  Result
-                </span>
-                <button
-                  type="button"
-                  className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
-                  onClick={() => onToggleToolExpanded(index)}
-                >
-                  {isToolExpanded ? 'Collapse' : 'Expand'}
-                </button>
-              </div>
+                  <span
+                    className={
+                      execution.isError
+                        ? 'text-[11px] uppercase tracking-wide text-rose-200'
+                        : 'text-[11px] uppercase tracking-wide text-slate-400'
+                    }
+                  >
+                    Result
+                  </span>
+                  <button
+                    type="button"
+                    className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
+                    onClick={() => onToggleToolExpanded(index)}
+                  >
+                    {isToolExpanded ? 'Collapse' : 'Expand'}
+                  </button>
+                </div>
                 <div className="px-4 py-3 text-sm text-slate-200">
-                {isToolExpanded ? (
-                  isRejected ? (
-                    <span className="text-xs text-rose-300">
-                      {rejectionMessage ?? 'Tool execution was rejected by the user.'}
-                    </span>
-                  ) : rawExpandedText ? (
-                    <pre className="max-h-[32rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
-                      {rawExpandedText}
-                    </pre>
-                  ) : expandedPlainText ? (
-                    <pre className="max-h-96 overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
-                      {expandedPlainText}
-                    </pre>
+                  {isToolExpanded ? (
+                    isRejected ? (
+                      <span className="text-xs text-rose-300">
+                        {rejectionMessage ?? 'Tool execution was rejected by the user.'}
+                      </span>
+                    ) : rawExpandedText ? (
+                      <pre className="max-h-[32rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
+                        {rawExpandedText}
+                      </pre>
+                    ) : expandedPlainText ? (
+                      <pre className="max-h-96 overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
+                        {expandedPlainText}
+                      </pre>
+                    ) : (
+                      <span className="text-xs text-slate-500 italic">
+                        No additional result content recorded.
+                      </span>
+                    )
                   ) : (
-                    <span className="text-xs text-slate-500 italic">
-                      No additional result content recorded.
-                    </span>
-                  )
-                ) : (
-                  <>
-                    {browserContentBlock ? (
+                    <>
+                      {browserContentBlock ? (
                         browserContentBlock
                       ) : resultPreview ? (
                         <MarkdownRenderer
@@ -1048,10 +1056,67 @@ export function SessionViewerTimeline({
   };
 
   if (items.length === 0) {
+    const displayName = (() => {
+      const fromProp = typeof agentName === 'string' ? agentName.trim() : '';
+      if (fromProp) {
+        return fromProp;
+      }
+      const sessionName = typeof session.agentName === 'string' ? session.agentName.trim() : '';
+      if (sessionName) {
+        return sessionName;
+      }
+      return 'This agent';
+    })();
+
+    const trimmedDescription = (() => {
+      if (agentShortDescription && agentShortDescription.trim()) {
+        return agentShortDescription.trim();
+      }
+      const metadata = session.metadata as
+        | (SessionConversation['metadata'] & {
+            agentShortDescription?: string;
+            summary?: string;
+            description?: string;
+          })
+        | undefined;
+      const metadataDescription =
+        metadata?.agentShortDescription || metadata?.summary || metadata?.description;
+      if (typeof metadataDescription === 'string' && metadataDescription.trim()) {
+        return metadataDescription.trim();
+      }
+      return null;
+    })();
+
+    const trimmedExamplePhrases = examplePhrases
+      .map(phrase => (typeof phrase === 'string' ? phrase.trim() : ''))
+      .filter((phrase): phrase is string => Boolean(phrase))
+      .slice(0, 3);
+
     return (
-      <div className="text-center py-12 text-slate-400">
-        <MessageCircle size={48} className="mx-auto mb-4 opacity-50" />
-        <p>No messages or tool executions recorded for this session.</p>
+      <div className="flex flex-col items-center justify-center gap-3 py-12 px-6 text-center text-slate-300">
+        <MessageCircle size={48} className="mx-auto mb-2 opacity-60 text-sky-300" />
+        <h3 className="text-base sm:text-lg font-semibold text-white">{displayName}</h3>
+        {trimmedDescription ? (
+          <p className="max-w-2xl text-sm sm:text-[0.95rem] text-slate-300/80">
+            {trimmedDescription}
+          </p>
+        ) : (
+          <p className="max-w-2xl text-sm text-slate-400/80">
+            Start the conversation to see this agent in action.
+          </p>
+        )}
+        {trimmedExamplePhrases.length > 0 ? (
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+            {trimmedExamplePhrases.map((phrase, index) => (
+              <span
+                key={`${phrase}-${index}`}
+                className="rounded-full border border-sky-400/40 bg-slate-800/70 px-3 py-1 text-xs font-medium text-sky-200"
+              >
+                “{phrase}”
+              </span>
+            ))}
+          </div>
+        ) : null}
       </div>
     );
   }

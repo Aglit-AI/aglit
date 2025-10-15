@@ -5,7 +5,7 @@ import { AgentConfig } from '@aglit-ai/types';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { AgentSessionDialog } from '../components/session-viewer/AgentSessionDialog';
 import api from '../hooks/api';
-import { useSessionStreamingStore, type LiveStreamEntry } from '../stores/sessionStreamingStore';
+import { type LiveStreamEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
 
 interface PersistedStreamSnapshot {
   kind: 'image' | 'video' | 'text';
@@ -42,7 +42,8 @@ export function PublicChatPage() {
     desktop?: boolean;
     terminal?: boolean;
   } | null>(null);
-  const [persistedSnapshotConfig, setPersistedSnapshotConfig] = useState<PublicChatConfigPayload | null>(null);
+  const [persistedSnapshotConfig, setPersistedSnapshotConfig] =
+    useState<PublicChatConfigPayload | null>(null);
   const liveStreamsBySession = useSessionStreamingStore(state => state.liveStreams);
 
   // Check for injected config first (always available, even without auth)
@@ -154,8 +155,7 @@ export function PublicChatPage() {
             kind: mediaKind as 'image' | 'video',
             src: browserSnapshot.src,
             mimeType:
-              browserSnapshot.mimeType ||
-              (mediaKind === 'video' ? 'video/mp4' : 'image/png'),
+              browserSnapshot.mimeType || (mediaKind === 'video' ? 'video/mp4' : 'image/png'),
             label: browserSnapshot.label ?? 'Browser Stream',
           },
           updatedAt: browserSnapshot.updatedAt ?? Date.now(),
@@ -186,7 +186,10 @@ export function PublicChatPage() {
             status: 'completed',
           };
           storeState.updateLiveStream(sessionKey, terminalEntry);
-        } else if (terminalSnapshot.src && (terminalSnapshot.kind === 'image' || terminalSnapshot.kind === 'video')) {
+        } else if (
+          terminalSnapshot.src &&
+          (terminalSnapshot.kind === 'image' || terminalSnapshot.kind === 'video')
+        ) {
           const terminalEntry: LiveStreamEntry = {
             streamId: `${sessionKey}:terminal`,
             title: terminalSnapshot.label || 'Terminal Stream',
@@ -346,12 +349,12 @@ export function PublicChatPage() {
                   onAutoLaunchComplete={() => {}}
                   shouldPrefillInitialMessage={false}
                   initialSession={null}
-                  messagePlaceholder="Type your message..."
                   enhancementTarget={null}
                   allowSessionActions={true}
                   headerVariant="compact"
                   inlineModeOverride={true}
                   streamPreferencesOverride={streamPreferencesOverride ?? undefined}
+                  agentConfigOverride={agent}
                 />
               </div>
             </div>
@@ -446,9 +449,13 @@ function PublicLiveStreamPreview({ stream }: { stream: LiveStreamEntry }) {
           <p className="text-[11px] uppercase tracking-[0.2em] text-slate-500">
             {stream.toolName ? stream.toolName : 'Live Stream'}
           </p>
-          <h3 className="truncate text-sm font-semibold text-white">{stream.title || 'Activity Stream'}</h3>
+          <h3 className="truncate text-sm font-semibold text-white">
+            {stream.title || 'Activity Stream'}
+          </h3>
         </div>
-        <span className={`inline-flex items-center gap-2 rounded-full px-2.5 py-1 text-[11px] font-semibold ${statusBadge}`}>
+        <span
+          className={`inline-flex items-center gap-2 rounded-full px-2.5 py-1 text-[11px] font-semibold ${statusBadge}`}
+        >
           <span className="h-1.5 w-1.5 rounded-full bg-current" />
           {statusLabel}
         </span>
