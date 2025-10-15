@@ -3,6 +3,8 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import type { StateStorage } from 'zustand/middleware';
 
+import { SessionStreamType, StreamMedia } from '../types/sessionStreamTypes';
+
 interface ActivePausedAction {
   id: string;
   type: 'tool';
@@ -37,33 +39,13 @@ interface ActiveSessionEntry extends Omit<ActiveSessionMetadata, 'pausedAction'>
   pausedAction?: ActivePausedAction | null;
 }
 
-type LiveStreamMedia =
-  | {
-      kind: 'image';
-      src: string;
-      mimeType: string;
-      label?: string | null;
-      metadata?: Record<string, any> | null;
-    }
-  | {
-      kind: 'video';
-      src: string;
-      mimeType: string;
-      label?: string | null;
-      metadata?: Record<string, any> | null;
-    }
-  | {
-      kind: 'text';
-      text: string;
-      label?: string | null;
-      format?: 'plain' | 'ansi' | 'markdown';
-      metadata?: Record<string, any> | null;
-    };
+type LiveStreamMedia = StreamMedia;
 
 interface LiveStreamEntry {
   streamId: string;
   title: string;
   media: LiveStreamMedia;
+  streamType: SessionStreamType;
   updatedAt?: number;
   toolName?: string | null;
   format?: string;
@@ -288,6 +270,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             streamId,
             title: entry.title ?? existing?.title ?? 'Live Stream',
             media,
+            streamType: entry.streamType ?? existing?.streamType ?? 'other',
             updatedAt: entry.updatedAt ?? existing?.updatedAt ?? Date.now(),
             toolName: entry.toolName !== undefined ? entry.toolName : existing?.toolName ?? null,
             format: entry.format ?? existing?.format,

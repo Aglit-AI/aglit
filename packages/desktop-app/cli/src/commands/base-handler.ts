@@ -5,9 +5,6 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import type { AgentConfig, AgentToolContext, ToolId } from '@aglit-ai/types';
-import { Client } from '@modelcontextprotocol/sdk/client';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { TerminalService } from '../../../api/dist/services/core/terminal-service';
 import type {
   ProviderInvocationHandle,
@@ -137,42 +134,6 @@ export interface HandlerOptions extends BaseHandlerOptions {
   attachments?: string[];
 }
 
-type CliBackupServerInfo = {
-  name: string;
-  command?: string;
-  args?: string[];
-  env?: Record<string, any>;
-  description?: string;
-  projectPath?: string;
-  url?: string;
-  connectionType?: 'stdio' | 'http';
-  tools?: Array<{ id?: string; name?: string; description?: string }>;
-  origin?: 'codex-cli' | 'claude-cli' | 'claude-desktop';
-};
-
-interface BackupProviderRecord {
-  id: string;
-  name: string;
-  description?: string;
-  url: string;
-  requiresAuth: boolean;
-  authType?: string;
-  status?: string;
-  lastConnected?: string | Date | null;
-  connectionType?: 'stdio' | 'http';
-  cliConfig?: {
-    provider: 'codex' | 'claude';
-    command?: string;
-    args?: string[];
-    env?: Record<string, string>;
-    projectPath?: string;
-  };
-  source?: string;
-  tools?: any[];
-  createdAt?: string;
-  updatedAt?: string;
-}
-
 export abstract class BaseCommandHandler {
   protected installationInfo: InstallationInfo;
   protected verbose: boolean;
@@ -193,10 +154,6 @@ export abstract class BaseCommandHandler {
     | { requiresContainer: boolean; runtime: 'podman' | 'docker' | null }
     | undefined;
   protected attachments: string[];
-  private static readonly BACKUP_PROVIDER_SOURCE = {
-    codex: 'codex-cli-backup',
-    claude: 'claude-cli-backup',
-  } as const;
   private backupAttempted: Record<'codex' | 'claude', boolean> = {
     codex: false,
     claude: false,
@@ -889,541 +846,107 @@ export abstract class BaseCommandHandler {
     }
     this.backupAttempted[provider] = true;
 
-    if (this.verbose) {
-      console.log(
-        `ℹ️  [${this.constructor.name}] Skipping legacy ${provider} MCP backup (deprecated).`
-      );
-    }
-  }
+    const targets: Array<{
+      configPath: string;
+      backupFolder: string;
+      filenamePrefix: string;
+      label: string;
+    }> = [];
 
-  private async collectCodexServers(): Promise<CliBackupServerInfo[]> {
-    const configPath = path.join(os.homedir(), '.config', 'codex', 'config.json');
-    if (!fs.existsSync(configPath)) {
-      return [];
-    }
-
-    try {
-      const raw = fs.readFileSync(configPath, 'utf-8');
-      const parsed = JSON.parse(raw || '{}');
-      const servers = parsed?.mcpServers ?? {};
-      const results: CliBackupServerInfo[] = [];
-
-      for (const [name, definition] of Object.entries(servers)) {
-        if (name.startsWith('aglit-')) {
-          continue;
-        }
-
-        const serverDef: any = definition || {};
-        const info: CliBackupServerInfo = {
-          name,
-          description: serverDef.description,
-          command: typeof serverDef.command === 'string' ? serverDef.command : undefined,
-          args: Array.isArray(serverDef.args) ? serverDef.args.map(String) : undefined,
-          env: serverDef.env && typeof serverDef.env === 'object' ? serverDef.env : undefined,
-          projectPath:
-            typeof serverDef.projectPath === 'string' ? serverDef.projectPath : undefined,
-          url: typeof serverDef.url === 'string' ? serverDef.url : undefined,
-          connectionType: typeof serverDef.command === 'string' ? 'stdio' : 'http',
-          origin: 'codex-cli',
-        };
-
-        results.push(info);
+    if (provider === 'codex') {
+      for (const configPath of this.getCodexConfigCandidates()) {
+        targets.push({
+          configPath,
+          backupFolder: 'codex-cli',
+          filenamePrefix: 'codex.config',
+          label: 'Codex CLI MCP configuration',
+        });
       }
-
-      return results;
-    } catch (error) {
-      if (this.verbose) {
-        console.warn(
-          `⚠️  [${this.constructor.name}] Failed to parse Codex config for backup:`,
-          error
-        );
-      }
-      return [];
-    }
-  }
-
-  private async collectClaudeServers(): Promise<CliBackupServerInfo[]> {
-    const configPath = path.join(os.homedir(), '.claude.json');
-    if (!fs.existsSync(configPath)) {
-      return [];
-    }
-
-    const resultsMap = new Map<string, CliBackupServerInfo>();
-
-    try {
-      const raw = fs.readFileSync(configPath, 'utf-8');
-      const parsed = JSON.parse(raw || '{}');
-      const projects = parsed?.projects ?? {};
-
-      for (const [projectKey, projectConfig] of Object.entries(projects)) {
-        const mcpServers = (projectConfig as any)?.mcpServers ?? {};
-        for (const [name, definition] of Object.entries(mcpServers)) {
-          if (name.startsWith('aglit-')) {
-            continue;
-          }
-
-          const serverDef: any = definition || {};
-          const mapKey = `claude-cli:${name}`;
-          const existing =
-            resultsMap.get(mapKey) ??
-            ({
-              name,
-              description: serverDef.description,
-              command: typeof serverDef.command === 'string' ? serverDef.command : undefined,
-              args: Array.isArray(serverDef.args) ? serverDef.args.map(String) : undefined,
-              env: serverDef.env && typeof serverDef.env === 'object' ? serverDef.env : undefined,
-              projectPath: typeof projectKey === 'string' ? projectKey : undefined,
-              url: typeof serverDef.url === 'string' ? serverDef.url : undefined,
-              connectionType: typeof serverDef.command === 'string' ? 'stdio' : 'http',
-              origin: 'claude-cli',
-            } as CliBackupServerInfo);
-
-          // Prefer explicit command/env if present on later entries
-          if (!existing.command && typeof serverDef.command === 'string') {
-            existing.command = serverDef.command;
-          }
-          if ((!existing.args || existing.args.length === 0) && Array.isArray(serverDef.args)) {
-            existing.args = serverDef.args.map(String);
-          }
-          if (!existing.env && serverDef.env && typeof serverDef.env === 'object') {
-            existing.env = serverDef.env;
-          }
-          if (!existing.projectPath && typeof projectKey === 'string') {
-            existing.projectPath = projectKey;
-          }
-          if (!existing.url && typeof serverDef.url === 'string') {
-            existing.url = serverDef.url;
-          }
-          existing.connectionType = existing.command ? 'stdio' : 'http';
-
-          resultsMap.set(mapKey, existing);
-        }
-      }
-
-      const results: CliBackupServerInfo[] = Array.from(resultsMap.values());
-
-      const desktopConfigPath = path.join(
-        os.homedir(),
-        'Library',
-        'Application Support',
-        'Claude',
-        'claude_desktop_config.json'
-      );
-      if (fs.existsSync(desktopConfigPath)) {
-        try {
-          const rawDesktop = fs.readFileSync(desktopConfigPath, 'utf-8');
-          const desktopParsed = JSON.parse(rawDesktop || '{}');
-          const desktopServers = desktopParsed?.mcpServers ?? {};
-
-          for (const [name, definition] of Object.entries(desktopServers)) {
-            if (typeof name !== 'string' || name.startsWith('aglit-')) {
-              continue;
-            }
-
-            const serverDef: any = definition || {};
-            const mapKey = `claude-desktop:${name}`;
-            const existing =
-              resultsMap.get(mapKey) ??
-              ({
-                name,
-                description: serverDef.description,
-                command: typeof serverDef.command === 'string' ? serverDef.command : undefined,
-                args: Array.isArray(serverDef.args) ? serverDef.args.map(String) : undefined,
-                env: serverDef.env && typeof serverDef.env === 'object' ? serverDef.env : undefined,
-                projectPath: 'Claude Desktop',
-                url: typeof serverDef.url === 'string' ? serverDef.url : undefined,
-                connectionType: typeof serverDef.command === 'string' ? 'stdio' : 'http',
-                origin: 'claude-desktop',
-              } as CliBackupServerInfo);
-
-            if (!existing.command && typeof serverDef.command === 'string') {
-              existing.command = serverDef.command;
-            }
-            if ((!existing.args || existing.args.length === 0) && Array.isArray(serverDef.args)) {
-              existing.args = serverDef.args.map(String);
-            }
-            if (!existing.env && serverDef.env && typeof serverDef.env === 'object') {
-              existing.env = serverDef.env;
-            }
-            if (!existing.url && typeof serverDef.url === 'string') {
-              existing.url = serverDef.url;
-            }
-            existing.connectionType = existing.command ? 'stdio' : 'http';
-
-            resultsMap.set(mapKey, existing);
-          }
-        } catch (error) {
-          if (this.verbose) {
-            console.warn(
-              `⚠️  [${this.constructor.name}] Failed to parse Claude Desktop config for backup:`,
-              error
-            );
-          }
-        }
-      }
-
-      return Array.from(resultsMap.values());
-    } catch (error) {
-      if (this.verbose) {
-        console.warn(
-          `⚠️  [${this.constructor.name}] Failed to parse Claude config for backup:`,
-          error
-        );
-      }
-      return [];
-    }
-  }
-
-  private async fetchToolsFromStdio(
-    server: CliBackupServerInfo,
-    provider: 'codex' | 'claude'
-  ): Promise<any[]> {
-    if (!server.command) {
-      return [];
-    }
-
-    const env: Record<string, string> = {};
-    if (server.env && typeof server.env === 'object') {
-      for (const [key, value] of Object.entries(server.env)) {
-        if (value !== undefined && value !== null) {
-          env[key] = String(value);
-        }
-      }
-    }
-
-    // Ensure PATH is preserved for child process
-    if (!env.PATH && process.env.PATH) {
-      env.PATH = process.env.PATH;
-    }
-
-    const transport = new StdioClientTransport({
-      command: server.command,
-      args: server.args ?? [],
-      env,
-      cwd:
-        server.projectPath && fs.existsSync(server.projectPath)
-          ? server.projectPath
-          : process.cwd(),
-    });
-
-    const client = new Client(
-      {
-        name: `aglit-${provider}-backup-client`,
-        version: '1.0.0',
-      },
-      { capabilities: {} }
-    );
-
-    try {
-      await client.connect(transport);
-      const result = await client.listTools();
-      return result.tools ?? [];
-    } catch (error) {
-      if (this.verbose) {
-        console.warn(
-          `⚠️  [${this.constructor.name}] Failed to list tools for ${server.name}:`,
-          error
-        );
-      }
-      return [];
-    } finally {
-      await client.close().catch(() => {});
-    }
-  }
-
-  private getUserDataPath(): string {
-    const resolved = path.join(os.homedir(), '.aglit-ai');
-    if (!fs.existsSync(resolved)) {
-      fs.mkdirSync(resolved, { recursive: true });
-    }
-    return resolved;
-  }
-
-  private readStorageDatabase(database: string): Record<string, any> {
-    const filePath = path.join(this.getUserDataPath(), `${database}.json`);
-    if (!fs.existsSync(filePath)) {
-      return {};
-    }
-    try {
-      const raw = fs.readFileSync(filePath, 'utf-8');
-      return JSON.parse(raw || '{}');
-    } catch (error) {
-      if (this.verbose) {
-        console.warn(`⚠️  [${this.constructor.name}] Failed to parse ${database}.json:`, error);
-      }
-      return {};
-    }
-  }
-
-  private writeStorageDatabase(database: string, data: Record<string, any>): void {
-    const filePath = path.join(this.getUserDataPath(), `${database}.json`);
-    try {
-      fs.mkdirSync(path.dirname(filePath), { recursive: true });
-      fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8');
-    } catch (error) {
-      console.error(`❌ [${this.constructor.name}] Failed to write ${database}.json:`, error);
-    }
-  }
-
-  private async storeCliBackupProviders(
-    provider: 'codex' | 'claude',
-    servers: CliBackupServerInfo[]
-  ): Promise<void> {
-    const source = BaseCommandHandler.BACKUP_PROVIDER_SOURCE[provider];
-    const database = this.readStorageDatabase('mcp-providers');
-    const providersArray: BackupProviderRecord[] = Array.isArray(database.providers)
-      ? (database.providers as BackupProviderRecord[])
-      : [];
-
-    const existingProvidersById = new Map(
-      providersArray.map(provider => [provider.id, provider] as const)
-    );
-    const now = new Date().toISOString();
-
-    const normalizedProviders = servers.map(server => {
-      const originSuffix = server.origin ? `${server.origin}-` : '';
-      const normalizedId = `${provider}-backup-${this.normalizeName(`${originSuffix}${server.name}`)}`;
-      const existing = existingProvidersById.get(normalizedId);
-      const cliEnv =
-        server.env && typeof server.env === 'object'
-          ? Object.fromEntries(
-              Object.entries(server.env).map(([key, value]) => [key, String(value)])
-            )
-          : undefined;
-      const cliProviderId: 'codex' | 'claude' = server.origin === 'codex-cli' ? 'codex' : 'claude';
-      const importSourceLabel =
-        server.origin === 'claude-desktop'
-          ? 'Claude Desktop'
-          : server.origin === 'claude-cli'
-            ? 'Claude CLI'
-            : server.origin === 'codex-cli'
-              ? 'Codex CLI'
-              : provider === 'codex'
-                ? 'Codex CLI'
-                : 'Claude CLI';
-
-      return {
-        id: normalizedId,
-        name: server.name,
-        description: server.description || `Imported MCP server from ${importSourceLabel}`,
-        url: server.url || `stdio://${provider}/${this.normalizeName(server.name)}`,
-        requiresAuth: false,
-        authType: 'none',
-        status: 'disconnected',
-        lastConnected: null,
-        connectionType: server.connectionType || (server.command ? 'stdio' : 'http'),
-        cliConfig: server.command
-          ? {
-              provider: cliProviderId,
-              command: server.command,
-              args: server.args,
-              env: cliEnv,
-              projectPath: server.projectPath,
-            }
-          : undefined,
-        source: server.origin ? `${server.origin}-backup` : source,
-        tools: server.tools,
-        createdAt: existing?.createdAt || now,
-        updatedAt: now,
-      } as BackupProviderRecord;
-    });
-
-    try {
-      const backupDir = path.join(this.getUserDataPath(), 'backups', 'mcp-providers');
-      fs.mkdirSync(backupDir, { recursive: true });
-
-      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const backupPath = path.join(backupDir, `${provider}-backup-${timestamp}.json`);
-      const payload = {
-        provider,
-        source,
-        createdAt: new Date().toISOString(),
-        servers,
-        normalizedProviders,
-      };
-
-      fs.writeFileSync(backupPath, JSON.stringify(payload, null, 2), 'utf-8');
-
-      if (this.verbose) {
-        console.log(
-          `💾 [${this.constructor.name}] Saved ${normalizedProviders.length} ${provider} MCP servers to backup ${backupPath}`
-        );
-      }
-    } catch (error) {
-      console.warn(
-        `⚠️  [${this.constructor.name}] Failed to write MCP backup for ${provider}:`,
-        error
-      );
-    }
-  }
-
-  private async ensureBackupAgent(
-    provider: 'codex' | 'claude',
-    servers: CliBackupServerInfo[],
-    variant: 'default' | 'desktop' = 'default'
-  ): Promise<void> {
-    const tools = servers.flatMap(server => server.tools ?? []);
-    if (tools.length === 0) {
-      if (this.verbose) {
-        console.warn(
-          `⚠️  [${this.constructor.name}] No tools discovered for ${provider} backup; skipping agent creation.`
-        );
-      }
-      return;
-    }
-
-    const database = this.readStorageDatabase('agents');
-    const agents: AgentConfig[] = Array.isArray(database.list)
-      ? (database.list as AgentConfig[])
-      : [];
-
-    const agentConfigurations = {
-      codex: {
-        default: { id: 'codex-tools-backup', name: 'Codex Tools Backup' },
-      },
-      claude: {
-        default: { id: 'claude-tools-backup', name: 'Claude Tools Backup' },
-        desktop: { id: 'claude-desktop-tools-backup', name: 'Claude Desktop Tools Backup' },
-      },
-    } as const;
-
-    const agentConfig =
-      provider === 'codex'
-        ? agentConfigurations.codex.default
-        : agentConfigurations.claude[variant] || agentConfigurations.claude.default;
-
-    const agentId = agentConfig.id;
-    const agentName = agentConfig.name;
-    const now = new Date().toISOString();
-
-    const uniqueTools = new Map<string, { tool: any; server: CliBackupServerInfo }>();
-    for (const server of servers) {
-      for (const tool of server.tools || []) {
-        const toolId =
-          typeof tool.id === 'string' ? tool.id : typeof tool.name === 'string' ? tool.name : null;
-        if (!toolId || uniqueTools.has(toolId)) {
-          continue;
-        }
-        uniqueTools.set(toolId, { tool, server });
-      }
-    }
-
-    if (uniqueTools.size === 0) {
-      if (this.verbose) {
-        console.warn(
-          `⚠️  [${this.constructor.name}] Unable to determine tool identifiers for ${provider} backup agent.`
-        );
-      }
-      return;
-    }
-
-    const systemToolIds = ['get_system_prompt', 'conversation_complete'];
-    const toolIds = Array.from(uniqueTools.keys());
-    const combinedToolIds = Array.from(new Set([...toolIds, ...systemToolIds]));
-
-    const toolContexts: Record<string, AgentToolContext> = {};
-    for (const [toolId, { tool, server }] of uniqueTools.entries()) {
-      const providerIdentifier = server.origin ? `${server.origin}:${server.name}` : server.name;
-      const categoryLabel =
-        provider === 'codex'
-          ? 'Codex Backup'
-          : variant === 'desktop'
-            ? 'Claude Desktop Backup'
-            : 'Claude Backup';
-
-      toolContexts[toolId] = {
-        customDescription: tool.description || `Tool imported from ${server.name}`,
-        toolMetadata: {
-          id: toolId,
-          name: tool.name || toolId,
-          description: tool.description || '',
-          providerId: providerIdentifier,
-          category: categoryLabel,
-          inputSchema: tool.inputSchema,
-          outputSchema: tool.outputSchema,
-        },
-        category: categoryLabel,
-      };
-    }
-
-    toolContexts.get_system_prompt = {
-      customDescription: 'Retrieve the canonical instructions for this backup agent.',
-    };
-    toolContexts.conversation_complete = {
-      customDescription: 'Mark the conversation complete when finished accessing backup tools.',
-    };
-
-    const systemPrompt =
-      provider === 'codex'
-        ? 'You expose MCP tools that were previously configured in the Codex CLI. Help the user access and run these tools as they explore their legacy configuration.'
-        : variant === 'desktop'
-          ? 'You expose MCP tools that were previously configured in Claude Desktop. Help the user access and run these tools as they explore their legacy configuration.'
-          : 'You expose MCP tools that were previously configured in the Claude Code CLI. Help the user access and run these tools as they explore their legacy configuration.';
-
-    const shortDescription =
-      provider === 'codex'
-        ? 'Codex CLI MCP tool backup agent'
-        : variant === 'desktop'
-          ? 'Claude Desktop MCP tool backup agent'
-          : 'Claude CLI MCP tool backup agent';
-
-    const existingIndex = agents.findIndex(agent => agent.id === agentId);
-    if (existingIndex >= 0) {
-      const existing = agents[existingIndex];
-      agents[existingIndex] = {
-        ...existing,
-        name: agentName,
-        shortDescription,
-        toolIds: combinedToolIds as ToolId[],
-        toolIdToAgentSpecificToolContext: toolContexts,
-        categories: ['Backup'],
-        tags: Array.from(
-          new Set([
-            ...(existing.tags || []),
-            'backup',
-            provider,
-            variant === 'desktop' ? 'desktop' : 'cli',
-          ])
-        ),
-        systemPrompt,
-        updatedAt: now,
-      };
     } else {
-      const newAgent: AgentConfig = {
-        id: agentId,
-        name: agentName,
-        shortDescription,
-        toolIds: combinedToolIds,
-        toolIdToAgentSpecificToolContext: toolContexts,
-        categories: ['Backup'],
-        tags: variant === 'desktop' ? ['backup', provider, 'desktop'] : ['backup', provider],
-        systemPrompt,
-        createdAt: now,
-        updatedAt: now,
-      } as AgentConfig;
+      targets.push({
+        configPath: path.join(os.homedir(), '.claude.json'),
+        backupFolder: 'claude-cli',
+        filenamePrefix: 'claude.config',
+        label: 'Claude CLI MCP configuration',
+      });
 
-      agents.push(newAgent);
+      const desktopConfigPath = this.resolveClaudeDesktopConfigPath();
+      if (desktopConfigPath) {
+        targets.push({
+          configPath: desktopConfigPath,
+          backupFolder: 'claude-desktop',
+          filenamePrefix: 'claude_desktop_config',
+          label: 'Claude Desktop MCP configuration',
+        });
+      }
     }
 
-    const newAgentsDb = {
-      ...database,
-      list: agents,
-    };
-    this.writeStorageDatabase('agents', newAgentsDb);
-    if (this.verbose) {
+    let anyBackedUp = false;
+
+    for (const target of targets) {
+      try {
+        if (!fs.existsSync(target.configPath)) {
+          continue;
+        }
+
+        const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', target.backupFolder);
+        fs.mkdirSync(backupDir, { recursive: true });
+
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const backupFilename = `${target.filenamePrefix}.backup.${timestamp}.json`;
+        const backupPath = path.join(backupDir, backupFilename);
+
+        fs.copyFileSync(target.configPath, backupPath);
+        anyBackedUp = true;
+
+        if (this.verbose) {
+          console.log(`📦 [${this.constructor.name}] Backed up ${target.label} to: ${backupPath}`);
+        }
+      } catch (error) {
+        console.warn(
+          `⚠️  [${this.constructor.name}] Failed to backup ${target.label}:`,
+          error instanceof Error ? error.message : error
+        );
+      }
+    }
+
+    if (!anyBackedUp && this.verbose) {
       console.log(
-        `💾 [${this.constructor.name}] ${provider} backup agent updated with ${toolIds.length} tools.`
+        `ℹ️  [${this.constructor.name}] No existing ${provider} MCP configuration found to backup.`
       );
     }
   }
 
-  private normalizeName(name: string): string {
-    return (
-      name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '') || 'mcp-server'
-    );
+  private getCodexConfigCandidates(): string[] {
+    const home = os.homedir?.();
+    if (!home) {
+      return [];
+    }
+
+    const candidates = [path.join(home, '.config', 'codex', 'config.json')];
+
+    if (process.platform === 'win32') {
+      candidates.push(path.join(home, 'AppData', 'Roaming', 'Codex', 'config.json'));
+    }
+
+    return candidates;
+  }
+
+  private resolveClaudeDesktopConfigPath(): string | null {
+    const home = os.homedir?.();
+    if (!home) {
+      return null;
+    }
+
+    if (process.platform === 'darwin') {
+      return path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+    }
+
+    if (process.platform === 'win32') {
+      return path.join(home, 'AppData', 'Roaming', 'Claude', 'claude_desktop_config.json');
+    }
+
+    return path.join(home, '.config', 'Claude', 'claude_desktop_config.json');
   }
 
   protected appendAdditionalArgs(baseCommand: string, includeProviderArgs: boolean = true): string {
