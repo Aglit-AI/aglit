@@ -16,15 +16,12 @@ export const CONTAINER_PROFILE_BUILDER_AGENT: AgentConfig = {
   examplePhrases: [
     {
       phrase: 'Review this container profile and only allow read access to ${workspace} and ${session}.',
-      safeForAutoLaunch: true,
     },
     {
       phrase: 'Create a new read-only container profile that permits git, npm, and test runners.',
-      safeForAutoLaunch: true,
     },
     {
       phrase: 'Tighten the command allowlist so only diagnostic tools are available.',
-      safeForAutoLaunch: false,
     },
   ],
   systemPrompt:

@@ -41,15 +41,12 @@ export const BROWSER_EXPLORER: AgentConfig = {
     examplePhrases: [
         {
             phrase: 'What are the trending stocks today on Marketwatch?',
-            safeForAutoLaunch: true
         },
         {
             phrase: 'Play the latest Black Pink song on YouTube.',
-            safeForAutoLaunch: true
         },
         {
             phrase: 'Get me the trending news articles on Yahoo.',
-            safeForAutoLaunch: true
         },
     ],
     securityConfig: {

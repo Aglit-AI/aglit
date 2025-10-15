@@ -100,14 +100,14 @@ export function ChatTab({ item: agent }: ChatTabProps) {
     () => ({
       showBrowserStream: true,
       showTerminalStream: true,
-      hideToolUse: false,
+      showToolActivity: true,
     }),
     []
   );
   const [chatPreferences, setChatPreferences] = useState(() => ({
     showBrowserStream: defaultChatPreferences.showBrowserStream,
     showTerminalStream: defaultChatPreferences.showTerminalStream,
-    hideToolUse: defaultChatPreferences.hideToolUse,
+    showToolActivity: defaultChatPreferences.showToolActivity,
   }));
   const [requireApiKey, setRequireApiKey] = useState(true);
   const [isLoadingChatConfig, setIsLoadingChatConfig] = useState(false);
@@ -306,10 +306,10 @@ export function ChatTab({ item: agent }: ChatTabProps) {
               typeof preferences?.showTerminalStream === 'boolean'
                 ? preferences.showTerminalStream
                 : defaultChatPreferences.showTerminalStream,
-            hideToolUse:
+            showToolActivity:
               typeof preferences?.hideToolUse === 'boolean'
-                ? preferences.hideToolUse
-                : defaultChatPreferences.hideToolUse,
+                ? !preferences.hideToolUse
+                : defaultChatPreferences.showToolActivity,
           });
           setRequireApiKey(response.config.requireApiKey !== false);
           const themeCss =
@@ -323,7 +323,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
           setChatPreferences({
             showBrowserStream: defaultChatPreferences.showBrowserStream,
             showTerminalStream: defaultChatPreferences.showTerminalStream,
-            hideToolUse: defaultChatPreferences.hideToolUse,
+            showToolActivity: defaultChatPreferences.showToolActivity,
           });
           setRequireApiKey(true);
           setCustomThemeCss(null);
@@ -338,7 +338,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
           setChatPreferences({
             showBrowserStream: defaultChatPreferences.showBrowserStream,
             showTerminalStream: defaultChatPreferences.showTerminalStream,
-            hideToolUse: defaultChatPreferences.hideToolUse,
+            showToolActivity: defaultChatPreferences.showToolActivity,
           });
           setRequireApiKey(true);
           setCustomThemeCss(null);
@@ -364,7 +364,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
     async (changes: {
       showBrowserStream?: boolean;
       showTerminalStream?: boolean;
-      hideToolUse?: boolean;
+      showToolActivity?: boolean;
       requireApiKey?: boolean;
     }) => {
       if (!agent?.id) {
@@ -372,7 +372,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
       }
 
       const updateKeys = Object.keys(changes) as Array<
-        'showBrowserStream' | 'showTerminalStream' | 'hideToolUse' | 'requireApiKey'
+        'showBrowserStream' | 'showTerminalStream' | 'showToolActivity' | 'requireApiKey'
       >;
       if (updateKeys.length === 0) {
         return;
@@ -408,13 +408,13 @@ export function ChatTab({ item: agent }: ChatTabProps) {
               : prev.showTerminalStream,
         }));
       }
-      if (Object.prototype.hasOwnProperty.call(changes, 'hideToolUse')) {
+      if (Object.prototype.hasOwnProperty.call(changes, 'showToolActivity')) {
         setChatPreferences(prev => ({
           ...prev,
-          hideToolUse:
-            typeof changes.hideToolUse === 'boolean'
-              ? changes.hideToolUse
-              : prev.hideToolUse,
+          showToolActivity:
+            typeof changes.showToolActivity === 'boolean'
+              ? changes.showToolActivity
+              : prev.showToolActivity,
         }));
       }
       if (Object.prototype.hasOwnProperty.call(changes, 'requireApiKey')) {
@@ -429,10 +429,24 @@ export function ChatTab({ item: agent }: ChatTabProps) {
       }
 
       try {
+        const payload: Record<string, unknown> = {};
+        if (typeof changes.showBrowserStream === 'boolean') {
+          payload.showBrowserStream = changes.showBrowserStream;
+        }
+        if (typeof changes.showTerminalStream === 'boolean') {
+          payload.showTerminalStream = changes.showTerminalStream;
+        }
+        if (typeof changes.showToolActivity === 'boolean') {
+          payload.hideToolUse = !changes.showToolActivity;
+        }
+        if (typeof changes.requireApiKey === 'boolean') {
+          payload.requireApiKey = changes.requireApiKey;
+        }
+
         const response = await api.call<ChatConfigApiResponse>({
           method: 'PUT',
           path: `/remote-access/agent/${agent.id}/chat-config`,
-          body: changes,
+          body: payload,
         });
 
         if (response?.success && response.config) {
@@ -446,10 +460,10 @@ export function ChatTab({ item: agent }: ChatTabProps) {
               typeof preferences?.showTerminalStream === 'boolean'
                 ? preferences.showTerminalStream
                 : defaultChatPreferences.showTerminalStream,
-            hideToolUse:
+            showToolActivity:
               typeof preferences?.hideToolUse === 'boolean'
-                ? preferences.hideToolUse
-                : defaultChatPreferences.hideToolUse,
+                ? !preferences.hideToolUse
+                : defaultChatPreferences.showToolActivity,
           });
           setRequireApiKey(response.config.requireApiKey !== false);
           if (Object.prototype.hasOwnProperty.call(response.config, 'customThemeCss')) {
@@ -603,15 +617,15 @@ export function ChatTab({ item: agent }: ChatTabProps) {
 
   const handlePreferenceToggle = useCallback(
     (
-      preference: 'showBrowserStream' | 'showTerminalStream' | 'hideToolUse' | 'requireApiKey',
+      preference: 'showBrowserStream' | 'showTerminalStream' | 'showToolActivity' | 'requireApiKey',
       value: boolean
     ) => {
       if (preference === 'showBrowserStream') {
         void updateChatConfig({ showBrowserStream: value });
       } else if (preference === 'showTerminalStream') {
         void updateChatConfig({ showTerminalStream: value });
-      } else if (preference === 'hideToolUse') {
-        void updateChatConfig({ hideToolUse: value });
+      } else if (preference === 'showToolActivity') {
+        void updateChatConfig({ showToolActivity: value });
       } else {
         void updateChatConfig({ requireApiKey: value });
       }
@@ -620,7 +634,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
   );
 
   const isPreferenceDisabled = useCallback(
-    (preference: 'showBrowserStream' | 'showTerminalStream' | 'hideToolUse' | 'requireApiKey') =>
+    (preference: 'showBrowserStream' | 'showTerminalStream' | 'showToolActivity' | 'requireApiKey') =>
       isLoadingChatConfig || Boolean(updatingPreference[preference]),
     [isLoadingChatConfig, updatingPreference]
   );
@@ -665,11 +679,11 @@ export function ChatTab({ item: agent }: ChatTabProps) {
 
     try {
       const payloadCss = themeCssDraft.trim().length > 0 ? themeCssDraft : null;
-      const response = await api.call<ChatConfigApiResponse>({
-        method: 'PUT',
-        path: `/remote-access/agent/${agent.id}/chat-config`,
-        body: { customThemeCss: payloadCss },
-      });
+        const response = await api.call<ChatConfigApiResponse>({
+          method: 'PUT',
+          path: `/remote-access/agent/${agent.id}/chat-config`,
+          body: { customThemeCss: payloadCss },
+        });
 
       if (response?.success && response.config) {
         const preferences = response.config.preferences;
@@ -684,10 +698,10 @@ export function ChatTab({ item: agent }: ChatTabProps) {
             typeof preferences?.showTerminalStream === 'boolean'
               ? preferences.showTerminalStream
               : defaultChatPreferences.showTerminalStream,
-          hideToolUse:
+          showToolActivity:
             typeof preferences?.hideToolUse === 'boolean'
-              ? preferences.hideToolUse
-              : defaultChatPreferences.hideToolUse,
+              ? !preferences.hideToolUse
+              : defaultChatPreferences.showToolActivity,
         });
         setRequireApiKey(response.config.requireApiKey !== false);
         const nextCss =
@@ -720,7 +734,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
     const togglesSummary = [
       `- Browser stream: ${chatPreferences.showBrowserStream ? 'enabled' : 'hidden'}`,
       `- Terminal stream: ${chatPreferences.showTerminalStream ? 'enabled' : 'hidden'}`,
-      `- Tool activity: ${chatPreferences.hideToolUse ? 'hidden' : 'visible'}`,
+      `- Tool activity: ${chatPreferences.showToolActivity ? 'visible' : 'hidden'}`,
       `- API key required: ${requireApiKey ? 'yes' : 'no'}`,
     ].join('\n');
     const cssExcerpt =
@@ -784,7 +798,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
           <div className="space-y-3">
             <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
               <div className="flex items-start gap-3">
-                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-sky-100 text-sky-600 dark:bg-sky-900/40 dark:text-sky-300">
+                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-800/70 dark:text-slate-200">
                   <Monitor className="h-4 w-4" />
                 </div>
                 <div>
@@ -801,7 +815,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
             </div>
             <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
               <div className="flex items-start gap-3">
-                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
+                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-800/70 dark:text-slate-200">
                   <TerminalSquare className="h-4 w-4" />
                 </div>
                 <div>
@@ -818,24 +832,24 @@ export function ChatTab({ item: agent }: ChatTabProps) {
             </div>
             <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
               <div className="flex items-start gap-3">
-                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-300">
+                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-800/70 dark:text-slate-200">
                   <EyeOff className="h-4 w-4" />
                 </div>
                 <div>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Hide Tool Activity</p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Remove tool execution details from the public timeline.</p>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Show Tool Activity</p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Display tool execution details within the public timeline.</p>
                 </div>
               </div>
               <ToggleButton
-                value={chatPreferences.hideToolUse}
-                onChange={value => handlePreferenceToggle('hideToolUse', value)}
-                disabled={!isPublished || isPreferenceDisabled('hideToolUse')}
+                value={chatPreferences.showToolActivity}
+                onChange={value => handlePreferenceToggle('showToolActivity', value)}
+                disabled={!isPublished || isPreferenceDisabled('showToolActivity')}
                 ariaLabel="Toggle tool activity visibility"
               />
             </div>
             <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
               <div className="flex items-start gap-3">
-                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-300">
+                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-800/70 dark:text-slate-200">
                   <Key className="h-4 w-4" />
                 </div>
                 <div>
@@ -892,11 +906,11 @@ export function ChatTab({ item: agent }: ChatTabProps) {
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Share this link with anyone</p>
                 <ul className="mt-3 space-y-2 text-xs text-slate-600 dark:text-slate-400">
                   <li className="flex items-start gap-2">
-                    <Sparkles className="mt-0.5 h-3.5 w-3.5 text-sky-500 dark:text-sky-300" />
+                    <Sparkles className="mt-0.5 h-3.5 w-3.5 text-slate-500 dark:text-slate-300" />
                     <span>{isPublished ? 'Deliver a full-screen, mobile-friendly chat experience.' : 'Once published, your chat opens in a full-screen, mobile-friendly interface.'}</span>
                   </li>
                   <li className="flex items-start gap-2">
-                    <MessageCircle className="mt-0.5 h-3.5 w-3.5 text-emerald-500 dark:text-emerald-300" />
+                    <MessageCircle className="mt-0.5 h-3.5 w-3.5 text-slate-500 dark:text-slate-300" />
                     <span>{isPublished ? 'The agent uses the same tools and configuration as your local setup.' : 'Everyone will interact with the same tools and configuration as your local agent.'}</span>
                   </li>
                   {subscription.tier === 'free' ? (
@@ -930,7 +944,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
                     <span>Toggle API key protection {isPublished ? 'whenever you need to manage access.' : 'as soon as your chat goes live.'}</span>
                   </div>
                   <div className="flex items-start gap-2">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 text-amber-500 dark:text-amber-300" />
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 text-slate-500 dark:text-slate-300" />
                     <span>{isPublished ? 'Unpublish instantly if you want to pause access while keeping your configuration.' : 'Publishing sets up secure tunneling automatically; you can unpublish at any time.'}</span>
                   </div>
                 </div>

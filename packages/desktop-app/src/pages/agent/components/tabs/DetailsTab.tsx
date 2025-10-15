@@ -288,7 +288,6 @@ export function DetailsTab({
           <div className="space-y-2">
             {(formData.examplePhrases || []).map((phraseEntry, index) => {
               const phrase = phraseEntry?.phrase || '';
-              const safeForAutoLaunch = Boolean(phraseEntry?.safeForAutoLaunch);
               return (
                 <div key={index} className="space-y-2">
                   <div className="flex items-center gap-2">
@@ -324,27 +323,6 @@ export function DetailsTab({
                       </button>
                     )}
                   </div>
-                  <label
-                    className="inline-flex items-center gap-2 text-xs text-neutral-600 dark:text-neutral-400 ml-1"
-                    title="Mark safe example phrases to auto-run on click."
-                  >
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4 rounded border-neutral-300 text-sky-500 focus:ring-sky-500"
-                      checked={safeForAutoLaunch}
-                      onChange={e => {
-                        const newPhrases = [...(formData.examplePhrases || [])];
-                        newPhrases[index] = {
-                          ...newPhrases[index],
-                          phrase,
-                          safeForAutoLaunch: e.target.checked,
-                        };
-                        onFormChange('examplePhrases', newPhrases);
-                      }}
-                      disabled={item?.isDefault || false}
-                    />
-                    <span>Enable 1-click launch</span>
-                  </label>
                 </div>
               );
             })}
@@ -357,7 +335,7 @@ export function DetailsTab({
                 onClick={() => {
                   const newPhrases = [
                     ...(formData.examplePhrases || []),
-                    { phrase: '', safeForAutoLaunch: false },
+                    { phrase: '' },
                   ];
                   onFormChange('examplePhrases', newPhrases);
                 }}

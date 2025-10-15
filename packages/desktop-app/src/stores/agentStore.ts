@@ -106,9 +106,6 @@ const toExamplePhrase = (input: string | AgentExamplePhrase): AgentExamplePhrase
   const phrase = (input?.phrase || '').trim();
   return {
     phrase,
-    ...(input?.safeForAutoLaunch !== undefined
-      ? { safeForAutoLaunch: input.safeForAutoLaunch }
-      : {}),
   };
 };
 

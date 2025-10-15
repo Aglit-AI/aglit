@@ -7,15 +7,12 @@ export const AGENT_BUILDER: AgentConfig = {
     examplePhrases: [
         {
             phrase: 'Create a news briefing agent that pulls the top Yahoo News headlines and writes a British-accent-style narration script.',
-            safeForAutoLaunch: true
         },
         {
             phrase: 'Create a crypto accountant agent that checks an Ethereum wallet balance and highlights recent large transactions.',
-            safeForAutoLaunch: true
         },
         {
             phrase: 'Integrate with Notion and summarize the most recently updated documents.',
-            safeForAutoLaunch: true
         },
     ],
     systemPrompt:

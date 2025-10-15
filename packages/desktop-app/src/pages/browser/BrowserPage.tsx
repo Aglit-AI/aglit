@@ -582,7 +582,7 @@ export function BrowserPage() {
             void handleEnhanceProfile(phrase.phrase);
           },
           examplePhrases: [
-            { phrase: 'Restrict this profile to *.company.com only.', safeForAutoLaunch: true },
+            { phrase: 'Restrict this profile to *.company.com only.' },
             { phrase: 'Allow docs.google.com and drive.google.com as trusted origins.' },
             { phrase: 'Document how this profile should be used and validated.' },
           ],

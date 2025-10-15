@@ -16,15 +16,12 @@ export const BROWSER_PROFILE_BUILDER_AGENT: AgentConfig = {
   examplePhrases: [
     {
       phrase: 'Audit this profile and lock it down to *.company.com domains.',
-      safeForAutoLaunch: true,
     },
     {
       phrase: 'Clone the default profile and allow our staging subdomains.',
-      safeForAutoLaunch: true,
     },
     {
       phrase: 'Review which origins are allowed and suggest safer defaults.',
-      safeForAutoLaunch: false,
     },
   ],
   systemPrompt:
