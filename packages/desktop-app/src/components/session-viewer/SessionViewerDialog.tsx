@@ -7,10 +7,7 @@ import {
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import {
-  Bot,
-  X
-} from 'lucide-react';
+import { Bot, X } from 'lucide-react';
 
 import api from '../../hooks/api';
 import { useAudioRecorder } from '../../hooks/useAudioRecorder';
@@ -21,7 +18,10 @@ import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { MCPTool } from '../../types/toolTypes';
 import { getAssetPath } from '../../utils/assets';
-import { buildSessionAssetUrl as convertSessionAssetUri, resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
+import {
+  buildSessionAssetUrl as convertSessionAssetUri,
+  resolveSessionAssetSrc,
+} from '../../utils/sessionAssetUtils';
 import { dedupeToolExecutions } from '../../utils/toolExecutionUtils';
 import type { BuilderHighlight } from '../LiveTestPanel';
 import { SessionScreenCard, SessionScreenMedia } from '../ToolActivityPanel';
@@ -157,7 +157,9 @@ const isBrowserToolExecution = (execution: ToolExecutionRecord | any): boolean =
   );
 };
 
-const extractMediaFromToolExecution = (execution: ToolExecutionRecord | any): SessionScreenMedia | null => {
+const extractMediaFromToolExecution = (
+  execution: ToolExecutionRecord | any
+): SessionScreenMedia | null => {
   if (!execution) {
     return null;
   }
@@ -220,8 +222,7 @@ const extractMediaFromToolExecution = (execution: ToolExecutionRecord | any): Se
       );
       if (inlineData) {
         const separatorIndex = inlineData.indexOf(';base64,');
-        const inferredMime =
-          separatorIndex > 5 ? inlineData.slice(5, separatorIndex) : 'image/png';
+        const inferredMime = separatorIndex > 5 ? inlineData.slice(5, separatorIndex) : 'image/png';
         const inferredKind = inferredMime.startsWith('video/') ? 'video' : 'image';
         return {
           kind: inferredKind,
@@ -360,6 +361,10 @@ interface SessionViewerDialogProps {
   disablePublish?: boolean;
   inlineMode?: boolean;
   headerVariant?: 'default' | 'compact';
+  agentSummary?: {
+    name?: string | null;
+    shortDescription?: string | null;
+  } | null;
 }
 
 export function SessionViewerDialog({
@@ -403,6 +408,7 @@ export function SessionViewerDialog({
   disablePublish = false,
   inlineMode = false,
   headerVariant = 'default',
+  agentSummary = null,
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
@@ -541,7 +547,10 @@ export function SessionViewerDialog({
               isDefault: false,
             };
           } catch (error) {
-            console.warn('⚠️ [SessionViewerDialog] Failed to load container profile summary:', error);
+            console.warn(
+              '⚠️ [SessionViewerDialog] Failed to load container profile summary:',
+              error
+            );
             summary = {
               id: containerProfileId,
               name: containerProfileId,
@@ -758,7 +767,8 @@ export function SessionViewerDialog({
       if (!media) {
         continue;
       }
-      const timestamp = entry.timestamp instanceof Date ? entry.timestamp : new Date(entry.timestamp);
+      const timestamp =
+        entry.timestamp instanceof Date ? entry.timestamp : new Date(entry.timestamp);
       const identifier =
         execution.id ||
         `${resolveToolIdentifier(execution.toolName, execution.metadata)}-${timestamp.getTime()}`;
@@ -767,8 +777,8 @@ export function SessionViewerDialog({
         media.kind === 'text'
           ? media.text
           : media.kind === 'image' || media.kind === 'video'
-            ? media.label ?? execution.toolName ?? 'Browser Snapshot'
-            : execution.toolName ?? 'Browser Snapshot';
+            ? (media.label ?? execution.toolName ?? 'Browser Snapshot')
+            : (execution.toolName ?? 'Browser Snapshot');
 
       return [
         {
@@ -810,7 +820,6 @@ export function SessionViewerDialog({
 
   const [liveStreamModalId, setLiveStreamModalId] = useState<string | null>(null);
   const [isLiveStreamModalOpen, setIsLiveStreamModalOpen] = useState(false);
-
 
   const handleSendClick = useCallback(() => {
     if (followUpDisabled || !onSendFollowUp) {
@@ -921,17 +930,12 @@ export function SessionViewerDialog({
 
   // Cycle through example phrases with slower transitions
   const [currentPhraseIndex, setCurrentPhraseIndex] = useState(0);
-  const [phraseVisible, setPhraseVisible] = useState(true);
 
   useEffect(() => {
     if (!isOpen || !examplePhrases || examplePhrases.length <= 1) return;
 
     const interval = setInterval(() => {
-      setPhraseVisible(false);
-      setTimeout(() => {
-        setCurrentPhraseIndex(prev => (prev + 1) % examplePhrases.length);
-        setPhraseVisible(true);
-      }, 600);
+      setCurrentPhraseIndex(prev => (prev + 1) % examplePhrases.length);
     }, 8000);
 
     return () => clearInterval(interval);
@@ -939,11 +943,31 @@ export function SessionViewerDialog({
 
   const placeholderText = useMemo(() => {
     if (examplePhrases && examplePhrases.length > 0) {
-      const phrase = examplePhrases[currentPhraseIndex];
-      return `Try asking... "${phrase}"`;
+      const phrase = examplePhrases[currentPhraseIndex]?.trim();
+      if (phrase) {
+        return `Try asking “${phrase}”`;
+      }
     }
-    return 'Send a follow-up without leaving this session.';
-  }, [examplePhrases, currentPhraseIndex]);
+
+    const summaryPlaceholder = agentSummary?.shortDescription?.trim();
+    if (summaryPlaceholder) {
+      return summaryPlaceholder;
+    }
+
+    return 'Ask a follow-up question…';
+  }, [examplePhrases, currentPhraseIndex, agentSummary?.shortDescription]);
+  const sessionForDisplay = useMemo(() => {
+    if (!session) {
+      return session;
+    }
+    const existingName = typeof session.agentName === 'string' ? session.agentName.trim() : '';
+    const fallbackName =
+      typeof agentSummary?.name === 'string' ? agentSummary.name.trim() : existingName;
+    if (!existingName && fallbackName) {
+      return { ...session, agentName: fallbackName };
+    }
+    return session;
+  }, [session, agentSummary?.name]);
 
   const toggleToolExpanded = (index: number) => {
     setExpandedTools(prev => {
@@ -1029,7 +1053,10 @@ export function SessionViewerDialog({
   }, [persistentStreams, liveStreams]);
 
   const liveStreamScreens = useMemo<SessionScreenCard[]>(() => {
-    if ((!mergedLiveStreamDescriptors || mergedLiveStreamDescriptors.length === 0) && historicalStreamScreens.length === 0) {
+    if (
+      (!mergedLiveStreamDescriptors || mergedLiveStreamDescriptors.length === 0) &&
+      historicalStreamScreens.length === 0
+    ) {
       return [];
     }
 
@@ -1051,26 +1078,20 @@ export function SessionViewerDialog({
           ? 'terminal'
           : stream.toolName?.includes('browser')
             ? 'browser'
-            : stream.kind ?? 'browser';
+            : (stream.kind ?? 'browser');
         const rawStatus = (stream.status ?? 'running') as LiveStreamStatusInput;
         const normalizedStatus: LiveStreamStatus =
           rawStatus === 'ended' || rawStatus === 'completed' ? 'done' : rawStatus;
         return {
           id: cardId,
-          title: stream.title || (resolvedKind === 'terminal' ? 'Terminal Stream' : 'Browser Stream'),
-          kind: resolvedKind as
-            | 'browser'
-            | 'terminal'
-            | 'builder-tool'
-            | 'builder-agent'
-            | 'other',
+          title:
+            stream.title || (resolvedKind === 'terminal' ? 'Terminal Stream' : 'Browser Stream'),
+          kind: resolvedKind as 'browser' | 'terminal' | 'builder-tool' | 'builder-agent' | 'other',
           status: normalizedStatus,
           timestamp,
           description:
             stream.description ??
-            (resolvedKind === 'terminal'
-              ? 'Live terminal activity.'
-              : 'Latest browser stream.'),
+            (resolvedKind === 'terminal' ? 'Live terminal activity.' : 'Latest browser stream.'),
           thumbnail: media ?? undefined,
           media: media ?? undefined,
           streamId: rawId,
@@ -1335,7 +1356,8 @@ export function SessionViewerDialog({
   }
 
   const showSidebar = !inlineMode;
-  const sidebarHasContent = showSidebar && (liveStreamScreens.length > 0 || shouldShowLiveTestPanel);
+  const sidebarHasContent =
+    showSidebar && (liveStreamScreens.length > 0 || shouldShowLiveTestPanel);
   const headerVariantToUse = headerVariant ?? (inlineMode ? 'compact' : 'default');
   const effectiveHideActionButtons = hideActionButtons || headerVariantToUse === 'compact';
   const inlineModeWithoutStreams = inlineMode && liveStreamScreens.length === 0;
@@ -1375,7 +1397,7 @@ export function SessionViewerDialog({
           className={`rounded-2xl border border-slate-700 bg-slate-900/90 shadow-2xl flex min-h-0 flex-col overflow-hidden transition-all duration-300 ${mainPanelFlexClass}`}
         >
           <SessionViewerHeader
-            session={session}
+            session={sessionForDisplay ?? session}
             providerLabel={providerLabel}
             modelLabel={modelLabel}
             onAgentClick={handleAgentClick}
@@ -1415,7 +1437,9 @@ export function SessionViewerDialog({
                   />
                   <div className="flex flex-col">
                     <span className="text-sm font-semibold">
-                      {delegationState.status === 'running' ? 'Delegating to' : 'Delegation completed by'}{' '}
+                      {delegationState.status === 'running'
+                        ? 'Delegating to'
+                        : 'Delegation completed by'}{' '}
                       {delegationState.targetAgentName}
                     </span>
                     <span className="text-xs opacity-80">
@@ -1452,7 +1476,7 @@ export function SessionViewerDialog({
               <div className="flex-1 min-h-0 flex flex-col">
                 <SessionViewerTimeline
                   items={filteredTimeline}
-                  session={session}
+                  session={sessionForDisplay ?? session}
                   latestAssistantMessage={latestAssistantMessage}
                   collapsedMessages={collapsedMessages}
                   onToggleMessageCollapsed={toggleMessageCollapsed}
@@ -1465,6 +1489,11 @@ export function SessionViewerDialog({
                   onRejectTool={onRejectTool}
                   formatTimestamp={formatTimestamp}
                   isStreaming={isStreaming}
+                  agentName={
+                    agentSummary?.name ?? sessionForDisplay?.agentName ?? session?.agentName
+                  }
+                  agentShortDescription={agentSummary?.shortDescription ?? null}
+                  examplePhrases={examplePhrases}
                 />
               </div>
             ) : null}
@@ -1472,9 +1501,9 @@ export function SessionViewerDialog({
 
           {onSendFollowUp && onFollowUpMessageChange ? (
             <SessionFollowUpPanel
-            providerOptions={followUpProviderOptions}
-            currentProvider={followUpProvider}
-            onProviderChange={inlineMode ? undefined : onFollowUpProviderChange}
+              providerOptions={followUpProviderOptions}
+              currentProvider={followUpProvider}
+              onProviderChange={inlineMode ? undefined : onFollowUpProviderChange}
               isSending={Boolean(isSendingFollowUp)}
               isStreaming={Boolean(isStreaming)}
               showUnsafeWarning={Boolean(showUnsafeMessageWarning)}
@@ -1485,13 +1514,13 @@ export function SessionViewerDialog({
               onFileSelect={handleFileSelect}
               onAttachmentClick={handleAttachmentClick}
               onAbort={onAbort}
-            onMicrophoneClick={handleMicrophoneClick}
-            recordingState={recordingState}
-            onSendClick={handleSendClick}
-            followUpDisabled={followUpDisabled}
-            followUpHelperText={followUpHelperText}
-            layout={inlineMode ? 'inline' : 'default'}
-          />
+              onMicrophoneClick={handleMicrophoneClick}
+              recordingState={recordingState}
+              onSendClick={handleSendClick}
+              followUpDisabled={followUpDisabled}
+              followUpHelperText={followUpHelperText}
+              layout={inlineMode ? 'inline' : 'default'}
+            />
           ) : null}
         </div>
       </div>

@@ -264,6 +264,15 @@ async function main() {
     watchers.push(
       runCommandBackground(
         'npx',
+        ['--yes', 'tsc', '-p', './tsconfig.json', '--watch'],
+        DESKTOP_APP_DIR,
+        'DESKTOP-TSC',
+        { failOnExit: true }
+      )
+    );
+    watchers.push(
+      runCommandBackground(
+        'npx',
         ['--yes', 'tsc', '-p', './cli/tsconfig.json', '--watch'],
         DESKTOP_APP_DIR,
         'CLI-DEV',

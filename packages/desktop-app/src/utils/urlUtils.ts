@@ -1,3 +1,5 @@
+import { useToastStore } from '../hooks/useToast';
+
 /**
  * Truncates a URL in the middle while preserving important parts
  * @param url - The URL to truncate
@@ -94,13 +96,11 @@ export async function copyToClipboard(text: string): Promise<void> {
       await navigator.clipboard.writeText(text);
 
       // Show toast notification
-      const { useToastStore } = await import('../hooks/useToast');
       useToastStore.getState().addToast('Copied to clipboard', 'success', 2000);
     } catch (error) {
       console.error('Failed to copy text:', error);
 
       // Show error toast
-      const { useToastStore } = await import('../hooks/useToast');
       useToastStore.getState().addToast('Failed to copy', 'error', 2000);
 
       throw error;

@@ -285,15 +285,6 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
 
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
       const config = await remoteAccessService.getChatConfig(agentId);
-
-      if (!config) {
-        return res.status(404).json({
-          success: false,
-          error: 'not_found',
-          message: 'Remote access is not configured for this agent',
-        });
-      }
-
       res.json({ success: true, config });
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to fetch chat config:', error);
@@ -385,11 +376,17 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
       const rawBrowserSnapshots =
         typeof req.body?.browserSnapshots === 'object' && req.body.browserSnapshots
-          ? (req.body.browserSnapshots as Record<string, PersistedStreamSnapshot | null | undefined>)
+          ? (req.body.browserSnapshots as Record<
+              string,
+              PersistedStreamSnapshot | null | undefined
+            >)
           : undefined;
       const rawTerminalSnapshots =
         typeof req.body?.terminalSnapshots === 'object' && req.body.terminalSnapshots
-          ? (req.body.terminalSnapshots as Record<string, PersistedStreamSnapshot | null | undefined>)
+          ? (req.body.terminalSnapshots as Record<
+              string,
+              PersistedStreamSnapshot | null | undefined
+            >)
           : undefined;
 
       const legacyBrowserSnapshot = req.body?.browserSnapshot as
