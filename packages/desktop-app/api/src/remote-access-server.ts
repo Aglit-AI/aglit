@@ -382,6 +382,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         headers: {
           'Content-Type': 'application/json',
           ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+          ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
         },
         body: req.method !== 'GET' && req.method !== 'HEAD' ? JSON.stringify(req.body) : undefined,
       });
@@ -478,21 +479,86 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
           ? contentTypeHeader
           : 'application/json';
 
+      const isMultipart =
+        typeof contentTypeValue === 'string' &&
+        contentTypeValue.toLowerCase().includes('multipart/form-data');
+      const isBinaryStream =
+        isMultipart ||
+        (typeof contentTypeValue === 'string' &&
+          (contentTypeValue.toLowerCase().includes('application/octet-stream') ||
+            contentTypeValue.toLowerCase().includes('audio/') ||
+            contentTypeValue.toLowerCase().includes('video/')));
+
       const url = `${MAIN_SERVER_URL}${fullPath}`;
-      const response = await fetch(url, {
+      const forwardHeaders: Record<string, string> = {
+        ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+        ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
+      };
+      if (typeof contentTypeValue === 'string' && contentTypeValue.trim()) {
+        forwardHeaders['Content-Type'] = contentTypeValue;
+      }
+      const contentLengthHeader = req.headers['content-length'];
+      if (
+        contentLengthHeader &&
+        !isBinaryStream &&
+        typeof contentLengthHeader === 'string' &&
+        contentLengthHeader.trim()
+      ) {
+        forwardHeaders['Content-Length'] = contentLengthHeader;
+      }
+
+      let requestBody: any = undefined;
+      let requiresDuplex = false;
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        if (isBinaryStream) {
+          requestBody = req;
+          requiresDuplex = true;
+        } else if (
+          typeof contentTypeValue === 'string' &&
+          contentTypeValue.toLowerCase().includes('application/x-www-form-urlencoded')
+        ) {
+          if (typeof req.body === 'string') {
+            requestBody = req.body;
+          } else if (req.body && typeof req.body === 'object') {
+            const params = new URLSearchParams();
+            Object.entries(req.body).forEach(([key, value]) => {
+              if (Array.isArray(value)) {
+                value.forEach(entry => params.append(key, String(entry)));
+              } else if (value !== undefined && value !== null) {
+                params.append(key, String(value));
+              }
+            });
+            requestBody = params.toString();
+          } else {
+            requestBody = '';
+          }
+        } else if (
+          typeof contentTypeValue === 'string' &&
+          contentTypeValue.toLowerCase().includes('application/json')
+        ) {
+          requestBody =
+            typeof req.body === 'string'
+              ? req.body
+              : JSON.stringify(req.body ?? {});
+        } else {
+          requestBody = req;
+          requiresDuplex = true;
+        }
+      }
+
+      const fetchOptions: RequestInit & { duplex?: 'half' } = {
         method: req.method,
-        headers: {
-          'Content-Type': contentTypeValue,
-          ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
-          ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
-        },
-        body:
-          req.method !== 'GET' && req.method !== 'HEAD'
-            ? contentTypeValue.includes('application/json')
-              ? JSON.stringify(req.body)
-              : req.body
-            : undefined,
-      });
+        headers: forwardHeaders,
+      };
+
+      if (requestBody !== undefined) {
+        fetchOptions.body = requestBody;
+        if (requiresDuplex) {
+          fetchOptions.duplex = 'half';
+        }
+      }
+
+      const response = await fetch(url, fetchOptions);
 
       const contentType = response.headers.get('content-type');
       response.headers.forEach((value, key) => {
@@ -531,6 +597,93 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       });
     }
   });
+
+  const handleToolApprovalProxy = async (
+    req: any,
+    res: any,
+    action: 'approve' | 'reject'
+  ) => {
+    const agentId = req.resolvedAgent?.agentId;
+
+    if (!agentId) {
+      return res.status(400).json({
+        error: 'Bad Request',
+        message: 'Agent ID could not be determined from subdomain',
+      });
+    }
+
+    const { toolExecutionId } = req.params;
+    if (!toolExecutionId) {
+      return res.status(400).json({
+        error: 'Bad Request',
+        message: 'Tool execution ID is required',
+      });
+    }
+
+    const normalizedId = encodeURIComponent(String(toolExecutionId));
+    const targetPath = `/agents/${agentId}/tools/approval/${normalizedId}/${action}`;
+    console.log(
+      `🔄 [RemoteAccess] Proxying tool approval for ${agentId}: ${req.method} ${targetPath}`
+    );
+
+    try {
+      const url = `${MAIN_SERVER_URL}${targetPath}`;
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+        ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
+      };
+      const body =
+        req.method !== 'GET' && req.method !== 'HEAD'
+          ? typeof req.body === 'string'
+            ? req.body
+            : JSON.stringify(req.body ?? {})
+          : undefined;
+
+      const response = await fetch(url, {
+        method: req.method,
+        headers,
+        body,
+      });
+
+      const contentType = response.headers.get('content-type');
+      response.headers.forEach((value, key) => {
+        res.setHeader(key, value);
+      });
+
+      res.status(response.status);
+
+      if (contentType?.includes('application/json')) {
+        const data = await response.json();
+        res.json(data);
+      } else {
+        const text = await response.text();
+        res.send(text);
+      }
+    } catch (error) {
+      console.error(`❌ [RemoteAccess] Tool approval proxy error (${action}):`, error);
+      res.status(500).json({
+        error: 'Proxy Error',
+        message: error instanceof Error ? error.message : 'Failed to proxy tool approval request',
+      });
+    }
+  };
+
+  app.post(
+    '/tools/approval/:toolExecutionId/approve',
+    requireApiKey,
+    async (req: any, res: any) => {
+      await handleToolApprovalProxy(req, res, 'approve');
+    }
+  );
+
+  app.post(
+    '/tools/approval/:toolExecutionId/reject',
+    requireApiKey,
+    async (req: any, res: any) => {
+      await handleToolApprovalProxy(req, res, 'reject');
+    }
+  );
 
   // Mount unified remote access router (handles MCP, OAuth, and Chat)
   // This consolidates all remote access routing with consistent security enforcement

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { AgentConfig } from '@aglit-ai/types';
 
@@ -463,7 +463,7 @@ export function PublicChatPage() {
           </div>
 
           <div
-            className={`w-full overflow-hidden px-3 transition-all duration-500 ease-out sm:px-0 ${
+            className={`w-full overflow-hidden px-3 transition-all duration-500 ease-out sm:px-0 lg:hidden ${
               streamCards.length > 0
                 ? 'opacity-100 translate-y-0'
                 : 'opacity-0 -translate-y-3 pointer-events-none select-none'
@@ -482,40 +482,66 @@ export function PublicChatPage() {
           </div>
 
           <div className="flex min-h-0 flex-1 min-w-0 items-stretch justify-center px-1 pt-0 sm:px-1">
-            <div
-              className="relative flex min-w-0 w-full overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] max-w-[clamp(360px,96vw,1120px)]"
-            >
-              <span
-                aria-hidden
-                className="pointer-events-none absolute -inset-[10px] rounded-[36px] bg-gradient-to-r from-blue-600/20 via-cyan-500/20 to-sky-500/20 blur-3xl opacity-80"
-              />
-              <span
-                aria-hidden
-                className="pointer-events-none absolute inset-0 rounded-[26px] shadow-[0_0_90px_rgba(56,189,248,0.45)]"
-              />
-              <div className="relative z-10 flex-1 min-w-0">
-                <SessionDialog
-                  isOpen={true}
-                  onClose={() => {
-                    // In public mode, closing just reloads or navigates elsewhere
-                  }}
-                  agentId={agentId}
-                  provider="claude"
-                  initialMessage=""
-                  autoLaunch={false}
-                  onAutoLaunchComplete={() => {}}
-                  shouldPrefillInitialMessage={false}
-                  initialSession={null}
-                  allowSessionActions={false}
-                  streamPreferencesOverride={streamPreferencesOverride ?? undefined}
-                  hideToolEvents={streamPreferencesOverride?.hideToolUse === true}
-                  agentConfigOverride={agent}
-                  useOverlayChrome
-                  renderInline
-                  allowAgentNavigation={false}
-                  headerVariant="publicChat"
+            <div className="flex w-full max-w-[clamp(360px,96vw,1200px)] flex-col gap-4 lg:flex-row lg:items-stretch lg:gap-6">
+              <div
+                className="relative flex min-w-0 flex-1 overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem]"
+              >
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute -inset-[10px] rounded-[36px] bg-gradient-to-r from-blue-600/20 via-cyan-500/20 to-sky-500/20 blur-3xl opacity-80"
                 />
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute inset-0 rounded-[26px] shadow-[0_0_90px_rgba(56,189,248,0.45)]"
+                />
+                <div className="relative z-10 flex-1 min-w-0">
+                  <SessionDialog
+                    isOpen={true}
+                    onClose={() => {
+                      // In public mode, closing just reloads or navigates elsewhere
+                    }}
+                    agentId={agentId}
+                    provider="claude"
+                    initialMessage=""
+                    autoLaunch={false}
+                    onAutoLaunchComplete={() => {}}
+                    shouldPrefillInitialMessage={false}
+                    initialSession={null}
+                    allowSessionActions={false}
+                    streamPreferencesOverride={streamPreferencesOverride ?? undefined}
+                    hideToolEvents={streamPreferencesOverride?.hideToolUse === true}
+                    agentConfigOverride={agent}
+                    useOverlayChrome
+                    renderInline
+                    allowAgentNavigation={false}
+                    headerVariant="publicChat"
+                  sessionApiConfig={{
+                    buildInitSessionPath: () => '/sessions/init',
+                    buildGetSessionPath: sessionId =>
+                      `/sessions/${encodeURIComponent(sessionId)}`,
+                    buildApproveToolPath: (toolExecutionId, _agentId) =>
+                      `/tools/approval/${encodeURIComponent(toolExecutionId)}/approve`,
+                    buildRejectToolPath: (toolExecutionId, _agentId) =>
+                      `/tools/approval/${encodeURIComponent(toolExecutionId)}/reject`,
+                  }}
+                />
+                </div>
               </div>
+
+              {streamCards.length > 0 ? (
+                <aside className="hidden lg:flex w-[280px] flex-shrink-0 flex-col gap-4 pt-1">
+                  <div className="text-xs font-semibold uppercase tracking-[0.32em] text-cyan-200/80">
+                    Live Streams
+                  </div>
+                  {streamCards.map(card => (
+                    <SessionLiveStreamPreview
+                      key={card.id}
+                      stream={card}
+                      onOpen={() => handleOpenStream(card)}
+                    />
+                  ))}
+                </aside>
+              ) : null}
             </div>
           </div>
 

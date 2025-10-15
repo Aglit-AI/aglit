@@ -1105,6 +1105,33 @@ export function SessionViewerTimeline({
       .filter((phrase): phrase is string => Boolean(phrase))
       .slice(0, 3);
 
+    const thinkingBanner =
+      isStreaming && !pendingToolApproval ? (
+        <div className="mt-6 w-full max-w-[420px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+          <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
+            <Bot size={14} className="text-emerald-400" />
+            <span className="text-xs font-semibold uppercase text-emerald-300">
+              {displayName}
+            </span>
+            <span className="text-xs text-emerald-200/80">thinking…</span>
+            <span className="ml-auto flex gap-1">
+              <span
+                className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+                style={{ animationDelay: '0ms' }}
+              />
+              <span
+                className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+                style={{ animationDelay: '150ms' }}
+              />
+              <span
+                className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+                style={{ animationDelay: '300ms' }}
+              />
+            </span>
+          </div>
+        </div>
+      ) : null;
+
     return (
       <div className="flex h-full min-h-[360px] flex-col items-center justify-center gap-4 px-6 text-center text-slate-300">
         <MessageCircle size={48} className="mx-auto mb-3 text-sky-300/80" />
@@ -1132,6 +1159,7 @@ export function SessionViewerTimeline({
             ))}
           </div>
         ) : null}
+        {thinkingBanner}
       </div>
     );
   }

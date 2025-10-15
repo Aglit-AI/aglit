@@ -17,6 +17,7 @@ import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { GradientButton } from '../../../../components/GradientButton';
 import SessionDialog from '../../../../components/session-viewer/session-dialog/SessionDialog';
 import { PublishModal } from '../shared/PublishModal';
+import { PublishConfiguratorDialog } from '../shared/PublishConfiguratorDialog';
 import { UpgradePlanDialog } from '../../../../components/UpgradePlanDialog';
 import api from '../../../../hooks/api';
 import { type RemoteAccessResult, useDomainSetup } from '../../../../hooks/useDomainSetup';
@@ -88,265 +89,6 @@ function ToggleButton({
     </button>
   );
 }
-type PublishPreference = 'showBrowserStream' | 'showTerminalStream' | 'showToolActivity' | 'requireApiKey';
-
-interface PublishConfiguratorDialogProps {
-  isPublished: boolean;
-  domainStatus: 'idle' | 'running' | 'success' | 'error';
-  statusMessage?: string;
-  progress?: number;
-  subscriptionTier?: string | null;
-  publicChatUrl: string;
-  onCopyUrl: () => void;
-  onOpenUrl: () => void;
-  copiedUrl: boolean;
-  generatingApiKey: boolean;
-  generatedApiKey: GeneratedApiKey | null;
-  copiedGeneratedKey: boolean;
-  generateError: string | null;
-  onGenerateApiKey: () => void;
-  onCopyGeneratedKey: () => void;
-  chatPreferences: {
-    showBrowserStream: boolean;
-    showTerminalStream: boolean;
-    showToolActivity: boolean;
-  };
-  requireApiKey: boolean;
-  onTogglePreference: (preference: PublishPreference, value: boolean) => void;
-  isPreferenceDisabled: (preference: PublishPreference) => boolean;
-  publishError?: string | null;
-  chatConfigError: string | null;
-}
-
-function PublishConfiguratorDialog({
-  isPublished,
-  domainStatus,
-  statusMessage,
-  progress,
-  subscriptionTier,
-  publicChatUrl,
-  onCopyUrl,
-  onOpenUrl,
-  copiedUrl,
-  generatingApiKey,
-  generatedApiKey,
-  copiedGeneratedKey,
-  generateError,
-  onGenerateApiKey,
-  onCopyGeneratedKey,
-  chatPreferences,
-  requireApiKey,
-  onTogglePreference,
-  isPreferenceDisabled,
-  publishError,
-  chatConfigError,
-}: PublishConfiguratorDialogProps) {
-  const preferenceBlocks = useMemo(
-    () => [
-      {
-        key: 'showBrowserStream' as const,
-        title: 'Show Browser Stream',
-        description: 'Share the agent’s live browsing session with visitors.',
-        icon: <Monitor className="h-4 w-4" />,
-      },
-      {
-        key: 'showTerminalStream' as const,
-        title: 'Show Terminal Stream',
-        description: 'Expose command output as it happens.',
-        icon: <TerminalSquare className="h-4 w-4" />,
-      },
-      {
-        key: 'showToolActivity' as const,
-        title: 'Show Tool Activity',
-        description: 'Include tool executions within the timeline.',
-        icon: <EyeOff className="h-4 w-4" />,
-      },
-    ],
-    []
-  );
-
-  return (
-    <div className="space-y-6 text-slate-200">
-      <section className="rounded-2xl border border-slate-700/50 p-5">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div className="flex flex-1 items-start gap-3">
-            <span
-              className={`mt-1 inline-flex h-3 w-3 rounded-full ${
-                domainStatus === 'running'
-                  ? 'animate-pulse bg-amber-400'
-                  : isPublished
-                    ? 'bg-emerald-500'
-                    : 'bg-amber-500'
-              }`}
-            />
-            <div>
-              <p className="text-sm font-semibold text-white">
-                {isPublished ? 'Public chat is live' : 'Public chat is not published'}
-              </p>
-              <p className="mt-1 text-xs text-slate-300/85">
-                {isPublished
-                  ? 'Visitors can open the public chat right now.'
-                  : 'Publishing provisions a secure tunnel and reuses your configured tools.'}
-              </p>
-            </div>
-          </div>
-          <div className="text-xs text-slate-300/80">
-            {subscriptionTier === 'free'
-              ? 'Free tier URLs may rotate when the app restarts. Upgrade for a fixed domain.'
-              : 'Your current plan keeps this shareable URL stable across restarts.'}
-          </div>
-        </div>
-      </section>
-
-      <section className="rounded-2xl border border-slate-700/50 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-300">Public chat URL</p>
-            <p className="mt-1 truncate font-mono text-sm text-white">
-              {isPublished && publicChatUrl ? publicChatUrl : 'Publish to generate a shareable URL'}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onCopyUrl}
-              disabled={!isPublished || !publicChatUrl}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <Share2 className="h-3 w-3" />
-              {copiedUrl ? 'Copied!' : 'Copy'}
-            </button>
-            <button
-              type="button"
-              onClick={onOpenUrl}
-              disabled={!isPublished || !publicChatUrl}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <ExternalLink className="h-3 w-3" />
-              Open
-            </button>
-          </div>
-        </div>
-        <p className="mt-3 text-xs text-slate-400">
-          Publishing reuses your agent’s existing tools and guardrails. Use the options below to fine-tune the public
-          experience before going live.
-        </p>
-      </section>
-
-      <section className="rounded-2xl border border-slate-700/50 p-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="text-sm font-semibold text-white">Generate an API key</p>
-            <p className="mt-1 text-xs text-slate-300/80">
-              Need a key on hand? Create one instantly and copy it to your clipboard.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onGenerateApiKey}
-            disabled={generatingApiKey}
-            className="inline-flex items-center gap-2 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {generatingApiKey ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>Generating…</span>
-              </>
-            ) : (
-              <>
-                <Key className="h-3.5 w-3.5" />
-                <span>Generate</span>
-              </>
-            )}
-          </button>
-        </div>
-        {generateError ? <p className="text-xs text-rose-300/90">{generateError}</p> : null}
-        {generatedApiKey ? (
-          <div className="mt-3 space-y-2 rounded-xl border border-slate-700/50 bg-slate-950/75 p-4 font-mono text-xs text-slate-100">
-            <div className="flex items-center justify-between gap-3">
-              <span className="truncate">{generatedApiKey.key}</span>
-              <button
-                type="button"
-                onClick={onCopyGeneratedKey}
-                className="whitespace-nowrap rounded-md border border-slate-600/60 px-2 py-1 font-sans text-[11px] font-medium uppercase tracking-wide text-slate-200 transition hover:bg-slate-800/70"
-              >
-                {copiedGeneratedKey ? 'Copied!' : 'Copy'}
-              </button>
-            </div>
-            <p className="text-[11px] text-slate-400">
-              This key is named <span className="font-semibold">{generatedApiKey.name}</span>. Keep it safe—we only show it once.
-            </p>
-          </div>
-        ) : (
-          <p className="mt-3 text-[11px] text-slate-400">
-            Keys are timestamped automatically. You can rotate or delete them from the API keys tab later.
-          </p>
-        )}
-      </section>
-
-      <section className="grid gap-3 md:grid-cols-2">
-        {preferenceBlocks.map(block => (
-          <div
-            key={block.key}
-            className="flex items-start justify-between gap-4 rounded-xl border border-slate-700/50 px-4 py-3"
-          >
-            <div className="flex items-start gap-3">
-              <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg border border-slate-600/40 text-slate-200">
-                {block.icon}
-              </div>
-              <div>
-                <p className="text-sm font-semibold text-white">{block.title}</p>
-                <p className="mt-1 text-xs text-slate-300/80">{block.description}</p>
-              </div>
-            </div>
-            <ToggleButton
-              value={chatPreferences[block.key]}
-              onChange={value => onTogglePreference(block.key, value)}
-              disabled={!isPublished || isPreferenceDisabled(block.key)}
-              ariaLabel={`Toggle ${block.title}`}
-            />
-          </div>
-        ))}
-        <div className="flex items-start justify-between gap-4 rounded-xl border border-slate-700/50 px-4 py-3 md:col-span-2">
-          <div className="flex items-start gap-3">
-            <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg border border-slate-600/40 text-slate-200">
-              <Key className="h-4 w-4" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-white">Require API key</p>
-              <p className="mt-1 text-xs text-slate-300/80">
-                Enforce authentication before anyone can access this chat experience.
-              </p>
-            </div>
-          </div>
-          <ToggleButton
-            value={requireApiKey}
-            onChange={value => onTogglePreference('requireApiKey', value)}
-            disabled={!isPublished || isPreferenceDisabled('requireApiKey')}
-            ariaLabel="Toggle API key requirement"
-          />
-        </div>
-      </section>
-
-      {chatConfigError ? <p className="text-xs text-amber-300/90">{chatConfigError}</p> : null}
-      {domainStatus === 'running' ? (
-        <div className="rounded-xl border border-slate-700/50 px-4 py-3 text-xs text-slate-200">
-          <div>{statusMessage || 'Setting up secure public access…'}</div>
-          {progress !== undefined ? (
-            <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-800/60">
-              <div className="h-full rounded-full bg-cyan-400 transition-all duration-300" style={{ width: `${progress}%` }} />
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      {publishError ? (
-        <div className="rounded-xl border border-rose-600/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
-          Failed to publish: {publishError}
-        </div>
-      ) : null}
-    </div>
-  );
-}
 function ChatTab({ item }: ChatTabProps) {
   const agent = item;
   const [remoteAccessResult, setRemoteAccessResult] = useState<RemoteAccessResult | null>(null);
@@ -375,6 +117,7 @@ function ChatTab({ item }: ChatTabProps) {
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [generatingApiKey, setGeneratingApiKey] = useState(false);
   const [copiedGeneratedKey, setCopiedGeneratedKey] = useState(false);
+  const [publishDialogTab, setPublishDialogTab] = useState<'details' | 'settings'>('details');
 
   const [customThemeCss, setCustomThemeCss] = useState<string | null>(null);
   const [themeCssDraft, setThemeCssDraft] = useState('');
@@ -753,6 +496,7 @@ function ChatTab({ item }: ChatTabProps) {
     setGenerateError(null);
     setCopiedGeneratedKey(false);
     setCopiedUrl(false);
+    setPublishDialogTab('details');
     setIsPublishDialogOpen(true);
   }, [confirmingPublish, domainStatus]);
 
@@ -785,6 +529,7 @@ function ChatTab({ item }: ChatTabProps) {
     setIsPublishDialogOpen(false);
     setGenerateError(null);
     setCopiedGeneratedKey(false);
+    setPublishDialogTab('details');
     resetDomainSetup();
   }, [confirmingPublish, domainStatus, resetDomainSetup]);
 
@@ -1224,30 +969,32 @@ function ChatTab({ item }: ChatTabProps) {
         onOpenUrl={handleOpenUrl}
         copiedUrl={copiedUrl}
       >
-      <PublishConfiguratorDialog
-        isPublished={isPublished}
-        domainStatus={domainStatus}
-        statusMessage={statusMessage}
-        progress={progress}
-        subscriptionTier={subscriptionTier}
-        publicChatUrl={publicChatUrl}
-        onCopyUrl={handleCopyUrl}
-        onOpenUrl={handleOpenUrl}
-        copiedUrl={copiedUrl}
-        generatingApiKey={generatingApiKey}
-        generatedApiKey={generatedApiKey}
-        copiedGeneratedKey={copiedGeneratedKey}
-        generateError={generateError}
-        onGenerateApiKey={handleGenerateApiKey}
-        onCopyGeneratedKey={handleCopyGeneratedKey}
-        chatPreferences={chatPreferences}
-        requireApiKey={requireApiKey}
-        onTogglePreference={handlePreferenceToggle}
-        isPreferenceDisabled={isPreferenceDisabled}
-        publishError={error}
-        chatConfigError={chatConfigError}
-      />
-    </PublishModal>
+        <PublishConfiguratorDialog
+          isPublished={isPublished}
+          domainStatus={domainStatus}
+          statusMessage={statusMessage}
+          progress={progress}
+          subscriptionTier={subscriptionTier}
+          publicChatUrl={publicChatUrl}
+          onCopyUrl={handleCopyUrl}
+          onOpenUrl={handleOpenUrl}
+          copiedUrl={copiedUrl}
+          generatingApiKey={generatingApiKey}
+          generatedApiKey={generatedApiKey}
+          copiedGeneratedKey={copiedGeneratedKey}
+          generateError={generateError}
+          onGenerateApiKey={handleGenerateApiKey}
+          onCopyGeneratedKey={handleCopyGeneratedKey}
+          chatPreferences={chatPreferences}
+          requireApiKey={requireApiKey}
+          onTogglePreference={handlePreferenceToggle}
+          isPreferenceDisabled={isPreferenceDisabled}
+          publishError={error}
+          chatConfigError={chatConfigError}
+          activeTab={publishDialogTab}
+          onTabChange={setPublishDialogTab}
+        />
+      </PublishModal>
 
       {isChatBuilderOpen ? (
         <SessionDialog
