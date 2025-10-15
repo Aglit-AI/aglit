@@ -39,19 +39,15 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
     examplePhrases: [
         {
             phrase: 'Summarize my events this week',
-            safeForAutoLaunch: false
         },
         {
             phrase: 'Create a reminder to follow up with the team tomorrow at 2 PM',
-            safeForAutoLaunch: true
         },
         {
             phrase: 'Summarize my unread emails and skip anything in the spam folder',
-            safeForAutoLaunch: false
         },
         {
             phrase: 'Text Brian and ask about his availability next Friday',
-            safeForAutoLaunch: true
         },
     ],
     securityConfig: {

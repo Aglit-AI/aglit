@@ -2,8 +2,8 @@ import { useEffect, useState, type MouseEvent } from 'react';
 
 import { Maximize2, X } from 'lucide-react';
 
-import type { SessionScreenCard } from '../ToolActivityPanel';
-import { TerminalStreamView } from '../terminal/TerminalStreamView';
+import type { SessionScreenCard } from '../../ToolActivityPanel';
+import { TerminalStreamView } from '../../terminal/TerminalStreamView';
 
 interface LiveStreamPreviewProps {
   stream: SessionScreenCard;
