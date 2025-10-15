@@ -8,11 +8,9 @@ export const TASK_BUILDER_AGENT: AgentConfig = {
     {
       phrase:
         'Create a nightly task at 10PM PST that finds my unstarted Linear tickets and summarizes what needs attention.',
-      safeForAutoLaunch: true,
     },
     {
       phrase: 'Watch what I do in the browser and turn it into an automated task.',
-      safeForAutoLaunch: true,
     },
   ],
   systemPrompt:

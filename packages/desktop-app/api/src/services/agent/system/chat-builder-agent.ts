@@ -7,15 +7,12 @@ export const CHAT_BUILDER_AGENT: AgentConfig = {
   examplePhrases: [
     {
       phrase: 'Make the public chat match a dark, futuristic aesthetic with subtle gradients.',
-      safeForAutoLaunch: true,
     },
     {
       phrase: 'Hide tool activity from the public chat timeline and ensure the terminal stream stays visible.',
-      safeForAutoLaunch: true,
     },
     {
       phrase: 'Refresh the theme to use the brand colors #2563eb and #facc15 while keeping accessibility in mind.',
-      safeForAutoLaunch: true,
     },
   ],
   systemPrompt:

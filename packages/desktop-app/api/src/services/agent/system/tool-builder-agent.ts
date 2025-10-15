@@ -7,15 +7,12 @@ export const TOOL_BUILDER: AgentConfig = {
     examplePhrases: [
         {
             phrase: 'Create a tool to scrape product prices',
-            safeForAutoLaunch: true
         },
         {
             phrase: 'Build a tool to analyze CSV files',
-            safeForAutoLaunch: true
         },
         {
             phrase: 'Make a tool that sends Slack messages',
-            safeForAutoLaunch: true
         },
     ],
     systemPrompt:

@@ -108,6 +108,7 @@ interface SessionViewerTimelineProps {
   agentShortDescription?: string | null;
   examplePhrases?: string[];
   onExamplePhraseSelect?: (phrase: string) => void;
+  showExampleChipsInEmptyState?: boolean;
 }
 
 const getToolResultText = (result: any): string | null => {
@@ -644,6 +645,7 @@ export function SessionViewerTimeline({
   agentShortDescription,
   examplePhrases = [],
   onExamplePhraseSelect,
+  showExampleChipsInEmptyState = true,
 }: SessionViewerTimelineProps) {
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const [isAtBottom, setIsAtBottom] = useState(true);
@@ -1112,7 +1114,7 @@ export function SessionViewerTimeline({
             Start the conversation to see this agent in action.
           </p>
         )}
-        {trimmedExamplePhrases.length > 0 ? (
+        {showExampleChipsInEmptyState && trimmedExamplePhrases.length > 0 ? (
           <div className="mt-3 flex items-center gap-2 overflow-x-auto pb-1 pr-1 [scrollbar-color:#38bdf8_transparent]">
             {trimmedExamplePhrases.map((phrase, index) => (
               <button

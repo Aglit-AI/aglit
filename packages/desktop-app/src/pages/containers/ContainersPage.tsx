@@ -880,7 +880,6 @@ export function ContainersPage() {
             {
               phrase:
                 'Restrict this profile to read-only access except ${session} and ${session_tools}.',
-              safeForAutoLaunch: true,
             },
             { phrase: 'Allow git, npm, and vitest while keeping destructive commands blocked.' },
             { phrase: 'Document usage notes and validation steps for this sandbox.' },

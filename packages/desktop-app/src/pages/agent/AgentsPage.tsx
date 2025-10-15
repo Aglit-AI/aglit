@@ -86,9 +86,9 @@ const normalizeToolNames = (toolIds?: readonly string[]): ToolName[] =>
   (toolIds ?? []).map(id => id as ToolName);
 
 const DEFAULT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
-  { phrase: 'Help me analyze this data', safeForAutoLaunch: true },
-  { phrase: 'Create a summary of recent changes', safeForAutoLaunch: true },
-  { phrase: 'What should I focus on today?', safeForAutoLaunch: true },
+  { phrase: 'Help me analyze this data' },
+  { phrase: 'Create a summary of recent changes' },
+  { phrase: 'What should I focus on today?' },
 ];
 
 const isEvaluationToolId = (
@@ -114,7 +114,6 @@ const toExamplePhrase = (
 
   return {
     phrase,
-    ...(input.safeForAutoLaunch ? { safeForAutoLaunch: true } : {}),
   };
 };
 
@@ -147,7 +146,6 @@ const sanitizeExamplePhrases = (
     })
     .map(entry => ({
       phrase: entry.phrase,
-      ...(entry.safeForAutoLaunch ? { safeForAutoLaunch: true } : {}),
     }));
 };
 
@@ -1540,7 +1538,7 @@ export function AgentsPage() {
             : toExamplePhrase(examplePhrase);
 
         const starterMessage = phraseObject?.phrase || '';
-        const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
+        const shouldAutoLaunch = Boolean(starterMessage);
 
         setEnhanceSessionProvider(preferredProvider);
         setEnhanceSessionInitialSession(null);
@@ -1554,7 +1552,7 @@ export function AgentsPage() {
             ? toExamplePhrase(examplePhrase)
             : toExamplePhrase(examplePhrase);
         const starterMessage = phraseObject?.phrase || '';
-        const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
+        const shouldAutoLaunch = Boolean(starterMessage);
 
         setEnhanceSessionInitialMessage(starterMessage);
         setEnhanceSessionAutoLaunch(shouldAutoLaunch);

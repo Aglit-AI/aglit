@@ -102,7 +102,6 @@ export function DetailHeader({
                       if (!phrase) return;
                       acc.push({
                         phrase,
-                        ...(example.safeForAutoLaunch ? { safeForAutoLaunch: true } : {}),
                       });
                     });
                   } else if (action.examplePhrase) {
