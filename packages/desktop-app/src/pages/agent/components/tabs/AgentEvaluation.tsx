@@ -16,8 +16,7 @@ import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { GradientButton } from '../../../../components/GradientButton';
 import { Dialog } from '../../../../components/Dialog';
 import { FlexibleTabs } from '../../../../components/layouts/FlexibleTabs';
-import { AgentSessionDialog } from '../../../../components/session-viewer/AgentSessionDialog';
-import { SessionViewerDialog } from '../../../../components/session-viewer/SessionViewerDialog';
+import { SessionDialog } from '../../../../components/session-viewer/SessionDialog';
 import api from '../../../../hooks/api';
 import { Agent } from '../../../../stores/agentStore';
 import { useSessionNavigationStore } from '../../../../stores/sessionNavigationStore';
@@ -1310,18 +1309,24 @@ export function AgentEvaluation({
         )}
       </Dialog>
 
-      {viewerOpen && selectedSession && (
-        <SessionViewerDialog
+      {viewerOpen && selectedSession ? (
+        <SessionDialog
           isOpen={viewerOpen}
           onClose={() => {
             setViewerOpen(false);
             setSelectedSession(null);
           }}
-          session={selectedSession}
+          agentId={selectedSession.agentId}
+          provider={
+            (selectedSession.metadata?.provider as 'claude' | 'codex' | undefined) ?? 'claude'
+          }
+          initialSession={selectedSession}
+          shouldPrefillInitialMessage={false}
+          allowSessionActions={false}
         />
-      )}
+      ) : null}
       {retryAgentId && (
-        <AgentSessionDialog
+        <SessionDialog
           key={retryDialogKey}
           isOpen={retryDialogOpen}
           onClose={() => {
@@ -1338,7 +1343,7 @@ export function AgentEvaluation({
         />
       )}
       {runEvaluationsDialog?.isOpen ? (
-        <AgentSessionDialog
+        <SessionDialog
           key="run-evaluations-dialog"
           isOpen={runEvaluationsDialog.isOpen}
           onClose={() => setRunEvaluationsDialog(null)}

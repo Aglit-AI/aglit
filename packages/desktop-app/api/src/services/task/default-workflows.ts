@@ -7,10 +7,12 @@ import {
   TimeBasedTrigger,
 } from '@aglit-ai/types';
 
-const TEXT_MESSAGE_WORKFLOW_ID = 'workflow-text-message-monitor' as TaskId;
-const LINKEDIN_RECRUITER_WORKFLOW_ID = 'workflow-linkedin-recruiter-monitor' as TaskId;
+const TEXT_REPLY_WORKFLOW_ID = 'workflow-text-reply-drafts' as TaskId;
+const CALL_FOLLOWUP_WORKFLOW_ID = 'workflow-phone-call-followups' as TaskId;
 
-function thirtyMinuteTrigger(timezone: string = 'UTC'): TimeBasedTrigger {
+const SANDBOX_AGENT_ID = 'sandbox-text-agent';
+
+function hourlyTrigger(timezone: string = 'UTC'): TimeBasedTrigger {
   const today = new Date().toISOString().slice(0, 10);
 
   return {
@@ -19,157 +21,73 @@ function thirtyMinuteTrigger(timezone: string = 'UTC'): TimeBasedTrigger {
     startDate: today,
     timeOfDay: '00:00',
     timezone,
-    cronExpression: '*/30 * * * *',
+    cronExpression: '0 * * * *',
   };
 }
 
-function buildTextMessageWorkflow(timestamp: string): Task {
-  const unreadCountScript = [
-    'set totalUnread to 0',
-    'tell application "Messages"',
-    '  repeat with c in chats',
-    '    set totalUnread to totalUnread + (unread message count of c)',
-    '  end repeat',
-    'end tell',
-    'return totalUnread',
-  ].join('\n');
-
-  const noUnreadScript = [
-    'set nowISO to do shell script "date -u +%Y-%m-%dT%H:%M:%SZ"',
-    'return "No unread messages detected at " & nowISO',
-  ].join('\n');
-
-  const textMessageNodes: TaskActionNode[] = [
+function buildTextReplyWorkflow(timestamp: string): Task {
+  const nodes: TaskActionNode[] = [
     {
-      id: 'check-unread-imessage',
+      id: 'list-text-messages',
       type: 'call-tool',
-      label: 'Check unread Messages threads',
-      description: 'Run an AppleScript to count unread Messages conversations.',
+      label: 'List text messages',
+      description: 'Use the Apple Messages listing tool to surface SMS/iMessage threads that need a response.',
       config: {
-        toolId: '1p_apple_execute_applescript',
+        toolId: '1p_apple_list_messages',
         arguments: {
-          script: unreadCountScript,
-          returnType: 'number',
-          timeout: 10000,
+          limit: 12,
+          includeOutgoing: false,
         },
-        resultKey: 'unreadMessages',
+        resultKey: 'textMessages',
         injectWorkflowContext: true,
         contextEnvironmentVariable: DEFAULT_WORKFLOW_CONTEXT_ENV,
         metadata: {
-          category: 'messages',
+          source: 'messages',
         },
       },
     },
     {
-      id: 'check-unread-condition',
-      type: 'condition',
-      label: 'Any unread messages?',
-      description:
-        'Determines whether any unread Messages conversations were detected.',
-      config: {
-        script: {
-          language: 'javascript',
-          source: [
-            `const raw = process.env.${DEFAULT_WORKFLOW_CONTEXT_ENV} || '{}'`,
-            'let context',
-            'try {',
-            '  context = JSON.parse(raw)',
-            '} catch (error) {',
-            '  console.warn("Failed to parse workflow context:", error)',
-            '  return false',
-            '}',
-            'const unreadResult =',
-            "  context?.results?.unreadMessages?.result ??",
-            "  context?.results?.unreadMessages?.structuredContent ??",
-            "  context?.nodes?.['check-unread-imessage']?.result ??",
-            "  context?.nodes?.['check-unread-imessage']?.outputs ??",
-            '  0',
-            'const unreadCount = Array.isArray(unreadResult)',
-            '  ? Number(unreadResult[0])',
-            '  : Number(unreadResult)',
-            'if (!Number.isFinite(unreadCount)) {',
-            '  return false',
-            '}',
-            'return unreadCount > 0',
-          ].join('\n'),
-          environmentVariable: DEFAULT_WORKFLOW_CONTEXT_ENV,
-          timeoutMs: 2000,
-        },
-        expectedResult: 'boolean',
-        contextEnvironmentVariable: DEFAULT_WORKFLOW_CONTEXT_ENV,
-        metadata: {
-          trueBranchLabel: 'Unread found',
-          falseBranchLabel: 'No unread',
-        },
-      },
-    },
-    {
-      id: 'draft-imessage-reply',
+      id: 'draft-text-replies',
       type: 'ask-llm',
-      label: 'Draft a text response',
-      description:
-        'Ask the Executive Assistant to prepare a draft reply summarising unread Messages threads.',
+      label: 'Draft text replies',
+      description: 'Generate friendly draft responses for the listed texts using the sandbox assistant.',
       config: {
-        agentId: 'executive-assistant-default',
+        agentId: SANDBOX_AGENT_ID,
         promptTemplate: [
-          'You are preparing a draft SMS/iMessage reply for Allen.',
-          'Unread Messages conversations have been detected by the workflow under the result key `unreadMessages`.',
-          '1. Briefly list each conversation with the sender and unread count if available.',
-          '2. Propose a concise, friendly response that Allen could send. Keep it to a couple of sentences.',
-          '3. Do **not** send the message. Mark clearly that this is a draft.',
+          'You are Allen’s texting assistant working inside a sandbox.',
+          'The workflow result `textMessages` contains an array of conversations pulled from Apple Messages.',
           '',
-          'If the workflow context contains additional metadata for each conversation, incorporate it into the summary before drafting the reply.',
+          'For each message entry:',
+          '- Summarise who the sender is (use `senderDisplayName`, fall back to `senderIdentifier` or participants).',
+          '- Quote the most recent incoming message using `text`.',
+          '- Draft a concise, friendly message Allen could send. Keep it under three sentences and match the sender’s tone when possible.',
+          '- Highlight whether the thread appears urgent based on the message content or the sender.',
+          '',
+          'Return the drafts in a short bullet list or table so Allen can copy them easily.',
+          'Never send the messages automatically—just provide suggested text.',
         ].join('\n'),
         inputVariables: [],
         handoffStrategy: 'append-to-chat',
-      },
-    },
-    {
-      id: 'log-no-unread-messages',
-      type: 'call-tool',
-      label: 'Log no unread messages',
-      description: 'Record that no unread Messages conversations were found.',
-      config: {
-        toolId: '1p_apple_execute_applescript',
-        arguments: {
-          script: noUnreadScript,
-          returnType: 'string',
-          timeout: 5000,
-        },
-        resultKey: 'noUnreadMessagesLog',
-        injectWorkflowContext: true,
-        contextEnvironmentVariable: DEFAULT_WORKFLOW_CONTEXT_ENV,
       },
     },
   ];
 
   const edges: TaskSequenceEdge[] = [
     {
-      from: 'check-unread-imessage',
-      to: 'check-unread-condition',
-    },
-    {
-      from: 'check-unread-condition',
-      to: 'draft-imessage-reply',
-      conditionOutcome: 'true',
-    },
-    {
-      from: 'check-unread-condition',
-      to: 'log-no-unread-messages',
-      conditionOutcome: 'false',
+      from: 'list-text-messages',
+      to: 'draft-text-replies',
     },
   ];
 
   return {
-    id: TEXT_MESSAGE_WORKFLOW_ID,
-    name: 'Monitor unread Messages and draft reply',
-    description:
-      'Every 30 minutes check for unread Messages conversations. When new messages exist, draft a possible response with the Executive Assistant.',
-    categories: ['Messaging', 'Automation'],
+    id: TEXT_REPLY_WORKFLOW_ID,
+    name: 'Draft replies for text messages',
+    description: 'Every hour gather text conversations and draft sandbox-approved replies.',
+    categories: ['Messaging', 'Personal'],
     status: 'paused',
-    trigger: thirtyMinuteTrigger(),
+    trigger: hourlyTrigger(),
     sequence: {
-      nodes: textMessageNodes,
+      nodes,
       edges,
     },
     createdAt: timestamp,
@@ -179,183 +97,78 @@ function buildTextMessageWorkflow(timestamp: string): Task {
   };
 }
 
-function buildLinkedInRecruiterWorkflow(timestamp: string): Task {
-  const noRecruiterScript = [
-    'set nowISO to do shell script "date -u +%Y-%m-%dT%H:%M:%SZ"',
-    'return "No recruiter emails detected at " & nowISO',
-  ].join('\n');
-
-  const linkedInNodes: TaskActionNode[] = [
+function buildPhoneCallFollowupWorkflow(timestamp: string): Task {
+  const nodes: TaskActionNode[] = [
     {
-      id: 'fetch-likely-recruiter-email',
+      id: 'list-phone-calls',
       type: 'call-tool',
-      label: 'Search for recruiter outreach',
-      description:
-        'Query Gmail for unread messages that look like recruiter outreach or LinkedIn opportunities.',
+      label: 'List phone calls',
+      description: 'Collect phone calls with their status (missed, answered, outgoing).',
       config: {
-        toolId: '1p_google_gmail_list_messages',
+        toolId: '1p_apple_phone_list_calls',
         arguments: {
-          query:
-            'is:unread (subject:(opportunity OR role OR position OR opening) OR from:(linkedin.com OR talent OR recruiter)) newer_than:2d',
-          maxResults: 10,
+          limit: 20,
+          includeAnswered: false,
+          includeOutgoing: false,
         },
-        resultKey: 'recruiterEmailSearch',
+        resultKey: 'phoneCalls',
         injectWorkflowContext: true,
         contextEnvironmentVariable: DEFAULT_WORKFLOW_CONTEXT_ENV,
         metadata: {
-          queryType: 'recruiter-screen',
+          source: 'phone',
         },
       },
     },
     {
-      id: 'confirm-recruiter-intent',
-      type: 'condition',
-      label: 'Is this recruiter outreach?',
-      description:
-        'Analyse the unread messages to decide if any appear to be new recruiter outreach that needs a response.',
-      config: {
-        script: {
-          language: 'javascript',
-          source: [
-            `const raw = process.env.${DEFAULT_WORKFLOW_CONTEXT_ENV} || '{}'`,
-            'let context',
-            'try {',
-            '  context = JSON.parse(raw)',
-            '} catch (error) {',
-            '  console.warn("Failed to parse workflow context:", error)',
-            '  return false',
-            '}',
-            'const result =',
-            "  context?.results?.recruiterEmailSearch?.result ??",
-            "  context?.results?.recruiterEmailSearch?.structuredContent ??",
-            "  context?.nodes?.['fetch-likely-recruiter-email']?.result ??",
-            "  context?.nodes?.['fetch-likely-recruiter-email']?.structuredContent ??",
-            '  []',
-            'const messages = Array.isArray(result?.messages) ? result.messages : Array.isArray(result) ? result : []',
-            'const keywords = [',
-            "  'recruiter',",
-            "  'talent',",
-            "  'opportunity',",
-            "  'role',",
-            "  'opening',",
-            "  'position',",
-            "  'linkedin',",
-            "  'hiring manager',",
-            ']',
-            'const flagged = messages.filter(msg => {',
-            "  const subject = String(msg.subject || '').toLowerCase()",
-            "  const snippet = String(msg.snippet || '').toLowerCase()",
-            "  const from = String(msg.from || '').toLowerCase()",
-            '  return keywords.some(keyword =>',
-            '    subject.includes(keyword) || snippet.includes(keyword) || from.includes(keyword)',
-            '  )',
-            '})',
-            'return flagged.length > 0',
-          ].join('\n'),
-          environmentVariable: DEFAULT_WORKFLOW_CONTEXT_ENV,
-          timeoutMs: 3000,
-        },
-        expectedResult: 'boolean',
-        contextEnvironmentVariable: DEFAULT_WORKFLOW_CONTEXT_ENV,
-        metadata: {
-          heuristic: 'keyword-match',
-          notes:
-            'Runner may choose to delegate to an LLM for nuanced classification and attach the verdict to the workflow context.',
-        },
-      },
-    },
-    {
-      id: 'map-recruiter-messages',
-      type: 'map',
-      label: 'Iterate recruiter messages',
-      description:
-        'Loop through each recruiter-style email so downstream nodes can craft individual drafts.',
-      config: {
-        sourceKey: 'recruiterEmailSearch',
-        sourcePath: 'structuredContent',
-        itemContextKey: 'currentRecruiterEmail',
-        metadata: {
-          previewFields: ['subject', 'from', 'date'],
-        },
-      },
-    },
-    {
-      id: 'draft-decline-email',
+      id: 'draft-call-followups',
       type: 'ask-llm',
-      label: 'Draft polite decline',
-      description:
-        "Ask the Executive Assistant to prepare a polite decline email that highlights the recruiter's startup in a positive light.",
+      label: 'Draft follow-up messages',
+      description: 'Prepare apology and follow-up drafts for missed calls from known contacts.',
       config: {
-        agentId: 'executive-assistant-default',
+        agentId: SANDBOX_AGENT_ID,
         promptTemplate: [
-          'You are preparing a draft reply to a recruiter outreach (likely sourced from LinkedIn).',
-          'Use the workflow context result stored under `recruiterEmailSearch` to understand the sender, their company, and the message snippet.',
-          'Focus on the currently mapped message stored under `currentRecruiterEmail`.',
+          'You are Allen’s assistant operating in a sandbox to draft texts.',
+          'The workflow result `phoneCalls` contains an array of phone calls. Each entry includes fields such as:',
+          '- `status` (missed, answered, voicemail, unknown)',
+          '- `direction` (incoming or outgoing)',
+          '- `address` (phone number)',
+          '- `displayName` when available from contacts',
+          '- `timestamp` for when the call occurred',
           '',
           'Instructions:',
-          '- Begin with a short acknowledgment summarising the opportunity.',
-          '- Politely decline the opportunity while expressing appreciation.',
-          "- Highlight one interesting aspect about their startup gleaned from the message (or from public context if provided).",
-          '- Keep the tone gracious and professional.',
-          '- Do **not** send the reply; clearly label the output as a draft.',
+          '1. Focus on calls where `status` is `missed` and `contactName` is present.',
+          '2. For each, draft a short text message that:',
+          '   - Starts with an apology for missing the call.',
+          '   - Asks what the caller needs or suggests a quick way to help.',
+          '   - Offers an option to schedule a follow-up if appropriate.',
+          '3. If a missed call does not have a matching contact, note it separately and recommend a next step.',
+          '4. Ignore answered or outgoing calls except for a brief summary.',
           '',
-          'If multiple messages fit the criteria, focus on the most recent one and reference any available details in the summary before drafting.',
+          'Produce the output as a tidy checklist with the contact name, when they called, and the draft text. Do not send anything automatically;',
+          'these are drafts for Allen to review.',
         ].join('\n'),
         inputVariables: [],
         handoffStrategy: 'append-to-chat',
-      },
-    },
-    {
-      id: 'log-no-recruiter-outreach',
-      type: 'call-tool',
-      label: 'Log that no recruiter outreach was found',
-      description:
-        'Record that no recruiter-style outreach emails were identified during this run.',
-      config: {
-        toolId: '1p_apple_execute_applescript',
-        arguments: {
-          script: noRecruiterScript,
-          returnType: 'string',
-          timeout: 5000,
-        },
-        resultKey: 'noRecruiterLog',
-        injectWorkflowContext: true,
-        contextEnvironmentVariable: DEFAULT_WORKFLOW_CONTEXT_ENV,
       },
     },
   ];
 
   const edges: TaskSequenceEdge[] = [
     {
-      from: 'fetch-likely-recruiter-email',
-      to: 'confirm-recruiter-intent',
-    },
-    {
-      from: 'confirm-recruiter-intent',
-      to: 'map-recruiter-messages',
-      conditionOutcome: 'true',
-    },
-    {
-      from: 'map-recruiter-messages',
-      to: 'draft-decline-email',
-    },
-    {
-      from: 'confirm-recruiter-intent',
-      to: 'log-no-recruiter-outreach',
-      conditionOutcome: 'false',
+      from: 'list-phone-calls',
+      to: 'draft-call-followups',
     },
   ];
 
   return {
-    id: LINKEDIN_RECRUITER_WORKFLOW_ID,
-    name: 'Monitor LinkedIn recruiter outreach',
-    description:
-      'Every 30 minutes scan unread emails for recruiter outreach and produce a polite decline draft.',
-    categories: ['Email', 'Recruiting', 'Automation'],
+    id: CALL_FOLLOWUP_WORKFLOW_ID,
+    name: 'Draft follow-ups for missed calls',
+    description: 'Every hour gather phone calls and draft apology texts for missed calls from contacts.',
+    categories: ['Phone', 'Personal'],
     status: 'paused',
-    trigger: thirtyMinuteTrigger(),
+    trigger: hourlyTrigger(),
     sequence: {
-      nodes: linkedInNodes,
+      nodes,
       edges,
     },
     createdAt: timestamp,
@@ -366,10 +179,10 @@ function buildLinkedInRecruiterWorkflow(timestamp: string): Task {
 }
 
 export function createDefaultWorkflows(timestamp: string = new Date().toISOString()): Task[] {
-  return [buildTextMessageWorkflow(timestamp), buildLinkedInRecruiterWorkflow(timestamp)];
+  return [buildTextReplyWorkflow(timestamp), buildPhoneCallFollowupWorkflow(timestamp)];
 }
 
 export const DEFAULT_WORKFLOW_IDS = {
-  TEXT_MESSAGE: TEXT_MESSAGE_WORKFLOW_ID,
-  LINKEDIN_RECRUITER: LINKEDIN_RECRUITER_WORKFLOW_ID,
+  TEXT_REPLY: TEXT_REPLY_WORKFLOW_ID,
+  CALL_FOLLOWUP: CALL_FOLLOWUP_WORKFLOW_ID,
 } as const;

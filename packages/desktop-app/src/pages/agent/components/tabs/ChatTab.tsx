@@ -18,7 +18,7 @@ import {
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
 import { GradientButton } from '../../../../components/GradientButton';
-import { AgentSessionDialog } from '../../../../components/session-viewer/AgentSessionDialog';
+import { SessionDialog } from '../../../../components/session-viewer/SessionDialog';
 import { UpgradePlanDialog } from '../../../../components/UpgradePlanDialog';
 import api from '../../../../hooks/api';
 import { type RemoteAccessResult, useDomainSetup } from '../../../../hooks/useDomainSetup';
@@ -1048,7 +1048,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
       </DetailSectionCard>
 
       {isChatBuilderOpen ? (
-        <AgentSessionDialog
+        <SessionDialog
           isOpen={isChatBuilderOpen}
           onClose={handleChatBuilderClose}
           agentId="chat-builder"
@@ -1056,7 +1056,6 @@ export function ChatTab({ item: agent }: ChatTabProps) {
           initialMessage={chatBuilderPrompt || undefined}
           autoLaunch={false}
           shouldPrefillInitialMessage={false}
-          inlineModeOverride
           streamPreferencesOverride={{
             browser: chatPreferences.showBrowserStream,
             terminal: chatPreferences.showTerminalStream,

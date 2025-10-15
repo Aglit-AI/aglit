@@ -35,7 +35,7 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
-import { AgentSessionDialog } from '../../components/session-viewer/AgentSessionDialog';
+import { SessionDialog } from '../../components/session-viewer/SessionDialog';
 import api from '../../hooks/api';
 import {
   useAgents,
@@ -2124,7 +2124,7 @@ export function AgentsPage() {
         </div>
       )}
 
-      <AgentSessionDialog
+      <SessionDialog
         isOpen={showEnhanceSessionDialog}
         onClose={() => {
           setEnhanceSessionAutoLaunch(false);
@@ -2139,22 +2139,6 @@ export function AgentsPage() {
         shouldPrefillInitialMessage={false}
         initialSession={enhanceSessionInitialSession}
         messagePlaceholder="Example: Craft an agent that triages customer feedback and files crisp bug reports."
-        enhancementTarget={
-          enhanceSessionInitialMessage.includes('AGENT_INTERFACE_REFERENCE') && current
-            ? {
-                id: current.id,
-                name: current.name || 'Untitled Agent',
-                description:
-                  current.shortDescription ||
-                  current.description ||
-                  agentConfig?.shortDescription ||
-                  agentConfig?.description ||
-                  null,
-                version: agentConfig?.version ?? null,
-                updatedAt: agentConfig?.updatedAt ?? null,
-              }
-            : null
-        }
       />
 
       {/* Tool Test Modal */}

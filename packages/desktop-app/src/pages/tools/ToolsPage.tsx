@@ -24,7 +24,7 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
-import { AgentSessionDialog } from '../../components/session-viewer/AgentSessionDialog';
+import { SessionDialog } from '../../components/session-viewer/SessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
@@ -1920,7 +1920,7 @@ export function ToolsPage() {
       {/* Tool Providers Modal */}
       <ToolProvidersModal isOpen={isMcpSettingsOpen} onClose={() => setIsMcpSettingsOpen(false)} />
 
-      <AgentSessionDialog
+      <SessionDialog
         isOpen={showEnhanceSessionDialog}
         onClose={() => {
           setShowEnhanceSessionDialog(false);

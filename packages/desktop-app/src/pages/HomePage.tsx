@@ -1,5 +1,5 @@
 import analyticsService from '@/analytics';
-import { AgentSessionDialog } from '@/components/session-viewer/AgentSessionDialog';
+import { SessionDialog } from '@/components/session-viewer/SessionDialog';
 import api from '@/hooks/api';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
@@ -658,7 +658,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       </div>
 
       {/* Session Dialog */}
-      <AgentSessionDialog
+      <SessionDialog
         key={sessionDialogKey}
         isOpen={showSessionDialog && Boolean(sessionAgentId)}
         onClose={() => {

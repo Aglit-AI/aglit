@@ -350,7 +350,7 @@ export class OAuthCredentialService {
    */
   async initializeDefaultAgents(): Promise<Record<string, OAuthCredentials>> {
     const defaultAgentIds = [
-      'executive-assistant-default',
+      'executive-assistant-default-apple',
       'browser-explorer',
       'web-development-agent',
       'agent-builder'
