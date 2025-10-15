@@ -2,15 +2,15 @@ import { useCallback, useMemo, useState } from 'react';
 
 import type { AgentConfig } from '@aglit-ai/types';
 
-import api from '../../hooks/api';
-import { useToast } from '../../hooks/useToast';
-import { SessionPublishDialog } from './SessionPublishDialog';
-import { SessionDialogComposer } from './session-dialog/SessionDialogComposer';
-import { SessionDialogConversation } from './session-dialog/SessionDialogConversation';
-import { SessionDialogHeader } from './session-dialog/SessionDialogHeader';
-import { SessionDialogLiveStreamsPanel } from './session-dialog/SessionDialogLiveStreamsPanel';
-import type { SessionDialogProps } from './session-dialog/types';
-import { useSessionDialogController } from './session-dialog/useSessionDialogController';
+import api from '../../../hooks/api';
+import { useToast } from '../../../hooks/useToast';
+import { SessionPublishDialog } from '../SessionPublishDialog';
+import { SessionDialogComposer } from './SessionDialogComposer';
+import { SessionDialogConversation } from './SessionDialogConversation';
+import { SessionDialogHeader } from './SessionDialogHeader';
+import { SessionDialogLiveStreamsPanel } from './SessionDialogLiveStreamsPanel';
+import type { SessionDialogProps } from './types';
+import { useSessionDialogController } from './useSessionDialogController';
 
 export function SessionDialog(props: SessionDialogProps) {
   const {
@@ -134,4 +134,4 @@ export function SessionDialog(props: SessionDialogProps) {
 }
 
 export default SessionDialog;
-export type { SessionDialogProps } from './session-dialog/types';
+export type { SessionDialogProps } from './types';

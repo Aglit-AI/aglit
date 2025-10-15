@@ -32,7 +32,7 @@ import { useThemeStore } from '../stores/themeStore';
 import { ensureCliProviderLogin } from '../utils/cliAuth';
 import { Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
-import { SessionDialog } from './session-viewer/SessionDialog';
+import { SessionDialog } from './session-viewer/session-dialog/SessionDialog';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
 
 interface SidebarProps {

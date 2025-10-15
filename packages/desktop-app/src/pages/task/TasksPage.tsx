@@ -27,8 +27,7 @@ import {
 } from 'lucide-react';
 
 import { DetailSectionCard } from '../../components/DetailSectionCard';
-import { ConfirmDialog, Dialog } from '../../components/Dialog';
-import { EnhancementSummaryCard } from '../../components/EnhancementSummaryCard';
+import { ConfirmDialog } from '../../components/Dialog';
 import {
   type ActionConfig,
   type BaseListItem,
@@ -1647,25 +1646,6 @@ export function TasksPage() {
         }
         confirmText="Clone task"
       />
-
-      <Dialog
-        isOpen={isEnhanceDialogOpen}
-        onClose={() => setIsEnhanceDialogOpen(false)}
-        title="Enhance Task"
-        maxWidth="lg"
-      >
-        <EnhancementSummaryCard
-          title="Enhancing Task"
-          name={detailsForm.name || 'Untitled Task'}
-          description={detailsForm.description}
-          updatedAt={currentTask?.updatedAt ?? null}
-          className="mb-6"
-        />
-        <p className="text-sm text-blue-100/80 leading-relaxed">
-          Task enhancement suggestions will analyze the schedule and prompt design, then recommend
-          improvements for automation quality. Feature coming soon.
-        </p>
-      </Dialog>
     </div>
   );
 }
