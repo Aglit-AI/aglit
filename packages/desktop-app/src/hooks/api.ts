@@ -106,43 +106,37 @@ class UnifiedAPIService {
         }
       }
 
-      // Include API key if available (for published chat pages)
-      // Read from sessionStorage (set by login page)
-      const apiKey = typeof window !== 'undefined' ? sessionStorage.getItem('apiKey') || undefined : undefined;
-
       // Handle headers based on body type
-      let headers: Record<string, string>;
+      const headers: Record<string, string> = {
+        ...(request.headers || {}),
+      };
       let body: any;
 
       if (request.isFormData) {
         // For FormData, don't set Content-Type (browser will set it with boundary)
-        headers = {
-          ...(apiKey ? { 'x-api-key': apiKey } : {}),
-          ...request.headers,
-        };
         body = request.body; // FormData object
       } else if (request.body) {
         // For JSON, set Content-Type and stringify
-        headers = {
-          'Content-Type': 'application/json',
-          ...(apiKey ? { 'x-api-key': apiKey } : {}),
-          ...request.headers,
-        };
+        if (!('Content-Type' in headers) && !('content-type' in headers)) {
+          headers['Content-Type'] = 'application/json';
+        }
         body = JSON.stringify(request.body);
       } else {
         // No body
-        headers = {
-          ...(apiKey ? { 'x-api-key': apiKey } : {}),
-          ...(request.headers || {}),
-        };
         body = undefined;
       }
 
-      const response = await fetch(this.getApiUrl(resolvedPath), {
+      const fetchOptions: RequestInit = {
         method: request.method,
         headers,
         body,
-      });
+      };
+
+      if (typeof window !== 'undefined') {
+        fetchOptions.credentials = 'include';
+      }
+
+      const response = await fetch(this.getApiUrl(resolvedPath), fetchOptions);
 
       if (!response.ok) {
         throw new Error(`REST API error: ${response.status} ${response.statusText}`);

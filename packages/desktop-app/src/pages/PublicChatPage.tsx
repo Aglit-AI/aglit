@@ -27,7 +27,48 @@ interface PublicChatConfigPayload {
   customThemeCss?: string | null;
   lastBrowserSnapshot?: PersistedStreamSnapshot | null;
   lastTerminalSnapshot?: PersistedStreamSnapshot | null;
+  requireApiKey?: boolean;
 }
+
+const normalizeExamplePhrases = (input: unknown): AgentConfig['examplePhrases'] => {
+  if (!Array.isArray(input)) {
+    return [];
+  }
+
+  return input
+    .map(entry => {
+      if (!entry) return null;
+      if (typeof entry === 'string') {
+        const trimmed = entry.trim();
+        return trimmed ? { phrase: trimmed } : null;
+      }
+      if (
+        typeof entry === 'object' &&
+        typeof (entry as { phrase?: unknown }).phrase === 'string' &&
+        (entry as { phrase: string }).phrase.trim()
+      ) {
+        return { phrase: (entry as { phrase: string }).phrase.trim() };
+      }
+      return null;
+    })
+    .filter((item): item is { phrase: string } => Boolean(item?.phrase));
+};
+
+const normalizeAgentForPublicChat = (agent: AgentConfig | null | undefined): AgentConfig | null => {
+  if (!agent) {
+    return null;
+  }
+  const raw = agent as AgentConfig & { example_phrases?: unknown };
+  const exampleSource = Array.isArray(raw.examplePhrases)
+    ? raw.examplePhrases
+    : Array.isArray(raw.example_phrases)
+      ? raw.example_phrases
+      : [];
+  return {
+    ...agent,
+    examplePhrases: normalizeExamplePhrases(exampleSource),
+  };
+};
 
 /**
  * PublicChatPage - A full-screen, mobile-friendly chat interface for public agents
@@ -58,7 +99,7 @@ export function PublicChatPage() {
     if (injectedAgentId && injectedAgentConfig) {
       console.log('Using injected agent config for public chat:', injectedAgentId);
       setAgentId(injectedAgentId);
-      setAgent(injectedAgentConfig as AgentConfig);
+      setAgent(normalizeAgentForPublicChat(injectedAgentConfig as AgentConfig));
     }
   }, []);
 
@@ -109,24 +150,50 @@ export function PublicChatPage() {
   }, [persistedSnapshotConfig?.customThemeCss]);
 
 
-  // Check for API key on mount
+  // Check for existing authenticated session on mount
   useEffect(() => {
     const isPublicChatMode = (window as any).__PUBLIC_CHAT_MODE__;
 
-    if (isPublicChatMode) {
-      const apiKey = sessionStorage.getItem('apiKey');
-      if (apiKey) {
-        setIsAuthenticated(true);
-        setIsInitializing(false);
-      } else {
-        setShowLoginDialog(true);
-        setIsInitializing(false);
-      }
-    } else {
-      // Not in public chat mode, no auth required
+    if (!isPublicChatMode) {
       setIsAuthenticated(true);
       setIsInitializing(false);
+      return;
     }
+
+    const validateSession = async () => {
+      try {
+        const response = await fetch('/chat/session', {
+          method: 'GET',
+          credentials: 'include',
+        });
+
+        let payload: any = null;
+        try {
+          payload = await response.json();
+        } catch {
+          payload = null;
+        }
+
+        if (response.ok && payload?.authenticated) {
+          setIsAuthenticated(true);
+          setShowLoginDialog(false);
+        } else if (payload?.requiresApiKey === false) {
+          setIsAuthenticated(true);
+          setShowLoginDialog(false);
+        } else {
+          setIsAuthenticated(false);
+          setShowLoginDialog(true);
+        }
+      } catch (validationError) {
+        console.error('Failed to validate public chat session:', validationError);
+        setIsAuthenticated(false);
+        setShowLoginDialog(true);
+      } finally {
+        setIsInitializing(false);
+      }
+    };
+
+    void validateSession();
   }, []);
 
   // Load agent info from API if not injected (fallback)
@@ -148,7 +215,7 @@ export function PublicChatPage() {
           path: `/agents/${id}`,
         });
 
-        setAgent(response);
+        setAgent(normalizeAgentForPublicChat(response));
         setIsInitializing(false);
       } catch (error) {
         console.error('Failed to load agent:', error);
@@ -192,6 +259,7 @@ export function PublicChatPage() {
               browserSnapshot.mimeType || (mediaKind === 'video' ? 'video/mp4' : 'image/png'),
             label: browserSnapshot.label ?? 'Browser Stream',
           },
+          streamType: 'browser',
           updatedAt: browserSnapshot.updatedAt ?? Date.now(),
           toolName: 'browser_snapshot',
           format: browserSnapshot.format ?? undefined,
@@ -214,6 +282,7 @@ export function PublicChatPage() {
               label: terminalSnapshot.label ?? 'Terminal Stream',
               format: terminalSnapshot.format ?? 'ansi',
             },
+            streamType: 'terminal',
             updatedAt: terminalSnapshot.updatedAt ?? Date.now(),
             toolName: 'terminal',
             format: terminalSnapshot.format ?? 'ansi',
@@ -235,6 +304,7 @@ export function PublicChatPage() {
                 (terminalSnapshot.kind === 'video' ? 'video/mp4' : 'image/png'),
               label: terminalSnapshot.label ?? 'Terminal Stream',
             },
+            streamType: 'terminal',
             updatedAt: terminalSnapshot.updatedAt ?? Date.now(),
             toolName: 'terminal',
             format: terminalSnapshot.format ?? undefined,
@@ -273,7 +343,7 @@ export function PublicChatPage() {
   const displayedStreams = flattenedLiveStreams.slice(0, 2);
   const hasLiveStreams = displayedStreams.length > 0;
 
-  const handleLoginSuccess = (apiKey: string) => {
+  const handleLoginSuccess = () => {
     setShowLoginDialog(false);
     setIsAuthenticated(true);
   };
