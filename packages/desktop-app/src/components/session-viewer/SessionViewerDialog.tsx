@@ -365,6 +365,7 @@ interface SessionViewerDialogProps {
     name?: string | null;
     shortDescription?: string | null;
   } | null;
+  examplePhraseEntries?: Array<{ phrase: string; safeForAutoLaunch: boolean }>;
   hideToolEvents?: boolean;
 }
 
@@ -411,6 +412,7 @@ export function SessionViewerDialog({
   headerVariant = 'default',
   agentSummary = null,
   hideToolEvents = false,
+  examplePhraseEntries,
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
@@ -946,6 +948,14 @@ export function SessionViewerDialog({
     return () => clearInterval(interval);
   }, [examplePhrases, isOpen]);
 
+  const examplePhraseSafeMap = useMemo(() => {
+    const map = new Map<string, boolean>();
+    examplePhraseEntries?.forEach(entry => {
+      map.set(entry.phrase, Boolean(entry.safeForAutoLaunch));
+    });
+    return map;
+  }, [examplePhraseEntries]);
+
   const placeholderText = useMemo(() => {
     if (examplePhrases && examplePhrases.length > 0) {
       const phrase = examplePhrases[currentPhraseIndex]?.trim();
@@ -980,13 +990,14 @@ export function SessionViewerDialog({
       if (onFollowUpMessageChange) {
         onFollowUpMessageChange(phrase);
       }
-      if (onSendFollowUp) {
+      const safeForAutoLaunch = examplePhraseSafeMap.get(phrase) ?? false;
+      if (onSendFollowUp && (safeForAutoLaunch || inlineMode)) {
         setTimeout(() => {
           onSendFollowUp();
         }, 0);
       }
     },
-    [onFollowUpMessageChange, onSendFollowUp]
+    [examplePhraseSafeMap, inlineMode, onFollowUpMessageChange, onSendFollowUp]
   );
 
   const toggleToolExpanded = (index: number) => {
@@ -1492,30 +1503,47 @@ export function SessionViewerDialog({
               </div>
             )}
 
-            {inlineMode && (agentSummary?.shortDescription || (examplePhrases && examplePhrases.length > 0)) ? (
-              <div className="rounded-2xl border border-slate-700/60 bg-slate-900/70 p-4 text-xs sm:text-sm text-slate-300">
-                {agentSummary?.shortDescription ? (
-                  <p className="text-slate-200/90 text-sm sm:text-base">
-                    {agentSummary.shortDescription}
-                  </p>
-                ) : null}
-                {examplePhrases && examplePhrases.length > 0 ? (
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {examplePhrases.slice(0, 6).map((phrase, index) => (
-                      <button
-                        key={`${phrase}-${index}`}
-                        type="button"
-                        onClick={() => handleExamplePhraseSelect(phrase)}
-                        className="rounded-full border border-sky-400/40 bg-slate-800/70 px-3 py-1 text-xs font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-700/70"
-                      >
-                        “{phrase}”
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
+            {inlineMode && examplePhrases && examplePhrases.length > 0 ? (
+              <div className="mb-3 flex gap-2 overflow-x-auto pb-1 pr-1 [scrollbar-color:#38bdf8_transparent]">
+                {examplePhrases.map((phrase, index) => (
+                  <button
+                    key={`${phrase}-${index}`}
+                    type="button"
+                    onClick={() => handleExamplePhraseSelect(phrase)}
+                    className="flex-shrink-0 rounded-full border border-sky-400/40 bg-slate-800/70 px-3 py-1 text-xs font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-700/70"
+                  >
+                    “{phrase}”
+                  </button>
+                ))}
               </div>
             ) : null}
 
+            {session ? (
+              <div className="flex-1 min-h-0 flex flex-col">
+                <SessionViewerTimeline
+                  items={filteredTimeline}
+                  session={sessionForDisplay ?? session}
+                  latestAssistantMessage={latestAssistantMessage}
+                  collapsedMessages={collapsedMessages}
+                  onToggleMessageCollapsed={toggleMessageCollapsed}
+                  expandedTools={expandedTools}
+                  expandedArgs={expandedArgs}
+                  onToggleToolExpanded={toggleToolExpanded}
+                  onToggleArgsExpanded={toggleArgsExpanded}
+                  pendingToolApproval={pendingToolApproval}
+                  onApproveTool={onApproveTool}
+                  onRejectTool={onRejectTool}
+                  formatTimestamp={formatTimestamp}
+                  isStreaming={isStreaming}
+                  agentName={
+                    agentSummary?.name ?? sessionForDisplay?.agentName ?? session?.agentName
+                  }
+                  agentShortDescription={agentSummary?.shortDescription ?? null}
+                  examplePhrases={examplePhrases}
+                  onExamplePhraseSelect={handleExamplePhraseSelect}
+                />
+              </div>
+            ) : null}
             {session ? (
               <div className="flex-1 min-h-0 flex flex-col">
                 <SessionViewerTimeline

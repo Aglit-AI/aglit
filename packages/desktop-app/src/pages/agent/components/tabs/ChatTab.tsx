@@ -1087,9 +1087,9 @@ export function ChatTab({ item: agent }: ChatTabProps) {
           onClose={handleChatBuilderClose}
           agentId="chat-builder"
           provider="claude"
-          initialMessage={chatBuilderPrompt ?? undefined}
-          autoLaunch={Boolean(chatBuilderPrompt)}
-          shouldPrefillInitialMessage={Boolean(chatBuilderPrompt)}
+          initialMessage={chatBuilderPrompt || undefined}
+          autoLaunch={false}
+          shouldPrefillInitialMessage={false}
           inlineModeOverride
           streamPreferencesOverride={{
             browser: chatPreferences.showBrowserStream,
