@@ -85,7 +85,7 @@ export function SessionFollowUpPanel({
             accept="*/*"
           />
 
-          <div className="pointer-events-none absolute bottom-4 left-4 flex items-center gap-2">
+          <div className="pointer-events-none absolute bottom-4 left-2 flex items-center gap-2">
             <button
               onClick={onAttachmentClick}
               disabled={isSending || isStreaming}
@@ -98,7 +98,7 @@ export function SessionFollowUpPanel({
             </button>
           </div>
 
-          <div className="pointer-events-none absolute bottom-4 right-4 flex items-center gap-2">
+          <div className="pointer-events-none absolute bottom-4 right-2 flex items-center gap-2">
             {onAbort ? (
               <button
                 onClick={onAbort}
