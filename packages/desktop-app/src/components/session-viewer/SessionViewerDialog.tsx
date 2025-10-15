@@ -974,6 +974,21 @@ export function SessionViewerDialog({
     return session;
   }, [session, agentSummary?.name]);
 
+  const handleExamplePhraseSelect = useCallback(
+    (phrase: string) => {
+      if (!phrase) return;
+      if (onFollowUpMessageChange) {
+        onFollowUpMessageChange(phrase);
+      }
+      if (onSendFollowUp) {
+        setTimeout(() => {
+          onSendFollowUp();
+        }, 0);
+      }
+    },
+    [onFollowUpMessageChange, onSendFollowUp]
+  );
+
   const toggleToolExpanded = (index: number) => {
     setExpandedTools(prev => {
       const next = new Set(prev);
@@ -1477,6 +1492,30 @@ export function SessionViewerDialog({
               </div>
             )}
 
+            {inlineMode && (agentSummary?.shortDescription || (examplePhrases && examplePhrases.length > 0)) ? (
+              <div className="rounded-2xl border border-slate-700/60 bg-slate-900/70 p-4 text-xs sm:text-sm text-slate-300">
+                {agentSummary?.shortDescription ? (
+                  <p className="text-slate-200/90 text-sm sm:text-base">
+                    {agentSummary.shortDescription}
+                  </p>
+                ) : null}
+                {examplePhrases && examplePhrases.length > 0 ? (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {examplePhrases.slice(0, 6).map((phrase, index) => (
+                      <button
+                        key={`${phrase}-${index}`}
+                        type="button"
+                        onClick={() => handleExamplePhraseSelect(phrase)}
+                        className="rounded-full border border-sky-400/40 bg-slate-800/70 px-3 py-1 text-xs font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-700/70"
+                      >
+                        “{phrase}”
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
             {session ? (
               <div className="flex-1 min-h-0 flex flex-col">
                 <SessionViewerTimeline
@@ -1499,6 +1538,7 @@ export function SessionViewerDialog({
                   }
                   agentShortDescription={agentSummary?.shortDescription ?? null}
                   examplePhrases={examplePhrases}
+                  onExamplePhraseSelect={handleExamplePhraseSelect}
                 />
               </div>
             ) : null}

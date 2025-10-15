@@ -1,12 +1,17 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { speak, speakAndPlay, getVoiceKey, AVAILABLE_VOICES } from './piper-bridge';
+import { speak, speakAndPlay, getVoiceKey, AVAILABLE_VOICES, warmupPiperEnvironment } from './piper-bridge';
 
 /**
  * Text-to-speech tool using Piper TTS
  */
 export class SpeakTool extends BaseTool {
+  constructor() {
+    super();
+    warmupPiperEnvironment(); // Kick off background Piper setup to hide first-run latency
+  }
+
   get id(): string {
     return '1p_system_speak';
   }

@@ -163,11 +163,15 @@ export function SessionViewerHeader({
       ? ['Tools:', ...agentToolNames.map(name => `* ${name}`)].join('\n')
       : null;
 
+  const versionSection =
+    typeof agentVersion === 'number' ? `Version: v${agentVersion}` : null;
+
   const tooltipSections = [
     browserSection,
     containerSection,
     providerSection,
     modelSection,
+    versionSection,
     toolsSection,
   ].filter((section): section is string => Boolean(section));
 
@@ -261,9 +265,6 @@ export function SessionViewerHeader({
         <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-slate-400">
           <div className="flex items-center gap-2">
             {agentButton}
-            {agentVersion !== null ? (
-              <span className="text-slate-300">v{agentVersion}</span>
-            ) : null}
           </div>
           <span className="text-slate-600">•</span>
           <span>{formatTimestamp(session.startTime)}</span>
