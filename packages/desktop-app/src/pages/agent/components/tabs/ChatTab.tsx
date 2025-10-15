@@ -747,12 +747,10 @@ export function ChatTab({ item: agent }: ChatTabProps) {
         description="Manage public chat availability and adjust what visitors can see."
       >
         <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-700 dark:bg-slate-900/60">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
             <div className="flex items-center gap-3">
               <span
-                className={`inline-flex h-2.5 w-2.5 rounded-full ${
-                  domainStatus === 'running' ? 'animate-pulse' : ''
-                } ${isPublished ? 'bg-emerald-500' : 'bg-amber-400'}`}
+                className={`inline-flex h-2.5 w-2.5 rounded-full ${domainStatus === 'running' ? 'animate-pulse' : ''} ${isPublished ? 'bg-emerald-500' : 'bg-amber-400'}`}
               ></span>
               <div>
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -775,11 +773,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
                   Unpublish
                 </button>
               ) : (
-                <GradientButton
-                  variant="primary"
-                  onClick={handlePublish}
-                  disabled={domainStatus === 'running'}
-                >
+                <GradientButton variant="primary" onClick={handlePublish} disabled={domainStatus === 'running'}>
                   <Sparkles className="h-4 w-4" />
                   <span>{domainStatus === 'running' ? 'Publishing...' : 'Publish'}</span>
                 </GradientButton>
@@ -787,19 +781,15 @@ export function ChatTab({ item: agent }: ChatTabProps) {
             </div>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 dark:border-slate-700 dark:bg-slate-900/60">
+          <div className="space-y-3">
+            <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
               <div className="flex items-start gap-3">
                 <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-sky-100 text-sky-600 dark:bg-sky-900/40 dark:text-sky-300">
                   <Monitor className="h-4 w-4" />
                 </div>
                 <div>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Show Browser Stream
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Allow viewers to follow the agent&apos;s live browsing session.
-                  </p>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Show Browser Stream</p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Allow viewers to follow the agent's live browsing session.</p>
                 </div>
               </div>
               <ToggleButton
@@ -809,18 +799,14 @@ export function ChatTab({ item: agent }: ChatTabProps) {
                 ariaLabel="Toggle browser stream visibility"
               />
             </div>
-            <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 dark:border-slate-700 dark:bg-slate-900/60">
+            <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
               <div className="flex items-start gap-3">
                 <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
                   <TerminalSquare className="h-4 w-4" />
                 </div>
                 <div>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Show Terminal Stream
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Share live command output with public viewers.
-                  </p>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Show Terminal Stream</p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Share live command output with public viewers.</p>
                 </div>
               </div>
               <ToggleButton
@@ -830,18 +816,14 @@ export function ChatTab({ item: agent }: ChatTabProps) {
                 ariaLabel="Toggle terminal stream visibility"
               />
             </div>
-            <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 dark:border-slate-700 dark:bg-slate-900/60">
+            <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
               <div className="flex items-start gap-3">
                 <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-300">
                   <EyeOff className="h-4 w-4" />
                 </div>
                 <div>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Hide Tool Activity
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Remove tool execution details from the public conversation timeline.
-                  </p>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Hide Tool Activity</p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Remove tool execution details from the public timeline.</p>
                 </div>
               </div>
               <ToggleButton
@@ -851,18 +833,14 @@ export function ChatTab({ item: agent }: ChatTabProps) {
                 ariaLabel="Toggle tool activity visibility"
               />
             </div>
-            <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 dark:border-slate-700 dark:bg-slate-900/60">
+            <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
               <div className="flex items-start gap-3">
                 <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-300">
                   <Key className="h-4 w-4" />
                 </div>
                 <div>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Require API Key
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Enforce authentication before anyone can access this chat.
-                  </p>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Require API Key</p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Enforce authentication before anyone can access this chat.</p>
                 </div>
               </div>
               <ToggleButton
@@ -875,13 +853,90 @@ export function ChatTab({ item: agent }: ChatTabProps) {
           </div>
 
           {!isPublished ? (
-            <p className="text-xs text-slate-600 dark:text-slate-400">
-              Publish your chat to enable these viewer controls.
-            </p>
+            <p className="text-xs text-slate-600 dark:text-slate-400">Publish your chat to enable these viewer controls.</p>
           ) : null}
           {chatConfigError ? (
             <p className="text-xs text-amber-600 dark:text-amber-400">{chatConfigError}</p>
           ) : null}
+
+          <div className="space-y-5 rounded-lg border border-slate-200 bg-white px-4 py-4 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
+                <Share2 className="h-4 w-4" />
+                <span>Public chat URL</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleCopyUrl}
+                  disabled={!isPublished || !publicChatUrl}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800/60"
+                >
+                  <Share2 className="h-3 w-3" />
+                  {copiedUrl ? 'Copied!' : 'Copy'}
+                </button>
+                <button
+                  onClick={handleOpenUrl}
+                  disabled={!isPublished || !publicChatUrl}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800/60"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  Open
+                </button>
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 font-mono text-sm text-slate-800 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-100">
+              {isPublished && publicChatUrl ? publicChatUrl : 'Publish to generate a shareable URL'}
+            </div>
+            <div className="space-y-4 lg:flex lg:gap-4 lg:space-y-0">
+              <div className="flex-1 rounded-lg border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900/60">
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Share this link with anyone</p>
+                <ul className="mt-3 space-y-2 text-xs text-slate-600 dark:text-slate-400">
+                  <li className="flex items-start gap-2">
+                    <Sparkles className="mt-0.5 h-3.5 w-3.5 text-sky-500 dark:text-sky-300" />
+                    <span>{isPublished ? 'Deliver a full-screen, mobile-friendly chat experience.' : 'Once published, your chat opens in a full-screen, mobile-friendly interface.'}</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <MessageCircle className="mt-0.5 h-3.5 w-3.5 text-emerald-500 dark:text-emerald-300" />
+                    <span>{isPublished ? 'The agent uses the same tools and configuration as your local setup.' : 'Everyone will interact with the same tools and configuration as your local agent.'}</span>
+                  </li>
+                  {subscription.tier === 'free' ? (
+                    <li className="flex flex-col gap-2 text-amber-600 dark:text-amber-400">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5" />
+                        <span>Free tier: the URL may rotate when the app restarts.</span>
+                      </div>
+                      <UpgradePlanDialog
+                        currentTier={subscription.tier as any}
+                        size="sm"
+                        variant="primary-light"
+                        className="text-xs font-medium text-amber-700 hover:text-amber-600 transition-colors dark:text-amber-300 dark:hover:text-amber-200"
+                      >
+                        Upgrade your plan for a permanent public URL
+                      </UpgradePlanDialog>
+                    </li>
+                  ) : (
+                    <li className="flex items-start gap-2 text-emerald-600 dark:text-emerald-400">
+                      <ShieldCheck className="mt-0.5 h-3.5 w-3.5" />
+                      <span>Pro/Business: enjoy a stable URL that persists across restarts.</span>
+                    </li>
+                  )}
+                </ul>
+              </div>
+              <div className="flex-1 rounded-lg border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900/60">
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Access & safety reminders</p>
+                <div className="mt-3 space-y-2 text-xs text-slate-600 dark:text-slate-400">
+                  <div className="flex items-start gap-2">
+                    <Key className="mt-0.5 h-3.5 w-3.5 text-blue-600 dark:text-blue-300" />
+                    <span>Toggle API key protection {isPublished ? 'whenever you need to manage access.' : 'as soon as your chat goes live.'}</span>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 text-amber-500 dark:text-amber-300" />
+                    <span>{isPublished ? 'Unpublish instantly if you want to pause access while keeping your configuration.' : 'Publishing sets up secure tunneling automatically; you can unpublish at any time.'}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
 
           {domainStatus === 'running' && (
             <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-300">
@@ -904,7 +959,6 @@ export function ChatTab({ item: agent }: ChatTabProps) {
           )}
         </div>
       </DetailSectionCard>
-
       <DetailSectionCard
         title="Custom Theme"
         description="Adjust optional CSS overrides for the public chat experience."
@@ -975,108 +1029,6 @@ export function ChatTab({ item: agent }: ChatTabProps) {
               <Sparkles className="h-3.5 w-3.5" />
               <span>Launch Builder Agent</span>
             </button>
-          </div>
-        </div>
-      </DetailSectionCard>
-
-      <DetailSectionCard
-        title="Public Link & Sharing"
-        description="Copy the URL and let others know what to expect from the public chat interface."
-      >
-        <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
-              <Share2 className="h-4 w-4" />
-              <span>Public chat URL</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handleCopyUrl}
-                disabled={!isPublished || !publicChatUrl}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800/60"
-              >
-                <Share2 className="h-3 w-3" />
-                {copiedUrl ? 'Copied!' : 'Copy'}
-              </button>
-              <button
-                onClick={handleOpenUrl}
-                disabled={!isPublished || !publicChatUrl}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800/60"
-              >
-                <ExternalLink className="h-3 w-3" />
-                Open
-              </button>
-            </div>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 font-mono text-sm text-slate-800 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-100">
-            {isPublished && publicChatUrl ? publicChatUrl : 'Publish to generate a shareable URL'}
-          </div>
-          <div className="grid gap-4 lg:grid-cols-2">
-            <div className="rounded-lg border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900/60">
-              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Share this link with anyone
-              </p>
-              <ul className="mt-3 space-y-2 text-xs text-slate-600 dark:text-slate-400">
-                <li className="flex items-start gap-2">
-                  <Sparkles className="mt-0.5 h-3.5 w-3.5 text-sky-500 dark:text-sky-300" />
-                  <span>
-                    {isPublished
-                      ? 'Deliver a full-screen, mobile-friendly chat experience.'
-                      : 'Once published, your chat opens in a full-screen, mobile-friendly interface.'}
-                  </span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <MessageCircle className="mt-0.5 h-3.5 w-3.5 text-emerald-500 dark:text-emerald-300" />
-                  <span>
-                    {isPublished
-                      ? 'The agent uses the same tools and configuration as your local setup.'
-                      : 'Everyone will interact with the same tools and configuration as your local agent.'}
-                  </span>
-                </li>
-                {subscription.tier === 'free' ? (
-                  <li className="flex flex-col gap-2 text-amber-600 dark:text-amber-400">
-                    <div className="flex items-start gap-2">
-                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5" />
-                      <span>Free tier: the URL may rotate when the app restarts.</span>
-                    </div>
-                    <UpgradePlanDialog
-                      currentTier={subscription.tier as any}
-                      size="sm"
-                      variant="primary-light"
-                      className="text-xs font-medium text-amber-700 hover:text-amber-600 transition-colors dark:text-amber-300 dark:hover:text-amber-200"
-                    >
-                      Upgrade your plan for a permanent public URL
-                    </UpgradePlanDialog>
-                  </li>
-                ) : (
-                  <li className="flex items-start gap-2 text-emerald-600 dark:text-emerald-400">
-                    <ShieldCheck className="mt-0.5 h-3.5 w-3.5" />
-                    <span>Pro/Business: enjoy a stable URL that persists across restarts.</span>
-                  </li>
-                )}
-              </ul>
-            </div>
-            <div className="rounded-lg border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900/60">
-              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Access & safety reminders
-              </p>
-              <div className="mt-3 space-y-2 text-xs text-slate-600 dark:text-slate-400">
-                <div className="flex items-start gap-2">
-                  <Key className="mt-0.5 h-3.5 w-3.5 text-blue-600 dark:text-blue-300" />
-                  <span>
-                    Toggle API key protection {isPublished ? 'whenever you need to manage access.' : 'as soon as your chat goes live.'}
-                  </span>
-                </div>
-                <div className="flex items-start gap-2">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 text-amber-500 dark:text-amber-300" />
-                  <span>
-                    {isPublished
-                      ? 'Unpublish instantly if you want to pause access while keeping your configuration.'
-                      : 'Publishing sets up secure tunneling automatically; you can unpublish at any time.'}
-                  </span>
-                </div>
-              </div>
-            </div>
           </div>
         </div>
       </DetailSectionCard>
