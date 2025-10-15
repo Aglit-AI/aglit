@@ -71,7 +71,6 @@ const ExamplePhraseCarousel = memo(function ExamplePhraseCarousel({
           if (displayPhrase) {
             onPhraseClick(agentId, {
               phrase: displayPhrase,
-              ...(currentPhrase?.safeForAutoLaunch ? { safeForAutoLaunch: true } : {}),
             });
           }
         }}
@@ -101,7 +100,6 @@ const normalizeExamplePhrase = (
 
   return {
     phrase,
-    ...(input.safeForAutoLaunch ? { safeForAutoLaunch: true } : {}),
   };
 };
 
@@ -411,7 +409,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     (agentId: string, examplePhrase?: AgentExamplePhrase | string) => {
       const phraseObject = normalizeExamplePhrase(examplePhrase);
       const starterMessage = phraseObject?.phrase || '';
-      const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
+      const shouldAutoLaunch = Boolean(starterMessage);
 
       try {
         const currentProvider = preferredProviderRef.current;
@@ -590,8 +588,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   onClick={openBuildTaskDialog}
                   className="group relative inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-50 via-blue-50 to-cyan-50 dark:from-sky-900/40 dark:via-blue-900/40 dark:to-cyan-900/40 border border-sky-300/70 dark:border-sky-600/50 px-6 py-3 text-sm font-bold text-sky-700 dark:text-sky-300 shadow-[0_0_40px_rgba(56,189,248,0.25)] hover:from-sky-100 hover:via-blue-100 hover:to-cyan-100 dark:hover:from-sky-800/50 dark:hover:via-blue-800/50 dark:hover:to-cyan-800/50 hover:border-sky-300 hover:shadow-[0_0_70px_rgba(56,189,248,0.35)] hover:scale-110 transition-all duration-500"
                 >
-                  <Sparkles className="h-4 w-4 text-sky-600 dark:text-sky-200 group-hover:rotate-[360deg] transition-all duration-700" />
-                  <span className="tracking-wide">Build a Task</span>
+                  <Sparkles className="h-4 w-4 text-sky-600 dark:text-white group-hover:rotate-[360deg] transition-all duration-700" />
+                  <span className="tracking-wide text-white ">Build a Task</span>
                 </button>
 
                 <button

@@ -365,7 +365,6 @@ interface SessionViewerDialogProps {
     name?: string | null;
     shortDescription?: string | null;
   } | null;
-  examplePhraseEntries?: Array<{ phrase: string; safeForAutoLaunch: boolean }>;
   hideToolEvents?: boolean;
 }
 
@@ -412,7 +411,6 @@ export function SessionViewerDialog({
   headerVariant = 'default',
   agentSummary = null,
   hideToolEvents = false,
-  examplePhraseEntries,
 }: SessionViewerDialogProps) {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
@@ -948,14 +946,6 @@ export function SessionViewerDialog({
     return () => clearInterval(interval);
   }, [examplePhrases, isOpen]);
 
-  const examplePhraseSafeMap = useMemo(() => {
-    const map = new Map<string, boolean>();
-    examplePhraseEntries?.forEach(entry => {
-      map.set(entry.phrase, Boolean(entry.safeForAutoLaunch));
-    });
-    return map;
-  }, [examplePhraseEntries]);
-
   const placeholderText = useMemo(() => {
     if (examplePhrases && examplePhrases.length > 0) {
       const phrase = examplePhrases[currentPhraseIndex]?.trim();
@@ -990,14 +980,13 @@ export function SessionViewerDialog({
       if (onFollowUpMessageChange) {
         onFollowUpMessageChange(phrase);
       }
-      const safeForAutoLaunch = examplePhraseSafeMap.get(phrase) ?? false;
-      if (onSendFollowUp && (safeForAutoLaunch || inlineMode)) {
+      if (onSendFollowUp) {
         setTimeout(() => {
           onSendFollowUp();
         }, 0);
       }
     },
-    [examplePhraseSafeMap, inlineMode, onFollowUpMessageChange, onSendFollowUp]
+    [onFollowUpMessageChange, onSendFollowUp]
   );
 
   const toggleToolExpanded = (index: number) => {
@@ -1503,6 +1492,21 @@ export function SessionViewerDialog({
               </div>
             )}
 
+            {inlineMode && examplePhrases && examplePhrases.length > 0 ? (
+              <div className="mb-3 flex gap-2 overflow-x-auto pb-1 pr-1 [scrollbar-color:#38bdf8_transparent]">
+                {examplePhrases.map((phrase, index) => (
+                  <button
+                    key={`${phrase}-${index}`}
+                    type="button"
+                    onClick={() => handleExamplePhraseSelect(phrase)}
+                    className="flex-shrink-0 rounded-full border border-sky-400/40 bg-slate-800/70 px-3 py-1 text-xs font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-700/70"
+                  >
+                    “{phrase}”
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
             {session ? (
               <div className="flex-1 min-h-0 flex flex-col">
                 <SessionViewerTimeline
@@ -1526,6 +1530,7 @@ export function SessionViewerDialog({
                   agentShortDescription={agentSummary?.shortDescription ?? null}
                   examplePhrases={examplePhrases}
                   onExamplePhraseSelect={handleExamplePhraseSelect}
+                  showExampleChipsInEmptyState={!inlineMode}
                 />
               </div>
             ) : null}

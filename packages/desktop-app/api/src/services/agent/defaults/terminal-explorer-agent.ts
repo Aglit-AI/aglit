@@ -8,19 +8,15 @@ export const TERMINAL_EXPLORER: AgentConfig = {
   examplePhrases: [
     {
       phrase: 'Tell me what are in my documents folder',
-      safeForAutoLaunch: true,
     },
     {
       phrase: 'Say Tung Tung Tung Sahur',
-      safeForAutoLaunch: true,
     },
     {
       phrase: 'Open my most recent receipt',
-      safeForAutoLaunch: true,
     },
     {
       phrase: 'Play Rick Roll on Spotify',
-      safeForAutoLaunch: true,
     },
   ],
   // securityConfig: {

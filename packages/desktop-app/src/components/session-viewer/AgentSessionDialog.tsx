@@ -2108,7 +2108,7 @@ export function AgentSessionDialog({
   }, []);
   const agent =
     agents.find(a => a.id === agentId) ?? agentConfigOverride ?? (globalInjectedAgent as AgentConfig | null);
-  const examplePhraseEntries = useMemo(() => {
+  const examplePhraseList = useMemo(() => {
     const phrases =
       agent?.examplePhrases ??
       (Array.isArray(globalInjectedAgent?.examplePhrases)
@@ -2121,30 +2121,17 @@ export function AgentSessionDialog({
         }
         if (typeof example === 'string') {
           const trimmed = example.trim();
-          return trimmed ? { phrase: trimmed, safeForAutoLaunch: false } : null;
+          return trimmed || null;
         }
         if (typeof example === 'object' && 'phrase' in example) {
-          const value = (example as { phrase?: string; safeForAutoLaunch?: boolean }).phrase ?? '';
+          const value = (example as { phrase?: string }).phrase ?? '';
           const trimmed = value.trim();
-          if (!trimmed) {
-            return null;
-          }
-          return {
-            phrase: trimmed,
-            safeForAutoLaunch: Boolean(
-              (example as { safeForAutoLaunch?: boolean }).safeForAutoLaunch
-            ),
-          };
+          return trimmed || null;
         }
         return null;
       })
-      .filter((entry): entry is { phrase: string; safeForAutoLaunch: boolean } => Boolean(entry));
-  }, [agent?.examplePhrases]);
-
-  const examplePhraseList = useMemo(
-    () => examplePhraseEntries.map(entry => entry.phrase),
-    [examplePhraseEntries]
-  );
+      .filter((entry): entry is string => Boolean(entry));
+  }, [agent?.examplePhrases, globalInjectedAgent?.examplePhrases]);
   const isPublicChatMode = useMemo(
     () => typeof window !== 'undefined' && Boolean((window as any).__PUBLIC_CHAT_MODE__),
     []
@@ -5909,7 +5896,6 @@ export function AgentSessionDialog({
         followUpProvider={selectedProvider}
         showUnsafeMessageWarning={showUnsafeMessageWarning}
         examplePhrases={examplePhraseList}
-        examplePhraseEntries={examplePhraseEntries}
         agentSummary={{
           name:
             (typeof agent?.name === 'string' && agent.name.trim()) ||

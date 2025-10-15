@@ -59,7 +59,6 @@ export function ExamplePhraseCarousel({
     if (onClick && displayPhrase) {
       onClick({
         phrase: displayPhrase,
-        ...(currentPhrase?.safeForAutoLaunch ? { safeForAutoLaunch: true } : {}),
       });
     }
   };
