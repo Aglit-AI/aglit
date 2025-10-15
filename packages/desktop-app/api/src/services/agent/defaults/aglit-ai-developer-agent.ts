@@ -19,15 +19,12 @@ In the system prompt, make sure to hint for the agent to sleep after making code
   examplePhrases: [
     {
       phrase: 'Run npm run dev and confirm the Electron app loads without runtime errors.',
-      safeForAutoLaunch: true,
     },
     {
       phrase: 'Capture console and network logs after the Electron window finishes booting.',
-      safeForAutoLaunch: false,
     },
     {
       phrase: 'Investigate why the Electron app blank screens after login.',
-      safeForAutoLaunch: false,
     },
   ],
   systemPrompt: [
