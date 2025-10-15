@@ -4750,7 +4750,24 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     const relative = path.relative(userDataRoot, normalizedHost).split(path.sep).join('/');
-    return relative ? `aglit-session://${relative}` : 'aglit-session://';
+    if (!relative) {
+      return undefined;
+    }
+
+    const match = relative.match(/^agents\/([^/]+)\/sessions\/([^/]+)\/?(.*)$/);
+    if (match) {
+      const [, agentId, sessionId, remaining] = match;
+      const encodedAgent = encodeURIComponent(agentId);
+      const encodedSession = encodeURIComponent(sessionId);
+      const encodedRest = remaining
+        ? remaining.split('/').map(segment => encodeURIComponent(segment)).join('/')
+        : '';
+      return encodedRest
+        ? `/session-assets/${encodedAgent}/${encodedSession}/${encodedRest}`
+        : `/session-assets/${encodedAgent}/${encodedSession}`;
+    }
+
+    return `aglit-session://${relative}`;
   }
 
   private sanitizeHumanReadableContent(value?: string | null): string | undefined {

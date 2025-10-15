@@ -3,14 +3,21 @@ import ReactDOM from 'react-dom';
 
 import { Sparkles, X } from 'lucide-react';
 
+type DialogVariant = 'default' | 'chromeless';
+
 interface DialogProps {
   isOpen: boolean;
   onClose: () => void;
-  title: string;
+  title?: string;
   children: React.ReactNode;
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl' | '5xl' | '6xl' | '7xl';
   showCloseButton?: boolean;
   className?: string;
+  headerContent?: React.ReactNode | null;
+  variant?: DialogVariant;
+  overlayClassName?: string;
+  contentClassName?: string;
+  overlayPaddingClassName?: string;
 }
 
 export function Dialog({
@@ -21,6 +28,11 @@ export function Dialog({
   maxWidth = 'md',
   showCloseButton = true,
   className,
+  headerContent,
+  variant = 'default',
+  overlayClassName,
+  contentClassName,
+  overlayPaddingClassName,
 }: DialogProps) {
   // Handle escape key
   React.useEffect(() => {
@@ -57,9 +69,37 @@ export function Dialog({
 
   if (!isOpen) return null;
 
+  const renderHeader =
+    headerContent !== undefined
+      ? headerContent
+      : title
+        ? (
+          <div className="flex items-center px-4 sm:px-8 py-4 sm:py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
+            <div className="flex items-center gap-3">
+              <Sparkles className="h-5 w-5 sm:h-6 sm:w-6 text-cyan-300" />
+              <h2 className="text-lg sm:text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
+                {title}
+              </h2>
+            </div>
+          </div>
+        )
+        : null;
+
+  const containerBaseClasses =
+    variant === 'default'
+      ? 'bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)]'
+      : 'bg-transparent border-none shadow-none rounded-none';
+
+  const overlayBaseClasses =
+    variant === 'default'
+      ? 'bg-black/80 backdrop-blur-sm'
+      : 'bg-transparent backdrop-blur-none';
+
+  const overlayPadding = overlayPaddingClassName ?? 'p-2 sm:p-4';
+
   const dialogContent = (
     <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
+      className={`fixed inset-0 z-[9999] flex items-center justify-center ${overlayPadding} animate-fade-in-up ${overlayClassName ?? overlayBaseClasses}`}
       onClick={e => {
         // Close on backdrop click
         if (e.target === e.currentTarget) {
@@ -79,24 +119,21 @@ export function Dialog({
         </button>
       )}
 
-      <div
-        className={`relative w-full max-h-[95vh] sm:max-h-[90vh] flex flex-col bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden ${maxWidthClass} ${className || ''}`.trim()}
-        onClick={e => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-center px-4 sm:px-8 py-4 sm:py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
-          <div className="flex items-center gap-3">
-            <Sparkles className="h-5 w-5 sm:h-6 sm:w-6 text-cyan-300" />
-            <h2 className="text-lg sm:text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
-              {title}
-            </h2>
+        <div
+          className={`relative w-full max-h-[95vh] sm:max-h-[90vh] flex flex-col overflow-hidden ${containerBaseClasses} ${maxWidthClass} ${className || ''}`.trim()}
+          onClick={e => e.stopPropagation()}
+        >
+          {/* Header */}
+          {renderHeader}
+
+          {/* Content */}
+          <div
+            className={`overflow-y-auto flex-1 min-h-0 ${contentClassName ?? 'px-4 sm:px-8 py-4 sm:py-6'}`.trim()}
+          >
+            {children}
           </div>
         </div>
-
-        {/* Content */}
-        <div className="px-4 sm:px-8 py-4 sm:py-6 overflow-y-auto flex-1 min-h-0">{children}</div>
       </div>
-    </div>
   );
 
   // Render in a portal to ensure it's always on top

@@ -2,60 +2,35 @@ import type { LiveStreamEntry } from '../../../stores/sessionStreamingStore';
 
 type SessionDialogLiveStreamsPanelProps = {
   liveStreams: LiveStreamEntry[];
+  variant?: 'sidebar' | 'inline';
 };
 
-export function SessionDialogLiveStreamsPanel({ liveStreams }: SessionDialogLiveStreamsPanelProps) {
-  return (
-    <aside className="flex flex-col border-t border-slate-800/70 bg-slate-950/40 md:border-t-0">
-      <div className="flex items-center justify-between border-b border-slate-800/70 px-4 py-3">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-          Live Streams
-        </h3>
-        <span className="text-xs text-slate-500">
-          {liveStreams.length === 0 ? 'Idle' : `${liveStreams.length} active`}
-        </span>
-      </div>
-      <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
-        {liveStreams.length === 0 ? (
-          <div className="rounded-xl border border-slate-800/60 bg-slate-900/70 p-4 text-sm text-slate-400">
-            Streams will appear here when the agent opens the browser or terminal.
-          </div>
-        ) : null}
-        {liveStreams.map(stream => (
-          <div
-            key={stream.streamId}
-            className="group rounded-xl border border-slate-800/70 bg-slate-900/70 p-4 transition hover:border-slate-600"
-          >
-            <div className="mb-2 flex items-center justify-between">
-              <h4 className="text-sm font-semibold text-slate-100">{stream.title}</h4>
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] uppercase tracking-wide ${
-                  stream.status === 'running'
-                    ? 'bg-emerald-500/20 text-emerald-200'
-                    : stream.status === 'error'
-                      ? 'bg-red-500/20 text-red-200'
-                      : 'bg-slate-700/40 text-slate-300'
-                }`}
-              >
-                {stream.status === 'running'
-                  ? 'Live'
-                  : stream.status === 'error'
-                    ? 'Error'
-                    : 'Ended'}
-              </span>
-            </div>
-            <StreamPreview stream={stream} />
-          </div>
-        ))}
-      </div>
-    </aside>
-  );
-}
+const STATUS_THEMES: Record<
+  NonNullable<LiveStreamEntry['status']>,
+  { label: string; classes: string }
+> = {
+  running: { label: 'Live', classes: 'bg-emerald-500/25 text-emerald-100 border-emerald-400/40' },
+  completed: {
+    label: 'Completed',
+    classes: 'bg-slate-700/40 text-slate-200 border-slate-500/40',
+  },
+  ended: { label: 'Ended', classes: 'bg-slate-700/40 text-slate-200 border-slate-500/40' },
+  error: { label: 'Error', classes: 'bg-rose-500/25 text-rose-100 border-rose-400/40' },
+};
 
-function StreamPreview({ stream }: { stream: LiveStreamEntry }) {
+const getStatusTheme = (status?: LiveStreamEntry['status']) => {
+  if (!status) {
+    return STATUS_THEMES.completed;
+  }
+  return STATUS_THEMES[status] ?? STATUS_THEMES.completed;
+};
+
+const renderStreamMedia = (stream: LiveStreamEntry, maxHeightClass: string) => {
   if (stream.media?.kind === 'text') {
     return (
-      <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap text-xs text-slate-200">
+      <pre
+        className={`${maxHeightClass} aspect-video w-full overflow-y-auto whitespace-pre-wrap rounded-[18px] bg-slate-950/70 px-4 py-3 text-xs text-slate-200`}
+      >
         {stream.media.text}
       </pre>
     );
@@ -66,7 +41,7 @@ function StreamPreview({ stream }: { stream: LiveStreamEntry }) {
       <img
         src={stream.media.src}
         alt={stream.media.label ?? stream.title}
-        className="max-h-40 w-full rounded-lg border border-slate-800/50 object-contain"
+        className={`${maxHeightClass} aspect-video w-full rounded-[18px] border border-slate-800/60 object-cover`}
       />
     );
   }
@@ -75,13 +50,98 @@ function StreamPreview({ stream }: { stream: LiveStreamEntry }) {
     return (
       <video
         src={stream.media.src}
-        className="max-h-40 w-full rounded-lg border border-slate-800/50 object-contain"
-        controls
+        className={`${maxHeightClass} aspect-video w-full rounded-[18px] border border-slate-800/60 object-cover`}
+        autoPlay
         muted
         loop
+        playsInline
       />
     );
   }
 
-  return null;
+  return (
+    <div
+      className={`${maxHeightClass} flex w-full items-center justify-center rounded-[18px] border border-dashed border-slate-700/70 bg-slate-950/60 text-xs text-slate-400`}
+    >
+      Live preview unavailable.
+    </div>
+  );
+};
+
+const StreamCard = ({
+  stream,
+  variant,
+}: {
+  stream: LiveStreamEntry;
+  variant: 'sidebar' | 'inline';
+}) => {
+  const statusTheme = getStatusTheme(stream.status);
+  const maxHeightClass = variant === 'inline' ? 'max-h-[184px]' : 'max-h-[220px]';
+  const containerBase =
+    variant === 'inline'
+      ? 'min-w-[260px] sm:min-w-[320px]'
+      : 'w-full';
+
+  return (
+    <div
+      className={`${containerBase} group relative overflow-hidden rounded-[22px] border border-slate-800/70 bg-slate-900/80 shadow-[0_28px_60px_rgba(5,18,37,0.45)] backdrop-blur-sm transition-all duration-200 hover:border-slate-500/50`}
+    >
+      <div className="relative">
+        <div className="absolute left-4 top-4 z-20">
+          <span
+            className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-semibold uppercase tracking-wide ${statusTheme.classes}`}
+          >
+            {statusTheme.label}
+          </span>
+        </div>
+        {renderStreamMedia(stream, `${maxHeightClass}`)}
+      </div>
+      <div className="flex items-center justify-between gap-2 px-4 py-3">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-slate-100">
+            {stream.toolName || stream.title || 'Live Activity'}
+          </p>
+          <p className="truncate text-xs text-slate-400">
+            {stream.streamType === 'browser'
+              ? 'Browser stream'
+              : stream.streamType === 'terminal'
+                ? 'Terminal activity'
+                : 'Tool execution'}
+          </p>
+        </div>
+        <span className="flex-shrink-0 rounded-full border border-sky-500/30 bg-sky-500/15 px-3 py-1 text-[10px] uppercase tracking-wide text-sky-200">
+          Preview
+        </span>
+      </div>
+    </div>
+  );
+};
+
+export function SessionDialogLiveStreamsPanel({
+  liveStreams,
+  variant = 'sidebar',
+}: SessionDialogLiveStreamsPanelProps) {
+  if (liveStreams.length === 0) {
+    return null;
+  }
+
+  if (variant === 'inline') {
+    return (
+      <div className="flex-shrink-0 border-b border-slate-800/60 bg-slate-900/65 px-6 py-4">
+        <div className="flex gap-4 overflow-x-auto pb-1 pr-1 [scrollbar-color:#38bdf8_transparent]">
+          {liveStreams.map(stream => (
+            <StreamCard key={stream.streamId} stream={stream} variant="inline" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <aside className="flex w-full flex-col gap-4 border-t border-slate-800/70 bg-slate-950/45 px-4 py-4">
+      {liveStreams.map(stream => (
+        <StreamCard key={stream.streamId} stream={stream} variant="sidebar" />
+      ))}
+    </aside>
+  );
 }
