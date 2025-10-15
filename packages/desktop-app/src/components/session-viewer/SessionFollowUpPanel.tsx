@@ -53,15 +53,15 @@ export function SessionFollowUpPanel({
   layout = 'default',
 }: SessionFollowUpPanelProps) {
   const textareaBaseClasses =
-    'w-full bg-slate-800/60 border border-slate-600/50 rounded-lg text-slate-200 placeholder-slate-400/60 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none';
+    'w-full bg-slate-800/35 border border-slate-600/45 rounded-xl text-slate-50 placeholder-slate-300/75 focus:outline-none focus:border-sky-400/60 focus:ring-2 focus:ring-sky-500/20 resize-none shadow-inner transition-colors';
   const textareaSizeClasses =
     layout === 'inline'
-      ? 'min-h-[7.5rem] sm:min-h-[9rem] pr-24 pl-4 py-4'
-      : 'h-20 sm:h-28 pr-24 pl-4 py-3';
+      ? 'min-h-[7.5rem] sm:min-h-[9rem] pl-12 pr-36 pt-4 pb-16'
+      : 'h-20 sm:h-28 pl-12 pr-36 pt-3 pb-14';
 
   if (layout === 'inline') {
     return (
-      <div className="border-t border-slate-700 bg-slate-900/80 p-4 sm:p-6 flex-shrink-0 space-y-3 text-[0.85rem] sm:text-[0.95rem]">
+      <div className="border-t border-slate-800/60 bg-slate-900/70 p-4 sm:p-6 flex-shrink-0 space-y-3 text-[0.85rem] sm:text-[0.95rem]">
         {showUnsafeWarning && (
           <div className="px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-lg">
             <p className="text-xs text-amber-200/90">
@@ -84,63 +84,69 @@ export function SessionFollowUpPanel({
             className="hidden"
             accept="*/*"
           />
-          <button
-            onClick={onAttachmentClick}
-            disabled={isSending || isStreaming}
-            className="absolute bottom-4 left-3 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-slate-700/60 text-slate-300 hover:bg-slate-600/80 hover:text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-            type="button"
-            aria-label="Attach file"
-            title="Attach file"
-          >
-            <Paperclip size={18} />
-          </button>
-          {onAbort ? (
+
+          <div className="pointer-events-none absolute bottom-4 left-4 flex items-center gap-2">
             <button
-              onClick={onAbort}
-              className="absolute bottom-4 right-3 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_22px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
+              onClick={onAttachmentClick}
+              disabled={isSending || isStreaming}
+              className="pointer-events-auto inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/70 hover:text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               type="button"
-              aria-label="Terminate request"
+              aria-label="Attach file"
+              title="Attach file"
             >
-              <Square size={18} />
+              <Paperclip size={18} />
             </button>
-          ) : (
-            <>
+          </div>
+
+          <div className="pointer-events-none absolute bottom-4 right-4 flex items-center gap-2">
+            {onAbort ? (
               <button
-                onClick={onMicrophoneClick}
-                disabled={isSending || isStreaming || recordingState === 'processing'}
-                className={`absolute bottom-4 right-14 inline-flex h-10 w-10 items-center justify-center rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
-                  recordingState === 'recording'
-                    ? 'bg-red-600 text-white animate-pulse shadow-[0_0_20px_rgba(220,38,38,0.5)]'
-                    : 'bg-slate-700/60 text-slate-300 hover:bg-slate-600/80 hover:text-white'
-                }`}
+                onClick={onAbort}
+                className="pointer-events-auto inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_22px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
                 type="button"
-                aria-label={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
-                title={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
+                aria-label="Terminate request"
               >
-                {recordingState === 'recording' ? <Square size={18} /> : <Mic size={18} />}
+                <Square size={18} />
               </button>
-              <button
-                onClick={onSendClick}
-                disabled={followUpDisabled}
-                className={`absolute bottom-4 right-3 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
-                  followUpDisabled
-                    ? 'cursor-not-allowed shadow-[0_0_18px_rgba(59,130,246,0.25)]'
-                    : 'shadow-[0_0_32px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-900 ring-sky-300/60 animate-pulse-glow'
-                }`}
-                type="button"
-                aria-label="Send follow-up"
-              >
-                <Send size={18} />
-              </button>
-            </>
-          )}
+            ) : (
+              <>
+                <button
+                  onClick={onMicrophoneClick}
+                  disabled={isSending || isStreaming || recordingState === 'processing'}
+                  className={`pointer-events-auto inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-600/60 transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+                    recordingState === 'recording'
+                      ? 'bg-red-600 text-white animate-pulse shadow-[0_0_20px_rgba(220,38,38,0.5)]'
+                      : 'bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
+                  }`}
+                  type="button"
+                  aria-label={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
+                  title={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
+                >
+                  {recordingState === 'recording' ? <Square size={18} /> : <Mic size={18} />}
+                </button>
+                <button
+                  onClick={onSendClick}
+                  disabled={followUpDisabled}
+                  className={`pointer-events-auto inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
+                    followUpDisabled
+                      ? 'cursor-not-allowed shadow-[0_0_18px_rgba(59,130,246,0.3)]'
+                      : 'shadow-[0_0_32px_rgba(59,130,246,0.65)] hover:shadow-[0_0_54px_rgba(59,130,246,0.85)] ring-2 ring-offset-2 ring-offset-slate-900 ring-sky-300/60 animate-pulse-glow'
+                  }`}
+                  type="button"
+                  aria-label="Send follow-up"
+                >
+                  <Send size={18} />
+                </button>
+              </>
+            )}
+          </div>
         </div>
         {followUpHelperText ? <p className="text-xs text-slate-400">{followUpHelperText}</p> : null}
       </div>
     );
   }
   return (
-    <div className="border-t border-slate-700 bg-slate-900/80 p-4 sm:p-6 flex-shrink-0 space-y-4">
+    <div className="border-t border-slate-800/60 bg-slate-900/70 p-4 sm:p-6 flex-shrink-0 space-y-4">
       {onProviderChange && currentProvider && (
         <div className="flex flex-col gap-2">
           <span className="text-xs font-semibold text-slate-300 uppercase tracking-wide">
@@ -175,7 +181,7 @@ export function SessionFollowUpPanel({
             </p>
           </div>
         )}
-        <div className="relative">
+        <div>
           <textarea
             value={followUpMessage}
             onChange={event => onMessageChange(event.target.value)}
@@ -189,56 +195,62 @@ export function SessionFollowUpPanel({
             className="hidden"
             accept="*/*"
           />
-          <button
-            onClick={onAttachmentClick}
-            disabled={isSending || isStreaming}
-            className="absolute bottom-4 left-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-700/60 text-slate-300 hover:bg-slate-600/80 hover:text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-            type="button"
-            aria-label="Attach file"
-            title="Attach file"
-          >
-            <Paperclip size={16} />
-          </button>
-          {onAbort ? (
+        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 -mx-1">
+          <div className="flex items-center gap-2 mx-1">
             <button
-              onClick={onAbort}
-              className="absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
+              onClick={onAttachmentClick}
+              disabled={isSending || isStreaming}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               type="button"
-              aria-label="Terminate request"
+              aria-label="Attach file"
+              title="Attach file"
             >
-              <span className="h-3 w-3 rounded-sm bg-white" />
+              <Paperclip size={16} />
             </button>
-          ) : (
-            <>
+          </div>
+          <div className="flex items-center gap-2 mx-1">
+            {onAbort ? (
               <button
-                onClick={onMicrophoneClick}
-                disabled={isSending || isStreaming || recordingState === 'processing'}
-                className={`absolute bottom-4 right-14 inline-flex h-9 w-9 items-center justify-center rounded-full transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
-                  recordingState === 'recording'
-                    ? 'bg-red-600 text-white animate-pulse shadow-[0_0_20px_rgba(220,38,38,0.5)]'
-                    : 'bg-slate-700/60 text-slate-300 hover:bg-slate-600/80 hover:text-white'
-                }`}
+                onClick={onAbort}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
                 type="button"
-                aria-label={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
-                title={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
+                aria-label="Terminate request"
               >
-                {recordingState === 'recording' ? <Square size={16} /> : <Mic size={16} />}
+                <span className="h-3 w-3 rounded-sm bg-white" />
               </button>
-              <button
-                onClick={onSendClick}
-                disabled={followUpDisabled}
-                className={`absolute bottom-4 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
-                  followUpDisabled
-                    ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
-                    : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-900 ring-sky-300/60 animate-pulse-glow'
-                }`}
-                type="button"
-                aria-label="Send follow-up"
-              >
-                <Send size={16} />
-              </button>
-            </>
-          )}
+            ) : (
+              <>
+                <button
+                  onClick={onMicrophoneClick}
+                  disabled={isSending || isStreaming || recordingState === 'processing'}
+                  className={`inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-600/60 transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+                    recordingState === 'recording'
+                      ? 'bg-red-600 text-white animate-pulse shadow-[0_0_20px_rgba(220,38,38,0.5)]'
+                      : 'bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
+                  }`}
+                  type="button"
+                  aria-label={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
+                  title={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
+                >
+                  {recordingState === 'recording' ? <Square size={16} /> : <Mic size={16} />}
+                </button>
+                <button
+                  onClick={onSendClick}
+                  disabled={followUpDisabled}
+                  className={`inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
+                    followUpDisabled
+                      ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
+                      : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-950 ring-sky-300/60 animate-pulse-glow'
+                  }`}
+                  type="button"
+                  aria-label="Send follow-up"
+                >
+                  <Send size={16} />
+                </button>
+              </>
+            )}
+          </div>
         </div>
         {followUpHelperText ? <p className="text-xs text-slate-400">{followUpHelperText}</p> : null}
       </div>

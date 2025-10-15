@@ -349,8 +349,8 @@ export function PublicChatPage() {
   };
 
   const containerClass = hasLiveStreams
-    ? 'flex h-full w-full flex-col gap-4 p-4 sm:p-6 pb-4'
-    : 'mx-auto flex h-full w-full max-w-6xl flex-col gap-6 p-4 sm:p-6 pb-5';
+    ? 'flex h-full w-full flex-col gap-3 p-4 sm:p-6 pb-4'
+    : 'mx-auto flex h-full w-full max-w-6xl flex-col gap-2.5 p-4 sm:p-6 pb-5';
 
   // Show loading only if we're initializing AND not showing login dialog
   if (isInitializing && !showLoginDialog) {
@@ -385,24 +385,24 @@ export function PublicChatPage() {
 
   // Render the session dialog in always-open mode, full screen
   return (
-    <div className="safe-area-container w-full overflow-x-hidden bg-gradient-to-br from-slate-900 via-slate-850 to-slate-950">
+    <div className="safe-area-container w-full overflow-x-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950">
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
 
       {isAuthenticated && agent && agentId ? (
         <div className={containerClass}>
-          <div className="flex w-full justify-center pb-2 sm:pb-2">
+          <div className="flex w-full justify-center pb-0 sm:pb-0">
             <a
               href="https://aglit.ai"
               target="_blank"
               rel="noopener noreferrer"
-              className="group inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-blue-600/18 via-slate-800/22 to-sky-500/20 border border-blue-300/45 px-4 py-2.5 backdrop-blur-2xl shadow-[0_0_45px_rgba(56,189,248,0.35)] transition-all duration-500 hover:shadow-[0_0_95px_rgba(56,189,248,0.7)] hover:scale-110"
+              className="group inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600/18 via-slate-800/22 to-sky-500/20 border border-blue-300/45 px-3.5 py-2 backdrop-blur-2xl shadow-[0_0_32px_rgba(56,189,248,0.35)] transition-all duration-500 hover:shadow-[0_0_70px_rgba(56,189,248,0.7)] hover:scale-105"
             >
               <img
                 src="/logo.png"
                 alt="Aglit AI logo"
-                className="h-4 w-4 brightness-0 invert transition-transform duration-700 group-hover:scale-125 group-hover:rotate-[360deg]"
+                className="h-3.5 w-3.5 brightness-0 invert transition-transform duration-700 group-hover:scale-125 group-hover:rotate-[360deg]"
               />
-              <span className="text-[0.62rem] font-bold uppercase tracking-[0.45em] bg-gradient-to-r from-white via-blue-100 to-cyan-200 bg-clip-text text-transparent whitespace-nowrap drop-shadow-[0_0_30px_rgba(148,197,255,0.65)] transition-colors duration-500 group-hover:from-white group-hover:via-cyan-100 group-hover:to-white">
+              <span className="text-[0.6rem] font-bold uppercase tracking-[0.42em] bg-gradient-to-r from-white via-blue-100 to-cyan-200 bg-clip-text text-transparent whitespace-nowrap drop-shadow-[0_0_30px_rgba(148,197,255,0.65)] transition-colors duration-500 group-hover:from-white group-hover:via-cyan-100 group-hover:to-white">
                 Made with Aglit AI
               </span>
             </a>
@@ -422,9 +422,9 @@ export function PublicChatPage() {
             </div>
           </div>
 
-          <div className="flex min-h-0 flex-1 items-stretch justify-center px-1 pt-2 sm:px-1">
+          <div className="flex min-h-0 flex-1 min-w-0 items-stretch justify-center px-1 pt-0 sm:px-1">
             <div
-              className={`relative flex w-full overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] ${
+              className={`relative flex min-w-0 w-full overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] ${
                 hasLiveStreams ? 'max-w-5xl' : 'max-w-[clamp(360px,96vw,1120px)]'
               }`}
             >
@@ -436,7 +436,7 @@ export function PublicChatPage() {
                 aria-hidden
                 className="pointer-events-none absolute inset-0 rounded-[26px] shadow-[0_0_90px_rgba(56,189,248,0.45)]"
               />
-              <div className="relative z-10 flex-1">
+              <div className="relative z-10 flex-1 min-w-0">
                 <SessionDialog
                   isOpen={true}
                   onClose={() => {
@@ -456,6 +456,7 @@ export function PublicChatPage() {
                   useOverlayChrome
                   renderInline
                   allowAgentNavigation={false}
+                  headerVariant="publicChat"
                 />
               </div>
             </div>
