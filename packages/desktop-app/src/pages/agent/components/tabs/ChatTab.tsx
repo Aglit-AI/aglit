@@ -85,6 +85,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
   const [generatedApiKey, setGeneratedApiKey] = useState<GeneratedApiKey | null>(null);
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [generatingApiKey, setGeneratingApiKey] = useState(false);
+  const [copiedGeneratedKey, setCopiedGeneratedKey] = useState(false);
 
   // Get user subscription info
   const {
@@ -355,6 +356,11 @@ export function ChatTab({ item: agent }: ChatTabProps) {
       if (Object.prototype.hasOwnProperty.call(changes, 'requireApiKey')) {
         if (typeof changes.requireApiKey === 'boolean') {
           setRequireApiKey(changes.requireApiKey);
+          if (!changes.requireApiKey) {
+            setGeneratedApiKey(null);
+            setGenerateError(null);
+            setCopiedGeneratedKey(false);
+          }
         }
       }
 
@@ -410,8 +416,23 @@ export function ChatTab({ item: agent }: ChatTabProps) {
     [agent?.id, chatPreferences, requireApiKey, defaultChatPreferences]
   );
 
-  const handlePublish = useCallback(async () => {
+  const handlePublish = useCallback(() => {
+    if (domainStatus === 'running' || confirmingPublish) {
+      return;
+    }
+    setGeneratedApiKey(null);
+    setGenerateError(null);
+    setCopiedGeneratedKey(false);
+    setPublishError(null);
+    setIsPublishDialogOpen(true);
+  }, [confirmingPublish, domainStatus]);
+
+  const handleConfirmPublish = useCallback(async () => {
     if (!agent?.id || domainStatus === 'running') return;
+
+    setIsPublishDialogOpen(false);
+    setGenerateError(null);
+    setCopiedGeneratedKey(false);
 
     try {
       // Set up remote chat (domain + enables remoteChatEnabled)
@@ -425,6 +446,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
       await useAgentStatusStore.getState().refreshAgent(agent.id);
     } catch (error) {
       console.error('Failed to publish chat:', error);
+      setGenerateError(error instanceof Error ? error.message : 'Failed to publish chat');
     }
   }, [agent?.id, domainStatus, setupRemoteAccess, refreshAgents]);
 

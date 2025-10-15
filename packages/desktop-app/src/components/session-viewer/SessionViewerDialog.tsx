@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { shallow } from 'zustand/shallow';
 import ReactDOM from 'react-dom';
 
 import {
@@ -18,21 +17,21 @@ import { useAudioRecorder } from '../../hooks/useAudioRecorder';
 import { useAgentStore } from '../../stores/agentStore';
 import { DelegationRecord } from '../../stores/delegationStore';
 import { usePageStore } from '../../stores/pageStore';
+import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { MCPTool } from '../../types/toolTypes';
 import { getAssetPath } from '../../utils/assets';
+import { buildSessionAssetUrl as convertSessionAssetUri, resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import { dedupeToolExecutions } from '../../utils/toolExecutionUtils';
-import { resolveSessionAssetSrc, buildSessionAssetUrl as convertSessionAssetUri } from '../../utils/sessionAssetUtils';
 import type { BuilderHighlight } from '../LiveTestPanel';
 import { SessionScreenCard, SessionScreenMedia } from '../ToolActivityPanel';
 import { SessionFollowUpPanel } from './SessionFollowUpPanel';
+import { SessionLiveStreamPreview } from './SessionLiveStreamPreview';
 import { SessionViewerExportDialog } from './SessionViewerExportDialog';
 import { SessionViewerHeader } from './SessionViewerHeader';
 import { SessionViewerLiveStreamModal } from './SessionViewerLiveStreamModal';
 import { SessionViewerSidebar } from './SessionViewerSidebar';
 import { SessionTimelineItem, SessionViewerTimeline } from './SessionViewerTimeline';
-import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
-import { SessionLiveStreamPreview } from './SessionLiveStreamPreview';
 
 const BUILDER_ACTION_KEYWORDS = ['create_tool', 'update_tool', 'create_agent', 'update_agent'];
 
@@ -1334,26 +1333,21 @@ export function SessionViewerDialog({
     }
   }, [exportJson, session]);
 
-  const hasLiveStreamCards = liveStreamScreens.length > 0;
-  const showSidebar =
-    !inlineMode && (hasLiveStreamCards || shouldShowLiveTestPanel || hasBuilderHighlights);
-  const layoutFlexClasses = showSidebar
-    ? 'lg:flex-row lg:items-stretch lg:justify-center lg:overflow-hidden'
-    : !inlineMode
-      ? 'lg:items-center lg:justify-center'
-      : '';
+  const showSidebar = !inlineMode;
   const headerVariantToUse = headerVariant ?? (inlineMode ? 'compact' : 'default');
   const effectiveHideActionButtons = hideActionButtons || headerVariantToUse === 'compact';
 
   const viewerLayout = (
     <div
-      className={`flex h-full w-full flex-col gap-3 overflow-y-auto ${layoutFlexClasses}`}
+      className={`flex h-full w-full flex-col gap-3 overflow-y-auto ${
+        showSidebar ? 'lg:flex-row lg:items-stretch lg:justify-center lg:overflow-hidden' : ''
+      }`}
     >
       <div
         className={
-          showSidebar && !inlineMode
+          showSidebar
             ? 'flex w-full min-h-0 lg:w-[82%] lg:min-w-0 lg:max-w-[calc(0.82*98vw)]'
-            : 'flex w-full min-h-0 lg:max-w-5xl lg:mx-auto'
+            : 'flex w-full min-h-0'
         }
       >
         <div className="rounded-2xl border border-slate-700 bg-slate-900/90 shadow-2xl flex flex-1 min-h-0 flex-col overflow-hidden">
@@ -1430,6 +1424,7 @@ export function SessionViewerDialog({
                 </div>
               </div>
             )}
+
             {session ? (
               <div className="flex-1 min-h-0 flex flex-col">
                 <SessionViewerTimeline
@@ -1493,34 +1488,6 @@ export function SessionViewerDialog({
           onNavigateToSession={onNavigateToSession}
           onClose={onClose}
         />
-      ) : null}
-      {!showSidebar && hasLiveStreamCards ? (
-        <div className="mx-auto w-full max-w-4xl">
-          <div className="overflow-hidden rounded-2xl border border-slate-700 bg-slate-900/90 p-4 shadow-2xl transition-all duration-300 ease-out">
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-sm font-semibold uppercase tracking-wide text-sky-300">
-                Live Stream
-              </h3>
-              <button
-                type="button"
-                onClick={() => handleOpenLiveStream(liveStreamScreens[0]?.streamId)}
-                className="text-xs text-sky-300 underline underline-offset-2"
-              >
-                Open Latest
-              </button>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {liveStreamScreens.map(stream => (
-                <SessionLiveStreamPreview
-                  key={stream.id}
-                  stream={stream}
-                  onOpen={handleOpenLiveStream}
-                  onClose={handleCloseLiveStream}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
       ) : null}
       {!showSidebar && liveStreamScreens.length > 0 ? (
         <div className="rounded-2xl border border-slate-700 bg-slate-900/90 shadow-2xl p-4">
