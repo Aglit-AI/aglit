@@ -46,6 +46,7 @@ export interface PersistedStreamSnapshot {
   format?: 'plain' | 'ansi' | 'markdown';
   label?: string | null;
   updatedAt?: number | null;
+  streamId?: string | null;
   sessionId?: string | null;
   metadata?: Record<string, any> | null;
 }
@@ -53,14 +54,15 @@ export interface PersistedStreamSnapshot {
 export interface RemoteAccessChatConfig {
   preferences: ChatStreamPreferences;
   requireApiKey: boolean;
-  lastBrowserSnapshot: PersistedStreamSnapshot | null;
-  lastTerminalSnapshot: PersistedStreamSnapshot | null;
+  browserSnapshots: PersistedStreamSnapshot[];
+  terminalSnapshots: PersistedStreamSnapshot[];
+  initialMessage: string | null;
   updatedAt: string;
 }
 
 export interface StreamSnapshotUpdates {
-  browserSnapshot?: PersistedStreamSnapshot | null;
-  terminalSnapshot?: PersistedStreamSnapshot | null;
+  browserSnapshots?: Record<string, PersistedStreamSnapshot | null | undefined>;
+  terminalSnapshots?: Record<string, PersistedStreamSnapshot | null | undefined>;
 }
 
 export interface RemoteAccessMapping {
@@ -79,9 +81,12 @@ export interface RemoteAccessMapping {
   // Agent-specific Express app configuration
   expressPort?: number;  // Port for agent's dedicated Express app (deprecated - using main port now)
   chatStreamPreferences?: ChatStreamPreferences;
-  lastBrowserSnapshot?: PersistedStreamSnapshot | null;
-  lastTerminalSnapshot?: PersistedStreamSnapshot | null;
+  lastBrowserSnapshot?: PersistedStreamSnapshot | null; // legacy
+  lastTerminalSnapshot?: PersistedStreamSnapshot | null; // legacy
+  browserSnapshots?: Record<string, PersistedStreamSnapshot> | null;
+  terminalSnapshots?: Record<string, PersistedStreamSnapshot> | null;
   requireApiKey?: boolean;
+  initialMessage?: string | null;
 }
 
 export interface AgentRouterInfo {
@@ -287,17 +292,70 @@ export class RemoteAccessService extends EventEmitter {
         typeof snapshot.updatedAt === 'number' && Number.isFinite(snapshot.updatedAt)
           ? snapshot.updatedAt
           : Date.now(),
+      streamId:
+        typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
+          ? snapshot.streamId.trim()
+          : null,
       sessionId: directSessionId ?? metadataSessionId ?? null,
       metadata: normalizedMetadata,
     };
   }
 
+  private normalizeSnapshotRecord(
+    record?: Record<string, PersistedStreamSnapshot | null | undefined> | null
+  ): Record<string, PersistedStreamSnapshot> {
+    const result: Record<string, PersistedStreamSnapshot> = {};
+    if (!record) {
+      return result;
+    }
+
+    for (const [key, value] of Object.entries(record)) {
+      const normalized = this.normalizePersistedSnapshot(value ?? undefined);
+      if (!normalized) {
+        continue;
+      }
+
+      const streamKey = normalized.streamId && normalized.streamId.trim().length > 0
+        ? normalized.streamId
+        : key;
+
+      result[streamKey] = {
+        ...normalized,
+        streamId: streamKey,
+      };
+    }
+
+    return result;
+  }
+
   private applyMappingDefaults(mapping: RemoteAccessMapping): RemoteAccessMapping {
     mapping.chatStreamPreferences = this.normalizeChatPreferences(mapping.chatStreamPreferences);
-    mapping.lastBrowserSnapshot = this.normalizePersistedSnapshot(mapping.lastBrowserSnapshot);
-    mapping.lastTerminalSnapshot = this.normalizePersistedSnapshot(mapping.lastTerminalSnapshot);
+    const normalizedBrowserSnapshots = this.normalizeSnapshotRecord(mapping.browserSnapshots);
+    const legacyBrowserSnapshot = this.normalizePersistedSnapshot(mapping.lastBrowserSnapshot);
+    if (legacyBrowserSnapshot) {
+      const legacyKey = legacyBrowserSnapshot.streamId || 'browser-default';
+      normalizedBrowserSnapshots[legacyKey] = { ...legacyBrowserSnapshot, streamId: legacyKey };
+    }
+
+    const normalizedTerminalSnapshots = this.normalizeSnapshotRecord(mapping.terminalSnapshots);
+    const legacyTerminalSnapshot = this.normalizePersistedSnapshot(mapping.lastTerminalSnapshot);
+    if (legacyTerminalSnapshot) {
+      const legacyKey = legacyTerminalSnapshot.streamId || 'terminal-default';
+      normalizedTerminalSnapshots[legacyKey] = { ...legacyTerminalSnapshot, streamId: legacyKey };
+    }
+
+    mapping.browserSnapshots = normalizedBrowserSnapshots;
+    mapping.terminalSnapshots = normalizedTerminalSnapshots;
+    mapping.lastBrowserSnapshot = undefined;
+    mapping.lastTerminalSnapshot = undefined;
     mapping.requireApiKey =
       typeof mapping.requireApiKey === 'boolean' ? mapping.requireApiKey : true;
+    mapping.initialMessage =
+      typeof mapping.initialMessage === 'string'
+        ? mapping.initialMessage
+        : mapping.initialMessage === null
+          ? null
+          : null;
     return mapping;
   }
 
@@ -307,17 +365,14 @@ export class RemoteAccessService extends EventEmitter {
     return {
       preferences: normalized.chatStreamPreferences ?? this.getDefaultChatStreamPreferences(),
       requireApiKey: normalized.requireApiKey !== false,
-      lastBrowserSnapshot: normalized.lastBrowserSnapshot ?? null,
-      lastTerminalSnapshot: normalized.lastTerminalSnapshot ?? null,
+      browserSnapshots: Object.values(normalized.browserSnapshots ?? {}),
+      terminalSnapshots: Object.values(normalized.terminalSnapshots ?? {}),
+      initialMessage:
+        typeof normalized.initialMessage === 'string'
+          ? normalized.initialMessage
+          : null,
       updatedAt,
     };
-  }
-
-  public async updateChatPreferences(
-    agentId: string,
-    preferences: Partial<ChatStreamPreferences>
-  ): Promise<RemoteAccessChatConfig> {
-    return this.updateChatSettings(agentId, { preferences });
   }
 
   /**
@@ -799,6 +854,7 @@ export class RemoteAccessService extends EventEmitter {
     updates: {
       preferences?: Partial<ChatStreamPreferences>;
       requireApiKey?: boolean;
+      initialMessage?: string | null;
     }
   ): Promise<RemoteAccessChatConfig> {
     const mapping = await this.getRemoteAccessMapping(agentId);
@@ -820,15 +876,27 @@ export class RemoteAccessService extends EventEmitter {
         typeof updates.requireApiKey === 'boolean'
           ? updates.requireApiKey
           : mapping.requireApiKey ?? true,
+      initialMessage:
+        typeof updates.initialMessage === 'string'
+          ? updates.initialMessage
+          : updates.initialMessage === null
+            ? null
+            : typeof mapping.initialMessage === 'string'
+              ? mapping.initialMessage
+              : null,
       updatedAt: new Date().toISOString(),
     };
 
     if (mergedPreferences.showBrowserStream === false) {
-      updatedMapping.lastBrowserSnapshot = null;
+      updatedMapping.browserSnapshots = {};
     }
+
     if (mergedPreferences.showTerminalStream === false) {
-      updatedMapping.lastTerminalSnapshot = null;
+      updatedMapping.terminalSnapshots = {};
     }
+
+    updatedMapping.browserSnapshots = this.normalizeSnapshotRecord(updatedMapping.browserSnapshots);
+    updatedMapping.terminalSnapshots = this.normalizeSnapshotRecord(updatedMapping.terminalSnapshots);
 
     await this.saveMapping(updatedMapping);
     return this.toChatConfig(updatedMapping);
@@ -845,23 +913,69 @@ export class RemoteAccessService extends EventEmitter {
 
     const updatedMapping: RemoteAccessMapping = {
       ...mapping,
-      lastBrowserSnapshot:
-        updates.browserSnapshot === undefined
-          ? mapping.lastBrowserSnapshot ?? null
-          : this.normalizePersistedSnapshot(updates.browserSnapshot),
-      lastTerminalSnapshot:
-        updates.terminalSnapshot === undefined
-          ? mapping.lastTerminalSnapshot ?? null
-          : this.normalizePersistedSnapshot(updates.terminalSnapshot),
+      browserSnapshots: this.normalizeSnapshotRecord(mapping.browserSnapshots),
+      terminalSnapshots: this.normalizeSnapshotRecord(mapping.terminalSnapshots),
       updatedAt: new Date().toISOString(),
     };
 
-    const preferences = this.normalizeChatPreferences(updatedMapping.chatStreamPreferences);
-    if (preferences.showBrowserStream === false) {
-      updatedMapping.lastBrowserSnapshot = null;
+    if (updates.browserSnapshots) {
+      for (const [streamId, snapshot] of Object.entries(updates.browserSnapshots)) {
+        if (snapshot === null) {
+          if (updatedMapping.browserSnapshots) {
+            delete updatedMapping.browserSnapshots[streamId];
+          }
+          continue;
+        }
+
+        const normalized = this.normalizePersistedSnapshot(snapshot ?? undefined);
+        if (!normalized) {
+          continue;
+        }
+
+        const key = normalized.streamId && normalized.streamId.trim().length > 0
+          ? normalized.streamId
+          : streamId;
+
+        updatedMapping.browserSnapshots = updatedMapping.browserSnapshots || {};
+        updatedMapping.browserSnapshots[key] = {
+          ...normalized,
+          streamId: key,
+        };
+      }
     }
-    if (preferences.showTerminalStream === false) {
-      updatedMapping.lastTerminalSnapshot = null;
+
+    if (updates.terminalSnapshots) {
+      for (const [streamId, snapshot] of Object.entries(updates.terminalSnapshots)) {
+        if (snapshot === null) {
+          if (updatedMapping.terminalSnapshots) {
+            delete updatedMapping.terminalSnapshots[streamId];
+          }
+          continue;
+        }
+
+        const normalized = this.normalizePersistedSnapshot(snapshot ?? undefined);
+        if (!normalized) {
+          continue;
+        }
+
+        const key = normalized.streamId && normalized.streamId.trim().length > 0
+          ? normalized.streamId
+          : streamId;
+
+        updatedMapping.terminalSnapshots = updatedMapping.terminalSnapshots || {};
+        updatedMapping.terminalSnapshots[key] = {
+          ...normalized,
+          streamId: key,
+        };
+      }
+    }
+
+    const preferences = this.normalizeChatPreferences(updatedMapping.chatStreamPreferences);
+    if (!preferences.showBrowserStream) {
+      updatedMapping.browserSnapshots = {};
+    }
+    if (!preferences.showTerminalStream) {
+      updatedMapping.terminalSnapshots = {};
     }
 
     await this.saveMapping(updatedMapping);

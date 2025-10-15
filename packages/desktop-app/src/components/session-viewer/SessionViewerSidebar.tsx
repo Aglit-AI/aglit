@@ -25,6 +25,7 @@ interface SessionViewerSidebarProps {
   currentSessionId?: string | null;
   onNavigateToSession?: (sessionId: string, agentId?: string) => void;
   onClose: () => void;
+  isVisible?: boolean;
 }
 
 export function SessionViewerSidebar({
@@ -41,7 +42,12 @@ export function SessionViewerSidebar({
   currentSessionId,
   onNavigateToSession,
   onClose,
+  isVisible = true,
 }: SessionViewerSidebarProps) {
+  if (!isVisible) {
+    return null;
+  }
+
   return (
     <div className="flex w-full flex-col gap-3 lg:w-1/5 lg:min-w-[calc(1/5*90vw)] lg:max-w-[calc(1/5*90vw)] lg:flex-shrink-0 lg:min-h-0 lg:pl-3 lg:self-stretch lg:h-full">
       {streams.length > 0 ? (

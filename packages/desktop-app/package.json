@@ -7,7 +7,8 @@
   "main": "dist-electron/desktop-app/electron/main.js",
   "type": "commonjs",
   "scripts": {
-    "dev": "concurrently -k \"npm run dev:electron\" \"wait-on tcp:49117 && npm run dev:web\" \"npm run dev:interfaces\"",
+    "dev": "concurrently -k \"npm run dev:electron\" \"wait-on tcp:49117 && npm run dev:web\" \"npm run dev:interfaces\" \"npm run dev:public-chat\"",
+    "dev:public-chat": "vite build --mode development --watch --emptyOutDir=false",
     "dev:interfaces": "concurrently -k \"node ../../scripts/sync-agent-interface.js --watch\" \"node ../../scripts/sync-task-interface.js --watch\" \"node ../../scripts/sync-tool-interface.js --watch\"",
     "sync:interfaces": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-task-interface.js && node ../../scripts/sync-tool-interface.js",
     "prebuild": "npm run build:deps && npm run sync:interfaces",

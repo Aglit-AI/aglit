@@ -202,6 +202,7 @@ interface PersistedStreamSnapshotPayload {
   format?: 'plain' | 'ansi' | 'markdown';
   label?: string | null;
   updatedAt?: number | null;
+  streamId?: string | null;
   sessionId?: string | null;
   metadata?: Record<string, any> | null;
 }
@@ -2139,8 +2140,8 @@ export function AgentSessionDialog({
 
   const persistChatSnapshots = useCallback(
     async (updates: {
-      browserSnapshot?: PersistedStreamSnapshotPayload | null;
-      terminalSnapshot?: PersistedStreamSnapshotPayload | null;
+      browserSnapshots?: Record<string, PersistedStreamSnapshotPayload | null | undefined>;
+      terminalSnapshots?: Record<string, PersistedStreamSnapshotPayload | null | undefined>;
     }) => {
       if (!shouldPersistSnapshots || !agentId) {
         return;
@@ -2163,7 +2164,8 @@ export function AgentSessionDialog({
     (
       media: StoreLiveStreamMedia | null | undefined,
       updatedAt: number,
-      formatHint?: string | null
+      formatHint?: string | null,
+      options?: { streamId?: string | null; sessionId?: string | null }
     ): PersistedStreamSnapshotPayload | null => {
       const normalizeFormat = (formatValue?: string | null) =>
         formatValue === 'ansi' || formatValue === 'markdown' || formatValue === 'plain'
@@ -2213,7 +2215,11 @@ export function AgentSessionDialog({
           format: media.format ?? normalizeFormat(formatHint) ?? 'plain',
           label: media.label ?? null,
           updatedAt,
-          sessionId: inferredSessionId,
+          streamId:
+            typeof options?.streamId === 'string' && options.streamId.trim().length > 0
+              ? options.streamId
+              : null,
+          sessionId: options?.sessionId ?? inferredSessionId,
           metadata,
         };
       }
@@ -2228,7 +2234,11 @@ export function AgentSessionDialog({
           mimeType: media.mimeType ?? null,
           label: media.label ?? null,
           updatedAt,
-          sessionId: inferredSessionId,
+          streamId:
+            typeof options?.streamId === 'string' && options.streamId.trim().length > 0
+              ? options.streamId
+              : null,
+          sessionId: options?.sessionId ?? inferredSessionId,
           metadata,
         };
       }
@@ -3990,7 +4000,7 @@ const handleLaunchEvaluationSession = useCallback(() => {
               const existingStreams = storeState.liveStreams[sessionKey];
               if (existingStreams) {
                 const now = Date.now();
-                let snapshotToPersist: PersistedStreamSnapshotPayload | null = null;
+                const browserSnapshots: Record<string, PersistedStreamSnapshotPayload | null> = {};
                 const browserStreamId = getBrowserStreamId(sessionKey);
 
                 for (const existing of Object.values(existingStreams)) {
@@ -4004,13 +4014,35 @@ const handleLaunchEvaluationSession = useCallback(() => {
                     status: 'ended',
                   });
 
-                  if (!snapshotToPersist && existing.streamId === browserStreamId) {
-                    snapshotToPersist = buildSnapshotFromMedia(existing.media, now, existing.format);
+                  const isBrowserStream =
+                    existing.streamId === browserStreamId ||
+                    (existing.streamId?.includes(':browser') ?? false) ||
+                    (existing.toolName?.toLowerCase().includes('browser') ?? false);
+
+                  if (isBrowserStream) {
+                    const snapshot = buildSnapshotFromMedia(
+                      existing.media,
+                      now,
+                      existing.format,
+                      {
+                        streamId: existing.streamId,
+                        sessionId: sessionKey,
+                      }
+                    );
+                    if (snapshot) {
+                      const key =
+                        snapshot.streamId && snapshot.streamId.trim().length > 0
+                          ? snapshot.streamId
+                          : existing.streamId ?? browserStreamId;
+                      browserSnapshots[key] = snapshot;
+                    }
                   }
                 }
 
-                if (snapshotToPersist) {
-                  persistChatSnapshots({ browserSnapshot: snapshotToPersist });
+                if (Object.keys(browserSnapshots).length > 0) {
+                  persistChatSnapshots({ browserSnapshots });
+                } else if (browserStreamId) {
+                  persistChatSnapshots({ browserSnapshots: { [browserStreamId]: null } });
                 }
               }
               markSessionActive(sessionKey, {
@@ -5033,10 +5065,18 @@ const handleLaunchEvaluationSession = useCallback(() => {
                 const snapshot = buildSnapshotFromMedia(
                   streamUpdate.entry.media as StoreLiveStreamMedia,
                   streamUpdate.entry.updatedAt ?? Date.now(),
-                  streamUpdate.entry.format
+                  streamUpdate.entry.format,
+                  {
+                    streamId: streamUpdate.entry.streamId,
+                    sessionId: toolStreamSessionId,
+                  }
                 );
                 if (snapshot) {
-                  persistChatSnapshots({ terminalSnapshot: snapshot });
+                  persistChatSnapshots({
+                    terminalSnapshots: {
+                      [streamUpdate.entry.streamId]: snapshot,
+                    },
+                  });
                 }
               }
             }
@@ -5072,10 +5112,18 @@ const handleLaunchEvaluationSession = useCallback(() => {
                   const snapshot = buildSnapshotFromMedia(
                     streamUpdate.entry.media as StoreLiveStreamMedia,
                     streamUpdate.entry.updatedAt ?? Date.now(),
-                    streamUpdate.entry.format
+                    streamUpdate.entry.format,
+                    {
+                      streamId: streamUpdate.entry.streamId,
+                      sessionId: sessionKey,
+                    }
                   );
                   if (snapshot) {
-                    persistChatSnapshots({ terminalSnapshot: snapshot });
+                    persistChatSnapshots({
+                      terminalSnapshots: {
+                        [streamUpdate.entry.streamId]: snapshot,
+                      },
+                    });
                   }
                 }
               }
@@ -5726,19 +5774,24 @@ const handleLaunchEvaluationSession = useCallback(() => {
     }
   }, [isOpen]);
 
-  if (!isOpen) return null;
-
   const displayedSession = currentSession ?? persistedSessionRef.current;
   const displayedSessionId = displayedSession?.id || null;
+
   useEffect(() => {
+    if (!isOpen) {
+      setEvaluationTriggered(false);
+      return;
+    }
     if (!displayedSessionId) {
       setEvaluationTriggered(false);
       return;
     }
     setEvaluationTriggered(evaluationHistoryRef.current.has(displayedSessionId));
-  }, [displayedSessionId]);
+  }, [displayedSessionId, isOpen]);
+
+  if (!isOpen) return null;
   const canPublishSession = Boolean(displayedSession?.agentId);
-const canEvaluateSession = Boolean(displayedSession?.agentId && !evaluationTriggered);
+  const canEvaluateSession = Boolean(displayedSession?.agentId && !evaluationTriggered);
   void canEvaluateSession;
 
   const delegationConnections = displayedSessionId

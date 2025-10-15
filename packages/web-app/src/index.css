@@ -32,6 +32,29 @@ body {
   font-family: 'Sora', 'Manrope', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  /* Ensure background extends into iOS safe areas - matches slate-950 */
+  background-color: #020617;
+}
+
+html {
+  /* Match body background for safe areas - matches slate-950 */
+  background-color: #020617;
+}
+
+/* iOS safe area support - extend backgrounds to fill safe areas */
+.safe-area-container {
+  min-height: 100vh;
+  /* For iOS, ensure container fills the entire viewport including safe areas */
+  min-height: 100dvh;
+}
+
+/* Apply safe area padding to content inside safe-area containers */
+.safe-area-inset-top {
+  padding-top: env(safe-area-inset-top);
+}
+
+.safe-area-inset-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
 }
 
 h1,
