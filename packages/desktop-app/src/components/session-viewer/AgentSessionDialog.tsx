@@ -31,8 +31,8 @@ import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import { dedupeSessionToolExecutions, dedupeToolExecutions } from '../../utils/toolExecutionUtils';
 import { Dialog } from '../Dialog';
 import { AgentHighlight, BuilderHighlight, ToolHighlight } from '../LiveTestPanel';
-import { SessionViewerDialog } from './SessionViewerDialog';
 import { SessionPublishDialog } from './SessionPublishDialog';
+import { SessionViewerDialog } from './SessionViewerDialog';
 
 type Provider = 'claude' | 'codex';
 
@@ -355,7 +355,10 @@ const formatToolDisplayName = (toolName?: string | null): string => {
   if (!toolName) {
     return 'Tool Execution';
   }
-  const cleaned = toolName.replace(/^1p[_-]/, '').replace(/[_-]+/g, ' ').trim();
+  const cleaned = toolName
+    .replace(/^1p[_-]/, '')
+    .replace(/[_-]+/g, ' ')
+    .trim();
   return cleaned
     .split(' ')
     .filter(Boolean)
@@ -583,7 +586,9 @@ const appendToolStreamUpdate = ({
     '';
 
   const canStream = shouldStreamToolEvent(toolName, payload.metadata);
-  const streamId = canStream ? getTerminalStreamId(sessionId) : buildToolStreamId(sessionId, payload);
+  const streamId = canStream
+    ? getTerminalStreamId(sessionId)
+    : buildToolStreamId(sessionId, payload);
   const storeState = useSessionStreamingStore.getState();
   const existing = storeState.liveStreams[sessionId]?.[streamId];
   const activeEntry = storeState.activeSessions[sessionId];
@@ -613,8 +618,7 @@ const appendToolStreamUpdate = ({
   }
 
   const friendlyName = formatToolDisplayName(toolName);
-  const existingText =
-    existing && existing.media?.kind === 'text' ? existing.media.text : '';
+  const existingText = existing && existing.media?.kind === 'text' ? existing.media.text : '';
   const commandText = extractCommandText(payload);
 
   const segments: string[] = [];
@@ -858,8 +862,7 @@ const extractStreamMediaFromToolEvent = (toolEventData: any): StreamMedia | null
       );
       if (inlineData) {
         const separatorIndex = inlineData.indexOf(';base64,');
-        const inferredMime =
-          separatorIndex > 5 ? inlineData.slice(5, separatorIndex) : 'image/png';
+        const inferredMime = separatorIndex > 5 ? inlineData.slice(5, separatorIndex) : 'image/png';
         const inferredKind = inferredMime.startsWith('video/') ? 'video' : 'image';
         return {
           kind: inferredKind,
@@ -1167,7 +1170,9 @@ const buildSessionEvaluationPrompt = (session: SessionConversation): string => {
   const toolExecutions = Array.isArray(session.toolExecutions) ? session.toolExecutions : [];
 
   const messageSnapshots = messages.slice(-12).map((message, index) => ({
-    key: message.toolUseId ? `tool-${message.toolUseId}` : `message-${messages.length - 12 + index}`,
+    key: message.toolUseId
+      ? `tool-${message.toolUseId}`
+      : `message-${messages.length - 12 + index}`,
     role: message.role,
     timestamp: formatDateIso(message.timestamp),
     contentPreview: truncateText(extractMessageContent(message.content), 800),
@@ -1203,7 +1208,9 @@ const buildSessionEvaluationPrompt = (session: SessionConversation): string => {
     'You are the Agent Evaluator. Review the recent agent session below, identify failure modes, and determine how the agent could improve its performance and safety.',
     (() => {
       const lines = flattenStructuredData(sessionMetadata, 'session');
-      return lines.length > 0 ? `Session metadata:\n${lines.join('\n')}` : 'Session metadata:\nsession: (empty)';
+      return lines.length > 0
+        ? `Session metadata:\n${lines.join('\n')}`
+        : 'Session metadata:\nsession: (empty)';
     })(),
     messageSnapshots.length > 0
       ? `Recent message timeline:\n${flattenStructuredData(messageSnapshots, 'messages').join('\n')}`
@@ -1271,36 +1278,39 @@ function AgentQuickTestModal({
   const updateLiveStream = useSessionStreamingStore(state => state.updateLiveStream);
   const clearLiveStream = useSessionStreamingStore(state => state.clearLiveStream);
 
-  const markStreamsEnded = useCallback((targetSessionId: string, targetStreamId?: string) => {
-    const storeState = useSessionStreamingStore.getState();
-    const sessionStreams = storeState.liveStreams[targetSessionId];
-    if (!sessionStreams) {
-      return;
-    }
+  const markStreamsEnded = useCallback(
+    (targetSessionId: string, targetStreamId?: string) => {
+      const storeState = useSessionStreamingStore.getState();
+      const sessionStreams = storeState.liveStreams[targetSessionId];
+      if (!sessionStreams) {
+        return;
+      }
 
-    if (targetStreamId) {
-      const existing = sessionStreams[targetStreamId];
-      if (existing) {
+      if (targetStreamId) {
+        const existing = sessionStreams[targetStreamId];
+        if (existing) {
+          updateLiveStream(targetSessionId, {
+            ...existing,
+            status: 'ended',
+            updatedAt: Date.now(),
+          });
+        }
+        return;
+      }
+
+      Object.values(sessionStreams).forEach(existing => {
+        if (!existing) {
+          return;
+        }
         updateLiveStream(targetSessionId, {
           ...existing,
           status: 'ended',
           updatedAt: Date.now(),
         });
-      }
-      return;
-    }
-
-    Object.values(sessionStreams).forEach(existing => {
-      if (!existing) {
-        return;
-      }
-      updateLiveStream(targetSessionId, {
-        ...existing,
-        status: 'ended',
-        updatedAt: Date.now(),
       });
-    });
-  }, [updateLiveStream]);
+    },
+    [updateLiveStream]
+  );
 
   useEffect(() => {
     if (!isOpen) {
@@ -1594,16 +1604,16 @@ function AgentQuickTestModal({
           }
         } else {
           const sessionKey = resolveStreamSessionId(payload);
-        if (sessionKey) {
-          appendToolStreamUpdate({
-            sessionId: sessionKey,
-            payload,
-            phase: 'complete',
-            result: payload.result ?? payload.fullToolData ?? payload,
-            updateLiveStream,
-            markSessionActive,
-            allowTerminalStreaming: terminalStreamingEnabled,
-          });
+          if (sessionKey) {
+            appendToolStreamUpdate({
+              sessionId: sessionKey,
+              payload,
+              phase: 'complete',
+              result: payload.result ?? payload.fullToolData ?? payload,
+              updateLiveStream,
+              markSessionActive,
+              allowTerminalStreaming: terminalStreamingEnabled,
+            });
           }
           const textSummary = extractTextFromToolEvent(payload);
           if (textSummary) {
@@ -1617,20 +1627,20 @@ function AgentQuickTestModal({
         const payload = event.data || {};
         if (!isBrowserToolEvent(payload)) {
           const sessionKey = resolveStreamSessionId(payload);
-        if (sessionKey) {
-          const message =
-            (typeof payload?.error === 'string' && payload.error) ||
-            (typeof event.error === 'string' && event.error) ||
-            'Tool execution failed.';
-          appendToolStreamUpdate({
-            sessionId: sessionKey,
-            payload,
-            phase: 'error',
-            errorText: message,
-            updateLiveStream,
-            markSessionActive,
-            allowTerminalStreaming: terminalStreamingEnabled,
-          });
+          if (sessionKey) {
+            const message =
+              (typeof payload?.error === 'string' && payload.error) ||
+              (typeof event.error === 'string' && event.error) ||
+              'Tool execution failed.';
+            appendToolStreamUpdate({
+              sessionId: sessionKey,
+              payload,
+              phase: 'error',
+              errorText: message,
+              updateLiveStream,
+              markSessionActive,
+              allowTerminalStreaming: terminalStreamingEnabled,
+            });
           }
         }
         return;
@@ -1974,6 +1984,7 @@ interface AgentSessionDialogProps {
     desktop?: boolean;
     terminal?: boolean;
   };
+  agentConfigOverride?: AgentConfig | null;
 }
 
 export function AgentSessionDialog({
@@ -1993,6 +2004,7 @@ export function AgentSessionDialog({
   headerVariant,
   inlineModeOverride,
   streamPreferencesOverride,
+  agentConfigOverride = null,
 }: AgentSessionDialogProps) {
   const [message, setMessage] = useState(() =>
     shouldPrefillInitialMessage ? initialMessage || '' : ''
@@ -2082,7 +2094,21 @@ export function AgentSessionDialog({
 
   const { info, error: showError } = useToast();
   const agents = useAgentStore(state => state.agents);
-  const agent = agents.find(a => a.id === agentId);
+  const agent = agents.find(a => a.id === agentId) ?? agentConfigOverride ?? null;
+  const examplePhraseList = useMemo(() => {
+    const phrases = agent?.examplePhrases ?? [];
+    return phrases
+      .map(example => {
+        if (!example) return '';
+        if (typeof example === 'string') {
+          return example.trim();
+        }
+        const value =
+          typeof example === 'object' && typeof example.phrase === 'string' ? example.phrase : '';
+        return value.trim();
+      })
+      .filter((value): value is string => Boolean(value));
+  }, [agent?.examplePhrases]);
   const isPublicChatMode = useMemo(
     () => typeof window !== 'undefined' && Boolean((window as any).__PUBLIC_CHAT_MODE__),
     []
@@ -2177,8 +2203,7 @@ export function AgentSessionDialog({
       }
 
       const rawMetadata = (media as any)?.metadata;
-      const metadata =
-        rawMetadata && typeof rawMetadata === 'object' ? { ...rawMetadata } : null;
+      const metadata = rawMetadata && typeof rawMetadata === 'object' ? { ...rawMetadata } : null;
       const metadataSessionId =
         metadata && (metadata.sessionId || metadata.session_id || metadata['session-id'])
           ? extractSessionIdFromCandidate(
@@ -3057,7 +3082,7 @@ export function AgentSessionDialog({
     setPublishAgentConfig(null);
   }, []);
 
-const handleLaunchEvaluationSession = useCallback(() => {
+  const handleLaunchEvaluationSession = useCallback(() => {
     if (evaluationTriggered) {
       return;
     }
@@ -4020,20 +4045,15 @@ const handleLaunchEvaluationSession = useCallback(() => {
                     (existing.toolName?.toLowerCase().includes('browser') ?? false);
 
                   if (isBrowserStream) {
-                    const snapshot = buildSnapshotFromMedia(
-                      existing.media,
-                      now,
-                      existing.format,
-                      {
-                        streamId: existing.streamId,
-                        sessionId: sessionKey,
-                      }
-                    );
+                    const snapshot = buildSnapshotFromMedia(existing.media, now, existing.format, {
+                      streamId: existing.streamId,
+                      sessionId: sessionKey,
+                    });
                     if (snapshot) {
                       const key =
                         snapshot.streamId && snapshot.streamId.trim().length > 0
                           ? snapshot.streamId
-                          : existing.streamId ?? browserStreamId;
+                          : (existing.streamId ?? browserStreamId);
                       browserSnapshots[key] = snapshot;
                     }
                   }
@@ -5220,7 +5240,7 @@ const handleLaunchEvaluationSession = useCallback(() => {
 
             if (event.success === false) {
               const exitCode =
-                typeof event.exitCode === 'number' ? event.exitCode : event.exitCode ?? 'unknown';
+                typeof event.exitCode === 'number' ? event.exitCode : (event.exitCode ?? 'unknown');
               const failureText =
                 exitCode !== 'unknown'
                   ? `Execution ended unsuccessfully (exit code ${exitCode}).`
@@ -5396,10 +5416,7 @@ const handleLaunchEvaluationSession = useCallback(() => {
             });
             markSessionComplete(trackedSessionId);
           }
-          if (
-            previousActiveSessionId &&
-            previousActiveSessionId !== trackedSessionId
-          ) {
+          if (previousActiveSessionId && previousActiveSessionId !== trackedSessionId) {
             console.log('📡 [AgentSessionDialog] markSessionComplete active', {
               sessionId: previousActiveSessionId,
             });
@@ -5826,14 +5843,12 @@ const handleLaunchEvaluationSession = useCallback(() => {
         ? inlineModeOverride
         : typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
     const actionsAllowed =
-      typeof allowSessionActions === 'boolean'
-        ? allowSessionActions
-        : !isPublicChatMode;
+      typeof allowSessionActions === 'boolean' ? allowSessionActions : !isPublicChatMode;
     const enableSessionActions =
       actionsAllowed && agentId !== 'agent-builder' && agentId !== 'agent-evaluator';
     const headerVariantValue = isPublicChatMode
-      ? headerVariant ?? 'compact'
-      : headerVariant ?? 'default';
+      ? (headerVariant ?? 'compact')
+      : (headerVariant ?? 'default');
 
     return (
       <SessionViewerDialog
@@ -5856,7 +5871,14 @@ const handleLaunchEvaluationSession = useCallback(() => {
         isSendingFollowUp={loading}
         followUpProvider={selectedProvider}
         showUnsafeMessageWarning={showUnsafeMessageWarning}
-        examplePhrases={agent?.examplePhrases?.map(p => p.phrase) || []}
+        examplePhrases={examplePhraseList}
+        agentSummary={{
+          name: agent?.name ?? agentId,
+          shortDescription:
+            (typeof agent?.shortDescription === 'string' && agent.shortDescription.trim()) ||
+            (typeof agent?.description === 'string' && agent.description.trim()) ||
+            null,
+        }}
         enhancementSummary={enhancementSummaryData}
         delegationState={delegateSessionState}
         delegationConnections={delegationConnections}
@@ -6076,7 +6098,8 @@ const handleLaunchEvaluationSession = useCallback(() => {
           onClose={() => {
             setAgentEvaluationSession(null);
             setEvaluationTriggered(
-              evaluationHistoryRef.current.has(displayedSessionId || '') && Boolean(displayedSessionId)
+              evaluationHistoryRef.current.has(displayedSessionId || '') &&
+                Boolean(displayedSessionId)
             );
           }}
           agentId="agent-evaluator"
