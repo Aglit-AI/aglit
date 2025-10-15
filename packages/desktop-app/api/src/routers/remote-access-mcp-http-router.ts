@@ -3,7 +3,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, InitializeRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { Router } from 'express';
 import { container } from 'tsyringe';
-import { getResolvedAgentId } from '../middleware/subdomain-resolver.js';
+import { getResolvedAgentId } from '../middleware/subdomain-resolver-middleware.js';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import { ToolsProviderService } from '../services/tool/tools-provider-service.js';
 

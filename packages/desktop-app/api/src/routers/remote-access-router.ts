@@ -329,13 +329,31 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
         preferenceUpdates.showTerminalStream = req.body.showTerminalStream;
         hasPreferenceUpdates = true;
       }
+      if (typeof req.body?.hideToolUse === 'boolean') {
+        preferenceUpdates.hideToolUse = req.body.hideToolUse;
+        hasPreferenceUpdates = true;
+      }
 
       const requireApiKeyUpdate =
         typeof req.body?.requireApiKey === 'boolean' ? req.body.requireApiKey : undefined;
+      const customThemeCssUpdate =
+        typeof req.body?.customThemeCss === 'string'
+          ? req.body.customThemeCss
+          : req.body?.customThemeCss === null
+            ? null
+            : undefined;
+      const initialMessageUpdate =
+        typeof req.body?.initialMessage === 'string'
+          ? req.body.initialMessage
+          : req.body?.initialMessage === null
+            ? null
+            : undefined;
 
       const config = await remoteAccessService.updateChatSettings(agentId, {
         preferences: hasPreferenceUpdates ? preferenceUpdates : undefined,
         requireApiKey: requireApiKeyUpdate,
+        initialMessage: initialMessageUpdate,
+        customThemeCss: customThemeCssUpdate,
       });
 
       if (!config) {
@@ -720,6 +738,17 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
         const fs = await import('fs');
         const distIndexPath = resolveDesktopIndexHtmlPath();
 
+        const agentPayload = {
+          id: agentId,
+          name: typeof agent.name === 'string' ? agent.name : agentId,
+          shortDescription: typeof agent.shortDescription === 'string' ? agent.shortDescription : null,
+          description: typeof agent.description === 'string' ? agent.description : null,
+          examplePhrases: Array.isArray(agent.examplePhrases) ? agent.examplePhrases : [],
+          toolIds: Array.isArray(agent.toolIds) ? agent.toolIds : [],
+          remoteChatEnabled: agent.remoteChatEnabled ?? true,
+          isPublicChat: true,
+        };
+        const serializedAgentPayload = JSON.stringify(agentPayload).replace(/</g, '\\u003c');
         let html: string;
         try {
           html = fs.readFileSync(distIndexPath, 'utf-8');
@@ -733,11 +762,7 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
       // Override API config to use relative URLs (same origin as chat page)
       window.__API_BASE_URL__ = '';
       // Provide standalone agent config to avoid /agents API calls
-      window.__AGENT_CONFIG__ = {
-        id: '${agentId}',
-        name: '${agent.name?.replace(/'/g, "\\'")}',
-        isPublicChat: true
-      };
+      window.__AGENT_CONFIG__ = ${serializedAgentPayload};
       window.__PUBLIC_CHAT_CONFIG__ = ${serializedChatConfig};
     </script>
   </body>`;

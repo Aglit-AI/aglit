@@ -1,4 +1,4 @@
-import { Fragment, forwardRef, memo, useEffect, useRef, useState } from 'react';
+import { Fragment, forwardRef, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 import type { ItemProps } from 'react-virtuoso';
 
@@ -1072,17 +1072,22 @@ export function SessionViewerTimeline({
       if (agentShortDescription && agentShortDescription.trim()) {
         return agentShortDescription.trim();
       }
-      const metadata = session.metadata as
-        | (SessionConversation['metadata'] & {
-            agentShortDescription?: string;
-            summary?: string;
-            description?: string;
-          })
-        | undefined;
-      const metadataDescription =
-        metadata?.agentShortDescription || metadata?.summary || metadata?.description;
-      if (typeof metadataDescription === 'string' && metadataDescription.trim()) {
-        return metadataDescription.trim();
+      const metadata = session.metadata;
+      if (metadata && typeof metadata === 'object') {
+        const metaRecord = metadata as Record<string, unknown>;
+        const candidate =
+          (typeof metaRecord['agentShortDescription'] === 'string'
+            ? (metaRecord['agentShortDescription'] as string)
+            : undefined) ??
+          (typeof metaRecord['summary'] === 'string'
+            ? (metaRecord['summary'] as string)
+            : undefined) ??
+          (typeof metaRecord['description'] === 'string'
+            ? (metaRecord['description'] as string)
+            : undefined);
+        if (candidate && candidate.trim()) {
+          return candidate.trim();
+        }
       }
       return null;
     })();

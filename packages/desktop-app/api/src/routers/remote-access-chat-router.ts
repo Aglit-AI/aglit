@@ -303,7 +303,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
 
     try {
       // Get agent ID from subdomain resolution (same as MCP endpoint)
-      const { getResolvedAgentId } = await import('../middleware/subdomain-resolver.js');
+      const { getResolvedAgentId } = await import('../middleware/subdomain-resolver-middleware.js');
       console.log(`🔍 [ChatPage] Resolved agent from middleware: ${(req as any).resolvedAgent?.agentId || 'none'}`);
 
       let agentId: string;
@@ -444,6 +444,21 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
       // If no API key provided, serve app anyway (React will show login dialog)
 
       // Serve the HTML that loads the React app in public chat mode
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+      const chatConfig = await remoteAccessService.getChatConfig(agentId);
+      const serializedChatConfig = JSON.stringify(chatConfig ?? null).replace(/</g, '\\u003c');
+      const agentPayload = {
+        id: agentId,
+        name: typeof agent.name === 'string' ? agent.name : agentId,
+        shortDescription: typeof agent.shortDescription === 'string' ? agent.shortDescription : null,
+        description: typeof agent.description === 'string' ? agent.description : null,
+        examplePhrases: Array.isArray(agent.examplePhrases) ? agent.examplePhrases : [],
+        toolIds: Array.isArray(agent.toolIds) ? agent.toolIds : [],
+        remoteChatEnabled: agent.remoteChatEnabled ?? true,
+        isPublicChat: true,
+      };
+      const serializedAgentPayload = JSON.stringify(agentPayload).replace(/</g, '\\u003c');
+
       // Read the built index.html and inject agent-specific data
       const fs = await import('fs');
       const path = await import('path');
@@ -467,11 +482,8 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
       window.__API_BASE_URL__ = '';
       // API key is stored in sessionStorage by the login page
       // Provide standalone agent config to avoid /agents API calls
-      window.__AGENT_CONFIG__ = {
-        id: '${agentId}',
-        name: '${agent.name?.replace(/'/g, "\\'")}',
-        isPublicChat: true
-      };
+      window.__AGENT_CONFIG__ = ${serializedAgentPayload};
+      window.__PUBLIC_CHAT_CONFIG__ = ${serializedChatConfig};
     </script>
   </body>`;
 
@@ -507,6 +519,9 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
                 // Set flags so the React app knows to render in public chat mode
                 window.__PUBLIC_CHAT_MODE__ = true;
                 window.__AGENT_ID__ = '${agentId}';
+                window.__API_BASE_URL__ = '';
+                window.__AGENT_CONFIG__ = ${serializedAgentPayload};
+                window.__PUBLIC_CHAT_CONFIG__ = ${serializedChatConfig};
               </script>
               <script type="module" src="/src/main.tsx"></script>
             </body>

@@ -19,9 +19,12 @@ interface PersistedStreamSnapshot {
 
 interface PublicChatConfigPayload {
   preferences?: {
+    showBrowserStream?: boolean;
     showDesktopStream?: boolean;
     showTerminalStream?: boolean;
+    hideToolUse?: boolean;
   };
+  customThemeCss?: string | null;
   lastBrowserSnapshot?: PersistedStreamSnapshot | null;
   lastTerminalSnapshot?: PersistedStreamSnapshot | null;
 }
@@ -41,6 +44,7 @@ export function PublicChatPage() {
     browser?: boolean;
     desktop?: boolean;
     terminal?: boolean;
+    hideToolUse?: boolean;
   } | null>(null);
   const [persistedSnapshotConfig, setPersistedSnapshotConfig] =
     useState<PublicChatConfigPayload | null>(null);
@@ -64,16 +68,46 @@ export function PublicChatPage() {
       | undefined;
     if (injectedConfig) {
       setPersistedSnapshotConfig(injectedConfig);
-      const showDesktop = injectedConfig.preferences?.showDesktopStream !== false;
+      const showBrowser =
+        typeof injectedConfig.preferences?.showBrowserStream === 'boolean'
+          ? injectedConfig.preferences.showBrowserStream
+          : injectedConfig.preferences?.showDesktopStream !== false;
       const showTerminal = injectedConfig.preferences?.showTerminalStream !== false;
+      const hideToolUse = injectedConfig.preferences?.hideToolUse === true;
       setStreamPreferencesOverride({
-        browser: showDesktop,
+        browser: showBrowser,
         terminal: showTerminal,
+        hideToolUse,
       });
     } else {
       setStreamPreferencesOverride(null);
     }
   }, []);
+
+  useEffect(() => {
+    const styleId = 'public-chat-custom-theme';
+    const existing = document.getElementById(styleId);
+    if (existing && existing.parentNode) {
+      existing.parentNode.removeChild(existing);
+    }
+
+    const css = persistedSnapshotConfig?.customThemeCss;
+    if (!css || typeof css !== 'string' || css.trim().length === 0) {
+      return;
+    }
+
+    const styleElement = document.createElement('style');
+    styleElement.id = styleId;
+    styleElement.textContent = css;
+    document.head.appendChild(styleElement);
+
+    return () => {
+      if (styleElement.parentNode) {
+        styleElement.parentNode.removeChild(styleElement);
+      }
+    };
+  }, [persistedSnapshotConfig?.customThemeCss]);
+
 
   // Check for API key on mount
   useEffect(() => {
@@ -354,6 +388,7 @@ export function PublicChatPage() {
                   headerVariant="compact"
                   inlineModeOverride={true}
                   streamPreferencesOverride={streamPreferencesOverride ?? undefined}
+                  hideToolEvents={streamPreferencesOverride?.hideToolUse === true}
                   agentConfigOverride={agent}
                 />
               </div>
