@@ -6,7 +6,7 @@ import { Dialog } from './Dialog';
 
 interface ApiKeyLoginDialogProps {
   isOpen: boolean;
-  onSuccess: (apiKey: string) => void;
+  onSuccess: () => void;
 }
 
 export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps) {
@@ -27,19 +27,39 @@ export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps)
       setValidating(true);
       setError(null);
 
-      // Validate API key by making a test request to /chat endpoint
-      const response = await fetch('/chat', {
+      const response = await fetch('/chat/session', {
+        method: 'POST',
         headers: {
-          'x-api-key': trimmedKey,
+          'Content-Type': 'application/json',
         },
+        credentials: 'include',
+        body: JSON.stringify({ apiKey: trimmedKey }),
       });
 
+      let responseBody: any = null;
+      try {
+        responseBody = await response.json();
+      } catch {
+        responseBody = null;
+      }
+
       if (response.ok) {
-        // Valid API key - store and notify parent
-        sessionStorage.setItem('apiKey', trimmedKey);
-        onSuccess(trimmedKey);
+        setApiKey('');
+        onSuccess();
+        return;
+      }
+
+      const messageFromServer =
+        responseBody && typeof responseBody.message === 'string'
+          ? responseBody.message
+          : null;
+
+      if (response.status === 401) {
+        setError(messageFromServer ?? 'Invalid API key. Please check and try again.');
+      } else if (response.status === 400) {
+        setError(messageFromServer ?? 'Please provide a valid API key.');
       } else {
-        setError('Invalid API key. Please check and try again.');
+        setError(messageFromServer ?? 'Unable to create a session. Please try again.');
       }
     } catch (err) {
       console.error('API key validation error:', err);

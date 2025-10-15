@@ -2,6 +2,11 @@ import { NextFunction, Response } from 'express';
 import { container } from 'tsyringe';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import { ApiKeyService } from '../services/auth/api-key-service.js';
+import {
+  PUBLIC_CHAT_SESSION_COOKIE,
+  PUBLIC_CHAT_SESSION_TTL_MS,
+  RemoteAccessService,
+} from '../services/remote/remote-access-service.js';
 import { getResolvedAgentId, SubdomainRequest } from './subdomain-resolver-middleware.js';
 
 /**
@@ -35,6 +40,13 @@ interface CachedAgentConfig {
 
 const agentConfigCache = new Map<string, CachedAgentConfig>();
 const CACHE_TTL_MS = 30 * 1000; // 30 seconds
+
+const PUBLIC_CHAT_COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: true,
+  sameSite: 'strict' as const,
+  path: '/',
+};
 
 /**
  * Get agent config with caching

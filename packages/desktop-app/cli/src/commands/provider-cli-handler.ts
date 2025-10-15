@@ -98,8 +98,8 @@ export class ProviderCliHandler extends BaseCommandHandler {
 
     const providerPriority: string[] =
       this.provider === 'claude'
-        ? ['executive-assistant-default', 'browser-explorer', 'claude-tools-backup']
-        : ['agent-builder', 'codex-tools-backup'];
+        ? ['executive-assistant-default', 'browser-explorer']
+        : ['agent-builder'];
 
     const fallbackOrder = [envPreferred, ...providerPriority, 'agent-builder', 'root-agent'].filter(
       (candidate): candidate is string => Boolean(candidate && candidate.length > 0)

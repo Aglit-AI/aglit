@@ -126,6 +126,19 @@ export interface TunnelStatusEvent {
   timestamp: Date;
 }
 
+export const PUBLIC_CHAT_SESSION_COOKIE = 'aglit_public_chat_session';
+export const PUBLIC_CHAT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const PUBLIC_CHAT_SESSION_MAX_PER_AGENT = 100;
+
+interface PublicChatSession {
+  sessionId: string;
+  agentId: string;
+  apiKey: string;
+  createdAt: number;
+  lastUsedAt: number;
+  expiresAt: number;
+}
+
 export interface AgentRemoteStatus {
   agentId: string;
   isOnline: boolean;
@@ -213,6 +226,8 @@ export class RemoteAccessService extends EventEmitter {
   // OAuth access token for authentication
   private accessToken?: string;
 
+  private publicChatSessions = new Map<string, Map<string, PublicChatSession>>();
+
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     super();
     // Use storage manager for remote access configs
@@ -281,6 +296,136 @@ export class RemoteAccessService extends EventEmitter {
           ? preferences.hideToolUse
           : defaults.hideToolUse,
     };
+  }
+
+  createPublicChatSession(agentId: string, apiKey: string): { sessionId: string; expiresAt: number } {
+    const trimmedAgentId = agentId?.trim();
+    const trimmedApiKey = apiKey?.trim();
+
+    if (!trimmedAgentId) {
+      throw new Error('Agent ID is required to create a public chat session');
+    }
+    if (!trimmedApiKey) {
+      throw new Error('API key is required to create a public chat session');
+    }
+
+    this.pruneExpiredPublicChatSessions(trimmedAgentId);
+
+    const sessionMap = this.getOrCreatePublicChatSessionMap(trimmedAgentId);
+    if (sessionMap.size >= PUBLIC_CHAT_SESSION_MAX_PER_AGENT) {
+      this.evictOldestPublicChatSession(sessionMap);
+    }
+
+    const sessionId = crypto.randomBytes(32).toString('hex');
+    const now = Date.now();
+    const expiresAt = now + PUBLIC_CHAT_SESSION_TTL_MS;
+
+    sessionMap.set(sessionId, {
+      sessionId,
+      agentId: trimmedAgentId,
+      apiKey: trimmedApiKey,
+      createdAt: now,
+      lastUsedAt: now,
+      expiresAt,
+    });
+
+    return { sessionId, expiresAt };
+  }
+
+  validatePublicChatSession(
+    agentId: string,
+    sessionId: string
+  ): { apiKey: string; expiresAt: number } | null {
+    const trimmedAgentId = agentId?.trim();
+    const trimmedSessionId = sessionId?.trim();
+
+    if (!trimmedAgentId || !trimmedSessionId) {
+      return null;
+    }
+
+    const sessionMap = this.publicChatSessions.get(trimmedAgentId);
+    if (!sessionMap) {
+      return null;
+    }
+
+    const session = sessionMap.get(trimmedSessionId);
+    if (!session) {
+      return null;
+    }
+
+    if (session.expiresAt <= Date.now()) {
+      sessionMap.delete(trimmedSessionId);
+      return null;
+    }
+
+    const now = Date.now();
+    session.lastUsedAt = now;
+    session.expiresAt = now + PUBLIC_CHAT_SESSION_TTL_MS;
+    return { apiKey: session.apiKey, expiresAt: session.expiresAt };
+  }
+
+  revokePublicChatSession(agentId: string, sessionId: string): boolean {
+    const trimmedAgentId = agentId?.trim();
+    const trimmedSessionId = sessionId?.trim();
+
+    if (!trimmedAgentId || !trimmedSessionId) {
+      return false;
+    }
+
+    const sessionMap = this.publicChatSessions.get(trimmedAgentId);
+    if (!sessionMap) {
+      return false;
+    }
+
+    return sessionMap.delete(trimmedSessionId);
+  }
+
+  clearPublicChatSessions(agentId: string): void {
+    const trimmedAgentId = agentId?.trim();
+    if (!trimmedAgentId) {
+      return;
+    }
+
+    this.publicChatSessions.delete(trimmedAgentId);
+  }
+
+  private getOrCreatePublicChatSessionMap(agentId: string): Map<string, PublicChatSession> {
+    let sessionMap = this.publicChatSessions.get(agentId);
+    if (!sessionMap) {
+      sessionMap = new Map();
+      this.publicChatSessions.set(agentId, sessionMap);
+    }
+    return sessionMap;
+  }
+
+  private pruneExpiredPublicChatSessions(agentId: string): void {
+    const sessionMap = this.publicChatSessions.get(agentId);
+    if (!sessionMap) {
+      return;
+    }
+
+    const now = Date.now();
+    for (const [sessionId, session] of sessionMap.entries()) {
+      if (session.expiresAt <= now) {
+        sessionMap.delete(sessionId);
+      }
+    }
+  }
+
+  private evictOldestPublicChatSession(sessionMap: Map<string, PublicChatSession>): void {
+    let oldestSessionId: string | null = null;
+    let oldestTimestamp = Number.POSITIVE_INFINITY;
+
+    for (const [sessionId, session] of sessionMap.entries()) {
+      if (session.lastUsedAt < oldestTimestamp) {
+        oldestTimestamp = session.lastUsedAt;
+        oldestSessionId = sessionId;
+      }
+    }
+
+    if (oldestSessionId) {
+      sessionMap.delete(oldestSessionId);
+    }
   }
 
   private normalizeThemeCss(css: unknown): string | null {
@@ -1115,6 +1260,8 @@ export class RemoteAccessService extends EventEmitter {
     }
     const existing = await this.getRemoteAccessMapping(agentId);
     if (existing) {
+      this.clearPublicChatSessions(agentId);
+
       // Attempt to unregister DNS record from Cloudflare if fully removing
       if (removeMapping && existing.subdomainHash) {
         try {

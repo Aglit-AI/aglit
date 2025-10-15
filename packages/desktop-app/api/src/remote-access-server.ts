@@ -15,13 +15,18 @@
  * Does NOT expose any internal routes like /agents, /tasks, /system, etc.
  */
 
+import cookieParser from 'cookie-parser';
 import express, { NextFunction, Response } from 'express';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
-import { RemoteAccessService } from './services/remote/remote-access-service.js';
+import {
+  PUBLIC_CHAT_SESSION_COOKIE,
+  PUBLIC_CHAT_SESSION_TTL_MS,
+  RemoteAccessService,
+} from './services/remote/remote-access-service.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
 
 const extractSessionIdFromSegments = (segments: string[]): string | null => {
@@ -95,6 +100,13 @@ const extractSessionIdFromCandidate = (candidate: unknown): string | null => {
   return null;
 };
 
+const PUBLIC_CHAT_COOKIE_BASE_OPTIONS = {
+  httpOnly: true,
+  secure: true,
+  sameSite: 'strict' as const,
+  path: '/',
+};
+
 export interface RemoteAccessServerConfig {
   port?: number;
   host?: string;
@@ -109,6 +121,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   // Basic middleware
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+  app.use(cookieParser());
 
   // CORS for all remote access endpoints
   app.use((req, res, next) => {
@@ -149,13 +162,27 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       });
     }
 
-    // Extract API key from x-api-key header
-    const apiKey = req.headers['x-api-key'] as string;
+    let apiKey = req.headers['x-api-key'] as string | undefined;
+    let sessionIdFromCookie: string | null = null;
+
+    if (!apiKey) {
+      const cookieSessionId = req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
+      if (typeof cookieSessionId === 'string' && cookieSessionId.trim()) {
+        const session = remoteAccessSvc.validatePublicChatSession(agentId, cookieSessionId.trim());
+        if (session) {
+          apiKey = session.apiKey;
+          sessionIdFromCookie = cookieSessionId.trim();
+          req.headers['x-api-key'] = apiKey;
+        } else {
+          res.clearCookie(PUBLIC_CHAT_SESSION_COOKIE, PUBLIC_CHAT_COOKIE_BASE_OPTIONS);
+        }
+      }
+    }
 
     if (!apiKey) {
       return res.status(401).json({
         error: 'Unauthorized',
-        message: 'API key is required. Please provide an x-api-key header.',
+        message: 'API key is required. Please authenticate via the public chat login.',
       });
     }
 
@@ -164,6 +191,11 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
 
       if (!isValid) {
+        if (sessionIdFromCookie) {
+          remoteAccessSvc.revokePublicChatSession(agentId, sessionIdFromCookie);
+          res.clearCookie(PUBLIC_CHAT_SESSION_COOKIE, PUBLIC_CHAT_COOKIE_BASE_OPTIONS);
+        }
+
         console.log(`❌ [RemoteAccess] Invalid API key for agent: ${agentId}`);
         return res.status(401).json({
           error: 'Unauthorized',
