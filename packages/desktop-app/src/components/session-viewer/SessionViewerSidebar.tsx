@@ -1,12 +1,12 @@
 import type { AgentConfig } from '@aglit-ai/types';
 
 import type { DelegationRecord } from '../../stores/delegationStore';
+import type { MCPTool } from '../../types/toolTypes';
 import type { BuilderHighlight } from '../LiveTestPanel';
 import type { SessionScreenCard } from '../ToolActivityPanel';
-import type { MCPTool } from '../../types/toolTypes';
 
 import { LiveTestPanel } from '../LiveTestPanel';
-import { SessionLiveStreamPreview } from './SessionLiveStreamPreview';
+import { SessionLiveStreamPreview } from './live-stream/SessionLiveStreamPreview';
 
 interface SessionViewerSidebarProps {
   streams: SessionScreenCard[];

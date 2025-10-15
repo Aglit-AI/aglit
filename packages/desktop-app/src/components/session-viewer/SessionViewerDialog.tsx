@@ -25,11 +25,11 @@ import {
 import { dedupeToolExecutions } from '../../utils/toolExecutionUtils';
 import type { BuilderHighlight } from '../LiveTestPanel';
 import { SessionScreenCard, SessionScreenMedia } from '../ToolActivityPanel';
+import { SessionLiveStreamPreview } from './live-stream/SessionLiveStreamPreview';
+import { SessionViewerLiveStreamModal } from './live-stream/SessionViewerLiveStreamModal';
 import { SessionFollowUpPanel } from './SessionFollowUpPanel';
-import { SessionLiveStreamPreview } from './SessionLiveStreamPreview';
 import { SessionViewerExportDialog } from './SessionViewerExportDialog';
 import { SessionViewerHeader } from './SessionViewerHeader';
-import { SessionViewerLiveStreamModal } from './SessionViewerLiveStreamModal';
 import { SessionViewerSidebar } from './SessionViewerSidebar';
 import { SessionTimelineItem, SessionViewerTimeline } from './SessionViewerTimeline';
 

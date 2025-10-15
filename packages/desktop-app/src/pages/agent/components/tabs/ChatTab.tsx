@@ -798,7 +798,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
           <div className="space-y-3">
             <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
               <div className="flex items-start gap-3">
-                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-800/70 dark:text-slate-200">
+                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-100">
                   <Monitor className="h-4 w-4" />
                 </div>
                 <div>
@@ -815,7 +815,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
             </div>
             <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
               <div className="flex items-start gap-3">
-                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-800/70 dark:text-slate-200">
+                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-100">
                   <TerminalSquare className="h-4 w-4" />
                 </div>
                 <div>
@@ -832,7 +832,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
             </div>
             <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
               <div className="flex items-start gap-3">
-                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-800/70 dark:text-slate-200">
+                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-100">
                   <EyeOff className="h-4 w-4" />
                 </div>
                 <div>
@@ -849,7 +849,7 @@ export function ChatTab({ item: agent }: ChatTabProps) {
             </div>
             <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
               <div className="flex items-start gap-3">
-                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-800/70 dark:text-slate-200">
+                <div className="mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-100">
                   <Key className="h-4 w-4" />
                 </div>
                 <div>

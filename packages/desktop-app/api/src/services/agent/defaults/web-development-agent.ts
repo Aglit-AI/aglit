@@ -10,15 +10,12 @@ export const WEB_DEVELOPMENT_AGENT: AgentConfig = {
   examplePhrases: [
     {
       phrase: 'Create a potato themed website and open a browser with it',
-      safeForAutoLaunch: true,
     },
     {
       phrase: 'Create a cat themed website and open a browser with it',
-      safeForAutoLaunch: true,
     },
     {
       phrase: 'Create a labubu themed website and open a browser with it',
-      safeForAutoLaunch: true,
     },
   ],
   systemPrompt:

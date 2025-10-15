@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   AgentConfig,
+  AgentExamplePhrase,
   SessionConversation,
   SessionPausedAction,
   ToolExecutionRecord,
@@ -2109,26 +2110,25 @@ export function AgentSessionDialog({
   const agent =
     agents.find(a => a.id === agentId) ?? agentConfigOverride ?? (globalInjectedAgent as AgentConfig | null);
   const examplePhraseList = useMemo(() => {
-    const phrases =
+    const phraseSources: Array<AgentExamplePhrase | string | null | undefined> =
       agent?.examplePhrases ??
       (Array.isArray(globalInjectedAgent?.examplePhrases)
-        ? globalInjectedAgent.examplePhrases
+        ? (globalInjectedAgent.examplePhrases as Array<
+            AgentExamplePhrase | string | null | undefined
+          >)
         : []);
-    return phrases
-      .map(example => {
-        if (!example) {
+
+    return phraseSources
+      .map(entry => {
+        if (!entry) {
           return null;
         }
-        if (typeof example === 'string') {
-          const trimmed = example.trim();
+        if (typeof entry === 'string') {
+          const trimmed = entry.trim();
           return trimmed || null;
         }
-        if (typeof example === 'object' && 'phrase' in example) {
-          const value = (example as { phrase?: string }).phrase ?? '';
-          const trimmed = value.trim();
-          return trimmed || null;
-        }
-        return null;
+        const value = typeof entry.phrase === 'string' ? entry.phrase.trim() : '';
+        return value || null;
       })
       .filter((entry): entry is string => Boolean(entry));
   }, [agent?.examplePhrases, globalInjectedAgent?.examplePhrases]);

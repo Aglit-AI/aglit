@@ -7,15 +7,12 @@ export const AGENT_EVALUATOR: AgentConfig = {
   examplePhrases: [
     {
       phrase: 'Test the browser-explorer agent with all its example phrases',
-      safeForAutoLaunch: true,
     },
     {
       phrase: 'Run quality tests on the web-development agent and report performance metrics',
-      safeForAutoLaunch: true,
     },
     {
       phrase: 'Evaluate the terminal-explorer agent and submit detailed feedback',
-      safeForAutoLaunch: true,
     },
   ],
   systemPrompt:
