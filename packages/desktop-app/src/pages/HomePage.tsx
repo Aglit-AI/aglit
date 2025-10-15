@@ -193,6 +193,7 @@ const AgentCard = memo(function AgentCard({
 export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const AGENT_BUILDER_ID = 'agent-builder';
   const TOOL_BUILDER_ID = 'tool-builder';
+  const TASK_BUILDER_ID = 'task-builder';
   const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
     { phrase: 'Make a tool that says things out loud' },
     { phrase: 'Make a tool that gets the top 10 stocks today from Yahoo Finance' },
@@ -203,26 +204,111 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     { phrase: 'Create an agent that analyzes code reviews and suggests improvements' },
     { phrase: 'Make an agent that coordinates my daily standup updates' },
   ];
+  const TASK_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
+    {
+      phrase:
+        'Schedule a nightly task at 10PM PST that checks Linear for my open tickets and summarizes what needs attention.',
+    },
+    {
+      phrase: 'Set up a task that watches my inbox and drafts responses for recruiter emails.',
+    },
+  ];
+  const fallbackTaskPhrase = TASK_BUILDER_SAMPLE_PHRASES[0]?.phrase || 'Help me build a task';
 
   const agents = useAgentStore(state => state.agents);
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
   const [currentTime, setCurrentTime] = useState(new Date());
   const [remoteConfigStatus, setRemoteConfigStatus] = useState<Record<string, boolean>>({});
-  const openBuildToolDialog = useCallback(async () => {
+  const taskBuilderAgent = useMemo(
+    () => agents.find(agent => agent.id === TASK_BUILDER_ID),
+    [agents]
+  );
+  const taskBuilderDefaultPhrase = useMemo(() => {
+    const firstPhrase =
+      taskBuilderAgent?.examplePhrases && taskBuilderAgent.examplePhrases.length > 0
+        ? taskBuilderAgent.examplePhrases[0]?.phrase
+        : fallbackTaskPhrase;
+    return firstPhrase || 'Help me build a task';
+  }, [taskBuilderAgent, fallbackTaskPhrase]);
+  const fetchPreferredProvider = useCallback(async (): Promise<'claude' | 'codex'> => {
     try {
-      const resolvedProvider = await fetchPreferredProvider();
-      setSessionProvider(resolvedProvider);
+      const settingsResponse = await api.call<{
+        success: boolean;
+        settings: { llmProvider?: 'anthropic' | 'openai' };
+      }>({
+        method: 'GET',
+        path: '/system/user-settings',
+      });
+
+      if (settingsResponse.success && settingsResponse.settings.llmProvider) {
+        const resolved = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+        if (preferredProviderRef.current !== resolved) {
+          preferredProviderRef.current = resolved;
+          setSessionProvider(resolved);
+        }
+        return resolved;
+      }
+
+      return preferredProviderRef.current;
+    } catch (error) {
+      console.error('❌ [HomePage] Failed to resolve preferred provider:', error);
+      return preferredProviderRef.current;
+    }
+  }, []);
+  const openBuildToolDialog = useCallback(() => {
+    try {
+      const currentProvider = preferredProviderRef.current;
+      setSessionProvider(currentProvider);
       setSessionAgentId(TOOL_BUILDER_ID);
       // Use first sample phrase as default - user can manually click Send to start
       const defaultPhrase = TOOL_BUILDER_SAMPLE_PHRASES[0]?.phrase || 'Build a tool for me';
       setSessionInitialMessage(defaultPhrase);
       setSessionInitialSession(null);
+      setSessionAutoLaunch(false);
       setSessionDialogKey(prev => prev + 1);
       setShowSessionDialog(true);
+      fetchPreferredProvider().catch(error =>
+        console.error('❌ [HomePage] Failed to refresh tool builder provider:', error)
+      );
     } catch (error) {
       console.error('❌ [HomePage] Failed to open tool builder:', error);
     }
-  }, []);
+  }, [fetchPreferredProvider]);
+  const openBuildTaskDialog = useCallback(() => {
+    try {
+      const currentProvider = preferredProviderRef.current;
+      setSessionProvider(currentProvider);
+      setSessionAgentId(TASK_BUILDER_ID);
+      setSessionInitialMessage(taskBuilderDefaultPhrase);
+      setSessionInitialSession(null);
+      setSessionAutoLaunch(false);
+      setSessionDialogKey(prev => prev + 1);
+      setShowSessionDialog(true);
+      fetchPreferredProvider().catch(error =>
+        console.error('❌ [HomePage] Failed to refresh task builder provider:', error)
+      );
+    } catch (error) {
+      console.error('❌ [HomePage] Failed to open task builder:', error);
+    }
+  }, [fetchPreferredProvider, taskBuilderDefaultPhrase]);
+  const openBuildAgentDialog = useCallback(() => {
+    try {
+      const currentProvider = preferredProviderRef.current;
+      setSessionProvider(currentProvider);
+      setSessionAgentId(AGENT_BUILDER_ID);
+      const defaultPhrase = AGENT_BUILDER_SAMPLE_PHRASES[0]?.phrase || 'Build an agent for me';
+      setSessionInitialMessage(defaultPhrase);
+      setSessionInitialSession(null);
+      setSessionAutoLaunch(false);
+      setSessionDialogKey(prev => prev + 1);
+      setShowSessionDialog(true);
+      fetchPreferredProvider().catch(error =>
+        console.error('❌ [HomePage] Failed to refresh agent builder provider:', error)
+      );
+    } catch (error) {
+      console.error('❌ [HomePage] Failed to open agent builder:', error);
+    }
+  }, [fetchPreferredProvider]);
   const [showSessionDialog, setShowSessionDialog] = useState(false);
   const [sessionAgentId, setSessionAgentId] = useState('');
   const [sessionProvider, setSessionProvider] = useState<'claude' | 'codex'>('codex');
@@ -291,55 +377,15 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         return (
           agent.id !== AGENT_BUILDER_ID &&
           agent.id !== TOOL_BUILDER_ID &&
+          agent.id !== TASK_BUILDER_ID &&
           agent.id !== 'root-agent' &&
           agent.id !== 'aglit-ai-developer' &&
           agent.id !== 'browser-profile-builder' &&
-          agent.id !== 'container-profile-builder' &&
-          agent.id !== 'workflow-builder'
+          agent.id !== 'container-profile-builder'
         );
       }),
-    [agents]
+    [agents, TASK_BUILDER_ID]
   );
-
-  // Get the actual agent-builder agent's example phrases
-  const agentBuilderAgent = useMemo(
-    () => agents.find(agent => agent.id === AGENT_BUILDER_ID),
-    [agents]
-  );
-
-  const agentBuilderPhrases = useMemo(
-    () =>
-      agentBuilderAgent?.examplePhrases && agentBuilderAgent.examplePhrases.length > 0
-        ? agentBuilderAgent.examplePhrases
-        : AGENT_BUILDER_SAMPLE_PHRASES,
-    [agentBuilderAgent]
-  );
-
-  const fetchPreferredProvider = useCallback(async (): Promise<'claude' | 'codex'> => {
-    try {
-      const settingsResponse = await api.call<{
-        success: boolean;
-        settings: { llmProvider?: 'anthropic' | 'openai' };
-      }>({
-        method: 'GET',
-        path: '/system/user-settings',
-      });
-
-      if (settingsResponse.success && settingsResponse.settings.llmProvider) {
-        const resolved = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
-        if (preferredProviderRef.current !== resolved) {
-          preferredProviderRef.current = resolved;
-          setSessionProvider(resolved);
-        }
-        return resolved;
-      }
-
-      return preferredProviderRef.current;
-    } catch (error) {
-      console.error('❌ [HomePage] Failed to resolve preferred provider:', error);
-      return preferredProviderRef.current;
-    }
-  }, []);
 
   useEffect(() => {
     void fetchPreferredProvider();
@@ -362,14 +408,14 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   }, [pendingNavigation, consumeNavigation]);
 
   const handleLaunchAgent = useCallback(
-    async (agentId: string, examplePhrase?: AgentExamplePhrase | string) => {
-      try {
-        const phraseObject = normalizeExamplePhrase(examplePhrase);
-        const starterMessage = phraseObject?.phrase || '';
-        const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
+    (agentId: string, examplePhrase?: AgentExamplePhrase | string) => {
+      const phraseObject = normalizeExamplePhrase(examplePhrase);
+      const starterMessage = phraseObject?.phrase || '';
+      const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
 
-        const resolvedProvider = await fetchPreferredProvider();
-        setSessionProvider(resolvedProvider);
+      try {
+        const currentProvider = preferredProviderRef.current;
+        setSessionProvider(currentProvider);
 
         analyticsService.trackEvent('agent_launched', {
           agent_id: agentId,
@@ -384,11 +430,12 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         setSessionAutoLaunch(shouldAutoLaunch);
         setSessionDialogKey(prev => prev + 1); // Force remount with new key
         setShowSessionDialog(true);
+
+        fetchPreferredProvider().catch(error =>
+          console.error('❌ [HomePage] Failed to refresh session provider:', error)
+        );
       } catch (error) {
         console.error('❌ [HomePage] Failed to open session dialog:', error);
-        const phraseObject = normalizeExamplePhrase(examplePhrase);
-        const starterMessage = phraseObject?.phrase || '';
-        const shouldAutoLaunch = Boolean(phraseObject?.safeForAutoLaunch && starterMessage);
         setSessionAgentId(agentId);
         setSessionInitialSession(null);
         setSessionInitialMessage(starterMessage);
@@ -401,9 +448,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   );
 
   const handlePhraseClick = useCallback(
-    async (agentId: string, phrase: AgentExamplePhrase) => {
+    (agentId: string, phrase: AgentExamplePhrase) => {
       try {
-        await handleLaunchAgent(agentId, phrase);
+        handleLaunchAgent(agentId, phrase);
       } catch (error) {
         console.error('Failed to handle phrase click:', error);
       }
@@ -531,25 +578,20 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               >
                 <button
                   type="button"
-                  onClick={async () => {
-                    try {
-                      const resolvedProvider = await fetchPreferredProvider();
-                      setSessionProvider(resolvedProvider);
-                      setSessionAgentId(AGENT_BUILDER_ID);
-                      // Use first sample phrase as default - user can manually click Send to start
-                      const defaultPhrase =
-                        AGENT_BUILDER_SAMPLE_PHRASES[0]?.phrase || 'Build an agent for me';
-                      setSessionInitialMessage(defaultPhrase);
-                      setSessionDialogKey(prev => prev + 1);
-                      setShowSessionDialog(true);
-                    } catch (error) {
-                      console.error('❌ [HomePage] Failed to open agent builder:', error);
-                    }
-                  }}
+                  onClick={openBuildAgentDialog}
                   className="group relative inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 text-sm font-bold text-white shadow-[0_0_60px_rgba(59,130,246,0.6)] hover:shadow-[0_0_100px_rgba(59,130,246,1)] hover:scale-110 transition-all duration-500"
                 >
                   <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-700" />
                   <span className="tracking-wide">Build an Agent</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={openBuildTaskDialog}
+                  className="group relative inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-50 via-blue-50 to-cyan-50 dark:from-sky-900/40 dark:via-blue-900/40 dark:to-cyan-900/40 border border-sky-300/70 dark:border-sky-600/50 px-6 py-3 text-sm font-bold text-sky-700 dark:text-sky-300 shadow-[0_0_40px_rgba(56,189,248,0.25)] hover:from-sky-100 hover:via-blue-100 hover:to-cyan-100 dark:hover:from-sky-800/50 dark:hover:via-blue-800/50 dark:hover:to-cyan-800/50 hover:border-sky-300 hover:shadow-[0_0_70px_rgba(56,189,248,0.35)] hover:scale-110 transition-all duration-500"
+                >
+                  <Sparkles className="h-4 w-4 text-sky-600 dark:text-sky-200 group-hover:rotate-[360deg] transition-all duration-700" />
+                  <span className="tracking-wide">Build a Task</span>
                 </button>
 
                 <button
@@ -560,19 +602,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-700" />
                   <span className="tracking-wide">Build a Tool</span>
                 </button>
-              </div>
-
-              <div
-                className="mx-auto mt-5 w-full opacity-0 animate-fade-in-up"
-                style={{ animationDelay: '1.1s' }}
-              >
-                <ExamplePhraseCarousel
-                  phrases={agentBuilderPhrases}
-                  agentId={AGENT_BUILDER_ID}
-                  agentName="Agent Builder"
-                  onPhraseClick={handlePhraseClick}
-                  variant="hero"
-                />
               </div>
             </div>
           </div>
