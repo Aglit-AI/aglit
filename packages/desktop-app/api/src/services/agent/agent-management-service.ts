@@ -46,7 +46,7 @@ import { CHAT_BUILDER_AGENT } from './system/chat-builder-agent';
 import { CONTAINER_PROFILE_BUILDER_AGENT } from './system/container-profile-builder-agent';
 import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
 import { TOOL_BUILDER } from './system/tool-builder-agent';
-import { WORKFLOW_BUILDER_AGENT } from './system/workflow-builder-agent';
+import { TASK_BUILDER_AGENT } from './system/task-builder-agent';
 
 const DEFAULT_AGENTS: AgentConfig[] = [
   AGENT_BUILDER,
@@ -56,7 +56,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
   BROWSER_PROFILE_BUILDER_AGENT,
   TOOL_BUILDER,
   CHAT_BUILDER_AGENT,
-  WORKFLOW_BUILDER_AGENT,
+  TASK_BUILDER_AGENT,
   CONTAINER_PROFILE_BUILDER_AGENT,
   ROOT_AGENT,
   EXECUTIVE_ASSISTANT,

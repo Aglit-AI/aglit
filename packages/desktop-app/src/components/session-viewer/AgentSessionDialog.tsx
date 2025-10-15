@@ -2096,25 +2096,55 @@ export function AgentSessionDialog({
 
   const { info, error: showError } = useToast();
   const agents = useAgentStore(state => state.agents);
-  const agent = agents.find(a => a.id === agentId) ?? agentConfigOverride ?? null;
-  const examplePhraseList = useMemo(() => {
+  const globalInjectedAgent = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+    const payload = (window as any).__AGENT_CONFIG__;
+    if (payload && typeof payload === 'object') {
+      return payload as Partial<AgentConfig>;
+    }
+    return null;
+  }, []);
+  const agent =
+    agents.find(a => a.id === agentId) ?? agentConfigOverride ?? (globalInjectedAgent as AgentConfig | null);
+  const examplePhraseEntries = useMemo(() => {
     const phrases =
-      (agent?.examplePhrases as Array<string | { phrase?: string | null } | null | undefined>) ??
-      [];
+      agent?.examplePhrases ??
+      (Array.isArray(globalInjectedAgent?.examplePhrases)
+        ? globalInjectedAgent.examplePhrases
+        : []);
     return phrases
       .map(example => {
-        if (!example) return '';
+        if (!example) {
+          return null;
+        }
         if (typeof example === 'string') {
-          return example.trim();
+          const trimmed = example.trim();
+          return trimmed ? { phrase: trimmed, safeForAutoLaunch: false } : null;
         }
         if (typeof example === 'object' && 'phrase' in example) {
-          const value = (example as { phrase?: string }).phrase ?? '';
-          return value.trim();
+          const value = (example as { phrase?: string; safeForAutoLaunch?: boolean }).phrase ?? '';
+          const trimmed = value.trim();
+          if (!trimmed) {
+            return null;
+          }
+          return {
+            phrase: trimmed,
+            safeForAutoLaunch: Boolean(
+              (example as { safeForAutoLaunch?: boolean }).safeForAutoLaunch
+            ),
+          };
         }
-        return '';
+        return null;
       })
-      .filter((value): value is string => Boolean(value));
+      .filter((entry): entry is { phrase: string; safeForAutoLaunch: boolean } => Boolean(entry));
   }, [agent?.examplePhrases]);
+
+  const examplePhraseList = useMemo(
+    () => examplePhraseEntries.map(entry => entry.phrase),
+    [examplePhraseEntries]
+  );
   const isPublicChatMode = useMemo(
     () => typeof window !== 'undefined' && Boolean((window as any).__PUBLIC_CHAT_MODE__),
     []
@@ -5879,11 +5909,19 @@ export function AgentSessionDialog({
         followUpProvider={selectedProvider}
         showUnsafeMessageWarning={showUnsafeMessageWarning}
         examplePhrases={examplePhraseList}
+        examplePhraseEntries={examplePhraseEntries}
         agentSummary={{
-          name: agent?.name ?? agentId,
+          name:
+            (typeof agent?.name === 'string' && agent.name.trim()) ||
+            (typeof globalInjectedAgent?.name === 'string' && globalInjectedAgent.name.trim()) ||
+            agentId,
           shortDescription:
             (typeof agent?.shortDescription === 'string' && agent.shortDescription.trim()) ||
             (typeof agent?.description === 'string' && agent.description.trim()) ||
+            (typeof globalInjectedAgent?.shortDescription === 'string' &&
+              globalInjectedAgent.shortDescription.trim()) ||
+            (typeof globalInjectedAgent?.description === 'string' &&
+              globalInjectedAgent.description.trim()) ||
             null,
         }}
         enhancementSummary={enhancementSummaryData}

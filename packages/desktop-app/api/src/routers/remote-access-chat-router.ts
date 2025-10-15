@@ -445,16 +445,37 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
 
       // Serve the HTML that loads the React app in public chat mode
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+      const agentService = container.resolve<AgentManagementService>('AgentManagementService');
       const chatConfig = await remoteAccessService.getChatConfig(agentId);
+      const fullAgentConfig = await agentService.getAgent(agentId);
       const serializedChatConfig = JSON.stringify(chatConfig ?? null).replace(/</g, '\\u003c');
+      const baseAgent = fullAgentConfig ?? agent;
       const agentPayload = {
         id: agentId,
-        name: typeof agent.name === 'string' ? agent.name : agentId,
-        shortDescription: typeof agent.shortDescription === 'string' ? agent.shortDescription : null,
-        description: typeof agent.description === 'string' ? agent.description : null,
-        examplePhrases: Array.isArray(agent.examplePhrases) ? agent.examplePhrases : [],
-        toolIds: Array.isArray(agent.toolIds) ? agent.toolIds : [],
-        remoteChatEnabled: agent.remoteChatEnabled ?? true,
+        name: typeof baseAgent?.name === 'string' ? baseAgent.name : agentId,
+        shortDescription:
+          typeof baseAgent?.shortDescription === 'string'
+            ? baseAgent.shortDescription
+            : typeof agent.shortDescription === 'string'
+              ? agent.shortDescription
+              : null,
+        description:
+          typeof baseAgent?.description === 'string'
+            ? baseAgent.description
+            : typeof agent.description === 'string'
+              ? agent.description
+              : null,
+        examplePhrases: Array.isArray(baseAgent?.examplePhrases)
+          ? baseAgent.examplePhrases
+          : Array.isArray(agent.examplePhrases)
+            ? agent.examplePhrases
+            : [],
+        toolIds: Array.isArray(baseAgent?.toolIds)
+          ? baseAgent.toolIds
+          : Array.isArray(agent.toolIds)
+            ? agent.toolIds
+            : [],
+        remoteChatEnabled: baseAgent?.remoteChatEnabled ?? agent.remoteChatEnabled ?? true,
         isPublicChat: true,
       };
       const serializedAgentPayload = JSON.stringify(agentPayload).replace(/</g, '\\u003c');

@@ -1113,13 +1113,13 @@ export function SessionViewerTimeline({
           </p>
         )}
         {trimmedExamplePhrases.length > 0 ? (
-          <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+          <div className="mt-3 flex items-center gap-2 overflow-x-auto pb-1 pr-1 [scrollbar-color:#38bdf8_transparent]">
             {trimmedExamplePhrases.map((phrase, index) => (
               <button
                 key={`${phrase}-${index}`}
                 type="button"
                 onClick={() => onExamplePhraseSelect?.(phrase)}
-                className="rounded-full border border-sky-400/40 bg-slate-800/70 px-3 py-1 text-xs font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-700/70"
+                className="flex-shrink-0 rounded-full border border-sky-400/40 bg-slate-800/70 px-3 py-1 text-xs font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-700/70"
               >
                 “{phrase}”
               </button>

@@ -84,26 +84,8 @@ export function TerminalStreamView({
     return classes.join(' ');
   }, [className, isPreview]);
 
-  const previewLines = useMemo(() => {
-    if (!isPreview) {
-      return [];
-    }
-    const lines = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
-    const tail = lines.slice(-12);
-    const MAX_COLUMNS = 72;
-    return tail.map(line => {
-      if (!line) {
-        return ' ';
-      }
-      if (line.length <= MAX_COLUMNS) {
-        return line;
-      }
-      return `${line.slice(0, MAX_COLUMNS - 1)}…`;
-    });
-  }, [content, isPreview]);
-
   useEffect(() => {
-    if (isPreview || !containerRef.current) {
+    if (!containerRef.current) {
       return;
     }
 
@@ -225,10 +207,6 @@ export function TerminalStreamView({
   };
 
   useEffect(() => {
-    if (isPreview) {
-      return;
-    }
-
     const terminal = terminalRef.current;
     if (!terminal) {
       return;
@@ -269,28 +247,6 @@ export function TerminalStreamView({
     },
     []
   );
-
-  if (isPreview) {
-    const previewOuterClasses = [
-      'flex h-full w-full flex-col overflow-hidden rounded-2xl border border-[#2b3034] bg-[#181a1e]',
-      className || '',
-    ]
-      .filter(Boolean)
-      .join(' ');
-
-    return (
-      <div className={previewOuterClasses}>
-        <div className="relative flex-1 overflow-hidden">
-          <div className="absolute inset-y-0 right-0 w-10 pointer-events-none bg-gradient-to-l from-[#17191d] via-[#17191d]/70 to-transparent" />
-          <div className="flex h-full min-h-full w-full items-start justify-start px-4 py-3">
-            <pre className="m-0 h-full w-full overflow-hidden whitespace-pre font-mono text-left text-[11px] leading-[1.35] text-[#dfe1e5]">
-              {previewLines.length > 0 ? previewLines.join('\n') : ' '}
-            </pre>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className={outerClasses}>

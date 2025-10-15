@@ -80,7 +80,7 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
           {videoMedia ? (
             <video
               key={mediaKey}
-              className="w-full rounded-2xl border border-slate-800/70 bg-black object-contain"
+              className="w-full aspect-video rounded-2xl border border-slate-800/70 bg-black object-cover"
               src={videoMedia.src}
               autoPlay
               muted
@@ -93,7 +93,7 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
           ) : isTerminal ? (
             <TerminalStreamView
               content={textMedia ? textMedia.text : ''}
-              className="h-48"
+              className="aspect-video"
               autoScroll={false}
               variant="preview"
               title="Terminal Stream"
@@ -103,7 +103,7 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
               key={mediaKey}
               src={imageMedia.src}
               alt={imageMedia.label ?? 'Browser stream preview'}
-              className="w-full rounded-2xl border border-slate-800/70 bg-slate-950 object-contain"
+              className="w-full aspect-video rounded-2xl border border-slate-800/70 bg-slate-950 object-cover"
             />
           ) : isText ? (
             <div className="h-48 w-full overflow-hidden rounded-2xl border border-[#2b3038] bg-[#1c1f24] p-3 text-left">
