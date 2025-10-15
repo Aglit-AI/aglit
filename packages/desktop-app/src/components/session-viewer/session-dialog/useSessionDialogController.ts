@@ -577,7 +577,6 @@ export function useSessionDialogController({
   const markSessionActive = useSessionStreamingStore(state => state.markActive);
   const markSessionComplete = useSessionStreamingStore(state => state.markComplete);
   const updateLiveStream = useSessionStreamingStore(state => state.updateLiveStream);
-  const clearLiveStream = useSessionStreamingStore(state => state.clearLiveStream);
 
   const streamPreferences = useMemo<StreamPreferences>(() => {
     const defaults: StreamPreferences = { browser: true, desktop: false, terminal: true };
@@ -794,7 +793,6 @@ export function useSessionDialogController({
 
       if (event.type === 'browser_stream_begin') {
         const streamId = getBrowserStreamId(trackedSessionId);
-        clearLiveStream(trackedSessionId);
         updateLiveStream(trackedSessionId, {
           streamId,
           title: BROWSER_STREAM_DEFAULT_LABEL,
@@ -1027,14 +1025,7 @@ export function useSessionDialogController({
         });
       }
     },
-    [
-      clearLiveStream,
-      hideToolEvents,
-      markSessionActive,
-      streamPreferences.terminal,
-      updateLiveStream,
-      updateSessionMessages,
-    ]
+    [hideToolEvents, markSessionActive, streamPreferences.terminal, updateLiveStream, updateSessionMessages]
   );
 
   const handleStream = useCallback(
