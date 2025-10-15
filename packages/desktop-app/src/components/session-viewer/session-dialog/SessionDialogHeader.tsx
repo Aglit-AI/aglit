@@ -1,5 +1,6 @@
-import { Bot, Video, X } from 'lucide-react';
+import { Bot, Download } from 'lucide-react';
 
+import { GradientButton } from '../../GradientButton';
 import type { SessionAgentSummary } from './types';
 
 type SessionDialogHeaderProps = {
@@ -8,7 +9,10 @@ type SessionDialogHeaderProps = {
   allowSessionActions: boolean;
   publishLoading: boolean;
   onPublish: () => void;
-  onClose: () => void;
+  onAgentClick?: () => void;
+  onDownload?: () => void;
+  canDownload?: boolean;
+  metadataTooltip?: string | null;
 };
 
 export function SessionDialogHeader({
@@ -17,52 +21,76 @@ export function SessionDialogHeader({
   allowSessionActions,
   publishLoading,
   onPublish,
-  onClose,
+  onAgentClick,
+  onDownload,
+  canDownload = true,
+  metadataTooltip = null,
 }: SessionDialogHeaderProps) {
   const avatarSrc = agent?.picture || null;
+  const agentDisplayName = agent?.name ?? agentId;
 
   return (
-    <header className="flex items-center justify-between gap-4 border-b border-slate-800 px-6 py-4">
-      <div className="flex items-center gap-3">
-        {avatarSrc ? (
-          <img
-            src={avatarSrc}
-            alt={agent?.name ?? agentId}
-            className="h-10 w-10 rounded-full border border-slate-500/40 object-cover"
-          />
-        ) : (
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-sky-500/20 text-sky-200">
-            <Bot className="h-5 w-5" />
+    <header className="border-b border-slate-800/60 bg-slate-900/70 px-6 py-4">
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          {avatarSrc ? (
+            <img
+              src={avatarSrc}
+              alt={agentDisplayName}
+              className="h-12 w-12 rounded-2xl border border-slate-500/30 object-cover shadow-[0_0_35px_rgba(14,165,233,0.25)]"
+            />
+          ) : (
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-sky-400/40 bg-sky-500/15 text-sky-200">
+              <Bot className="h-5 w-5" />
+            </div>
+          )}
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-2">
+              {onAgentClick ? (
+                <button
+                  type="button"
+                  onClick={onAgentClick}
+                  className="truncate text-left text-xl font-semibold text-sky-100 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400/60"
+                  title={metadataTooltip ?? undefined}
+                >
+                  {agentDisplayName}
+                </button>
+              ) : (
+                <span
+                  className="truncate text-left text-xl font-semibold text-sky-100"
+                  title={metadataTooltip ?? undefined}
+                >
+                  {agentDisplayName}
+                </span>
+              )}
+              {onDownload ? (
+                <button
+                  type="button"
+                  onClick={onDownload}
+                  disabled={!canDownload}
+                  className="inline-flex items-center justify-center text-slate-300 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  title={metadataTooltip ?? 'Download session transcript'}
+                >
+                  <Download className="h-4 w-4" />
+                </button>
+              ) : null}
+            </div>
+            <p className="truncate text-xs text-slate-400">
+              {agent?.shortDescription || agent?.description || 'Interactive session'}
+            </p>
           </div>
-        )}
-        <div className="min-w-0">
-          <h2 className="truncate text-lg font-semibold text-slate-100">
-            {agent?.name ?? agentId}
-          </h2>
-          <p className="truncate text-xs text-slate-400">
-            {agent?.shortDescription || agent?.description || 'Interactive session'}
-          </p>
         </div>
-      </div>
-      <div className="flex items-center gap-2">
+
         {allowSessionActions ? (
-          <button
-            type="button"
+          <GradientButton
             onClick={onPublish}
             disabled={publishLoading}
-            className="inline-flex items-center gap-2 rounded-full border border-sky-400/50 px-4 py-2 text-sm font-medium text-sky-100 transition hover:bg-sky-500/10 disabled:opacity-60"
+            size="md"
+            className="py-2.5 px-5 shadow-[0_0_28px_rgba(59,130,246,0.35)]"
           >
-            <Video className="h-4 w-4" />
-            Publish
-          </button>
+            {publishLoading ? 'Preparing…' : 'Publish'}
+          </GradientButton>
         ) : null}
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-full border border-slate-600/60 p-2 text-slate-200 transition hover:bg-slate-800"
-        >
-          <X className="h-4 w-4" />
-        </button>
       </div>
     </header>
   );

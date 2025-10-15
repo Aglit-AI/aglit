@@ -7,7 +7,7 @@ import type {
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import { Bot, ChevronDown, ChevronUp, MessageCircle, Wrench } from 'lucide-react';
+import { Bot, ChevronDown, ChevronUp, MessageCircle, User, Wrench } from 'lucide-react';
 
 import {
   buildSessionAssetUrl as convertSessionAssetUri,
@@ -508,46 +508,47 @@ const MessageItem = memo(
     const collapseButtonLabel = isCollapsed ? 'Expand' : 'Collapse';
     const showGradientOverlay = isCollapsed && shouldCollapseAssistant;
 
+    const containerClass =
+      isAssistantMessage || isSystemMessage ? 'flex justify-start px-1 sm:px-3' : 'flex justify-end px-1 sm:px-3';
+    const bubbleClass = isAssistantMessage
+      ? 'w-full rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 pb-6 pt-4'
+      : 'max-w-[640px] rounded-3xl border border-sky-500/25 bg-sky-500/10 px-4 py-4';
+
+    const iconNode = isAssistantMessage ? (
+      <Bot size={16} className="text-sky-300" />
+    ) : isUserMessage ? (
+      <User size={16} className="text-sky-200" />
+    ) : (
+      <MessageCircle size={16} className="text-slate-400" />
+    );
+
+    const labelText = isAssistantMessage ? session.agentName : 'You';
+
     return (
-      <div className={isUserMessage || isSystemMessage ? 'flex justify-end' : 'flex justify-start'}>
-        <div
-          className={`w-2/3 p-4 rounded-lg ${
-            isUserMessage
-              ? 'bg-blue-500/10 border border-blue-500/20'
-              : isAssistantMessage
-                ? 'bg-emerald-500/10 border border-emerald-500/20'
-                : 'bg-slate-800/30 border border-slate-700/30'
-          }`}
-        >
-          <div className="flex items-center gap-2 mb-2">
-            {isAssistantMessage ? (
-              <Bot size={14} className="text-emerald-400" />
-            ) : (
-              <MessageCircle
-                size={14}
-                className={isUserMessage ? 'text-blue-400' : 'text-slate-400'}
-              />
-            )}
+      <div className={containerClass}>
+        <div className={bubbleClass}>
+          <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-slate-400">
+            {iconNode}
             <span
-              className={`text-xs font-semibold uppercase ${
-                isUserMessage
-                  ? 'text-blue-300'
-                  : isAssistantMessage
-                    ? 'text-emerald-300'
-                    : 'text-slate-300'
-              }`}
+              className={
+                isAssistantMessage
+                  ? 'text-slate-200 font-semibold'
+                  : isUserMessage
+                    ? 'text-sky-100 font-semibold'
+                    : 'text-slate-300 font-semibold'
+              }
             >
-              {isAssistantMessage ? session.agentName : message.role}
+              {labelText}
             </span>
-            <span className="text-xs text-slate-500">{formatTimestamp(message.timestamp)}</span>
+            <span className="text-[11px] text-slate-500">{formatTimestamp(message.timestamp)}</span>
           </div>
 
           <div
-            className={`relative overflow-x-auto ${
+            className={`relative ${
               isCollapsed
-                ? 'max-h-40 overflow-hidden'
+                ? 'max-h-48 overflow-hidden'
                 : shouldScrollUser
-                  ? 'max-h-40 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent'
+                  ? 'max-h-48 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent'
                   : ''
             }`}
             ref={node => {
@@ -560,22 +561,24 @@ const MessageItem = memo(
           >
             <MarkdownRenderer
               content={renderedContent}
-              className="text-sm text-slate-200 prose prose-invert prose-sm max-w-none"
+              className={`prose prose-invert prose-sm max-w-none ${
+                isAssistantMessage ? 'text-slate-100' : 'text-sky-100'
+              }`}
               enableBreaks
             />
             {showGradientOverlay && (
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-slate-900/25 via-slate-900/12 to-transparent" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-slate-900/40 via-slate-900/10 to-transparent" />
             )}
             {shouldScrollUser && hiddenUserLineCount > 0 && (
               <div className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-slate-950/80 via-slate-950/45 to-transparent" />
             )}
           </div>
           {shouldAllowCollapse && !shouldScrollUser && (
-            <div className="flex justify-end mt-2">
+            <div className="mt-2 flex justify-end">
               <button
                 type="button"
                 onClick={() => onToggleMessageCollapsed(messageKey)}
-                className="text-xs text-blue-300 hover:text-blue-200 transition-colors inline-flex items-center gap-1"
+                className="inline-flex items-center gap-1 text-xs text-sky-300 transition-colors hover:text-sky-200"
               >
                 {isCollapsed ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
                 {collapseButtonLabel}
@@ -689,7 +692,8 @@ export function SessionViewerTimeline({
     const isToolExpanded = expandedTools.has(index);
     const isBrowserExecution = isBrowserToolExecution(execution);
     const rawToolName = execution.toolName || 'Unnamed tool';
-    const displayToolName = rawToolName.length > 12 ? `…${rawToolName.slice(-12)}` : rawToolName;
+    const displayToolName =
+      rawToolName.length > 28 ? `${rawToolName.slice(0, 28)}…` : rawToolName;
     const rawArgs = execution.arguments as unknown;
     const hasDetailedArgs = (() => {
       if (rawArgs === null || rawArgs === undefined) {
@@ -846,8 +850,8 @@ export function SessionViewerTimeline({
       ? 'border-red-500/40 bg-red-500/15'
       : 'border-slate-700/40 bg-slate-900/40';
     return (
-      <div className="flex justify-start">
-        <div className="w-2/3 rounded-xl border border-slate-700/60 bg-slate-800/60 p-4 shadow-lg">
+      <div className="flex justify-start px-1 sm:px-3">
+        <div className="w-full max-w-[640px] rounded-3xl border border-slate-700/60 bg-slate-800/60 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.35)]">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
             <Wrench size={12} className="text-slate-200" />
             <span className="font-semibold text-slate-200" title={rawToolName}>
@@ -1102,11 +1106,11 @@ export function SessionViewerTimeline({
       .slice(0, 3);
 
     return (
-      <div className="flex flex-col items-center justify-center gap-3 py-12 px-6 text-center text-slate-300">
-        <MessageCircle size={48} className="mx-auto mb-2 opacity-60 text-sky-300" />
-        <h3 className="text-base sm:text-lg font-semibold text-white">{displayName}</h3>
+      <div className="flex h-full min-h-[360px] flex-col items-center justify-center gap-4 px-6 text-center text-slate-300">
+        <MessageCircle size={48} className="mx-auto mb-3 text-sky-300/80" />
+        <h3 className="text-lg font-semibold text-white">{displayName}</h3>
         {trimmedDescription ? (
-          <p className="max-w-2xl text-sm sm:text-[0.95rem] text-slate-300/80">
+          <p className="max-w-2xl text-sm sm:text-base text-slate-300/85">
             {trimmedDescription}
           </p>
         ) : (
@@ -1115,13 +1119,13 @@ export function SessionViewerTimeline({
           </p>
         )}
         {showExampleChipsInEmptyState && trimmedExamplePhrases.length > 0 ? (
-          <div className="mt-3 flex items-center gap-2 overflow-x-auto pb-1 pr-1 [scrollbar-color:#38bdf8_transparent]">
+          <div className="mt-4 w-full max-w-[520px] space-y-2 px-4 sm:px-0">
             {trimmedExamplePhrases.map((phrase, index) => (
               <button
                 key={`${phrase}-${index}`}
                 type="button"
                 onClick={() => onExamplePhraseSelect?.(phrase)}
-                className="flex-shrink-0 rounded-full border border-sky-400/40 bg-slate-800/70 px-3 py-1 text-xs font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-700/70"
+                className="w-full rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-left text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80"
               >
                 “{phrase}”
               </button>

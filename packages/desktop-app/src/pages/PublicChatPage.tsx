@@ -385,7 +385,7 @@ export function PublicChatPage() {
 
   // Render the session dialog in always-open mode, full screen
   return (
-    <div className="safe-area-container w-full overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950">
+    <div className="safe-area-container w-full overflow-x-hidden bg-gradient-to-br from-slate-900 via-slate-850 to-slate-950">
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
 
       {isAuthenticated && agent && agentId ? (
@@ -413,7 +413,7 @@ export function PublicChatPage() {
               hasLiveStreams
                 ? 'opacity-100 translate-y-0'
                 : 'opacity-0 translate-y-4 pointer-events-none select-none'
-            }`}
+            } px-3 sm:px-0`}
           >
             <div className="mx-auto flex w-full max-w-4xl flex-wrap justify-center gap-3 sm:grid sm:grid-cols-2">
               {displayedStreams.map(stream => (
@@ -422,23 +422,19 @@ export function PublicChatPage() {
             </div>
           </div>
 
-          <div
-            className={`flex min-h-0 flex-1 items-stretch justify-center ${
-              hasLiveStreams ? '' : 'mx-auto w-full max-w-6xl'
-            }`}
-          >
+          <div className="flex min-h-0 flex-1 items-stretch justify-center px-3 pt-4 sm:px-4">
             <div
-              className={`relative flex w-full overflow-hidden rounded-[30px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] ${
-                hasLiveStreams ? 'max-w-5xl' : 'max-w-6xl'
+              className={`relative flex w-full overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] ${
+                hasLiveStreams ? 'max-w-5xl' : 'max-w-[clamp(360px,96vw,1120px)]'
               }`}
             >
               <span
                 aria-hidden
-                className="pointer-events-none absolute -inset-[12px] rounded-[40px] bg-gradient-to-r from-blue-600/25 via-cyan-500/25 to-sky-500/25 blur-3xl opacity-90"
+                className="pointer-events-none absolute -inset-[10px] rounded-[36px] bg-gradient-to-r from-blue-600/20 via-cyan-500/20 to-sky-500/20 blur-3xl opacity-80"
               />
               <span
                 aria-hidden
-                className="pointer-events-none absolute inset-0 rounded-[30px] shadow-[0_0_120px_rgba(56,189,248,0.55)]"
+                className="pointer-events-none absolute inset-0 rounded-[26px] shadow-[0_0_90px_rgba(56,189,248,0.45)]"
               />
               <div className="relative z-10 flex-1">
                 <SessionDialog
@@ -453,10 +449,13 @@ export function PublicChatPage() {
                   onAutoLaunchComplete={() => {}}
                   shouldPrefillInitialMessage={false}
                   initialSession={null}
-                  allowSessionActions={true}
+                  allowSessionActions={false}
                   streamPreferencesOverride={streamPreferencesOverride ?? undefined}
                   hideToolEvents={streamPreferencesOverride?.hideToolUse === true}
                   agentConfigOverride={agent}
+                  useOverlayChrome
+                  renderInline
+                  allowAgentNavigation={false}
                 />
               </div>
             </div>
