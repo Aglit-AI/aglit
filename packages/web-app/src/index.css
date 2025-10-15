@@ -17,6 +17,7 @@
   --sidebar-shadow: 0 12px 48px -24px rgba(15, 23, 42, 0.85);
   --accent-chip-border: rgba(125, 211, 252, 0.55);
   --accent-chip-text: #0f172a;
+  color-scheme: dark;
 }
 
 .dark {
@@ -26,19 +27,32 @@
   --accent-chip-text: #e0f2fe;
 }
 
+html,
+body {
+  background-color: #020617;
+  background-image: linear-gradient(135deg, #020617 0%, #0f172a 55%, #0a0a0b 100%);
+  background-position: top center;
+  background-repeat: no-repeat;
+  background-size: cover;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: inherit;
+  pointer-events: none;
+}
+
 /* App-specific global styles */
 body {
   margin: 0;
   font-family: 'Sora', 'Manrope', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  /* Ensure background extends into iOS safe areas - matches slate-950 */
-  background-color: #020617;
-}
-
-html {
-  /* Match body background for safe areas - matches slate-950 */
-  background-color: #020617;
 }
 
 /* iOS safe area support - extend backgrounds to fill safe areas */

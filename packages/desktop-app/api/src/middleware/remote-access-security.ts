@@ -1,8 +1,8 @@
 import { NextFunction, Response } from 'express';
 import { container } from 'tsyringe';
-import { getResolvedAgentId, SubdomainRequest } from './subdomain-resolver.js';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import { ApiKeyService } from '../services/auth/api-key-service.js';
+import { getResolvedAgentId, SubdomainRequest } from './subdomain-resolver-middleware.js';
 
 /**
  * Security options for remote access endpoints
