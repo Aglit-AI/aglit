@@ -1529,32 +1529,6 @@ export function SessionViewerDialog({
                 />
               </div>
             ) : null}
-            {session ? (
-              <div className="flex-1 min-h-0 flex flex-col">
-                <SessionViewerTimeline
-                  items={filteredTimeline}
-                  session={sessionForDisplay ?? session}
-                  latestAssistantMessage={latestAssistantMessage}
-                  collapsedMessages={collapsedMessages}
-                  onToggleMessageCollapsed={toggleMessageCollapsed}
-                  expandedTools={expandedTools}
-                  expandedArgs={expandedArgs}
-                  onToggleToolExpanded={toggleToolExpanded}
-                  onToggleArgsExpanded={toggleArgsExpanded}
-                  pendingToolApproval={pendingToolApproval}
-                  onApproveTool={onApproveTool}
-                  onRejectTool={onRejectTool}
-                  formatTimestamp={formatTimestamp}
-                  isStreaming={isStreaming}
-                  agentName={
-                    agentSummary?.name ?? sessionForDisplay?.agentName ?? session?.agentName
-                  }
-                  agentShortDescription={agentSummary?.shortDescription ?? null}
-                  examplePhrases={examplePhrases}
-                  onExamplePhraseSelect={handleExamplePhraseSelect}
-                />
-              </div>
-            ) : null}
           </div>
 
           {onSendFollowUp && onFollowUpMessageChange ? (
