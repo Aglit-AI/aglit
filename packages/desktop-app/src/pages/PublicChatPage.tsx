@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AgentConfig } from '@aglit-ai/types';
 
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
-import { SessionDialog } from '../components/session-viewer/SessionDialog';
+import { SessionDialog } from '../components/session-viewer/session-dialog/SessionDialog';
 import api from '../hooks/api';
 import { type LiveStreamEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
 

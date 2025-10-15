@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  SessionConversation,
   TerminalSecuritySettings as ContainerSecuritySettings,
+  SessionConversation,
 } from '@aglit-ai/types';
 import { Copy, History, Info, RotateCcw, Shield, Terminal, Trash2 } from 'lucide-react';
 
@@ -16,14 +16,14 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
-import { SessionDialog } from '../../components/session-viewer/SessionDialog';
+import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
+import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
+import { createBuildAction } from '../../utils/buildAction';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
-import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
-import { createBuildAction } from '../../utils/buildAction';
 
 // Container Profile interface extending BaseListItem
 interface ContainerProfile extends BaseListItem {
@@ -1052,7 +1052,7 @@ export function ContainersPage() {
               ? [
                   {
                     id: 'clone-container-profile',
-                    icon: <Copy size={14} />, 
+                    icon: <Copy size={14} />,
                     onClick: () => {
                       void handleCloneProfile();
                     },

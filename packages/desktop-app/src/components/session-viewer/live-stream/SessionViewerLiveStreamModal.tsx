@@ -5,8 +5,8 @@ import { Globe } from 'lucide-react';
 import { usePageStore } from '../../../stores/pageStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { Dialog } from '../../Dialog';
-import { TerminalStreamView } from '../../terminal/TerminalStreamView';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
+import { TerminalStreamView } from './TerminalStreamView';
 
 interface SessionViewerLiveStreamModalProps {
   isOpen: boolean;

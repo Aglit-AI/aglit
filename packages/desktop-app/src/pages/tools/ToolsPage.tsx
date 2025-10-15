@@ -24,12 +24,13 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
-import { SessionDialog } from '../../components/session-viewer/SessionDialog';
+import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { TOOL_INTERFACE_REFERENCE } from '../../prompts/toolInterfaceReference';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
+import { createBuildAction } from '../../utils/buildAction';
 import { ToolFeedback } from './ToolFeedback';
 import { ToolProvidersModal } from './ToolProvidersModal';
 import { ToolTestModal } from './ToolTestModal';
@@ -48,7 +49,6 @@ import {
   toolToFormState,
   validateFormState,
 } from './utils';
-import { createBuildAction } from '../../utils/buildAction';
 
 type ToolFilter = string;
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';

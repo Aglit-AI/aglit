@@ -105,26 +105,26 @@ export class ListMessagesTool extends BaseMessageTool {
         db.pragma('query_only = ON');
 
         const rows = this.fetchMessages(db, effectiveLimit, appleCursorMs, includeOutgoing);
-        const participantsStmt = db.prepare<ParticipantRow>(
+        const participantsStmt = db.prepare(
           `
             SELECT
               h.id AS identifier
             FROM chat_handle_join chj
             JOIN handle h ON h.ROWID = chj.handle_id
-            WHERE chj.chat_id = ?
+            WHERE chj.chat_id = @chatId
           `
         );
 
         const messages = rows.map(row => {
-          const unixMs = this.normalizeAppleTimestamp(row.dateMs, row.date);
-          const deliveredMs = this.normalizeAppleTimestamp(null, row.dateDelivered);
-          const readMs = this.normalizeAppleTimestamp(null, row.dateRead);
+          const unixMs = this.normalizeAppleTimestamp(row.dateMs ?? null, row.date);
+          const deliveredMs = this.normalizeAppleTimestamp(null, row.dateDelivered ?? null);
+          const readMs = this.normalizeAppleTimestamp(null, row.dateRead ?? null);
 
-        const participantRows = participantsStmt.all(row.chatRowId) as ParticipantRow[];
-        const participants = participantRows.map(participant => ({
-          identifier: participant?.identifier ?? null,
-          displayName: participant?.displayName ?? null
-        }));
+          const participantRows = participantsStmt.all({ chatId: row.chatRowId }) as ParticipantRow[];
+          const participants = participantRows.map(participant => ({
+            identifier: participant?.identifier ?? null,
+            displayName: participant?.displayName ?? null
+          }));
 
           const senderIdentifier = row.handleIdentifier ?? null;
           const senderDisplay = senderIdentifier || row.chatDisplayName || row.chatIdentifier || 'Unknown sender';
@@ -278,12 +278,12 @@ export class ListMessagesTool extends BaseMessageTool {
       LIMIT :limit
     `;
 
-    const stmt = db.prepare<MessageRow>(query);
+    const stmt = db.prepare(query);
     const rows = stmt.all({
       limit,
       cursor: appleCursorMs ?? undefined
-    } as any);
-    return rows as MessageRow[];
+    }) as MessageRow[];
+    return rows;
   }
 
   private buildTroubleshootingHint(error: any): string {
@@ -304,8 +304,8 @@ export class ListMessagesTool extends BaseMessageTool {
   }
 
   private columnExists(db: Database.Database, table: string, column: string): boolean {
-    const stmt = db.prepare<{ name: string }>(`PRAGMA table_info(${table})`);
-    const rows = stmt.all();
+    const stmt = db.prepare(`PRAGMA table_info(${table})`);
+    const rows = stmt.all() as Array<{ name?: string }>;
     return rows.some(row => row.name?.toLowerCase() === column.toLowerCase());
   }
 

@@ -8,17 +8,15 @@ import {
   Key,
   MessageCircle,
   Monitor,
-  Palette,
   Share2,
   ShieldCheck,
   Sparkles,
-  TerminalSquare,
+  TerminalSquare
 } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
-import { Dialog } from '../../../../components/Dialog';
 import { GradientButton } from '../../../../components/GradientButton';
-import { SessionDialog } from '../../../../components/session-viewer/SessionDialog';
+import { SessionDialog } from '../../../../components/session-viewer/session-dialog/SessionDialog';
 import { UpgradePlanDialog } from '../../../../components/UpgradePlanDialog';
 import api from '../../../../hooks/api';
 import { type RemoteAccessResult, useDomainSetup } from '../../../../hooks/useDomainSetup';

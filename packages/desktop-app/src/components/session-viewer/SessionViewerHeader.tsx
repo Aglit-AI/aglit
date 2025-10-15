@@ -1,9 +1,8 @@
-import { Fragment, useMemo } from 'react';
+import { useMemo } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
 import { Download } from 'lucide-react';
 
-import { EnhancementSummaryCard } from '../EnhancementSummaryCard';
 import { GradientButton } from '../GradientButton';
 
 interface EnhancementSummary {
@@ -270,20 +269,6 @@ export function SessionViewerHeader({
           <span>{formatTimestamp(session.startTime)}</span>
         </div>
       </div>
-      {enhancementSummary ? (
-        <div className="mt-3">
-          <EnhancementSummaryCard
-            title={enhancementSummary.title ?? 'Enhancing Agent'}
-            name={enhancementSummary.name}
-            version={enhancementSummary.version}
-            description={enhancementSummary.description}
-            updatedAt={enhancementSummary.updatedAt}
-            recentVersion={enhancementSummary.recentVersion}
-            recentUpdateAt={enhancementSummary.recentUpdateAt}
-            className="w-full"
-          />
-        </div>
-      ) : null}
     </div>
   );
 }

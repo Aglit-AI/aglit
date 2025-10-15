@@ -13,10 +13,10 @@ import {
 } from 'recharts';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
-import { GradientButton } from '../../../../components/GradientButton';
 import { Dialog } from '../../../../components/Dialog';
+import { GradientButton } from '../../../../components/GradientButton';
 import { FlexibleTabs } from '../../../../components/layouts/FlexibleTabs';
-import { SessionDialog } from '../../../../components/session-viewer/SessionDialog';
+import { SessionDialog } from '../../../../components/session-viewer/session-dialog/SessionDialog';
 import api from '../../../../hooks/api';
 import { Agent } from '../../../../stores/agentStore';
 import { useSessionNavigationStore } from '../../../../stores/sessionNavigationStore';
