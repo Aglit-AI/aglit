@@ -26,6 +26,7 @@ const DEFAULT_VOICE = 'en-US-male';
 
 let setupPromise: Promise<void> | null = null;
 let pythonEnsurePromise: Promise<boolean> | null = null;
+let backgroundWarmupScheduled = false;
 
 interface PythonCommand {
   executable: string;
@@ -416,4 +417,27 @@ export async function speakAndPlay(options: SpeakOptions): Promise<{ error?: str
   }
 
   return {};
+}
+
+export function warmupPiperEnvironment(): void {
+  if (backgroundWarmupScheduled) {
+    return;
+  }
+
+  backgroundWarmupScheduled = true;
+
+  const kickOff = async () => {
+    try {
+      await ensurePiperEnvironment();
+    } catch (error) {
+      backgroundWarmupScheduled = false;
+      const message =
+        error instanceof Error ? error.message : typeof error === 'string' ? error : 'Unknown error';
+      console.warn(`⚠️ [PiperBridge] Background warmup failed: ${message}`);
+    }
+  };
+
+  setTimeout(() => {
+    void kickOff();
+  }, 0);
 }

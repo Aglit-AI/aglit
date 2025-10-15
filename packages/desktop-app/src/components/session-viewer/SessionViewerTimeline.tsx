@@ -107,6 +107,7 @@ interface SessionViewerTimelineProps {
   agentName?: string | null;
   agentShortDescription?: string | null;
   examplePhrases?: string[];
+  onExamplePhraseSelect?: (phrase: string) => void;
 }
 
 const getToolResultText = (result: any): string | null => {
@@ -642,6 +643,7 @@ export function SessionViewerTimeline({
   agentName,
   agentShortDescription,
   examplePhrases = [],
+  onExamplePhraseSelect,
 }: SessionViewerTimelineProps) {
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const [isAtBottom, setIsAtBottom] = useState(true);
@@ -1113,12 +1115,14 @@ export function SessionViewerTimeline({
         {trimmedExamplePhrases.length > 0 ? (
           <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
             {trimmedExamplePhrases.map((phrase, index) => (
-              <span
+              <button
                 key={`${phrase}-${index}`}
-                className="rounded-full border border-sky-400/40 bg-slate-800/70 px-3 py-1 text-xs font-medium text-sky-200"
+                type="button"
+                onClick={() => onExamplePhraseSelect?.(phrase)}
+                className="rounded-full border border-sky-400/40 bg-slate-800/70 px-3 py-1 text-xs font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-700/70"
               >
                 “{phrase}”
-              </span>
+              </button>
             ))}
           </div>
         ) : null}
