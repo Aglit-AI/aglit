@@ -53,11 +53,11 @@ export function SessionFollowUpPanel({
   layout = 'default',
 }: SessionFollowUpPanelProps) {
   const textareaBaseClasses =
-    'w-full bg-slate-800/35 border border-slate-600/45 rounded-xl text-slate-50 placeholder-slate-300/75 focus:outline-none focus:border-sky-400/60 focus:ring-2 focus:ring-sky-500/20 resize-none shadow-inner transition-colors';
+    'w-full bg-slate-700/40 border border-slate-500/50 rounded-xl text-slate-50 placeholder-slate-200/80 focus:outline-none focus:border-sky-400/70 focus:ring-2 focus:ring-sky-500/30 resize-none shadow-inner transition-colors';
   const textareaSizeClasses =
     layout === 'inline'
-      ? 'min-h-[7.5rem] sm:min-h-[9rem] pl-12 pr-36 pt-4 pb-16'
-      : 'h-20 sm:h-28 pl-12 pr-36 pt-3 pb-14';
+      ? 'min-h-[7.5rem] sm:min-h-[9rem] pl-4 pr-4 pt-4 pb-16'
+      : 'h-20 sm:h-28 pl-4 pr-4 pt-3 pb-14';
 
   if (layout === 'inline') {
     return (
@@ -181,7 +181,7 @@ export function SessionFollowUpPanel({
             </p>
           </div>
         )}
-        <div>
+        <div className="relative">
           <textarea
             value={followUpMessage}
             onChange={event => onMessageChange(event.target.value)}
@@ -195,13 +195,12 @@ export function SessionFollowUpPanel({
             className="hidden"
             accept="*/*"
           />
-        </div>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 -mx-1">
-          <div className="flex items-center gap-2 mx-1">
+
+          <div className="pointer-events-none absolute bottom-4 left-3 flex items-center gap-2">
             <button
               onClick={onAttachmentClick}
               disabled={isSending || isStreaming}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              className="pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               type="button"
               aria-label="Attach file"
               title="Attach file"
@@ -209,11 +208,12 @@ export function SessionFollowUpPanel({
               <Paperclip size={16} />
             </button>
           </div>
-          <div className="flex items-center gap-2 mx-1">
+
+          <div className="pointer-events-none absolute bottom-4 right-3 flex items-center gap-2">
             {onAbort ? (
               <button
                 onClick={onAbort}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
+                className="pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
                 type="button"
                 aria-label="Terminate request"
               >
@@ -224,7 +224,7 @@ export function SessionFollowUpPanel({
                 <button
                   onClick={onMicrophoneClick}
                   disabled={isSending || isStreaming || recordingState === 'processing'}
-                  className={`inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-600/60 transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+                  className={`pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-600/60 transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                     recordingState === 'recording'
                       ? 'bg-red-600 text-white animate-pulse shadow-[0_0_20px_rgba(220,38,38,0.5)]'
                       : 'bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
@@ -238,7 +238,7 @@ export function SessionFollowUpPanel({
                 <button
                   onClick={onSendClick}
                   disabled={followUpDisabled}
-                  className={`inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
+                  className={`pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
                     followUpDisabled
                       ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
                       : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-950 ring-sky-300/60 animate-pulse-glow'
