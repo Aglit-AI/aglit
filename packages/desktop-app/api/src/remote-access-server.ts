@@ -239,6 +239,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         res.set('Access-Control-Allow-Methods', 'GET');
         res.set('Access-Control-Allow-Headers', 'Content-Type, x-api-key');
       },
+      index: false,
     })
   );
 

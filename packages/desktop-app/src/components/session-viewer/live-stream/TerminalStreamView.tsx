@@ -13,6 +13,7 @@ interface TerminalStreamViewProps {
   autoScroll?: boolean;
   variant?: TerminalStreamVariant;
   title?: string;
+  showHeader?: boolean;
 }
 
 const OUTER_BASE_CLASSES =
@@ -53,6 +54,7 @@ export function TerminalStreamView({
   autoScroll = true,
   variant = 'full',
   title = 'Terminal',
+  showHeader = true,
 }: TerminalStreamViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
@@ -64,7 +66,6 @@ export function TerminalStreamView({
   const scrollDisposableRef = useRef<{ dispose: () => void } | null>(null);
 
   const isCompact = variant === 'compact';
-  const showHeader = true;
 
   const outerClasses = useMemo(() => {
     const classes: string[] = [OUTER_BASE_CLASSES];

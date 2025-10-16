@@ -282,6 +282,33 @@ const resolveToolId = (execution: ToolExecutionRecord): string => {
 const isBrowserToolExecution = (execution: ToolExecutionRecord): boolean =>
   resolveToolId(execution).includes('1p_browser_');
 
+const formatToolName = (toolName: string): string => {
+  // Parse tool names like "first-party_terminal_type" or "1p_browser_click"
+  // Format as "Provider: Tool name" (e.g., "Terminal: Type", "Browser: Click")
+
+  const parts = toolName.split('_');
+
+  // Need at least 3 parts: party_provider_tool
+  if (parts.length < 3) {
+    // Fallback to original name if pattern doesn't match
+    return toolName;
+  }
+
+  // Skip the party part (first-party, 1p, etc.) and get provider and tool name
+  const provider = parts[1];
+  const toolParts = parts.slice(2); // Everything after provider
+
+  // Capitalize first letter of provider
+  const formattedProvider = provider.charAt(0).toUpperCase() + provider.slice(1);
+
+  // Capitalize each word in tool name and join with space
+  const formattedTool = toolParts
+    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+
+  return `${formattedProvider}: ${formattedTool}`;
+};
+
 const hasMarkdown = (content: string): boolean => {
   if (typeof content !== 'string') return false;
 
@@ -604,21 +631,24 @@ const MessageItem = memo(
           {isAssistantMessage && tools.length > 0 && (
             <div className="mt-3">
               <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent">
-                {tools.map((tool, toolIdx) => (
-                  <button
-                    key={toolIdx}
-                    onClick={() => onToolBadgeClick?.(tool)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-600/60 bg-slate-800/60 px-2.5 py-1 text-xs text-slate-200 transition-colors hover:border-sky-500/60 hover:bg-slate-700/60 hover:text-sky-200 shrink-0"
-                    title={tool.toolName || 'Tool'}
-                  >
-                    <Wrench size={11} className="text-slate-400" />
-                    <span className="font-medium">
-                      {tool.toolName && tool.toolName.length > 20
-                        ? `${tool.toolName.slice(0, 20)}…`
-                        : tool.toolName || 'Tool'}
-                    </span>
-                  </button>
-                ))}
+                {tools.map((tool, toolIdx) => {
+                  const formattedName = formatToolName(tool.toolName || 'Tool');
+                  return (
+                    <button
+                      key={toolIdx}
+                      onClick={() => onToolBadgeClick?.(tool)}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-600/60 bg-slate-800/60 px-2.5 py-1 text-xs text-slate-200 transition-colors hover:border-sky-500/60 hover:bg-slate-700/60 hover:text-sky-200 shrink-0"
+                      title={tool.toolName || 'Tool'}
+                    >
+                      <Wrench size={11} className="text-slate-400" />
+                      <span className="font-medium">
+                        {formattedName.length > 20
+                          ? `${formattedName.slice(0, 20)}…`
+                          : formattedName}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -718,7 +748,8 @@ export function SessionViewerTimeline({
     const isArgsExpanded = forceExpanded || expandedArgs.has(Number(toolKey));
     const isBrowserExecution = isBrowserToolExecution(execution);
     const rawToolName = execution.toolName || 'Unnamed tool';
-    const displayToolName = rawToolName.length > 28 ? `${rawToolName.slice(0, 28)}…` : rawToolName;
+    const formattedToolName = formatToolName(rawToolName);
+    const displayToolName = formattedToolName.length > 28 ? `${formattedToolName.slice(0, 28)}…` : formattedToolName;
     const rawArgs = execution.arguments as unknown;
     const hasDetailedArgs = (() => {
       if (rawArgs === null || rawArgs === undefined) {
@@ -1029,10 +1060,10 @@ export function SessionViewerTimeline({
                   </button>
                 )}
               </div>
-              <div className={`px-4 py-3 text-sm text-slate-200 ${inDialog ? 'max-h-[60vh] overflow-y-auto' : ''}`}>
+              <div className={`px-4 py-3 text-sm text-slate-200 ${inDialog ? 'max-h-[30vh] overflow-y-auto' : ''}`}>
                 {inDialog && showRawResponse ? (
                   rawExpandedText ? (
-                    <pre className="max-h-[32rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
+                    <pre className="max-h-[16rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
                       {rawExpandedText}
                     </pre>
                   ) : (
@@ -1058,7 +1089,7 @@ export function SessionViewerTimeline({
                         <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
                           Output
                         </div>
-                        <pre className="max-h-[32rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-200">
+                        <pre className="max-h-[16rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-200">
                           {terminalData.output.length > 8000
                             ? `${terminalData.output.slice(0, 8000)}\n\n... (truncated, ${((terminalData.output.length - 8000) / 1024).toFixed(1)}KB more)`
                             : terminalData.output}
@@ -1071,11 +1102,11 @@ export function SessionViewerTimeline({
                     {rejectionMessage ?? 'Tool execution was rejected by the user.'}
                   </span>
                 ) : rawExpandedText ? (
-                  <pre className="max-h-[32rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
+                  <pre className="max-h-[16rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
                     {rawExpandedText}
                   </pre>
                 ) : expandedPlainText ? (
-                  <pre className="max-h-96 overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
+                  <pre className="max-h-48 overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
                     {expandedPlainText}
                   </pre>
                 ) : (
@@ -1161,7 +1192,7 @@ export function SessionViewerTimeline({
                       {expandedToolIndex === toolIdx ? '▼' : '▶'}
                     </span>
                     <span className="text-slate-200 group-hover:text-sky-300 transition-colors text-sm">
-                      {tool.toolName || 'Unnamed tool'}
+                      {formatToolName(tool.toolName || 'Unnamed tool')}
                     </span>
                   </button>
 
@@ -1182,7 +1213,8 @@ export function SessionViewerTimeline({
     const isToolExpanded = expandedTools.has(index);
     const isBrowserExecution = isBrowserToolExecution(execution);
     const rawToolName = execution.toolName || 'Unnamed tool';
-    const displayToolName = rawToolName.length > 28 ? `${rawToolName.slice(0, 28)}…` : rawToolName;
+    const formattedToolName = formatToolName(rawToolName);
+    const displayToolName = formattedToolName.length > 28 ? `${formattedToolName.slice(0, 28)}…` : formattedToolName;
     const rawArgs = execution.arguments as unknown;
     const hasDetailedArgs = (() => {
       if (rawArgs === null || rawArgs === undefined) {
@@ -1526,7 +1558,7 @@ export function SessionViewerTimeline({
                             <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
                               Output
                             </div>
-                            <pre className="max-h-[32rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-200">
+                            <pre className="max-h-[16rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-200">
                               {terminalData.output.length > 8000
                                 ? `${terminalData.output.slice(0, 8000)}\n\n... (truncated, ${((terminalData.output.length - 8000) / 1024).toFixed(1)}KB more)`
                                 : terminalData.output}
@@ -1539,11 +1571,11 @@ export function SessionViewerTimeline({
                         {rejectionMessage ?? 'Tool execution was rejected by the user.'}
                       </span>
                     ) : rawExpandedText ? (
-                      <pre className="max-h-[32rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
+                      <pre className="max-h-[16rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
                         {rawExpandedText}
                       </pre>
                     ) : expandedPlainText ? (
-                      <pre className="max-h-96 overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
+                      <pre className="max-h-48 overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
                         {expandedPlainText}
                       </pre>
                     ) : (
@@ -1556,43 +1588,32 @@ export function SessionViewerTimeline({
                       {browserContentBlock ? (
                         browserContentBlock
                       ) : isTerminalTool && (terminalData.command || terminalData.output) ? (
-                        <div className="overflow-hidden max-h-[120px] relative">
-                          <div
-                            className="origin-top-left"
-                            style={{
-                              transform: 'scale(0.65)',
-                              transformOrigin: 'top left',
-                              width: '153.85%',
-                            }}
-                          >
-                            <div className="space-y-2">
-                              {terminalData.command && (
-                                <div>
-                                  <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
-                                    Input
-                                  </div>
-                                  <pre className="whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-300 border-l-2 border-sky-500/50">
-                                    <span className="text-sky-400">~ </span>
-                                    {terminalData.command.length > 300
-                                      ? `${terminalData.command.slice(0, 300)}...`
-                                      : terminalData.command}
-                                  </pre>
-                                </div>
-                              )}
-                              {terminalData.output && (
-                                <div>
-                                  <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
-                                    Output
-                                  </div>
-                                  <pre className="max-h-[200px] overflow-hidden whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-200">
-                                    {terminalData.output.length > 800
-                                      ? `${terminalData.output.slice(0, 800)}...`
-                                      : terminalData.output}
-                                  </pre>
-                                </div>
-                              )}
+                        <div className="space-y-2">
+                          {terminalData.command && (
+                            <div>
+                              <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
+                                Input
+                              </div>
+                              <pre className="whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-300 border-l-2 border-sky-500/50">
+                                <span className="text-sky-400">~ </span>
+                                {terminalData.command.length > 200
+                                  ? `${terminalData.command.slice(0, 200)}...`
+                                  : terminalData.command}
+                              </pre>
                             </div>
-                          </div>
+                          )}
+                          {terminalData.output && (
+                            <div>
+                              <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
+                                Output
+                              </div>
+                              <pre className="max-h-[200px] overflow-y-auto whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-200">
+                                {terminalData.output.length > 400
+                                  ? `${terminalData.output.slice(0, 400)}...`
+                                  : terminalData.output}
+                              </pre>
+                            </div>
+                          )}
                         </div>
                       ) : resultPreview ? (
                         hasMarkdown(resultPreview) ? (
@@ -1811,7 +1832,7 @@ export function SessionViewerTimeline({
             setSelectedTool(null);
             setShowRawResponse(false);
           }}
-          title={selectedTool.toolName || 'Tool Execution'}
+          title={formatToolName(selectedTool.toolName || 'Tool Execution')}
           maxWidth="3xl"
           showCloseButton={true}
         >

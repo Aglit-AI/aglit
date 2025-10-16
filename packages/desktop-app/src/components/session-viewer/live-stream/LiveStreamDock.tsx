@@ -9,6 +9,8 @@ interface LiveStreamDockProps {
   streams: SessionScreenCard[];
   placement: LiveStreamDockPlacement;
   onOpenStream: (card: SessionScreenCard) => void;
+  onMinimizeStream?: (streamId: string) => void;
+  onCloseStream?: (streamId: string) => void;
   className?: string;
   stickyClassName?: string;
   forceVisible?: boolean;
@@ -20,6 +22,8 @@ export function LiveStreamDock({
   streams,
   placement,
   onOpenStream,
+  onMinimizeStream,
+  onCloseStream,
   className,
   stickyClassName,
   forceVisible = false,
@@ -44,6 +48,8 @@ export function LiveStreamDock({
                   stream={card}
                   appearance="compact"
                   onOpen={() => onOpenStream(card)}
+                  onMinimize={(streamId) => onMinimizeStream?.(streamId || card.streamId || card.id)}
+                  onClose={(streamId) => onCloseStream?.(streamId || card.streamId || card.id)}
                 />
               </div>
             ))}
@@ -69,6 +75,8 @@ export function LiveStreamDock({
             stream={card}
             appearance="compact"
             onOpen={() => onOpenStream(card)}
+            onMinimize={(streamId) => onMinimizeStream?.(streamId || card.streamId || card.id)}
+            onClose={(streamId) => onCloseStream?.(streamId || card.streamId || card.id)}
           />
         ))}
       </div>
