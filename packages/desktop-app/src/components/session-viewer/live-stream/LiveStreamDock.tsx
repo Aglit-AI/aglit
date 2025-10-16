@@ -14,8 +14,7 @@ interface LiveStreamDockProps {
   forceVisible?: boolean;
 }
 
-const mergeClasses = (...classes: (string | undefined)[]) =>
-  classes.filter(Boolean).join(' ');
+const mergeClasses = (...classes: (string | undefined)[]) => classes.filter(Boolean).join(' ');
 
 export function LiveStreamDock({
   streams,
@@ -54,7 +53,7 @@ export function LiveStreamDock({
     );
   }
 
-  const baseSideClasses = forceVisible ? 'flex w-[280px]' : 'hidden shrink-0 lg:flex lg:w-[280px]';
+  const baseSideClasses = forceVisible ? 'flex w-[384px]' : 'hidden shrink-0 lg:flex lg:w-[384px]';
   const outerClassName = mergeClasses(baseSideClasses, className);
   const stickyClasses = mergeClasses(
     'sticky top-6 flex max-h-[calc(100vh-120px)] w-full flex-col gap-3 overflow-y-auto pr-1',

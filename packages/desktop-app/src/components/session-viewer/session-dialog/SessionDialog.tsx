@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AgentConfig, SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
+
 import api from '../../../hooks/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useToast } from '../../../hooks/useToast';
@@ -8,12 +9,12 @@ import { usePageStore } from '../../../stores/pageStore';
 import { dedupeToolExecutions } from '../../../utils/toolExecutionUtils';
 import { Dialog } from '../../Dialog';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
-import { LiveStreamDock } from '../live-stream/LiveStreamDock';
-import { SessionViewerLiveStreamModal } from '../live-stream/SessionViewerLiveStreamModal';
 import { SessionFollowUpPanel } from '../SessionFollowUpPanel';
 import { SessionPublishDialog } from '../SessionPublishDialog';
 import { SessionViewerExportDialog } from '../SessionViewerExportDialog';
-import { SessionViewerTimeline, type SessionTimelineItem } from '../SessionViewerTimeline';
+import { type SessionTimelineItem, SessionViewerTimeline } from '../SessionViewerTimeline';
+import { LiveStreamDock } from '../live-stream/LiveStreamDock';
+import { SessionViewerLiveStreamModal } from '../live-stream/SessionViewerLiveStreamModal';
 import { SessionDialogHeader } from './SessionDialogHeader';
 import { mapLiveStreamEntryToScreenCard } from './streamUtils';
 import type { SessionDialogProps } from './types';
@@ -38,7 +39,10 @@ const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
   }
 };
 
-function buildTimelineItems(session: SessionConversation | null, hideToolEvents: boolean): SessionTimelineItem[] {
+function buildTimelineItems(
+  session: SessionConversation | null,
+  hideToolEvents: boolean
+): SessionTimelineItem[] {
   if (!session) return [];
   const items: SessionTimelineItem[] = [];
 
@@ -52,17 +56,64 @@ function buildTimelineItems(session: SessionConversation | null, hideToolEvents:
   }
 
   if (!hideToolEvents && session.toolExecutions) {
-    const dedupedExecutions = dedupeToolExecutions(session.toolExecutions, session.metadata?.provider);
+    const dedupedExecutions = dedupeToolExecutions(
+      session.toolExecutions,
+      session.metadata?.provider
+    );
     dedupedExecutions.forEach(execution => {
       items.push({ type: 'tool', timestamp: new Date(execution.timestamp), data: execution });
     });
   }
 
   items.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
-  return items;
+
+  // Associate tools with their preceding assistant message
+  const timeline: SessionTimelineItem[] = [];
+  let lastAssistantMessageIndex: number | null = null;
+  const addedToolIds = new Set<string>(); // Track which tools have been added to prevent duplicates
+
+  for (const item of items) {
+    if (item.type === 'message') {
+      timeline.push({ ...item, data: { ...item.data, tools: [] } });
+      if (item.data.role === 'assistant') {
+        lastAssistantMessageIndex = timeline.length - 1;
+      } else {
+        lastAssistantMessageIndex = null; // User messages break the association
+      }
+    } else if (item.type === 'tool') {
+      const execution = item.data as ToolExecutionRecord;
+      const toolId = execution.id || `${execution.toolName}-${execution.timestamp}`;
+
+      // Skip if this tool has already been added to a message
+      if (addedToolIds.has(toolId)) {
+        continue;
+      }
+
+      // Tools requiring approval are shown as standalone cards
+      if (execution.requiresApproval) {
+        timeline.push(item);
+        lastAssistantMessageIndex = null; // Break the association
+      } else if (lastAssistantMessageIndex !== null) {
+        // Attach tool to the last assistant message
+        const messageItem = timeline[lastAssistantMessageIndex];
+        if (!messageItem.data.tools) {
+          messageItem.data.tools = [];
+        }
+        messageItem.data.tools.push(execution);
+        addedToolIds.add(toolId); // Mark this tool as added
+      } else {
+        // No assistant message to attach to, show as standalone
+        timeline.push(item);
+      }
+    }
+  }
+
+  return timeline;
 }
 
-function getLatestAssistantMessage(timeline: SessionTimelineItem[]): SessionConversation['messages'][number] | null {
+function getLatestAssistantMessage(
+  timeline: SessionTimelineItem[]
+): SessionConversation['messages'][number] | null {
   for (let index = timeline.length - 1; index >= 0; index -= 1) {
     const entry = timeline[index];
     if (entry.type === 'message' && entry.data?.role === 'assistant') {
@@ -150,13 +201,8 @@ export function SessionDialog(props: SessionDialogProps) {
   const { error: showError } = useToast();
   const setCurrentView = usePageStore(state => state.setCurrentView);
 
-  const {
-    recordingState,
-    startRecording,
-    stopRecording,
-    setProcessing,
-    setIdle,
-  } = useAudioRecorder();
+  const { recordingState, startRecording, stopRecording, setProcessing, setIdle } =
+    useAudioRecorder();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inlineMode = renderInline || Boolean(props.inlineModeOverride);
@@ -337,11 +383,15 @@ export function SessionDialog(props: SessionDialogProps) {
       provider: providerLabel ?? provider,
       model: modelLabel ?? currentSession.metadata?.model ?? 'default',
       session: currentSession,
-      streamingOutput: streamingOutput && streamingOutput.trim().length > 0 ? streamingOutput : undefined,
+      streamingOutput:
+        streamingOutput && streamingOutput.trim().length > 0 ? streamingOutput : undefined,
     };
   }, [currentSession, providerLabel, provider, modelLabel, streamingOutput]);
 
-  const exportJson = useMemo(() => (exportPayload ? JSON.stringify(exportPayload, null, 2) : null), [exportPayload]);
+  const exportJson = useMemo(
+    () => (exportPayload ? JSON.stringify(exportPayload, null, 2) : null),
+    [exportPayload]
+  );
 
   const handleDownloadExport = useCallback(() => {
     if (!exportJson || !currentSession) {
@@ -485,14 +535,10 @@ export function SessionDialog(props: SessionDialogProps) {
     }
   }, [isOpen]);
 
-  const streamCards = useMemo(
-    () => liveStreams.map(mapLiveStreamEntryToScreenCard),
-    [liveStreams]
-  );
+  const streamCards = useMemo(() => liveStreams.map(mapLiveStreamEntryToScreenCard), [liveStreams]);
   const hasLiveStreams = streamCards.length > 0;
 
-  const showSideLiveStreamDock =
-    renderInline && hasLiveStreams;
+  const showSideLiveStreamDock = renderInline && hasLiveStreams;
   const showFloatingDock = !renderInline && hasLiveStreams;
   const reserveSideSpace = showFloatingDock;
 
@@ -652,29 +698,28 @@ export function SessionDialog(props: SessionDialogProps) {
           ) : null}
         </div>
       </div>
-
     </div>
   );
 
   const floatingDock = showFloatingDock && (
-      <div className="pointer-events-none absolute inset-y-10 right-4 flex items-start justify-end">
-        <div className="pointer-events-auto w-[280px]">
-          <LiveStreamDock
-            streams={streamCards}
-            placement="side"
-            onOpenStream={handleOpenLiveStream}
-            className="w-full"
-            stickyClassName="top-4"
-            forceVisible
-          />
-        </div>
+    <div className="pointer-events-none absolute inset-y-10 right-4 flex items-start justify-end">
+      <div className="pointer-events-auto w-[384px]">
+        <LiveStreamDock
+          streams={streamCards}
+          placement="side"
+          onOpenStream={handleOpenLiveStream}
+          className="w-full"
+          stickyClassName="top-4"
+          forceVisible
+        />
       </div>
-    )
+    </div>
+  );
 
   const dialogContent = (
     <div
       className="relative w-full min-h-0 min-w-0 overflow-visible"
-      style={reserveSideSpace ? { paddingRight: '320px' } : undefined}
+      style={reserveSideSpace ? { paddingRight: '424px' } : undefined}
     >
       {mainPanel}
       {floatingDock}
