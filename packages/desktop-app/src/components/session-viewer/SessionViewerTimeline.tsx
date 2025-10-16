@@ -795,20 +795,22 @@ export function SessionViewerTimeline({
       | Record<string, unknown>
       | undefined;
     const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
-    const terminalPreviewContent = (() => {
-      const source =
-        (expandedPlainText && expandedPlainText.trim().length > 0
-          ? expandedPlainText
-          : rawExpandedText && rawExpandedText.trim().length > 0
-            ? rawExpandedText
-            : resultPreview) || '';
-      if (!source) {
-        return '';
-      }
-      const MAX_TERMINAL_CHARS = 4000;
-      return source.length > MAX_TERMINAL_CHARS
-        ? `${source.slice(0, MAX_TERMINAL_CHARS).trimEnd()}\n…`
-        : source;
+    const toolId = resolveToolId(execution);
+    const isOpenTerminalTool = toolId.includes('open') && toolId.includes('terminal');
+    const isTypeTool = toolId.includes('type');
+
+    // Extract command and output for terminal tools
+    const terminalData = (() => {
+      if (!isTerminalTool) return { command: null, output: null };
+
+      const meta = executionMetadata?.terminal as Record<string, unknown> | undefined;
+      const rawInput = meta?.rawInputDisplay || meta?.rawInput;
+      const rawOutput = meta?.rawOutput || meta?.output;
+
+      return {
+        command: typeof rawInput === 'string' ? rawInput.trim() : null,
+        output: typeof rawOutput === 'string' ? rawOutput.trim() : null,
+      };
     })();
     const isRejected = execution.approvalStatus === 'rejected';
     const rejectionMessage = (() => {
@@ -828,7 +830,12 @@ export function SessionViewerTimeline({
 
     const pendingMatches =
       pendingToolApproval?.id === execution.id && pendingToolApproval?.status === 'pending';
+
+    // Don't show result for open_terminal - the live stream shows the empty terminal
     const hasResult = (() => {
+      if (isOpenTerminalTool) {
+        return false;
+      }
       if (previewContentItems.length > 0) {
         return true;
       }
@@ -1017,15 +1024,26 @@ export function SessionViewerTimeline({
                 </div>
                 <div className="px-4 py-3 text-sm text-slate-200">
                   {isToolExpanded ? (
-                    isTerminalTool && terminalPreviewContent ? (
-                      <div className="overflow-hidden rounded-xl border border-slate-800/70 bg-slate-950/90">
-                        <TerminalStreamView
-                          content={terminalPreviewContent}
-                          className="h-[320px]"
-                          autoScroll={false}
-                          variant="compact"
-                          title="Terminal Stream"
-                        />
+                    isTerminalTool && (terminalData.command || terminalData.output) ? (
+                      <div className="space-y-2">
+                        {terminalData.command && (
+                          <div>
+                            <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">Input</div>
+                            <pre className="whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-300 border-l-2 border-sky-500/50">
+                              <span className="text-sky-400">~ </span>{terminalData.command}
+                            </pre>
+                          </div>
+                        )}
+                        {terminalData.output && (
+                          <div>
+                            <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">Output</div>
+                            <pre className="max-h-[32rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-200">
+                              {terminalData.output.length > 8000
+                                ? `${terminalData.output.slice(0, 8000)}\n\n... (truncated, ${((terminalData.output.length - 8000) / 1024).toFixed(1)}KB more)`
+                                : terminalData.output}
+                            </pre>
+                          </div>
+                        )}
                       </div>
                     ) : isRejected ? (
                       <span className="text-xs text-rose-300">
@@ -1048,15 +1066,20 @@ export function SessionViewerTimeline({
                     <>
                       {browserContentBlock ? (
                         browserContentBlock
-                      ) : isTerminalTool && terminalPreviewContent ? (
-                        <div className="overflow-hidden rounded-xl border border-slate-800/70 bg-slate-950/90">
-                          <TerminalStreamView
-                            content={terminalPreviewContent}
-                            className="h-[200px]"
-                            autoScroll={false}
-                            variant="compact"
-                            title="Terminal Stream"
-                          />
+                      ) : isTerminalTool && (terminalData.command || terminalData.output) ? (
+                        <div className="space-y-2">
+                          {terminalData.command && (
+                            <pre className="whitespace-pre-wrap bg-slate-950/60 p-2 text-[11px] font-mono text-slate-300 border-l-2 border-sky-500/50">
+                              <span className="text-sky-400">~ </span>{terminalData.command.length > 200 ? `${terminalData.command.slice(0, 200)}...` : terminalData.command}
+                            </pre>
+                          )}
+                          {terminalData.output && (
+                            <pre className="max-h-32 overflow-hidden whitespace-pre-wrap bg-slate-950/60 p-2 text-[11px] font-mono text-slate-200">
+                              {terminalData.output.length > 500
+                                ? `${terminalData.output.slice(0, 500)}...`
+                                : terminalData.output}
+                            </pre>
+                          )}
                         </div>
                       ) : resultPreview ? (
                         <MarkdownRenderer

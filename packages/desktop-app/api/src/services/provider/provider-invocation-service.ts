@@ -343,19 +343,31 @@ export class ProviderInvocationService {
       hostEnv.ORIG_HOME = hostHomeDir;
       hostEnv.CODEX_HOME = path.join(hostHomeDir, '.codex');
 
-      try {
-        const sandboxHome = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-codex-home-'));
-        hostEnv.HOME = sandboxHome;
+      const codexUsesSandbox =
+        sanitized.sandboxBehavior === 'sandbox' ||
+        (sanitized.sandboxBehavior === undefined &&
+          commandArgs.some(
+            arg => arg === '--sandbox' || arg === '-s' || arg.startsWith('--sandbox=')
+          ));
 
-        cleanupCallbacks.push(async () => {
-          try {
-            await fs.promises.rm(sandboxHome, { recursive: true, force: true });
-          } catch (error) {
-            console.warn('⚠️ [ProviderInvocationService] Failed to remove Codex sandbox home:', error);
-          }
-        });
-      } catch (error) {
-        console.warn('⚠️ [ProviderInvocationService] Failed to create Codex sandbox home:', error);
+      if (codexUsesSandbox) {
+        try {
+          const sandboxHome = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-codex-home-'));
+          hostEnv.HOME = sandboxHome;
+
+          cleanupCallbacks.push(async () => {
+            try {
+              await fs.promises.rm(sandboxHome, { recursive: true, force: true });
+            } catch (error) {
+              console.warn(
+                '⚠️ [ProviderInvocationService] Failed to remove Codex sandbox home:',
+                error
+              );
+            }
+          });
+        } catch (error) {
+          console.warn('⚠️ [ProviderInvocationService] Failed to create Codex sandbox home:', error);
+        }
       }
     }
 
@@ -508,10 +520,6 @@ export class ProviderInvocationService {
     }
 
     if (provider === 'codex') {
-      if (!hasFlag(['--sandbox', '-s'])) {
-        args.push('--sandbox=read-only');
-      }
-
       const ensureConfigOverride = (key: string, value: string) => {
         const directMatch = args.some(arg => arg.startsWith('--config=') || arg.startsWith('-c='));
         if (directMatch) {
