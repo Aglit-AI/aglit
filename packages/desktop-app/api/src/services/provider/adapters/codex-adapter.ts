@@ -1,16 +1,15 @@
 import { PathManager } from '@aglit-ai/types';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 
 import type { ProviderIdentifier } from '../provider-invocation-service';
 import type {
-  ProviderAdapter,
-  SanitizedArgs,
   CommandSpec,
   ConfigParams,
-  HostConfigParams,
   EnvironmentContext,
+  HostConfigParams,
+  ProviderAdapter,
+  SanitizedArgs,
   StreamEventContext,
   StreamEventResult,
 } from './base-adapter';
@@ -55,6 +54,22 @@ export class CodexAdapter implements ProviderAdapter {
       sanitizedProviderArgs.push(current);
     }
 
+    const hasSandboxFlag = sanitizedProviderArgs.some(arg => {
+      if (arg === '--sandbox' || arg === '-s') {
+        return true;
+      }
+      return arg.startsWith('--sandbox=');
+    });
+    const hasBypassFlag = sanitizedProviderArgs.includes(
+      '--dangerously-bypass-approvals-and-sandbox'
+    );
+    const shouldBypassSandbox = !hasSandboxFlag && !hasBypassFlag;
+
+    // if (shouldBypassSandbox) {
+    //   sanitizedProviderArgs.push('--dangerously-bypass-approvals-and-sandbox');
+    // }
+
+    const sandboxBehavior: 'bypass' | 'sandbox' = hasSandboxFlag ? 'sandbox' : 'bypass';
     const isInteractive = typeof prompt === 'undefined';
     const cliArgs = isInteractive
       ? [...sanitizedProviderArgs]
@@ -73,6 +88,7 @@ export class CodexAdapter implements ProviderAdapter {
       cliArgs,
       isInteractive,
       interactivePreferred: true,
+      sandboxBehavior,
     };
   }
 

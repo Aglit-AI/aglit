@@ -186,7 +186,7 @@ const shouldStreamToolEvent = (
   return true;
 };
 
-const summarizeArguments = (args: unknown): string | null => {
+const summarizeArguments = (args: unknown, toolName?: string): string | null => {
   if (!args) {
     return null;
   }
@@ -208,6 +208,58 @@ const summarizeArguments = (args: unknown): string | null => {
     return segments.length > 0 ? sanitizeOutputText(segments.join('\n')) : null;
   }
   if (typeof args === 'object') {
+    // For terminal type tool, extract the actual text being typed
+    const argsRecord = args as Record<string, unknown>;
+    const isTerminalType = toolName?.toLowerCase().includes('type') ||
+                           toolName?.toLowerCase().includes('terminal');
+
+    if (isTerminalType && typeof argsRecord['text_to_be_typed'] === 'string') {
+      const text = argsRecord['text_to_be_typed'] as string;
+      // Process escape sequences for display
+      const displayText = text
+        .replace(/\\n/g, '\n')
+        .replace(/\\t/g, '\t')
+        .replace(/\\r/g, '\r')
+        .replace(/\\x([0-9a-fA-F]{2})/g, (_: string, hex: string) =>
+          String.fromCharCode(parseInt(hex, 16))
+        )
+        .trimEnd();
+
+      // Only show non-empty commands (filter out simple newlines)
+      if (!displayText.trim()) {
+        return null;
+      }
+
+      // Smart truncation for long commands (especially heredocs)
+      const MAX_COMMAND_CHARS = 1000;
+      const MAX_COMMAND_LINES = 10;
+      const lines = displayText.split('\n');
+
+      if (displayText.length > MAX_COMMAND_CHARS || lines.length > MAX_COMMAND_LINES) {
+        const truncatedLines = lines.slice(0, MAX_COMMAND_LINES);
+        const truncatedText = truncatedLines.join('\n');
+        const remainingLines = lines.length - MAX_COMMAND_LINES;
+        const remainingChars = displayText.length - truncatedText.length;
+
+        if (remainingLines > 0) {
+          const sizeKB = (remainingChars / 1024).toFixed(1);
+          return sanitizeOutputText(
+            `${truncatedText}\n... (${remainingLines} more lines, ${sizeKB}KB truncated)`
+          );
+        }
+
+        // Just truncate by character count if it's a single long line
+        const truncated = displayText.slice(0, MAX_COMMAND_CHARS);
+        const remaining = displayText.length - MAX_COMMAND_CHARS;
+        const sizeKB = (remaining / 1024).toFixed(1);
+        return sanitizeOutputText(
+          `${truncated}... (${sizeKB}KB truncated)`
+        );
+      }
+
+      return sanitizeOutputText(displayText);
+    }
+
     try {
       return sanitizeOutputText(JSON.stringify(args, null, 2));
     } catch {
@@ -346,16 +398,22 @@ const appendToolStreamUpdate = ({
   }
 
   const friendlyName = toolName || 'Tool Execution';
+  const isOpenTerminal = toolName.toLowerCase().includes('open') && toolName.toLowerCase().includes('terminal');
 
   const segments: string[] = [];
   if (phase === 'start') {
-    const summary = summarizeArguments(payload.arguments);
+    // Skip any output for open_terminal - let the terminal appear empty and ready
+    if (canStream && isOpenTerminal) {
+      return null;
+    }
+
+    const summary = summarizeArguments(payload.arguments, toolName);
     if (canStream) {
-      segments.push(
-        summary
-          ? `${ANSI_PROMPT}❯ ${sanitizeOutputText(summary).trimEnd()}${ANSI_RESET}`
-          : `${ANSI_PROMPT}❯ ${friendlyName}${ANSI_RESET}`
-      );
+      // Only add the prompt line if there's actual content to display
+      if (summary) {
+        segments.push(`${ANSI_PROMPT}❯ ${sanitizeOutputText(summary).trimEnd()}${ANSI_RESET}`);
+      }
+      // Skip the "❯ toolName" line for terminal tools with no displayable content
     } else if (summary) {
       const normalized = sanitizeOutputText(summary).trimEnd();
       segments.push(`▶ ${friendlyName}`);
@@ -364,6 +422,11 @@ const appendToolStreamUpdate = ({
       segments.push(`▶ ${friendlyName} started`);
     }
   } else if (phase === 'complete') {
+    // Skip any output for open_terminal completion - keep terminal clean
+    if (canStream && isOpenTerminal) {
+      return null;
+    }
+
     const outputText = result ? extractToolOutputText(result) : null;
     if (canStream) {
       if (outputText && outputText.trim()) {
@@ -378,9 +441,8 @@ const appendToolStreamUpdate = ({
           sanitizeOutputText(outputText).trimEnd()
         );
         segments.push(normalized);
-      } else {
-        segments.push(`${ANSI_DIM}⎯⎯ (no output)${ANSI_RESET}`);
       }
+      // Don't show "(no output)" for commands that legitimately have no output
     } else if (outputText && outputText.trim()) {
       const normalized = sanitizeOutputText(outputText).trimEnd();
       segments.push(`⏹ ${friendlyName} output\n`);

@@ -379,8 +379,6 @@ export function SessionDialog(props: SessionDialogProps) {
     }
   }, [exportJson]);
 
-  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-
   const handleToggleMessageCollapsed = useCallback((key: string) => {
     setCollapsedMessages(prev => ({ ...prev, [key]: !prev[key] }));
   }, []);
@@ -525,14 +523,6 @@ export function SessionDialog(props: SessionDialogProps) {
     }
   }, [activeStreamCard, liveStreams]);
 
-  useEffect(() => {
-    const container = scrollContainerRef.current;
-    if (!container) {
-      return;
-    }
-    container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
-  }, [timelineItems.length, streamingOutput, loading]);
-
   const formatRelativeStreamTime = useCallback((value: number | Date) => {
     const date = typeof value === 'number' ? new Date(value) : value;
     if (Number.isNaN(date.getTime())) {
@@ -607,10 +597,7 @@ export function SessionDialog(props: SessionDialogProps) {
       <div className="flex flex-1 flex-col overflow-hidden">
         <div className="flex flex-1 min-w-0 overflow-hidden">
           <div className="flex flex-1 min-w-0 flex-col">
-            <div
-              ref={scrollContainerRef}
-              className="flex-1 overflow-hidden min-h-[360px] px-1 pb-5 pt-3 sm:px-3 sm:pb-6"
-            >
+            <div className="flex-1 overflow-y-auto min-h-[360px] px-1 pb-5 pt-3 sm:px-3 sm:pb-6">
               <SessionViewerTimeline
                 items={timelineItems}
                 session={sessionForTimeline}
