@@ -41,7 +41,7 @@ export type ContainerRuntime = 'podman' | 'docker';
 
 // Bump this version whenever the container mount/config layout changes so pooled
 // containers are recycled automatically.
-const TERMINAL_CONTAINER_CONFIG_VERSION = '2025-01-17-provider-users';
+const TERMINAL_CONTAINER_CONFIG_VERSION = '2025-02-01-terminal-networking';
 
 const CONTAINER_LABEL_PREFIX = 'aglit.container';
 const CONTAINER_LABEL_AGENT = `${CONTAINER_LABEL_PREFIX}.agent_b64`;
@@ -49,6 +49,7 @@ const CONTAINER_LABEL_CONFIG_VERSION = `${CONTAINER_LABEL_PREFIX}.config_version
 const CONTAINER_LABEL_WORKSPACE = `${CONTAINER_LABEL_PREFIX}.workspace_b64`;
 const CONTAINER_LABEL_SESSIONS_ROOT = `${CONTAINER_LABEL_PREFIX}.sessions_root_b64`;
 const CONTAINER_LABEL_AGENT_VERSION = `${CONTAINER_LABEL_PREFIX}.agent_version_b64`;
+const CONTAINER_LABEL_SECURITY_SIGNATURE = `${CONTAINER_LABEL_PREFIX}.security_signature_b64`;
 
 export interface ContainerUserContext {
   username: string;
@@ -87,6 +88,7 @@ interface AgentContainerRecord {
   containerSessionRoot: string;
   sessionUsers: Map<string, ContainerUserContext>;
   referenceCount: number;
+  securitySignature: string;
 }
 
 export interface ContainerExecutionResult {
@@ -173,6 +175,32 @@ export class PodmanContainerBackend implements ContainerBackend {
     const agentId = agentKey.slice(0, separator);
     const versionKey = agentKey.slice(separator + 2) || 'latest';
     return { agentId, agentVersionKey: versionKey };
+  }
+
+  private buildSecuritySignature(securityOptions?: ContainerSecurityOptions): string {
+    const networkAccess = securityOptions?.networkAccess ?? 'proxy';
+    const portMappings = Array.isArray(securityOptions?.portMappings)
+      ? securityOptions!.portMappings
+          .map(mapping => ({
+            hostPort: Number(mapping.hostPort),
+            containerPort: Number(mapping.containerPort),
+            protocol: (mapping.protocol ?? 'tcp').toLowerCase(),
+          }))
+          .filter(mapping =>
+            Number.isFinite(mapping.hostPort) && Number.isFinite(mapping.containerPort)
+          )
+          .sort((a, b) => {
+            if (a.hostPort !== b.hostPort) {
+              return a.hostPort - b.hostPort;
+            }
+            if (a.containerPort !== b.containerPort) {
+              return a.containerPort - b.containerPort;
+            }
+            return a.protocol.localeCompare(b.protocol);
+          })
+      : [];
+
+    return JSON.stringify({ networkAccess, portMappings });
   }
 
   private determineWorkspaceMount(
@@ -663,28 +691,60 @@ export class PodmanContainerBackend implements ContainerBackend {
   private async ensureAgentContainer(
     agentId: string,
     workingDirectory: string,
+    securityOptions: ContainerSecurityOptions | undefined,
     agentVersion?: string | number | null
   ): Promise<AgentContainerRecord> {
+    const securitySignature = this.buildSecuritySignature(securityOptions);
     const agentKey = this.buildAgentKey(agentId, agentVersion);
     const existing = this.agentContainers.get(agentKey);
-    if (
-      existing &&
-      existing.configVersion === TERMINAL_CONTAINER_CONFIG_VERSION &&
-      (await this.isContainerRunning(existing.containerId))
-    ) {
-      return existing;
-    }
 
     if (existing) {
+      const matchesVersion = existing.configVersion === TERMINAL_CONTAINER_CONFIG_VERSION;
+      const matchesSignature = existing.securitySignature === securitySignature;
+      const running = await this.isContainerRunning(existing.containerId);
+      if (matchesVersion && matchesSignature && running) {
+        return existing;
+      }
+
       await this.destroyAgentContainer(agentId, agentVersion);
+      this.agentContainers.delete(agentKey);
     }
 
-    const adopted = await this.adoptExistingAgentContainer(agentId, workingDirectory, agentVersion);
+    const adopted = await this.adoptExistingAgentContainer(
+      agentId,
+      workingDirectory,
+      agentVersion,
+      securitySignature
+    );
     if (adopted) {
+      this.registerAgentContainer(agentKey, adopted);
       return adopted;
     }
 
-    return this.createAgentContainer(agentId, workingDirectory, agentVersion);
+    const created = await this.createAgentContainer(
+      agentId,
+      workingDirectory,
+      securityOptions,
+      agentVersion ?? null,
+      securitySignature
+    );
+    this.registerAgentContainer(agentKey, created);
+    return created;
+  }
+
+  private registerAgentContainer(agentKey: string, record: AgentContainerRecord): void {
+    this.agentContainers.set(agentKey, record);
+    for (const [existingKey, existingRecord] of this.agentContainers.entries()) {
+      if (existingKey === agentKey) {
+        continue;
+      }
+      if (
+        existingRecord.agentId === record.agentId &&
+        existingRecord.containerId === record.containerId
+      ) {
+        this.agentContainers.delete(existingKey);
+      }
+    }
   }
 
   private sanitizeForName(value: string): string {
@@ -724,7 +784,8 @@ export class PodmanContainerBackend implements ContainerBackend {
   private async adoptExistingAgentContainer(
     agentId: string,
     workingDirectory: string,
-    agentVersion?: string | number | null
+    agentVersion: string | number | null | undefined,
+    desiredSecuritySignature: string
   ): Promise<AgentContainerRecord | null> {
     const shared = resolveSharedCliPaths();
     const { userDataDir } = shared;
@@ -791,6 +852,15 @@ export class PodmanContainerBackend implements ContainerBackend {
             continue;
           }
 
+          const securityLabelEncoded = labels[CONTAINER_LABEL_SECURITY_SIGNATURE] ?? null;
+          const decodedSecuritySignature = securityLabelEncoded
+            ? this.decodeLabelValue(securityLabelEncoded)
+            : null;
+          if (!decodedSecuritySignature || decodedSecuritySignature !== desiredSecuritySignature) {
+            extras.push(name);
+            continue;
+          }
+
           const labelVersionValue = labels[CONTAINER_LABEL_AGENT_VERSION];
           let normalizedDecoded = 'latest';
           if (labelVersionValue) {
@@ -845,19 +915,9 @@ export class PodmanContainerBackend implements ContainerBackend {
             containerSessionRoot,
             sessionUsers: new Map(),
             referenceCount: 0,
+            securitySignature: decodedSecuritySignature,
           };
 
-          const agentKey = this.buildAgentKey(agentId, agentVersion);
-          this.agentContainers.set(agentKey, record);
-          for (const [existingKey, existingRecord] of Array.from(this.agentContainers.entries())) {
-            if (
-              existingKey !== agentKey &&
-              existingRecord.agentId === agentId &&
-              existingRecord.containerId === name
-            ) {
-              this.agentContainers.delete(existingKey);
-            }
-          }
           await this.ensureContainerUserEnvironment(record.containerId, [containerSessionRoot]);
 
           const duplicates = containerNames.filter(candidate => candidate !== name).concat(extras);
@@ -903,7 +963,9 @@ export class PodmanContainerBackend implements ContainerBackend {
   private async createAgentContainer(
     agentId: string,
     workingDirectory: string,
-    agentVersion?: string | number | null
+    securityOptions: ContainerSecurityOptions | undefined,
+    agentVersion: string | number | null | undefined,
+    securitySignature: string
   ): Promise<AgentContainerRecord> {
     const containerId = `agent-${this.sanitizeForName(agentId)}-${randomUUID().slice(0, 8)}`;
 
@@ -1008,13 +1070,38 @@ export class PodmanContainerBackend implements ContainerBackend {
       shellQuote(`${CONTAINER_LABEL_SESSIONS_ROOT}=${sessionsLabelValue}`),
       '--label',
       shellQuote(`${CONTAINER_LABEL_AGENT_VERSION}=${agentVersionLabelValue}`),
-      this.customImage,
+      '--label',
+      shellQuote(
+        `${CONTAINER_LABEL_SECURITY_SIGNATURE}=${this.encodeLabelValue(securitySignature)}`
+      ),
     ];
+
+    const networkAccess = securityOptions?.networkAccess ?? 'proxy';
+    if (networkAccess === 'host') {
+      podmanCommand.push('--network', 'host');
+    } else if (networkAccess === 'none') {
+      podmanCommand.push('--network', 'none');
+    }
+
+    const portMappings = Array.isArray(securityOptions?.portMappings)
+      ? securityOptions!.portMappings
+      : [];
+    for (const mapping of portMappings) {
+      const hostPort = Number(mapping.hostPort);
+      const containerPort = Number(mapping.containerPort);
+      if (!Number.isFinite(hostPort) || !Number.isFinite(containerPort)) {
+        continue;
+      }
+      const protocol = (mapping.protocol ?? 'tcp').toLowerCase() === 'udp' ? '/udp' : '';
+      podmanCommand.push('-p', shellQuote(`${hostPort}:${containerPort}${protocol}`));
+    }
 
     if (codexVendorDir && fs.existsSync(codexVendorDir)) {
       const vendorMount = buildVolumeFlag(codexVendorDir, '/usr/local/vendor', 'ro');
-      podmanCommand.splice(podmanCommand.length - 1, 0, '-v', vendorMount);
+      podmanCommand.push('-v', vendorMount);
     }
+
+    podmanCommand.push(this.customImage);
 
     const runPodman = async () => {
       await execAsync(podmanCommand.join(' '));
@@ -1071,8 +1158,6 @@ export class PodmanContainerBackend implements ContainerBackend {
 
     await this.ensureContainerUserEnvironment(containerId, [containerSessionRoot]);
 
-    const agentKey = this.buildAgentKey(agentId, agentVersion);
-
     const record: AgentContainerRecord = {
       agentId,
       agentVersion,
@@ -1087,9 +1172,10 @@ export class PodmanContainerBackend implements ContainerBackend {
       containerSessionRoot,
       sessionUsers: new Map(),
       referenceCount: 0,
+      securitySignature,
     };
 
-    this.agentContainers.set(agentKey, record);
+    record.securitySignature = securitySignature;
     console.log(
       `🫙 [PodmanBackend] Created agent container ${containerId} for ${agentId} (version ${agentVersionKey})`
     );
@@ -1364,6 +1450,7 @@ export class PodmanContainerBackend implements ContainerBackend {
       const agentContainer = await this.ensureAgentContainer(
         agentId,
         workingDirectory,
+        securityOptions,
         agentVersion
       );
       const containerSession = await this.prepareSessionContext(

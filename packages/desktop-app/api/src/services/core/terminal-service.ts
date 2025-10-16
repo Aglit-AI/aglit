@@ -25,6 +25,8 @@ export interface TerminalSecurityOptions {
   headless?: boolean; // Whether to open a visible terminal window
   autoRunCommand?: string; // Command to run automatically when terminal opens
   profileId?: string; // Terminal profile identifier for security enforcement
+  portMappings?: Array<{ hostPort: number; containerPort: number; protocol?: 'tcp' | 'udp' }>;
+  networkAccess?: 'proxy' | 'host' | 'none';
 }
 
 export interface TerminalSession {
@@ -871,6 +873,26 @@ export class TerminalService {
       mergedEnv.PWD = resolvedWorkingDirectory;
       if (!mergedEnv.PATH && typeof process.env.PATH === 'string') {
         mergedEnv.PATH = process.env.PATH;
+      }
+
+      if (!options.networkAccess) {
+        options.networkAccess = 'proxy';
+      }
+      if (Array.isArray(options.portMappings)) {
+        options.portMappings = options.portMappings
+          .map(mapping => {
+            const hostPort = Number(mapping.hostPort);
+            const containerPort = Number(mapping.containerPort);
+            if (!Number.isFinite(hostPort) || !Number.isFinite(containerPort)) {
+              return null;
+            }
+            const protocol = (mapping.protocol ?? 'tcp').toLowerCase() === 'udp' ? 'udp' : 'tcp';
+            return { hostPort, containerPort, protocol };
+          })
+          .filter(
+            (value): value is { hostPort: number; containerPort: number; protocol: 'tcp' | 'udp' } =>
+              value !== null
+          );
       }
 
       const directoryAllowLists = this.resolveDirectoryAllowLists(

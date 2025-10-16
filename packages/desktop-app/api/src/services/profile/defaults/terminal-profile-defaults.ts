@@ -12,6 +12,8 @@ export interface TerminalSecuritySettingsDefinition {
   timeoutSeconds?: number;
   maxProcesses?: number;
   primaryProvider?: 'claude' | 'codex' | 'default';
+  portMappings?: Array<{ hostPort: number; containerPort: number; protocol?: 'tcp' | 'udp' }>;
+  networkAccess?: 'proxy' | 'host' | 'none';
 }
 
 export interface ManagedTerminalProfileDefinition {
@@ -87,7 +89,7 @@ export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfi
     slug: 'session-sandbox',
     name: 'Session Sandbox',
     description: 'Restricts execution to the current session directory with limited commands.',
-    version: 2, // Updated for isolated workspace support
+    version: 3, // Updated for port mappings and network config
     securitySettings: {
       shell: 'bash',
       executionMode: 'container',
@@ -98,6 +100,13 @@ export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfi
       timeoutSeconds: 600,
       maxProcesses: 5,
       primaryProvider: 'default',
+      portMappings: [
+        { hostPort: 3000, containerPort: 3000 },
+        { hostPort: 5173, containerPort: 5173 },
+        { hostPort: 8000, containerPort: 8000 },
+        { hostPort: 8080, containerPort: 8080 },
+      ],
+      networkAccess: 'proxy',
     },
   },
   {
@@ -106,7 +115,7 @@ export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfi
     name: 'Session Home Read-Only',
     description:
       'Read-only access to the home directory with writes confined to the session workspace.',
-    version: 1,
+    version: 2,
     securitySettings: {
       shell: 'bash',
       executionMode: 'container',
@@ -117,6 +126,13 @@ export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfi
       timeoutSeconds: 600,
       maxProcesses: 5,
       primaryProvider: 'default',
+      portMappings: [
+        { hostPort: 3000, containerPort: 3000 },
+        { hostPort: 5173, containerPort: 5173 },
+        { hostPort: 8000, containerPort: 8000 },
+        { hostPort: 8080, containerPort: 8080 },
+      ],
+      networkAccess: 'proxy',
     },
   },
   {

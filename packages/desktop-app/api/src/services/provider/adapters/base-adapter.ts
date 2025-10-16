@@ -16,38 +16,17 @@ export interface ConfigParams {
   sessionId: string;
   commandPath: string;
   projectPath: string;
-  bridgeEnv?: Record<string, string | undefined>;
+  env?: Record<string, string | undefined>;
 }
 
 export interface HostConfigParams {
   agentId: string;
   sessionId: string;
   sessionPath: string;
-  containerSessionPath: string;
   mcpStandalonePath: string;
-  mcpBridgeEntryPath: string;
   appPath: string;
   hostHomeDir: string;
-  bridgePaths?: {
-    hostBridgeEntryPath: string;
-    hostStandalonePath: string;
-    containerBridgeEntryPath: string;
-    containerStandalonePath: string;
-    containerNodePath?: string;
-  } | null;
-  bridgeEnv?: Record<string, string | undefined>;
-}
-
-export interface ContainerConfigParams {
-  agentId: string;
-  sessionId: string;
-  containerSessionPath: string;
-  bridgeEntryPath: string;
-  bridgeEnv: Record<string, string | undefined>;
-  hostBridgePaths?: {
-    hostBridgeEntryPath: string;
-    hostStandalonePath: string;
-  };
+  env?: Record<string, string | undefined>;
 }
 
 export interface StreamEventContext {
@@ -67,8 +46,7 @@ export interface EnvironmentContext {
   sessionId: string;
   agentId: string;
   workingDirectory: string;
-  useContainer: boolean;
-  containerSessionPath?: string;
+  terminalProfileSummary?: string | null;
 }
 
 /**
@@ -86,11 +64,7 @@ export interface ProviderAdapter {
   /**
    * Get the command specification (executable + args) for running the provider
    */
-  getCommandSpec(
-    useContainer: boolean,
-    nodeExecutable: string,
-    sanitized: SanitizedArgs
-  ): CommandSpec;
+  getCommandSpec(nodeExecutable: string, sanitized: SanitizedArgs): CommandSpec;
 
   /**
    * Build configuration content for the provider
@@ -102,31 +76,6 @@ export interface ProviderAdapter {
    * Write configuration files to host filesystem
    */
   writeConfigToHost(params: HostConfigParams): void;
-
-  /**
-   * Write configuration files to a running container
-   */
-  writeConfigToContainer(
-    runtime: 'podman' | 'docker',
-    containerId: string,
-    params: ContainerConfigParams
-  ): Promise<void>;
-
-  /**
-   * Copy ONLY authentication credentials to container (no config files)
-   * Used for standalone terminal sessions where MCP bridge is not needed
-   */
-  copyCredentials(runtime: 'podman' | 'docker', containerId: string): Promise<void>;
-
-  /**
-   * Setup MCP server configuration in container
-   * Used when provider invocation requires MCP bridge for agent communication
-   */
-  setupMCP(
-    runtime: 'podman' | 'docker',
-    containerId: string,
-    params: ContainerConfigParams
-  ): Promise<void>;
 
   /**
    * Build environment variables specific to this provider

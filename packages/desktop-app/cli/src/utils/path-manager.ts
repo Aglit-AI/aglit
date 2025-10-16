@@ -53,44 +53,6 @@ export class PathManager {
     return 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js';
   }
 
-  static getMCPBridgeEntryPath(): string {
-    const appPath = this.getAppInstallationPath();
-    const workspaceRoot = typeof (SharedPathManager as any).findWorkspaceRoot === 'function'
-      ? (SharedPathManager as any).findWorkspaceRoot()
-      : undefined;
-    const baseCandidates = new Set<string>([
-      appPath,
-      process.cwd(),
-      path.resolve(appPath, '..')
-    ]);
-    if (workspaceRoot) {
-      baseCandidates.add(workspaceRoot);
-    }
-
-    const candidatePaths: string[] = [];
-    for (const base of baseCandidates) {
-      candidatePaths.push(
-        path.join(base, 'packages/desktop-app/api/dist/runtime/mcp-bridge-entry.js'),
-        path.join(base, 'dist/runtime/mcp-bridge-entry.js'),
-        path.join(base, 'node_modules/@aglit-ai/api/dist/runtime/mcp-bridge-entry.js'),
-        path.join(base, 'packages/desktop-app/dist/runtime/mcp-bridge-entry.js')
-      );
-    }
-
-    try {
-      const fs = require('fs');
-      for (const candidatePath of candidatePaths) {
-        if (fs.existsSync(candidatePath)) {
-          return candidatePath;
-        }
-      }
-    } catch {
-      // ignore
-    }
-
-    return candidatePaths[0];
-  }
-
   static getNodeExecutablePath(): string {
     return SharedPathManager.getNodeExecutablePath();
   }

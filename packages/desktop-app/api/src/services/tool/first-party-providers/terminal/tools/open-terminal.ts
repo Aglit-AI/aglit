@@ -83,11 +83,53 @@ export class OpenTerminalTool {
 
       // Create security options from the provided arguments
       // Terminal profile integration would be handled by the terminal service or agent context
-      const securityOptions = {
+      const securityOptions: any = {
         workingDirectory: args.workingDirectory,
         environmentVariables: {},
-        headless: headless
+        headless: headless,
+        profileId: args.terminalProfileId,
       };
+
+      if (args.terminalProfileId) {
+        try {
+          const profile = await this.terminalProfileService.getProfile(args.terminalProfileId);
+          const securitySettings = profile?.settings?.securitySettings;
+          if (securitySettings) {
+            if (securitySettings.executionMode) {
+              securityOptions.executionMode = securitySettings.executionMode;
+            }
+            if (securitySettings.containerRuntime) {
+              securityOptions.containerRuntime = securitySettings.containerRuntime;
+            }
+            if (securitySettings.allowedCommands) {
+              securityOptions.allowedCommands = [...securitySettings.allowedCommands];
+            }
+            if (securitySettings.allowedReadDirectories) {
+              securityOptions.allowedReadDirectories = [...securitySettings.allowedReadDirectories];
+            }
+            if (securitySettings.allowedWriteDirectories) {
+              securityOptions.allowedWriteDirectories = [...securitySettings.allowedWriteDirectories];
+            }
+            if (securitySettings.environmentVariables) {
+              securityOptions.environmentVariables = {
+                ...securitySettings.environmentVariables,
+                ...securityOptions.environmentVariables,
+              };
+            }
+            if (securitySettings.portMappings) {
+              securityOptions.portMappings = [...securitySettings.portMappings];
+            }
+            if (securitySettings.networkAccess) {
+              securityOptions.networkAccess = securitySettings.networkAccess;
+            }
+          }
+        } catch (profileError) {
+          console.warn(
+            `⚠️ [OpenTerminalTool] Failed to load terminal profile ${args.terminalProfileId}:`,
+            profileError
+          );
+        }
+      }
 
       const session = await terminalService.getOrCreateSession(sessionId, securityOptions, context?.agentId);
 

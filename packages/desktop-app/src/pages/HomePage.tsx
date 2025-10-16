@@ -663,19 +663,22 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       <SessionDialog
         key={sessionDialogKey}
         isOpen={showSessionDialog && Boolean(sessionAgentId)}
-        onClose={() => {
-          setShowSessionDialog(false);
-          setSessionInitialMessage('');
-          setSessionAutoLaunch(false);
-          setSessionInitialSession(null);
-        }}
-        agentId={sessionAgentId}
-        provider={sessionProvider}
-        initialMessage={sessionInitialMessage}
-        autoLaunch={sessionAutoLaunch}
-        onAutoLaunchComplete={() => setSessionAutoLaunch(false)}
-        initialSession={sessionInitialSession}
-      />
-    </div>
-  );
+      onClose={() => {
+        setShowSessionDialog(false);
+        setSessionInitialMessage('');
+        setSessionAutoLaunch(false);
+        setSessionInitialSession(null);
+      }}
+      agentId={sessionAgentId}
+      provider={sessionProvider}
+      initialMessage={sessionInitialMessage}
+      autoLaunch={sessionAutoLaunch}
+      onAutoLaunchComplete={() => {
+        setSessionAutoLaunch(false);
+        setSessionInitialMessage('');
+      }}
+      initialSession={sessionInitialSession}
+    />
+  </div>
+);
 }
