@@ -368,8 +368,11 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       });
     }
 
-    const path = req.path;
-    const fullPath = `/provider-invocations/${agentId}${path}`;
+    const path = req.path || '/';
+    const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+    const fullPath = normalizedPath.startsWith('/current')
+      ? `/provider-invocations/${agentId}${normalizedPath.replace('/current', '')}`
+      : `/provider-invocations/${agentId}${normalizedPath}`;
 
     console.log(
       `🔄 [RemoteAccess] Proxying provider invocation for ${agentId}: ${req.method} ${fullPath}`
@@ -377,13 +380,20 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
     try {
       const url = `${MAIN_SERVER_URL}${fullPath}`;
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+        ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
+      };
+
+      const acceptHeader = req.headers['accept'];
+      if (typeof acceptHeader === 'string' && acceptHeader.trim()) {
+        headers.Accept = acceptHeader;
+      }
+
       const response = await fetch(url, {
         method: req.method,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
-          ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
-        },
+        headers,
         body: req.method !== 'GET' && req.method !== 'HEAD' ? JSON.stringify(req.body) : undefined,
       });
 
@@ -684,6 +694,61 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       await handleToolApprovalProxy(req, res, 'reject');
     }
   );
+
+  // Proxy session hydration endpoint with agent context
+  app.get('/remote-session/:sessionId', requireApiKey, async (req: any, res: any) => {
+    const agentId = req.resolvedAgent?.agentId;
+    const { sessionId } = req.params;
+
+    if (!agentId || !sessionId) {
+      return res.status(400).json({
+        success: false,
+        error: 'agentId and sessionId are required',
+      });
+    }
+
+    const targetPath = `/sessions/${encodeURIComponent(sessionId)}?agentId=${encodeURIComponent(
+      agentId
+    )}`;
+    console.log(
+      `🔄 [RemoteAccess] Proxying session hydration for ${agentId}: GET ${targetPath}`
+    );
+
+    try {
+      const url = `${MAIN_SERVER_URL}${targetPath}`;
+      const headers: Record<string, string> = {
+        ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+        ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
+        Accept: 'application/json',
+      };
+
+      const response = await fetch(url, {
+        method: 'GET',
+        headers,
+      });
+
+      const contentType = response.headers.get('content-type');
+      response.headers.forEach((value, key) => {
+        res.setHeader(key, value);
+      });
+
+      res.status(response.status);
+
+      if (contentType?.includes('application/json')) {
+        const data = await response.json();
+        res.json(data);
+      } else {
+        const text = await response.text();
+        res.send(text);
+      }
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Session hydration proxy error:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to proxy session hydration request',
+      });
+    }
+  });
 
   // Mount unified remote access router (handles MCP, OAuth, and Chat)
   // This consolidates all remote access routing with consistent security enforcement

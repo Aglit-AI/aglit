@@ -89,6 +89,9 @@ function ToggleButton({
     </button>
   );
 }
+
+export default ChatTab;
+export { ChatTab };
 function ChatTab({ item }: ChatTabProps) {
   const agent = item;
   const [remoteAccessResult, setRemoteAccessResult] = useState<RemoteAccessResult | null>(null);
@@ -585,6 +588,11 @@ function ChatTab({ item }: ChatTabProps) {
         path: `/agents/${agent.id}`,
         body: { remoteChatEnabled: false },
       });
+
+      const { getAgentStatus, updateAgentStatus } = useAgentStatusStore.getState();
+      const currentStatus = getAgentStatus(agent.id);
+      const remainsActive = Boolean(currentStatus?.remoteMcpEnabled);
+      updateAgentStatus(agent.id, { remoteChatEnabled: false, isActive: remainsActive });
 
       await refreshAgents();
       await useAgentStatusStore.getState().refreshAgent(agent.id);

@@ -1,0 +1,78 @@
+import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import type { LiveStreamEntry } from '../../../stores/sessionStreamingStore';
+import type { SessionScreenCard, SessionScreenMedia } from '../../ToolActivityPanel';
+
+const mapMedia = (media: LiveStreamEntry['media']): SessionScreenMedia | undefined => {
+  if (!media) {
+    return undefined;
+  }
+
+  if (media.kind === 'text') {
+    return {
+      kind: 'text',
+      text: media.text ?? '',
+      label: media.label ?? undefined,
+      format: media.format,
+    };
+  }
+
+  if (media.kind === 'image') {
+    const src = media.src ? resolveSessionAssetSrc([media.src]) ?? media.src : media.src ?? '';
+    return {
+      kind: 'image',
+      src,
+      mimeType: media.mimeType ?? 'image/png',
+      label: media.label ?? undefined,
+    };
+  }
+
+  if (media.kind === 'video') {
+    const src = media.src ? resolveSessionAssetSrc([media.src]) ?? media.src : media.src ?? '';
+    return {
+      kind: 'video',
+      src,
+      mimeType: media.mimeType ?? 'video/mp4',
+      label: media.label ?? undefined,
+    };
+  }
+
+  return undefined;
+};
+
+const statusToScreenStatus = (
+  status?: LiveStreamEntry['status']
+): SessionScreenCard['status'] => {
+  switch (status) {
+    case 'running':
+      return 'running';
+    case 'error':
+      return 'error';
+    default:
+      return 'done';
+  }
+};
+
+export const mapLiveStreamEntryToScreenCard = (
+  entry: LiveStreamEntry
+): SessionScreenCard => {
+  const media = mapMedia(entry.media);
+  const timestamp = new Date(entry.updatedAt ?? Date.now());
+
+  return {
+    id: entry.streamId,
+    streamId: entry.streamId,
+    title: entry.title || entry.toolName || 'Live Stream',
+    kind:
+      entry.streamType === 'browser'
+        ? 'browser'
+        : entry.streamType === 'terminal'
+          ? 'terminal'
+          : 'other',
+    status: statusToScreenStatus(entry.status),
+    timestamp,
+    description: entry.toolName ?? undefined,
+    media,
+    isLive: entry.status === 'running',
+    lastUpdatedAt: entry.updatedAt ?? undefined,
+  };
+};

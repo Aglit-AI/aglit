@@ -108,7 +108,7 @@ export async function streamProviderInvocation(
   // In public chat mode, agent ID is derived from subdomain, so we don't include it in URL
   const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
   const url = isPublicChatMode
-    ? getApiUrl('/provider-invocations/stream')
+    ? getApiUrl('/provider-invocations/current/stream')
     : getApiUrl(`/provider-invocations/${agentId}/stream`);
   const controller = new AbortController();
 
@@ -125,12 +125,27 @@ export async function streamProviderInvocation(
   notifyStart(streamId);
 
   try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    };
+
+    if (isPublicChatMode) {
+      try {
+        const storedKey = typeof window !== 'undefined'
+          ? window.localStorage?.getItem('aglit.publicChat.apiKey')
+          : null;
+        if (storedKey && storedKey.trim()) {
+          headers['x-api-key'] = storedKey.trim();
+        }
+      } catch (error) {
+        console.warn('⚠️ [ProviderInvocationStream] Failed to read stored public chat API key:', error);
+      }
+    }
+
     const response = await fetch(url, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'text/event-stream',
-      },
+      headers,
       body: JSON.stringify({ ...body, streamId }),
       signal: controller.signal,
       credentials: typeof window !== 'undefined' ? 'include' : undefined,

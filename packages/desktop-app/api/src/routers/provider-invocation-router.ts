@@ -272,7 +272,7 @@ export function createProviderInvocationRouter(
       const apiKey = req.headers['x-api-key'] as string;
       if (apiKey) {
         console.log('🔐 [ProviderInvocationRouter] API key provided, validating...');
-        const isValid = await apiKeyService.validateApiKey(apiKey, agentId);
+        const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
         if (!isValid) {
           console.log('❌ [ProviderInvocationRouter] Invalid API key');
           res.write(`data: ${JSON.stringify({ type: 'error', error: 'Invalid API key' })}\n\n`);

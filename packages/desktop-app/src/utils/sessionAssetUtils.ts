@@ -98,8 +98,51 @@ const isSecureBrowserContext =
     ? window.location.protocol === 'https:'
     : false;
 
+const isElectronEnvironment =
+  typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+
+const getPortForProtocol = (protocol: string, explicitPort?: string): string => {
+  if (explicitPort && explicitPort.length > 0) {
+    return explicitPort;
+  }
+  return protocol === 'https:' ? '443' : '80';
+};
+
+const isSameOriginAsApi = (): boolean => {
+  if (typeof window === 'undefined' || !parsedApiBaseUrl) {
+    return false;
+  }
+  const { hostname, port, protocol } = window.location;
+  const apiPort = getPortForProtocol(parsedApiBaseUrl.protocol, parsedApiBaseUrl.port);
+  const windowPort = getPortForProtocol(protocol, port);
+  return (
+    parsedApiBaseUrl.hostname === hostname &&
+    apiPort === windowPort &&
+    parsedApiBaseUrl.protocol === protocol
+  );
+};
+
 const shouldPreferRelativeSessionAssetPath = (path: string): boolean => {
-  return path.startsWith('/session-assets/') || path.startsWith('/api/session-assets/');
+  const startsWithSessionAsset =
+    path.startsWith('/session-assets/') || path.startsWith('/api/session-assets/');
+  if (!startsWithSessionAsset) {
+    return false;
+  }
+
+  if (isElectronEnvironment) {
+    const protocol = typeof window !== 'undefined' ? window.location.protocol : undefined;
+    // Packaged app runs with file:// protocol and needs full API URLs
+    if (protocol === 'file:') {
+      return false;
+    }
+
+    // During development the renderer runs on the Vite dev server (different port)
+    if (!isSameOriginAsApi()) {
+      return false;
+    }
+  }
+
+  return true;
 };
 
 const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1']);
@@ -166,6 +209,14 @@ const toAbsolutePath = (path: string): string => {
   }
 
   if (shouldPreferRelativeSessionAssetPath(path)) {
+    return rewriteForBrowserCsp(path);
+  }
+
+  if (isElectronEnvironment && path.startsWith('/')) {
+    const protocol = typeof window !== 'undefined' ? window.location.protocol : undefined;
+    if (protocol === 'file:' || !isSameOriginAsApi()) {
+      return getApiUrl(path);
+    }
     return rewriteForBrowserCsp(path);
   }
 

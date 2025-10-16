@@ -9,9 +9,10 @@ interface LiveStreamPreviewProps {
   stream: SessionScreenCard;
   onOpen?: (streamId?: string) => void;
   onClose?: (streamId?: string) => void;
+  appearance?: 'default' | 'compact';
 }
 
-export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStreamPreviewProps) {
+export function SessionLiveStreamPreview({ stream, onOpen, onClose, appearance = 'default' }: LiveStreamPreviewProps) {
   const media = stream.media;
   const videoMedia = media?.kind === 'video' ? media : null;
   const imageMedia = media?.kind === 'image' ? media : null;
@@ -44,9 +45,14 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
     return () => cancelAnimationFrame(frame);
   }, []);
 
+  const rootClasses = appearance === 'compact'
+    ? 'relative overflow-hidden rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl'
+    : 'relative overflow-hidden rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl';
+  const previewHeightClass = appearance === 'compact' ? 'h-[200px] min-h-[200px] max-h-[200px]' : '';
+
   return (
     <div
-      className={`relative overflow-hidden rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl transition-all duration-300 ease-out transform ${
+      className={`${rootClasses} transition-all duration-300 ease-out transform ${
         isEntering ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-2 scale-[0.98]'
       }`}
     >
@@ -70,43 +76,57 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose }: LiveStream
         aria-label="Open stream preview"
       >
         <div className="relative">
-          {videoMedia ? (
-            <video
-              key={mediaKey}
-              className="w-full aspect-video rounded-2xl border border-slate-800/70 bg-black object-cover"
-              src={videoMedia.src}
-              autoPlay
-              muted
-              loop
-              playsInline
+          {isTerminal ? (
+            <div
+              className={`w-full overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass}`}
             >
-              <source src={videoMedia.src} type={videoMedia.mimeType} />
-              Your browser does not support live video playback.
-            </video>
-          ) : isTerminal ? (
-            <TerminalStreamView
-              content={textMedia ? textMedia.text : ''}
-              className="aspect-video"
-              autoScroll={false}
-              variant="preview"
-              title="Terminal Stream"
-            />
-          ) : imageMedia ? (
-            <img
-              key={mediaKey}
-              src={imageMedia.src}
-              alt={imageMedia.label ?? 'Browser stream preview'}
-              className="w-full aspect-video rounded-2xl border border-slate-800/70 bg-slate-950 object-cover"
-            />
-          ) : isText ? (
-            <div className="h-48 w-full overflow-hidden rounded-2xl border border-[#2b3038] bg-[#1c1f24] p-3 text-left">
-              <pre className="h-full w-full overflow-hidden text-xs text-slate-200">
-                <code>{textPreview}</code>
-              </pre>
+              <TerminalStreamView
+                content={textMedia ? textMedia.text : ''}
+                className="h-full w-full"
+                autoScroll={false}
+                variant="compact"
+                title="Terminal Stream"
+              />
             </div>
           ) : (
-            <div className="flex h-48 w-full items-center justify-center rounded-2xl border border-dashed border-slate-700 bg-slate-950/80 text-sm text-slate-400">
-              Live preview unavailable.
+            <div className={`w-full overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass}`}>
+              <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
+                <span>Browser Stream</span>
+                <span className="text-[10px] font-semibold text-slate-400">Live</span>
+              </div>
+              <div className="h-full w-full overflow-hidden">
+                {videoMedia ? (
+                  <video
+                    key={mediaKey}
+                    className="h-full w-full object-cover"
+                    src={videoMedia.src}
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                  >
+                    <source src={videoMedia.src} type={videoMedia.mimeType} />
+                    Your browser does not support live video playback.
+                  </video>
+                ) : imageMedia ? (
+                  <img
+                    key={mediaKey}
+                    src={imageMedia.src}
+                    alt={imageMedia.label ?? 'Browser stream preview'}
+                    className="h-full w-full object-cover"
+                  />
+                ) : isText ? (
+                  <div className="h-full w-full overflow-hidden p-3 text-left">
+                    <pre className="h-full w-full overflow-hidden text-xs text-slate-200">
+                      <code>{textPreview}</code>
+                    </pre>
+                  </div>
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center bg-slate-950/80 text-[13px] text-slate-400">
+                    Live preview unavailable.
+                  </div>
+                )}
+              </div>
             </div>
           )}
           {isInteractive ? (

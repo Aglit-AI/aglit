@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { AlertTriangle, Key } from 'lucide-react';
 
@@ -9,64 +9,121 @@ interface ApiKeyLoginDialogProps {
   onSuccess: () => void;
 }
 
+const STORAGE_KEY = 'aglit.publicChat.apiKey';
+
 export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps) {
   const [apiKey, setApiKey] = useState('');
   const [validating, setValidating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const hasAttemptedStoredKeyRef = useRef(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitApiKey = useCallback(
+    async (rawKey: string, isAuto = false) => {
+      const trimmedKey = rawKey.trim();
+      if (!trimmedKey) {
+        if (!isAuto) {
+          setError('Please enter an API key');
+        }
+        return;
+      }
 
-    const trimmedKey = apiKey.trim();
-    if (!trimmedKey) {
-      setError('Please enter an API key');
+      try {
+        setValidating(true);
+        setError(null);
+
+        const response = await fetch('/chat/session', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          credentials: 'include',
+          body: JSON.stringify({ apiKey: trimmedKey }),
+        });
+
+        let responseBody: any = null;
+        try {
+          responseBody = await response.json();
+        } catch {
+          responseBody = null;
+        }
+
+        if (response.ok) {
+          try {
+            if (typeof window !== 'undefined') {
+              window.localStorage.setItem(STORAGE_KEY, trimmedKey);
+            }
+          } catch (storageError) {
+            console.warn('⚠️ Failed to persist API key to localStorage:', storageError);
+          }
+          setApiKey('');
+          onSuccess();
+          return;
+        }
+
+        const messageFromServer =
+          responseBody && typeof responseBody.message === 'string'
+            ? responseBody.message
+            : null;
+
+        if (response.status === 401) {
+          setError(messageFromServer ?? 'Invalid API key. Please check and try again.');
+          try {
+            if (typeof window !== 'undefined') {
+              window.localStorage.removeItem(STORAGE_KEY);
+            }
+          } catch {}
+        } else if (response.status === 400) {
+          setError(messageFromServer ?? 'Please provide a valid API key.');
+          try {
+            if (typeof window !== 'undefined') {
+              window.localStorage.removeItem(STORAGE_KEY);
+            }
+          } catch {}
+        } else {
+          setError(messageFromServer ?? 'Unable to create a session. Please try again.');
+        }
+      } catch (err) {
+        console.error('API key validation error:', err);
+        setError('Connection error. Please try again.');
+      } finally {
+        setValidating(false);
+      }
+    },
+    [onSuccess, STORAGE_KEY]
+  );
+
+  useEffect(() => {
+    if (!isOpen) {
+      hasAttemptedStoredKeyRef.current = false;
+      return;
+    }
+
+    if (hasAttemptedStoredKeyRef.current) {
       return;
     }
 
     try {
-      setValidating(true);
-      setError(null);
-
-      const response = await fetch('/chat/session', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        credentials: 'include',
-        body: JSON.stringify({ apiKey: trimmedKey }),
-      });
-
-      let responseBody: any = null;
-      try {
-        responseBody = await response.json();
-      } catch {
-        responseBody = null;
-      }
-
-      if (response.ok) {
-        setApiKey('');
-        onSuccess();
+      if (typeof window === 'undefined') {
         return;
       }
-
-      const messageFromServer =
-        responseBody && typeof responseBody.message === 'string'
-          ? responseBody.message
-          : null;
-
-      if (response.status === 401) {
-        setError(messageFromServer ?? 'Invalid API key. Please check and try again.');
-      } else if (response.status === 400) {
-        setError(messageFromServer ?? 'Please provide a valid API key.');
+      const storedKey = window.localStorage.getItem(STORAGE_KEY);
+      if (storedKey && storedKey.trim()) {
+        setApiKey(storedKey);
+        setError(null);
+        void submitApiKey(storedKey, true);
+        hasAttemptedStoredKeyRef.current = true;
       } else {
-        setError(messageFromServer ?? 'Unable to create a session. Please try again.');
+        setApiKey('');
       }
-    } catch (err) {
-      console.error('API key validation error:', err);
-      setError('Connection error. Please try again.');
-    } finally {
-      setValidating(false);
+    } catch (storageError) {
+      console.warn('⚠️ Failed to access stored API key:', storageError);
     }
+  }, [isOpen, submitApiKey]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    void submitApiKey(apiKey, false);
   };
 
   return (

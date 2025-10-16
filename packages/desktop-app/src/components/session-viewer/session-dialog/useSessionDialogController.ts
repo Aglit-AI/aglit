@@ -573,6 +573,7 @@ export function useSessionDialogController({
   const activeStreamSessionIdRef = useRef<string | null>(null);
   const streamCleanupRef = useRef<(() => void) | null>(null);
   const hydratedSessionsRef = useRef<Set<string>>(new Set());
+  const activeStreamIdRef = useRef<string | null>(null);
 
   const { info, error: showError } = useToast();
   const markSessionActive = useSessionStreamingStore(state => state.markActive);
@@ -601,6 +602,7 @@ export function useSessionDialogController({
   }, [streamPreferencesOverride]);
 
   const agents = useAgentStore(state => state.agents);
+  const hydrationRetryAttemptsRef = useRef<Record<string, number>>({});
 
   const resolveInitSessionPath = useCallback(
     (targetAgentId: string | null | undefined, providerParam: Provider) => {
@@ -632,8 +634,11 @@ export function useSessionDialogController({
       if (builder) {
         try {
           const overridePath = builder(targetSessionId, targetAgentId ?? null);
-          if (overridePath && overridePath.trim().length > 0) {
-            return overridePath;
+          if (overridePath === null) {
+            return null;
+          }
+          if (typeof overridePath === 'string' && overridePath.trim().length > 0) {
+            return overridePath.trim();
           }
         } catch (error) {
           console.warn('⚠️ Failed to resolve custom get session path:', error);
@@ -662,7 +667,11 @@ export function useSessionDialogController({
       if (!sessionPath) {
         return;
       }
-      hydratedSessionsRef.current.add(targetSessionId);
+      const attempts = hydrationRetryAttemptsRef.current[targetSessionId] ?? 0;
+      const shouldDelay = force || attempts === 0;
+      if (shouldDelay) {
+        await new Promise(resolve => setTimeout(resolve, force ? 400 : 600));
+      }
       try {
         const result = await api.call<{
           success: boolean;
@@ -672,9 +681,25 @@ export function useSessionDialogController({
           path: sessionPath,
         });
         if (result.success && result.conversation) {
+          hydratedSessionsRef.current.add(targetSessionId);
+          hydrationRetryAttemptsRef.current[targetSessionId] = 0;
           setCurrentSession(dedupeSessionToolExecutions(result.conversation));
         }
       } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (message.includes('404')) {
+          // Session not yet persisted; allow future attempts
+          hydratedSessionsRef.current.delete(targetSessionId);
+          const currentAttempts = hydrationRetryAttemptsRef.current[targetSessionId] ?? 0;
+          if (currentAttempts < 10) {
+            hydrationRetryAttemptsRef.current[targetSessionId] = currentAttempts + 1;
+            const retryDelay = Math.min(4000, 600 * (currentAttempts + 1));
+            setTimeout(() => {
+              void hydrateSession(targetSessionId, { force: true });
+            }, retryDelay);
+          }
+          return;
+        }
         console.warn('⚠️ Failed to hydrate session history:', error);
       }
     },
@@ -1281,6 +1306,16 @@ export function useSessionDialogController({
         }
       };
 
+      const cleanUp = () => {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+        setLoading(false);
+        activeStreamSessionIdRef.current = null;
+        activeStreamIdRef.current = null;
+        onAutoLaunchComplete?.();
+      };
+
       try {
         await streamProviderInvocation({
           agentId,
@@ -1295,6 +1330,7 @@ export function useSessionDialogController({
           },
           signal: controller.signal,
           onStart: streamId => {
+            activeStreamIdRef.current = streamId;
             markSessionActive(resolvedSessionId!, {
               agentId,
               streamId,
@@ -1305,16 +1341,12 @@ export function useSessionDialogController({
           onEvent: processEventWrapper,
         });
         await hydrateSession(resolvedSessionId, { force: true });
+        markSessionComplete(resolvedSessionId);
       } catch (error) {
         handleError(error);
-      } finally {
-        if (abortControllerRef.current === controller) {
-          abortControllerRef.current = null;
-        }
-        setLoading(false);
         markSessionComplete(resolvedSessionId);
-        activeStreamSessionIdRef.current = null;
-        onAutoLaunchComplete?.();
+      } finally {
+        cleanUp();
       }
     },
     [
@@ -1384,12 +1416,53 @@ export function useSessionDialogController({
   );
 
   const abortStreaming = useCallback(() => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
+    const controller = abortControllerRef.current;
+    if (controller) {
+      controller.abort();
       abortControllerRef.current = null;
     }
+
+    const sessionId = activeStreamSessionIdRef.current;
+    const activeSessions = useSessionStreamingStore.getState().activeSessions;
+    let streamId = activeStreamIdRef.current;
+    if (!streamId && sessionId) {
+      streamId = activeSessions[sessionId]?.streamId ?? null;
+    }
+
+    if (sessionId) {
+      markSessionComplete(sessionId);
+      activeStreamSessionIdRef.current = null;
+    }
+
     setLoading(false);
-  }, []);
+
+    if (!streamId) {
+      return;
+    }
+
+    const cancelInvocation = async () => {
+      try {
+        if (
+          typeof window !== 'undefined' &&
+          (window as any).electronAPI?.agentSessions?.cancelExecuteOneShot
+        ) {
+          (window as any).electronAPI.agentSessions.cancelExecuteOneShot(streamId);
+          activeStreamIdRef.current = null;
+          return;
+        }
+
+        await api.call<{ success: boolean }>({
+          method: 'POST',
+          path: `/provider-invocations/streams/${encodeURIComponent(streamId)}/cancel`,
+        });
+        activeStreamIdRef.current = null;
+      } catch (error) {
+        console.warn('⚠️ Failed to cancel provider invocation stream:', error);
+      }
+    };
+
+    void cancelInvocation();
+  }, [markSessionComplete, setLoading]);
 
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
   const canSend = Boolean(message.trim()) && !loading;
