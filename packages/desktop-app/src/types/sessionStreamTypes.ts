@@ -1,5 +1,6 @@
 export type SessionStreamType =
   | 'browser'
+  | 'desktop'
   | 'terminal'
   | 'delegate'
   | 'agent'

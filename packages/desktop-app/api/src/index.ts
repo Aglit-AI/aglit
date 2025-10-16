@@ -30,7 +30,7 @@ export { createUserToolsRouter as createUserRouter } from './routers/user-tools-
 export {
   createVMInstallationRouter,
   createVMProfileRouter,
-  createVMRouter
+  createVMRouter,
 } from './routers/vm-router';
 
 // Export core services
@@ -42,6 +42,7 @@ export { ApiKeyOAuthProvider } from './services/auth/api-key-oauth-provider';
 export { ApiKeyService } from './services/auth/api-key-service';
 export { AutoUpdaterService } from './services/core/auto-updater-service';
 export { BrowserService } from './services/core/browser-service';
+export { DesktopCapturerService } from './services/core/desktop-capturer-service';
 export { ContainerBackendManager } from './services/core/container-service';
 export { SessionManager } from './services/core/session-manager';
 export { TerminalService } from './services/core/terminal-service';
@@ -71,13 +72,13 @@ export {
   type RSAKeypair,
   type SecureStoreResult,
   type SignatureResult,
-  type VerificationResult
+  type VerificationResult,
 } from './services/remote/rsa-key-manager-service';
 
 // Export storage services
 export {
   FileStorageManager,
-  FileStorageManager as StorageManager
+  FileStorageManager as StorageManager,
 } from './services/core/file-storage-manager';
 export { StorageFactory } from './services/core/storage-factory';
 // Storage interfaces now exported from @aglit-ai/types package
@@ -97,7 +98,7 @@ export {
   createSubdomainResolver,
   generateSubdomainForAgent,
   getResolvedAgentId,
-  hasVerifiedAgent
+  hasVerifiedAgent,
 } from './middleware/subdomain-resolver-middleware';
 
 // Re-export all types from the shared types package

@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
 
 import {
   AgentConfig,
@@ -21,12 +29,7 @@ import type { Agent } from '../../../stores/agentStore';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 import { dedupeSessionToolExecutions } from '../../../utils/toolExecutionUtils';
 
-import type {
-  Provider,
-  SessionAgentSummary,
-  SessionDialogProps,
-  StreamPreferences,
-} from './types';
+import type { Provider, SessionAgentSummary, SessionDialogProps, StreamPreferences } from './types';
 
 type StreamMedia =
   | {
@@ -49,7 +52,7 @@ type StreamMedia =
       label?: string | null;
       format?: 'plain' | 'ansi' | 'markdown';
       metadata?: Record<string, unknown> | null;
-};
+    };
 
 type StreamEvent = {
   type: string;
@@ -99,6 +102,7 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
 
 const BROWSER_STREAM_DEFAULT_LABEL = 'Browser';
+const DESKTOP_STREAM_DEFAULT_LABEL = 'Desktop';
 const TERMINAL_STREAM_DEFAULT_LABEL = 'Terminal';
 
 const COMMAND_KEYWORDS = [
@@ -163,6 +167,7 @@ const stylizeFilesystemOutput = (command: string, text: string): string => {
 
 const buildStreamId = (sessionId: string, suffix: string) => `${sessionId}:${suffix}`;
 const getBrowserStreamId = (sessionId: string) => buildStreamId(sessionId, 'browser');
+const getDesktopStreamId = (sessionId: string) => buildStreamId(sessionId, 'desktop');
 const getTerminalStreamId = (sessionId: string) => buildStreamId(sessionId, 'terminal');
 
 const shouldStreamToolEvent = (
@@ -179,7 +184,11 @@ const shouldStreamToolEvent = (
     return false;
   }
 
-  if (normalized.includes('browser') || rawSource.includes('browser') || rawProvider.includes('browser')) {
+  if (
+    normalized.includes('browser') ||
+    rawSource.includes('browser') ||
+    rawProvider.includes('browser')
+  ) {
     return false;
   }
 
@@ -210,8 +219,8 @@ const summarizeArguments = (args: unknown, toolName?: string): string | null => 
   if (typeof args === 'object') {
     // For terminal type tool, extract the actual text being typed
     const argsRecord = args as Record<string, unknown>;
-    const isTerminalType = toolName?.toLowerCase().includes('type') ||
-                           toolName?.toLowerCase().includes('terminal');
+    const isTerminalType =
+      toolName?.toLowerCase().includes('type') || toolName?.toLowerCase().includes('terminal');
 
     if (isTerminalType && typeof argsRecord['text_to_be_typed'] === 'string') {
       const text = argsRecord['text_to_be_typed'] as string;
@@ -252,9 +261,7 @@ const summarizeArguments = (args: unknown, toolName?: string): string | null => 
         const truncated = displayText.slice(0, MAX_COMMAND_CHARS);
         const remaining = displayText.length - MAX_COMMAND_CHARS;
         const sizeKB = (remaining / 1024).toFixed(1);
-        return sanitizeOutputText(
-          `${truncated}... (${sizeKB}KB truncated)`
-        );
+        return sanitizeOutputText(`${truncated}... (${sizeKB}KB truncated)`);
       }
 
       return sanitizeOutputText(displayText);
@@ -398,7 +405,8 @@ const appendToolStreamUpdate = ({
   }
 
   const friendlyName = toolName || 'Tool Execution';
-  const isOpenTerminal = toolName.toLowerCase().includes('open') && toolName.toLowerCase().includes('terminal');
+  const isOpenTerminal =
+    toolName.toLowerCase().includes('open') && toolName.toLowerCase().includes('terminal');
 
   const segments: string[] = [];
   if (phase === 'start') {
@@ -523,9 +531,8 @@ const extractStreamSessionId = (payload: unknown, fallback?: string | null): str
 };
 
 const parseBrowserStreamFrame = (payload: unknown) => {
-  const source = (payload && typeof payload === 'object'
-    ? (payload as Record<string, unknown>)
-    : null) ?? null;
+  const source =
+    (payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null) ?? null;
 
   const rawFrame =
     source && typeof source.frame === 'string'
@@ -559,10 +566,51 @@ const parseBrowserStreamFrame = (payload: unknown) => {
   } as StreamMedia & { updatedAt: number };
 };
 
-type ControllerConfig = Omit<
-  SessionDialogProps,
-  'messagePlaceholder' | 'allowSessionActions'
->;
+const parseDesktopStreamFrame = (payload: unknown) => {
+  const source =
+    (payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null) ?? null;
+
+  const rawFrame =
+    source && typeof source.frame === 'string'
+      ? (source.frame as string)
+      : source && typeof source.data === 'string'
+        ? (source.data as string)
+        : null;
+  if (!rawFrame) return null;
+
+  const format =
+    source && typeof source.format === 'string' && source.format.trim().length > 0
+      ? source.format.trim().toLowerCase()
+      : 'jpeg';
+  const isVideo = format.startsWith('video');
+  const mimeType = isVideo
+    ? format
+    : format === 'png'
+      ? 'image/png'
+      : format === 'jpg' || format === 'jpeg'
+        ? 'image/jpeg'
+        : `image/${format}`;
+  const src = `data:${mimeType};base64,${rawFrame}`;
+
+  // Extract app name and window name from metadata
+  const appName = source && typeof source.appName === 'string' ? source.appName : null;
+  const windowName = source && typeof source.windowName === 'string' ? source.windowName : null;
+  const label = appName || windowName || DESKTOP_STREAM_DEFAULT_LABEL;
+
+  return {
+    kind: isVideo ? 'video' : 'image',
+    src,
+    mimeType,
+    label,
+    updatedAt: Date.now(),
+    metadata: {
+      appName,
+      windowName,
+    },
+  } as StreamMedia & { updatedAt: number };
+};
+
+type ControllerConfig = Omit<SessionDialogProps, 'messagePlaceholder' | 'allowSessionActions'>;
 
 export type SessionDialogController = {
   message: string;
@@ -606,7 +654,7 @@ export function useSessionDialogController({
   sessionApiConfig,
 }: ControllerConfig): SessionDialogController {
   const [message, setMessage] = useState(() =>
-    shouldPrefillInitialMessage ? initialMessage ?? '' : ''
+    shouldPrefillInitialMessage ? (initialMessage ?? '') : ''
   );
   const [loading, setLoading] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(initialSession?.id ?? null);
@@ -1044,6 +1092,70 @@ export function useSessionDialogController({
         return;
       }
 
+      if (event.type === 'desktop_stream_begin') {
+        const streamId = getDesktopStreamId(trackedSessionId);
+        const eventData = event.data as Record<string, unknown> | undefined;
+        const appName =
+          eventData && typeof eventData.appName === 'string' ? eventData.appName : null;
+        const label = appName || DESKTOP_STREAM_DEFAULT_LABEL;
+
+        updateLiveStream(trackedSessionId, {
+          streamId,
+          title: label,
+          media: {
+            kind: 'text',
+            text: `Connecting to ${label} stream…`,
+            label,
+            format: 'plain',
+          },
+          toolName: label,
+          streamType: 'desktop',
+          updatedAt: Date.now(),
+          status: 'running',
+        });
+        markSessionActive(trackedSessionId, {
+          streamId,
+          lastActivity: Date.now(),
+        });
+        return;
+      }
+
+      if (event.type === 'desktop_stream_frame') {
+        const parsedMedia = parseDesktopStreamFrame(event.data || event);
+        if (parsedMedia) {
+          const streamId = getDesktopStreamId(trackedSessionId);
+          updateLiveStream(trackedSessionId, {
+            streamId,
+            title: parsedMedia.label || DESKTOP_STREAM_DEFAULT_LABEL,
+            media: parsedMedia,
+            toolName: parsedMedia.label || DESKTOP_STREAM_DEFAULT_LABEL,
+            streamType: 'desktop',
+            updatedAt: parsedMedia.updatedAt,
+            status: 'running',
+          });
+          markSessionActive(trackedSessionId, {
+            streamId,
+            lastActivity: parsedMedia.updatedAt,
+          });
+        }
+        return;
+      }
+
+      if (event.type === 'desktop_stream_end') {
+        const streamId = getDesktopStreamId(trackedSessionId);
+        const storeState = useSessionStreamingStore.getState();
+        const existing = storeState.liveStreams[trackedSessionId]?.[streamId];
+        if (existing) {
+          updateLiveStream(trackedSessionId, {
+            ...existing,
+            updatedAt: Date.now(),
+            status: 'ended',
+          });
+        }
+        markSessionActive(trackedSessionId, { streamId: null, lastActivity: Date.now() });
+        return;
+      }
+
       if (!hideToolEvents && event.type === 'tool_start') {
         if (!event.data || typeof event.data !== 'object') {
           return;
@@ -1073,9 +1185,9 @@ export function useSessionDialogController({
             result: null,
             isError: false,
             timestamp: new Date(
-              (typeof toolData.timestamp === 'number' || typeof toolData.timestamp === 'string'
+              typeof toolData.timestamp === 'number' || typeof toolData.timestamp === 'string'
                 ? Number(toolData.timestamp)
-                : Date.now())
+                : Date.now()
             ),
             metadata: (toolData.metadata as Record<string, unknown>) ?? {},
             approvalStatus: toolData.requiresApproval ? 'pending' : undefined,
@@ -1184,7 +1296,8 @@ export function useSessionDialogController({
           timestamp?: string | number;
         };
         const rawRole = typeof message.role === 'string' ? message.role.toLowerCase() : 'assistant';
-        const normalizedRole: 'assistant' | 'system' | 'user' = rawRole === 'user' || rawRole === 'system' ? rawRole : 'assistant';
+        const normalizedRole: 'assistant' | 'system' | 'user' =
+          rawRole === 'user' || rawRole === 'system' ? rawRole : 'assistant';
         let normalizedContent: string;
         if (typeof message.content === 'string') {
           normalizedContent = message.content;
@@ -1219,7 +1332,13 @@ export function useSessionDialogController({
         });
       }
     },
-    [hideToolEvents, markSessionActive, streamPreferences.terminal, updateLiveStream, updateSessionMessages]
+    [
+      hideToolEvents,
+      markSessionActive,
+      streamPreferences.terminal,
+      updateLiveStream,
+      updateSessionMessages,
+    ]
   );
 
   const handleStream = useCallback(
@@ -1306,7 +1425,7 @@ export function useSessionDialogController({
                     timestamp: new Date(),
                   },
                 ]
-              : sourceSession?.messages ?? [],
+              : (sourceSession?.messages ?? []),
             lastActivity: new Date(),
           }
         : {
@@ -1440,10 +1559,7 @@ export function useSessionDialogController({
   }, [autoLaunch, handleStream, isOpen]);
 
   const liveStreamMap = useSessionStreamingStore(
-    useCallback(
-      state => (sessionId ? state.liveStreams[sessionId] ?? null : null),
-      [sessionId]
-    )
+    useCallback(state => (sessionId ? (state.liveStreams[sessionId] ?? null) : null), [sessionId])
   );
 
   const liveStreams = useMemo(
