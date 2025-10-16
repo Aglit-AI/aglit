@@ -65,7 +65,9 @@ export class ClaudeAdapter implements ProviderAdapter {
 
     const cliArgs = [...sanitizedProviderArgs];
     if (prompt !== undefined) {
-      const normalizedPrompt = prompt.endsWith('\n') ? prompt : `${prompt}\n`;
+      // Replace literal newlines with \n escape sequences for cleaner CLI argument passing
+      const escapedPrompt = prompt.replace(/\n/g, '\\n');
+      const normalizedPrompt = escapedPrompt.endsWith('\\n') ? escapedPrompt : `${escapedPrompt}\\n`;
 
       if (!cliArgs.includes('--print')) {
         cliArgs.push('--print');
@@ -210,6 +212,10 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   writeConfigToHost(params: HostConfigParams): void {
     try {
+      const configDir = this.resolveHostConfigDir(params.env?.CLAUDE_CONFIG_DIR);
+      const configPath = path.join(configDir, '.claude.json');
+
+      // Build the merged config (only modifying the projects section, preserving everything else)
       const mergedConfig = this.buildConfig({
         agentId: params.agentId,
         sessionId: params.sessionId,
@@ -218,13 +224,42 @@ export class ClaudeAdapter implements ProviderAdapter {
         env: params.env,
       });
 
-      const configDir = this.resolveHostConfigDir(params.env?.CLAUDE_CONFIG_DIR);
       fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
-      const configPath = path.join(configDir, '.claude.json');
-      ensureFileWithContent(configPath, JSON.stringify(mergedConfig, null, 2));
+      const serialized = JSON.stringify(mergedConfig, null, 2);
+      ensureFileWithContent(configPath, serialized);
       console.log(
         `[ClaudeAdapter] Updated Claude config at ${configPath} for session ${params.sessionId}`
       );
+
+      // Copy OAuth credentials from macOS Keychain to .credentials.json
+      try {
+        const { execSync } = require('child_process');
+        const keychainCmd = 'security find-generic-password -s "Claude Code-credentials" -w';
+        const credentialsJson = execSync(keychainCmd, { stdio: 'pipe', encoding: 'utf8' }).trim();
+
+        if (credentialsJson) {
+          const credentialsPath = path.join(configDir, '.credentials.json');
+          fs.writeFileSync(credentialsPath, credentialsJson, { mode: 0o600 });
+          console.log(`✅ [ClaudeAdapter] Copied OAuth credentials from Keychain to ${credentialsPath}`);
+        }
+      } catch (error) {
+        console.warn(`⚠️ [ClaudeAdapter] Failed to copy credentials from Keychain:`, error);
+      }
+
+      const projectLogPath = params.env?.CLAUDE_PROJECT_LOG_PATH;
+      if (projectLogPath) {
+        try {
+          fs.mkdirSync(path.dirname(projectLogPath), { recursive: true, mode: 0o700 });
+          if (!fs.existsSync(projectLogPath)) {
+            fs.writeFileSync(projectLogPath, '', 'utf8');
+          }
+        } catch (error) {
+          console.warn(
+            `⚠️ [ClaudeAdapter] Failed to ensure project log path ${projectLogPath}:`,
+            error
+          );
+        }
+      }
     } catch (error) {
       console.warn(`⚠️ [ClaudeAdapter] Failed to write host Claude config:`, error);
     }

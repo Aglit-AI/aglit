@@ -1,4 +1,5 @@
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
+import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { resolveEventkitScriptPath } from '../eventkit-script';
@@ -7,12 +8,102 @@ const VENV_DIR = path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'eventkit'
 const VENV_PYTHON = path.join(VENV_DIR, 'bin', 'python3');
 const SCRIPT_PATH = resolveEventkitScriptPath();
 
+let setupPromise: Promise<void> | null = null;
+
+async function ensurePythonEnvironment(): Promise<void> {
+  // Return existing setup promise if already in progress
+  if (setupPromise) {
+    return setupPromise;
+  }
+
+  // Check if environment already exists and is ready
+  if (fs.existsSync(VENV_PYTHON)) {
+    const checkResult = spawnSync(VENV_PYTHON, ['-c', 'import objc'], {
+      encoding: 'utf8',
+      timeout: 5000
+    });
+
+    if (checkResult.status === 0) {
+      return; // Environment is ready
+    }
+  }
+
+  // Create the setup promise
+  setupPromise = (async () => {
+    try {
+      console.log('🔧 Setting up Python environment for Contacts...');
+
+      // Find system Python
+      const systemPython = process.env.PYTHON3 || 'python3';
+
+      // Verify Python is available
+      const pythonCheck = spawnSync(systemPython, ['--version'], { encoding: 'utf8' });
+      if (pythonCheck.status !== 0) {
+        throw new Error(`Python not found. Please install Python 3.8+ (tried: ${systemPython})`);
+      }
+
+      // Create venv directory
+      fs.mkdirSync(VENV_DIR, { recursive: true });
+
+      // Create virtual environment
+      console.log('📦 Creating virtual environment...');
+      const venvResult = spawnSync(systemPython, ['-m', 'venv', VENV_DIR], {
+        encoding: 'utf8',
+        timeout: 30000
+      });
+
+      if (venvResult.status !== 0) {
+        throw new Error(`Failed to create virtual environment: ${venvResult.stderr}`);
+      }
+
+      // Install pyobjc
+      console.log('📥 Installing pyobjc (this may take a minute)...');
+      const installResult = spawnSync(
+        VENV_PYTHON,
+        ['-m', 'pip', 'install', '--quiet', 'pyobjc-framework-EventKit', 'pyobjc-framework-Contacts'],
+        {
+          encoding: 'utf8',
+          timeout: 120000 // 2 minutes for installation
+        }
+      );
+
+      if (installResult.status !== 0) {
+        throw new Error(`Failed to install pyobjc: ${installResult.stderr}`);
+      }
+
+      // Verify installation
+      const verifyResult = spawnSync(VENV_PYTHON, ['-c', 'import objc; from Contacts import CNContactStore'], {
+        encoding: 'utf8',
+        timeout: 5000
+      });
+
+      if (verifyResult.status !== 0) {
+        throw new Error(`Failed to verify pyobjc installation: ${verifyResult.stderr}`);
+      }
+
+      console.log('✅ Python environment ready');
+    } catch (error) {
+      setupPromise = null; // Reset so it can be retried
+      throw error;
+    }
+  })();
+
+  return setupPromise;
+}
+
 interface RunCommandResult<T> {
   data?: T;
   error?: string;
 }
 
 async function runPythonScript<T>(args: string[]): Promise<RunCommandResult<T>> {
+  // Ensure Python environment is set up before running
+  try {
+    await ensurePythonEnvironment();
+  } catch (error: any) {
+    return { error: `Failed to set up Python environment: ${error.message}` };
+  }
+
   return new Promise((resolve) => {
     const python = spawn(VENV_PYTHON, [SCRIPT_PATH, ...args], {
       stdio: ['ignore', 'pipe', 'pipe'],
