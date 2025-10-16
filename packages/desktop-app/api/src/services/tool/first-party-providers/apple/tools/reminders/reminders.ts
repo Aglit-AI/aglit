@@ -35,6 +35,10 @@ export class RemindersTool extends BaseAppleTool {
     return "Reminders";
   }
 
+  get desktopApp(): string | undefined {
+    return 'Reminders';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,
@@ -200,63 +204,57 @@ export class RemindersTool extends BaseAppleTool {
       tell application "Reminders"
         try
           set targetList to list "${this.escapeAppleScriptString(listName)}"
-          set remindersList to reminders of targetList
-          set remindersCount to count of remindersList
 
-          if remindersCount is 0 then
+          -- Use whose clause for efficient filtering
+          if ${showCompleted} then
+            set remindersList to reminders of targetList
+          else
+            set remindersList to (reminders of targetList whose completed is false)
+          end if
+
+          set filteredCount to count of remindersList
+          set totalCount to count of reminders of targetList
+
+          if filteredCount is 0 then
             return "No reminders found in list: ${this.escapeAppleScriptString(listName)}"
           end if
 
-          set resultList to {}
           set maxReminders to ${limit}
-          if remindersCount < maxReminders then set maxReminders to remindersCount
-          set count to 0
+          if filteredCount < maxReminders then set maxReminders to filteredCount
 
-          repeat with i from 1 to remindersCount
-            if count >= maxReminders then exit repeat
-
+          set resultList to {}
+          repeat with i from 1 to maxReminders
             set currentReminder to item i of remindersList
-            set isCompleted to completed of currentReminder
+            -- Batch property access for performance
+            set {reminderName, isCompleted, reminderPriority, dueDate} to {name, completed, priority, due date} of currentReminder
 
-            -- Filter based on showCompleted preference
-            if ${showCompleted} or (not isCompleted) then
-              set count to count + 1
-              set reminderName to name of currentReminder
-              set reminderPriority to priority of currentReminder
+            set statusIcon to "⏰ "
+            if isCompleted then set statusIcon to "✅ "
 
-              set statusIcon to ""
-              if isCompleted then
-                set statusIcon to "✅ "
-              else
-                set statusIcon to "⏰ "
-              end if
-
-              set priorityText to ""
-              if reminderPriority > 0 then
-                if reminderPriority >= 9 then
-                  set priorityText to " [HIGH]"
-                else if reminderPriority >= 5 then
-                  set priorityText to " [MEDIUM]"
-                else
-                  set priorityText to " [LOW]"
-                end if
-              end if
-
-              set reminderInfo to statusIcon & reminderName & priorityText
-
-              -- Add due date if available
-              try
-                set dueDate to due date of currentReminder
-                if dueDate is not missing value then
-                  set reminderInfo to reminderInfo & " (Due: " & (dueDate as string) & ")"
-                end if
-              end try
-
-              set end of resultList to reminderInfo
+            set priorityText to ""
+            if reminderPriority >= 9 then
+              set priorityText to " [HIGH]"
+            else if reminderPriority >= 5 then
+              set priorityText to " [MEDIUM]"
+            else if reminderPriority > 0 then
+              set priorityText to " [LOW]"
             end if
+
+            set reminderInfo to statusIcon & reminderName & priorityText
+
+            if dueDate is not missing value then
+              set reminderInfo to reminderInfo & " (Due: " & (dueDate as string) & ")"
+            end if
+
+            set end of resultList to reminderInfo
           end repeat
 
-          return "⏰ " & listName & " list (" & remindersCount & " total reminders, showing " & count & "):\\n" & (resultList as string)
+          -- Use text item delimiters for efficient string joining
+          set AppleScript's text item delimiters to ", "
+          set resultString to resultList as string
+          set AppleScript's text item delimiters to ""
+
+          return "⏰ " & listName & " list (" & totalCount & " total, showing " & maxReminders & "):\\n" & resultString
         on error errorMessage
           return "Error: Could not access list '" & "${listName}" & "' - " & errorMessage
         end try
@@ -285,49 +283,47 @@ export class RemindersTool extends BaseAppleTool {
 
     const script = `
       tell application "Reminders"
-        set allReminders to reminders
+        -- Filter reminders by completion status first
+        if ${showCompleted} then
+          set allReminders to reminders
+        else
+          set allReminders to (reminders whose completed is false)
+        end if
+
         set searchResults to {}
         set resultCount to 0
 
         repeat with currentReminder in allReminders
           if resultCount >= ${limit} then exit repeat
 
-          set reminderName to name of currentReminder
-          set reminderBody to body of currentReminder
-          set isCompleted to completed of currentReminder
+          -- Batch property access for performance
+          set {reminderName, reminderBody, isCompleted, reminderList, dueDate} to {name, body, completed, name of list, due date} of currentReminder
 
-          -- Filter based on showCompleted preference
-          if ${showCompleted} or (not isCompleted) then
-            if (reminderName contains "${query}") or (reminderBody contains "${query}") then
-              set resultCount to resultCount + 1
-              set reminderList to name of list of currentReminder
+          -- Check if name or body contains search query
+          if (reminderName contains "${query}") or (reminderBody contains "${query}") then
+            set resultCount to resultCount + 1
 
-              set statusIcon to ""
-              if isCompleted then
-                set statusIcon to "✅ "
-              else
-                set statusIcon to "⏰ "
-              end if
+            set statusIcon to "⏰ "
+            if isCompleted then set statusIcon to "✅ "
 
-              set reminderInfo to statusIcon & reminderName & " (List: " & reminderList & ")"
+            set reminderInfo to statusIcon & reminderName & " (List: " & reminderList & ")"
 
-              -- Add due date if available
-              try
-                set dueDate to due date of currentReminder
-                if dueDate is not missing value then
-                  set reminderInfo to reminderInfo & " (Due: " & (dueDate as string) & ")"
-                end if
-              end try
-
-              set end of searchResults to reminderInfo
+            if dueDate is not missing value then
+              set reminderInfo to reminderInfo & " (Due: " & (dueDate as string) & ")"
             end if
+
+            set end of searchResults to reminderInfo
           end if
         end repeat
 
         if searchResults is {} then
           return "No reminders found matching: ${query}"
         else
-          return "Found " & (count of searchResults) & " reminders matching '${query}':\\n" & (searchResults as string)
+          -- Use text item delimiters for efficient string joining
+          set AppleScript's text item delimiters to ", "
+          set resultString to searchResults as string
+          set AppleScript's text item delimiters to ""
+          return "Found " & (count of searchResults) & " reminders matching '${query}':\\n" & resultString
         end if
       end tell
     `;
@@ -356,18 +352,15 @@ export class RemindersTool extends BaseAppleTool {
       tell application "Reminders"
         try
           set targetList to list "${this.escapeAppleScriptString(listName)}"
-          set remindersList to reminders of targetList
-          set reminderFound to false
 
-          repeat with currentReminder in remindersList
-            if name of currentReminder is "${this.escapeAppleScriptString(reminderName)}" then
-              set reminderFound to true
-              set completed of currentReminder to true
-              return "Reminder completed: ${this.escapeAppleScriptString(reminderName)}"
-            end if
-          end repeat
+          -- Try to find reminder using whose clause (faster)
+          set matchingReminders to (reminders of targetList whose name is "${this.escapeAppleScriptString(reminderName)}")
 
-          if not reminderFound then
+          if (count of matchingReminders) > 0 then
+            set targetReminder to item 1 of matchingReminders
+            set completed of targetReminder to true
+            return "Reminder completed: ${this.escapeAppleScriptString(reminderName)}"
+          else
             return "Reminder not found: ${this.escapeAppleScriptString(reminderName)} in list ${this.escapeAppleScriptString(listName)}"
           end if
         on error errorMessage
@@ -400,18 +393,15 @@ export class RemindersTool extends BaseAppleTool {
       tell application "Reminders"
         try
           set targetList to list "${this.escapeAppleScriptString(listName)}"
-          set remindersList to reminders of targetList
-          set reminderFound to false
 
-          repeat with currentReminder in remindersList
-            if name of currentReminder is "${this.escapeAppleScriptString(reminderName)}" then
-              set reminderFound to true
-              delete currentReminder
-              return "Reminder deleted: ${this.escapeAppleScriptString(reminderName)}"
-            end if
-          end repeat
+          -- Try to find reminder using whose clause (faster)
+          set matchingReminders to (reminders of targetList whose name is "${this.escapeAppleScriptString(reminderName)}")
 
-          if not reminderFound then
+          if (count of matchingReminders) > 0 then
+            set targetReminder to item 1 of matchingReminders
+            delete targetReminder
+            return "Reminder deleted: ${this.escapeAppleScriptString(reminderName)}"
+          else
             return "Reminder not found: ${this.escapeAppleScriptString(reminderName)} in list ${this.escapeAppleScriptString(listName)}"
           end if
         on error errorMessage
@@ -450,15 +440,22 @@ export class RemindersTool extends BaseAppleTool {
         repeat with i from 1 to listsCount
           set currentList to item i of listsList
           set listName to name of currentList
-          set remindersCount to count of reminders of currentList
+
+          -- Use whose clause for efficient counting
+          set allRemindersCount to count of reminders of currentList
           set completedCount to count of (reminders of currentList whose completed is true)
-          set pendingCount to remindersCount - completedCount
+          set pendingCount to allRemindersCount - completedCount
 
           set listInfo to (i as string) & ". " & listName & " (" & pendingCount & " pending, " & completedCount & " completed)"
           set end of resultList to listInfo
         end repeat
 
-        return "📋 Available reminder lists (" & listsCount & " total):\\n" & (resultList as string)
+        -- Use text item delimiters for efficient string joining
+        set AppleScript's text item delimiters to ", "
+        set resultString to resultList as string
+        set AppleScript's text item delimiters to ""
+
+        return "📋 Available reminder lists (" & listsCount & " total):\\n" & resultString
       end tell
     `;
 

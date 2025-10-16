@@ -92,29 +92,38 @@ export class DesktopCapturerService {
         thumbnailSize: { width: 150, height: 150 },
       });
 
+      // First map to extract app names, then filter
       const windows: WindowInfo[] = sources
-        .filter((source: any) => {
-          // Filter out Aglit AI's own windows
-          if (source.name.includes('Aglit AI')) {
-            return false;
-          }
-          // Apply app name filter if provided
-          if (filterAppName && !source.name.toLowerCase().includes(filterAppName.toLowerCase())) {
-            return false;
-          }
-          return true;
-        })
         .map((source: any) => ({
           id: source.id,
           name: source.name,
           appName: this.extractAppName(source.name),
           ownerName: source.display_id || '',
           isOnScreen: true,
-        }));
+        }))
+        .filter((window: WindowInfo) => {
+          // Filter out Aglit AI's own windows
+          if (window.name.includes('Aglit AI')) {
+            return false;
+          }
+          // Apply app name filter if provided - match against extracted app name OR window name
+          if (filterAppName) {
+            const filterLower = filterAppName.toLowerCase();
+            const appNameMatch = window.appName.toLowerCase().includes(filterLower);
+            const windowNameMatch = window.name.toLowerCase().includes(filterLower);
+            if (!appNameMatch && !windowNameMatch) {
+              return false;
+            }
+          }
+          return true;
+        });
 
       console.log(
         `🔍 [DesktopCapturerService] Found ${windows.length} windows${filterAppName ? ` for app: ${filterAppName}` : ''}`
       );
+      if (filterAppName && windows.length > 0) {
+        console.log(`   First window: "${windows[0].name}" (app: ${windows[0].appName})`);
+      }
       return windows;
     } catch (error) {
       console.error('❌ [DesktopCapturerService] Failed to list windows:', error);
@@ -127,18 +136,47 @@ export class DesktopCapturerService {
    * Window titles are typically formatted as "Document Name — App Name"
    */
   private extractAppName(windowName: string): string {
-    // Try to extract app name from patterns like "Document — AppName"
+    // Try to extract app name from patterns like "Document — AppName" (em dash)
     const parts = windowName.split('—').map(p => p.trim());
     if (parts.length > 1) {
       return parts[parts.length - 1];
     }
 
-    // Try to extract from " - AppName" pattern
+    // Try to extract from " - AppName" pattern (hyphen dash)
     const dashParts = windowName.split(' - ');
     if (dashParts.length > 1) {
       return dashParts[dashParts.length - 1];
     }
 
+    // Try to extract from "(AppName)" pattern
+    const parenMatch = windowName.match(/\(([^)]+)\)$/);
+    if (parenMatch) {
+      return parenMatch[1];
+    }
+
+    // Common app-specific patterns
+    // Mail: "Inbox", "Compose", etc. - check if it matches known Mail patterns
+    const mailPatterns = ['Inbox', 'Sent', 'Drafts', 'Compose', 'Junk', 'Trash', 'VIPs'];
+    if (mailPatterns.some(pattern => windowName.includes(pattern))) {
+      return 'Mail';
+    }
+
+    // Calendar: "Calendar", date patterns
+    if (windowName.match(/^\w+ \d+, \d{4}/) || windowName === 'Calendar') {
+      return 'Calendar';
+    }
+
+    // Reminders: "Reminders", list names
+    if (windowName === 'Reminders' || windowName.includes('Reminder')) {
+      return 'Reminders';
+    }
+
+    // Notes: "Notes", note titles
+    if (windowName === 'Notes' || windowName.includes('Note')) {
+      return 'Notes';
+    }
+
+    // Fallback: return the full window name
     return windowName;
   }
 

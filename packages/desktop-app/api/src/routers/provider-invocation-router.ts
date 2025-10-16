@@ -213,50 +213,29 @@ const isBrowserToolEvent = (eventData: any): boolean => {
   );
 };
 
-// Desktop-streamable tool patterns
-const DESKTOP_TOOL_PATTERNS = [
-  'calendar',
-  '_event',
-  '_calendars',
-  '_message',
-  '_messages',
-  '_email',
-  '_inbox',
-  '_mail',
-  '_mailbox',
-  '_contact',
-  '_note',
-  '_notes',
-  '_reminder',
-  '_photo',
-];
-
+// Check if a tool event should trigger desktop streaming
 const isDesktopToolEvent = (eventData: any): boolean => {
   if (!eventData) {
     return false;
   }
 
-  // Check if appName is explicitly provided
-  if (eventData.metadata?.appName && typeof eventData.metadata.appName === 'string') {
-    console.log(`🔍 [isDesktopToolEvent] Explicit appName found: ${eventData.metadata.appName}`);
+  // Check if the tool has a desktopApp defined in its metadata
+  const hasDesktopApp = !!eventData.metadata?.desktopApp;
+  if (hasDesktopApp) {
+    console.log(`🔍 [isDesktopToolEvent] desktopApp found: ${eventData.metadata.desktopApp}`);
     return true;
   }
 
+  // Also check for headed terminal (terminal with visible UI)
   const identifier = resolveToolIdentifier(eventData.toolName, eventData.metadata);
+  const isHeadedTerminal =
+    identifier?.includes('terminal') && eventData.metadata?.headless === false;
+
   console.log(
-    `🔍 [isDesktopToolEvent] Checking tool - identifier: "${identifier}", toolName: "${eventData.toolName}"`
+    `🔍 [isDesktopToolEvent] toolName: "${eventData.toolName}", hasDesktopApp: ${hasDesktopApp}, isHeadedTerminal: ${isHeadedTerminal}`
   );
-  if (!identifier) {
-    return false;
-  }
 
-  // Check against desktop tool patterns
-  const result =
-    DESKTOP_TOOL_PATTERNS.some(pattern => identifier.includes(pattern)) ||
-    (identifier.includes('terminal') && eventData.metadata?.headless === false);
-
-  console.log(`🔍 [isDesktopToolEvent] Result: ${result}`);
-  return result;
+  return isHeadedTerminal;
 };
 
 export interface ProviderInvocationRouterDependencies {
@@ -264,6 +243,7 @@ export interface ProviderInvocationRouterDependencies {
   providerInvocationService?: ProviderInvocationService;
   storageManager?: FileStorageManager;
   browserService?: BrowserService;
+  toolsProviderService?: any; // ToolsProviderService
 }
 
 export function createProviderInvocationRouter(
@@ -278,6 +258,13 @@ export function createProviderInvocationRouter(
     deps.providerInvocationService || container.resolve(ProviderInvocationService);
   const storageManager =
     deps.storageManager || container.resolve<FileStorageManager>('StorageManager');
+  const toolsProviderService = deps.toolsProviderService || (() => {
+    try {
+      return container.resolve('ToolsProviderService');
+    } catch {
+      return null;
+    }
+  })();
   let browserService = deps.browserService;
   if (!browserService) {
     try {
@@ -897,9 +884,46 @@ export function createProviderInvocationRouter(
                 console.log(
                   `🔍 [Desktop Stream Check] eventType: "${eventType}", hasData: ${!!eventPayload?.data}`
                 );
-                if (eventType === 'tool_start' && isDesktopToolEvent(eventPayload?.data)) {
-                  console.log('✅ [Desktop Stream] Starting desktop stream for tool_start event');
-                  void startDesktopStream(eventPayload?.data);
+
+                // Enrich tool_start events with metadata from tool registry
+                if (eventType === 'tool_start' && eventPayload?.data && toolsProviderService) {
+                  const toolName = eventPayload.data.toolName;
+                  if (toolName && !eventPayload.data.metadata?.desktopApp) {
+                    (async () => {
+                      try {
+                        const tool = await toolsProviderService.findTool(toolName);
+                        if (tool?.desktopApp) {
+                          if (!eventPayload.data.metadata) {
+                            eventPayload.data.metadata = {};
+                          }
+                          eventPayload.data.metadata.desktopApp = tool.desktopApp;
+                          console.log(`🔧 [Desktop Stream] Enriched tool_start with desktopApp: ${tool.desktopApp}`);
+
+                          // Now check and start desktop streaming with enriched metadata
+                          if (isDesktopToolEvent(eventPayload.data)) {
+                            console.log('✅ [Desktop Stream] Starting desktop stream for tool_start event');
+                            void startDesktopStream(eventPayload.data);
+                          }
+                        } else {
+                          // No desktopApp, check anyway for other desktop tools (e.g., terminal)
+                          if (isDesktopToolEvent(eventPayload.data)) {
+                            console.log('✅ [Desktop Stream] Starting desktop stream for tool_start event');
+                            void startDesktopStream(eventPayload.data);
+                          }
+                        }
+                      } catch (error) {
+                        console.warn('⚠️  [Desktop Stream] Failed to enrich tool metadata:', error);
+                        // Fallback: check without enrichment
+                        if (isDesktopToolEvent(eventPayload.data)) {
+                          void startDesktopStream(eventPayload.data);
+                        }
+                      }
+                    })();
+                  } else if (isDesktopToolEvent(eventPayload.data)) {
+                    // Already has desktopApp or no toolsProviderService - check immediately
+                    console.log('✅ [Desktop Stream] Starting desktop stream for tool_start event');
+                    void startDesktopStream(eventPayload.data);
+                  }
                 } else if (eventType === 'tool_error' && isDesktopToolEvent(eventPayload?.data)) {
                   void stopDesktopStream(eventType);
                 } else if (eventType === 'error') {
@@ -1141,47 +1165,26 @@ export function createProviderInvocationRouter(
             });
           }
 
-          // Tool name patterns to macOS app name mapping
-          const TOOL_APP_MAPPING: Array<{ patterns: string[]; appName: string }> = [
-            { patterns: ['calendar', '_event', '_calendars'], appName: 'Calendar' },
-            { patterns: ['_message', '_messages'], appName: 'Messages' },
-            { patterns: ['_email', '_inbox', '_mail', '_mailbox'], appName: 'Mail' },
-            { patterns: ['_contact'], appName: 'Contacts' },
-            { patterns: ['_note', '_notes'], appName: 'Notes' },
-            { patterns: ['_reminder'], appName: 'Reminders' },
-            { patterns: ['_photo'], appName: 'Photos' },
-          ];
-
+          // Extract the desktop app name from tool event metadata
           function extractAppNameFromTool(toolEventData: any): string | null {
             if (!toolEventData) {
               return null;
             }
 
-            // First check if appName is explicitly provided in metadata
+            // Check if desktopApp is explicitly provided in metadata
             if (
-              toolEventData.metadata?.appName &&
-              typeof toolEventData.metadata.appName === 'string'
+              toolEventData.metadata?.desktopApp &&
+              typeof toolEventData.metadata.desktopApp === 'string'
             ) {
-              return toolEventData.metadata.appName;
+              return toolEventData.metadata.desktopApp;
             }
 
+            // Special case: terminal with headed mode (visible terminal)
             const identifier = resolveToolIdentifier(
               toolEventData.toolName,
               toolEventData.metadata
             );
-            if (!identifier) {
-              return null;
-            }
-
-            // Check against pattern mappings
-            for (const mapping of TOOL_APP_MAPPING) {
-              if (mapping.patterns.some(pattern => identifier.includes(pattern))) {
-                return mapping.appName;
-              }
-            }
-
-            // Special case: terminal with headed mode
-            if (identifier.includes('terminal') && toolEventData.metadata?.headless === false) {
+            if (identifier?.includes('terminal') && toolEventData.metadata?.headless === false) {
               return 'Terminal';
             }
 

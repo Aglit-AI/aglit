@@ -92,7 +92,7 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, onMinimize, 
                   title="Expand"
                 />
                 <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
-                  Terminal Stream
+                  {stream.title} Stream
                 </span>
               </div>
               <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
@@ -134,7 +134,7 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, onMinimize, 
                   title="Expand"
                 />
                 <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
-                  Browser Stream
+                  {stream.title} Stream
                 </span>
               </div>
               <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">

@@ -312,11 +312,7 @@ export function SessionViewerLiveStreamWindow({
     stream.kind === 'terminal' ||
     (media?.kind === 'text' && media.format === 'ansi') ||
     stream.id.includes(':terminal');
-  const streamLabel = isBrowserStream
-    ? 'Browser Stream'
-    : isTerminalStream
-      ? 'Terminal Stream'
-      : 'Live Stream';
+  const streamLabel = stream.title ? `${stream.title} Stream` : 'Live Stream';
 
   const baseHeaderClasses =
     'flex items-start justify-between border-b border-slate-800/70 px-4 py-3 cursor-default select-none';

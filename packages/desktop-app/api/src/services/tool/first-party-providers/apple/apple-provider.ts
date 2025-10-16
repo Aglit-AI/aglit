@@ -175,7 +175,20 @@ export class AppleProvider {
       }
 
       // Execute the tool
-      return await tool.execute(args);
+      const result = await tool.execute(args);
+
+      // Add desktopApp to result metadata if the tool defines it
+      if (tool.desktopApp) {
+        return {
+          ...result,
+          _meta: {
+            ...result._meta,
+            desktopApp: tool.desktopApp
+          }
+        };
+      }
+
+      return result;
 
     } catch (error) {
       console.error(`❌ [AppleProvider] Error in ${toolName}:`, error);
@@ -201,7 +214,8 @@ export class AppleProvider {
       providerId: 'apple',
       requiresAuth: this.requiresAuth,
       autoExecute: tool.autoExecute,
-      inputSchema: tool.inputSchema as any
+      inputSchema: tool.inputSchema as any,
+      desktopApp: tool.desktopApp  // Include desktopApp for desktop streaming
     }));
   }
 

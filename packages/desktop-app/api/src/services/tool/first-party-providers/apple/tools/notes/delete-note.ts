@@ -35,6 +35,10 @@ export class DeleteNoteTool extends BaseAppleTool {
     return "Notes";
   }
 
+  get desktopApp(): string | undefined {
+    return 'Notes';
+  }
+
   get autoExecute(): boolean {
     return false; // Write operation requires user approval
   }

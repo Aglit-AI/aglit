@@ -151,7 +151,7 @@ export class OpenBrowserTool extends BaseBrowserTool {
               title: currentTitle || 'Browser Session',
             });
 
-          const baseText = `⚡ Browser session already active. Reusing existing window.\n\n**Session ID**: ${sessionId}`;
+          const baseText = `🆔 **Browser Session ID:** \`${sessionId}\`\n\n⚡ Browser session already active. Reusing existing window.`;
 
           const contentText = metadataPreview ? `${baseText}\n\n${metadataPreview}` : baseText;
 
@@ -222,12 +222,12 @@ export class OpenBrowserTool extends BaseBrowserTool {
           title: navigationResult.title,
         });
 
-      const baseText = `🎯 Browser session opened successfully!
+      const baseText = `🆔 **Browser Session ID:** \`${sessionId}\`
 
-**Session ID**: ${sessionId}
+🎯 Browser session opened successfully!
 
-Navigated to: ${navigationResult.url}
-Title: ${navigationResult.title || 'Unknown'}`;
+**URL:** ${navigationResult.url}
+**Title:** ${navigationResult.title || 'Unknown'}`;
 
       const contentText = metadataPreview ? `${baseText}\n\n${metadataPreview}` : baseText;
 
