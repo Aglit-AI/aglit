@@ -1229,13 +1229,6 @@ export function createProviderInvocationRouter(
 
             processedToolFiles.set(filename, stat.mtimeMs);
 
-            if (effectiveProvider === 'claude') {
-              console.log(
-                '⏭️ [ProviderInvocationRouter] Skipping tool event emission for Claude provider (already in JSON stream)'
-              );
-              return;
-            }
-
             const timestampMatch = filename.match(/^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)/);
             const timestamp = timestampMatch
               ? timestampMatch[1].replace(/-(\d{2})-(\d{2})Z$/, ':$1:$2Z')

@@ -50,6 +50,36 @@ const DEFAULT_ALLOWED_COMMANDS = [
   'aglit',
 ];
 const DEFAULT_CONTAINER_RUNTIME: 'podman' | 'docker' = 'podman';
+const DEFAULT_PORT_MAPPINGS = [
+  { hostPort: 3000, containerPort: 3000, protocol: 'tcp' as const },
+  { hostPort: 5173, containerPort: 5173, protocol: 'tcp' as const },
+  { hostPort: 8000, containerPort: 8000, protocol: 'tcp' as const },
+  { hostPort: 8080, containerPort: 8080, protocol: 'tcp' as const },
+];
+const DEFAULT_NETWORK_ACCESS: 'proxy' | 'host' | 'none' = 'proxy';
+
+const formatPortMappingLine = (mapping: {
+  hostPort: number;
+  containerPort: number;
+  protocol?: string;
+}): string => {
+  const protocol = mapping.protocol?.toLowerCase() === 'udp' ? 'udp' : 'tcp';
+  return protocol === 'udp'
+    ? `${mapping.hostPort}:${mapping.containerPort}/udp`
+    : `${mapping.hostPort}:${mapping.containerPort}`;
+};
+
+const stringifyPortMappings = (
+  mappings?: Array<{ hostPort: number; containerPort: number; protocol?: string }>
+): string => {
+  if (!mappings || mappings.length === 0) {
+    return '';
+  }
+  return mappings.map(formatPortMappingLine).join('\n');
+};
+
+const DEFAULT_PORT_MAPPINGS_TEXT = stringifyPortMappings(DEFAULT_PORT_MAPPINGS);
+
 
 export function SecuritySettingsTab({
   item,
@@ -75,6 +105,10 @@ export function SecuritySettingsTab({
   const [containerRuntime, setContainerRuntime] = useState<'podman' | 'docker'>(
     DEFAULT_CONTAINER_RUNTIME
   );
+  const [portMappingsInput, setPortMappingsInput] = useState(DEFAULT_PORT_MAPPINGS_TEXT);
+  const [networkAccess, setNetworkAccess] = useState<'proxy' | 'host' | 'none'>(
+    DEFAULT_NETWORK_ACCESS
+  );
   const [saving, setSaving] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -83,6 +117,8 @@ export function SecuritySettingsTab({
   const initialReadDirectoriesRef = useRef(DEFAULT_ALLOWED_READ_DIRECTORIES.join('\n'));
   const initialWriteDirectoriesRef = useRef(DEFAULT_ALLOWED_WRITE_DIRECTORIES.join('\n'));
   const initialRuntimeRef = useRef<'podman' | 'docker'>(DEFAULT_CONTAINER_RUNTIME);
+  const initialPortMappingsRef = useRef(DEFAULT_PORT_MAPPINGS_TEXT);
+  const initialNetworkAccessRef = useRef<'proxy' | 'host' | 'none'>(DEFAULT_NETWORK_ACCESS);
   const lastSaveSignalRef = useRef<number | undefined>(saveSignal);
 
   useEffect(() => {
@@ -105,22 +141,32 @@ export function SecuritySettingsTab({
     const readDirectoriesString = readDirectories.join('\n');
     const writeDirectoriesString = writeDirectories.join('\n');
     const runtimeValue = currentSecurity?.containerRuntime === 'docker' ? 'docker' : 'podman';
+    const portMappingsString = stringifyPortMappings(
+      currentSecurity?.portMappings ?? DEFAULT_PORT_MAPPINGS
+    );
+    const networkValue = currentSecurity?.networkAccess ?? DEFAULT_NETWORK_ACCESS;
 
     setCommandsInput(commandsString);
     setReadDirectoriesInput(readDirectoriesString);
     setWriteDirectoriesInput(writeDirectoriesString);
     setContainerRuntime(runtimeValue);
+    setPortMappingsInput(portMappingsString);
+    setNetworkAccess(networkValue);
     setSuccessMessage(null);
     setErrorMessage(null);
     initialCommandsRef.current = commandsString;
     initialReadDirectoriesRef.current = readDirectoriesString;
     initialWriteDirectoriesRef.current = writeDirectoriesString;
     initialRuntimeRef.current = runtimeValue;
+    initialPortMappingsRef.current = portMappingsString;
+    initialNetworkAccessRef.current = networkValue;
   }, [
     currentSecurity?.allowedCommands,
     currentSecurity?.allowedReadDirectories,
     currentSecurity?.allowedWriteDirectories,
     currentSecurity?.containerRuntime,
+    currentSecurity?.networkAccess,
+    currentSecurity?.portMappings,
     item.id,
   ]);
 
@@ -132,9 +178,50 @@ export function SecuritySettingsTab({
     setReadDirectoriesInput(DEFAULT_ALLOWED_READ_DIRECTORIES.join('\n'));
     setWriteDirectoriesInput(DEFAULT_ALLOWED_WRITE_DIRECTORIES.join('\n'));
     setContainerRuntime(DEFAULT_CONTAINER_RUNTIME);
+    setPortMappingsInput(DEFAULT_PORT_MAPPINGS_TEXT);
+    setNetworkAccess(DEFAULT_NETWORK_ACCESS);
     setSuccessMessage(null);
     setErrorMessage(null);
   }, [disabled]);
+
+  const parsePortMappings = useCallback(
+    (
+      value: string
+    ): { mappings?: Array<{ hostPort: number; containerPort: number; protocol?: 'tcp' | 'udp' }>; error?: string } => {
+      const lines = value
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean);
+
+      if (lines.length === 0) {
+        return { mappings: [] };
+      }
+
+      const mappings: Array<{ hostPort: number; containerPort: number; protocol?: 'tcp' | 'udp' }> = [];
+
+      for (const line of lines) {
+        const match = line.match(/^(\d+)\s*:\s*(\d+)(?:\s*\/\s*(tcp|udp))?$/i);
+        if (!match) {
+          return {
+            error: `Invalid port mapping "${line}". Use host:container or host:container/udp.`,
+          };
+        }
+
+        const hostPort = Number(match[1]);
+        const containerPort = Number(match[2]);
+        const protocol = match[3] ? (match[3].toLowerCase() as 'tcp' | 'udp') : 'tcp';
+
+        if (!Number.isFinite(hostPort) || !Number.isFinite(containerPort)) {
+          return { error: `Invalid port numbers in mapping "${line}".` };
+        }
+
+        mappings.push({ hostPort, containerPort, protocol });
+      }
+
+      return { mappings };
+    },
+    []
+  );
 
   const handleSave = useCallback(async () => {
     if (disabled || !onUpdateSecurity) {
@@ -183,6 +270,16 @@ export function SecuritySettingsTab({
       return commands;
     })();
 
+    const { mappings: parsedPortMappings, error: portMappingError } =
+      parsePortMappings(portMappingsInput);
+
+    if (portMappingError) {
+      setErrorMessage(portMappingError);
+      setSaving(false);
+      onSavingChange?.(false);
+      return;
+    }
+
     const config: ContainerSecuritySettings = {
       ...(currentSecurity?.workingDirectory
         ? { workingDirectory: currentSecurity.workingDirectory }
@@ -191,6 +288,8 @@ export function SecuritySettingsTab({
       allowedWriteDirectories: effectiveWriteDirectories,
       allowedCommands: effectiveCommands,
       containerRuntime,
+      portMappings: parsedPortMappings ?? [],
+      networkAccess,
     };
 
     try {
@@ -200,6 +299,8 @@ export function SecuritySettingsTab({
       initialReadDirectoriesRef.current = readDirectoriesInput;
       initialWriteDirectoriesRef.current = writeDirectoriesInput;
       initialRuntimeRef.current = containerRuntime;
+      initialPortMappingsRef.current = portMappingsInput;
+      initialNetworkAccessRef.current = networkAccess;
     } catch (error) {
       setErrorMessage('Failed to update security settings. Please try again.');
     } finally {
@@ -211,8 +312,11 @@ export function SecuritySettingsTab({
     currentSecurity?.workingDirectory,
     disabled,
     item.id,
+    networkAccess,
     onSavingChange,
     onUpdateSecurity,
+    parsePortMappings,
+    portMappingsInput,
     readDirectoriesInput,
     writeDirectoriesInput,
   ]);
@@ -229,6 +333,8 @@ export function SecuritySettingsTab({
     const readList = currentSecurity?.allowedReadDirectories;
     const writeList = currentSecurity?.allowedWriteDirectories;
     const runtime = currentSecurity?.containerRuntime === 'docker' ? 'Docker' : 'Podman';
+    const portMappings = currentSecurity?.portMappings ?? [];
+    const networkMode = currentSecurity?.networkAccess ?? DEFAULT_NETWORK_ACCESS;
 
     const directoryLabel = [
       readList?.includes('*')
@@ -243,12 +349,25 @@ export function SecuritySettingsTab({
           : 'Write: default',
     ].join(' • ');
 
-    return { commandLabel, directoryLabel, runtime };
+    const portLabel = portMappings.length
+      ? `${portMappings.length} forwarded port${portMappings.length === 1 ? '' : 's'}`
+      : 'No forwarded ports';
+
+    const networkLabel =
+      networkMode === 'host'
+        ? 'Network: host'
+        : networkMode === 'none'
+          ? 'Network: isolated'
+          : 'Network: proxy';
+
+    return { commandLabel, directoryLabel, runtime, portLabel, networkLabel };
   }, [
     currentSecurity?.allowedCommands,
     currentSecurity?.allowedReadDirectories,
     currentSecurity?.allowedWriteDirectories,
     currentSecurity?.containerRuntime,
+    currentSecurity?.networkAccess,
+    currentSecurity?.portMappings,
   ]);
 
   const normalizeMultiline = useCallback((value: string) => {
@@ -265,14 +384,26 @@ export function SecuritySettingsTab({
     const nextReadDirectories = normalizeMultiline(readDirectoriesInput);
     const currentWriteDirectories = normalizeMultiline(initialWriteDirectoriesRef.current);
     const nextWriteDirectories = normalizeMultiline(writeDirectoriesInput);
+    const currentPortMappings = normalizeMultiline(initialPortMappingsRef.current);
+    const nextPortMappings = normalizeMultiline(portMappingsInput);
 
     return (
       JSON.stringify(nextCommands) !== JSON.stringify(currentCommands) ||
       JSON.stringify(nextReadDirectories) !== JSON.stringify(currentReadDirectories) ||
       JSON.stringify(nextWriteDirectories) !== JSON.stringify(currentWriteDirectories) ||
-      containerRuntime !== initialRuntimeRef.current
+      JSON.stringify(nextPortMappings) !== JSON.stringify(currentPortMappings) ||
+      containerRuntime !== initialRuntimeRef.current ||
+      networkAccess !== initialNetworkAccessRef.current
     );
-  }, [commandsInput, containerRuntime, normalizeMultiline, readDirectoriesInput, writeDirectoriesInput]);
+  }, [
+    commandsInput,
+    containerRuntime,
+    networkAccess,
+    normalizeMultiline,
+    portMappingsInput,
+    readDirectoriesInput,
+    writeDirectoriesInput,
+  ]);
 
   useEffect(() => {
     onDirtyChange?.(hasPendingChanges);
@@ -295,6 +426,8 @@ export function SecuritySettingsTab({
       setReadDirectoriesInput(initialReadDirectoriesRef.current);
       setWriteDirectoriesInput(initialWriteDirectoriesRef.current);
       setContainerRuntime(initialRuntimeRef.current);
+      setPortMappingsInput(initialPortMappingsRef.current);
+      setNetworkAccess(initialNetworkAccessRef.current);
       setSuccessMessage(null);
       setErrorMessage(null);
       lastResetSignalRef.current = resetSignal;
@@ -343,6 +476,12 @@ export function SecuritySettingsTab({
                     <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
                       Runtime: {securitySummary.runtime}
                     </div>
+                    <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                      {securitySummary.portLabel}
+                    </div>
+                    <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                      {securitySummary.networkLabel}
+                    </div>
                   </div>
                 </div>
 
@@ -364,6 +503,46 @@ export function SecuritySettingsTab({
                 </select>
                 <p className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">
                   Select the container engine to use when this profile runs in container mode.
+                </p>
+
+                <label className="mt-4 block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                  Network access
+                </label>
+                <select
+                  value={networkAccess}
+                  onChange={event => {
+                    setNetworkAccess(event.target.value as 'proxy' | 'host' | 'none');
+                    setSuccessMessage(null);
+                    setErrorMessage(null);
+                  }}
+                  className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-600 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed disabled:bg-neutral-200 dark:disabled:bg-neutral-800"
+                  disabled={disabled}
+                >
+                  <option value="proxy">Proxy through host network (default)</option>
+                  <option value="host">Share host network (host mode)</option>
+                  <option value="none">Isolated network (no external access)</option>
+                </select>
+                <p className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+                  Choose how this container connects to the network. Proxy reuses the host’s connectivity, host exposes all host interfaces, and isolated disables external access entirely.
+                </p>
+
+                <label className="mt-4 block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                  Forwarded ports (host:container[/protocol], one per line)
+                </label>
+                <textarea
+                  value={portMappingsInput}
+                  onChange={event => {
+                    setPortMappingsInput(event.target.value);
+                    setSuccessMessage(null);
+                    setErrorMessage(null);
+                  }}
+                  placeholder="3000:3000\n5173:5173\n8080:8080/udp"
+                  rows={3}
+                  className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-600 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed disabled:bg-neutral-200 dark:disabled:bg-neutral-800"
+                  disabled={disabled}
+                />
+                <p className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+                  Map development ports from the container to the host (for example <code>5173:5173</code>). Add <code>/udp</code> to forward UDP traffic. Leave blank to skip port forwarding.
                 </p>
 
                 <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">

@@ -4,6 +4,12 @@
  */
 
 // Terminal security configuration interface shared across apps
+export interface TerminalPortMapping {
+  hostPort: number;
+  containerPort: number;
+  protocol?: 'tcp' | 'udp';
+}
+
 export interface TerminalSecuritySettings {
   workingDirectory?: string;
   executionMode?: 'container' | 'unrestricted';
@@ -16,6 +22,8 @@ export interface TerminalSecuritySettings {
   timeoutSeconds?: number;
   maxProcesses?: number;
   primaryProvider?: 'claude' | 'codex' | 'default';
+  portMappings?: TerminalPortMapping[];
+  networkAccess?: 'proxy' | 'host' | 'none';
 }
 
 // Legacy alias retained for backwards compatibility

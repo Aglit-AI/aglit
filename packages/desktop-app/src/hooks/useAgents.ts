@@ -160,8 +160,7 @@ export function useUpdateAgentTools() {
     async (
       agentId: string,
       toolIds: string[],
-      toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>> = {},
-      options: { disableProviderDefaultTools?: boolean } = {}
+      toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>> = {}
     ): Promise<AgentConfig> => {
       try {
         setLoading(true);
@@ -170,10 +169,6 @@ export function useUpdateAgentTools() {
           toolIds: toolIds as AgentConfig['toolIds'],
           toolIdToAgentSpecificToolContext,
         };
-
-        if (options.disableProviderDefaultTools !== undefined) {
-          payload.disableProviderDefaultTools = options.disableProviderDefaultTools;
-        }
 
         const response = await callApi<AgentConfig>(`/agents/${agentId}`, {
           method: 'PUT',

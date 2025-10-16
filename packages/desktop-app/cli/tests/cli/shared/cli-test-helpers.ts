@@ -13,7 +13,6 @@ export interface TestInstallationInfo {
   appInstallationPath: string;
   mcpStandalonePath: string;
   mcpStandaloneRelativePath: string;
-  mcpBridgeEntryPath?: string;
   nodeExecutablePath: string;
 }
 
@@ -69,7 +68,6 @@ export class CLITestHelper {
       appInstallationPath: PathManager.getAppInstallationPath(),
       mcpStandalonePath: PathManager.getMCPStandalonePath(),
       mcpStandaloneRelativePath: PathManager.getMCPStandaloneRelativePath(),
-      mcpBridgeEntryPath: PathManager.getMCPBridgeEntryPath(),
       nodeExecutablePath: PathManager.getNodeExecutablePath(),
     };
   }

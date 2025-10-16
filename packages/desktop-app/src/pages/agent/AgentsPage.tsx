@@ -36,7 +36,6 @@ import {
 } from '../../components/layouts';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import { EVALUATION_TOOL_IDS } from '../../constants/evaluation-tools';
-import { PROVIDER_NATIVE_TOOL, PROVIDER_NATIVE_TOOL_ID } from '../../constants/provider-native-tool';
 import api from '../../hooks/api';
 import {
   useAgents,
@@ -706,7 +705,6 @@ export function AgentsPage() {
   });
 
   const [selected, setSelected] = useState<Record<string, boolean>>({});
-  const [providerNativeToolsEnabled, setProviderNativeToolsEnabled] = useState<boolean>(true);
   const [evaluationToolsEnabled, setEvaluationToolsEnabled] = useState<boolean>(false);
   const current = (backendAgents || []).find(a => a.id === currentAgentId) || null;
   const currentAgentStatus = useAgentStatusStore(state =>
@@ -793,16 +791,13 @@ export function AgentsPage() {
     const toolsChanged =
       JSON.stringify(currentSelectedTools) !== JSON.stringify(savedTools);
 
-    const savedProviderEnabled = !(agentConfig.disableProviderDefaultTools ?? false);
-    const providerToggleChanged = savedProviderEnabled !== providerNativeToolsEnabled;
-
     const savedEvaluationEnabled = EVALUATION_TOOL_IDS.every(toolId =>
       (agentConfig.toolIds || []).includes(toolId)
     );
     const evaluationToggleChanged = savedEvaluationEnabled !== evaluationToolsEnabled;
 
-    return toolsChanged || providerToggleChanged || evaluationToggleChanged;
-  }, [selected, agentConfig, providerNativeToolsEnabled, evaluationToolsEnabled]);
+    return toolsChanged || evaluationToggleChanged;
+  }, [selected, agentConfig, evaluationToolsEnabled]);
 
   // Check if tool contexts have changed
   const hasToolContextChanges = useMemo(() => {
@@ -1062,20 +1057,17 @@ export function AgentsPage() {
     });
   }, [allTools, agentConfig?.toolIdToAgentSpecificToolContext]);
 
-  const toolsForSelection = useMemo(() => {
-    return [...enhancedTools, PROVIDER_NATIVE_TOOL];
-  }, [enhancedTools]);
+  const toolsForSelection = enhancedTools;
 
   const selectedToolsForUI = useMemo(() => {
     const selection: Record<string, boolean> = {
       ...selected,
-      // [PROVIDER_NATIVE_TOOL_ID]: providerNativeToolsEnabled,
     };
     EVALUATION_TOOL_IDS.forEach(toolId => {
       selection[toolId] = evaluationToolsEnabled;
     });
     return selection satisfies Record<string, boolean>;
-  }, [selected, providerNativeToolsEnabled, evaluationToolsEnabled]);
+  }, [selected, evaluationToolsEnabled]);
 
   useEffect(() => {
     if (!agentConfig || agentLoading || !currentAgentId) return;
@@ -1087,7 +1079,6 @@ export function AgentsPage() {
     const map: Record<string, boolean> = {};
     toolIds.forEach(t => (map[t] = true));
     setSelected(map);
-    setProviderNativeToolsEnabled(!(agentConfig.disableProviderDefaultTools ?? false));
     const evaluationEnabled = EVALUATION_TOOL_IDS.every(toolId => toolIds.includes(toolId));
     setEvaluationToolsEnabled(evaluationEnabled);
 
@@ -1131,13 +1122,8 @@ export function AgentsPage() {
     resolvedExamplePhrases,
   ]);
 
-  const handleToggle = useCallback(
-    (name: string) => {
-      if (name === PROVIDER_NATIVE_TOOL_ID) {
-        setProviderNativeToolsEnabled(prev => !prev);
-        return;
-      }
-      setSelected(prev => {
+  const handleToggle = useCallback((name: string) => {
+    setSelected(prev => {
         const nextValue = !prev[name];
         const next = { ...prev, [name]: nextValue };
 
@@ -1150,9 +1136,7 @@ export function AgentsPage() {
 
         return next;
       });
-    },
-    [setProviderNativeToolsEnabled]
-  );
+  }, []);
 
   const handleToolContextChange = useCallback(
     (toolId: string, context: Partial<AgentToolContext>) => {
@@ -1216,13 +1200,8 @@ export function AgentsPage() {
         }
       });
 
-      const disableProviderDefaults = !providerNativeToolsEnabled;
-
-      const updatedAgent = await updateAgentTools(current.id, names, contextToPersist, {
-        disableProviderDefaultTools: disableProviderDefaults,
-      });
+      const updatedAgent = await updateAgentTools(current.id, names, contextToPersist);
       settoolIdToAgentSpecificToolContext(updatedAgent.toolIdToAgentSpecificToolContext || {});
-      setProviderNativeToolsEnabled(!(updatedAgent.disableProviderDefaultTools ?? false));
       const updatedEvaluationEnabled = EVALUATION_TOOL_IDS.every(toolId =>
         (updatedAgent.toolIds || []).includes(toolId)
       );
@@ -1244,9 +1223,7 @@ export function AgentsPage() {
     setAgentToolContext,
     updateAgentTools,
     settoolIdToAgentSpecificToolContext,
-    providerNativeToolsEnabled,
     refetchAgentConfig,
-    setProviderNativeToolsEnabled,
     evaluationToolsEnabled,
     setEvaluationToolsEnabled,
   ]);
@@ -1259,7 +1236,6 @@ export function AgentsPage() {
     setSelected(sel);
 
     settoolIdToAgentSpecificToolContext(agentConfig.toolIdToAgentSpecificToolContext || {});
-    setProviderNativeToolsEnabled(!(agentConfig.disableProviderDefaultTools ?? false));
     const evaluationEnabled = EVALUATION_TOOL_IDS.every(toolId =>
       agentConfig.toolIds.includes(toolId)
     );
@@ -1271,7 +1247,6 @@ export function AgentsPage() {
     setSelected,
     settoolIdToAgentSpecificToolContext,
     setSaveStatus,
-    setProviderNativeToolsEnabled,
     setEvaluationToolsEnabled,
   ]);
 
