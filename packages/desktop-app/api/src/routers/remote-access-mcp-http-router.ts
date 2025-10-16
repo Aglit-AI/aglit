@@ -149,7 +149,7 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
   // Note: OAuth endpoints (/authorize, /token, etc.) are handled by mcpAuthRouter automatically
 
   // CORS preflight handler for OPTIONS requests
-  router.options('*', (req: any, res: any) => {
+  router.options(/.*/, (req: any, res: any) => {
     const origin = req.headers.origin;
     console.log(`🌐 [CORS] OPTIONS request from origin: ${origin || 'none'}`);
 
@@ -657,7 +657,7 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
   }, 30 * 60 * 1000);
 
   // Dynamic MCP routing middleware - only handles potential MCP tool execution paths
-  router.use('*', (req: any, res: any, next: any) => {
+  router.use(/.*/, (req: any, res: any, next: any) => {
     const agentId = req.agentId;
     const requestId = req.requestId || Math.random().toString(36).substr(2, 9);
 
@@ -717,7 +717,7 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
   });
 
   // Add simple 404 handler to match Notion's format
-  router.use('*', (req: any, res: any) => {
+  router.use(/.*/, (req: any, res: any) => {
     // Set headers to match Notion's server exactly
     res.set({
       'Content-Type': 'text/plain; charset=UTF-8',
