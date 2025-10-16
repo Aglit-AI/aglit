@@ -173,9 +173,12 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
       // Step 4: API key authentication (if required)
       if (options.requireApiKey) {
         const apiKey = req.headers['x-api-key'] as string;
+        const authHeader =
+          typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined;
+        const hasBearerToken = Boolean(authHeader && authHeader.startsWith('Bearer '));
 
-        // Check if API key is provided
-        if (!apiKey) {
+        // Check if API key or bearer token is provided
+        if (!apiKey && !hasBearerToken) {
           if (options.allowNoApiKey) {
             // Allow request to proceed (e.g., for chat login page)
             console.log(`🔓 [RemoteAccessSec] [${requestId}] No API key provided, but allowNoApiKey=true`);
@@ -187,7 +190,7 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
               code: 'API_KEY_REQUIRED'
             });
           }
-        } else {
+        } else if (apiKey) {
           // Validate API key
           const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
           const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
@@ -202,6 +205,10 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
           }
 
           console.log(`✅ [RemoteAccessSec] [${requestId}] API key validated for agent: ${agentId}`);
+        } else if (hasBearerToken) {
+          console.log(
+            `🔑 [RemoteAccessSec] [${requestId}] Bearer token detected; skipping API key validation for agent: ${agentId}`
+          );
         }
       }
 

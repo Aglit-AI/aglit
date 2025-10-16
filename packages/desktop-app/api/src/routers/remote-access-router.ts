@@ -111,6 +111,7 @@ class MCPRouterManager {
    */
   private async createMCPRouterInstance(agentId: string): Promise<Router | null> {
     try {
+      await this.ensureOAuthProvider();
       // Use the existing remote-access-mcp-http-router factory
       const { createRemoteAccessMCPHttpRouter } = await import(
         './remote-access-mcp-http-router.js'
@@ -123,6 +124,52 @@ class MCPRouterManager {
     } catch (error) {
       console.error(`❌ [MCPRouterMgr] Error creating MCP router for ${agentId}:`, error);
       return null;
+    }
+  }
+
+  /**
+   * Ensure ApiKeyOAuthProvider is registered before creating MCP router instances.
+   * Some headless deployments start the remote access server without the full Electron bootstrap.
+   */
+  private async ensureOAuthProvider(): Promise<void> {
+    if (container.isRegistered('ApiKeyOAuthProvider')) {
+      return;
+    }
+
+    try {
+      const { ApiKeyOAuthProvider } = await import('../services/auth/api-key-oauth-provider.js');
+      const { DynamicClientRegistry } = await import('../services/remote/dynamic-client-registry.js');
+      const { FileStorageManager } = await import('../services/core/file-storage-manager.js');
+
+      // Ensure shared dependencies exist in the DI container
+      const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
+
+      let dynamicClientRegistry: any;
+      if (container.isRegistered('DynamicClientRegistry')) {
+        dynamicClientRegistry = container.resolve('DynamicClientRegistry');
+      } else {
+        dynamicClientRegistry = container.resolve(DynamicClientRegistry);
+        container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
+      }
+
+      let storageManager: any;
+      if (container.isRegistered('StorageManager')) {
+        storageManager = container.resolve('StorageManager');
+      } else {
+        storageManager = container.resolve(FileStorageManager);
+        container.registerInstance('StorageManager', storageManager);
+      }
+
+      const oauthProvider = new ApiKeyOAuthProvider(apiKeyService, dynamicClientRegistry, storageManager);
+      if (typeof (oauthProvider as any).initialize === 'function') {
+        await oauthProvider.initialize();
+      }
+
+      container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
+      console.log('✅ [MCPRouterMgr] Registered fallback ApiKeyOAuthProvider singleton');
+    } catch (error) {
+      console.error('❌ [MCPRouterMgr] Failed to register ApiKeyOAuthProvider fallback:', error);
+      throw error;
     }
   }
 
