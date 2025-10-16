@@ -170,32 +170,20 @@ const shouldStreamToolEvent = (
   metadata?: Record<string, unknown> | null | undefined
 ): boolean => {
   const normalized = typeof toolName === 'string' ? toolName.toLowerCase() : '';
-  const sourceRaw =
-    typeof metadata?.source === 'string'
-      ? metadata.source.toLowerCase()
-      : typeof metadata?.provider === 'string'
-        ? metadata.provider.toLowerCase()
-        : '';
+  const rawSource = typeof metadata?.source === 'string' ? metadata.source.toLowerCase() : '';
+  const rawProvider = typeof metadata?.provider === 'string' ? metadata.provider.toLowerCase() : '';
 
-  const hasKeyword =
-    normalized && COMMAND_KEYWORDS.some(keyword => normalized.includes(keyword));
-  const sourceKeyword =
-    sourceRaw && COMMAND_KEYWORDS.some(keyword => sourceRaw.includes(keyword));
-  const includesTerminal =
-    normalized.includes('terminal') ||
-    normalized.includes('shell') ||
-    normalized.includes('cli') ||
-    hasKeyword;
-  const includesBrowser =
-    normalized.includes('browser') || sourceRaw.includes('browser');
-
-  if (includesBrowser) {
+  const isTerminalMetadata =
+    metadata?.isTerminalStream === true || rawSource === 'terminal' || rawProvider === 'terminal';
+  if (!isTerminalMetadata) {
     return false;
   }
-  if (includesTerminal || hasKeyword || sourceKeyword) {
-    return true;
+
+  if (normalized.includes('browser') || rawSource.includes('browser') || rawProvider.includes('browser')) {
+    return false;
   }
-  return Boolean(metadata?.isTerminalStream === true);
+
+  return true;
 };
 
 const summarizeArguments = (args: unknown): string | null => {

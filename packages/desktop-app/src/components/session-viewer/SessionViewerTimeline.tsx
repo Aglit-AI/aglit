@@ -14,6 +14,7 @@ import {
   resolveSessionAssetSrc,
 } from '../../utils/sessionAssetUtils';
 import MarkdownRenderer from '../MarkdownRenderer';
+import { TerminalStreamView } from './live-stream/TerminalStreamView';
 
 const flattenStructuredData = (value: unknown, prefix: string): string[] => {
   const lines: string[] = [];
@@ -714,17 +715,23 @@ export function SessionViewerTimeline({
       }
       return false;
     })();
-    const flattenedArgsLines = hasDetailedArgs ? flattenStructuredData(rawArgs, 'arguments') : [];
+    const flattenedArgsLines = hasDetailedArgs
+      ? flattenStructuredData(rawArgs, 'arguments')
+      : [];
     const fullArgsText = flattenedArgsLines.join('\n');
     const isArgsExpanded = expandedArgs.has(index);
     const argsPreview = hasDetailedArgs
       ? (() => {
-          if (flattenedArgsLines.length <= 6) {
-            return flattenedArgsLines.join('\n');
+          let previewLines = flattenedArgsLines;
+          if (previewLines.length > 5) {
+            previewLines = [...previewLines.slice(0, 5), '…'];
           }
-          const previewLines = flattenedArgsLines.slice(0, 6);
-          previewLines.push('…');
-          return previewLines.join('\n');
+          let preview = previewLines.join('\n');
+          const MAX_PREVIEW_CHARS = 360;
+          if (preview.length > MAX_PREVIEW_CHARS) {
+            preview = `${preview.slice(0, MAX_PREVIEW_CHARS).trimEnd()}…`;
+          }
+          return preview;
         })()
       : '';
     const fullToolData = (execution as any).fullToolData;
@@ -783,6 +790,25 @@ export function SessionViewerTimeline({
       } catch {
         return String(rawExpandedPayload);
       }
+    })();
+    const executionMetadata = (execution as any).metadata as
+      | Record<string, unknown>
+      | undefined;
+    const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
+    const terminalPreviewContent = (() => {
+      const source =
+        (expandedPlainText && expandedPlainText.trim().length > 0
+          ? expandedPlainText
+          : rawExpandedText && rawExpandedText.trim().length > 0
+            ? rawExpandedText
+            : resultPreview) || '';
+      if (!source) {
+        return '';
+      }
+      const MAX_TERMINAL_CHARS = 4000;
+      return source.length > MAX_TERMINAL_CHARS
+        ? `${source.slice(0, MAX_TERMINAL_CHARS).trimEnd()}\n…`
+        : source;
     })();
     const isRejected = execution.approvalStatus === 'rejected';
     const rejectionMessage = (() => {
@@ -991,7 +1017,17 @@ export function SessionViewerTimeline({
                 </div>
                 <div className="px-4 py-3 text-sm text-slate-200">
                   {isToolExpanded ? (
-                    isRejected ? (
+                    isTerminalTool && terminalPreviewContent ? (
+                      <div className="overflow-hidden rounded-xl border border-slate-800/70 bg-slate-950/90">
+                        <TerminalStreamView
+                          content={terminalPreviewContent}
+                          className="h-[320px]"
+                          autoScroll={false}
+                          variant="compact"
+                          title="Terminal Stream"
+                        />
+                      </div>
+                    ) : isRejected ? (
                       <span className="text-xs text-rose-300">
                         {rejectionMessage ?? 'Tool execution was rejected by the user.'}
                       </span>
@@ -1012,6 +1048,16 @@ export function SessionViewerTimeline({
                     <>
                       {browserContentBlock ? (
                         browserContentBlock
+                      ) : isTerminalTool && terminalPreviewContent ? (
+                        <div className="overflow-hidden rounded-xl border border-slate-800/70 bg-slate-950/90">
+                          <TerminalStreamView
+                            content={terminalPreviewContent}
+                            className="h-[200px]"
+                            autoScroll={false}
+                            variant="compact"
+                            title="Terminal Stream"
+                          />
+                        </div>
                       ) : resultPreview ? (
                         <MarkdownRenderer
                           content={
