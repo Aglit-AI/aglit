@@ -78,6 +78,50 @@ export class TerminalProfileService {
     return this.initializationPromise;
   }
 
+  private sanitizePortMappings(
+    mappings?: Array<{ hostPort?: unknown; containerPort?: unknown; protocol?: unknown }>
+  ): Array<{ hostPort: number; containerPort: number; protocol: 'tcp' | 'udp' }> {
+    if (!Array.isArray(mappings)) {
+      return [];
+    }
+
+    const normalized: Array<{ hostPort: number; containerPort: number; protocol: 'tcp' | 'udp' }> = [];
+
+    for (const entry of mappings) {
+      if (!entry) {
+        continue;
+      }
+
+      const hostPort = Number((entry as { hostPort?: unknown }).hostPort);
+      const containerPort = Number((entry as { containerPort?: unknown }).containerPort);
+      if (!Number.isFinite(hostPort) || !Number.isFinite(containerPort)) {
+        continue;
+      }
+
+      const protocolValue = String((entry as { protocol?: unknown }).protocol ?? 'tcp').toLowerCase();
+      const protocol: 'tcp' | 'udp' = protocolValue === 'udp' ? 'udp' : 'tcp';
+      normalized.push({ hostPort, containerPort, protocol });
+    }
+
+    const unique = new Map<string, { hostPort: number; containerPort: number; protocol: 'tcp' | 'udp' }>();
+    for (const mapping of normalized) {
+      const key = `${mapping.protocol}:${mapping.hostPort}:${mapping.containerPort}`;
+      if (!unique.has(key)) {
+        unique.set(key, mapping);
+      }
+    }
+
+    return Array.from(unique.values()).sort((a, b) => {
+      if (a.hostPort !== b.hostPort) {
+        return a.hostPort - b.hostPort;
+      }
+      if (a.containerPort !== b.containerPort) {
+        return a.containerPort - b.containerPort;
+      }
+      return a.protocol.localeCompare(b.protocol);
+    });
+  }
+
   private async initialize(): Promise<void> {
     await this.loadProfiles();
     await this.createDefaultProfilesIfNeeded();
@@ -165,6 +209,9 @@ export class TerminalProfileService {
             security.allowedWriteDirectories = writeDirectories;
             delete (security as any).allowedDirectories;
             security.containerRuntime = security.containerRuntime === 'docker' ? 'docker' : 'podman';
+
+            security.portMappings = this.sanitizePortMappings(security.portMappings);
+            security.networkAccess = security.networkAccess ?? 'proxy';
 
             storedProfile.settings.sandbox = {
               allowedReadDirectories: [...security.allowedReadDirectories],
@@ -333,13 +380,24 @@ export class TerminalProfileService {
       profile.settings.securitySettings.allowedReadDirectories = readDirectories;
       profile.settings.securitySettings.allowedWriteDirectories = writeDirectories;
       delete (profile.settings.securitySettings as any).allowedDirectories;
-      profile.settings.securitySettings.containerRuntime = 'docker';
-      profile.settings.securitySettings.containerRuntime = 'docker';
+      profile.settings.securitySettings.containerRuntime =
+        profile.settings.securitySettings.containerRuntime || 'podman';
+
+      profile.settings.securitySettings.portMappings = this.sanitizePortMappings(
+        profile.settings.securitySettings.portMappings as Array<{
+          hostPort?: unknown;
+          containerPort?: unknown;
+          protocol?: unknown;
+        }>
+      );
+      profile.settings.securitySettings.networkAccess =
+        profile.settings.securitySettings.networkAccess ?? 'proxy';
 
       profile.settings.sandbox = {
         allowedReadDirectories: [...profile.settings.securitySettings.allowedReadDirectories],
         allowedWriteDirectories: [...profile.settings.securitySettings.allowedWriteDirectories],
-        allowedCommands: profile.settings.securitySettings.allowedCommands
+        allowedCommands: profile.settings.securitySettings.allowedCommands,
+        containerRuntime: profile.settings.securitySettings.containerRuntime,
       };
     }
 
@@ -447,7 +505,18 @@ export class TerminalProfileService {
       profile.settings.securitySettings.allowedReadDirectories = readDirectories;
       profile.settings.securitySettings.allowedWriteDirectories = writeDirectories;
       delete (profile.settings.securitySettings as any).allowedDirectories;
-      profile.settings.securitySettings.containerRuntime = 'docker';
+      profile.settings.securitySettings.containerRuntime =
+        profile.settings.securitySettings.containerRuntime || 'podman';
+
+      profile.settings.securitySettings.portMappings = this.sanitizePortMappings(
+        profile.settings.securitySettings.portMappings as Array<{
+          hostPort?: unknown;
+          containerPort?: unknown;
+          protocol?: unknown;
+        }>
+      );
+      profile.settings.securitySettings.networkAccess =
+        profile.settings.securitySettings.networkAccess ?? 'proxy';
 
       profile.settings.sandbox = {
         allowedReadDirectories: [...profile.settings.securitySettings.allowedReadDirectories],
@@ -572,6 +641,18 @@ export class TerminalProfileService {
       allowedWriteDirectories: [...(definitionSecurity.allowedWriteDirectories || [])]
     };
 
+    securitySettings.containerRuntime =
+      securitySettings.containerRuntime === 'docker' ? 'docker' : 'podman';
+
+    securitySettings.portMappings = this.sanitizePortMappings(
+      securitySettings.portMappings as Array<{
+        hostPort?: unknown;
+        containerPort?: unknown;
+        protocol?: unknown;
+      }>
+    );
+    securitySettings.networkAccess = securitySettings.networkAccess ?? 'proxy';
+
     if (existingById) {
       const existingSecurity = existingById.settings?.securitySettings || {};
       const definitionSecurity = securitySettings;
@@ -585,11 +666,14 @@ export class TerminalProfileService {
         existingSecurity.timeoutSeconds !== definitionSecurity.timeoutSeconds ||
         existingSecurity.maxProcesses !== definitionSecurity.maxProcesses ||
         existingSecurity.primaryProvider !== definitionSecurity.primaryProvider ||
+        existingSecurity.networkAccess !== definitionSecurity.networkAccess ||
         JSON.stringify(existingSecurity.allowedCommands || []) !== JSON.stringify(definitionSecurity.allowedCommands || []) ||
         JSON.stringify(existingSecurity.allowedReadDirectories || []) !==
           JSON.stringify(definitionSecurity.allowedReadDirectories || []) ||
         JSON.stringify(existingSecurity.allowedWriteDirectories || []) !==
-          JSON.stringify(definitionSecurity.allowedWriteDirectories || []);
+          JSON.stringify(definitionSecurity.allowedWriteDirectories || []) ||
+        JSON.stringify(existingSecurity.portMappings || []) !==
+          JSON.stringify(definitionSecurity.portMappings || []);
 
       if (!needsUpdate) {
         return;
@@ -614,7 +698,8 @@ export class TerminalProfileService {
         sandbox: {
           allowedReadDirectories: [...(securitySettings.allowedReadDirectories || [])],
           allowedWriteDirectories: [...(securitySettings.allowedWriteDirectories || [])],
-          allowedCommands: [...(securitySettings.allowedCommands || [])]
+          allowedCommands: [...(securitySettings.allowedCommands || [])],
+          containerRuntime: securitySettings.containerRuntime,
         },
         metadata: {
           ...(baseProfile?.settings?.metadata || {}),
