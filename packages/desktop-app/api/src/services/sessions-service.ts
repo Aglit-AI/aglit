@@ -282,6 +282,9 @@ export class SessionsService {
       return null;
     }
 
+    // Extract provider/model/agentVersion early so we can use it for external MCP session detection
+    const { provider, model, agentVersion, profiles } = await this.extractLLMInfo(sessionPath);
+
     // Always load messages for title generation, even if not requested
     const allMessages = await this.loadConversationMessages(sessionPath, []);
 
@@ -330,7 +333,36 @@ export class SessionsService {
     }
 
     // Use messages based on options
-    const messages = options.includeMessages ? allMessages : [];
+    let messages = options.includeMessages ? allMessages : [];
+
+    // For external MCP sessions (provider: "unknown") with tool executions but no messages,
+    // add a synthetic message explaining the session
+    if (
+      options.includeMessages &&
+      provider === 'unknown' &&
+      toolExecutions.length > 0 &&
+      allMessages.length === 0
+    ) {
+      const toolsList = toolExecutions
+        .map((t, i) => `${i + 1}. **${t.toolName}** (${t.timestamp.toISOString()})`)
+        .join('\n');
+
+      messages = [
+        {
+          role: 'system',
+          content: `**External MCP Session**
+
+This session was invoked via MCP (Model Context Protocol) from an external provider. The agent's conversation history is not available, but tool execution records have been preserved.
+
+**Tools Used:**
+${toolsList}
+
+*Note: The agent's response could not be kept since this was invoked via MCP from an external provider.*`,
+          timestamp: createdAt,
+          hidden: false,
+        },
+      ];
+    }
 
     // Determine last activity
     let lastActivity = createdAt;
@@ -346,15 +378,12 @@ export class SessionsService {
     }
 
     // Generate title using all messages
-    const title = this.generateTitle(allMessages, toolExecutions, sessionId);
+    const title = this.generateTitle(allMessages, toolExecutions, sessionId, provider);
 
     // Load agent name
     const agentName = await this.loadAgentName(sessionPath, agentId);
 
-    // Extract provider/model/agentVersion from conversation messages
-    const { provider, model, agentVersion, profiles } = await this.extractLLMInfo(sessionPath);
-
-    // Build metadata
+    // Build metadata (provider/model/agentVersion already extracted earlier)
     const hasPendingApproval = Boolean(pausedAction);
 
     const conversationMetadata = {
@@ -646,7 +675,8 @@ export class SessionsService {
   private generateTitle(
     messages: SessionMessage[],
     toolExecutions: ToolExecutionRecord[],
-    sessionId: string
+    sessionId: string,
+    provider?: string
   ): string {
     // Try to get title from first user message
     const firstUserMessage = messages.find(m => m.role === 'user');
@@ -661,6 +691,18 @@ export class SessionsService {
         const preview = words.join(' ');
         const capitalizedPreview = preview.charAt(0).toUpperCase() + preview.slice(1);
         return tokens.length > 6 ? `${capitalizedPreview}...` : capitalizedPreview;
+      }
+    }
+
+    // For external MCP sessions with tool executions
+    if (provider === 'unknown' && toolExecutions.length > 0) {
+      const uniqueTools = [...new Set(toolExecutions.map(t => t.toolName))];
+      if (uniqueTools.length === 1) {
+        return `External MCP: ${uniqueTools[0]}`;
+      } else if (uniqueTools.length <= 3) {
+        return `External MCP: ${uniqueTools.join(', ')}`;
+      } else {
+        return `External MCP: ${uniqueTools.length} tools`;
       }
     }
 
