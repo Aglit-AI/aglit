@@ -222,6 +222,11 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
   },
   syncSubscriptionStatus: async () => {
     try {
+      if (typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__) {
+        set({ isLoading: false });
+        return;
+      }
+
       set({ isLoading: true });
 
       // First check if user is authenticated before calling subscription API

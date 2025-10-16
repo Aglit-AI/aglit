@@ -31,6 +31,13 @@ export interface VideoRecordingState {
   video?: Video;
 }
 
+export interface BrowserScreenshotMetadata {
+  timestamp: Date;
+  hostname?: string | null;
+  url?: string | null;
+  filePath: string;
+}
+
 export interface BrowserSession {
   browser?: Browser;  // Optional for persistent context mode
   context: BrowserContext;
@@ -41,6 +48,10 @@ export interface BrowserSession {
   consoleLogs: ConsoleLogEntry[];
   videoRecording?: VideoRecordingState;
   agentId?: string; // For agent-specific session isolation
+  screenshots?: BrowserScreenshotMetadata[];
+  lastScreenshotPath?: string;
+  lastScreenshotAt?: Date;
+  latestScreenshotMetadata?: BrowserScreenshotMetadata;
 }
 
 export interface ElementSemantics {

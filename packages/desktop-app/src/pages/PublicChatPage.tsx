@@ -4,11 +4,9 @@ import { AgentConfig } from '@aglit-ai/types';
 
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { SessionDialog } from '../components/session-viewer/session-dialog/SessionDialog';
-import {
-  mapLiveStreamEntryToScreenCard,
-} from '../components/session-viewer/session-dialog/SessionDialogLiveStreamsPanel';
-import { SessionLiveStreamPreview } from '../components/session-viewer/live-stream/SessionLiveStreamPreview';
+import { mapLiveStreamEntryToScreenCard } from '../components/session-viewer/session-dialog/streamUtils';
 import { SessionViewerLiveStreamModal } from '../components/session-viewer/live-stream/SessionViewerLiveStreamModal';
+import { LiveStreamDock, type LiveStreamDockPlacement } from '../components/session-viewer/live-stream/LiveStreamDock';
 import type { SessionScreenCard } from '../components/ToolActivityPanel';
 import api from '../hooks/api';
 import { type LiveStreamEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
@@ -234,94 +232,11 @@ export function PublicChatPage() {
     loadAgent();
   }, [isAuthenticated, agent]);
 
+  // When public chat loads, start fresh (no persisted live streams)
   useEffect(() => {
-    if (!agentId || !persistedSnapshotConfig) {
-      return;
-    }
-
     const storeState = useSessionStreamingStore.getState();
-    const sessionKey = `public:${agentId}`;
-
-    const existingStreams = storeState.liveStreams[sessionKey];
-    if (existingStreams && Object.keys(existingStreams).length > 0) {
-      return;
-    }
-
-    storeState.clearLiveStream(sessionKey);
-
-    const showBrowserStream = streamPreferencesOverride?.browser !== false;
-    const showTerminalStream = streamPreferencesOverride?.terminal !== false;
-
-    if (showBrowserStream) {
-      const browserSnapshot = persistedSnapshotConfig.lastBrowserSnapshot;
-      if (browserSnapshot && browserSnapshot.src) {
-        const mediaKind = browserSnapshot.kind === 'video' ? 'video' : 'image';
-        const browserEntry: LiveStreamEntry = {
-          streamId: `${sessionKey}:browser`,
-          title: browserSnapshot.label || 'Browser Stream',
-          media: {
-            kind: mediaKind as 'image' | 'video',
-            src: browserSnapshot.src,
-            mimeType:
-              browserSnapshot.mimeType || (mediaKind === 'video' ? 'video/mp4' : 'image/png'),
-            label: browserSnapshot.label ?? 'Browser Stream',
-          },
-          streamType: 'browser',
-          updatedAt: browserSnapshot.updatedAt ?? Date.now(),
-          toolName: 'browser_snapshot',
-          format: browserSnapshot.format ?? undefined,
-          status: 'completed',
-        };
-        storeState.updateLiveStream(sessionKey, browserEntry);
-      }
-    }
-
-    if (showTerminalStream) {
-      const terminalSnapshot = persistedSnapshotConfig.lastTerminalSnapshot;
-      if (terminalSnapshot) {
-        if (terminalSnapshot.kind === 'text' && terminalSnapshot.text) {
-          const terminalEntry: LiveStreamEntry = {
-            streamId: `${sessionKey}:terminal`,
-            title: terminalSnapshot.label || 'Terminal Stream',
-            media: {
-              kind: 'text',
-              text: terminalSnapshot.text,
-              label: terminalSnapshot.label ?? 'Terminal Stream',
-              format: terminalSnapshot.format ?? 'ansi',
-            },
-            streamType: 'terminal',
-            updatedAt: terminalSnapshot.updatedAt ?? Date.now(),
-            toolName: 'terminal',
-            format: terminalSnapshot.format ?? 'ansi',
-            status: 'completed',
-          };
-          storeState.updateLiveStream(sessionKey, terminalEntry);
-        } else if (
-          terminalSnapshot.src &&
-          (terminalSnapshot.kind === 'image' || terminalSnapshot.kind === 'video')
-        ) {
-          const terminalEntry: LiveStreamEntry = {
-            streamId: `${sessionKey}:terminal`,
-            title: terminalSnapshot.label || 'Terminal Stream',
-            media: {
-              kind: terminalSnapshot.kind,
-              src: terminalSnapshot.src,
-              mimeType:
-                terminalSnapshot.mimeType ||
-                (terminalSnapshot.kind === 'video' ? 'video/mp4' : 'image/png'),
-              label: terminalSnapshot.label ?? 'Terminal Stream',
-            },
-            streamType: 'terminal',
-            updatedAt: terminalSnapshot.updatedAt ?? Date.now(),
-            toolName: 'terminal',
-            format: terminalSnapshot.format ?? undefined,
-            status: 'completed',
-          };
-          storeState.updateLiveStream(sessionKey, terminalEntry);
-        }
-      }
-    }
-  }, [agentId, persistedSnapshotConfig, streamPreferencesOverride]);
+    storeState.clearAll();
+  }, []);
 
   const flattenedLiveStreams = useMemo(() => {
     const entries: LiveStreamEntry[] = [];
@@ -347,12 +262,42 @@ export function PublicChatPage() {
     });
   }, [liveStreamsBySession]);
 
-  const displayedStreams = flattenedLiveStreams.slice(0, 4);
   const streamCards = useMemo(
-    () => displayedStreams.map(mapLiveStreamEntryToScreenCard),
-    [displayedStreams]
+    () => flattenedLiveStreams.slice(0, 4).map(mapLiveStreamEntryToScreenCard),
+    [flattenedLiveStreams]
   );
   const hasLiveStreams = streamCards.length > 0;
+
+  const determineDockPlacement = useCallback((): LiveStreamDockPlacement => {
+    if (typeof window === 'undefined') {
+      return 'top';
+    }
+    const { innerWidth: width, innerHeight: height } = window;
+
+    if (width < 1280 || height < 760) {
+      return 'top';
+    }
+    return 'side';
+  }, []);
+
+  const [liveStreamDockPlacement, setLiveStreamDockPlacement] = useState<LiveStreamDockPlacement>(() =>
+    determineDockPlacement()
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+
+    const handleResize = () => {
+      const nextPlacement = determineDockPlacement();
+      setLiveStreamDockPlacement(prev => (prev === nextPlacement ? prev : nextPlacement));
+    };
+
+    handleResize();
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [determineDockPlacement]);
 
   const handleOpenStream = useCallback((card: SessionScreenCard) => {
     setActiveStreamCard(card);
@@ -462,24 +407,14 @@ export function PublicChatPage() {
             </a>
           </div>
 
-          <div
-            className={`w-full overflow-hidden px-3 transition-all duration-500 ease-out sm:px-0 lg:hidden ${
-              streamCards.length > 0
-                ? 'opacity-100 translate-y-0'
-                : 'opacity-0 -translate-y-3 pointer-events-none select-none'
-            }`}
-          >
-            <div className="flex gap-3 overflow-x-auto pb-2 pr-1 [-webkit-overflow-scrolling:touch] sm:justify-center">
-              {streamCards.map(card => (
-                <div key={card.id} className="min-w-[220px] sm:min-w-[260px]">
-                  <SessionLiveStreamPreview
-                    stream={card}
-                    onOpen={() => handleOpenStream(card)}
-                  />
-                </div>
-              ))}
-            </div>
-          </div>
+          {liveStreamDockPlacement === 'top' ? (
+            <LiveStreamDock
+              streams={streamCards}
+              placement="top"
+              onOpenStream={handleOpenStream}
+              className="px-3 pt-2 sm:px-0"
+            />
+          ) : null}
 
           <div className="flex min-h-0 flex-1 min-w-0 items-stretch justify-center px-1 pt-0 sm:px-1">
             <div className="flex w-full max-w-[clamp(360px,96vw,1200px)] flex-col gap-4 lg:flex-row lg:items-stretch lg:gap-6">
@@ -517,8 +452,7 @@ export function PublicChatPage() {
                     headerVariant="publicChat"
                   sessionApiConfig={{
                     buildInitSessionPath: () => '/sessions/init',
-                    buildGetSessionPath: sessionId =>
-                      `/sessions/${encodeURIComponent(sessionId)}`,
+                    buildGetSessionPath: () => null,
                     buildApproveToolPath: (toolExecutionId, _agentId) =>
                       `/tools/approval/${encodeURIComponent(toolExecutionId)}/approve`,
                     buildRejectToolPath: (toolExecutionId, _agentId) =>
@@ -528,19 +462,13 @@ export function PublicChatPage() {
                 </div>
               </div>
 
-              {streamCards.length > 0 ? (
-                <aside className="hidden lg:flex w-[280px] flex-shrink-0 flex-col gap-4 pt-1">
-                  <div className="text-xs font-semibold uppercase tracking-[0.32em] text-cyan-200/80">
-                    Live Streams
-                  </div>
-                  {streamCards.map(card => (
-                    <SessionLiveStreamPreview
-                      key={card.id}
-                      stream={card}
-                      onOpen={() => handleOpenStream(card)}
-                    />
-                  ))}
-                </aside>
+              {liveStreamDockPlacement === 'side' ? (
+                <LiveStreamDock
+                  streams={streamCards}
+                  placement="side"
+                  onOpenStream={handleOpenStream}
+                  className="lg:pl-1"
+                />
               ) : null}
             </div>
           </div>

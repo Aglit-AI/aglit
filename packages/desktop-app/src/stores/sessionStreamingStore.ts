@@ -177,6 +177,27 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
               ? normalizedPausedAction
               : existingEntry?.pausedAction;
 
+          const streamIdProvided = Object.prototype.hasOwnProperty.call(
+            metadataWithoutPaused,
+            'streamId'
+          );
+
+          const shouldDropEntry =
+            streamIdProvided &&
+            metadataWithoutPaused.streamId === null &&
+            !hasPendingApproval &&
+            (pausedActionValue ?? null) === null;
+
+          if (shouldDropEntry) {
+            const nextActiveSessions = { ...state.activeSessions };
+            delete nextActiveSessions[sessionId];
+            console.log('📡 [SessionStreamingStore] pruned inactive session', { sessionId });
+            return {
+              activeSessions: nextActiveSessions,
+              liveStreams: state.liveStreams,
+            };
+          }
+
           console.log('📡 [SessionStreamingStore] markActive', {
             sessionId,
             hasPendingApproval,

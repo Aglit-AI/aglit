@@ -13,66 +13,96 @@ interface SessionPublishDialogProps {
 }
 
 export function SessionPublishDialog({ isOpen, agent, onClose }: SessionPublishDialogProps) {
-  const publishState = useRemoteChatPublish({ agent });
+  const {
+    subscriptionTier,
+    isPublished,
+    domainStatus,
+    statusMessage,
+    progress,
+    publishError,
+    publicChatUrl,
+    handlePublish,
+    handleConfirmPublish,
+    handleClosePublishDialog,
+    handleCopyUrl,
+    handleOpenUrl,
+    copiedUrl,
+    generatingApiKey,
+    generatedApiKey,
+    copiedGeneratedKey,
+    generateError,
+    handleGenerateApiKey,
+    handleCopyGeneratedKey,
+    chatPreferences,
+    requireApiKey,
+    handlePreferenceToggle,
+    isPreferenceDisabled,
+    chatConfigError,
+    publishDialogTab,
+    setPublishDialogTab,
+    isPublishDialogOpen,
+    setIsPublishDialogOpen,
+    confirmingPublish,
+  } = useRemoteChatPublish({ agent });
 
   useEffect(() => {
     if (isOpen && agent) {
-      publishState.handlePublish();
+      handlePublish();
     } else {
-      publishState.setIsPublishDialogOpen(false);
+      setIsPublishDialogOpen(false);
     }
-  }, [agent, isOpen, publishState]);
+  }, [agent, handlePublish, isOpen, setIsPublishDialogOpen]);
 
   if (!agent) {
     return null;
   }
 
   const handleClose = () => {
-    publishState.handleClosePublishDialog();
+    handleClosePublishDialog();
     onClose();
   };
 
   return (
     <PublishModal
-      isOpen={publishState.isPublishDialogOpen}
+      isOpen={isPublishDialogOpen}
       onClose={handleClose}
-      onConfirm={publishState.handleConfirmPublish}
-      confirming={publishState.confirmingPublish}
-      status={publishState.domainStatus}
-      statusMessage={publishState.statusMessage}
-      progress={publishState.progress}
-      errorMessage={publishState.publishError}
+      onConfirm={handleConfirmPublish}
+      confirming={confirmingPublish}
+      status={domainStatus}
+      statusMessage={statusMessage}
+      progress={progress}
+      errorMessage={publishError}
       agentName={agent.name?.trim() ?? null}
-      isPublished={publishState.isPublished}
-      publicChatUrl={publishState.publicChatUrl}
-      onCopyUrl={publishState.handleCopyUrl}
-      onOpenUrl={publishState.handleOpenUrl}
-      copiedUrl={publishState.copiedUrl}
+      isPublished={isPublished}
+      publicChatUrl={publicChatUrl}
+      onCopyUrl={handleCopyUrl}
+      onOpenUrl={handleOpenUrl}
+      copiedUrl={copiedUrl}
     >
       <PublishConfiguratorDialog
-        isPublished={publishState.isPublished}
-        domainStatus={publishState.domainStatus}
-        statusMessage={publishState.statusMessage}
-        progress={publishState.progress}
-        subscriptionTier={publishState.subscriptionTier}
-        publicChatUrl={publishState.publicChatUrl}
-        onCopyUrl={publishState.handleCopyUrl}
-        onOpenUrl={publishState.handleOpenUrl}
-        copiedUrl={publishState.copiedUrl}
-        generatingApiKey={publishState.generatingApiKey}
-        generatedApiKey={publishState.generatedApiKey}
-        copiedGeneratedKey={publishState.copiedGeneratedKey}
-        generateError={publishState.generateError}
-        onGenerateApiKey={publishState.handleGenerateApiKey}
-        onCopyGeneratedKey={publishState.handleCopyGeneratedKey}
-        chatPreferences={publishState.chatPreferences}
-        requireApiKey={publishState.requireApiKey}
-        onTogglePreference={publishState.handlePreferenceToggle}
-        isPreferenceDisabled={publishState.isPreferenceDisabled}
-        publishError={publishState.publishError}
-        chatConfigError={publishState.chatConfigError}
-        activeTab={publishState.publishDialogTab}
-        onTabChange={publishState.setPublishDialogTab}
+        isPublished={isPublished}
+        domainStatus={domainStatus}
+        statusMessage={statusMessage}
+        progress={progress}
+        subscriptionTier={subscriptionTier}
+        publicChatUrl={publicChatUrl}
+        onCopyUrl={handleCopyUrl}
+        onOpenUrl={handleOpenUrl}
+        copiedUrl={copiedUrl}
+        generatingApiKey={generatingApiKey}
+        generatedApiKey={generatedApiKey}
+        copiedGeneratedKey={copiedGeneratedKey}
+        generateError={generateError}
+        onGenerateApiKey={handleGenerateApiKey}
+        onCopyGeneratedKey={handleCopyGeneratedKey}
+        chatPreferences={chatPreferences}
+        requireApiKey={requireApiKey}
+        onTogglePreference={handlePreferenceToggle}
+        isPreferenceDisabled={isPreferenceDisabled}
+        publishError={publishError}
+        chatConfigError={chatConfigError}
+        activeTab={publishDialogTab}
+        onTabChange={setPublishDialogTab}
       />
     </PublishModal>
   );

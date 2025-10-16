@@ -283,6 +283,7 @@ export class ProviderInvocationService {
     });
     this.bridgeLocks.set(sessionId, current);
     if (previous) {
+      let envFilePath: string | undefined;
       try {
         await previous;
       } catch {
@@ -603,10 +604,11 @@ export class ProviderInvocationService {
           ...invocationEnv,
         };
 
+        let envFilePath: string | undefined;
         try {
           // Create terminal session with MCP bridge if needed
           console.log(`🛠️ [ProviderInvocationService] Requesting container session for ${sessionId} (bridge=${requiresBridge})`);
-          const result = await this.ensureTerminalContainerSession(
+          const sessionProvision = await this.ensureTerminalContainerSession(
             {
               sessionId,
               agentId,
@@ -629,9 +631,9 @@ export class ProviderInvocationService {
               : undefined
           );
 
-          const terminalSession = result.session;
+          const terminalSession = sessionProvision.session;
           console.log(`✅ [ProviderInvocationService] Container session ready for ${sessionId} (container ${terminalSession.containerSession?.containerId ?? "unknown"})`);
-          bridgeHandle = result.bridgeHandle;
+          bridgeHandle = sessionProvision.bridgeHandle;
 
           const containerRuntime = terminalSession.containerSession?.runtime ?? requirement.runtime;
           const containerId = terminalSession.containerSession!.containerId;
@@ -780,7 +782,9 @@ export class ProviderInvocationService {
 
               console.log(`📂 Working directory: ${containerWorkingDir}`);
 
-              const envArgs = this.buildEnvArgs(envForContainer);
+              const { args: envArgs } = this.buildEnvArgs(envForContainer, {
+                allowEnvFile: false,
+              });
 
               // Wrap provider command in shell so user stays in container after Ctrl+C
               const providerCommand = [commandExecutable, ...commandArgs]
@@ -832,7 +836,12 @@ export class ProviderInvocationService {
             }
           }
 
-          const envArgs = this.buildEnvArgs(envForContainer);
+          const envBuild = this.buildEnvArgs(envForContainer, {
+            sessionPath,
+            allowEnvFile: true,
+          });
+          const envArgs = envBuild.args;
+          envFilePath = envBuild.envFilePath;
 
           const execArgs = ['exec'];
           if (isInteractive && shouldLaunchTerminal) {
@@ -862,6 +871,18 @@ export class ProviderInvocationService {
             // This allows the container to be reused across multiple messages
             // Session cleanup will be handled when the session is explicitly closed or times out
             console.log(`📌 [DEBUG] Keeping terminal session ${sessionId} alive for potential reuse`);
+            if (envFilePath) {
+              try {
+                await fs.promises.unlink(envFilePath);
+              } catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+                  console.warn(
+                    `⚠️ [ProviderInvocationService] Failed to remove env file ${envFilePath}:`,
+                    error
+                  );
+                }
+              }
+            }
           };
 
           if (process.env.AGLIT_DEBUG_CLI === '1') {
@@ -894,6 +915,18 @@ export class ProviderInvocationService {
           });
           return handle;
         } catch (error) {
+          if (envFilePath) {
+            try {
+              await fs.promises.unlink(envFilePath);
+            } catch (unlinkError) {
+              if ((unlinkError as NodeJS.ErrnoException).code !== 'ENOENT') {
+                console.warn(
+                  `⚠️ [ProviderInvocationService] Failed to remove env file ${envFilePath} after spawn error:`,
+                  unlinkError
+                );
+              }
+            }
+          }
           // Keep container/bridge alive even on error - it may be reusable
           // Only log the error and let the session remain for potential reuse
           console.error(
@@ -1084,9 +1117,8 @@ export class ProviderInvocationService {
     agentConfig: AgentConfig | null
   ): string[] {
     const args = [...baseArgs];
-    const hasTerminalType = this.agentHasTerminalTypeTool(agentConfig);
-    const disableProviderDefaultTools = Boolean(agentConfig?.disableProviderDefaultTools);
-    const enforceMcpOnly = disableProviderDefaultTools || !hasTerminalType;
+    const disableProviderDefaultTools = false; // Boolean(agentConfig?.disableProviderDefaultTools);
+    const enforceMcpOnly = disableProviderDefaultTools;
 
     const hasFlag = (candidates: string[]): boolean =>
       args.some(arg => candidates.some(flag => arg === flag || arg.startsWith(`${flag}=`)));
@@ -1106,7 +1138,7 @@ export class ProviderInvocationService {
 
     if (provider === 'codex') {
       if (!hasFlag(['--sandbox'])) {
-        args.push(`--sandbox=${hasTerminalType ? 'workspace-write' : 'read-only'}`);
+        args.push(`--sandbox=workspace-write'}`);
       }
 
       const ensureConfigOverride = (key: string, value: string) => {
@@ -1319,14 +1351,56 @@ export class ProviderInvocationService {
     }
   }
 
-  private buildEnvArgs(env: NodeJS.ProcessEnv): string[] {
-    const envArgs: string[] = [];
-    for (const [key, value] of Object.entries(env)) {
-      if (typeof value === 'string' && value.length > 0) {
-        envArgs.push('-e', `${key}=${value}`);
-      }
+  private buildEnvArgs(
+    env: NodeJS.ProcessEnv,
+    options?: { sessionPath?: string; allowEnvFile?: boolean; extraEnv?: Record<string, string>; useEnvFile?: boolean }
+  ): { args: string[]; envFilePath?: string } {
+    const allowEnvFile = options?.allowEnvFile !== false;
+    const sessionPath = options?.sessionPath;
+
+    const mergedEnv: NodeJS.ProcessEnv = {
+      ...env,
+      ...(options?.extraEnv ?? {}),
+    };
+
+    const entries = Object.entries(mergedEnv).filter(
+      ([, value]) => typeof value === 'string' && value.length > 0
+    ) as Array<[string, string]>;
+
+    const inlineArgs: string[] = [];
+    let inlineLength = 0;
+    for (const [key, value] of entries) {
+      const pair = `${key}=${value}`;
+      inlineArgs.push('-e', pair);
+      inlineLength += pair.length + 4; // rough estimate including '-e '
     }
-    return envArgs;
+
+    const inlineArgCount = inlineArgs.length / 2;
+    const exceedsThreshold = inlineLength > 16_000 || inlineArgCount > 100;
+
+    if (!allowEnvFile || !sessionPath || (!exceedsThreshold && !options?.useEnvFile)) {
+      return { args: inlineArgs };
+    }
+
+    try {
+      const envDir = path.join(sessionPath, '.aglit', 'env');
+      fs.mkdirSync(envDir, { recursive: true });
+      const envFilePath = path.join(
+        envDir,
+        `env-${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}.list`
+      );
+
+      const fileContents = entries.map(([key, value]) => `${key}=${value}`).join('\n');
+      fs.writeFileSync(envFilePath, fileContents, 'utf8');
+
+      return { args: ['--env-file', envFilePath], envFilePath };
+    } catch (error) {
+      console.warn(
+        '⚠️ [ProviderInvocationService] Failed to create env file, falling back to inline env vars:',
+        error
+      );
+      return { args: inlineArgs };
+    }
   }
 
   private async closeTerminalSession(sessionId: string): Promise<void> {
@@ -1931,14 +2005,18 @@ export class ProviderInvocationService {
     });
     let child: ChildProcess | null = null;
     let activeSocket: net.Socket | null = null;
-    let connectionHandled = false;
+    let connectionActive = false;
 
     server.on('connection', socket => {
-      if (connectionHandled) {
-        socket.destroy();
-        return;
+      if (connectionActive) {
+        if (!activeSocket || activeSocket.destroyed) {
+          connectionActive = false;
+        } else {
+          socket.destroy();
+          return;
+        }
       }
-      connectionHandled = true;
+      connectionActive = true;
       const remoteAddress = `${socket.remoteAddress ?? 'unknown'}:${socket.remotePort ?? '??'}`;
       console.log(
         `🔗 [MCP Bridge] Connection established from ${remoteAddress} for agent ${agentId}`
@@ -1950,6 +2028,12 @@ export class ProviderInvocationService {
       });
       activeSocket = socket;
       socket.setNoDelay(true);
+      const markConnectionIdle = () => {
+        if (activeSocket === socket) {
+          activeSocket = null;
+        }
+        connectionActive = false;
+      };
 
       console.log(
         `🔌 [MCP Bridge] Connection received for agent ${agentId} (session ${sessionId})`
@@ -1973,20 +2057,21 @@ export class ProviderInvocationService {
         child = null;
       };
 
-      const cleanupSocket = () => {
-        if (activeSocket && !activeSocket.destroyed) {
-          activeSocket.destroy();
+      const cleanupSocket = (destroy = true) => {
+        if (destroy && !socket.destroyed) {
+          socket.destroy();
         }
-        activeSocket = null;
+        markConnectionIdle();
       };
 
       socket.on('close', () => {
         cleanupChild();
+        markConnectionIdle();
       });
 
       socket.on('error', error => {
         console.warn('⚠️ [MCP Bridge] Socket error:', error);
-        cleanupChild();
+        cleanupSocket();
       });
 
       const buffers: Buffer[] = [];
@@ -2148,6 +2233,8 @@ export class ProviderInvocationService {
       if (activeSocket && !activeSocket.destroyed) {
         activeSocket.destroy();
       }
+      activeSocket = null;
+      connectionActive = false;
 
       if (child && !child.killed) {
         try {

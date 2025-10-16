@@ -34,7 +34,7 @@ const formatCommandList = (values?: string[]): string =>
 
 export const EXECUTIVE_ASSISTANT: AgentConfig = {
     id: 'executive-assistant-default-apple',
-    name: 'Executive Assistant (Apple)',
+    name: 'Executive Assistant',
     shortDescription: 'Assistant for managing calendars, emails, messages, and reminders. Requires this device to be logged into the user\'s Apple account with message forwarding enabled, calendar app running, and an active mobile plan on the user\'s iPhone.',
     examplePhrases: [
         {

@@ -1,28 +1,11 @@
 import { spawn } from 'child_process';
 import * as os from 'os';
 import * as path from 'path';
+import { resolveEventkitScriptPath } from '../eventkit-script';
 
 const VENV_DIR = path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'eventkit');
 const VENV_PYTHON = path.join(VENV_DIR, 'bin', 'python3');
-const SCRIPT_PATH = resolveScriptPath();
-
-function resolveScriptPath(): string {
-  const candidates = [
-    path.resolve(__dirname, '../../../../../scripts/eventkit_calendar.py'),
-    path.resolve(__dirname, '../../../../../../scripts/eventkit_calendar.py'),
-    path.resolve(process.cwd(), 'packages/desktop-app/api/scripts/eventkit_calendar.py'),
-    path.resolve(process.cwd(), 'scripts/eventkit_calendar.py'),
-  ];
-
-  const fs = require('fs');
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-
-  return candidates[0];
-}
+const SCRIPT_PATH = resolveEventkitScriptPath();
 
 interface RunCommandResult<T> {
   data?: T;

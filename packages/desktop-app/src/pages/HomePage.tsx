@@ -379,7 +379,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           agent.id !== 'root-agent' &&
           agent.id !== 'aglit-ai-developer' &&
           agent.id !== 'browser-profile-builder' &&
-          agent.id !== 'container-profile-builder'
+          agent.id !== 'container-profile-builder' &&
+          agent.id !== 'chat-builder' &&
+          agent.id !== 'agent-evaluator'
         );
       }),
     [agents, TASK_BUILDER_ID]

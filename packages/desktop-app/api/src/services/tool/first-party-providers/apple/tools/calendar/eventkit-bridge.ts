@@ -2,38 +2,13 @@ import { spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { resolveEventkitScriptPath } from '../eventkit-script';
 
-const SCRIPT_PATH = process.env.CALENDAR_EVENTKIT_SCRIPT || resolveScriptPath();
+const SCRIPT_PATH = resolveEventkitScriptPath();
 const VENV_DIR = path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'eventkit');
 const VENV_PYTHON = path.join(VENV_DIR, 'bin', 'python3');
 
 let setupPromise: Promise<void> | null = null;
-
-function resolveScriptPath(): string {
-  if (process.env.CALENDAR_EVENTKIT_SCRIPT) {
-    return process.env.CALENDAR_EVENTKIT_SCRIPT;
-  }
-
-  const dir = __dirname;
-  const candidates = [
-    path.resolve(dir, '../../../../../scripts/eventkit_calendar.py'),
-    path.resolve(dir, '../../../../../../scripts/eventkit_calendar.py'),
-    path.resolve(dir, '../../../../../../../scripts/eventkit_calendar.py'),
-    path.resolve(dir, '../../../../scripts/eventkit_calendar.py'),
-    path.resolve(dir, '../../../scripts/eventkit_calendar.py'),
-    path.resolve(process.cwd(), 'packages/desktop-app/api/scripts/eventkit_calendar.py'),
-    path.resolve(process.cwd(), 'packages/scripts/eventkit_calendar.py'),
-    path.resolve(process.cwd(), 'scripts/eventkit_calendar.py'),
-  ];
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-
-  return candidates[0];
-}
 
 async function ensurePythonEnvironment(): Promise<void> {
   // Return existing setup promise if already in progress
