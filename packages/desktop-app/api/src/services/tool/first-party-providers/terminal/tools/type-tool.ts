@@ -66,24 +66,58 @@ export class TypeTool {
 
       const { text_to_be_typed: text } = args;
 
-      // Get the terminal session
-      const session = terminalService.getSession(sessionId);
+      // Get or create the terminal session
+      let session = terminalService.getSession(sessionId);
       if (!session) {
-        return {
-          content: [{
-            type: 'text',
-            text: `**Session Not Found**
+        console.log(`📝 [TypeTool] Session ${sessionId} not found, creating new session automatically`);
 
-Session ID \`${sessionId}\` does not exist or has been closed.
-
-Use \`open_terminal\` to create a new session first.`
-          }],
-          isError: true,
-          _meta: {
-            error: 'Session not found',
-            sessionId
-          }
+        // Auto-create session using terminal profile settings from context
+        const securityOptions: any = {
+          headless: true,
         };
+
+        // Use terminal profile settings if available (loaded by terminal-provider)
+        const terminalProfileSettings = (context as any)?.terminalProfileSettings;
+        if (terminalProfileSettings?.securitySettings) {
+          console.log(`🔒 [TypeTool] Using terminal profile settings for auto-created session`);
+          const profileSecurity = terminalProfileSettings.securitySettings;
+
+          if (profileSecurity.executionMode) {
+            securityOptions.executionMode = profileSecurity.executionMode;
+          }
+          if (profileSecurity.containerRuntime) {
+            securityOptions.containerRuntime = profileSecurity.containerRuntime;
+          }
+          if (Array.isArray(profileSecurity.allowedCommands)) {
+            securityOptions.allowedCommands = [...profileSecurity.allowedCommands];
+          }
+          if (Array.isArray(profileSecurity.allowedReadDirectories)) {
+            securityOptions.allowedReadDirectories = [...profileSecurity.allowedReadDirectories];
+          }
+          if (Array.isArray(profileSecurity.allowedWriteDirectories)) {
+            securityOptions.allowedWriteDirectories = [...profileSecurity.allowedWriteDirectories];
+          }
+          if (profileSecurity.environmentVariables) {
+            securityOptions.environmentVariables = {...profileSecurity.environmentVariables};
+          }
+        }
+
+        // Also inherit any security settings from tool context (may override profile)
+        if (context?.toolContext?.securitySettings) {
+          const securitySettings = context.toolContext.securitySettings;
+          if (Array.isArray(securitySettings.allowedCommands)) {
+            securityOptions.allowedCommands = [...securitySettings.allowedCommands];
+          }
+          if (Array.isArray(securitySettings.allowedReadDirectories)) {
+            securityOptions.allowedReadDirectories = [...securitySettings.allowedReadDirectories];
+          }
+          if (Array.isArray(securitySettings.allowedWriteDirectories)) {
+            securityOptions.allowedWriteDirectories = [...securitySettings.allowedWriteDirectories];
+          }
+        }
+
+        session = await terminalService.getOrCreateSession(sessionId, securityOptions, context?.agentId);
+        console.log(`✅ [TypeTool] Auto-created session ${sessionId} with executionMode: ${securityOptions.executionMode || 'unrestricted'}`);
       }
 
       if (!session.isActive) {
