@@ -35,6 +35,10 @@ export class ExecuteAppleScriptTool extends BaseAppleTool {
     return undefined;
   }
 
+  get desktopApp(): string | undefined {
+    return undefined;
+  }
+
   get autoExecute(): boolean {
     return false; // Write operation requires user approval
   }

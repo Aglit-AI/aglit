@@ -48,6 +48,7 @@ export interface ToolListItem {
   security?: string | Record<string, unknown>;
   isDefault?: boolean;
   tags?: string[];
+  desktopApp?: string;
 }
 
 export type ToolFormErrors = Partial<Record<keyof ToolFormState, string>>;

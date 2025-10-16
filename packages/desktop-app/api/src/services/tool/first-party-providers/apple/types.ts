@@ -71,6 +71,7 @@ export interface AppleTool {
     required?: string[];
   };
   readonly requiredApp: string | undefined; // macOS app name to auto-open, or undefined if none
+  readonly desktopApp: string | undefined; // macOS app name for desktop streaming, or undefined if not a desktop tool
   readonly autoExecute: boolean; // Whether to auto-execute without user approval (true for read, false for write)
 
   execute(args: any): Promise<CallToolResult>;

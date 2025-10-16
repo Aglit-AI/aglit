@@ -40,6 +40,10 @@ export class ListCalendarsTool extends BaseAppleTool {
     return "Calendar";
   }
 
+  get desktopApp(): string | undefined {
+    return 'Calendar';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

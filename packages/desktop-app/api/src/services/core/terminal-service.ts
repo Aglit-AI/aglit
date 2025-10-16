@@ -2184,8 +2184,19 @@ This README is generated once per session and provides guidance for analyzing te
         return;
       }
 
-      // Open Terminal.app and attach to the tmux session
-      const attachCommand = `osascript -e 'tell application "Terminal" to do script "tmux attach-session -t \\"${tmuxSessionName}\\""' -e 'tell application "Terminal" to activate'`;
+      // Get current frontmost app for focus restoration
+      let previousApp: string | null = null;
+      try {
+        const { stdout } = await execAsync(
+          `osascript -e 'tell application "System Events" to get name of first process whose frontmost is true'`
+        );
+        previousApp = stdout.trim();
+      } catch (e) {
+        // Ignore errors getting frontmost app
+      }
+
+      // Open Terminal.app and attach to the tmux session (without activating)
+      const attachCommand = `osascript -e 'tell application "Terminal" to do script "tmux attach-session -t \\"${tmuxSessionName}\\""'`;
 
       await new Promise<void>((resolve, reject) => {
         exec(attachCommand, (error: any, stdout: string, stderr: string) => {
@@ -2198,6 +2209,15 @@ This README is generated once per session and provides guidance for analyzing te
           }
         });
       });
+
+      // Restore previous focus immediately
+      if (previousApp && previousApp !== 'Aglit AI' && previousApp !== 'Terminal') {
+        try {
+          await execAsync(`osascript -e 'tell application "${previousApp}" to activate'`);
+        } catch (e) {
+          // Ignore errors restoring focus
+        }
+      }
 
       console.log(
         `🎉 [TerminalService] Terminal window opened successfully for session: ${sessionId}`

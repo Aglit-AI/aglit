@@ -34,6 +34,10 @@ export class GetContactsDatabaseTool extends BaseAppleTool {
     return undefined; // No app needed, just file access
   }
 
+  get desktopApp(): string | undefined {
+    return 'Contacts';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

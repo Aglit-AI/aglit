@@ -35,6 +35,10 @@ export class SearchNotesTool extends BaseAppleTool {
     return "Notes";
   }
 
+  get desktopApp(): string | undefined {
+    return 'Notes';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

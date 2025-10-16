@@ -35,6 +35,10 @@ export class CreateContactTool extends BaseAppleTool {
     return "Contacts";
   }
 
+  get desktopApp(): string | undefined {
+    return 'Contacts';
+  }
+
   get autoExecute(): boolean {
     return false; // Write operation requires user approval
   }

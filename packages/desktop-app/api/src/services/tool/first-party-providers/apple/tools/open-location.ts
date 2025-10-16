@@ -35,6 +35,10 @@ export class OpenLocationTool extends BaseAppleTool {
     return "Maps";
   }
 
+  get desktopApp(): string | undefined {
+    return undefined;
+  }
+
   get autoExecute(): boolean {
     return false; // Write operation requires user approval
   }

@@ -171,6 +171,7 @@ type DetailsFormData = {
   shortDescription: string;
   description: string;
   category: string;
+  desktopApp: string;
 };
 
 type ToolFieldChangeHandler = <K extends keyof ToolFormState>(
@@ -408,6 +409,23 @@ const DetailsTabContent = ({
               placeholder="e.g., Browser Automation, File Operations..."
               required
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              Desktop App
+            </label>
+            <input
+              type="text"
+              className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 shadow-inner focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
+              value={detailsFormData.desktopApp}
+              onChange={e => syncFieldChange('desktopApp', e.target.value)}
+              disabled={item.isDefault}
+              placeholder="e.g., Messages, Mail, Terminal..."
+            />
+            <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+              Specify the macOS desktop app to stream when this tool is executed (optional)
+            </p>
           </div>
         </div>
       </DetailSectionCard>
@@ -711,6 +729,7 @@ export function ToolsPage() {
     shortDescription: '',
     description: '',
     category: '',
+    desktopApp: '',
   });
 
   const implementationTabRenderer = useCallback(
@@ -825,6 +844,7 @@ export function ToolsPage() {
         shortDescription: '',
         description: '',
         category: '',
+        desktopApp: '',
       });
       setDetailsSaveStatus('idle');
       return;
@@ -836,6 +856,7 @@ export function ToolsPage() {
       shortDescription: selectedTool.shortDescription || '',
       description: selectedTool.description || '',
       category: selectedTool.categories?.[0] || '',
+      desktopApp: selectedTool.desktopApp || '',
     });
     setDetailsSaveStatus('idle');
 
@@ -1036,6 +1057,7 @@ export function ToolsPage() {
       shortDescription: detailsFormData.shortDescription || '',
       description: detailsFormData.description || '',
       category: detailsFormData.category || '',
+      desktopApp: detailsFormData.desktopApp || '',
     });
   }, [detailsFormData]);
 
@@ -1046,6 +1068,7 @@ export function ToolsPage() {
       shortDescription: selectedTool.shortDescription || '',
       description: selectedTool.description || '',
       category: selectedTool.categories?.[0] || '',
+      desktopApp: selectedTool.desktopApp || '',
     });
   }, [selectedTool]);
 
@@ -1404,6 +1427,7 @@ export function ToolsPage() {
         description: detailsFormData.description.trim(),
         category: detailsFormData.category.trim() || formState.category,
         shortDescription: detailsFormData.shortDescription.trim(),
+        desktopApp: detailsFormData.desktopApp.trim(),
       };
 
       const providerId = selectedTool.providerId ?? 'custom';
@@ -1419,6 +1443,7 @@ export function ToolsPage() {
                 displayName: normalizedDisplayName,
                 description: normalizedDetails.description,
                 shortDescription: normalizedDetails.shortDescription,
+                desktopApp: normalizedDetails.desktopApp,
                 categories: normalizedDetails.category
                   ? [normalizedDetails.category]
                   : tool.categories,
@@ -1444,6 +1469,7 @@ export function ToolsPage() {
         shortDescription: normalizedDetails.shortDescription,
         description: normalizedDetails.description,
         category: normalizedDetails.category,
+        desktopApp: normalizedDetails.desktopApp,
       });
 
       setDetailsSaveStatus('saved');
@@ -1462,6 +1488,7 @@ export function ToolsPage() {
       shortDescription: selectedTool.shortDescription || '',
       description: selectedTool.description || '',
       category: selectedTool.categories?.[0] || '',
+      desktopApp: selectedTool.desktopApp || '',
     });
     setDetailsSaveStatus('idle');
   };
