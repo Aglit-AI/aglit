@@ -34,6 +34,10 @@ export class DeleteCalendarEventTool extends BaseAppleTool {
     return "Calendar";
   }
 
+  get desktopApp(): string | undefined {
+    return 'Calendar';
+  }
+
   get autoExecute(): boolean {
     return false; // Write operation requires user approval
   }

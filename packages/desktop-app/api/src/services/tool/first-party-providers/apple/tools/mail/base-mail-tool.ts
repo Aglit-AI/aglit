@@ -36,6 +36,10 @@ export abstract class BaseMailTool extends BaseAppleTool {
     return 'Mail';
   }
 
+  get desktopApp(): string | undefined {
+    return 'Mail';
+  }
+
   get categories(): string[] {
     return ['Apple', 'Mail'];
   }

@@ -35,6 +35,10 @@ export class PhotosTool extends BaseAppleTool {
     return "Photos";
   }
 
+  get desktopApp(): string | undefined {
+    return 'Photos';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

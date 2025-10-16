@@ -35,6 +35,10 @@ export class ListReminderListsTool extends BaseAppleTool {
     return "Reminders";
   }
 
+  get desktopApp(): string | undefined {
+    return 'Reminders';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

@@ -982,6 +982,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       ? (incomingTool.outputSchema as ExtendedJSONSchema)
       : undefined;
 
+    const desktopApp = typeof incomingTool.desktopApp === 'string'
+      ? incomingTool.desktopApp.trim()
+      : (existing?.tool.desktopApp || '');
+
     const tool: StoredToolDefinition = {
       id: existing?.tool.id || incomingTool.id || '',
       name,
@@ -992,6 +996,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       outputSchema: ensureObjectSchema(rawOutputSchema),
       type,
     };
+
+    // Add desktopApp if provided
+    if (desktopApp) {
+      tool.desktopApp = desktopApp;
+    }
 
     const testCases = Array.isArray(payload?.testCases) ? payload.testCases : [];
 

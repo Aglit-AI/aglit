@@ -13,6 +13,10 @@ export abstract class BaseMessageTool extends BaseAppleTool {
     return 'Messages';
   }
 
+  get desktopApp(): string | undefined {
+    return 'Messages';
+  }
+
   get categories(): string[] {
     return ['Apple', 'Messages'];
   }

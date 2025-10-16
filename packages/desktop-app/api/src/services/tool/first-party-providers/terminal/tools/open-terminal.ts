@@ -189,9 +189,10 @@ export class OpenTerminalTool {
       const baseResult: CallToolResult = {
         content: [{
           type: 'text',
-          text: `✅ Terminal session created successfully
+          text: `🆔 **Terminal Session ID:** \`${session.sessionId}\`
 
-**Session ID:** \`${session.sessionId}\`
+✅ Terminal session created successfully
+
 **Shell:** ${session.shell}
 **Working Directory:** ${session.workingDirectory}
 **Headless Mode:** ${headless ? 'Yes' : 'No'}

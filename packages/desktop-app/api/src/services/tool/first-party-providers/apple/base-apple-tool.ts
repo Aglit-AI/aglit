@@ -25,6 +25,10 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
   // Return undefined if no app needs to be auto-opened
   abstract get requiredApp(): string | undefined;
 
+  // Abstract: Return the macOS app name for desktop streaming (e.g., "Calendar", "Mail")
+  // Return undefined if this tool doesn't need desktop streaming
+  abstract get desktopApp(): string | undefined;
+
   /**
    * Default autoExecute setting - read tools should be true, write tools should override to false
    */

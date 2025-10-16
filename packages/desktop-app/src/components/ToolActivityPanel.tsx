@@ -7,7 +7,7 @@ import { getFriendlyName } from '../utils/toolsDisplay';
 import { BuilderHighlight } from './LiveTestPanel';
 
 type ScreenStatus = 'running' | 'pending' | 'done' | 'error' | 'proposed';
-type ScreenKind = 'browser' | 'terminal' | 'builder-tool' | 'builder-agent' | 'other';
+type ScreenKind = 'browser' | 'desktop' | 'terminal' | 'builder-tool' | 'builder-agent' | 'other';
 
 export type SessionScreenMedia =
   | {
@@ -66,6 +66,7 @@ const kindToIcon: Record<
   React.ComponentType<{ className?: string; size?: string | number }>
 > = {
   browser: ScreenShare,
+  desktop: ScreenShare,
   terminal: TerminalSquare,
   'builder-tool': Wrench,
   'builder-agent': Sparkles,

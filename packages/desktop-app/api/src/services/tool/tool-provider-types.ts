@@ -19,6 +19,8 @@ export type ProviderTool = MCPTool & {
   maxTimeout?: number;
   defaultTimeout?: number;
   validateArgs?: (args: Record<string, any>) => void;
+  /** macOS desktop app name for desktop streaming (e.g., "Mail", "Calendar") */
+  desktopApp?: string;
 };
 
 /**

@@ -35,6 +35,10 @@ export class CreateReminderTool extends BaseAppleTool {
     return "Reminders";
   }
 
+  get desktopApp(): string | undefined {
+    return 'Reminders';
+  }
+
   get autoExecute(): boolean {
     return false; // Write operation requires user approval
   }

@@ -35,6 +35,10 @@ export class MapsTool extends BaseAppleTool {
     return "Maps";
   }
 
+  get desktopApp(): string | undefined {
+    return undefined;
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,
