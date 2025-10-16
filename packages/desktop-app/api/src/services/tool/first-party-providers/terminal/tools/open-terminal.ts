@@ -109,7 +109,39 @@ export class OpenTerminalTool {
         profileId: args.terminalProfileId,
       };
 
-      if (args.terminalProfileId) {
+      // Use terminal profile settings from context if available (already loaded by terminal-provider)
+      const terminalProfileSettings = (context as any)?.terminalProfileSettings;
+      if (terminalProfileSettings?.securitySettings) {
+        const securitySettings = terminalProfileSettings.securitySettings;
+        if (securitySettings.executionMode) {
+          securityOptions.executionMode = securitySettings.executionMode;
+        }
+        if (securitySettings.containerRuntime) {
+          securityOptions.containerRuntime = securitySettings.containerRuntime;
+        }
+        if (securitySettings.allowedCommands) {
+          securityOptions.allowedCommands = [...securitySettings.allowedCommands];
+        }
+        if (securitySettings.allowedReadDirectories) {
+          securityOptions.allowedReadDirectories = [...securitySettings.allowedReadDirectories];
+        }
+        if (securitySettings.allowedWriteDirectories) {
+          securityOptions.allowedWriteDirectories = [...securitySettings.allowedWriteDirectories];
+        }
+        if (securitySettings.environmentVariables) {
+          securityOptions.environmentVariables = {
+            ...securitySettings.environmentVariables,
+            ...securityOptions.environmentVariables,
+          };
+        }
+        if (securitySettings.portMappings) {
+          securityOptions.portMappings = [...securitySettings.portMappings];
+        }
+        if (securitySettings.networkAccess) {
+          securityOptions.networkAccess = securitySettings.networkAccess;
+        }
+      } else if (args.terminalProfileId) {
+        // Fallback: load profile if not already in context
         try {
           const profile = await this.terminalProfileService.getProfile(args.terminalProfileId);
           const securitySettings = profile?.settings?.securitySettings;
