@@ -9,6 +9,7 @@ import { LocalToolsProviderService } from '../../local-tools-provider-service';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 import { ToolsProviderService } from '../../tools-provider-service';
 import { BaseAgentBuilderTool } from './base-agent-builder-tool';
+import * as logger from '../../../../utils/mcp-logger';
 
 // Import individual tool classes
 import { ClearEvaluationTool } from './tools/clear-evaluation';
@@ -90,7 +91,7 @@ export class AgentBuilderProvider {
       ClearEvaluationTool
     ]);
 
-    console.log(`🔧 [AgentBuilderProvider] Initialized with ${this.tools.size} agent builder tools`);
+    logger.log(`🔧 [AgentBuilderProvider] Initialized with ${this.tools.size} agent builder tools`);
   }
 
   /**
@@ -124,7 +125,7 @@ export class AgentBuilderProvider {
         // Register by both ID and name for compatibility
         this.tools.set(tool.id, tool);
         this.tools.set(tool.name, tool);
-        console.log(`✅ [AgentBuilderProvider] Registered tool: ${tool.name} (${tool.id})`);
+        logger.log(`✅ [AgentBuilderProvider] Registered tool: ${tool.name} (${tool.id})`);
       } catch (error) {
         console.error(`❌ [AgentBuilderProvider] Failed to register tool ${ToolClass.name}:`, error);
         throw error; // Fail fast - don't allow improperly implemented tools
@@ -219,7 +220,7 @@ export class AgentBuilderProvider {
       }
     }
 
-    console.log(`🔧 [AgentBuilderProvider] Updated dependencies for ${this.tools.size} tools`);
+    logger.log(`🔧 [AgentBuilderProvider] Updated dependencies for ${this.tools.size} tools`);
   }
 
   /**

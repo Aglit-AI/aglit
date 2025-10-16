@@ -2,6 +2,7 @@ import { CallToolResult, ManualSetupConfig, SetupContext, SetupResult, SetupStat
 import { injectable } from 'tsyringe';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 import { AppleTool } from './types';
+import * as logger from '../../../../utils/mcp-logger';
 // import { MakeCallTool } from './tools/make-call'; // HIDDEN FOR NOW
 import { ExecuteAppleScriptTool } from './tools/execute-applescript';
 import { PhotosTool } from './tools/photos';
@@ -108,7 +109,7 @@ export class AppleProvider {
       ReadMessageTool
     ]);
 
-    console.log(`🍎 [AppleProvider] Initialized with ${this.tools.size} Apple Script tools`);
+    logger.log(`🍎 [AppleProvider] Initialized with ${this.tools.size} Apple Script tools`);
   }
 
   /**
@@ -117,7 +118,7 @@ export class AppleProvider {
   private registerTools(toolClasses: any[]) {
     for (const ToolClass of toolClasses) {
       try {
-        console.log(`🍎 [AppleProvider] Attempting to register tool class:`, ToolClass?.name || 'undefined');
+        logger.log(`🍎 [AppleProvider] Attempting to register tool class:`, ToolClass?.name || 'undefined');
         if (!ToolClass) {
           throw new Error('Tool class is undefined');
         }
@@ -136,7 +137,7 @@ export class AppleProvider {
         }
 
         this.tools.set(tool.id, tool);
-        console.log(`✅ [AppleProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
+        logger.log(`✅ [AppleProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
       } catch (error) {
         console.error(`❌ [AppleProvider] Failed to register tool ${ToolClass.name}:`, error);
         throw error; // Fail fast - don't allow improperly implemented tools
@@ -166,7 +167,7 @@ export class AppleProvider {
       // Validate arguments using tool's validation method
       tool.validateArgs?.(args);
 
-      console.log(`🍎 [AppleProvider] Executing tool: ${tool.name}`);
+      logger.log(`🍎 [AppleProvider] Executing tool: ${tool.name}`);
 
       // Automatically ensure required app is running before executing tool
       if (tool.requiredApp && tool.ensureAppIsRunning) {

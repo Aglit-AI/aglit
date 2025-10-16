@@ -8,8 +8,8 @@ import { usePageStore } from '../../../stores/pageStore';
 import { dedupeToolExecutions } from '../../../utils/toolExecutionUtils';
 import { Dialog } from '../../Dialog';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
+import { LiveStreamDock } from '../live-stream/LiveStreamDock';
 import { SessionViewerLiveStreamModal } from '../live-stream/SessionViewerLiveStreamModal';
-import { LiveStreamDock, type LiveStreamDockPlacement } from '../live-stream/LiveStreamDock';
 import { SessionFollowUpPanel } from '../SessionFollowUpPanel';
 import { SessionPublishDialog } from '../SessionPublishDialog';
 import { SessionViewerExportDialog } from '../SessionViewerExportDialog';
@@ -493,48 +493,10 @@ export function SessionDialog(props: SessionDialogProps) {
   );
   const hasLiveStreams = streamCards.length > 0;
 
-  const determineDockPlacement = useCallback((): LiveStreamDockPlacement => {
-    if (typeof window === 'undefined') {
-      return renderInline ? 'top' : 'side';
-    }
-    const { innerWidth: width, innerHeight: height } = window;
-
-    if (renderInline) {
-      if (width < 1280 || height < 760) {
-        return 'top';
-      }
-      return 'side';
-    }
-
-    if (width < 1280 || height < 760) {
-      return 'top';
-    }
-    return 'side';
-  }, [renderInline]);
-
-  const [liveStreamDockPlacement, setLiveStreamDockPlacement] = useState<LiveStreamDockPlacement>(() =>
-    determineDockPlacement()
-  );
-
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-    const handleResize = () => {
-      const nextPlacement = determineDockPlacement();
-      setLiveStreamDockPlacement(prev => (prev === nextPlacement ? prev : nextPlacement));
-    };
-    handleResize();
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, [determineDockPlacement]);
-
-  const showTopLiveStreamDock =
-    renderInline && hasLiveStreams && liveStreamDockPlacement === 'top';
   const showSideLiveStreamDock =
-    renderInline && hasLiveStreams && liveStreamDockPlacement === 'side';
+    renderInline && hasLiveStreams;
   const showFloatingDock = !renderInline && hasLiveStreams;
-  const reserveSideSpace = showFloatingDock && liveStreamDockPlacement === 'side';
+  const reserveSideSpace = showFloatingDock;
 
   const sendDisabled = !canSend;
 
@@ -643,15 +605,6 @@ export function SessionDialog(props: SessionDialogProps) {
       />
 
       <div className="flex flex-1 flex-col overflow-hidden">
-        {showTopLiveStreamDock ? (
-          <LiveStreamDock
-            streams={streamCards}
-            placement="top"
-            onOpenStream={handleOpenLiveStream}
-            className="px-4 pt-3 sm:px-3"
-            stickyClassName="top-4"
-          />
-        ) : null}
         <div className="flex flex-1 min-w-0 overflow-hidden">
           <div className="flex flex-1 min-w-0 flex-col">
             <div
@@ -716,8 +669,7 @@ export function SessionDialog(props: SessionDialogProps) {
     </div>
   );
 
-  const floatingDock = showFloatingDock ? (
-    liveStreamDockPlacement === 'side' ? (
+  const floatingDock = showFloatingDock && (
       <div className="pointer-events-none absolute inset-y-10 right-4 flex items-start justify-end">
         <div className="pointer-events-auto w-[280px]">
           <LiveStreamDock
@@ -730,20 +682,7 @@ export function SessionDialog(props: SessionDialogProps) {
           />
         </div>
       </div>
-    ) : (
-      <div className="pointer-events-none absolute -top-[132px] left-0 right-0 flex justify-start">
-        <div className="pointer-events-auto max-w-full px-4 sm:px-6">
-          <LiveStreamDock
-            streams={streamCards}
-            placement="top"
-            onOpenStream={handleOpenLiveStream}
-            stickyClassName="top-2"
-            forceVisible
-          />
-        </div>
-      </div>
     )
-  ) : null;
 
   const dialogContent = (
     <div

@@ -28,6 +28,9 @@ const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to 
 const SERVER_PORT = process.env.SERVER_PORT || '49117';
 const DEFAULT_AGENT_ID = 'executive-assistant-default-apple';
 
+// Providers now run on the host, so disable container prewarming for the standalone MCP server.
+process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';
+
 // Parse command line arguments
 const args = process.argv.slice(2);
 let agentId = DEFAULT_AGENT_ID;

@@ -56,19 +56,11 @@ export class CodexAdapter implements ProviderAdapter {
     }
 
     const isInteractive = typeof prompt === 'undefined';
-    const shouldBypassSandbox = !sanitizedProviderArgs.some(
-      arg =>
-        arg === '--sandbox' ||
-        arg.startsWith('--sandbox=') ||
-        arg === '--dangerously-bypass-approvals-and-sandbox'
-    );
-
     const cliArgs = isInteractive
       ? [...sanitizedProviderArgs]
       : [
           'exec',
           '--skip-git-repo-check',
-          ...(shouldBypassSandbox ? ['--dangerously-bypass-approvals-and-sandbox'] : []),
           '--experimental-json',
           ...sanitizedProviderArgs,
         ];
@@ -105,7 +97,7 @@ export class CodexAdapter implements ProviderAdapter {
     const envSection = params.env
       ? Object.entries(params.env)
           .filter(([, value]) => value !== undefined && value !== null && value !== '')
-          .map(([key, value]) => `${key} = "${value}"`)
+          .map(([key, value]) => `${key} = ${JSON.stringify(String(value))}`)
           .join('\n')
       : '';
 

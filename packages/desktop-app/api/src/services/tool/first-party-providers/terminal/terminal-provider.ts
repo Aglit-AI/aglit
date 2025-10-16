@@ -10,6 +10,7 @@ import { SessionManager } from '../../../core/session-manager';
 import { TerminalService } from '../../../core/terminal-service';
 import { TerminalProfileService } from '../../../profile/terminal-profile-service';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
+import * as logger from '../../../../utils/mcp-logger';
 import { CloseTerminalTool } from './tools/close-terminal';
 import { OpenTerminalTool } from './tools/open-terminal';
 import { TerminalSnapshotTool } from './tools/snapshot';
@@ -48,7 +49,7 @@ export class TerminalProvider {
       { class: TerminalSnapshotTool, params: [] }
     ]);
 
-    console.log(`🔧 [TerminalProvider] Initialized with ${this.tools.size} session-based terminal tools`);
+    logger.log(`🔧 [TerminalProvider] Initialized with ${this.tools.size} session-based terminal tools`);
   }
 
   /**
@@ -61,7 +62,7 @@ export class TerminalProvider {
       const params = toolDefinition.params || [];
 
       try {
-        console.log(`🔧 [TerminalProvider] Attempting to register tool class:`, ToolClass?.name || 'undefined');
+        logger.log(`🔧 [TerminalProvider] Attempting to register tool class:`, ToolClass?.name || 'undefined');
         if (!ToolClass) {
           throw new Error('Tool class is undefined');
         }
@@ -89,7 +90,7 @@ export class TerminalProvider {
         }
 
         this.tools.set(tool.id, tool);
-        console.log(`✅ [TerminalProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
+        logger.log(`✅ [TerminalProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
       } catch (error) {
         console.error(`❌ [TerminalProvider] Failed to register tool ${(ToolClass as any)?.name || 'unknown'}:`, error);
         throw error; // Fail fast - don't allow improperly implemented tools
@@ -127,7 +128,7 @@ export class TerminalProvider {
         profileId = activeProfile?.id || profiles[0]?.id;
 
         if (profileId) {
-          console.log(`🖥️ [TerminalProvider] Using fallback terminal profile ${profileId} for agent ${context?.agentId ?? 'unknown'}`);
+          logger.log(`🖥️ [TerminalProvider] Using fallback terminal profile ${profileId} for agent ${context?.agentId ?? 'unknown'}`);
         }
       } catch (fallbackError) {
         console.warn('⚠️ [TerminalProvider] Failed to determine fallback terminal profile:', fallbackError);
@@ -152,7 +153,7 @@ export class TerminalProvider {
       delete toolArgs.timeout_ms;
       delete toolArgs.process_id;
 
-      console.log(`🖥️ [TerminalProvider] Executing tool: ${toolName}`);
+      logger.log(`🖥️ [TerminalProvider] Executing tool: ${toolName}`);
 
       // Dynamic tool lookup and execution
       const tool = this.tools.get(toolName);
@@ -168,7 +169,7 @@ export class TerminalProvider {
         try {
           const profile = await this.terminalProfileService.getProfile(terminalProfileId);
           if (profile?.settings) {
-            console.log(`🔒 [TerminalProvider] Applying terminal profile ${terminalProfileId} settings`);
+            logger.log(`🔒 [TerminalProvider] Applying terminal profile ${terminalProfileId} settings`);
             // Add profile settings to context for terminal service to use
             // We use type assertion here as the context is extensible via toolContext
             (context as any).terminalProfileSettings = profile.settings;

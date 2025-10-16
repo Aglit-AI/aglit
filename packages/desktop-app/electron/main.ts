@@ -8,6 +8,11 @@ import { container } from 'tsyringe';
 import * as url from 'url';
 import log from 'electron-log/main';
 export const logger = log;
+
+// Providers now execute on the host; disable container prewarming by default.
+if (!process.env.AGLIT_CONTAINER_WARM_ENABLED) {
+  process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';
+}
 // Conditional Electron imports - only when running in Electron context
 let BrowserWindow: any, Menu: any, Notification: any, app: any, ipcMain: any, BrowserView: any, protocol: any;
 

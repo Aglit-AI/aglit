@@ -253,10 +253,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       return preferredProviderRef.current;
     }
   }, []);
-  const openBuildToolDialog = useCallback(() => {
+  const openBuildToolDialog = useCallback(async () => {
     try {
-      const currentProvider = preferredProviderRef.current;
-      setSessionProvider(currentProvider);
+      // Fetch provider BEFORE opening dialog to ensure correct provider is used
+      const provider = await fetchPreferredProvider();
+      setSessionProvider(provider);
       setSessionAgentId(TOOL_BUILDER_ID);
       // Use first sample phrase as default - user can manually click Send to start
       const defaultPhrase = TOOL_BUILDER_SAMPLE_PHRASES[0]?.phrase || 'Build a tool for me';
@@ -265,34 +266,30 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setSessionAutoLaunch(false);
       setSessionDialogKey(prev => prev + 1);
       setShowSessionDialog(true);
-      fetchPreferredProvider().catch(error =>
-        console.error('❌ [HomePage] Failed to refresh tool builder provider:', error)
-      );
     } catch (error) {
       console.error('❌ [HomePage] Failed to open tool builder:', error);
     }
   }, [fetchPreferredProvider]);
-  const openBuildTaskDialog = useCallback(() => {
+  const openBuildTaskDialog = useCallback(async () => {
     try {
-      const currentProvider = preferredProviderRef.current;
-      setSessionProvider(currentProvider);
+      // Fetch provider BEFORE opening dialog to ensure correct provider is used
+      const provider = await fetchPreferredProvider();
+      setSessionProvider(provider);
       setSessionAgentId(TASK_BUILDER_ID);
       setSessionInitialMessage(taskBuilderDefaultPhrase);
       setSessionInitialSession(null);
       setSessionAutoLaunch(false);
       setSessionDialogKey(prev => prev + 1);
       setShowSessionDialog(true);
-      fetchPreferredProvider().catch(error =>
-        console.error('❌ [HomePage] Failed to refresh task builder provider:', error)
-      );
     } catch (error) {
       console.error('❌ [HomePage] Failed to open task builder:', error);
     }
   }, [fetchPreferredProvider, taskBuilderDefaultPhrase]);
-  const openBuildAgentDialog = useCallback(() => {
+  const openBuildAgentDialog = useCallback(async () => {
     try {
-      const currentProvider = preferredProviderRef.current;
-      setSessionProvider(currentProvider);
+      // Fetch provider BEFORE opening dialog to ensure correct provider is used
+      const provider = await fetchPreferredProvider();
+      setSessionProvider(provider);
       setSessionAgentId(AGENT_BUILDER_ID);
       const defaultPhrase = AGENT_BUILDER_SAMPLE_PHRASES[0]?.phrase || 'Build an agent for me';
       setSessionInitialMessage(defaultPhrase);
@@ -300,9 +297,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setSessionAutoLaunch(false);
       setSessionDialogKey(prev => prev + 1);
       setShowSessionDialog(true);
-      fetchPreferredProvider().catch(error =>
-        console.error('❌ [HomePage] Failed to refresh agent builder provider:', error)
-      );
     } catch (error) {
       console.error('❌ [HomePage] Failed to open agent builder:', error);
     }
@@ -408,14 +402,15 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   }, [pendingNavigation, consumeNavigation]);
 
   const handleLaunchAgent = useCallback(
-    (agentId: string, examplePhrase?: AgentExamplePhrase | string) => {
+    async (agentId: string, examplePhrase?: AgentExamplePhrase | string) => {
       const phraseObject = normalizeExamplePhrase(examplePhrase);
       const starterMessage = phraseObject?.phrase || '';
       const shouldAutoLaunch = Boolean(starterMessage);
 
       try {
-        const currentProvider = preferredProviderRef.current;
-        setSessionProvider(currentProvider);
+        // Fetch provider BEFORE opening dialog to ensure correct provider is used
+        const provider = await fetchPreferredProvider();
+        setSessionProvider(provider);
 
         analyticsService.trackEvent('agent_launched', {
           agent_id: agentId,
@@ -430,12 +425,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         setSessionAutoLaunch(shouldAutoLaunch);
         setSessionDialogKey(prev => prev + 1); // Force remount with new key
         setShowSessionDialog(true);
-
-        fetchPreferredProvider().catch(error =>
-          console.error('❌ [HomePage] Failed to refresh session provider:', error)
-        );
       } catch (error) {
         console.error('❌ [HomePage] Failed to open session dialog:', error);
+        // Fallback: use current provider ref if fetch fails
+        setSessionProvider(preferredProviderRef.current);
         setSessionAgentId(agentId);
         setSessionInitialSession(null);
         setSessionInitialMessage(starterMessage);
