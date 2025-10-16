@@ -271,7 +271,7 @@ export function TerminalStreamView({
         </div>
       ) : null}
       <div className={BODY_BASE_CLASSES}>
-        <div ref={containerRef} className="h-full w-full" />
+        <div ref={containerRef} className="h-full w-full text-left" />
       </div>
     </div>
   );
