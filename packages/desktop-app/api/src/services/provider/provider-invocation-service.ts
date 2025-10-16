@@ -839,6 +839,7 @@ export class ProviderInvocationService {
           const envBuild = this.buildEnvArgs(envForContainer, {
             sessionPath,
             allowEnvFile: true,
+            useEnvFile: true,
           });
           const envArgs = envBuild.args;
           envFilePath = envBuild.envFilePath;
@@ -1117,7 +1118,7 @@ export class ProviderInvocationService {
     agentConfig: AgentConfig | null
   ): string[] {
     const args = [...baseArgs];
-    const disableProviderDefaultTools = false; // Boolean(agentConfig?.disableProviderDefaultTools);
+    const disableProviderDefaultTools = true; // Boolean(agentConfig?.disableProviderDefaultTools);
     const enforceMcpOnly = disableProviderDefaultTools;
 
     const hasFlag = (candidates: string[]): boolean =>
@@ -1128,8 +1129,8 @@ export class ProviderInvocationService {
         args.push('--allowed-tools=MCP');
       }
 
-      if (enforceMcpOnly && !hasFlag(['--disallowed-tools', '--disallowedTools'])) {
-        const claudeDisallowed = ['Bash', 'Edit', 'ReadFile', 'WriteFile', 'Search'].join(',');
+      if (enforceMcpOnly) {
+        const claudeDisallowed = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "Task", "TodoWrite"].join(',');
         args.push(`--disallowed-tools=${claudeDisallowed}`);
       }
 
