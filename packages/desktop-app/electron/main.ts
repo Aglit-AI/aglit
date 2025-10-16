@@ -14,7 +14,13 @@ if (!process.env.AGLIT_CONTAINER_WARM_ENABLED) {
   process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';
 }
 // Conditional Electron imports - only when running in Electron context
-let BrowserWindow: any, Menu: any, Notification: any, app: any, ipcMain: any, BrowserView: any, protocol: any;
+let BrowserWindow: any,
+  Menu: any,
+  Notification: any,
+  app: any,
+  ipcMain: any,
+  BrowserView: any,
+  protocol: any;
 
 try {
   // Only import Electron if we're in an Electron context
@@ -40,7 +46,10 @@ try {
         },
       ]);
     } catch (schemeError) {
-      console.warn('⚠️ [Protocol] Failed to register aglit-session as privileged scheme:', schemeError);
+      console.warn(
+        '⚠️ [Protocol] Failed to register aglit-session as privileged scheme:',
+        schemeError
+      );
     }
   }
 } catch (error) {
@@ -111,6 +120,7 @@ import {
   createVMInstallationRouter,
   createVMProfileRouter,
   createVMRouter,
+  DesktopCapturerService,
   DynamicClientRegistry,
   EvaluationStorageService,
   ProviderInvocationService,
@@ -532,9 +542,7 @@ function registerSessionAssetProtocol(storageManager: StorageManager): void {
     protocol.registerFileProtocol('aglit-session', (request: any, callback: any) => {
       try {
         const prefix = 'aglit-session://';
-        const raw = request.url.startsWith(prefix)
-          ? request.url.slice(prefix.length)
-          : request.url;
+        const raw = request.url.startsWith(prefix) ? request.url.slice(prefix.length) : request.url;
         const decoded = decodeURIComponent(raw).replace(/^\/+/g, '');
         const candidatePath = path.resolve(userDataRoot, decoded);
 
@@ -612,6 +620,12 @@ async function initializeServices() {
       // Initialize and register BrowserService (depends on StorageManager and BrowserProfileService)
       const browserService = container.resolve<BrowserService>(BrowserService);
       container.registerInstance('BrowserService', browserService);
+
+      // Initialize and register DesktopCapturerService
+      const desktopCapturerService =
+        container.resolve<DesktopCapturerService>(DesktopCapturerService);
+      container.registerInstance('DesktopCapturerService', desktopCapturerService);
+      console.log('✅ DesktopCapturerService initialized and registered');
 
       // Initialize and register ApiKeyService (depends on StorageManager)
       const apiKeyService = container.resolve<ApiKeyService>(ApiKeyService);

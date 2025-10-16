@@ -11,6 +11,7 @@ import { buildSystemPromptWithAssets } from '../services/agent/agent-asset-utils
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { BrowserService } from '../services/core/browser-service';
+import { DesktopCapturerService } from '../services/core/desktop-capturer-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import {
   killProviderInvocation,
@@ -212,6 +213,52 @@ const isBrowserToolEvent = (eventData: any): boolean => {
   );
 };
 
+// Desktop-streamable tool patterns
+const DESKTOP_TOOL_PATTERNS = [
+  'calendar',
+  '_event',
+  '_calendars',
+  '_message',
+  '_messages',
+  '_email',
+  '_inbox',
+  '_mail',
+  '_mailbox',
+  '_contact',
+  '_note',
+  '_notes',
+  '_reminder',
+  '_photo',
+];
+
+const isDesktopToolEvent = (eventData: any): boolean => {
+  if (!eventData) {
+    return false;
+  }
+
+  // Check if appName is explicitly provided
+  if (eventData.metadata?.appName && typeof eventData.metadata.appName === 'string') {
+    console.log(`🔍 [isDesktopToolEvent] Explicit appName found: ${eventData.metadata.appName}`);
+    return true;
+  }
+
+  const identifier = resolveToolIdentifier(eventData.toolName, eventData.metadata);
+  console.log(
+    `🔍 [isDesktopToolEvent] Checking tool - identifier: "${identifier}", toolName: "${eventData.toolName}"`
+  );
+  if (!identifier) {
+    return false;
+  }
+
+  // Check against desktop tool patterns
+  const result =
+    DESKTOP_TOOL_PATTERNS.some(pattern => identifier.includes(pattern)) ||
+    (identifier.includes('terminal') && eventData.metadata?.headless === false);
+
+  console.log(`🔍 [isDesktopToolEvent] Result: ${result}`);
+  return result;
+};
+
 export interface ProviderInvocationRouterDependencies {
   agentManagementService?: AgentManagementService;
   providerInvocationService?: ProviderInvocationService;
@@ -246,6 +293,21 @@ export function createProviderInvocationRouter(
       }
     }
   }
+
+  let desktopCapturerService: DesktopCapturerService | undefined;
+  try {
+    desktopCapturerService = container.resolve<DesktopCapturerService>('DesktopCapturerService');
+  } catch (error) {
+    try {
+      desktopCapturerService = container.resolve(DesktopCapturerService);
+    } catch {
+      desktopCapturerService = undefined;
+      console.warn(
+        '⚠️ [ProviderInvocationRouter] DesktopCapturerService not available; desktop window streaming disabled.'
+      );
+    }
+  }
+
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
 
   /**
@@ -269,12 +331,21 @@ export function createProviderInvocationRouter(
     try {
       const providerDebug = process.env.AGLIT_PROVIDER_DEBUG === '1';
       const { agentId } = req.params;
-      const { provider: rawProvider, query, sessionId, model, streamId, suppressUserMessageLog } = req.body;
+      const {
+        provider: rawProvider,
+        query,
+        sessionId,
+        model,
+        streamId,
+        suppressUserMessageLog,
+      } = req.body;
 
       // Normalize provider name (e.g., 'anthropic' -> 'claude')
       const provider = normalizeProvider(rawProvider);
       if (rawProvider && provider && rawProvider !== provider) {
-        console.log(`🔄 [ProviderInvocationRouter] Normalized provider '${rawProvider}' -> '${provider}'`);
+        console.log(
+          `🔄 [ProviderInvocationRouter] Normalized provider '${rawProvider}' -> '${provider}'`
+        );
       }
       const enableBrowserStreamFlag = Boolean(
         typeof req.body?.enableBrowserStream === 'boolean'
@@ -758,7 +829,7 @@ export function createProviderInvocationRouter(
 
           const startTime = Date.now();
           let finished = false;
-          let spawnReadyTimeout: NodeJS.Timeout | null = null;
+          const spawnReadyTimeout: NodeJS.Timeout | null = null;
           let assistantOutput = ''; // Accumulate assistant response for logging
           let clientDisconnected = false;
           let terminationTimeout: NodeJS.Timeout | null = null;
@@ -768,12 +839,17 @@ export function createProviderInvocationRouter(
             string,
             { stop: () => Promise<void>; toolName?: string | null }
           >();
+          const activeDesktopStreams = new Map<
+            string,
+            {
+              stop: () => Promise<void>;
+              toolName?: string | null;
+              appName?: string | null;
+              windowId?: string | null;
+            }
+          >();
           let browserStreamAutoStarted = false;
-          if (autoStartDesktopStream) {
-            console.warn(
-              '⚠️ [ProviderInvocationRouter] Desktop streaming requested but is not yet implemented.'
-            );
-          }
+          const desktopStreamAutoStarted = false;
 
           const safeWrite = (event: Record<string, unknown>) => {
             if (clientDisconnected || res.writableEnded) {
@@ -787,9 +863,14 @@ export function createProviderInvocationRouter(
 
               if (
                 shouldLog &&
-                !['browser_stream_frame', 'browser_stream_begin', 'browser_stream_end'].includes(
-                  eventType
-                )
+                ![
+                  'browser_stream_frame',
+                  'browser_stream_begin',
+                  'browser_stream_end',
+                  'desktop_stream_frame',
+                  'desktop_stream_begin',
+                  'desktop_stream_end',
+                ].includes(eventType)
               ) {
                 console.log('[One-shot][SSE]', eventType, JSON.stringify(event).slice(0, 200));
               }
@@ -807,6 +888,25 @@ export function createProviderInvocationRouter(
                 } else if (eventType === 'complete') {
                   if (!autoStartBrowserStream) {
                     void stopBrowserStream('complete');
+                  }
+                }
+              }
+
+              if (desktopCapturerService) {
+                const eventPayload = event as any;
+                console.log(
+                  `🔍 [Desktop Stream Check] eventType: "${eventType}", hasData: ${!!eventPayload?.data}`
+                );
+                if (eventType === 'tool_start' && isDesktopToolEvent(eventPayload?.data)) {
+                  console.log('✅ [Desktop Stream] Starting desktop stream for tool_start event');
+                  void startDesktopStream(eventPayload?.data);
+                } else if (eventType === 'tool_error' && isDesktopToolEvent(eventPayload?.data)) {
+                  void stopDesktopStream(eventType);
+                } else if (eventType === 'error') {
+                  void stopDesktopStream('error');
+                } else if (eventType === 'complete') {
+                  if (!autoStartDesktopStream) {
+                    void stopDesktopStream('complete');
                   }
                 }
               }
@@ -909,6 +1009,183 @@ export function createProviderInvocationRouter(
                 reason: reason ?? null,
               },
             });
+          }
+
+          async function startDesktopStream(toolEventData: any): Promise<void> {
+            console.log('🎬 [startDesktopStream] Called with toolEventData:', toolEventData);
+            if (!desktopCapturerService) {
+              console.log('⚠️ [startDesktopStream] No desktopCapturerService available');
+              return;
+            }
+            if (activeDesktopStreams.has(actualSessionId)) {
+              console.log(
+                '⚠️ [startDesktopStream] Already has active stream for session:',
+                actualSessionId
+              );
+              return;
+            }
+
+            const toolName = toolEventData?.toolName ?? null;
+            const appName = extractAppNameFromTool(toolEventData);
+            console.log(
+              `🎬 [startDesktopStream] Extracted - toolName: ${toolName}, appName: ${appName}`
+            );
+
+            activeDesktopStreams.set(actualSessionId, {
+              stop: async () => {},
+              toolName,
+              appName,
+            });
+
+            try {
+              // Open the application in the background (non-intrusive)
+              if (appName) {
+                await desktopCapturerService.openApplication(appName);
+                // Don't focus - keep it in background to avoid interrupting the user
+              }
+
+              // Get the window for the application
+              const window = appName
+                ? await desktopCapturerService.getWindowByAppName(appName)
+                : null;
+
+              if (!window) {
+                console.warn(`⚠️ [ProviderInvocationRouter] No window found for app: ${appName}`);
+                activeDesktopStreams.delete(actualSessionId);
+                return;
+              }
+
+              console.log(
+                `🎥 [ProviderInvocationRouter] Starting desktop capture for ${appName} (window: ${window.id})`
+              );
+
+              let frameSequence = 0;
+              const unsubscribe = await desktopCapturerService.startWindowCapture(
+                window.id,
+                frame => {
+                  const metadata = {
+                    ...(frame.metadata ?? {}),
+                    sequence: ++frameSequence,
+                    receivedAt: Date.now(),
+                  };
+
+                  safeWrite({
+                    type: 'desktop_stream_frame',
+                    data: {
+                      sessionId: actualSessionId,
+                      toolName,
+                      appName: frame.metadata.appName,
+                      windowName: frame.metadata.windowName,
+                      format: frame.format,
+                      frame: frame.data,
+                      metadata,
+                    },
+                  });
+                },
+                {
+                  format: 'jpeg',
+                  quality: 70,
+                  everyNthFrame: 2,
+                }
+              );
+
+              if (!activeDesktopStreams.has(actualSessionId)) {
+                await unsubscribe();
+                return;
+              }
+
+              activeDesktopStreams.set(actualSessionId, {
+                stop: unsubscribe,
+                toolName,
+                appName,
+                windowId: window.id,
+              });
+
+              safeWrite({
+                type: 'desktop_stream_begin',
+                data: {
+                  sessionId: actualSessionId,
+                  toolName,
+                  appName,
+                  windowId: window.id,
+                },
+              });
+            } catch (error) {
+              console.warn('⚠️ [ProviderInvocationRouter] Failed to start desktop capture:', error);
+              activeDesktopStreams.delete(actualSessionId);
+            }
+          }
+
+          async function stopDesktopStream(reason?: string): Promise<void> {
+            const activeStream = activeDesktopStreams.get(actualSessionId);
+            if (!activeStream) {
+              return;
+            }
+
+            activeDesktopStreams.delete(actualSessionId);
+
+            try {
+              await activeStream.stop();
+            } catch (error) {
+              console.warn('⚠️ [ProviderInvocationRouter] Failed to stop desktop capture:', error);
+            }
+
+            safeWrite({
+              type: 'desktop_stream_end',
+              data: {
+                sessionId: actualSessionId,
+                toolName: activeStream.toolName ?? null,
+                appName: activeStream.appName ?? null,
+                reason: reason ?? null,
+              },
+            });
+          }
+
+          // Tool name patterns to macOS app name mapping
+          const TOOL_APP_MAPPING: Array<{ patterns: string[]; appName: string }> = [
+            { patterns: ['calendar', '_event', '_calendars'], appName: 'Calendar' },
+            { patterns: ['_message', '_messages'], appName: 'Messages' },
+            { patterns: ['_email', '_inbox', '_mail', '_mailbox'], appName: 'Mail' },
+            { patterns: ['_contact'], appName: 'Contacts' },
+            { patterns: ['_note', '_notes'], appName: 'Notes' },
+            { patterns: ['_reminder'], appName: 'Reminders' },
+            { patterns: ['_photo'], appName: 'Photos' },
+          ];
+
+          function extractAppNameFromTool(toolEventData: any): string | null {
+            if (!toolEventData) {
+              return null;
+            }
+
+            // First check if appName is explicitly provided in metadata
+            if (
+              toolEventData.metadata?.appName &&
+              typeof toolEventData.metadata.appName === 'string'
+            ) {
+              return toolEventData.metadata.appName;
+            }
+
+            const identifier = resolveToolIdentifier(
+              toolEventData.toolName,
+              toolEventData.metadata
+            );
+            if (!identifier) {
+              return null;
+            }
+
+            // Check against pattern mappings
+            for (const mapping of TOOL_APP_MAPPING) {
+              if (mapping.patterns.some(pattern => identifier.includes(pattern))) {
+                return mapping.appName;
+              }
+            }
+
+            // Special case: terminal with headed mode
+            if (identifier.includes('terminal') && toolEventData.metadata?.headless === false) {
+              return 'Terminal';
+            }
+
+            return null;
           }
 
           if (pendingSystemMessage) {
@@ -1313,7 +1590,8 @@ export function createProviderInvocationRouter(
               }
             }
 
-            const isTerminalTool = typeof toolName === 'string' && toolName.startsWith('1p_terminal_');
+            const isTerminalTool =
+              typeof toolName === 'string' && toolName.startsWith('1p_terminal_');
 
             const toolStartMetadata: Record<string, unknown> = {
               provider: effectiveProvider,
@@ -1642,11 +1920,16 @@ export function createProviderInvocationRouter(
               }
             };
 
-            addCandidate((meta && typeof meta.hostScreenshotPath === 'string' && meta.hostScreenshotPath) || undefined);
+            addCandidate(
+              (meta && typeof meta.hostScreenshotPath === 'string' && meta.hostScreenshotPath) ||
+                undefined
+            );
             if (typeof resourceItem.uri === 'string') {
               addCandidate(resourceItem.uri);
             }
-            addCandidate((meta && typeof meta.screenshotPath === 'string' && meta.screenshotPath) || undefined);
+            addCandidate(
+              (meta && typeof meta.screenshotPath === 'string' && meta.screenshotPath) || undefined
+            );
 
             if (typeof meta.sessionId === 'string' && meta.sessionId.trim()) {
               const sessionRoot = storageManager.getFullFilePath([
@@ -1942,10 +2225,7 @@ export function createProviderInvocationRouter(
           const flushPlainTextBuffer = () => {
             if (isCodexProvider && !plainTextTail.includes('\n')) {
               const sanitizedTail = stripAnsi(plainTextTail.trim());
-              if (
-                sanitizedTail.length > 0 &&
-                codexDiagnosticFilter.shouldSkip(sanitizedTail)
-              ) {
+              if (sanitizedTail.length > 0 && codexDiagnosticFilter.shouldSkip(sanitizedTail)) {
                 plainTextTail = '';
                 return;
               }
@@ -2311,7 +2591,8 @@ export function createProviderInvocationRouter(
                         }
                       }
                     } else if (isFileChange) {
-                      const toolId = (typeof item.id === 'string' && item.id) || crypto.randomUUID();
+                      const toolId =
+                        (typeof item.id === 'string' && item.id) || crypto.randomUUID();
                       const timestamp = new Date();
                       const changes: Array<{
                         path?: string;
@@ -2330,14 +2611,16 @@ export function createProviderInvocationRouter(
                           (typeof changeRecord.file === 'string' && changeRecord.file) ||
                           (typeof changeRecord.target === 'string' && changeRecord.target) ||
                           'unknown file';
-                        const statusValue = change.status && change.status !== kind ? ` (${change.status})` : '';
+                        const statusValue =
+                          change.status && change.status !== kind ? ` (${change.status})` : '';
                         return `${kind}${statusValue}: ${pathValue}`;
                       });
-                      const resultText = summaryLines.length > 0
-                        ? summaryLines.join('\n')
-                        : typeof item.text === 'string'
-                          ? item.text
-                          : 'Files modified.';
+                      const resultText =
+                        summaryLines.length > 0
+                          ? summaryLines.join('\n')
+                          : typeof item.text === 'string'
+                            ? item.text
+                            : 'Files modified.';
 
                       const metadata: Record<string, unknown> = {
                         provider: effectiveProvider,
@@ -2588,7 +2871,9 @@ export function createProviderInvocationRouter(
             }
           };
 
-          console.log(`🎯 [ProviderInvocationRouter] About to attach stdout listener for ${effectiveProvider}`);
+          console.log(
+            `🎯 [ProviderInvocationRouter] About to attach stdout listener for ${effectiveProvider}`
+          );
           invocationHandle.stdout.on('data', (data: string | Buffer) => {
             const chunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
             const preview = chunk.length > 200 ? `${chunk.slice(0, 200)}…` : chunk;
