@@ -7,19 +7,17 @@ import { useToast } from '../../../hooks/useToast';
 import { usePageStore } from '../../../stores/pageStore';
 import { dedupeToolExecutions } from '../../../utils/toolExecutionUtils';
 import { Dialog } from '../../Dialog';
+import type { SessionScreenCard } from '../../ToolActivityPanel';
+import { SessionViewerLiveStreamModal } from '../live-stream/SessionViewerLiveStreamModal';
+import { LiveStreamDock, type LiveStreamDockPlacement } from '../live-stream/LiveStreamDock';
 import { SessionFollowUpPanel } from '../SessionFollowUpPanel';
 import { SessionPublishDialog } from '../SessionPublishDialog';
 import { SessionViewerExportDialog } from '../SessionViewerExportDialog';
 import { SessionViewerTimeline, type SessionTimelineItem } from '../SessionViewerTimeline';
 import { SessionDialogHeader } from './SessionDialogHeader';
-import {
-  SessionDialogLiveStreamsPanel,
-  mapLiveStreamEntryToScreenCard,
-} from './SessionDialogLiveStreamsPanel';
+import { mapLiveStreamEntryToScreenCard } from './streamUtils';
 import type { SessionDialogProps } from './types';
 import { useSessionDialogController } from './useSessionDialogController';
-import { SessionViewerLiveStreamModal } from '../live-stream/SessionViewerLiveStreamModal';
-import type { SessionScreenCard } from '../../ToolActivityPanel';
 
 const PROVIDER_LABELS: Record<string, string> = {
   claude: 'Claude',
@@ -489,8 +487,55 @@ export function SessionDialog(props: SessionDialogProps) {
     }
   }, [isOpen]);
 
-  const showLiveStreams = liveStreams.length > 0;
-  const showInlineStreams = showLiveStreams && !renderInline;
+  const streamCards = useMemo(
+    () => liveStreams.map(mapLiveStreamEntryToScreenCard),
+    [liveStreams]
+  );
+  const hasLiveStreams = streamCards.length > 0;
+
+  const determineDockPlacement = useCallback((): LiveStreamDockPlacement => {
+    if (typeof window === 'undefined') {
+      return renderInline ? 'top' : 'side';
+    }
+    const { innerWidth: width, innerHeight: height } = window;
+
+    if (renderInline) {
+      if (width < 1280 || height < 760) {
+        return 'top';
+      }
+      return 'side';
+    }
+
+    if (width < 1280 || height < 760) {
+      return 'top';
+    }
+    return 'side';
+  }, [renderInline]);
+
+  const [liveStreamDockPlacement, setLiveStreamDockPlacement] = useState<LiveStreamDockPlacement>(() =>
+    determineDockPlacement()
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const handleResize = () => {
+      const nextPlacement = determineDockPlacement();
+      setLiveStreamDockPlacement(prev => (prev === nextPlacement ? prev : nextPlacement));
+    };
+    handleResize();
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [determineDockPlacement]);
+
+  const showTopLiveStreamDock =
+    renderInline && hasLiveStreams && liveStreamDockPlacement === 'top';
+  const showSideLiveStreamDock =
+    renderInline && hasLiveStreams && liveStreamDockPlacement === 'side';
+  const showFloatingDock = !renderInline && hasLiveStreams;
+  const reserveSideSpace = showFloatingDock && liveStreamDockPlacement === 'side';
+
   const sendDisabled = !canSend;
 
   const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
@@ -517,6 +562,14 @@ export function SessionDialog(props: SessionDialogProps) {
       setActiveStreamCard(updatedCard);
     }
   }, [activeStreamCard, liveStreams]);
+
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+    container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+  }, [timelineItems.length, streamingOutput, loading]);
 
   const formatRelativeStreamTime = useCallback((value: number | Date) => {
     const date = typeof value === 'number' ? new Date(value) : value;
@@ -572,8 +625,10 @@ export function SessionDialog(props: SessionDialogProps) {
     };
   }, [renderInline]);
 
+  const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
+
   const mainPanel = (
-    <div className={mainPanelClassName} style={mainPanelStyle}>
+    <div className={`${mainPanelClassName} relative`} style={mainPanelStyle}>
       <SessionDialogHeader
         agent={agent}
         agentId={agentId}
@@ -581,72 +636,124 @@ export function SessionDialog(props: SessionDialogProps) {
         publishLoading={publishLoading}
         onPublish={handlePublish}
         onAgentClick={allowAgentNavigation ? handleAgentClick : undefined}
-        onDownload={exportJson ? () => setExportDialogOpen(true) : undefined}
+        onDownload={exportJson && !isPublicChatMode ? () => setExportDialogOpen(true) : undefined}
         canDownload={Boolean(exportJson)}
         metadataTooltip={metadataTooltip}
         variant={headerVariant}
       />
 
       <div className="flex flex-1 flex-col overflow-hidden">
-        {showInlineStreams ? (
-          <SessionDialogLiveStreamsPanel
-            liveStreams={liveStreams}
-            variant="inline"
+        {showTopLiveStreamDock ? (
+          <LiveStreamDock
+            streams={streamCards}
+            placement="top"
             onOpenStream={handleOpenLiveStream}
+            className="px-4 pt-3 sm:px-3"
+            stickyClassName="top-4"
           />
         ) : null}
-        <div
-          ref={scrollContainerRef}
-          className="flex-1 overflow-hidden min-h-[360px] px-1 pb-5 pt-3 sm:px-3 sm:pb-6"
-        >
-          <SessionViewerTimeline
-            items={timelineItems}
-            session={sessionForTimeline}
-            latestAssistantMessage={latestAssistantMessage}
-            collapsedMessages={collapsedMessages}
-            onToggleMessageCollapsed={handleToggleMessageCollapsed}
-            expandedTools={expandedTools}
-            expandedArgs={expandedArgs}
-            onToggleToolExpanded={handleToggleToolExpanded}
-            onToggleArgsExpanded={handleToggleArgsExpanded}
-            pendingToolApproval={pendingToolApproval}
-            onApproveTool={toolId => handleApproveTool(toolId)}
-            onRejectTool={toolId => handleRejectTool(toolId)}
-            formatTimestamp={formatTimestamp}
-            isStreaming={loading}
-            agentName={resolvedAgentName}
-            agentShortDescription={resolvedAgentDescription}
-            examplePhrases={examplePhrases}
-            onExamplePhraseSelect={onExamplePhraseSelect}
-            showExampleChipsInEmptyState={exampleChipsVisible}
-          />
-        </div>
+        <div className="flex flex-1 min-w-0 overflow-hidden">
+          <div className="flex flex-1 min-w-0 flex-col">
+            <div
+              ref={scrollContainerRef}
+              className="flex-1 overflow-hidden min-h-[360px] px-1 pb-5 pt-3 sm:px-3 sm:pb-6"
+            >
+              <SessionViewerTimeline
+                items={timelineItems}
+                session={sessionForTimeline}
+                latestAssistantMessage={latestAssistantMessage}
+                collapsedMessages={collapsedMessages}
+                onToggleMessageCollapsed={handleToggleMessageCollapsed}
+                expandedTools={expandedTools}
+                expandedArgs={expandedArgs}
+                onToggleToolExpanded={handleToggleToolExpanded}
+                onToggleArgsExpanded={handleToggleArgsExpanded}
+                pendingToolApproval={pendingToolApproval}
+                onApproveTool={toolId => handleApproveTool(toolId)}
+                onRejectTool={toolId => handleRejectTool(toolId)}
+                formatTimestamp={formatTimestamp}
+                isStreaming={loading}
+                agentName={resolvedAgentName}
+                agentShortDescription={resolvedAgentDescription}
+                examplePhrases={examplePhrases}
+                onExamplePhraseSelect={onExamplePhraseSelect}
+                showExampleChipsInEmptyState={exampleChipsVisible}
+              />
+            </div>
 
-        <SessionFollowUpPanel
-          providerOptions={[]}
-          currentProvider={undefined}
-          onProviderChange={undefined}
-          isSending={loading}
-          isStreaming={loading}
-          showUnsafeWarning={false}
-          followUpMessage={message}
-          placeholder={placeholder}
-          onMessageChange={setMessage}
-          fileInputRef={fileInputRef}
-          onFileSelect={handleFileSelect}
-          onAttachmentClick={handleAttachmentClick}
-          onAbort={loading ? abortStreaming : undefined}
-          onMicrophoneClick={handleMicrophoneClick}
-          recordingState={recordingState}
-          onSendClick={() => void handleSend()}
-          followUpDisabled={sendDisabled}
-          layout={inlineMode ? 'inline' : 'default'}
-        />
+            <SessionFollowUpPanel
+              providerOptions={[]}
+              currentProvider={undefined}
+              onProviderChange={undefined}
+              isSending={loading}
+              isStreaming={loading}
+              showUnsafeWarning={false}
+              followUpMessage={message}
+              placeholder={placeholder}
+              onMessageChange={setMessage}
+              fileInputRef={fileInputRef}
+              onFileSelect={handleFileSelect}
+              onAttachmentClick={handleAttachmentClick}
+              onAbort={loading ? abortStreaming : undefined}
+              onMicrophoneClick={handleMicrophoneClick}
+              recordingState={recordingState}
+              onSendClick={() => void handleSend()}
+              followUpDisabled={sendDisabled}
+              layout={inlineMode ? 'inline' : 'default'}
+            />
+          </div>
+          {showSideLiveStreamDock ? (
+            <LiveStreamDock
+              streams={streamCards}
+              placement="side"
+              onOpenStream={handleOpenLiveStream}
+              className="lg:pl-3"
+            />
+          ) : null}
+        </div>
       </div>
+
     </div>
   );
 
-  const dialogContent = <div className="w-full min-h-0 min-w-0">{mainPanel}</div>;
+  const floatingDock = showFloatingDock ? (
+    liveStreamDockPlacement === 'side' ? (
+      <div className="pointer-events-none absolute inset-y-10 right-4 flex items-start justify-end">
+        <div className="pointer-events-auto w-[280px]">
+          <LiveStreamDock
+            streams={streamCards}
+            placement="side"
+            onOpenStream={handleOpenLiveStream}
+            className="w-full"
+            stickyClassName="top-4"
+            forceVisible
+          />
+        </div>
+      </div>
+    ) : (
+      <div className="pointer-events-none absolute -top-[132px] left-0 right-0 flex justify-start">
+        <div className="pointer-events-auto max-w-full px-4 sm:px-6">
+          <LiveStreamDock
+            streams={streamCards}
+            placement="top"
+            onOpenStream={handleOpenLiveStream}
+            stickyClassName="top-2"
+            forceVisible
+          />
+        </div>
+      </div>
+    )
+  ) : null;
+
+  const dialogContent = (
+    <div
+      className="relative w-full min-h-0 min-w-0 overflow-visible"
+      style={reserveSideSpace ? { paddingRight: '320px' } : undefined}
+    >
+      {mainPanel}
+      {floatingDock}
+    </div>
+  );
 
   if (!isOpen) {
     return null;

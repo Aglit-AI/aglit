@@ -5,7 +5,7 @@ import { Terminal } from '@xterm/xterm';
 
 import '@xterm/xterm/css/xterm.css';
 
-type TerminalStreamVariant = 'full' | 'preview';
+type TerminalStreamVariant = 'full' | 'compact';
 
 interface TerminalStreamViewProps {
   content: string;
@@ -63,26 +63,24 @@ export function TerminalStreamView({
   const autoScrollRef = useRef<boolean>(autoScroll);
   const scrollDisposableRef = useRef<{ dispose: () => void } | null>(null);
 
-  const showHeader = variant === 'full';
-  const isPreview = variant === 'preview';
+  const isCompact = variant === 'compact';
+  const showHeader = true;
 
   const outerClasses = useMemo(() => {
     const classes: string[] = [OUTER_BASE_CLASSES];
-    if (isPreview) {
+    if (isCompact) {
       classes.push(
-        'rounded-[8px]',
-        'border',
-        'border-[#2b3034]',
+        'rounded-[12px]',
+        'border border-[#2b3034]',
         'bg-[#181a1e]',
-        'shadow-[0_6px_20px_rgba(0,0,0,0.35)]',
-        'pointer-events-none'
+        'shadow-[0_10px_30px_rgba(0,0,0,0.35)]'
       );
     }
     if (className) {
       classes.push(className);
     }
     return classes.join(' ');
-  }, [className, isPreview]);
+  }, [className, isCompact]);
 
   useEffect(() => {
     if (!containerRef.current) {
@@ -94,12 +92,12 @@ export function TerminalStreamView({
       disableStdin: true,
       cursorBlink: false,
       scrollback: 3000,
-      fontSize: 13,
+      fontSize: isCompact ? 11 : 13,
       fontFamily:
         '"Cascadia Code", "Fira Code", "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
       allowTransparency: true,
       theme: TERMINAL_THEME,
-      lineHeight: 1.2,
+      lineHeight: isCompact ? 1.1 : 1.2,
     });
 
     const fitAddon = new FitAddon();
@@ -161,7 +159,7 @@ export function TerminalStreamView({
       terminalRef.current = null;
       terminal.dispose();
     };
-  }, [isPreview]);
+  }, [variant]);
 
   useEffect(() => {
     autoScrollRef.current = autoScroll;
@@ -236,7 +234,7 @@ export function TerminalStreamView({
     }
 
     previousContentRef.current = content;
-  }, [content, isPreview]);
+  }, [content, variant]);
 
   useEffect(
     () => () => {
@@ -251,7 +249,13 @@ export function TerminalStreamView({
   return (
     <div className={outerClasses}>
       {showHeader ? (
-        <div className={HEADER_CLASSES}>
+        <div
+          className={
+            isCompact
+              ? 'flex items-center gap-2 border-b border-[#252830] bg-[#202226] px-3 py-1.5 text-[#b7bac2]'
+              : HEADER_CLASSES
+          }
+        >
           <div className="flex items-center gap-1.5">
             {CONTROL_COLORS.map(color => (
               <span

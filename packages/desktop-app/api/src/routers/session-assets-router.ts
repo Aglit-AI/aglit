@@ -2,8 +2,8 @@ import { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface SessionAssetsRouterDependencies {
   storageManager: FileStorageManager;
@@ -41,6 +41,7 @@ export function createSessionAssetsRouter(
         ['agents', agentId, 'sessions', sessionId],
         { ensureDirectory: true }
       );
+
 
       const assetPath = path.resolve(sessionRoot, ...relativeSegments);
       if (assetPath === sessionRoot) {

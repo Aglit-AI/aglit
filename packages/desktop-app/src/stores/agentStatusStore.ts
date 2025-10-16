@@ -21,6 +21,7 @@ interface AgentStatusState {
   // Actions
   getAgentStatus: (agentId: string) => AgentStatus | null;
   hasAnyPublishedAgents: () => boolean;
+  updateAgentStatus: (agentId: string, updates: Partial<AgentStatus>) => void;
   refreshAgent: (agentId: string) => Promise<void>;
   refreshAllAgents: (agentIds: string[]) => Promise<void>;
 }
@@ -41,6 +42,33 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
     const { statuses } = get();
     const statusList = Object.values(statuses);
     return statusList.some(status => status.remoteMcpEnabled === true || status.remoteChatEnabled === true);
+  },
+
+  // Allow targeted updates so UI can react immediately without waiting on backend refresh
+  updateAgentStatus: (agentId: string, updates: Partial<AgentStatus>) => {
+    set(state => {
+      const current = state.statuses[agentId];
+      const nextStatus: AgentStatus = current
+        ? { ...current, ...updates }
+        : {
+            isOnline: false,
+            remoteMcpEnabled: false,
+            remoteChatEnabled: false,
+            remoteAccessDomain: null,
+            tunnelUrl: null,
+            isActive: false,
+            tunnelStatus: null,
+            ...updates,
+          };
+
+      return {
+        statuses: {
+          ...state.statuses,
+          [agentId]: nextStatus,
+        },
+        lastUpdate: Date.now(),
+      };
+    });
   },
 
   // Refresh single agent status

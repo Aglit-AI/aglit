@@ -1069,7 +1069,7 @@ export function AgentsPage() {
   const selectedToolsForUI = useMemo(() => {
     const selection: Record<string, boolean> = {
       ...selected,
-      [PROVIDER_NATIVE_TOOL_ID]: providerNativeToolsEnabled,
+      // [PROVIDER_NATIVE_TOOL_ID]: providerNativeToolsEnabled,
     };
     EVALUATION_TOOL_IDS.forEach(toolId => {
       selection[toolId] = evaluationToolsEnabled;
