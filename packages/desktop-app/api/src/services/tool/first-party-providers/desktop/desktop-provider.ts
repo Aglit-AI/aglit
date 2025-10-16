@@ -3,6 +3,7 @@ import { injectable } from 'tsyringe';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 import { DesktopService } from './desktop-service';
 import { DesktopTool } from './types';
+import * as logger from '../../../../utils/mcp-logger';
 
 // Import all desktop tools
 import { ScreenshotTool } from './tools/screenshot';
@@ -40,7 +41,7 @@ export class DesktopProvider {
       GetCursorPositionTool,
     ]);
 
-    console.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);
+    logger.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);
   }
 
   /**
@@ -49,7 +50,7 @@ export class DesktopProvider {
   private registerTools(toolClasses: any[]) {
     for (const ToolClass of toolClasses) {
       try {
-        console.log(
+        logger.log(
           `🖥️  [DesktopProvider] Attempting to register tool class:`,
           ToolClass?.name || 'undefined'
         );
@@ -82,7 +83,7 @@ export class DesktopProvider {
         }
 
         this.tools.set(tool.id, tool);
-        console.log(`✅ [DesktopProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
+        logger.log(`✅ [DesktopProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
       } catch (error) {
         console.error(`❌ [DesktopProvider] Failed to register tool ${ToolClass.name}:`, error);
         throw error; // Fail fast - don't allow improperly implemented tools
@@ -118,7 +119,7 @@ export class DesktopProvider {
       // Validate arguments using tool's validation method
       tool.validateArgs?.(args);
 
-      console.log(`🖥️  [DesktopProvider] Executing tool: ${tool.name}`);
+      logger.log(`🖥️  [DesktopProvider] Executing tool: ${tool.name}`);
 
       // Execute the tool
       return await tool.execute(args);
@@ -169,7 +170,7 @@ export class DesktopProvider {
    * Cleanup method - called on shutdown
    */
   async cleanup(): Promise<void> {
-    console.log(`🧹 [DesktopProvider] Cleaning up desktop resources`);
+    logger.log(`🧹 [DesktopProvider] Cleaning up desktop resources`);
     try {
       await this.desktopService.cleanupAllRecordings();
     } catch (error) {

@@ -7,17 +7,17 @@ import { container } from 'tsyringe';
 
 import { AgentConfig, PathManager } from '@aglit-ai/types';
 
-import { AgentManagementService } from '../services/agent/agent-management-service';
 import { buildSystemPromptWithAssets } from '../services/agent/agent-asset-utils';
-import { BrowserService } from '../services/core/browser-service';
+import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
+import { BrowserService } from '../services/core/browser-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import {
+  killProviderInvocation,
   ProviderInvocationHandle,
   ProviderInvocationService,
   registerProviderInvocation,
   unregisterProviderInvocation,
-  killProviderInvocation,
 } from '../services/provider/provider-invocation-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
@@ -248,6 +248,19 @@ export function createProviderInvocationRouter(
   }
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
 
+  /**
+   * Normalize provider names from UI/user settings to backend provider identifiers
+   * Maps: 'anthropic' -> 'claude', 'openai' -> 'codex'
+   */
+  const normalizeProvider = (provider: string | undefined): 'claude' | 'codex' | undefined => {
+    if (!provider) return undefined;
+    const normalized = provider.toLowerCase();
+    if (normalized === 'anthropic') return 'claude';
+    if (normalized === 'openai') return 'codex';
+    if (normalized === 'claude' || normalized === 'codex') return normalized as 'claude' | 'codex';
+    return undefined; // Unknown provider
+  };
+
   const executeInvocationHandler = async (req: Request, res: Response) => {
     console.log('🎯 [ProviderInvocationRouter] executeInvocationHandler (streaming) called');
     console.log('🎯 [ProviderInvocationRouter] Request params:', req.params);
@@ -256,7 +269,13 @@ export function createProviderInvocationRouter(
     try {
       const providerDebug = process.env.AGLIT_PROVIDER_DEBUG === '1';
       const { agentId } = req.params;
-      const { provider, query, sessionId, model, streamId, suppressUserMessageLog } = req.body;
+      const { provider: rawProvider, query, sessionId, model, streamId, suppressUserMessageLog } = req.body;
+
+      // Normalize provider name (e.g., 'anthropic' -> 'claude')
+      const provider = normalizeProvider(rawProvider);
+      if (rawProvider && provider && rawProvider !== provider) {
+        console.log(`🔄 [ProviderInvocationRouter] Normalized provider '${rawProvider}' -> '${provider}'`);
+      }
       const enableBrowserStreamFlag = Boolean(
         typeof req.body?.enableBrowserStream === 'boolean'
           ? req.body.enableBrowserStream
@@ -283,10 +302,11 @@ export function createProviderInvocationRouter(
       }
 
       if (!provider || !query) {
-        console.log('❌ [ProviderInvocationRouter] Missing provider or query');
+        console.log('❌ [ProviderInvocationRouter] Missing or invalid provider, or missing query');
+        console.log('   Raw provider:', rawProvider);
         // Send error as SSE event
         res.write(
-          `data: ${JSON.stringify({ type: 'error', error: 'Provider and query are required' })}\n\n`
+          `data: ${JSON.stringify({ type: 'error', error: 'Valid provider (claude/anthropic or codex/openai) and query are required' })}\n\n`
         );
         res.end();
         return;
@@ -301,15 +321,6 @@ export function createProviderInvocationRouter(
         console.log(
           '🔇 [ProviderInvocationRouter] Suppressing user message logging to conversation.jsonl'
         );
-      }
-
-      if (!['claude', 'codex'].includes(provider)) {
-        console.log('❌ [ProviderInvocationRouter] Invalid provider specified:', provider);
-        res.write(
-          `data: ${JSON.stringify({ type: 'error', error: 'Provider must be "claude" or "codex"' })}\n\n`
-        );
-        res.end();
-        return;
       }
 
       // Use provided sessionId or generate one
@@ -747,6 +758,7 @@ export function createProviderInvocationRouter(
 
           const startTime = Date.now();
           let finished = false;
+          let spawnReadyTimeout: NodeJS.Timeout | null = null;
           let assistantOutput = ''; // Accumulate assistant response for logging
           let clientDisconnected = false;
           let terminationTimeout: NodeJS.Timeout | null = null;
@@ -938,9 +950,7 @@ export function createProviderInvocationRouter(
               const spawnSync = require('child_process').spawnSync;
               const codexCliExecutable = PathManager.getCodexCliPath();
               const mcpStandalonePath = PathManager.getMCPStandalonePath();
-              const codexNodeExecutable = invocationHandle.requiresContainer
-                ? 'node'
-                : PathManager.getNodeExecutablePath();
+              const codexNodeExecutable = PathManager.getNodeExecutablePath();
 
               const removeCodexServers = () => {
                 const serversToRemove = new Set<string>();
@@ -2578,12 +2588,11 @@ export function createProviderInvocationRouter(
             }
           };
 
+          console.log(`🎯 [ProviderInvocationRouter] About to attach stdout listener for ${effectiveProvider}`);
           invocationHandle.stdout.on('data', (data: string | Buffer) => {
             const chunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-            if (!isClaudeProvider && (providerDebug || invocationHandle.requiresContainer)) {
-              const preview = chunk.length > 200 ? `${chunk.slice(0, 200)}…` : chunk;
-              console.log(`[ProviderInvocationRouter][stdout:${effectiveProvider}]`, preview);
-            }
+            const preview = chunk.length > 200 ? `${chunk.slice(0, 200)}…` : chunk;
+            console.log(`[ProviderInvocationRouter][stdout:${effectiveProvider}]`, preview);
             handleStdoutChunk(chunk);
 
             // Handle backpressure: if response buffer is full, pause the stdout stream

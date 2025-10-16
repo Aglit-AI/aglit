@@ -8,6 +8,7 @@ import {
 } from '../../first-party-tools-provider-service';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 import { BaseChatBuilderTool } from './base-chat-builder-tool';
+import * as logger from '../../../../utils/mcp-logger';
 import { GetChatConfigTool } from './tools/get-chat-config';
 import { UpdateChatConfigTool } from './tools/update-chat-config';
 
@@ -51,7 +52,7 @@ export class ChatBuilderProvider implements FirstPartyToolProvider {
       }
     }
 
-    console.log(`🎨 [ChatBuilderProvider] Initialized with ${this.tools.size / 2} tools`);
+    logger.log(`🎨 [ChatBuilderProvider] Initialized with ${this.tools.size / 2} tools`);
   }
 
   getTools(): ProviderTool[] {

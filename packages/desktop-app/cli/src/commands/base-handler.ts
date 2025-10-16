@@ -15,7 +15,6 @@ import type {
 import {
   getProviderInvocationService,
   getTerminalService,
-  getWarmSessionManager,
   fetchAgentConfig as loadAgentConfig,
   fetchTerminalProfile as loadTerminalProfile,
 } from '../utils/local-services';
@@ -568,47 +567,14 @@ export abstract class BaseCommandHandler {
     requiresContainer: boolean;
     runtime: 'podman' | 'docker' | null;
   }> {
-    const ensureCommandEnv = () => {
-      if (!this.commandEnv) {
-        this.commandEnv = { ...process.env };
-      }
-    };
-
-    const requirement = agentId
-      ? await this.requiresContainer(agentId)
-      : { required: false, runtime: null };
-
-    if (!requirement.required) {
-      delete process.env.AGLIT_CONTAINER_RUNTIME;
-      ensureCommandEnv();
-      delete this.commandEnv!.AGLIT_CONTAINER_RUNTIME;
-      this.containerRequirement = { requiresContainer: false, runtime: null };
-      return { requiresContainer: false, runtime: null };
+    void agentId;
+    if (!this.commandEnv) {
+      this.commandEnv = { ...process.env };
     }
-
-    let runtime = requirement.runtime;
-
-    if (runtime) {
-      await this.ensureRuntimeAvailable(runtime);
-    } else {
-      runtime = await this.detectContainerRuntime();
-    }
-
-    if (!runtime) {
-      delete process.env.AGLIT_CONTAINER_RUNTIME;
-      ensureCommandEnv();
-      delete this.commandEnv!.AGLIT_CONTAINER_RUNTIME;
-      throw new Error('No container runtime available. Install Podman or Docker to continue.');
-    }
-
-    process.env.AGLIT_CONTAINER_RUNTIME = runtime;
-    ensureCommandEnv();
-    this.commandEnv!.AGLIT_CONTAINER_RUNTIME = runtime;
-    this.containerRequirement = { requiresContainer: true, runtime };
-    if (this.debug || this.verbose) {
-      console.log(`[ContainerPrep] Using container runtime: ${runtime}`);
-    }
-    return { requiresContainer: true, runtime };
+    delete process.env.AGLIT_CONTAINER_RUNTIME;
+    delete this.commandEnv.AGLIT_CONTAINER_RUNTIME;
+    this.containerRequirement = { requiresContainer: false, runtime: null };
+    return { requiresContainer: false, runtime: null };
   }
 
   protected async tryReserveWarmSession(
@@ -616,57 +582,10 @@ export abstract class BaseCommandHandler {
     provider: ProviderIdentifier,
     model: string | null = null
   ): Promise<boolean> {
-    if (this.initialSessionId || this.pendingWarmReservation) {
-      return false;
-    }
-
-    try {
-      const warmSessionManager = await getWarmSessionManager();
-      let agentVersion: string | number | null | undefined = undefined;
-      try {
-        agentVersion = await this.getCachedAgentVersion(agentId);
-      } catch (versionError) {
-        if (this.verbose) {
-          console.warn(
-            `⚠️  [${this.constructor.name}] Failed to resolve agent version for ${agentId}: ${versionError instanceof Error ? versionError.message : String(versionError)}`
-          );
-        }
-      }
-
-      const warmRecord = await warmSessionManager.reserveWarmSession(
-        agentId,
-        provider,
-        model,
-        agentVersion ?? null
-      );
-      if (!warmRecord) {
-        return false;
-      }
-
-      if (warmRecord.agentVersion !== undefined) {
-        this.agentVersionCache.set(agentId, warmRecord.agentVersion ?? null);
-      }
-
-      if (this.verbose) {
-        console.log(
-          `♨️  [${this.constructor.name}] Reserved warm session ${warmRecord.sessionId} for agent ${agentId} (${provider})`
-        );
-      }
-
-      this.sessionId = warmRecord.sessionId;
-      this.pendingWarmReservation = {
-        sessionId: warmRecord.sessionId,
-        release: () => warmSessionManager.releaseReservation(warmRecord.sessionId),
-      };
-      return true;
-    } catch (error) {
-      if (this.verbose) {
-        console.warn(
-          `⚠️  [${this.constructor.name}] Failed to reserve warm session for ${agentId}: ${error instanceof Error ? error.message : String(error)}`
-        );
-      }
-      return false;
-    }
+    void agentId;
+    void provider;
+    void model;
+    return false;
   }
 
   protected async getCachedAgentVersion(agentId: string): Promise<string | number | null> {
@@ -692,18 +611,7 @@ export abstract class BaseCommandHandler {
       return;
     }
 
-    const reservation = this.pendingWarmReservation;
     this.pendingWarmReservation = null;
-
-    try {
-      reservation.release();
-    } catch (error) {
-      if (this.verbose) {
-        console.warn(
-          `⚠️  [${this.constructor.name}] Failed to release warm session ${reservation.sessionId}: ${error instanceof Error ? error.message : String(error)}`
-        );
-      }
-    }
 
     if (resetSessionId && !this.initialSessionId) {
       this.sessionId = undefined;
@@ -1028,12 +936,22 @@ export abstract class BaseCommandHandler {
       handle.stdout.on('data', (chunk: string | Buffer) => {
         options.onStdout!(chunk.toString());
       });
+      if (process.env.AGLIT_DEBUG_CLI === '1') {
+        console.log(
+          `🔊 [BaseCommandHandler] Attached stdout listener (total=${handle.stdout.listenerCount('data')})`
+        );
+      }
     }
 
     if (options.onStderr) {
       handle.stderr.on('data', (chunk: string | Buffer) => {
         options.onStderr!(chunk.toString());
       });
+      if (process.env.AGLIT_DEBUG_CLI === '1') {
+        console.log(
+          `⚠️ [BaseCommandHandler] Attached stderr listener (total=${handle.stderr.listenerCount('data')})`
+        );
+      }
     }
 
     return handle;

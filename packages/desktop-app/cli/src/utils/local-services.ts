@@ -40,8 +40,3 @@ export async function getTerminalService() {
   const { terminalService } = await getServices();
   return terminalService;
 }
-
-export async function getWarmSessionManager() {
-  const { warmSessionManager } = await getServices();
-  return warmSessionManager;
-}

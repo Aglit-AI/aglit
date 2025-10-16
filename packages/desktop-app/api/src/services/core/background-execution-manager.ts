@@ -9,6 +9,7 @@
 
 import { EventEmitter } from 'events';
 import { BackgroundToolExecution, BackgroundToolOutput, ToolExecutionOptions, CallToolResult } from '@aglit-ai/types';
+import * as logger from '../../utils/mcp-logger';
 
 export interface BackgroundExecutionConfig {
   defaultTimeout: number; // Default timeout in milliseconds
@@ -35,7 +36,7 @@ export class BackgroundExecutionManager extends EventEmitter {
     // Start cleanup timer
     this.startCleanupTimer();
 
-    console.log('🔄 [BackgroundExecutionManager] Initialized with config:', this.config);
+    logger.log('🔄 [BackgroundExecutionManager] Initialized with config:', this.config);
   }
 
   /**
@@ -88,7 +89,7 @@ export class BackgroundExecutionManager extends EventEmitter {
     this.executeAsync(executionId, executeFunction);
 
     this.emit('executionStarted', execution);
-    console.log(`🔄 [BackgroundExecutionManager] Started background execution: ${executionId} (${toolName})`);
+    logger.log(`🔄 [BackgroundExecutionManager] Started background execution: ${executionId} (${toolName})`);
 
     return execution;
   }
@@ -125,7 +126,7 @@ export class BackgroundExecutionManager extends EventEmitter {
       this.clearTimeout(executionId);
 
       this.emit('executionCompleted', currentExecution);
-      console.log(`✅ [BackgroundExecutionManager] Execution completed: ${executionId}`);
+      logger.log(`✅ [BackgroundExecutionManager] Execution completed: ${executionId}`);
 
     } catch (error) {
       const currentExecution = this.executions.get(executionId);
@@ -182,7 +183,7 @@ export class BackgroundExecutionManager extends EventEmitter {
     this.clearTimeout(executionId);
 
     this.emit('executionCancelled', execution);
-    console.log(`🛑 [BackgroundExecutionManager] Execution ${reason}: ${executionId}`);
+    logger.log(`🛑 [BackgroundExecutionManager] Execution ${reason}: ${executionId}`);
 
     return true;
   }
@@ -254,7 +255,7 @@ export class BackgroundExecutionManager extends EventEmitter {
           age > maxAge) {
         this.executions.delete(id);
         this.clearTimeout(id);
-        console.log(`🧹 [BackgroundExecutionManager] Cleaned up old execution: ${id}`);
+        logger.log(`🧹 [BackgroundExecutionManager] Cleaned up old execution: ${id}`);
       }
     }
   }
@@ -270,7 +271,7 @@ export class BackgroundExecutionManager extends EventEmitter {
         }
         this.executions.delete(id);
         this.clearTimeout(id);
-        console.log(`🧹 [BackgroundExecutionManager] Cleaned up execution for session ${sessionId}: ${id}`);
+        logger.log(`🧹 [BackgroundExecutionManager] Cleaned up execution for session ${sessionId}: ${id}`);
       }
     }
   }
@@ -297,7 +298,7 @@ export class BackgroundExecutionManager extends EventEmitter {
       clearInterval(this.cleanupTimer);
     }
 
-    console.log('🛑 [BackgroundExecutionManager] Shutdown complete');
+    logger.log('🛑 [BackgroundExecutionManager] Shutdown complete');
   }
 
   private generateExecutionId(toolName: string): string {

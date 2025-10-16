@@ -172,12 +172,31 @@ export class ProviderCliHandler extends BaseCommandHandler {
     );
 
     // Wait for completion
-    await new Promise<void>(resolve => {
-      handle.onExit(async () => {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const resolveOnce = async () => {
+        if (settled) return;
+        settled = true;
         await handle.cleanup().catch(error => {
           console.warn(`⚠️  Failed to cleanup ${this.provider} invocation:`, error);
         });
         resolve();
+      };
+      const rejectOnce = async (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        await handle.cleanup().catch(cleanupError => {
+          console.warn(`⚠️  Failed to cleanup ${this.provider} invocation:`, cleanupError);
+        });
+        reject(error);
+      };
+
+      handle.onExit(async () => {
+        await resolveOnce();
+      });
+
+      handle.onError(async (error: Error) => {
+        await rejectOnce(error);
       });
     });
   }
