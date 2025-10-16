@@ -77,9 +77,9 @@ export class ClaudeAdapter implements ProviderAdapter {
         cliArgs.push('--output-format', 'stream-json');
       }
 
-      if (!cliArgs.includes('--include-partial-messages')) {
-        cliArgs.push('--include-partial-messages');
-      }
+      // if (!cliArgs.includes('--include-partial-messages')) {
+      //   cliArgs.push('--include-partial-messages');
+      // }
 
       if (!cliArgs.includes('--verbose')) {
         cliArgs.push('--verbose');

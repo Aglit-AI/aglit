@@ -4,6 +4,7 @@ export interface SanitizedArgs {
   cliArgs: string[];
   isInteractive: boolean;
   interactivePreferred: boolean;
+  sandboxBehavior?: 'bypass' | 'sandbox';
 }
 
 export interface CommandSpec {
