@@ -1310,6 +1310,8 @@ export function createProviderInvocationRouter(
               }
             }
 
+            const isTerminalTool = typeof toolName === 'string' && toolName.startsWith('1p_terminal_');
+
             const toolStartMetadata: Record<string, unknown> = {
               provider: effectiveProvider,
               source: 'codex_mcp',
@@ -1320,6 +1322,9 @@ export function createProviderInvocationRouter(
             };
             if (argumentsHash) {
               toolStartMetadata.argumentsHash = argumentsHash;
+            }
+            if (isTerminalTool) {
+              toolStartMetadata.isTerminalStream = true;
             }
 
             if (matchedIndex === -1) {
@@ -1379,6 +1384,9 @@ export function createProviderInvocationRouter(
             };
             if (argumentsHash) {
               completionMetadata.argumentsHash = argumentsHash;
+            }
+            if (isTerminalTool) {
+              completionMetadata.isTerminalStream = true;
             }
 
             toolExecutions[resolvedIndex] = {
@@ -2105,29 +2113,10 @@ export function createProviderInvocationRouter(
                     // Process message content array
                     for (const content of event.message.content) {
                       if (content.type === 'tool_use') {
-                        // Tool execution start
-                        const toolStartMetadata: Record<string, unknown> = {
-                          provider: effectiveProvider,
-                          source: 'claude_tool',
-                          sessionId: actualSessionId,
-                          isExecuting: true,
-                        };
-                        const toolStartData = {
-                          id: content.id,
-                          toolName: content.name,
-                          arguments: content.input,
-                          timestamp: new Date(),
-                          sessionId: actualSessionId,
-                          metadata: toolStartMetadata,
-                        };
-
-                        // Track for persistence (will be merged with result later)
-                        toolExecutions.push(toolStartData);
-
-                        safeWrite({
-                          type: 'tool_start',
-                          data: toolStartData,
-                        });
+                        console.log(
+                          `⏭️  [Claude] Ignoring provider-reported tool invocation ${content.name}`
+                        );
+                        continue;
                       } else if (content.type === 'text' && content.text) {
                         // Assistant text output - log immediately as separate message
                         logAssistantMessage(content.text);
@@ -2148,72 +2137,10 @@ export function createProviderInvocationRouter(
                     // Handle user messages (which contain tool_result)
                     for (const content of event.message.content) {
                       if (content.type === 'tool_result') {
-                        // Tool execution complete - merge with existing tool_use entry
-                        const existingTool = toolExecutions.find(t => t.id === content.tool_use_id);
-                        if (existingTool) {
-                          // Merge result into existing entry
-                          const toolCompletionMetadata: Record<string, unknown> = {
-                            ...(existingTool.metadata || {}),
-                            provider: effectiveProvider,
-                            source: 'claude_tool',
-                            sessionId: actualSessionId,
-                            isExecuting: false,
-                          };
-                          existingTool.result = content.content;
-                          existingTool.isError = content.is_error || false;
-                          existingTool.completedAt = new Date();
-                          existingTool.sessionId = actualSessionId;
-                          existingTool.metadata = toolCompletionMetadata;
-
-                          // Log tool to conversation.jsonl immediately with result
-                          try {
-                            const toolLogEntry = {
-                              role: 'tool',
-                              tool_name: existingTool.toolName,
-                              tool_use_id: existingTool.id,
-                              content: existingTool.result || '',
-                              arguments: existingTool.arguments,
-                              is_error: existingTool.isError || false,
-                              timestamp: existingTool.timestamp.toISOString(),
-                              metadata: {
-                                ...toolCompletionMetadata,
-                                mode: 'one-shot',
-                              },
-                            };
-                            fs.appendFileSync(
-                              conversationLogPath,
-                              JSON.stringify(toolLogEntry) + '\n',
-                              'utf-8'
-                            );
-                            console.log(
-                              `📝 [Claude] Logged tool result for ${existingTool.toolName}`
-                            );
-                          } catch (error) {
-                            console.warn(
-                              '⚠️  [ProviderInvocationRouter] Failed to log tool execution:',
-                              error
-                            );
-                          }
-
-                          safeWrite({
-                            type: 'tool_complete',
-                            data: {
-                              id: existingTool.id,
-                              toolName: existingTool.toolName,
-                              arguments: existingTool.arguments,
-                              result: existingTool.result,
-                              isError: existingTool.isError,
-                              timestamp: existingTool.timestamp,
-                              sessionId: existingTool.sessionId ?? actualSessionId,
-                              metadata: toolCompletionMetadata,
-                            },
-                          });
-                        } else {
-                          console.warn(
-                            '⚠️  [Claude] Received tool_result without matching tool_use:',
-                            content.tool_use_id
-                          );
-                        }
+                        console.log(
+                          `⏭️  [Claude] Ignoring provider-reported tool result for ${content.tool_use_id}`
+                        );
+                        continue;
                       }
                     }
                   } else if (event.type === 'result') {

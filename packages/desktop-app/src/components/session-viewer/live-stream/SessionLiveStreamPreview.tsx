@@ -90,9 +90,18 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, appearance =
             </div>
           ) : (
             <div className={`w-full overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass}`}>
-              <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
-                <span>Browser Stream</span>
-                <span className="text-[10px] font-semibold text-slate-400">Live</span>
+              <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f56]" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#ffbd2e]" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#27c93f]" />
+                  <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
+                    Browser Stream
+                  </span>
+                </div>
+                <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+                  Live
+                </span>
               </div>
               <div className="h-full w-full overflow-hidden">
                 {videoMedia ? (
