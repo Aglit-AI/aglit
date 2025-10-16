@@ -9,10 +9,11 @@ interface LiveStreamPreviewProps {
   stream: SessionScreenCard;
   onOpen?: (streamId?: string) => void;
   onClose?: (streamId?: string) => void;
+  onMinimize?: (streamId?: string) => void;
   appearance?: 'default' | 'compact';
 }
 
-export function SessionLiveStreamPreview({ stream, onOpen, onClose, appearance = 'default' }: LiveStreamPreviewProps) {
+export function SessionLiveStreamPreview({ stream, onOpen, onClose, onMinimize, appearance = 'default' }: LiveStreamPreviewProps) {
   const media = stream.media;
   const videoMedia = media?.kind === 'video' ? media : null;
   const imageMedia = media?.kind === 'image' ? media : null;
@@ -26,7 +27,8 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, appearance =
   const mediaKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
   const isInteractive = typeof onOpen === 'function';
 
-  const handleOpen = () => {
+  const handleOpen = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
     if (!isInteractive) {
       return;
     }
@@ -36,6 +38,11 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, appearance =
   const handleClose = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     onClose?.(streamKey);
+  };
+
+  const handleMinimize = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    onMinimize?.(streamKey);
   };
 
   const [isEntering, setIsEntering] = useState(false);
@@ -56,98 +63,120 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, appearance =
         isEntering ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-2 scale-[0.98]'
       }`}
     >
-      {onClose && !isTerminal ? (
-        <button
-          type="button"
-          aria-label="Close live stream"
-          onClick={handleClose}
-          className="absolute top-3 right-3 z-30 rounded-full border border-slate-600/60 bg-slate-900/80 p-1 text-slate-300 transition hover:bg-slate-800"
-        >
-          <X size={14} />
-        </button>
-      ) : null}
-      <button
-        type="button"
-        onClick={handleOpen}
-        className={`block w-full focus:outline-none ${
-          isInteractive ? 'cursor-pointer' : 'cursor-default'
-        }`}
-        disabled={!isInteractive}
-        aria-label="Open stream preview"
-      >
-        <div className="relative">
-          {isTerminal ? (
-            <div
-              className={`w-full overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass}`}
-            >
-              <TerminalStreamView
-                content={textMedia ? textMedia.text : ''}
-                className="h-full w-full"
-                autoScroll={false}
-                variant="compact"
-                title="Terminal Stream"
-              />
-            </div>
-          ) : (
-            <div className={`w-full overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass}`}>
-              <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2">
-                <div className="flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f56]" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#ffbd2e]" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#27c93f]" />
-                  <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
-                    Browser Stream
-                  </span>
-                </div>
-                <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
-                  Live
+      <div className="relative">
+        {isTerminal ? (
+          <div
+            className={`w-full overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass}`}
+          >
+            <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-label="Close stream"
+                  onClick={handleClose}
+                  className="h-2.5 w-2.5 rounded-full bg-[#ff5f56] transition-transform hover:scale-110 active:scale-95"
+                  title="Close"
+                />
+                <button
+                  type="button"
+                  aria-label="Minimize stream"
+                  onClick={handleMinimize}
+                  className="h-2.5 w-2.5 rounded-full bg-[#ffbd2e] transition-transform hover:scale-110 active:scale-95"
+                  title="Minimize"
+                />
+                <button
+                  type="button"
+                  aria-label="Expand stream"
+                  onClick={handleOpen}
+                  className="h-2.5 w-2.5 rounded-full bg-[#27c93f] transition-transform hover:scale-110 active:scale-95"
+                  title="Expand"
+                />
+                <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
+                  Terminal Stream
                 </span>
               </div>
-              <div className="h-full w-full overflow-hidden">
-                {videoMedia ? (
-                  <video
-                    key={mediaKey}
-                    className="h-full w-full object-cover"
-                    src={videoMedia.src}
-                    autoPlay
-                    muted
-                    loop
-                    playsInline
-                  >
-                    <source src={videoMedia.src} type={videoMedia.mimeType} />
-                    Your browser does not support live video playback.
-                  </video>
-                ) : imageMedia ? (
-                  <img
-                    key={mediaKey}
-                    src={imageMedia.src}
-                    alt={imageMedia.label ?? 'Browser stream preview'}
-                    className="h-full w-full object-cover"
-                  />
-                ) : isText ? (
-                  <div className="h-full w-full overflow-hidden p-3 text-left">
-                    <pre className="h-full w-full overflow-hidden text-xs text-slate-200">
-                      <code>{textPreview}</code>
-                    </pre>
-                  </div>
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center bg-slate-950/80 text-[13px] text-slate-400">
-                    Live preview unavailable.
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-          {isInteractive ? (
-            <div className="absolute bottom-3 right-3 z-20 rounded-full bg-[#1f2937]/95 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-100 shadow-[0_10px_28px_rgba(9,12,18,0.6)] backdrop-blur-sm">
-              <span className="inline-flex items-center gap-2">
-                <Maximize2 size={12} className="text-slate-200" />
-                Expand
+              <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+                Live
               </span>
             </div>
-          ) : null}
-        </div>
-      </button>
+            <TerminalStreamView
+              content={textMedia ? textMedia.text : ''}
+              className="h-full w-full"
+              autoScroll={false}
+              variant="compact"
+              title="Terminal Stream"
+              showHeader={false}
+            />
+          </div>
+        ) : (
+          <div className={`w-full overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass}`}>
+            <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-label="Close stream"
+                  onClick={handleClose}
+                  className="h-2.5 w-2.5 rounded-full bg-[#ff5f56] transition-transform hover:scale-110 active:scale-95"
+                  title="Close"
+                />
+                <button
+                  type="button"
+                  aria-label="Minimize stream"
+                  onClick={handleMinimize}
+                  className="h-2.5 w-2.5 rounded-full bg-[#ffbd2e] transition-transform hover:scale-110 active:scale-95"
+                  title="Minimize"
+                />
+                <button
+                  type="button"
+                  aria-label="Expand stream"
+                  onClick={handleOpen}
+                  className="h-2.5 w-2.5 rounded-full bg-[#27c93f] transition-transform hover:scale-110 active:scale-95"
+                  title="Expand"
+                />
+                <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
+                  Browser Stream
+                </span>
+              </div>
+              <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+                Live
+              </span>
+            </div>
+            <div className="h-full w-full overflow-hidden">
+              {videoMedia ? (
+                <video
+                  key={mediaKey}
+                  className="h-full w-full object-cover"
+                  src={videoMedia.src}
+                  autoPlay
+                  muted
+                  loop
+                  playsInline
+                >
+                  <source src={videoMedia.src} type={videoMedia.mimeType} />
+                  Your browser does not support live video playback.
+                </video>
+              ) : imageMedia ? (
+                <img
+                  key={mediaKey}
+                  src={imageMedia.src}
+                  alt={imageMedia.label ?? 'Browser stream preview'}
+                  className="h-full w-full object-cover"
+                />
+              ) : isText ? (
+                <div className="h-full w-full overflow-hidden p-3 text-left">
+                  <pre className="h-full w-full overflow-hidden text-xs text-slate-200">
+                    <code>{textPreview}</code>
+                  </pre>
+                </div>
+              ) : (
+                <div className="flex h-full w-full items-center justify-center bg-slate-950/80 text-[13px] text-slate-400">
+                  Live preview unavailable.
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

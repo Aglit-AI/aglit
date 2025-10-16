@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ReactDOM from 'react-dom';
+
+import { Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
 import type { AgentConfig, SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 
@@ -14,7 +17,7 @@ import { SessionPublishDialog } from '../SessionPublishDialog';
 import { SessionViewerExportDialog } from '../SessionViewerExportDialog';
 import { type SessionTimelineItem, SessionViewerTimeline } from '../SessionViewerTimeline';
 import { LiveStreamDock } from '../live-stream/LiveStreamDock';
-import { SessionViewerLiveStreamModal } from '../live-stream/SessionViewerLiveStreamModal';
+import { SessionViewerLiveStreamWindow } from '../live-stream/SessionViewerLiveStreamWindow';
 import { SessionDialogHeader } from './SessionDialogHeader';
 import { mapLiveStreamEntryToScreenCard } from './streamUtils';
 import type { SessionDialogProps } from './types';
@@ -70,7 +73,7 @@ function buildTimelineItems(
   // Associate tools with their preceding assistant message
   const timeline: SessionTimelineItem[] = [];
   let lastAssistantMessageIndex: number | null = null;
-  const addedToolIds = new Set<string>(); // Track which tools have been added to prevent duplicates
+  const addedToolKeys = new Set<string>(); // Track which tools have been added to prevent duplicates
 
   for (const item of items) {
     if (item.type === 'message') {
@@ -82,10 +85,16 @@ function buildTimelineItems(
       }
     } else if (item.type === 'tool') {
       const execution = item.data as ToolExecutionRecord;
-      const toolId = execution.id || `${execution.toolName}-${execution.timestamp}`;
+
+      // Create a more robust deduplication key using toolName and approximate timestamp
+      // Round timestamp to nearest second to catch near-duplicate executions
+      const timestampMs = new Date(execution.timestamp).getTime();
+      const roundedTimestamp = Math.floor(timestampMs / 1000);
+      const argsKey = execution.arguments ? JSON.stringify(execution.arguments) : '';
+      const toolKey = `${execution.toolName}-${roundedTimestamp}-${argsKey}`;
 
       // Skip if this tool has already been added to a message
-      if (addedToolIds.has(toolId)) {
+      if (addedToolKeys.has(toolKey)) {
         continue;
       }
 
@@ -100,7 +109,7 @@ function buildTimelineItems(
           messageItem.data.tools = [];
         }
         messageItem.data.tools.push(execution);
-        addedToolIds.add(toolId); // Mark this tool as added
+        addedToolKeys.add(toolKey); // Mark this tool as added
       } else {
         // No assistant message to attach to, show as standalone
         timeline.push(item);
@@ -233,6 +242,8 @@ export function SessionDialog(props: SessionDialogProps) {
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
+  const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
+  const [minimizedStreamIds, setMinimizedStreamIds] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     if (!currentSession?.messages) {
@@ -536,7 +547,34 @@ export function SessionDialog(props: SessionDialogProps) {
   }, [isOpen]);
 
   const streamCards = useMemo(() => liveStreams.map(mapLiveStreamEntryToScreenCard), [liveStreams]);
-  const hasLiveStreams = streamCards.length > 0;
+  const expandedStreamId = useMemo(() => {
+    if (!activeStreamCard) {
+      return null;
+    }
+    return activeStreamCard.streamId ?? activeStreamCard.id;
+  }, [activeStreamCard]);
+
+  const visibleStreamCards = useMemo(() =>
+    streamCards.filter(card => {
+      const streamId = card.streamId || card.id;
+      if (expandedStreamId && streamId === expandedStreamId) {
+        return false;
+      }
+      return !minimizedStreamIds.has(streamId);
+    }),
+    [streamCards, minimizedStreamIds, expandedStreamId]
+  );
+
+  const minimizedStreamCards = useMemo(() =>
+    streamCards.filter(card => {
+      const streamId = card.streamId || card.id;
+      return minimizedStreamIds.has(streamId);
+    }),
+    [streamCards, minimizedStreamIds]
+  );
+
+  const hasLiveStreams = visibleStreamCards.length > 0;
+  const hasMinimizedStreams = minimizedStreamCards.length > 0;
 
   const showSideLiveStreamDock = renderInline && hasLiveStreams;
   const showFloatingDock = !renderInline && hasLiveStreams;
@@ -544,14 +582,65 @@ export function SessionDialog(props: SessionDialogProps) {
 
   const sendDisabled = !canSend;
 
-  const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
-
   const handleOpenLiveStream = useCallback((card: SessionScreenCard) => {
+    const streamId = card.streamId || card.id;
     setActiveStreamCard(card);
+    setMinimizedStreamIds(prev => {
+      if (!prev.has(streamId)) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.delete(streamId);
+      return next;
+    });
   }, []);
 
   const handleCloseLiveStream = useCallback(() => {
     setActiveStreamCard(null);
+  }, []);
+
+  const handleMinimizeStream = useCallback((streamId: string) => {
+    setActiveStreamCard(prev => {
+      if (!prev) {
+        return prev;
+      }
+      const prevStreamId = prev.streamId ?? prev.id;
+      return prevStreamId === streamId ? null : prev;
+    });
+    setMinimizedStreamIds(prev => {
+      if (!prev.has(streamId)) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.delete(streamId);
+      return next;
+    });
+  }, []);
+
+  const handleCloseStream = useCallback((streamId: string) => {
+    setActiveStreamCard(prev => {
+      if (!prev) {
+        return prev;
+      }
+      const prevStreamId = prev.streamId ?? prev.id;
+      return prevStreamId === streamId ? null : prev;
+    });
+    setMinimizedStreamIds(prev => {
+      if (prev.has(streamId)) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.add(streamId);
+      return next;
+    });
+  }, []);
+
+  const handleRestoreStream = useCallback((streamId: string) => {
+    setMinimizedStreamIds(prev => {
+      const next = new Set(prev);
+      next.delete(streamId);
+      return next;
+    });
   }, []);
 
   useEffect(() => {
@@ -625,6 +714,9 @@ export function SessionDialog(props: SessionDialogProps) {
 
   const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
 
+  // Only reserve space for floating dock when NOT in inline mode
+  const shouldReserveSideSpace = reserveSideSpace && !renderInline;
+
   const mainPanel = (
     <div className={`${mainPanelClassName} relative`} style={mainPanelStyle}>
       <SessionDialogHeader
@@ -665,6 +757,28 @@ export function SessionDialog(props: SessionDialogProps) {
                 onExamplePhraseSelect={onExamplePhraseSelect}
                 showExampleChipsInEmptyState={exampleChipsVisible}
               />
+
+              {hasMinimizedStreams && (
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  {minimizedStreamCards.map(card => {
+                    const streamId = card.streamId || card.id;
+                    const isTerminal = card.kind === 'terminal' || card.id.includes(':terminal');
+                    const streamLabel = isTerminal ? 'Terminal Stream' : 'Browser Stream';
+                    const StreamIcon = isTerminal ? TerminalIcon : Monitor;
+                    return (
+                      <button
+                        key={streamId}
+                        type="button"
+                        onClick={() => handleRestoreStream(streamId)}
+                        className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-sky-500/60 hover:bg-slate-700/80 hover:text-sky-200"
+                      >
+                        <StreamIcon className="h-3 w-3" />
+                        View {streamLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <SessionFollowUpPanel
@@ -690,9 +804,11 @@ export function SessionDialog(props: SessionDialogProps) {
           </div>
           {showSideLiveStreamDock ? (
             <LiveStreamDock
-              streams={streamCards}
+              streams={visibleStreamCards}
               placement="side"
               onOpenStream={handleOpenLiveStream}
+              onMinimizeStream={handleMinimizeStream}
+              onCloseStream={handleCloseStream}
               className="lg:pl-3"
             />
           ) : null}
@@ -701,28 +817,12 @@ export function SessionDialog(props: SessionDialogProps) {
     </div>
   );
 
-  const floatingDock = showFloatingDock && (
-    <div className="pointer-events-none absolute inset-y-10 right-4 flex items-start justify-end">
-      <div className="pointer-events-auto w-[384px]">
-        <LiveStreamDock
-          streams={streamCards}
-          placement="side"
-          onOpenStream={handleOpenLiveStream}
-          className="w-full"
-          stickyClassName="top-4"
-          forceVisible
-        />
-      </div>
-    </div>
-  );
-
   const dialogContent = (
     <div
       className="relative w-full min-h-0 min-w-0 overflow-visible"
-      style={reserveSideSpace ? { paddingRight: '424px' } : undefined}
+      style={shouldReserveSideSpace ? { paddingRight: '424px' } : undefined}
     >
       {mainPanel}
-      {floatingDock}
     </div>
   );
 
@@ -773,18 +873,42 @@ export function SessionDialog(props: SessionDialogProps) {
         variant="default"
         contentClassName="p-0"
         overlayPaddingClassName="px-2 sm:px-4 py-4"
+        className={showFloatingDock ? "mr-[420px]" : ""}
       >
-        {dialogContent}
+        {mainPanel}
       </Dialog>
+
+      {showFloatingDock &&
+        ReactDOM.createPortal(
+          <div className="pointer-events-none fixed top-20 bottom-4 right-4 flex items-start justify-end z-[99999]">
+            <div className="pointer-events-auto w-[384px]">
+              <LiveStreamDock
+                streams={visibleStreamCards}
+                placement="side"
+                onOpenStream={handleOpenLiveStream}
+                onMinimizeStream={handleMinimizeStream}
+                onCloseStream={handleCloseStream}
+                className="w-full"
+                stickyClassName="top-4"
+                forceVisible
+              />
+            </div>
+          </div>,
+          document.body
+        )}
 
       {publishDialog}
       {exportDialog}
-      <SessionViewerLiveStreamModal
-        isOpen={Boolean(activeStreamCard)}
-        modalStream={activeStreamCard}
-        onClose={handleCloseLiveStream}
-        formatRelativeTime={formatRelativeStreamTime}
-      />
+      {activeStreamCard ? (
+        <SessionViewerLiveStreamWindow
+          stream={activeStreamCard}
+          onDismiss={handleCloseLiveStream}
+          onMinimize={handleMinimizeStream}
+          onClose={handleCloseStream}
+          formatRelativeTime={formatRelativeStreamTime}
+          mode={renderInline ? 'floating' : 'modal'}
+        />
+      ) : null}
     </>
   );
 }

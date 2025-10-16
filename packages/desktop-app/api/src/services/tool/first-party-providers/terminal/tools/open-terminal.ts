@@ -1,6 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
 import { TerminalService } from '../../../../core/terminal-service';
+import { SessionManager } from '../../../../core/session-manager';
 import { TerminalProfileService } from '../../../../profile/terminal-profile-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
@@ -8,7 +9,8 @@ import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
 @injectable()
 export class OpenTerminalTool {
   constructor(
-    @inject('TerminalProfileService') private terminalProfileService: TerminalProfileService
+    @inject('TerminalProfileService') private terminalProfileService: TerminalProfileService,
+    @inject('SessionManager') private sessionManager: SessionManager
   ) {}
   get name(): string {
     return '1p_terminal_open_terminal';
@@ -83,8 +85,25 @@ export class OpenTerminalTool {
 
       // Create security options from the provided arguments
       // Terminal profile integration would be handled by the terminal service or agent context
+      let resolvedWorkingDirectory: string | undefined =
+        typeof args.workingDirectory === 'string' ? args.workingDirectory : undefined;
+
+      if (!resolvedWorkingDirectory && context?.agentId && context?.sessionId) {
+        try {
+          resolvedWorkingDirectory = this.sessionManager.getSessionPath(
+            context.agentId,
+            context.sessionId
+          );
+        } catch (pathError) {
+          console.warn(
+            '⚠️ [OpenTerminalTool] Failed to resolve session working directory:',
+            pathError
+          );
+        }
+      }
+
       const securityOptions: any = {
-        workingDirectory: args.workingDirectory,
+        workingDirectory: resolvedWorkingDirectory,
         environmentVariables: {},
         headless: headless,
         profileId: args.terminalProfileId,

@@ -5,7 +5,7 @@ import { AgentConfig } from '@aglit-ai/types';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { SessionDialog } from '../components/session-viewer/session-dialog/SessionDialog';
 import { mapLiveStreamEntryToScreenCard } from '../components/session-viewer/session-dialog/streamUtils';
-import { SessionViewerLiveStreamModal } from '../components/session-viewer/live-stream/SessionViewerLiveStreamModal';
+import { SessionViewerLiveStreamWindow } from '../components/session-viewer/live-stream/SessionViewerLiveStreamWindow';
 import { LiveStreamDock, type LiveStreamDockPlacement } from '../components/session-viewer/live-stream/LiveStreamDock';
 import type { SessionScreenCard } from '../components/ToolActivityPanel';
 import api from '../hooks/api';
@@ -266,6 +266,20 @@ export function PublicChatPage() {
     () => flattenedLiveStreams.slice(0, 4).map(mapLiveStreamEntryToScreenCard),
     [flattenedLiveStreams]
   );
+  const expandedStreamId = useMemo(() => {
+    if (!activeStreamCard) {
+      return null;
+    }
+    return activeStreamCard.streamId ?? activeStreamCard.id;
+  }, [activeStreamCard]);
+  const visibleStreamCards = useMemo(
+    () =>
+      streamCards.filter(card => {
+        const streamId = card.streamId || card.id;
+        return !expandedStreamId || streamId !== expandedStreamId;
+      }),
+    [expandedStreamId, streamCards]
+  );
   const hasLiveStreams = streamCards.length > 0;
 
   const determineDockPlacement = useCallback((): LiveStreamDockPlacement => {
@@ -305,6 +319,16 @@ export function PublicChatPage() {
 
   const handleCloseStream = useCallback(() => {
     setActiveStreamCard(null);
+  }, []);
+
+  const handleReturnToMiniStream = useCallback((streamId: string) => {
+    setActiveStreamCard(prev => {
+      if (!prev) {
+        return prev;
+      }
+      const prevStreamId = prev.streamId ?? prev.id;
+      return prevStreamId === streamId ? null : prev;
+    });
   }, []);
 
   const formatRelativeStreamTime = useCallback((value: number | Date) => {
@@ -409,7 +433,7 @@ export function PublicChatPage() {
 
           {liveStreamDockPlacement === 'top' ? (
             <LiveStreamDock
-              streams={streamCards}
+              streams={visibleStreamCards}
               placement="top"
               onOpenStream={handleOpenStream}
               className="px-3 pt-2 sm:px-0"
@@ -464,7 +488,7 @@ export function PublicChatPage() {
 
               {liveStreamDockPlacement === 'side' ? (
                 <LiveStreamDock
-                  streams={streamCards}
+                  streams={visibleStreamCards}
                   placement="side"
                   onOpenStream={handleOpenStream}
                   className="lg:pl-1"
@@ -473,12 +497,16 @@ export function PublicChatPage() {
             </div>
           </div>
 
-          <SessionViewerLiveStreamModal
-            isOpen={Boolean(activeStreamCard)}
-            modalStream={activeStreamCard}
-            onClose={handleCloseStream}
-            formatRelativeTime={formatRelativeStreamTime}
-          />
+          {activeStreamCard ? (
+            <SessionViewerLiveStreamWindow
+              stream={activeStreamCard}
+              onDismiss={handleCloseStream}
+              onMinimize={handleReturnToMiniStream}
+              onClose={handleReturnToMiniStream}
+              formatRelativeTime={formatRelativeStreamTime}
+              mode="floating"
+            />
+          ) : null}
 
           <div className="h-10 sm:h-12" />
         </div>
