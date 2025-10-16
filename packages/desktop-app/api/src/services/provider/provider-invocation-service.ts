@@ -359,6 +359,31 @@ export class ProviderInvocationService {
       }
     }
 
+    if (provider === 'claude') {
+      let claudeConfigDir = hostEnv.CLAUDE_CONFIG_DIR;
+      if (!claudeConfigDir || claudeConfigDir.trim().length === 0) {
+        claudeConfigDir = path.join(hostHomeDir, '.claude');
+        hostEnv.CLAUDE_CONFIG_DIR = claudeConfigDir;
+      }
+      console.log(`[ProviderInvocationService] Claude will use config directory: ${claudeConfigDir}`);
+
+      try {
+        fs.mkdirSync(claudeConfigDir, { recursive: true, mode: 0o700 });
+      } catch (error) {
+        console.warn('⚠️ [ProviderInvocationService] Failed to ensure Claude config dir:', error);
+      }
+
+      const projectConfigPath = path.join(
+        claudeConfigDir,
+        'projects',
+        agentId,
+        `${sessionId}.jsonl`
+      );
+      hostEnv.CLAUDE_PROJECT_LOG_PATH = projectConfigPath;
+
+      hostEnv.HOME = hostEnv.HOME || hostHomeDir;
+    }
+
     hostEnv.CI = hostEnv.CI || '1';
     hostEnv.CLAUDE_DISABLE_TUI = '1';
 
@@ -556,18 +581,19 @@ export class ProviderInvocationService {
 
     stdoutEmitter.on('newListener', event => {
       if (event === 'data' && !stdoutListenerAttached) {
+        console.log(`🎯 [ProviderInvocationService] stdout EventEmitter 'data' listener being attached for provider=${provider}`);
         stdoutListenerAttached = true;
         if (pendingStdoutChunks.length > 0) {
           const chunks = pendingStdoutChunks.splice(0);
+          console.log(
+            `[ProviderInvocationService] Flushing ${chunks.length} buffered stdout chunks (${chunks.reduce((sum, c) => sum + c.length, 0)} total bytes) to new listener`
+          );
           setImmediate(() => {
-            if (process.env.AGLIT_DEBUG_CLI === '1') {
-              console.log(
-                `[ProviderInvocationService] Flushing ${chunks.length} buffered stdout chunks to new listener`
-              );
-            }
             for (const chunk of chunks) {
+              console.log(`[ProviderInvocationService] Emitting buffered chunk (${chunk.length} bytes) to new listener`);
               stdoutEmitter.emit('data', chunk);
             }
+            console.log(`[ProviderInvocationService] Finished flushing ${chunks.length} buffered chunks`);
           });
         }
       }
@@ -586,6 +612,7 @@ export class ProviderInvocationService {
       }
     };
 
+    console.log(`🚀 [ProviderInvocationService] Spawning child process for provider=${provider}, command=${command}, args=${args.join(' ')}`);
     const child = spawn(command, args, {
       cwd,
       env,
@@ -593,15 +620,27 @@ export class ProviderInvocationService {
     });
 
     const pid = child.pid ?? undefined;
+    console.log(`✅ [ProviderInvocationService] Child process spawned successfully for provider=${provider}, pid=${pid}`);
 
     let write: ((chunk: string) => void) | undefined;
     let resize: ((dimensions: { cols: number; rows: number }) => void) | undefined;
 
+    // For --print mode (non-interactive), close stdin immediately so the CLI knows not to wait for input
+    // This prevents the process from hanging waiting for EOF on stdin
+    const isNonInteractive = args.includes('--print');
+    if (child.stdin && isNonInteractive) {
+      console.log(`🔒 [ProviderInvocationService] Closing stdin for non-interactive --print mode`);
+      child.stdin.end();
+    }
+
     const respondToCursor =
-      child.stdin && child.stdout
+      child.stdin && child.stdout && !isNonInteractive
         ? this.createCursorResponder((payload: string) => {
             try {
-              child.stdin!.write(payload);
+              if (!child.stdin || child.stdin.destroyed) {
+                return;
+              }
+              child.stdin.write(payload);
             } catch (error) {
               if (process.env.AGLIT_DEBUG_CLI === '1') {
                 console.warn(
@@ -615,32 +654,37 @@ export class ProviderInvocationService {
 
     if (child.stdout) {
       child.stdout.setEncoding('utf8');
+      console.log(`🎯 [ProviderInvocationService] Attached stdout listener for provider=${provider}`);
 
       child.stdout.on('data', (chunk: string | Buffer) => {
         respondToCursor(chunk);
         const payload = typeof chunk === 'string' ? chunk : chunk.toString();
+        const preview = payload.length > 200 ? `${payload.slice(0, 200)}…` : payload;
+        console.log(`[ProviderInvocationService][child.stdout:${provider}] Received ${payload.length} bytes:`, preview.replace(/\n/g, '\\n'));
+
         if (!stdoutListenerAttached) {
           pendingStdoutChunks.push(payload);
-          if (process.env.AGLIT_DEBUG_CLI === '1') {
-            console.log(
-              `[ProviderInvocationService] Buffered stdout chunk (${payload.length} bytes) before listener attachment`
-            );
-          }
+          console.log(
+            `[ProviderInvocationService] Buffered stdout chunk (${payload.length} bytes) before listener attachment (${pendingStdoutChunks.length} total buffered)`
+          );
           return;
         }
-        if (process.env.AGLIT_DEBUG_CLI === '1') {
-          console.log(
-            `[ProviderInvocationService] Emitting stdout chunk (${payload.length} bytes) to ${stdoutEmitter.listenerCount('data')} listener(s)`
-          );
-        }
+        console.log(
+          `[ProviderInvocationService] Emitting stdout chunk (${payload.length} bytes) to ${stdoutEmitter.listenerCount('data')} listener(s)`
+        );
         stdoutEmitter.emit('data', payload);
       });
     }
 
     if (child.stderr) {
       child.stderr.setEncoding('utf8');
+      console.log(`🎯 [ProviderInvocationService] Attached stderr listener for provider=${provider}`);
+
       child.stderr.on('data', (chunk: string | Buffer) => {
-        stderrEmitter.emit('data', chunk.toString());
+        const payload = chunk.toString();
+        const preview = payload.length > 200 ? `${payload.slice(0, 200)}…` : payload;
+        console.log(`[ProviderInvocationService][child.stderr:${provider}] Received ${payload.length} bytes:`, preview.replace(/\n/g, '\\n'));
+        stderrEmitter.emit('data', payload);
       });
     }
 
@@ -656,17 +700,16 @@ export class ProviderInvocationService {
     });
 
     child.on('error', (error: Error) => {
+      console.error(`❌ [ProviderInvocationService] Child process error for provider=${provider}, pid=${pid}:`, error);
       stderrEmitter.emit('data', error.message);
       lastError = error;
       exitEmitter.emit('error', error);
     });
 
     child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
-      if (process.env.AGLIT_DEBUG_CLI === '1') {
-        console.log(
-          `[ProviderInvocationService] Child process closed with code=${code} signal=${signal}`
-        );
-      }
+      console.log(
+        `🛑 [ProviderInvocationService] Child process closed for provider=${provider}, pid=${pid}, code=${code}, signal=${signal}`
+      );
       lastExitInfo = { code, signal };
       exitEmitter.emit('exit', code, signal);
       stdoutEmitter.emit('close');
@@ -683,7 +726,7 @@ export class ProviderInvocationService {
       void terminateFn(signal);
     };
 
-    if (child.stdin) {
+    if (child.stdin && !isNonInteractive) {
       child.stdin.setDefaultEncoding?.('utf8');
       write = (chunk: string) => {
         if (!child.stdin || child.stdin.destroyed) {
