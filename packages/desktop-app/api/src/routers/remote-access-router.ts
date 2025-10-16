@@ -639,6 +639,10 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
       requiredType: 'mcp',
       requireApiKey: true,
     });
+    const mcpPublicSecurityMiddleware = createRemoteAccessSecurityMiddleware({
+      requiredType: 'mcp',
+      requireApiKey: false,
+    });
 
     // OAuth endpoints first (they need to pass through before MCP)
     router.use('/', async (req: any, res: any, next: any) => {
@@ -667,8 +671,13 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
         return next();
       }
 
+      const isWellKnownRequest = req.path.startsWith('/.well-known/');
+      const isPreflight = req.method === 'OPTIONS';
+      const securityMiddleware =
+        isWellKnownRequest || isPreflight ? mcpPublicSecurityMiddleware : mcpSecurityMiddleware;
+
       // Run MCP security middleware just-in-time so chat/public routes avoid API key enforcement
-      mcpSecurityMiddleware(req, res, async (securityError?: any) => {
+      securityMiddleware(req, res, async (securityError?: any) => {
         if (securityError) {
           return next(securityError);
         }
