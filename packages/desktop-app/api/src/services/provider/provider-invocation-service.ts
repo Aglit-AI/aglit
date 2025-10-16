@@ -7,8 +7,6 @@ import { inject, injectable } from 'tsyringe';
 
 import { AgentConfig, PathManager, TerminalSecuritySettings } from '@aglit-ai/types';
 
-import { TerminalService } from '../core/terminal-service';
-
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import type {
@@ -47,33 +45,6 @@ export interface ProviderInvocationHandle {
   requiresContainer: boolean;
   write?: (chunk: string) => void;
   resize?: (dimensions: { cols: number; rows: number }) => void;
-}
-
-interface ContainerPlan {
-  runtime: 'podman' | 'docker';
-  containerName: string;
-  exec: string;
-  args: string[];
-  displayCommand: string;
-  cleanup: () => Promise<void>;
-  terminate: (signal?: NodeJS.Signals) => Promise<void>;
-}
-
-interface SanitizedArgs {
-  cliArgs: string[];
-  isInteractive: boolean;
-  interactivePreferred: boolean;
-}
-
-interface CommandSpec {
-  commandExecutable: string;
-  commandArgs: string[];
-}
-
-// Helper function for writing config files
-function ensureFileWithContent(target: string, content: string) {
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, content, 'utf8');
 }
 
 interface ProviderInvocationRegistryEntry {
@@ -156,22 +127,10 @@ export function killProviderInvocation(
   }
 }
 
-export function findInvocationBySessionId(
-  sessionId: string | undefined
-): { streamId: string; entry: ProviderInvocationRegistryEntry } | undefined {
-  if (!sessionId) {
-    return undefined;
-  }
-
-  for (const [streamId, entry] of activeProviderInvocations.entries()) {
-    if (entry.sessionId === sessionId) {
-      return { streamId, entry };
-    }
-  }
-  return undefined;
-}
-
-export function emitEventToProcess(streamId: string, event: Record<string, unknown>): boolean {
+export function emitEventToProcess(
+  streamId: string,
+  event: Record<string, unknown>
+): boolean {
   const entry = activeProviderInvocations.get(streamId);
   if (!entry || typeof entry.writeEvent !== 'function') {
     return false;
@@ -190,22 +149,34 @@ export function emitEventToSession(
   sessionId: string | undefined,
   event: Record<string, unknown>
 ): boolean {
-  const result = findInvocationBySessionId(sessionId);
-  if (!result) {
+  if (!sessionId) {
     return false;
   }
-  return emitEventToProcess(result.streamId, event);
+
+  for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    if (entry.sessionId === sessionId) {
+      return emitEventToProcess(streamId, event);
+    }
+  }
+
+  return false;
 }
 
 export function killProcessBySessionId(
   sessionId: string | undefined,
   signal: NodeJS.Signals = 'SIGTERM'
 ): boolean {
-  const result = findInvocationBySessionId(sessionId);
-  if (!result) {
+  if (!sessionId) {
     return false;
   }
-  return killProviderInvocation(result.streamId, signal);
+
+  for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    if (entry.sessionId === sessionId) {
+      return killProviderInvocation(streamId, signal);
+    }
+  }
+
+  return false;
 }
 
 @injectable()
@@ -217,8 +188,7 @@ export class ProviderInvocationService {
     @inject('AgentManagementService')
     private readonly agentManagementService: AgentManagementService,
     @inject('TerminalProfileService')
-    private readonly terminalProfileService: TerminalProfileService,
-    @inject('TerminalService') private readonly terminalService: TerminalService
+    private readonly terminalProfileService: TerminalProfileService
   ) {
     this.codexAdapter = new CodexAdapter();
     this.claudeAdapter = new ClaudeAdapter();
@@ -256,34 +226,12 @@ export class ProviderInvocationService {
     }
   }
 
-  async prewarmContainerResources(_params: {
-    agentId: string;
-    sessionId: string;
-    sessionPath: string;
-    containerId: string;
-    containerRuntime: 'podman' | 'docker';
-    containerWorkingDirectory: string;
-    hostWorkingDirectory?: string;
-  }): Promise<void> {
-    // No-op: host-executed providers no longer require bridge prewarming
-    return;
-  }
-
-  async cleanupPrewarmedResources(_sessionId: string): Promise<void> {
-    // No-op: bridge resources are no longer created
-    return;
-  }
-
   async startInvocation(request: ProviderInvocationRequest): Promise<ProviderInvocationHandle> {
     const { agentId, sessionId, sessionPath, workingDirectory, prompt, additionalEnv } = request;
 
     const agentConfig = request.agentConfig ?? (await this.safeFetchAgent(agentId));
 
-    // Provider Precedence:
-    // CLI/API request provider takes precedence over agent config.
-    // This allows users to override agent defaults when testing or using different providers.
-    // Agent config serves as fallback only.
-    const agentProvider = agentConfig?.provider as 'claude' | 'codex' | undefined;
+    const agentProvider = agentConfig?.provider as ProviderIdentifier | undefined;
     const effectiveProvider = request.provider || agentProvider || 'claude';
 
     if (agentProvider && agentProvider !== request.provider) {
@@ -299,7 +247,6 @@ export class ProviderInvocationService {
       throw new Error(`Session path does not exist: ${sessionPath}`);
     }
 
-    // Create symlink to agent's assets folder in session directory
     await this.ensureAgentAssetsSymlink(sessionPath, agentId);
 
     const baseEnv = this.buildBaseEnv(sessionPath, sessionId, additionalEnv);
@@ -310,7 +257,7 @@ export class ProviderInvocationService {
     const appPath = PathManager.getAppInstallationPath();
     const mcpStandalonePath = PathManager.getMCPStandalonePath();
 
-    return await this.startInvocationViaTerminal({
+    return await this.startHostInvocation({
       request,
       agentConfig,
       cwd,
@@ -321,7 +268,7 @@ export class ProviderInvocationService {
     });
   }
 
-  private async startInvocationViaTerminal(params: {
+  private async startHostInvocation(params: {
     request: ProviderInvocationRequest;
     agentConfig: AgentConfig | null | undefined;
     cwd: string;
@@ -340,12 +287,15 @@ export class ProviderInvocationService {
       agentConfig,
     } = params;
 
-    const { provider, agentId, sessionId, sessionPath, prompt, launchInteractiveTerminal } =
-      request;
+    const { provider, agentId, sessionId, sessionPath, prompt } = request;
 
     console.log(
       `🚀 [ProviderInvocationService] Starting provider invocation for ${sessionId} using ${provider} (host execution)`
     );
+
+    const hostHomeDir = os.homedir();
+    const cleanupCallbacks: Array<() => Promise<void>> = [];
+    const terminateCallbacks: Array<(signal?: NodeJS.Signals) => Promise<void>> = [];
 
     const terminalProfileSummary = await this.buildTerminalProfileSummary(agentConfig, sessionPath);
     const effectivePrompt = this.mergePromptWithTerminalSummary(prompt, terminalProfileSummary);
@@ -356,14 +306,10 @@ export class ProviderInvocationService {
     const sanitized = adapter.sanitizeArgs(providerArgs, effectivePrompt);
     const commandSpec = adapter.getCommandSpec(nodeExecutable, sanitized);
     const { commandExecutable, commandArgs } = commandSpec;
-    const isInteractive = sanitized.isInteractive;
-
-    const shouldLaunchTerminal =
-      Boolean(launchInteractiveTerminal) && process.env.AGLIT_INTERACTIVE_TERMINAL_LAUNCHED !== '1';
 
     const invocationEnv: NodeJS.ProcessEnv = {
       ...baseEnv,
-      AGLIT_MCP_USE_LOCAL_SERVICES: '1',
+      AGLIT_MCP_USE_LOCAL_SERVICES: '0',  // Use remote mode: forward to Desktop app HTTP API
     };
 
     const appNodeModules = path.join(appPath, 'node_modules');
@@ -393,13 +339,33 @@ export class ProviderInvocationService {
     });
     Object.assign(hostEnv, providerEnv);
 
+    if (provider === 'codex') {
+      hostEnv.ORIG_HOME = hostHomeDir;
+      hostEnv.CODEX_HOME = path.join(hostHomeDir, '.codex');
+
+      try {
+        const sandboxHome = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-codex-home-'));
+        hostEnv.HOME = sandboxHome;
+
+        cleanupCallbacks.push(async () => {
+          try {
+            await fs.promises.rm(sandboxHome, { recursive: true, force: true });
+          } catch (error) {
+            console.warn('⚠️ [ProviderInvocationService] Failed to remove Codex sandbox home:', error);
+          }
+        });
+      } catch (error) {
+        console.warn('⚠️ [ProviderInvocationService] Failed to create Codex sandbox home:', error);
+      }
+    }
+
     hostEnv.CI = hostEnv.CI || '1';
     hostEnv.CLAUDE_DISABLE_TUI = '1';
 
     adapter.prepareSession(agentId, sessionId, sessionPath, cwd);
 
     const configEnv: Record<string, string> = {
-      AGLIT_MCP_USE_LOCAL_SERVICES: '1',
+      AGLIT_MCP_USE_LOCAL_SERVICES: '0',  // Use remote mode: forward to Desktop app HTTP API
     };
     for (const [key, value] of Object.entries(providerEnv)) {
       if (typeof value === 'string') {
@@ -416,36 +382,73 @@ export class ProviderInvocationService {
       sessionPath,
       mcpStandalonePath,
       appPath,
-      hostHomeDir: os.homedir(),
+      hostHomeDir,
       env: configEnv,
     });
 
-    if (isInteractive && shouldLaunchTerminal) {
-      return this.startHostInteractiveSession({
-        provider,
-        commandExecutable,
-        commandArgs,
-        cwd,
-        env: hostEnv,
-        launchTerminal: shouldLaunchTerminal,
-      });
+    const debugSpawnPath =
+      process.env.AGLIT_DEBUG_CLI === '1'
+        ? path.join(sessionPath, '.spawn-debug.json')
+        : null;
+    if (debugSpawnPath) {
+      try {
+        fs.writeFileSync(
+          debugSpawnPath,
+          JSON.stringify(
+            {
+              command: commandExecutable,
+              args: commandArgs,
+              env: hostEnv,
+              cwd,
+              generatedAt: new Date().toISOString(),
+            },
+            null,
+            2
+          ),
+          'utf8'
+        );
+      } catch (error) {
+        console.warn('⚠️ [ProviderInvocationService] Failed to write spawn debug info:', error);
+      }
     }
 
-    console.log(
-      `🚀 [ProviderInvocationService] Spawning host invocation for ${sessionId} (${displayCommand})`
-    );
-
-    return this.spawnInvocation({
+    const handle = this.spawnInvocation({
       provider,
       command: commandExecutable,
       args: commandArgs,
       env: hostEnv,
       cwd,
       displayCommand,
-      cleanupFn: async () => {},
-      terminateFn: async () => {},
-      requiresContainer: false,
+      cleanupFn: async () => {
+        for (const cleanupCallback of cleanupCallbacks) {
+          await cleanupCallback();
+        }
+      },
+      terminateFn: async signal => {
+        for (const terminateCallback of terminateCallbacks) {
+          await terminateCallback(signal);
+        }
+      },
     });
+
+    return handle;
+  }
+
+  // Legacy no-op hooks retained so existing consumers compiling against the old API keep working.
+  async prewarmContainerResources(_params: {
+    agentId: string;
+    sessionId: string;
+    sessionPath: string;
+    containerId: string;
+    containerRuntime: 'podman' | 'docker';
+    containerWorkingDirectory: string;
+    hostWorkingDirectory?: string;
+  }): Promise<void> {
+    return;
+  }
+
+  async cleanupPrewarmedResources(_sessionId: string): Promise<void> {
+    return;
   }
 
   private computeProviderArgs(provider: ProviderIdentifier, baseArgs: string[]): string[] {
@@ -461,7 +464,18 @@ export class ProviderInvocationService {
       }
 
       if (enforceMcpOnly) {
-        const claudeDisallowed = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "Task", "TodoWrite"].join(',');
+        const claudeDisallowed = [
+          'Bash',
+          'Read',
+          'Write',
+          'Edit',
+          'Glob',
+          'Grep',
+          'WebFetch',
+          'WebSearch',
+          'Task',
+          'TodoWrite',
+        ].join(',');
         args.push(`--disallowed-tools=${claudeDisallowed}`);
       }
 
@@ -469,8 +483,8 @@ export class ProviderInvocationService {
     }
 
     if (provider === 'codex') {
-      if (!hasFlag(['--sandbox'])) {
-        args.push('--sandbox=workspace-write');
+      if (!hasFlag(['--sandbox', '-s'])) {
+        args.push('--sandbox=read-only');
       }
 
       const ensureConfigOverride = (key: string, value: string) => {
@@ -502,10 +516,229 @@ export class ProviderInvocationService {
         ensureConfigOverride('experimental_use_unified_exec_tool', 'false');
       }
 
+      ensureConfigOverride('sandbox_permissions', '[]');
+
       return args;
     }
 
     return args;
+  }
+
+  private spawnInvocation(options: {
+    provider: ProviderIdentifier;
+    command: string;
+    args: string[];
+    env: NodeJS.ProcessEnv;
+    cwd: string;
+    displayCommand: string;
+    cleanupFn: () => Promise<void>;
+    terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
+  }): ProviderInvocationHandle {
+    const { provider, command, args, env, cwd, displayCommand, cleanupFn, terminateFn } = options;
+
+    if (process.env.AGLIT_DEBUG_CLI === '1') {
+      console.log(
+        `[ProviderInvocationService] spawnInvocation -> provider=${provider}, command=${displayCommand}`
+      );
+    }
+
+    const stdoutEmitter = new EventEmitter();
+    const stderrEmitter = new EventEmitter();
+    const exitEmitter = new EventEmitter();
+    let lastExitInfo: { code: number | null; signal: NodeJS.Signals | null } | null = null;
+    let lastError: Error | null = null;
+
+    (stdoutEmitter as any).setEncoding = () => {};
+    (stderrEmitter as any).setEncoding = () => {};
+
+    let stdoutListenerAttached = false;
+    const pendingStdoutChunks: string[] = [];
+
+    stdoutEmitter.on('newListener', event => {
+      if (event === 'data' && !stdoutListenerAttached) {
+        stdoutListenerAttached = true;
+        if (pendingStdoutChunks.length > 0) {
+          const chunks = pendingStdoutChunks.splice(0);
+          setImmediate(() => {
+            if (process.env.AGLIT_DEBUG_CLI === '1') {
+              console.log(
+                `[ProviderInvocationService] Flushing ${chunks.length} buffered stdout chunks to new listener`
+              );
+            }
+            for (const chunk of chunks) {
+              stdoutEmitter.emit('data', chunk);
+            }
+          });
+        }
+      }
+    });
+
+    let cleanedUp = false;
+    const cleanup = async () => {
+      if (cleanedUp) {
+        return;
+      }
+      cleanedUp = true;
+      try {
+        await cleanupFn();
+      } catch (error) {
+        console.warn('⚠️ [ProviderInvocationService] Cleanup error:', error);
+      }
+    };
+
+    const child = spawn(command, args, {
+      cwd,
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    const pid = child.pid ?? undefined;
+
+    let write: ((chunk: string) => void) | undefined;
+    let resize: ((dimensions: { cols: number; rows: number }) => void) | undefined;
+
+    const respondToCursor =
+      child.stdin && child.stdout
+        ? this.createCursorResponder((payload: string) => {
+            try {
+              child.stdin!.write(payload);
+            } catch (error) {
+              if (process.env.AGLIT_DEBUG_CLI === '1') {
+                console.warn(
+                  '⚠️ [ProviderInvocationService] Failed to write stdio cursor reply:',
+                  error
+                );
+              }
+            }
+          })
+        : (_chunk: string | Buffer) => {};
+
+    if (child.stdout) {
+      child.stdout.setEncoding('utf8');
+
+      child.stdout.on('data', (chunk: string | Buffer) => {
+        respondToCursor(chunk);
+        const payload = typeof chunk === 'string' ? chunk : chunk.toString();
+        if (!stdoutListenerAttached) {
+          pendingStdoutChunks.push(payload);
+          if (process.env.AGLIT_DEBUG_CLI === '1') {
+            console.log(
+              `[ProviderInvocationService] Buffered stdout chunk (${payload.length} bytes) before listener attachment`
+            );
+          }
+          return;
+        }
+        if (process.env.AGLIT_DEBUG_CLI === '1') {
+          console.log(
+            `[ProviderInvocationService] Emitting stdout chunk (${payload.length} bytes) to ${stdoutEmitter.listenerCount('data')} listener(s)`
+          );
+        }
+        stdoutEmitter.emit('data', payload);
+      });
+    }
+
+    if (child.stderr) {
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk: string | Buffer) => {
+        stderrEmitter.emit('data', chunk.toString());
+      });
+    }
+
+    exitEmitter.on('newListener', event => {
+      if (event === 'exit' && lastExitInfo) {
+        const info = lastExitInfo;
+        setImmediate(() => exitEmitter.emit('exit', info.code, info.signal));
+      }
+      if (event === 'error' && lastError) {
+        const err = lastError;
+        setImmediate(() => exitEmitter.emit('error', err));
+      }
+    });
+
+    child.on('error', (error: Error) => {
+      stderrEmitter.emit('data', error.message);
+      lastError = error;
+      exitEmitter.emit('error', error);
+    });
+
+    child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
+      if (process.env.AGLIT_DEBUG_CLI === '1') {
+        console.log(
+          `[ProviderInvocationService] Child process closed with code=${code} signal=${signal}`
+        );
+      }
+      lastExitInfo = { code, signal };
+      exitEmitter.emit('exit', code, signal);
+      stdoutEmitter.emit('close');
+      stderrEmitter.emit('close');
+      void cleanup();
+    });
+
+    const kill = (signal?: NodeJS.Signals) => {
+      try {
+        child.kill(signal);
+      } catch (error) {
+        console.warn('⚠️ [ProviderInvocationService] Failed to kill process:', error);
+      }
+      void terminateFn(signal);
+    };
+
+    if (child.stdin) {
+      child.stdin.setDefaultEncoding?.('utf8');
+      write = (chunk: string) => {
+        if (!child.stdin || child.stdin.destroyed) {
+          return;
+        }
+        try {
+          child.stdin.write(chunk);
+        } catch (error) {
+          console.warn('⚠️ [ProviderInvocationService] Failed to write to process stdin:', error);
+        }
+      };
+    }
+
+    return {
+      provider,
+      stdout: stdoutEmitter,
+      stderr: stderrEmitter,
+      onExit: listener => exitEmitter.on('exit', listener),
+      onError: listener => exitEmitter.on('error', listener),
+      kill,
+      cleanup,
+      pid,
+      displayCommand,
+      requiresContainer: false,
+      write,
+      resize,
+    };
+  }
+
+  private createCursorResponder(writer: (payload: string) => void) {
+    const probe = '\u001b[6n';
+    let pending = false;
+
+    return (chunk: string | Buffer) => {
+      const data = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+      if (!data.includes(probe) || pending) {
+        return;
+      }
+
+      pending = true;
+      setImmediate(() => {
+        try {
+          writer('\u001b[1;1R');
+        } catch (error) {
+          if (process.env.AGLIT_DEBUG_CLI === '1') {
+            console.warn(
+              `[ProviderInvocationService] Failed to respond to cursor probe (stdio):`,
+              error
+            );
+          }
+        } finally {
+          pending = false;
+        }
+      });
+    };
   }
 
   private async safeFetchAgent(agentId: string): Promise<AgentConfig | null> {
@@ -521,6 +754,10 @@ export class ProviderInvocationService {
     prompt: string | undefined,
     summary: string | null
   ): string | undefined {
+    if (typeof prompt === 'undefined' || prompt === null) {
+      return prompt;
+    }
+
     if (!summary || summary.trim().length === 0) {
       return prompt;
     }
@@ -546,6 +783,49 @@ export class ProviderInvocationService {
     const normalizedSummary = summary.replace(/\r\n/g, '\n');
     const normalizedPromptSummary = normalizedPrompt.replace(/\r\n/g, '\n');
     return normalizedPromptSummary.startsWith(normalizedSummary);
+  }
+
+  private async buildTerminalProfileSummary(
+    agentConfig: AgentConfig | null | undefined,
+    sessionPath: string
+  ): Promise<string | null> {
+    const securitySettings = await this.resolveTerminalSecuritySettings(agentConfig);
+    if (!securitySettings) {
+      const defaultSummary = [
+        'Environment policies:',
+        `- Working directory: ${sessionPath} (session workspace)`,
+        '- Read access: session workspace only',
+        '- Write access: session workspace only',
+        '- Allowed commands: default safe commands',
+        '- Network: Proxy via host networking (default)',
+        '- Forwarded ports: No forwarded ports',
+      ].join('\n');
+      return defaultSummary;
+    }
+
+    const workingDirectory =
+      securitySettings.workingDirectory?.trim() || `${sessionPath} (session workspace)`;
+    const readLabel = this.formatList(
+      securitySettings.allowedReadDirectories,
+      'Default session directories'
+    );
+    const writeLabel = this.formatList(
+      securitySettings.allowedWriteDirectories,
+      'Default session directories'
+    );
+    const commandLabel = this.formatCommands(securitySettings.allowedCommands);
+    const networkLabel = this.describeNetworkAccess(securitySettings.networkAccess);
+    const portsLabel = this.formatPortMappings(securitySettings.portMappings);
+
+    return [
+      'Environment policies:',
+      `- Working directory: ${workingDirectory}`,
+      `- Read access: ${readLabel}`,
+      `- Write access: ${writeLabel}`,
+      `- Allowed commands: ${commandLabel}`,
+      `- Network: ${networkLabel}`,
+      `- Forwarded ports: ${portsLabel}`,
+    ].join('\n');
   }
 
   private async resolveTerminalSecuritySettings(
@@ -633,262 +913,6 @@ export class ProviderInvocationService {
     }
   }
 
-  private async buildTerminalProfileSummary(
-    agentConfig: AgentConfig | null | undefined,
-    sessionPath: string
-  ): Promise<string | null> {
-    const securitySettings = await this.resolveTerminalSecuritySettings(agentConfig);
-    if (!securitySettings) {
-      const defaultSummary = [
-        'Environment policies:',
-        `- Working directory: ${sessionPath} (session workspace)`,
-        '- Read access: session workspace only',
-        '- Write access: session workspace only',
-        '- Allowed commands: default safe commands',
-        '- Network: Proxy via host networking (default)',
-        '- Forwarded ports: No forwarded ports',
-      ].join('\n');
-      return defaultSummary;
-    }
-
-    const workingDirectory =
-      securitySettings.workingDirectory?.trim() || `${sessionPath} (session workspace)`;
-    const readLabel = this.formatList(
-      securitySettings.allowedReadDirectories,
-      'Default session directories'
-    );
-    const writeLabel = this.formatList(
-      securitySettings.allowedWriteDirectories,
-      'Default session directories'
-    );
-    const commandLabel = this.formatCommands(securitySettings.allowedCommands);
-    const networkLabel = this.describeNetworkAccess(securitySettings.networkAccess);
-    const portsLabel = this.formatPortMappings(securitySettings.portMappings);
-
-    return [
-      'Environment policies:',
-      `- Working directory: ${workingDirectory}`,
-      `- Read access: ${readLabel}`,
-      `- Write access: ${writeLabel}`,
-      `- Allowed commands: ${commandLabel}`,
-      `- Network: ${networkLabel}`,
-      `- Forwarded ports: ${portsLabel}`,
-    ].join('\n');
-  }
-
-  private spawnInvocation(options: {
-    provider: ProviderIdentifier;
-    command: string;
-    args: string[];
-    env: NodeJS.ProcessEnv;
-    cwd: string;
-    displayCommand: string;
-    cleanupFn: () => Promise<void>;
-    terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
-    requiresContainer: boolean;
-  }): ProviderInvocationHandle {
-    const {
-      provider,
-      command,
-      args,
-      env,
-      cwd,
-      displayCommand,
-      cleanupFn,
-      terminateFn,
-      requiresContainer,
-    } = options;
-
-    const effectiveEnv: NodeJS.ProcessEnv = { ...env };
-
-    if (process.env.AGLIT_DEBUG_CLI === '1') {
-      console.log(
-        `[ProviderInvocationService] spawnInvocation -> provider=${provider}, requiresContainer=${requiresContainer}, command=${displayCommand}`
-      );
-    }
-
-    const createCursorResponder = (writer: ((payload: string) => void) | null, context: string) => {
-      if (!writer) {
-        return (_chunk: string | Buffer) => {};
-      }
-
-      let pending = false;
-      const probe = '\u001b[6n';
-
-      return (chunk: string | Buffer) => {
-        const data = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-        if (!data.includes(probe) || pending) {
-          return;
-        }
-
-        pending = true;
-        setImmediate(() => {
-          try {
-            writer('\u001b[1;1R');
-          } catch (error) {
-            if (process.env.AGLIT_DEBUG_CLI === '1') {
-              console.warn(
-                `[ProviderInvocationService] Failed to respond to cursor probe (${context}):`,
-                error
-              );
-            }
-          } finally {
-            pending = false;
-          }
-        });
-      };
-    };
-
-    const stdoutEmitter = new EventEmitter();
-    const stderrEmitter = new EventEmitter();
-    const exitEmitter = new EventEmitter();
-
-    (stdoutEmitter as any).setEncoding = () => {};
-    (stderrEmitter as any).setEncoding = () => {};
-
-    let cleanedUp = false;
-    const cleanup = async () => {
-      if (cleanedUp) {
-        return;
-      }
-      cleanedUp = true;
-      try {
-        await cleanupFn();
-      } catch (error) {
-        console.warn('⚠️ [ProviderInvocationService] Cleanup error:', error);
-      }
-    };
-
-    const handleExit = (code: number | null, signal: NodeJS.Signals | null) => {
-      exitEmitter.emit('exit', code, signal);
-      stdoutEmitter.emit('close');
-      stderrEmitter.emit('close');
-      void cleanup();
-    };
-
-    let write: ((chunk: string) => void) | undefined;
-    let resize: ((dimensions: { cols: number; rows: number }) => void) | undefined;
-
-    const child = spawn(command, args, {
-      cwd,
-      env: effectiveEnv,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-
-    const pid = child.pid ?? undefined;
-
-    const respondToCursor = child.stdin
-      ? createCursorResponder((payload: string) => {
-          try {
-            child.stdin!.write(payload);
-          } catch (error) {
-            if (process.env.AGLIT_DEBUG_CLI === '1') {
-              console.warn(
-                '⚠️ [ProviderInvocationService] Failed to write stdio cursor reply:',
-                error
-              );
-            }
-          }
-        }, 'stdio')
-      : (_chunk: string | Buffer) => {};
-
-    if (child.stdout) {
-      child.stdout.setEncoding('utf8');
-      let paused = false;
-
-      // Track backpressure from consumers
-      const pauseStdout = () => {
-        if (!paused && child.stdout) {
-          child.stdout.pause();
-          paused = true;
-        }
-      };
-
-      const resumeStdout = () => {
-        if (paused && child.stdout) {
-          child.stdout.resume();
-          paused = false;
-        }
-      };
-
-      child.stdout.on('data', (chunk: string | Buffer) => {
-        respondToCursor(chunk);
-
-        // Emit data, check if consumers need us to slow down
-        const shouldPause = !stdoutEmitter.emit(
-          'data',
-          typeof chunk === 'string' ? chunk : chunk.toString()
-        );
-        if (shouldPause) {
-          pauseStdout();
-        }
-      });
-
-      // Allow consumers to signal when they're ready for more data
-      (stdoutEmitter as any).pause = pauseStdout;
-      (stdoutEmitter as any).resume = resumeStdout;
-    }
-
-    if (child.stderr) {
-      child.stderr.setEncoding('utf8');
-      child.stderr.on('data', (chunk: string | Buffer) => {
-        stderrEmitter.emit('data', chunk.toString());
-      });
-    }
-
-    child.on('error', (error: Error) => {
-      stderrEmitter.emit('data', error.message);
-      handleExit(null, null);
-      exitEmitter.emit('error', error);
-    });
-
-    child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
-      handleExit(code, signal);
-    });
-
-    const kill = (signal?: NodeJS.Signals) => {
-      try {
-        child.kill(signal);
-      } catch (error) {
-        console.warn('⚠️ [ProviderInvocationService] Failed to kill process:', error);
-      }
-      void terminateFn(signal);
-    };
-
-    if (child.stdin) {
-      child.stdin.setDefaultEncoding?.('utf8');
-      write = (chunk: string) => {
-        if (!child.stdin || child.stdin.destroyed) {
-          return;
-        }
-        try {
-          child.stdin.write(chunk);
-        } catch (error) {
-          console.warn('⚠️ [ProviderInvocationService] Failed to write to process stdin:', error);
-        }
-      };
-    }
-
-    return {
-      provider,
-      stdout: stdoutEmitter,
-      stderr: stderrEmitter,
-      onExit: (listener: (code: number | null, signal: NodeJS.Signals | null) => void) => {
-        exitEmitter.on('exit', listener);
-      },
-      kill,
-      cleanup,
-      pid,
-      displayCommand,
-      onError: (listener: (error: Error) => void) => {
-        exitEmitter.on('error', listener);
-      },
-      requiresContainer,
-      write,
-      resize,
-    };
-  }
-
   private buildBaseEnv(
     sessionPath: string,
     sessionId: string,
@@ -924,84 +948,6 @@ export class ProviderInvocationService {
     return base;
   }
 
-  private filterStringEnv(env: NodeJS.ProcessEnv): Record<string, string> {
-    const result: Record<string, string> = {};
-    for (const [key, value] of Object.entries(env)) {
-      if (typeof value === 'string') {
-        result[key] = value;
-      }
-    }
-    return result;
-  }
-
-  private startHostInteractiveSession(params: {
-    provider: ProviderIdentifier;
-    commandExecutable: string;
-    commandArgs: string[];
-    cwd: string;
-    env: NodeJS.ProcessEnv;
-    launchTerminal: boolean;
-  }): ProviderInvocationHandle {
-    const { provider, commandExecutable, commandArgs, cwd, env, launchTerminal } = params;
-    const { spawn } = require('child_process');
-    const filteredEnv = this.filterStringEnv(env);
-
-    const child = spawn(commandExecutable, commandArgs, {
-      cwd,
-      env: filteredEnv,
-      stdio: 'inherit',
-    });
-
-    const stdoutEmitter = new EventEmitter();
-    const stderrEmitter = new EventEmitter();
-    const exitEmitter = new EventEmitter();
-    let cleaned = false;
-
-    const cleanup = async () => {
-      if (cleaned) {
-        return;
-      }
-      cleaned = true;
-    };
-
-    child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
-      exitEmitter.emit('exit', code, signal);
-    });
-
-    child.on('error', (error: Error) => {
-      exitEmitter.emit('error', error);
-    });
-
-    if (launchTerminal) {
-      process.env.AGLIT_INTERACTIVE_TERMINAL_LAUNCHED = '1';
-    }
-
-    return {
-      provider,
-      stdout: stdoutEmitter,
-      stderr: stderrEmitter,
-      onExit: listener => {
-        exitEmitter.on('exit', listener);
-      },
-      onError: listener => {
-        exitEmitter.on('error', listener);
-      },
-      kill: (signal?: NodeJS.Signals) => {
-        try {
-          child.kill(signal);
-        } catch {
-          /* ignore */
-        }
-      },
-      cleanup,
-      pid: child.pid ?? undefined,
-      displayCommand: `${commandExecutable} ${this.stringifyArgs(commandArgs)}`,
-      requiresContainer: false,
-      write: undefined,
-      resize: undefined,
-    };
-  }
-
   private stringifyArgs(args: string[]): string {
     return args.map(arg => (arg.includes(' ') ? this.escapeShellArg(arg) : arg)).join(' ');
   }
@@ -1010,44 +956,36 @@ export class ProviderInvocationService {
     return `'${value.replace(/'/g, "'\\''")}'`;
   }
 
-  /**
-   * Create a symlink from the session directory to the agent's assets folder
-   * This allows tools to access agent assets via a relative path
-   */
   private async ensureAgentAssetsSymlink(sessionPath: string, agentId: string): Promise<void> {
     try {
       const aglitHome = path.join(os.homedir(), '.aglit-ai');
       const agentAssetsDir = path.join(aglitHome, 'agents', agentId, 'assets');
       const symlinkPath = path.join(sessionPath, 'agent_assets');
 
-      // Create agent assets directory if it doesn't exist
       if (!fsExistsSync(agentAssetsDir)) {
         fs.mkdirSync(agentAssetsDir, { recursive: true });
       }
 
-      // Check if symlink already exists
       if (fsExistsSync(symlinkPath)) {
-        // Check if it's a valid symlink pointing to the correct location
         try {
           const linkTarget = fs.readlinkSync(symlinkPath);
           if (path.resolve(linkTarget) === path.resolve(agentAssetsDir)) {
-            // Symlink is already correct
             return;
           }
-          // Remove incorrect symlink
           fs.unlinkSync(symlinkPath);
-        } catch (readlinkError) {
-          // Not a symlink or broken symlink, remove it
+        } catch {
           try {
-            fs.unlinkSync(symlinkPath);
-          } catch {
-            // Ignore
+            fs.rmSync(symlinkPath, { recursive: true, force: true });
+          } catch (error) {
+            console.warn(
+              '⚠️ [ProviderInvocationService] Failed to remove existing agent_assets entry:',
+              error
+            );
           }
         }
       }
 
-      // Create the symlink
-      fs.symlinkSync(agentAssetsDir, symlinkPath, 'dir');
+      fs.symlinkSync(agentAssetsDir, symlinkPath, 'junction');
       console.log(
         `🔗 [ProviderInvocationService] Created symlink: ${symlinkPath} -> ${agentAssetsDir}`
       );
@@ -1059,7 +997,8 @@ export class ProviderInvocationService {
 
 function fsExistsSync(target: string): boolean {
   try {
-    return require('fs').existsSync(target);
+    fs.accessSync(target, fs.constants.F_OK);
+    return true;
   } catch {
     return false;
   }

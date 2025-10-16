@@ -15,6 +15,8 @@ if (!process.env.AGLIT_CLI_EMBEDDED) {
 if (!process.env.AGLIT_SUPPRESS_STORAGE_LOGS) {
   process.env.AGLIT_SUPPRESS_STORAGE_LOGS = '1';
 }
+// Disable container prewarming for CLI usage; providers run directly on the host now.
+process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';
 
 // Removed ensureEmbeddedRuntime function - no longer needed
 

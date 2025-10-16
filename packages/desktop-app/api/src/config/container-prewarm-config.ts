@@ -55,7 +55,13 @@ export const containerPrewarmConfig: ContainerPrewarmConfig = {
   agentOverrides: {},
 };
 
-export const isContainerPrewarmEnabled = (): boolean => containerPrewarmConfig.enabled;
+export const isContainerPrewarmEnabled = (): boolean => {
+  // Check environment variable directly to handle runtime changes (e.g., CLI setting it to '0')
+  if (process.env.AGLIT_CONTAINER_WARM_ENABLED === '0') {
+    return false;
+  }
+  return containerPrewarmConfig.enabled;
+};
 
 export const getWarmCountForAgent = (agentId: string): number => {
   const override = containerPrewarmConfig.agentOverrides[agentId];

@@ -104,17 +104,16 @@ export class ClaudeAdapter implements ProviderAdapter {
     };
   }
 
-  private resolveConfigDir(explicitDir: string | undefined, sessionId?: string): string {
+  private resolveHostConfigDir(explicitDir?: string): string {
     if (explicitDir && explicitDir.trim().length > 0) {
       return explicitDir;
     }
-    const baseDir = path.join(os.tmpdir(), 'aglit-claude');
-    return sessionId ? path.join(baseDir, sessionId) : baseDir;
+    return process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
   }
 
   buildConfig(params: ConfigParams): object {
     const serverName = this.generateServerName(params.agentId);
-    const configDir = this.resolveConfigDir(params.env?.CLAUDE_CONFIG_DIR, params.sessionId);
+    const configDir = this.resolveHostConfigDir(params.env?.CLAUDE_CONFIG_DIR);
     const existingConfig = this.readExistingConfig(configDir);
     const projects = existingConfig.projects ?? {};
 
@@ -132,6 +131,11 @@ export class ClaudeAdapter implements ProviderAdapter {
       AGLIT_SESSION_PATH: params.projectPath,
     };
 
+    // Include PATH so MCP server can find executables
+    if (process.env.PATH) {
+      env.PATH = process.env.PATH;
+    }
+
     if (params.env) {
       for (const [key, value] of Object.entries(params.env)) {
         if (value !== undefined && value !== null && value !== '') {
@@ -140,10 +144,11 @@ export class ClaudeAdapter implements ProviderAdapter {
       }
     }
 
+    const nodeExecutable = PathManager.getNodeExecutablePath();
     projectEntry.mcpServers = projectEntry.mcpServers ?? {};
     projectEntry.mcpServers[serverName] = {
       type: 'stdio',
-      command: 'node',
+      command: nodeExecutable,
       args: [params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId],
       env,
     };
@@ -213,7 +218,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         env: params.env,
       });
 
-      const configDir = this.resolveConfigDir(params.env?.CLAUDE_CONFIG_DIR, params.sessionId);
+      const configDir = this.resolveHostConfigDir(params.env?.CLAUDE_CONFIG_DIR);
       fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
       const configPath = path.join(configDir, '.claude.json');
       ensureFileWithContent(configPath, JSON.stringify(mergedConfig, null, 2));
@@ -226,13 +231,11 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   buildEnvironment(context: EnvironmentContext): Record<string, string> {
-    const configDir = this.resolveConfigDir(undefined, context.sessionId);
-    const debugDir = path.join(configDir, 'debug');
+    const debugDir = path.join(context.sessionPath, '.claude-debug');
     const debugLogPath = path.join(debugDir, `${context.sessionId}.log`);
     const env: Record<string, string> = {
       CLAUDE_SESSION_PATH: context.sessionPath,
       CLAUDE_SESSION_ID: context.sessionId,
-      CLAUDE_CONFIG_DIR: configDir,
       CLAUDE_CODE_DEBUG_LOGS_DIR: debugLogPath,
     };
 
@@ -254,16 +257,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     );
     console.log(`[ClaudeAdapter] Session files located at ${sessionPath}`);
 
-    const configDir = this.resolveConfigDir(undefined, sessionId);
-    const debugDir = path.join(configDir, 'debug');
-    try {
-      fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
-    } catch (error) {
-      console.warn(
-        `[ClaudeAdapter] Failed to ensure Claude config directory ${configDir}:`,
-        error
-      );
-    }
+    const debugDir = path.join(sessionPath, '.claude-debug');
     try {
       fs.mkdirSync(debugDir, { recursive: true, mode: 0o700 });
     } catch (error) {

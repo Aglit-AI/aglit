@@ -47,6 +47,8 @@ export class WarmSessionManager {
   private totalWarmSessions = 0;
   private readonly enabled: boolean;
   private readonly initializePromise: Promise<void>;
+  private initializeStarted = false;
+  private initializeResolver: () => void = () => {};
   private readonly cleanupIntervalMs = 60_000;
   private providerInvocationService: ProviderInvocationService | null = null;
   private readonly providerPrewarmTasks = new Map<string, Promise<void>>();
@@ -60,7 +62,53 @@ export class WarmSessionManager {
     @inject('ContainerBackendManager') private readonly containerManager: ContainerBackendManager
   ) {
     this.enabled = isContainerPrewarmEnabled();
-    this.initializePromise = this.initialize();
+    const backgroundMode = process.env.AGLIT_CONTAINER_WARM_BACKGROUND === '1';
+    const delayEnv = process.env.AGLIT_CONTAINER_WARM_DELAY_MS;
+    const delayMs =
+      typeof delayEnv === 'string' && delayEnv.trim().length > 0
+        ? Math.max(0, Number.parseInt(delayEnv, 10) || 0)
+        : 0;
+
+    this.initializePromise = new Promise<void>(resolve => {
+      this.initializeResolver = resolve;
+    });
+
+    if (!this.enabled) {
+      this.initializeStarted = true;
+      this.initializeResolver();
+      return;
+    }
+
+    if (backgroundMode) {
+      setTimeout(() => this.triggerInitialization(), delayMs);
+    } else {
+      this.triggerInitialization();
+    }
+  }
+
+  private triggerInitialization(): void {
+    if (!this.enabled) {
+      return;
+    }
+    if (this.initializeStarted) {
+      return;
+    }
+    this.initializeStarted = true;
+    void this.initialize()
+      .catch(error => {
+        console.warn('⚠️ [WarmSessionManager] Failed to initialize warm sessions:', error);
+      })
+      .finally(() => {
+        this.initializeResolver();
+      });
+  }
+
+  private async ensureInitialized(): Promise<void> {
+    if (!this.enabled) {
+      return;
+    }
+    this.triggerInitialization();
+    await this.initializePromise;
   }
 
   private normalizeAgentVersion(agentVersion?: string | number | null): string {
@@ -118,7 +166,7 @@ export class WarmSessionManager {
       return;
     }
 
-    await this.initializePromise;
+    await this.ensureInitialized();
 
     await Promise.all(
       agentIds.map(async agentId => {
@@ -159,7 +207,7 @@ export class WarmSessionManager {
       return null;
     }
 
-    await this.initializePromise;
+    await this.ensureInitialized();
     const resolvedAgentVersion =
       agentVersion !== undefined ? agentVersion : await this.resolveAgentVersion(agentId);
     const agentKey = this.buildAgentKey(agentId, resolvedAgentVersion);
@@ -246,7 +294,7 @@ export class WarmSessionManager {
       return null;
     }
 
-    await this.initializePromise;
+    await this.ensureInitialized();
     const record = this.reservations.get(sessionId);
     if (!record) {
       return null;
@@ -297,6 +345,7 @@ export class WarmSessionManager {
     if (!this.enabled) {
       return;
     }
+    await this.ensureInitialized();
     const targetAgent = agentId || 'default';
     const normalizedVersion = agentVersion ?? (await this.resolveAgentVersion(targetAgent));
     await this.ensureWarmSessions(targetAgent, normalizedVersion);

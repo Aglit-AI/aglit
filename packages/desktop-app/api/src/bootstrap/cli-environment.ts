@@ -146,7 +146,16 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
 
       const allAgentIds = agentManagementService.getAllAgentIds();
       if (allAgentIds.length > 0) {
-        void warmSessionManager.prewarmAgents(allAgentIds);
+        const warmInBackground = process.env.AGLIT_CONTAINER_WARM_BACKGROUND === '1';
+        const scheduleWarm = () =>
+          warmSessionManager.prewarmAgents(allAgentIds).catch(error => {
+            console.warn('⚠️ [CliBootstrap] Failed to prewarm agents in background:', error);
+          });
+        if (warmInBackground) {
+          setTimeout(scheduleWarm, 0);
+        } else {
+          void scheduleWarm();
+        }
       }
 
       const evaluationStorageService = new EvaluationStorageService(storageManager);
@@ -179,8 +188,7 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
 
       const providerInvocationService = new ProviderInvocationService(
         agentManagementService,
-        terminalProfileService,
-        terminalService
+        terminalProfileService
       );
       registerSingleton('ProviderInvocationService', providerInvocationService);
 

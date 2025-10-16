@@ -4,6 +4,7 @@ import { inject, injectable } from 'tsyringe';
 import { TerminalProfileService } from '../../../profile/terminal-profile-service';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 import { BaseContainerBuilderTool } from './base-container-builder-tool';
+import * as logger from '../../../../utils/mcp-logger';
 import { GetContainerProfileTool } from './tools/get-container-profile';
 import { UpdateContainerProfileTool } from './tools/update-container-profile';
 import { CreateContainerProfileTool } from './tools/create-container-profile';
@@ -46,7 +47,7 @@ export class ContainerBuilderProvider {
       this.tools.set(toolInstance.id, toolInstance);
       this.tools.set(toolInstance.name, toolInstance);
 
-      console.log(`✅ [ContainerBuilderProvider] Registered tool: ${toolInstance.name} (${toolInstance.id})`);
+      logger.log(`✅ [ContainerBuilderProvider] Registered tool: ${toolInstance.name} (${toolInstance.id})`);
     }
   }
 
