@@ -37,6 +37,7 @@ interface ActiveSessionMetadata {
 interface ActiveSessionEntry extends Omit<ActiveSessionMetadata, 'pausedAction'> {
   startedAt: number;
   pausedAction?: ActivePausedAction | null;
+  status?: 'active' | 'completed';
 }
 
 type LiveStreamMedia = StreamMedia;
@@ -64,6 +65,7 @@ interface SessionStreamingState {
   updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => void;
   clearLiveStream: (sessionId: string, streamId?: string) => void;
   clearAll: () => void;
+  cleanupOldSessions: () => void;
 }
 
 const fallbackStorage: StateStorage = {
@@ -166,6 +168,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
                 ? metadataWithoutPaused.streamId
                 : (existingEntry?.streamId ?? null),
             hasPendingApproval,
+            status: existingEntry?.status ?? 'active',
           };
 
           if (!nextEntry.streamId) {
@@ -229,8 +232,16 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             return state;
           }
           console.log('📡 [SessionStreamingStore] markComplete', { sessionId });
+
+          // Mark session as completed instead of deleting it
+          // This allows streams to persist after session ends
           const next = { ...state.activeSessions };
-          delete next[sessionId];
+          next[sessionId] = {
+            ...next[sessionId],
+            status: 'completed',
+            lastActivity: Date.now(),
+          };
+
           return { activeSessions: next, liveStreams: state.liveStreams };
         });
       },
@@ -258,7 +269,12 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         });
       },
 
-      isActive: (sessionId: string) => Boolean(get().activeSessions[sessionId]),
+      isActive: (sessionId: string) => {
+        const session = get().activeSessions[sessionId];
+        // Session is considered "active" if it exists (even if completed)
+        // This allows streams to persist after completion
+        return Boolean(session);
+      },
 
       updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => {
         if (!sessionId) {
@@ -341,6 +357,38 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       },
 
       clearAll: () => set({ activeSessions: {}, liveStreams: {} }),
+
+      cleanupOldSessions: () => {
+        set(state => {
+          const now = Date.now();
+          const MAX_COMPLETED_SESSION_AGE = 5 * 60 * 1000; // 5 minutes
+
+          const next = { ...state.activeSessions };
+          const nextStreams = { ...state.liveStreams };
+          let cleaned = false;
+
+          Object.entries(next).forEach(([sessionId, session]) => {
+            if (
+              session.status === 'completed' &&
+              now - (session.lastActivity ?? 0) > MAX_COMPLETED_SESSION_AGE
+            ) {
+              console.log('📡 [SessionStreamingStore] Cleaning up old completed session', {
+                sessionId,
+                age: now - (session.lastActivity ?? 0),
+              });
+              delete next[sessionId];
+              delete nextStreams[sessionId];
+              cleaned = true;
+            }
+          });
+
+          if (!cleaned) {
+            return state;
+          }
+
+          return { activeSessions: next, liveStreams: nextStreams };
+        });
+      },
     }),
     {
       name: 'agent-session-streaming',

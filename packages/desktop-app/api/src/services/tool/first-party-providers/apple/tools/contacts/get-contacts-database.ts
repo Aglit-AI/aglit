@@ -30,12 +30,12 @@ export class GetContactsDatabaseTool extends BaseAppleTool {
     return 'apple';
   }
 
-  get requiredApp(): string | undefined {
+  get requiredAppleBundleId(): string | undefined {
     return undefined; // No app needed, just file access
   }
 
-  get desktopApp(): string | undefined {
-    return 'Contacts';
+  get desktopAppleBundleId(): string | undefined {
+    return 'com.apple.AddressBook';
   }
 
   get inputSchema() {

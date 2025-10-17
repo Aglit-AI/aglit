@@ -21,7 +21,6 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
 import { URL } from 'url';
-import { initializeCliEnvironment, type CliBootstrapServices } from '../bootstrap/cli-environment';
 
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
@@ -48,17 +47,6 @@ for (let i = 0; i < args.length; i++) {
   } else if (args[i] === '--session-id' && i + 1 < args.length) {
     sessionIdArg = args[i + 1];
   }
-}
-
-const USE_LOCAL_SERVICES = process.env.AGLIT_MCP_USE_LOCAL_SERVICES === '1';
-let cliServices: CliBootstrapServices | null = null;
-let cachedAgentConfig: any = null;
-
-async function ensureLocalServices(): Promise<CliBootstrapServices> {
-  if (!cliServices) {
-    cliServices = await initializeCliEnvironment();
-  }
-  return cliServices;
 }
 
 // HTTP client helper function
@@ -114,26 +102,8 @@ let agentName = 'Aglit AI';
 let agentConfig: any = null;
 
 async function getAgentConfig() {
-  if (USE_LOCAL_SERVICES) {
-    try {
-      const { agentManagementService } = await ensureLocalServices();
-      const config = await agentManagementService.getAgent(agentId);
-      if (!config) {
-        throw new Error(`Agent ${agentId} not found in local storage`);
-      }
-      agentConfig = config;
-      cachedAgentConfig = config;
-      agentName = config.name || agentName;
-      process.stderr.write(`✅ [MCP Stdio] Loaded agent config locally: ${agentName}\n`);
-      return;
-    } catch (error) {
-      process.stderr.write(`❌ [MCP Stdio] Failed to load local agent config: ${error}\n`);
-      throw error;
-    }
-  }
-
   try {
-    // Try to fetch agent config from the backend
+    // Fetch agent config from the backend HTTP API
     const url = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}`;
     const response = await makeHttpRequest(url);
     agentConfig = response;
@@ -174,13 +144,7 @@ async function ensureSessionPath(): Promise<string | undefined> {
       }
 
       try {
-        if (USE_LOCAL_SERVICES) {
-          const services = await ensureLocalServices();
-          const derivedPath = services.sessionManager.getSessionPath(agentId, candidateSessionId);
-          resolvedSessionPath = derivedPath;
-          return derivedPath;
-        }
-
+        // Create session path using PathManager (no need for local services)
         const userData = PathManager.getUserDataPath();
         const derivedPath = path.join(userData, 'agents', agentId, 'sessions', candidateSessionId);
         await fs.promises.mkdir(derivedPath, { recursive: true });
@@ -202,74 +166,40 @@ function setupMCPHandlers(server: Server) {
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     try {
       process.stderr.write(`🔍 [MCP Stdio] Fetching tools for agent: ${agentId}${agentVersion ? ` version: ${agentVersion}` : ''}\n`);
-      let tools: any[] = [];
 
-      if (USE_LOCAL_SERVICES) {
-        const services = await ensureLocalServices();
-        const localAgent = cachedAgentConfig || (await services.agentManagementService.getAgent(agentId));
-        if (!localAgent) {
-          throw new Error(`Agent ${agentId} not found locally`);
-        }
-        cachedAgentConfig = localAgent;
-        const toolIds: string[] = localAgent.toolIds || [];
-        const toolContexts = localAgent.toolIdToAgentSpecificToolContext || {};
-        const allTools = await services.toolsProviderService.getAllProviderTools();
+      // Get agent details from the agents endpoint to retrieve tool list
+      const url = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}`;
+      const agentResponse = await makeHttpRequest(url);
 
-        tools = toolIds.map((stableId: string) => {
-          const context = toolContexts[stableId] || {};
-          const toolMetadata = allTools.find(tool => {
-            if (tool.id === stableId || tool.name === stableId) {
-              return true;
-            }
-            return tool.name?.endsWith(`_${stableId}`);
-          });
+      // Extract tools from agent configuration
+      const toolIds = agentResponse.toolIds || [];
+      const toolContexts = agentResponse.toolIdToAgentSpecificToolContext || {};
 
-          const fullToolName = toolMetadata?.name || stableId;
-          return {
-            name: fullToolName,
-            description: context.customDescription || toolMetadata?.description || `Tool: ${fullToolName}`,
-            inputSchema: toolMetadata?.inputSchema || {
-              type: 'object',
-              properties: {},
-              required: []
-            }
-          };
+      // Fetch full tool metadata from the tools registry
+      const toolsUrl = `http://${SERVER_HOST}:${SERVER_PORT}/user/tools`;
+      const allToolsResponse = await makeHttpRequest(toolsUrl);
+      const allTools = allToolsResponse.tools || [];
+
+      const tools = toolIds.map((stableId: string) => {
+        const context = toolContexts[stableId] || {};
+        const toolMetadata = allTools.find((t: any) => {
+          if (t.id === stableId || t.name === stableId) return true;
+          if (t.name?.endsWith(`_${stableId}`)) return true;
+          return false;
         });
-      } else {
-        // Get agent details from the agents endpoint to retrieve tool list
-        const url = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}`;
-        const agentResponse = await makeHttpRequest(url);
 
-        // Extract tools from agent configuration
-        const toolIds = agentResponse.toolIds || [];
-        const toolContexts = agentResponse.toolIdToAgentSpecificToolContext || {};
+        const fullToolName = toolMetadata?.name || stableId;
 
-        // Fetch full tool metadata from the tools registry
-        const toolsUrl = `http://${SERVER_HOST}:${SERVER_PORT}/user/tools`;
-        const allToolsResponse = await makeHttpRequest(toolsUrl);
-        const allTools = allToolsResponse.tools || [];
-
-        tools = toolIds.map((stableId: string) => {
-          const context = toolContexts[stableId] || {};
-          const toolMetadata = allTools.find((t: any) => {
-            if (t.id === stableId || t.name === stableId) return true;
-            if (t.name?.endsWith(`_${stableId}`)) return true;
-            return false;
-          });
-
-          const fullToolName = toolMetadata?.name || stableId;
-
-          return {
-            name: fullToolName,
-            description: context.customDescription || toolMetadata?.description || `Tool: ${fullToolName}`,
-            inputSchema: toolMetadata?.inputSchema || {
-              type: 'object',
-              properties: {},
-              required: []
-            }
-          };
-        });
-      }
+        return {
+          name: fullToolName,
+          description: context.customDescription || toolMetadata?.description || `Tool: ${fullToolName}`,
+          inputSchema: toolMetadata?.inputSchema || {
+            type: 'object',
+            properties: {},
+            required: []
+          }
+        };
+      });
 
       process.stderr.write(`✅ [MCP Stdio] Retrieved ${tools.length} tools for agent ${agentId}\n`);
 
@@ -288,40 +218,6 @@ function setupMCPHandlers(server: Server) {
       const args = request.params.arguments || {};
 
       process.stderr.write(`🔧 [MCP Stdio] Executing tool: ${toolId} with args: ${JSON.stringify(args)}${agentVersion ? ` (version: ${agentVersion})` : ''}\n`);
-
-      if (USE_LOCAL_SERVICES) {
-        const services = await ensureLocalServices();
-        const localAgent = cachedAgentConfig || (await services.agentManagementService.getAgent(agentId));
-        if (!localAgent) {
-          throw new Error(`Agent ${agentId} not found locally`);
-        }
-        cachedAgentConfig = localAgent;
-        const toolContexts = localAgent.toolIdToAgentSpecificToolContext || {};
-        const contextKeys = new Set<string>();
-        contextKeys.add(toolId);
-        const segments = toolId.split('_');
-        if (segments.length >= 3 && segments[0] === '1p') {
-          contextKeys.add(segments.slice(2).join('_'));
-        }
-        contextKeys.add(segments[segments.length - 1] || '');
-        let toolContext: any = null;
-        for (const key of contextKeys) {
-          if (key && toolContexts[key]) {
-            toolContext = toolContexts[key];
-            break;
-          }
-        }
-        const result = await services.toolsProviderService.executeTool(toolId, args, {
-          agentId,
-          sessionId: mcpSessionId,
-          toolContext,
-        });
-
-        return {
-          content: result.content,
-          isError: result.isError || false,
-        };
-      }
 
       // Note: Tool approval is handled by the desktop app via SSE streaming for desktop sessions.
       // MCP clients (like Claude CLI) execute tools directly without approval checks.
@@ -391,22 +287,20 @@ async function main() {
     process.stderr.write(`🔗 [MCP Stdio] Backend URL: http://${SERVER_HOST}:${SERVER_PORT}\n`);
     process.stderr.write(`🆔 [MCP Stdio] Session ID: ${mcpSessionId}\n`);
 
-    if (!USE_LOCAL_SERVICES) {
-      // Test connection to backend
-      try {
-        const healthUrl = `http://${SERVER_HOST}:${SERVER_PORT}/health`;
-        await makeHttpRequest(healthUrl);
-        process.stderr.write(`✅ [MCP Stdio] Backend health check passed\n`);
-      } catch (error) {
-        process.stderr.write(`⚠️  [MCP Stdio] Backend health check failed, but continuing: ${error}\n`);
-      }
+    // Test connection to backend
+    try {
+      const healthUrl = `http://${SERVER_HOST}:${SERVER_PORT}/health`;
+      await makeHttpRequest(healthUrl);
+      process.stderr.write(`✅ [MCP Stdio] Backend health check passed\n`);
+    } catch (error) {
+      process.stderr.write(`⚠️  [MCP Stdio] Backend health check failed, but continuing: ${error}\n`);
     }
 
     // Load agent configuration
     await getAgentConfig();
 
     // Validate version if specified
-    if (!USE_LOCAL_SERVICES && agentVersion && agentVersion !== 'latest') {
+    if (agentVersion && agentVersion !== 'latest') {
       try {
         const versionsUrl = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}/versions`;
         const versionsResponse = await makeHttpRequest(versionsUrl);
@@ -460,15 +354,13 @@ async function main() {
 process.on('SIGINT', async () => {
   process.stderr.write(`\n🛑 [MCP Stdio] Shutting down MCP server...\n`);
 
-  // Cleanup background processes and browser sessions
-  if (!USE_LOCAL_SERVICES) {
-    try {
-      const cleanupUrl = `http://${SERVER_HOST}:${SERVER_PORT}/cleanup`;
-      await makeHttpRequest(cleanupUrl, { method: 'POST' });
-      process.stderr.write(`✅ [MCP Stdio] Background cleanup completed\n`);
-    } catch (error) {
-      process.stderr.write(`⚠️ [MCP Stdio] Cleanup failed: ${error}\n`);
-    }
+  // Cleanup background processes and browser sessions via HTTP API
+  try {
+    const cleanupUrl = `http://${SERVER_HOST}:${SERVER_PORT}/cleanup`;
+    await makeHttpRequest(cleanupUrl, { method: 'POST' });
+    process.stderr.write(`✅ [MCP Stdio] Background cleanup completed\n`);
+  } catch (error) {
+    process.stderr.write(`⚠️ [MCP Stdio] Cleanup failed: ${error}\n`);
   }
 
   process.exit(0);
@@ -477,15 +369,13 @@ process.on('SIGINT', async () => {
 process.on('SIGTERM', async () => {
   process.stderr.write(`\n🛑 [MCP Stdio] Shutting down MCP server...\n`);
 
-  // Cleanup background processes and browser sessions
-  if (!USE_LOCAL_SERVICES) {
-    try {
-      const cleanupUrl = `http://${SERVER_HOST}:${SERVER_PORT}/cleanup`;
-      await makeHttpRequest(cleanupUrl, { method: 'POST' });
-      process.stderr.write(`✅ [MCP Stdio] Background cleanup completed\n`);
-    } catch (error) {
-      process.stderr.write(`⚠️ [MCP Stdio] Cleanup failed: ${error}\n`);
-    }
+  // Cleanup background processes and browser sessions via HTTP API
+  try {
+    const cleanupUrl = `http://${SERVER_HOST}:${SERVER_PORT}/cleanup`;
+    await makeHttpRequest(cleanupUrl, { method: 'POST' });
+    process.stderr.write(`✅ [MCP Stdio] Background cleanup completed\n`);
+  } catch (error) {
+    process.stderr.write(`⚠️ [MCP Stdio] Cleanup failed: ${error}\n`);
   }
 
   process.exit(0);

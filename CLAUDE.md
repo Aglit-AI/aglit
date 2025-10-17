@@ -19,6 +19,46 @@
 
 ---
 
+## MCP Stdio Server Architecture
+
+The MCP stdio server (`packages/desktop-app/api/src/standalone/mcp-stdio-server.ts`) acts as a bridge between Claude Desktop and the desktop app's HTTP API.
+
+### Architecture Decision: HTTP-Only Mode
+
+**The MCP stdio server ALWAYS uses HTTP endpoints** - it does NOT initialize services locally.
+
+**Previous Architecture (Removed):**
+- Had `USE_LOCAL_SERVICES` mode that initialized all services via `initializeCliEnvironment()`
+- Duplicated service initialization (AgentManagementService, ToolsProviderService, etc.)
+- Caused confusion about which instance of services was being used
+
+**Current Architecture:**
+```
+Claude Desktop (stdio MCP protocol)
+    ↓
+MCP Stdio Server (mcp-stdio-server.ts)
+    ↓ HTTP requests
+Desktop App Backend (http://localhost:49117)
+    ↓ Service calls
+Services (AgentManagementService, ToolsProviderService, etc.)
+    ↓ IPC bridge (for desktop capture)
+Electron Main Process (desktopCapturer API)
+```
+
+**Key Points:**
+- MCP stdio server is a thin HTTP client - NO service initialization
+- All business logic handled by the desktop app's HTTP endpoints
+- IPC-only functionality (like `desktopCapturer`) is accessed via HTTP → backend uses IPC internally
+- Desktop capture streaming uses SSE (Server-Sent Events) from provider-invocation-router
+
+**Benefits:**
+- Single source of truth for service instances
+- Simpler debugging (only one set of services running)
+- Desktop app controls all state and lifecycle
+- IPC functionality automatically available via existing HTTP/IPC bridge
+
+---
+
 ## Desktop Streaming Implementation
 
 The desktop streaming feature uses Electron's desktopCapturer API to stream native macOS application windows.

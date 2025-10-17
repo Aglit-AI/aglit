@@ -177,7 +177,7 @@ export class BrowserService {
   private static readonly MAX_NETWORK_FILES = 200; // Max network files to keep
 
   public static readonly TOOL_TIMEOUT_MS = 20000; // Hard ceiling for tool operations
-  private static readonly SCREENSHOT_TIMEOUT_MS = 5000; // Abort screenshot capture if it stalls to keep tools responsive
+  private static readonly SCREENSHOT_TIMEOUT_MS = 10000; // Abort screenshot capture if it stalls to keep tools responsive (increased from 5000ms)
 
   // Network logging constants
   private static readonly MAX_NETWORK_LOGS = 1000;
@@ -3392,6 +3392,15 @@ Remember: This data persists until the browser session is closed. Use it to unde
         `ℹ️ [BrowserService] Page already closed for session ${session.sessionId}; skipping screenshot.`
       );
       return null;
+    }
+
+    // Bring page to front to prevent Chrome from throttling rendering
+    // Backgrounded tabs can pause rendering which causes screenshot timeouts
+    try {
+      await session.page.bringToFront();
+    } catch (error) {
+      console.warn('⚠️ [BrowserService] Failed to bring page to front:', error);
+      // Continue anyway - might still work
     }
 
     const screenshotTimeout =

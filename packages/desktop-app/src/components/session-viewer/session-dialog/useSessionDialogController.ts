@@ -1178,7 +1178,7 @@ export function useSessionDialogController({
         updateSessionMessages(prev => {
           if (!prev) return prev;
           const toolExecutions = prev.toolExecutions ? [...prev.toolExecutions] : [];
-          toolExecutions.push({
+          const newExecution = {
             id: typeof toolData.id === 'string' ? toolData.id : undefined,
             toolName: typeof toolData.toolName === 'string' ? toolData.toolName : undefined,
             arguments: toolData.arguments,
@@ -1192,7 +1192,16 @@ export function useSessionDialogController({
             metadata: (toolData.metadata as Record<string, unknown>) ?? {},
             approvalStatus: toolData.requiresApproval ? 'pending' : undefined,
             requiresApproval: toolData.requiresApproval ?? false,
-          } as ToolExecutionRecord);
+          } as ToolExecutionRecord;
+
+          console.log('🔧 [SessionDialogController] Tool execution started:', {
+            id: newExecution.id,
+            toolName: newExecution.toolName,
+            requiresApproval: newExecution.requiresApproval,
+            approvalStatus: newExecution.approvalStatus,
+          });
+
+          toolExecutions.push(newExecution);
           return {
             ...prev,
             toolExecutions,
@@ -1254,9 +1263,16 @@ export function useSessionDialogController({
 
       if (event.type === 'paused_action_created') {
         if (!event.data || typeof event.data !== 'object') {
+          console.warn('⚠️ [SessionDialogController] paused_action_created with invalid data:', event);
           return;
         }
         const pausedAction = event.data as SessionPausedAction;
+        console.log('✋ [SessionDialogController] Tool approval requested:', {
+          actionId: pausedAction.id,
+          toolName: pausedAction.tool?.name,
+          status: pausedAction.status,
+          sessionId: trackedSessionId,
+        });
         setPendingToolApproval(pausedAction);
         markSessionActive(trackedSessionId, {
           hasPendingApproval: true,

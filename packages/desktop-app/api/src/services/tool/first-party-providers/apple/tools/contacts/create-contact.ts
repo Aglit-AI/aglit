@@ -31,12 +31,12 @@ export class CreateContactTool extends BaseAppleTool {
     return 'apple';
   }
 
-  get requiredApp(): string | undefined {
+  get requiredAppleBundleId(): string | undefined {
     return "Contacts";
   }
 
-  get desktopApp(): string | undefined {
-    return 'Contacts';
+  get desktopAppleBundleId(): string | undefined {
+    return 'com.apple.AddressBook';
   }
 
   get autoExecute(): boolean {

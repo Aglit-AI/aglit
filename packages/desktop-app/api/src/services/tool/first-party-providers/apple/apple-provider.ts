@@ -170,20 +170,20 @@ export class AppleProvider {
       logger.log(`🍎 [AppleProvider] Executing tool: ${tool.name}`);
 
       // Automatically ensure required app is running before executing tool
-      if (tool.requiredApp && tool.ensureAppIsRunning) {
-        await tool.ensureAppIsRunning(tool.requiredApp);
+      if (tool.requiredAppleBundleId && tool.ensureAppIsRunning) {
+        await tool.ensureAppIsRunning(tool.requiredAppleBundleId);
       }
 
       // Execute the tool
       const result = await tool.execute(args);
 
-      // Add desktopApp to result metadata if the tool defines it
-      if (tool.desktopApp) {
+      // Add desktopAppleBundleId to result metadata if the tool defines it
+      if (tool.desktopAppleBundleId) {
         return {
           ...result,
           _meta: {
             ...result._meta,
-            desktopApp: tool.desktopApp
+            desktopAppleBundleId: tool.desktopAppleBundleId
           }
         };
       }
@@ -215,7 +215,7 @@ export class AppleProvider {
       requiresAuth: this.requiresAuth,
       autoExecute: tool.autoExecute,
       inputSchema: tool.inputSchema as any,
-      desktopApp: tool.desktopApp  // Include desktopApp for desktop streaming
+      desktopAppleBundleId: tool.desktopAppleBundleId  // Include desktopAppleBundleId for desktop streaming
     }));
   }
 

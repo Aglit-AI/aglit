@@ -219,10 +219,10 @@ const isDesktopToolEvent = (eventData: any): boolean => {
     return false;
   }
 
-  // Check if the tool has a desktopApp defined in its metadata
-  const hasDesktopApp = !!eventData.metadata?.desktopApp;
+  // Check if the tool has a desktopAppleBundleId defined in its metadata
+  const hasDesktopApp = !!eventData.metadata?.desktopAppleBundleId;
   if (hasDesktopApp) {
-    console.log(`🔍 [isDesktopToolEvent] desktopApp found: ${eventData.metadata.desktopApp}`);
+    console.log(`🔍 [isDesktopToolEvent] desktopAppleBundleId found: ${eventData.metadata.desktopAppleBundleId}`);
     return true;
   }
 
@@ -831,7 +831,7 @@ export function createProviderInvocationRouter(
             {
               stop: () => Promise<void>;
               toolName?: string | null;
-              appName?: string | null;
+              appBundleId?: string | null;
               windowId?: string | null;
             }
           >();
@@ -888,28 +888,26 @@ export function createProviderInvocationRouter(
                 // Enrich tool_start events with metadata from tool registry
                 if (eventType === 'tool_start' && eventPayload?.data && toolsProviderService) {
                   const toolName = eventPayload.data.toolName;
-                  if (toolName && !eventPayload.data.metadata?.desktopApp) {
-                    (async () => {
+                  console.log(`🔍 [Desktop Stream] tool_start event received: ${toolName}, hasDesktopAppleBundleId: ${!!eventPayload.data.metadata?.desktopAppleBundleId}`);
+
+                  if (toolName && !eventPayload.data.metadata?.desktopAppleBundleId) {
+                    // IMPORTANT: Use async IIFE to await enrichment before checking
+                    // We must enrich metadata BEFORE checking isDesktopToolEvent
+                    void (async () => {
                       try {
                         const tool = await toolsProviderService.findTool(toolName);
-                        if (tool?.desktopApp) {
+                        if (tool?.desktopAppleBundleId) {
                           if (!eventPayload.data.metadata) {
                             eventPayload.data.metadata = {};
                           }
-                          eventPayload.data.metadata.desktopApp = tool.desktopApp;
-                          console.log(`🔧 [Desktop Stream] Enriched tool_start with desktopApp: ${tool.desktopApp}`);
+                          eventPayload.data.metadata.desktopAppleBundleId = tool.desktopAppleBundleId;
+                          console.log(`🔧 [Desktop Stream] Enriched tool_start with desktopAppleBundleId: ${tool.desktopAppleBundleId}`);
+                        }
 
-                          // Now check and start desktop streaming with enriched metadata
-                          if (isDesktopToolEvent(eventPayload.data)) {
-                            console.log('✅ [Desktop Stream] Starting desktop stream for tool_start event');
-                            void startDesktopStream(eventPayload.data);
-                          }
-                        } else {
-                          // No desktopApp, check anyway for other desktop tools (e.g., terminal)
-                          if (isDesktopToolEvent(eventPayload.data)) {
-                            console.log('✅ [Desktop Stream] Starting desktop stream for tool_start event');
-                            void startDesktopStream(eventPayload.data);
-                          }
+                        // Now check after enrichment is complete
+                        if (isDesktopToolEvent(eventPayload.data)) {
+                          console.log('✅ [Desktop Stream] Starting desktop stream for tool_start event');
+                          void startDesktopStream(eventPayload.data);
                         }
                       } catch (error) {
                         console.warn('⚠️  [Desktop Stream] Failed to enrich tool metadata:', error);
@@ -920,8 +918,8 @@ export function createProviderInvocationRouter(
                       }
                     })();
                   } else if (isDesktopToolEvent(eventPayload.data)) {
-                    // Already has desktopApp or no toolsProviderService - check immediately
-                    console.log('✅ [Desktop Stream] Starting desktop stream for tool_start event');
+                    // Already has desktopAppleBundleId or no toolsProviderService - check immediately
+                    console.log('✅ [Desktop Stream] Starting desktop stream for tool_start event (metadata already present)');
                     void startDesktopStream(eventPayload.data);
                   }
                 } else if (eventType === 'tool_error' && isDesktopToolEvent(eventPayload?.data)) {
@@ -929,9 +927,8 @@ export function createProviderInvocationRouter(
                 } else if (eventType === 'error') {
                   void stopDesktopStream('error');
                 } else if (eventType === 'complete') {
-                  if (!autoStartDesktopStream) {
-                    void stopDesktopStream('complete');
-                  }
+                  // Session complete - stop all desktop streams
+                  void stopDesktopStream('complete');
                 }
               }
             } catch (writeError) {
@@ -1043,44 +1040,89 @@ export function createProviderInvocationRouter(
             }
             if (activeDesktopStreams.has(actualSessionId)) {
               console.log(
-                '⚠️ [startDesktopStream] Already has active stream for session:',
-                actualSessionId
+                '♻️ [startDesktopStream] Reusing existing desktop stream for session:',
+                actualSessionId,
+                '- New tool:',
+                toolEventData?.toolName
               );
               return;
             }
 
             const toolName = toolEventData?.toolName ?? null;
-            const appName = extractAppNameFromTool(toolEventData);
+            const bundleId = extractAppNameFromTool(toolEventData); // Note: returns bundle ID despite function name
             console.log(
-              `🎬 [startDesktopStream] Extracted - toolName: ${toolName}, appName: ${appName}`
+              `🎬 [startDesktopStream] Extracted - toolName: ${toolName}, bundleId: ${bundleId}`
             );
 
             activeDesktopStreams.set(actualSessionId, {
               stop: async () => {},
               toolName,
-              appName,
+              appBundleId: bundleId,
             });
 
             try {
               // Open the application in the background (non-intrusive)
-              if (appName) {
-                await desktopCapturerService.openApplication(appName);
+              if (bundleId) {
+                console.log(`📱 [ProviderInvocationRouter] Opening application: ${bundleId}`);
+                await desktopCapturerService.openApplication(bundleId);
                 // Don't focus - keep it in background to avoid interrupting the user
               }
 
-              // Get the window for the application
-              const window = appName
-                ? await desktopCapturerService.getWindowByAppName(appName)
+              // Get the window for the application, with retries
+              console.log(`🔍 [ProviderInvocationRouter] Looking for window for bundle ID: ${bundleId}`);
+              let window = bundleId
+                ? await desktopCapturerService.getWindowByBundleId(bundleId)
                 : null;
 
+              // Retry up to 3 times with 1 second delays if window not found
+              // Some apps need extra time to create their first window
+              if (!window && bundleId) {
+                for (let attempt = 1; attempt <= 3; attempt++) {
+                  console.log(`🔄 [ProviderInvocationRouter] Retry ${attempt}/3: Looking for ${bundleId} window...`);
+                  await new Promise(resolve => setTimeout(resolve, 1000));
+                  window = await desktopCapturerService.getWindowByBundleId(bundleId);
+                  if (window) {
+                    console.log(`✅ [ProviderInvocationRouter] Found window on retry ${attempt}`);
+                    break;
+                  }
+                }
+              }
+
               if (!window) {
-                console.warn(`⚠️ [ProviderInvocationRouter] No window found for app: ${appName}`);
+                console.warn(`⚠️ [ProviderInvocationRouter] No window found for bundle ID: ${bundleId}`);
+                console.warn(`💡 [ProviderInvocationRouter] Desktop streaming requires the app to be open or launchable`);
+                console.log(`💡 [ProviderInvocationRouter] Alternatively, open the app (${bundleId}) manually before using tools`);
+
+                // Send error event to UI
+                safeWrite({
+                  type: 'desktop_stream_end',
+                  data: {
+                    sessionId: actualSessionId,
+                    reason: 'window_not_found',
+                    appBundleId: bundleId,
+                    message: `Unable to find window for ${bundleId}. Open the app manually or check if it's installed.`,
+                  },
+                });
+
                 activeDesktopStreams.delete(actualSessionId);
                 return;
               }
 
+              console.log(`✅ [ProviderInvocationRouter] Found window: "${window.name}" (${window.appName}) for bundle ID: ${bundleId}`);
+
+              // Update the desktop_stream_begin with the actual app name now that we found the window
+              safeWrite({
+                type: 'desktop_stream_begin',
+                data: {
+                  sessionId: actualSessionId,
+                  toolName,
+                  appBundleId: bundleId,
+                  appName: window.appName, // Human-readable name like "Mail", "Calendar"
+                },
+              });
+
               console.log(
-                `🎥 [ProviderInvocationRouter] Starting desktop capture for ${appName} (window: ${window.id})`
+                `🎥 [ProviderInvocationRouter] Starting desktop capture for ${window.appName} (${bundleId}, window: ${window.id})`
               );
 
               let frameSequence = 0;
@@ -1121,18 +1163,8 @@ export function createProviderInvocationRouter(
               activeDesktopStreams.set(actualSessionId, {
                 stop: unsubscribe,
                 toolName,
-                appName,
+                appBundleId: bundleId,
                 windowId: window.id,
-              });
-
-              safeWrite({
-                type: 'desktop_stream_begin',
-                data: {
-                  sessionId: actualSessionId,
-                  toolName,
-                  appName,
-                  windowId: window.id,
-                },
               });
             } catch (error) {
               console.warn('⚠️ [ProviderInvocationRouter] Failed to start desktop capture:', error);
@@ -1159,7 +1191,7 @@ export function createProviderInvocationRouter(
               data: {
                 sessionId: actualSessionId,
                 toolName: activeStream.toolName ?? null,
-                appName: activeStream.appName ?? null,
+                appBundleId: activeStream.appBundleId ?? null,
                 reason: reason ?? null,
               },
             });
@@ -1171,12 +1203,12 @@ export function createProviderInvocationRouter(
               return null;
             }
 
-            // Check if desktopApp is explicitly provided in metadata
+            // Check if desktopAppleBundleId is explicitly provided in metadata
             if (
-              toolEventData.metadata?.desktopApp &&
-              typeof toolEventData.metadata.desktopApp === 'string'
+              toolEventData.metadata?.desktopAppleBundleId &&
+              typeof toolEventData.metadata.desktopAppleBundleId === 'string'
             ) {
-              return toolEventData.metadata.desktopApp;
+              return toolEventData.metadata.desktopAppleBundleId;
             }
 
             // Special case: terminal with headed mode (visible terminal)

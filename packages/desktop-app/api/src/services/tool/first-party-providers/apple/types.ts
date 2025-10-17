@@ -7,7 +7,7 @@ export interface AppleScriptContext {
   script: string;
   timeout?: number;
   returnType?: 'string' | 'json' | 'boolean' | 'number';
-  appName?: string; // Name of the app to ensure is running before execution
+  appBundleId?: string; // Bundle ID of the app to ensure is running before execution
 }
 
 /**
@@ -70,8 +70,8 @@ export interface AppleTool {
     properties: Record<string, any>;
     required?: string[];
   };
-  readonly requiredApp: string | undefined; // macOS app name to auto-open, or undefined if none
-  readonly desktopApp: string | undefined; // macOS app name for desktop streaming, or undefined if not a desktop tool
+  readonly requiredAppleBundleId: string | undefined; // macOS app bundle ID to auto-open and for desktop streaming (e.g., "com.apple.Mail"), or undefined if none
+  readonly desktopAppleBundleId: string | undefined; // macOS app bundle ID for desktop streaming (e.g., "com.apple.Mail"), or undefined if not a desktop tool
   readonly autoExecute: boolean; // Whether to auto-execute without user approval (true for read, false for write)
 
   execute(args: any): Promise<CallToolResult>;

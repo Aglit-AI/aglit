@@ -21,13 +21,13 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
     required?: string[];
   };
 
-  // Abstract: Return the macOS app name this tool requires (e.g., "Mail", "Notes")
+  // Abstract: Return the macOS app bundle ID this tool requires (e.g., "com.apple.Mail", "com.apple.Notes")
   // Return undefined if no app needs to be auto-opened
-  abstract get requiredApp(): string | undefined;
+  abstract get requiredAppleBundleId(): string | undefined;
 
-  // Abstract: Return the macOS app name for desktop streaming (e.g., "Calendar", "Mail")
+  // Abstract: Return the macOS app bundle ID for desktop streaming (e.g., "com.apple.iCal", "com.apple.mail")
   // Return undefined if this tool doesn't need desktop streaming
-  abstract get desktopApp(): string | undefined;
+  abstract get desktopAppleBundleId(): string | undefined;
 
   /**
    * Default autoExecute setting - read tools should be true, write tools should override to false
@@ -39,17 +39,17 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
   abstract execute(args: any): Promise<CallToolResult>;
 
   /**
-   * Open an Apple application if it's not already running
+   * Open an Apple application by bundle ID if it's not already running
    */
-  async ensureAppIsRunning(appName: string): Promise<void> {
+  async ensureAppIsRunning(bundleId: string): Promise<void> {
     try {
       // Check if app is already running
-      const isRunning = await this.checkAppRunning(appName);
+      const isRunning = await this.checkAppRunningByBundleId(bundleId);
 
       if (!isRunning) {
-        console.log(`🍎 [${this.name}] Opening ${appName}...`);
-        // Use 'open -a' command which is more reliable for launching apps
-        await execAsync(`open -a "${appName}"`);
+        console.log(`🍎 [${this.name}] Opening ${bundleId}...`);
+        // Use 'open -b' command for bundle IDs
+        await execAsync(`open -b "${bundleId}"`);
 
         // Poll for app to be running (with timeout)
         const maxAttempts = 20; // 10 seconds max
@@ -57,32 +57,32 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
 
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
           await new Promise(resolve => setTimeout(resolve, pollInterval));
-          const isNowRunning = await this.checkAppRunning(appName);
+          const isNowRunning = await this.checkAppRunningByBundleId(bundleId);
 
           if (isNowRunning) {
-            console.log(`🍎 [${this.name}] ${appName} is now running (took ${(attempt + 1) * pollInterval}ms)`);
+            console.log(`🍎 [${this.name}] ${bundleId} is now running (took ${(attempt + 1) * pollInterval}ms)`);
             return;
           }
         }
 
-        console.warn(`⚠️ [${this.name}] ${appName} did not start within timeout period`);
+        console.warn(`⚠️ [${this.name}] ${bundleId} did not start within timeout period`);
       }
     } catch (error) {
-      console.warn(`⚠️ [${this.name}] Could not verify/open ${appName}:`, error);
+      console.warn(`⚠️ [${this.name}] Could not verify/open ${bundleId}:`, error);
       // Don't throw here - let the actual script execution handle the error
     }
   }
 
   /**
-   * Check if an application is currently running
+   * Check if an application is currently running by bundle ID
    */
-  private async checkAppRunning(appName: string): Promise<boolean> {
+  private async checkAppRunningByBundleId(bundleId: string): Promise<boolean> {
     try {
-      const checkScript = `tell application "System Events" to (name of processes) contains "${appName}"`;
-      const { stdout } = await execAsync(`osascript -e ${this.escapeForShell(checkScript)}`);
-      return stdout.trim().toLowerCase() === 'true';
+      // Use active-win if available, otherwise fall back to ps command
+      const { stdout } = await execAsync(`ps aux | grep -i "${bundleId}" | grep -v grep`);
+      return stdout.trim().length > 0;
     } catch (error) {
-      console.warn(`⚠️ Could not check if ${appName} is running:`, error);
+      // grep returns exit code 1 if no matches found, which throws an error
       return false;
     }
   }
@@ -99,8 +99,8 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
       this.validateScriptSecurity(context.script);
 
       // Auto-detect and open the target application if needed
-      if (context.appName) {
-        await this.ensureAppIsRunning(context.appName);
+      if (context.appBundleId) {
+        await this.ensureAppIsRunning(context.appBundleId);
       }
 
       // Execute the script using osascript
