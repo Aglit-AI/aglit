@@ -9,12 +9,12 @@ export abstract class BaseMessageTool extends BaseAppleTool {
     return 'apple';
   }
 
-  get requiredApp(): string | undefined {
-    return 'Messages';
+  get requiredAppleBundleId(): string | undefined {
+    return 'com.apple.MobileSMS';
   }
 
-  get desktopApp(): string | undefined {
-    return 'Messages';
+  get desktopAppleBundleId(): string | undefined {
+    return 'com.apple.MobileSMS';
   }
 
   get categories(): string[] {

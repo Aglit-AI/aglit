@@ -31,12 +31,12 @@ export class PhotosTool extends BaseAppleTool {
     return 'apple';
   }
 
-  get requiredApp(): string | undefined {
+  get requiredAppleBundleId(): string | undefined {
     return "Photos";
   }
 
-  get desktopApp(): string | undefined {
-    return 'Photos';
+  get desktopAppleBundleId(): string | undefined {
+    return 'com.apple.Photos';
   }
 
   get inputSchema() {

@@ -100,12 +100,6 @@ export function Dialog({
   const dialogContent = (
     <div
       className={`fixed inset-0 z-[9999] flex items-center justify-center ${overlayPadding} animate-fade-in-up ${overlayClassName ?? overlayBaseClasses}`}
-      onClick={e => {
-        // Close on backdrop click
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
     >
       {/* Close button floating on backdrop */}
       {showCloseButton && (

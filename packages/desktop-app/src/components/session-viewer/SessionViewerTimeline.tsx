@@ -881,6 +881,19 @@ export function SessionViewerTimeline({
     const pendingMatches =
       pendingToolApproval?.id === execution.id && pendingToolApproval?.status === 'pending';
 
+    // Debug logging for approval controls
+    if (execution.requiresApproval) {
+      console.log('👤 [SessionViewerTimeline] Tool requires approval:', {
+        executionId: execution.id,
+        toolName: execution.toolName,
+        pendingToolApprovalId: pendingToolApproval?.id,
+        pendingToolApprovalStatus: pendingToolApproval?.status,
+        pendingMatches,
+        hasOnApproveTool: Boolean(onApproveTool),
+        hasOnRejectTool: Boolean(onRejectTool),
+      });
+    }
+
     const hasResult = (() => {
       if (isOpenTerminalTool) {
         return false;

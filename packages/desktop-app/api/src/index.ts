@@ -44,6 +44,7 @@ export { AutoUpdaterService } from './services/core/auto-updater-service';
 export { BrowserService } from './services/core/browser-service';
 export { DesktopCapturerService } from './services/core/desktop-capturer-service';
 export { ContainerBackendManager } from './services/core/container-service';
+export { PdfConversionService } from './services/asset/pdf-conversion-service';
 export { SessionManager } from './services/core/session-manager';
 export { TerminalService } from './services/core/terminal-service';
 export { WarmSessionManager } from './services/core/warm-session-manager';

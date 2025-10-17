@@ -44,6 +44,12 @@ async function build() {
       external: [
         'electron',
         'better-sqlite3',
+        'active-win',
+        'get-windows',
+        '@mapbox/node-pre-gyp',
+        'mock-aws-s3',
+        'aws-sdk',
+        'nock',
         'playwright',
         'ws',
         'fluent-ffmpeg'

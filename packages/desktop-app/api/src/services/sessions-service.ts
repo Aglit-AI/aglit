@@ -648,9 +648,8 @@ ${toolsList}
           console.warn(`⚠️  [SessionHistoryService] Failed to parse conversation log line:`, error);
         }
       }
-    } else {
-      console.log(`⚠️  [SessionHistoryService] conversation.jsonl does not exist`);
     }
+    // Note: conversation.jsonl not existing is normal for new/empty sessions - no need to log
 
     if (toolExecutions.length > 0 && messages.length === 0) {
       // Fallback: Reconstruct messages from tool executions

@@ -31,11 +31,11 @@ export class MapsTool extends BaseAppleTool {
     return 'apple';
   }
 
-  get requiredApp(): string | undefined {
+  get requiredAppleBundleId(): string | undefined {
     return "Maps";
   }
 
-  get desktopApp(): string | undefined {
+  get desktopAppleBundleId(): string | undefined {
     return undefined;
   }
 

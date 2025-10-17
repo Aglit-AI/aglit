@@ -123,6 +123,7 @@ import {
   DesktopCapturerService,
   DynamicClientRegistry,
   EvaluationStorageService,
+  PdfConversionService,
   ProviderInvocationService,
   killProviderInvocation,
   OAuthCredentialService,
@@ -669,6 +670,11 @@ async function initializeServices() {
       // Initialize EvaluationStorageService
       const evaluationStorageService = new EvaluationStorageService(storageManager);
       container.registerInstance('EvaluationStorageService', evaluationStorageService);
+
+      // Initialize PdfConversionService
+      const pdfConversionService = new PdfConversionService();
+      container.registerInstance('PdfConversionService', pdfConversionService);
+      console.log('✅ PdfConversionService initialized and registered');
       console.log('✅ Evaluation storage service initialized');
 
       // Initialize RSA service for secure remote access (needed by OAuthCredentialService)

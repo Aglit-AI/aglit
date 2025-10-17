@@ -31,12 +31,12 @@ export class CompleteReminderTool extends BaseAppleTool {
     return 'apple';
   }
 
-  get requiredApp(): string | undefined {
+  get requiredAppleBundleId(): string | undefined {
     return "Reminders";
   }
 
-  get desktopApp(): string | undefined {
-    return 'Reminders';
+  get desktopAppleBundleId(): string | undefined {
+    return 'com.apple.reminders';
   }
 
   get autoExecute(): boolean {
