@@ -242,7 +242,41 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             lastActivity: Date.now(),
           };
 
-          return { activeSessions: next, liveStreams: state.liveStreams };
+          // Clear streams that are still in "Connecting..." state (placeholder-only)
+          // but keep streams that have received actual content
+          const nextStreams = { ...state.liveStreams };
+          const sessionStreams = nextStreams[sessionId];
+          if (sessionStreams) {
+            const updatedStreams: SessionLiveStreamMap = {};
+            let hasActiveStreams = false;
+
+            Object.entries(sessionStreams).forEach(([streamId, stream]) => {
+              // Keep stream if it has actual content (not just placeholder text)
+              const isPlaceholder =
+                stream.media.kind === 'text' &&
+                (stream.media.text?.includes('Connecting to') ||
+                 stream.media.text?.includes('Waiting for live content'));
+
+              if (!isPlaceholder) {
+                updatedStreams[streamId] = stream;
+                hasActiveStreams = true;
+              } else {
+                console.log('📡 [SessionStreamingStore] Clearing placeholder stream on completion', {
+                  sessionId,
+                  streamId,
+                  title: stream.title,
+                });
+              }
+            });
+
+            if (hasActiveStreams) {
+              nextStreams[sessionId] = updatedStreams;
+            } else {
+              delete nextStreams[sessionId];
+            }
+          }
+
+          return { activeSessions: next, liveStreams: nextStreams };
         });
       },
 

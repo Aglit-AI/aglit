@@ -192,6 +192,7 @@ export function SessionDialog(props: SessionDialogProps) {
     examplePhrases,
     streamingOutput,
     pendingToolApproval,
+    approvingToolId,
     liveStreams,
     canSend,
     handleApproveTool,
@@ -749,6 +750,7 @@ export function SessionDialog(props: SessionDialogProps) {
                 pendingToolApproval={pendingToolApproval}
                 onApproveTool={toolId => handleApproveTool(toolId)}
                 onRejectTool={toolId => handleRejectTool(toolId)}
+                approvingToolId={approvingToolId}
                 formatTimestamp={formatTimestamp}
                 isStreaming={loading}
                 agentName={resolvedAgentName}

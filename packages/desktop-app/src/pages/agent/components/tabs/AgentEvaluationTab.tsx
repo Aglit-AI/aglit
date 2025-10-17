@@ -1321,7 +1321,6 @@ export function AgentEvaluation({
             (selectedSession.metadata?.provider as 'claude' | 'codex' | undefined) ?? 'claude'
           }
           initialSession={selectedSession}
-          shouldPrefillInitialMessage={false}
           allowSessionActions={false}
         />
       ) : null}
@@ -1339,7 +1338,6 @@ export function AgentEvaluation({
           initialMessage={TRY_AGAIN_MESSAGE}
           autoLaunch
           initialSession={retryInitialSession}
-          shouldPrefillInitialMessage={false}
         />
       )}
       {runEvaluationsDialog?.isOpen ? (
@@ -1351,7 +1349,6 @@ export function AgentEvaluation({
           provider={runEvaluationsDialog.provider}
           initialMessage={runEvaluationsDialog.prompt}
           autoLaunch
-          shouldPrefillInitialMessage={true}
           messagePlaceholder="Running automated evaluations for this agent."
         />
       ) : null}

@@ -1079,7 +1079,6 @@ export function ContainersPage() {
         agentId={CONTAINER_PROFILE_BUILDER_AGENT_ID}
         provider={enhanceSessionProvider}
         initialMessage={enhanceSessionInitialMessage}
-        shouldPrefillInitialMessage={false}
         messagePlaceholder="Describe the command or filesystem policy changes you want for this container profile."
         initialSession={enhanceSessionInitialSession}
       />

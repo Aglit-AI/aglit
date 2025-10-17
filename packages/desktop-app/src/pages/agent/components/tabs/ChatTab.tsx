@@ -1012,7 +1012,6 @@ function ChatTab({ item }: ChatTabProps) {
           provider="claude"
           initialMessage={chatBuilderPrompt || undefined}
           autoLaunch={false}
-          shouldPrefillInitialMessage={false}
           inlineModeOverride
           streamPreferencesOverride={{
             browser: chatPreferences.showBrowserStream,
