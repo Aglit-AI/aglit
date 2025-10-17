@@ -982,9 +982,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       ? (incomingTool.outputSchema as ExtendedJSONSchema)
       : undefined;
 
-    const desktopApp = typeof incomingTool.desktopApp === 'string'
-      ? incomingTool.desktopApp.trim()
-      : (existing?.tool.desktopApp || '');
+    const desktopAppleBundleId = typeof incomingTool.desktopAppleBundleId === 'string'
+      ? incomingTool.desktopAppleBundleId.trim()
+      : (existing?.tool.desktopAppleBundleId || '');
 
     const tool: StoredToolDefinition = {
       id: existing?.tool.id || incomingTool.id || '',
@@ -997,9 +997,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       type,
     };
 
-    // Add desktopApp if provided
-    if (desktopApp) {
-      tool.desktopApp = desktopApp;
+    // Add desktopAppleBundleId if provided
+    if (desktopAppleBundleId) {
+      tool.desktopAppleBundleId = desktopAppleBundleId;
     }
 
     const testCases = Array.isArray(payload?.testCases) ? payload.testCases : [];

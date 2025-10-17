@@ -43,10 +43,10 @@ export function SessionDialogHeader({
             <img
               src={avatarSrc}
               alt={agentDisplayName}
-              className="h-12 w-12 rounded-2xl border border-slate-500/30 object-cover shadow-[0_0_35px_rgba(14,165,233,0.25)]"
+              className="h-12 w-12 flex-shrink-0 rounded-2xl border border-slate-500/30 object-cover shadow-[0_0_35px_rgba(14,165,233,0.25)]"
             />
           ) : (
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-sky-400/40 bg-sky-500/15 text-sky-200">
+            <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-2xl border border-sky-400/40 bg-sky-500/15 text-sky-200">
               <Bot className="h-5 w-5" />
             </div>
           )}

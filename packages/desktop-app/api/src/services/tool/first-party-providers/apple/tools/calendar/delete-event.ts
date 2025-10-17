@@ -30,12 +30,12 @@ export class DeleteCalendarEventTool extends BaseAppleTool {
     return 'apple';
   }
 
-  get requiredApp(): string | undefined {
+  get requiredAppleBundleId(): string | undefined {
     return "Calendar";
   }
 
-  get desktopApp(): string | undefined {
-    return 'Calendar';
+  get desktopAppleBundleId(): string | undefined {
+    return 'com.apple.iCal';
   }
 
   get autoExecute(): boolean {

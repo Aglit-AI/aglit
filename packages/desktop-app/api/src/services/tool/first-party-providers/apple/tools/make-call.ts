@@ -31,11 +31,11 @@ export class MakeCallTool extends BaseAppleTool {
     return 'apple';
   }
 
-  get requiredApp(): string | undefined {
+  get requiredAppleBundleId(): string | undefined {
     return undefined;
   }
 
-  get desktopApp(): string | undefined {
+  get desktopAppleBundleId(): string | undefined {
     return undefined;
   }
 

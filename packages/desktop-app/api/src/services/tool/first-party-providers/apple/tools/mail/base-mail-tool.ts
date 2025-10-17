@@ -32,12 +32,12 @@ export abstract class BaseMailTool extends BaseAppleTool {
     return 'apple';
   }
 
-  get requiredApp(): string | undefined {
-    return 'Mail';
+  get requiredAppleBundleId(): string | undefined {
+    return 'com.apple.mail';
   }
 
-  get desktopApp(): string | undefined {
-    return 'Mail';
+  get desktopAppleBundleId(): string | undefined {
+    return 'com.apple.mail';
   }
 
   get categories(): string[] {

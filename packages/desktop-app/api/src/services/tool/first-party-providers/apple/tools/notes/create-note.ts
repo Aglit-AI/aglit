@@ -31,12 +31,12 @@ export class CreateNoteTool extends BaseAppleTool {
     return 'apple';
   }
 
-  get requiredApp(): string | undefined {
+  get requiredAppleBundleId(): string | undefined {
     return "Notes";
   }
 
-  get desktopApp(): string | undefined {
-    return 'Notes';
+  get desktopAppleBundleId(): string | undefined {
+    return 'com.apple.Notes';
   }
 
   get autoExecute(): boolean {

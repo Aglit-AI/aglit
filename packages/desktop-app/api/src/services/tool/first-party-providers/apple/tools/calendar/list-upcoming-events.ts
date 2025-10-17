@@ -52,12 +52,12 @@ export class ListUpcomingEventsTool extends BaseAppleTool {
     return 'apple';
   }
 
-  get requiredApp(): string | undefined {
-    return 'Calendar';
+  get requiredAppleBundleId(): string | undefined {
+    return 'com.apple.iCal';
   }
 
-  get desktopApp(): string | undefined {
-    return 'Calendar';
+  get desktopAppleBundleId(): string | undefined {
+    return 'com.apple.iCal';
   }
 
   get inputSchema() {
