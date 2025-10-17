@@ -8,6 +8,7 @@ import { SessionsService } from '../services/sessions-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { ApiKeyOAuthProvider } from '../services/auth/api-key-oauth-provider';
 import { AgentManagementService } from '../services/agent/agent-management-service';
+import { ToolApprovalService } from '../services/agent/pending-approval-registry';
 import { EvaluationStorageService } from '../services/agent/evaluation-storage-service';
 import { PdfConversionService } from '../services/asset/pdf-conversion-service';
 import { OAuthManager } from '../services/tool/auth/oauth-manager';
@@ -140,7 +141,10 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
       const oauthCredentialService = container.resolve(OAuthCredentialService);
       registerSingleton('OAuthCredentialService', oauthCredentialService);
 
-      const agentManagementService = new AgentManagementService(null as any, storageManager);
+      const toolApprovalService = new ToolApprovalService(storageManager);
+      registerSingleton('ToolApprovalService', toolApprovalService);
+
+      const agentManagementService = new AgentManagementService(null as any, storageManager, toolApprovalService);
       await agentManagementService.initializeAsync();
       registerSingleton('AgentManagementService', agentManagementService);
 

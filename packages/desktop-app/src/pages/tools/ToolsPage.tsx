@@ -1956,7 +1956,6 @@ export function ToolsPage() {
         agentId={TOOL_BUILDER_AGENT_ID}
         provider={enhanceSessionProvider}
         initialMessage={enhanceSessionInitialMessage}
-        shouldPrefillInitialMessage={false}
         messagePlaceholder="help me point the electron path to my project, or give it access to the browser tools, and etc."
         initialSession={enhanceSessionInitialSession}
       />

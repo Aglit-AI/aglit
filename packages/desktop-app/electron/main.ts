@@ -151,6 +151,10 @@ import {
 // RSA services
 import { RSAKeyManagerService } from '../api/src';
 
+// Tool approval service
+import { ToolApprovalService } from '../api/src/services/agent/pending-approval-registry';
+import { AgentManagementService } from '../api/src/services/agent/agent-management-service';
+
 // Load environment variables from project root
 // Find project root by looking for package.json
 let currentDir = __dirname;
@@ -652,8 +656,14 @@ async function initializeServices() {
       container.registerInstance('BrowserProvider', browserProvider);
       console.log('✅ Browser provider initialized and registered');
 
+      // Initialize ToolApprovalService (needed by AgentManagementService)
+      const toolApprovalService = new ToolApprovalService(storageManager);
+      container.registerInstance('ToolApprovalService', toolApprovalService);
+      container.registerInstance(ToolApprovalService, toolApprovalService);
+      console.log('✅ Tool approval service initialized');
+
       // Initialize AgentManagementService first (needed by tool providers)
-      const agentManagementService = new AgentManagementService(null as any, storageManager);
+      const agentManagementService = new AgentManagementService(null as any, storageManager, toolApprovalService);
       await agentManagementService.initializeAsync();
       container.registerInstance('AgentManagementService', agentManagementService);
       container.registerInstance(AgentManagementService, agentManagementService);

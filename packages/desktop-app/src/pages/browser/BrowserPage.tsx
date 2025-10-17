@@ -973,7 +973,6 @@ export function BrowserPage() {
         agentId={BROWSER_PROFILE_BUILDER_AGENT_ID}
         provider={enhanceSessionProvider}
         initialMessage={enhanceSessionInitialMessage}
-        shouldPrefillInitialMessage={false}
         messagePlaceholder="Describe how to adjust this browser profile (e.g., tighten allowed origins or duplicate it for staging)."
         initialSession={enhanceSessionInitialSession}
       />

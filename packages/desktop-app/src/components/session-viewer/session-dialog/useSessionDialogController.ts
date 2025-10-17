@@ -623,6 +623,7 @@ export type SessionDialogController = {
   streamingOutput: string;
   errorBanner: string | null;
   pendingToolApproval: SessionPausedAction | null;
+  approvingToolId: string | null;
   liveStreams: LiveStreamEntry[];
   hasMessages: boolean;
   canSend: boolean;
@@ -647,14 +648,15 @@ export function useSessionDialogController({
   autoLaunch = false,
   onAutoLaunchComplete,
   initialSession = null,
-  shouldPrefillInitialMessage = true,
   streamPreferencesOverride,
   agentConfigOverride = null,
   hideToolEvents = false,
   sessionApiConfig,
 }: ControllerConfig): SessionDialogController {
+  // For autoLaunch, don't prefill the input (user doesn't need to see it)
+  // For manual launches, prefill by default
   const [message, setMessage] = useState(() =>
-    shouldPrefillInitialMessage ? (initialMessage ?? '') : ''
+    autoLaunch ? '' : (initialMessage ?? '')
   );
   const [loading, setLoading] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(initialSession?.id ?? null);
@@ -664,6 +666,7 @@ export function useSessionDialogController({
   const [streamingOutput, setStreamingOutput] = useState('');
   const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [approvingToolId, setApprovingToolId] = useState<string | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const initialMessageRef = useRef(initialMessage || '');
@@ -672,6 +675,7 @@ export function useSessionDialogController({
   const streamCleanupRef = useRef<(() => void) | null>(null);
   const hydratedSessionsRef = useRef<Set<string>>(new Set());
   const activeStreamIdRef = useRef<string | null>(null);
+  const approvalTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   const { info, error: showError } = useToast();
   const markSessionActive = useSessionStreamingStore(state => state.markActive);
@@ -881,6 +885,17 @@ export function useSessionDialogController({
 
   useEffect(() => {
     if (!isOpen) {
+      // Clean up live streams for the current session
+      const currentSessionId = sessionId || initialSession?.id;
+      if (currentSessionId) {
+        // Remove streams from store to prevent stale UI
+        updateLiveStream(currentSessionId, null);
+
+        console.log('🧹 [SessionDialogController] Cleared live streams for closed dialog:', {
+          sessionId: currentSessionId,
+        });
+      }
+
       setCurrentSession(initialSession ? dedupeSessionToolExecutions(initialSession) : null);
       setSessionId(initialSession?.id ?? null);
       setStreamingOutput('');
@@ -949,6 +964,28 @@ export function useSessionDialogController({
     sessionId,
   ]);
 
+  // Update streaming store title when session is hydrated
+  useEffect(() => {
+    if (!isOpen || !currentSession?.id || !currentSession?.title) {
+      return;
+    }
+    const targetSessionId = currentSession.id;
+    const title = currentSession.title;
+
+    // Only update if the session is currently active in the streaming store
+    const activeSessions = useSessionStreamingStore.getState().activeSessions;
+    if (activeSessions[targetSessionId]) {
+      console.log('📝 [SessionDialogController] Updating session title in streaming store:', {
+        sessionId: targetSessionId,
+        title,
+      });
+      markSessionActive(targetSessionId, {
+        title,
+        lastActivity: Date.now(),
+      });
+    }
+  }, [isOpen, currentSession?.id, currentSession?.title, markSessionActive]);
+
   const resetAndClose = useCallback(() => {
     if (loading && abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -969,6 +1006,7 @@ export function useSessionDialogController({
     async (toolExecutionId: string) => {
       if (!pendingToolApproval) return;
       try {
+        setApprovingToolId(toolExecutionId);
         setPendingToolApproval(prev =>
           prev && prev.id === toolExecutionId ? { ...prev, status: 'approved' } : prev
         );
@@ -980,7 +1018,22 @@ export function useSessionDialogController({
           method: 'POST',
           path,
         });
-        setPendingToolApproval(null);
+        // Don't clear pendingToolApproval here - wait for paused_action_resolved event
+        // setPendingToolApproval(null);
+        // setApprovingToolId(null);
+
+        // Set a timeout to clear the approving state if no event is received
+        // This handles cases where the event fails to arrive (network issues, backend errors, etc.)
+        if (approvalTimeoutRef.current) {
+          clearTimeout(approvalTimeoutRef.current);
+        }
+        approvalTimeoutRef.current = setTimeout(() => {
+          console.warn('⚠️ [SessionDialogController] Approval timeout - no paused_action_resolved event received');
+          setApprovingToolId(null);
+          setPendingToolApproval(null);
+          showError('Tool execution timed out. The approval may have been processed but no response was received.');
+        }, 60000); // 60 second timeout
+
         info('Tool approved. Waiting for results…');
       } catch (error) {
         console.error('❌ Failed to approve tool', error);
@@ -988,6 +1041,11 @@ export function useSessionDialogController({
         setPendingToolApproval(prev =>
           prev && prev.id === toolExecutionId ? { ...prev, status: 'pending' } : prev
         );
+        setApprovingToolId(null);
+        if (approvalTimeoutRef.current) {
+          clearTimeout(approvalTimeoutRef.current);
+          approvalTimeoutRef.current = null;
+        }
       }
     },
     [agentId, info, pendingToolApproval, resolveApproveToolPath, showError]
@@ -1145,13 +1203,34 @@ export function useSessionDialogController({
         const streamId = getDesktopStreamId(trackedSessionId);
         const storeState = useSessionStreamingStore.getState();
         const existing = storeState.liveStreams[trackedSessionId]?.[streamId];
-        if (existing) {
-          updateLiveStream(trackedSessionId, {
-            ...existing,
-            updatedAt: Date.now(),
-            status: 'ended',
-          });
-        }
+
+        // Extract error/reason information from event data
+        const eventData = event.data as Record<string, unknown> | undefined;
+        const reason = typeof eventData?.reason === 'string' ? eventData.reason : null;
+        const message = typeof eventData?.message === 'string' ? eventData.message : null;
+        const appName = typeof eventData?.appName === 'string' ? eventData.appName : null;
+
+        // Determine final message and status
+        const isError = reason === 'window_not_found' || reason === 'error';
+        const finalMessage = message || (isError ? 'Stream ended with error' : 'Stream ended');
+        const label = appName || (existing?.toolName) || DESKTOP_STREAM_DEFAULT_LABEL;
+
+        // Always update stream, even if no frames were sent
+        updateLiveStream(trackedSessionId, {
+          streamId,
+          title: label,
+          media: {
+            kind: 'text',
+            text: finalMessage,
+            label,
+            format: 'plain',
+          },
+          toolName: label,
+          streamType: 'desktop',
+          updatedAt: Date.now(),
+          status: isError ? 'error' : 'ended',
+        });
+
         markSessionActive(trackedSessionId, { streamId: null, lastActivity: Date.now() });
         return;
       }
@@ -1244,12 +1323,12 @@ export function useSessionDialogController({
                 ...(toolExecutions[index].metadata ?? {}),
                 ...((toolData.metadata as Record<string, unknown>) ?? {}),
               },
+              // Don't automatically change approvalStatus to 'approved' here
+              // Wait for paused_action_resolved event to update approval status
               approvalStatus:
                 phase === 'error'
                   ? 'rejected'
-                  : toolExecutions[index].approvalStatus === 'pending'
-                    ? 'approved'
-                    : toolExecutions[index].approvalStatus,
+                  : toolExecutions[index].approvalStatus,
             };
           }
           return {
@@ -1283,12 +1362,80 @@ export function useSessionDialogController({
       }
 
       if (event.type === 'paused_action_resolved') {
+        // Clear the approval timeout since we received the event
+        if (approvalTimeoutRef.current) {
+          clearTimeout(approvalTimeoutRef.current);
+          approvalTimeoutRef.current = null;
+        }
+
+        // Update tool execution approval status based on resolution
+        if (event.data && typeof event.data === 'object') {
+          const resolvedAction = event.data as SessionPausedAction;
+          const toolExecutionId = resolvedAction.id;
+          const resolvedStatus = resolvedAction.status; // 'approved' or 'rejected'
+
+          console.log('✅ [SessionDialogController] Updating tool execution approval status:', {
+            toolExecutionId,
+            resolvedStatus,
+          });
+
+          updateSessionMessages(prev => {
+            if (!prev) return prev;
+            const toolExecutions = prev.toolExecutions ? [...prev.toolExecutions] : [];
+
+            // Find the tool execution by matching the ID
+            // The tool execution ID might be the full ID or just the UUID part
+            const index = toolExecutions.findIndex(tool => {
+              if (!tool.id) return false;
+              // Match either the full ID or check if the tool ID ends with the execution ID
+              return tool.id === toolExecutionId || tool.id.endsWith(toolExecutionId);
+            });
+
+            if (index >= 0) {
+              toolExecutions[index] = {
+                ...toolExecutions[index],
+                approvalStatus: resolvedStatus,
+              };
+              console.log('✅ [SessionDialogController] Updated tool execution:', {
+                id: toolExecutions[index].id,
+                approvalStatus: toolExecutions[index].approvalStatus,
+              });
+            } else {
+              console.warn('⚠️ [SessionDialogController] Could not find tool execution to update:', {
+                toolExecutionId,
+                availableIds: toolExecutions.map(t => t.id),
+              });
+            }
+
+            return {
+              ...prev,
+              toolExecutions,
+              lastActivity: new Date(),
+            };
+          });
+        }
+
         setPendingToolApproval(null);
+        setApprovingToolId(null);
         markSessionActive(trackedSessionId, {
           hasPendingApproval: false,
           pausedAction: null,
           lastActivity: Date.now(),
         });
+        return;
+      }
+
+      if (event.type === 'session_paused') {
+        // Session has been paused for approval - keep it active but don't close connection
+        console.log('⏸️ [SessionDialogController] Session paused for approval:', {
+          sessionId: trackedSessionId,
+          pendingApprovals: event.pendingApprovals,
+        });
+        markSessionActive(trackedSessionId, {
+          hasPendingApproval: true,
+          lastActivity: Date.now(),
+        });
+        // Don't call markSessionComplete - keep session active for approval workflow
         return;
       }
 
@@ -1526,10 +1673,26 @@ export function useSessionDialogController({
           onEvent: processEventWrapper,
         });
         await hydrateSession(resolvedSessionId, { force: true });
-        markSessionComplete(resolvedSessionId);
+
+        // Only mark complete if there's no pending approval
+        const activeSessions = useSessionStreamingStore.getState().activeSessions;
+        const sessionHasPendingApproval = activeSessions[resolvedSessionId]?.hasPendingApproval;
+        if (!sessionHasPendingApproval) {
+          markSessionComplete(resolvedSessionId);
+        } else {
+          console.log('⏸️ [SessionDialogController] Session has pending approval, keeping active:', {
+            sessionId: resolvedSessionId,
+          });
+        }
       } catch (error) {
         handleError(error);
-        markSessionComplete(resolvedSessionId);
+
+        // Only mark complete if there's no pending approval
+        const activeSessions = useSessionStreamingStore.getState().activeSessions;
+        const sessionHasPendingApproval = activeSessions[resolvedSessionId]?.hasPendingApproval;
+        if (!sessionHasPendingApproval) {
+          markSessionComplete(resolvedSessionId);
+        }
       } finally {
         cleanUp();
       }
@@ -1665,6 +1828,7 @@ export function useSessionDialogController({
     streamingOutput,
     errorBanner,
     pendingToolApproval,
+    approvingToolId,
     liveStreams,
     hasMessages,
     canSend,

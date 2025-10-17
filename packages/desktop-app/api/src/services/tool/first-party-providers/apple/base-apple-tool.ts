@@ -43,33 +43,80 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
    */
   async ensureAppIsRunning(bundleId: string): Promise<void> {
     try {
+      console.log(`🔍 [${this.name}] Checking if ${bundleId} is running...`);
+
       // Check if app is already running
       const isRunning = await this.checkAppRunningByBundleId(bundleId);
+      console.log(`📊 [${this.name}] App running status: ${isRunning ? 'RUNNING' : 'NOT RUNNING'}`);
 
       if (!isRunning) {
-        console.log(`🍎 [${this.name}] Opening ${bundleId}...`);
-        // Use 'open -b' command for bundle IDs
-        await execAsync(`open -b "${bundleId}"`);
+        console.log(`🚀 [${this.name}] Opening ${bundleId}...`);
+        const openStartTime = Date.now();
+
+        try {
+          // Use 'open -b' command for bundle IDs
+          const { stderr } = await execAsync(`open -b "${bundleId}"`);
+          const openTime = Date.now() - openStartTime;
+          console.log(`⏱️ [${this.name}] 'open' command completed in ${openTime}ms`);
+
+          // Check for errors in stderr (app not found, etc.)
+          if (stderr && stderr.trim()) {
+            const stderrLower = stderr.toLowerCase();
+            if (stderrLower.includes('unable to find application') ||
+                stderrLower.includes('does not exist') ||
+                stderrLower.includes('no such file')) {
+              console.error(`❌ [${this.name}] Application not found: ${bundleId}`);
+              throw new Error(`The application "${bundleId}" is not installed or could not be found on this system. Please install the application or check if it has been removed.`);
+            }
+            console.warn(`⚠️ [${this.name}] Warning from 'open' command:`, stderr);
+          }
+        } catch (openError: any) {
+          // Check if this is an "app not found" error
+          const errorMsg = openError.message || String(openError);
+          if (errorMsg.toLowerCase().includes('unable to find application') ||
+              errorMsg.toLowerCase().includes('does not exist') ||
+              errorMsg.toLowerCase().includes('no such file')) {
+            console.error(`❌ [${this.name}] Application not found: ${bundleId}`);
+            throw new Error(`The application "${bundleId}" is not installed or could not be found on this system. Please install the application or check if it has been removed.`);
+          }
+          // Re-throw other errors
+          throw openError;
+        }
 
         // Poll for app to be running (with timeout)
         const maxAttempts = 20; // 10 seconds max
         const pollInterval = 500; // Check every 500ms
+        console.log(`⏳ [${this.name}] Polling for app startup (max ${maxAttempts * pollInterval}ms)...`);
 
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
           await new Promise(resolve => setTimeout(resolve, pollInterval));
           const isNowRunning = await this.checkAppRunningByBundleId(bundleId);
 
+          console.log(`🔄 [${this.name}] Poll attempt ${attempt + 1}/${maxAttempts}: ${isNowRunning ? 'RUNNING' : 'not running'}`);
+
           if (isNowRunning) {
-            console.log(`🍎 [${this.name}] ${bundleId} is now running (took ${(attempt + 1) * pollInterval}ms)`);
+            console.log(`✅ [${this.name}] ${bundleId} is now running (took ${(attempt + 1) * pollInterval}ms)`);
             return;
           }
         }
 
-        console.warn(`⚠️ [${this.name}] ${bundleId} did not start within timeout period`);
+        console.warn(`⚠️ [${this.name}] ${bundleId} did not start within ${maxAttempts * pollInterval}ms timeout period`);
+        // Note: We don't throw here because the app might be starting but not fully initialized
+        // The actual AppleScript execution will fail with a clearer error if the app isn't ready
+      } else {
+        console.log(`✅ [${this.name}] ${bundleId} is already running, no need to start`);
       }
     } catch (error) {
-      console.warn(`⚠️ [${this.name}] Could not verify/open ${bundleId}:`, error);
-      // Don't throw here - let the actual script execution handle the error
+      console.error(`❌ [${this.name}] Error while ensuring app is running:`, {
+        bundleId,
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+      });
+      // Re-throw if it's an "app not found" error so the user gets clear feedback
+      if (error instanceof Error && error.message.includes('not installed or could not be found')) {
+        throw error;
+      }
+      // Don't throw for other errors - let the actual script execution handle them
     }
   }
 
@@ -94,29 +141,45 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
     const startTime = Date.now();
     const timeout = context.timeout ?? EXECUTION_TIMEOUTS.GENERIC_SCRIPT;
 
+    console.log(`🍎 [${this.name}] Starting Apple Script execution:`, {
+      scriptLength: context.script.length,
+      timeout,
+      appBundleId: context.appBundleId,
+      returnType: context.returnType,
+      timestamp: new Date().toISOString(),
+    });
+
     try {
       // Basic security validation
+      console.log(`🔒 [${this.name}] Validating script security...`);
       this.validateScriptSecurity(context.script);
+      console.log(`✅ [${this.name}] Script security validation passed`);
 
       // Auto-detect and open the target application if needed
       if (context.appBundleId) {
+        console.log(`📱 [${this.name}] Checking if app is running: ${context.appBundleId}`);
         await this.ensureAppIsRunning(context.appBundleId);
       }
 
       // Execute the script using osascript
       const command = `osascript -e ${this.escapeForShell(context.script)}`;
+      console.log(`⚙️ [${this.name}] Executing osascript with timeout ${timeout}ms...`);
+      console.log(`📝 [${this.name}] Script content (first 200 chars):`, context.script.substring(0, 200));
 
       const executionPromise = execAsync(command);
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => {
+          console.error(`⏱️ [${this.name}] Script execution timed out after ${timeout}ms`);
+          reject(new Error(ERROR_MESSAGES.TIMEOUT));
+        }, timeout)
+      );
+
       const { stdout, stderr } = timeout > 0
-        ? await Promise.race([
-            executionPromise,
-            new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error(ERROR_MESSAGES.TIMEOUT)), timeout)
-            )
-          ])
+        ? await Promise.race([executionPromise, timeoutPromise])
         : await executionPromise;
 
       const executionTime = Date.now() - startTime;
+      console.log(`⏱️ [${this.name}] Script execution completed in ${executionTime}ms`);
 
       if (stderr && stderr.trim()) {
         console.warn(`⚠️ [${this.name}] Apple Script warning:`, stderr);
@@ -124,6 +187,7 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
 
       // Parse result based on expected return type
       const output = this.parseScriptOutput(stdout, context.returnType);
+      console.log(`✅ [${this.name}] Script executed successfully, output length: ${output?.length ?? 0}`);
 
       return {
         success: true,
@@ -135,7 +199,14 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
     } catch (error: any) {
       const executionTime = Date.now() - startTime;
 
-      console.error(`❌ [${this.name}] Apple Script execution failed:`, error);
+      console.error(`❌ [${this.name}] Apple Script execution failed:`, {
+        error: error.message || error,
+        errorCode: error.code,
+        executionTime,
+        timeout,
+        timedOut: error.message === ERROR_MESSAGES.TIMEOUT,
+        timestamp: new Date().toISOString(),
+      });
 
       // Parse Apple Script specific errors
       const errorMessage = this.parseAppleScriptError(error.message || error);
@@ -258,19 +329,31 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
     // Common AppleScript error patterns and user-friendly messages
     const errorPatterns = [
       {
+        pattern: /not installed or could not be found/i,
+        message: error // Pass through our custom "app not found" error message
+      },
+      {
         pattern: /Application isn't running/i,
         message: 'The target application is not running. Please open the application and try again.'
       },
       {
-        pattern: /Can't get application/i,
-        message: 'The target application could not be found or accessed.'
+        pattern: /Can't get application|Application not found/i,
+        message: 'The target application could not be found or accessed. Please ensure the application is installed.'
+      },
+      {
+        pattern: /no list named|Can't get list|doesn't have any lists/i,
+        message: 'The specified list does not exist in the application. Please check the list name or create the list first.'
+      },
+      {
+        pattern: /not set up|not configured|no accounts/i,
+        message: 'The application is not set up or configured. Please open the application and complete the initial setup.'
       },
       {
         pattern: /User canceled/i,
         message: 'Operation was canceled by the user.'
       },
       {
-        pattern: /Permission denied/i,
+        pattern: /Permission denied|not authorized/i,
         message: ERROR_MESSAGES.PERMISSION_DENIED
       },
       {

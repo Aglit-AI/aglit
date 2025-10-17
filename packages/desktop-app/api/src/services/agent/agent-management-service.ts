@@ -27,9 +27,8 @@ import {
 import { ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import {
-  consumePendingApproval,
   PendingApprovalEntry,
-  registerPendingApproval,
+  ToolApprovalService,
   toSessionPausedAction,
 } from './pending-approval-registry';
 
@@ -74,7 +73,8 @@ export class AgentManagementService {
 
   constructor(
     private toolsProviderService: ToolsProviderService | null,
-    @inject('StorageManager') private storageManager: FileStorageManager
+    @inject('StorageManager') private storageManager: FileStorageManager,
+    private toolApprovalService: ToolApprovalService
   ) {
     // Initialize background execution manager
     this.backgroundManager = new BackgroundExecutionManager({
@@ -1338,7 +1338,7 @@ export class AgentManagementService {
             await this.logPendingApproval(agentId, toolName, args, pendingEntry, sessionPath);
           }
 
-          registerPendingApproval(pendingEntry);
+          this.toolApprovalService.registerPendingApproval(pendingEntry);
           const pausedAction = toSessionPausedAction(pendingEntry);
 
           if (requestSessionId) {
@@ -1375,11 +1375,31 @@ export class AgentManagementService {
             }
           );
 
-          // Notify SSE client that execution is paused awaiting approval
+          // Send tool_start event first so the frontend creates a tool execution entry
+          res.write(
+            `data: ${JSON.stringify({
+              type: 'tool_start',
+              data: {
+                id: pendingEntry.toolExecutionId,
+                toolName,
+                arguments: args,
+                timestamp: new Date(pendingEntry.requestedAt),
+                metadata: {
+                  requiresApproval: true,
+                  approvalStatus: 'pending',
+                },
+              },
+            })}\n\n`
+          );
+
+          // Then notify SSE client that execution is paused awaiting approval
+          // Keep connection alive - don't call res.end() so we can continue receiving events
           res.write(
             `data: ${JSON.stringify({ type: 'paused_action_created', data: pausedAction })}\n\n`
           );
-          res.end();
+
+          // Don't end the response - keep SSE connection alive for desktop streams and approval resolution
+          console.log('⏸️ [AgentManagementService] SSE connection kept alive for approval workflow');
           return;
         }
 
@@ -1460,7 +1480,7 @@ export class AgentManagementService {
             await this.logPendingApproval(agentId, toolName, args, pendingEntry, sessionPath);
           }
 
-          registerPendingApproval(pendingEntry);
+          this.toolApprovalService.registerPendingApproval(pendingEntry);
           const pausedAction = toSessionPausedAction(pendingEntry);
 
           if (requestSessionId) {
@@ -1827,7 +1847,7 @@ export class AgentManagementService {
   }
 
   async approvePendingTool(agentId: string, toolExecutionId: string): Promise<CallToolResult> {
-    const entry = consumePendingApproval(toolExecutionId, {
+    const entry = this.toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'approved',
       resolvedAt: new Date().toISOString(),
     });
@@ -1936,7 +1956,7 @@ export class AgentManagementService {
     toolExecutionId: string,
     reason?: string
   ): Promise<void> {
-    const entry = consumePendingApproval(toolExecutionId, {
+    const entry = this.toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'rejected',
       resolvedAt: new Date().toISOString(),
       message: reason,

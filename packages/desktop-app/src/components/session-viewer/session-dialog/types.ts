@@ -50,7 +50,6 @@ export type SessionDialogProps = {
   autoLaunch?: boolean;
   onAutoLaunchComplete?: () => void;
   initialSession?: SessionConversation | null;
-  shouldPrefillInitialMessage?: boolean;
   messagePlaceholder?: string;
   allowSessionActions?: boolean;
   inlineModeOverride?: boolean;

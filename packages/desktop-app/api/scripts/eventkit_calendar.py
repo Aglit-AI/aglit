@@ -20,6 +20,7 @@ try:
         EKAuthorizationStatusNotDetermined,
         EKAuthorizationStatusRestricted,
         EKEntityTypeEvent,
+        EKEntityTypeReminder,
         EKEventStore,
     )
     from Contacts import (  # type: ignore
@@ -107,6 +108,32 @@ def _request_access(store: EKEventStore, timeout: float = 30.0) -> bool:
         finished.set()
 
     store.requestAccessToEntityType_completion_(EKEntityTypeEvent, completion)  # type: ignore[attr-defined]
+
+    waited = 0.0
+    step = 0.05
+    while not finished.is_set() and waited < timeout:
+        time.sleep(step)
+        waited += step
+
+    return result["granted"]
+
+
+def _request_reminders_access(store: EKEventStore, timeout: float = 30.0) -> bool:
+    """Request access to Reminders with the same pattern as calendars"""
+    status = EKEventStore.authorizationStatusForEntityType_(EKEntityTypeReminder)
+    if status == EKAuthorizationStatusAuthorized:
+        return True
+    if status in {EKAuthorizationStatusDenied, EKAuthorizationStatusRestricted}:
+        return False
+
+    finished = threading.Event()
+    result = {"granted": False}
+
+    def completion(granted: bool, error: object) -> None:  # type: ignore[override]
+        result["granted"] = bool(granted)
+        finished.set()
+
+    store.requestAccessToEntityType_completion_(EKEntityTypeReminder, completion)  # type: ignore[attr-defined]
 
     waited = 0.0
     step = 0.05
@@ -354,6 +381,89 @@ def create_event(store: EKEventStore, calendar, title: str, start: _dt.datetime,
     }
 
 
+def create_reminder(store: EKEventStore, list_name: Optional[str], title: str,
+                   due_date: Optional[_dt.datetime] = None, notes: str = "",
+                   priority: int = 0, alarm_minutes: Optional[int] = None) -> Dict[str, object]:
+    """Create a new reminder in the specified list (or default list if None)"""
+    from EventKit import EKReminder, EKAlarm  # type: ignore
+
+    reminder = EKReminder.reminderWithEventStore_(store)
+    reminder.setTitle_(title)
+
+    # Get reminder lists (calendars of type reminder)
+    reminder_lists = store.calendarsForEntityType_(EKEntityTypeReminder)
+
+    # Find the target list
+    target_list = None
+    if list_name:
+        # Search for list by name (case-insensitive)
+        list_name_lower = list_name.lower()
+        for reminder_list in reminder_lists:
+            if str(reminder_list.title()).lower() == list_name_lower:
+                target_list = reminder_list
+                break
+
+        if not target_list:
+            # If exact match not found, try default list
+            default_list = store.defaultCalendarForNewReminders()
+            if default_list:
+                target_list = default_list
+    else:
+        # Use default list
+        target_list = store.defaultCalendarForNewReminders()
+
+    if not target_list:
+        raise RuntimeError("No reminder list available. Please create a list in the Reminders app first.")
+
+    reminder.setCalendar_(target_list)
+
+    if notes:
+        reminder.setNotes_(notes)
+
+    # Set priority (0 = None, 1 = High, 5 = Medium, 9 = Low)
+    if priority in [0, 1, 5, 9]:
+        reminder.setPriority_(priority)
+
+    # Set due date if provided
+    if due_date:
+        try:
+            from Foundation import NSCalendar, NSDateComponents  # type: ignore
+            calendar = NSCalendar.currentCalendar()
+            units = 0x7FFF  # All calendar units
+            due_date_components = calendar.components_fromDate_(units, _datetime_to_nsdate(due_date))
+            reminder.setDueDateComponents_(due_date_components)
+        except Exception as e:
+            print(f"Warning: Could not set due date: {e}", file=sys.stderr)
+
+    # Add alarm if requested
+    if alarm_minutes is not None and alarm_minutes > 0 and due_date is not None:
+        alarm = EKAlarm.alarmWithRelativeOffset_(-alarm_minutes * 60)  # negative for "before"
+        reminder.addAlarm_(alarm)
+
+    # Save the reminder
+    error = None
+    success = store.saveReminder_commit_error_(reminder, True, error)
+
+    if not success:
+        error_msg = str(error) if error else "Unknown error"
+        raise RuntimeError(f"Failed to save reminder: {error_msg}")
+
+    result = {
+        "title": str(reminder.title() or ""),
+        "list": str(target_list.title() or ""),
+        "notes": str(reminder.notes() or ""),
+        "priority": int(reminder.priority()),
+        "completed": bool(reminder.isCompleted()),
+        "reminder_id": str(reminder.calendarItemIdentifier() or "")
+    }
+
+    # Add due date to result if it was set
+    if due_date:
+        result["due_date"] = due_date.isoformat()
+
+    return result
+
+
 def _request_contacts_access(store: CNContactStore, timeout: float = 30.0) -> bool:
     """Request access to Contacts"""
     status = CNContactStore.authorizationStatusForEntityType_(0)  # 0 = CNEntityTypeContacts
@@ -531,6 +641,14 @@ def main() -> int:
     create_parser.add_argument("--notes", default="")
     create_parser.add_argument("--alarm-minutes", type=int)
 
+    reminder_parser = subparsers.add_parser("create-reminder", help="Create a new reminder")
+    reminder_parser.add_argument("--list", dest="list_name", help="Reminder list name (uses default if not specified)")
+    reminder_parser.add_argument("--title", required=True, help="Reminder title")
+    reminder_parser.add_argument("--due-date", dest="due_date", help="Due date (ISO format)")
+    reminder_parser.add_argument("--notes", default="", help="Reminder notes")
+    reminder_parser.add_argument("--priority", type=int, default=0, choices=[0, 1, 5, 9], help="Priority: 0=None, 1=High, 5=Medium, 9=Low")
+    reminder_parser.add_argument("--alarm-minutes", type=int, dest="alarm_minutes", help="Alarm before due date (minutes)")
+
     contacts_parser = subparsers.add_parser("contacts", help="Search contacts")
     contacts_parser.add_argument("--query", help="Search query (name, email, or phone)")
     contacts_parser.add_argument("--limit", type=int, help="Maximum number of results")
@@ -566,12 +684,36 @@ def main() -> int:
         sys.stdout.flush()
         return 0
 
-    # Calendar modes (use EKEventStore)
+    # Reminder or Calendar modes (use EKEventStore)
     store = EKEventStore.alloc().init()
-    if not _request_access(store):
-        raise PermissionError("Calendar access was not granted. Please allow access to Calendar data.")
 
-    if args.mode == "create":
+    # Request appropriate access based on mode
+    if args.mode == "create-reminder":
+        if not _request_reminders_access(store):
+            raise PermissionError("Reminders access was not granted. Please allow access to Reminders data.")
+    else:
+        if not _request_access(store):
+            raise PermissionError("Calendar access was not granted. Please allow access to Calendar data.")
+
+    if args.mode == "create-reminder":
+        # Create reminder mode
+        due_date = parse_datetime(args.due_date, None) if args.due_date else None
+
+        reminder_data = create_reminder(
+            store,
+            args.list_name,
+            args.title,
+            due_date=due_date,
+            notes=args.notes,
+            priority=args.priority,
+            alarm_minutes=args.alarm_minutes
+        )
+
+        result = {
+            "reminder": reminder_data,
+            "list_used": args.list_name if args.list_name else reminder_data.get("list", "default")
+        }
+    elif args.mode == "create":
         # Create event mode
         calendar_filter = [args.calendar] if args.calendar else None
         calendars, missing = _collect_calendars(store, calendar_filter)

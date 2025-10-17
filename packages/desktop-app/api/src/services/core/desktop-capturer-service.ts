@@ -480,9 +480,8 @@ export class DesktopCapturerService {
     session.isCapturing = true;
 
     const captureFrame = async () => {
-      if (!session.isCapturing) {
-        return;
-      }
+      // Capture the current isCapturing state at the start of this frame
+      const shouldCapture = session.isCapturing;
 
       try {
         // Increment frame count
@@ -490,6 +489,11 @@ export class DesktopCapturerService {
 
         // Skip frames based on everyNthFrame setting
         if (session.frameCount % session.everyNthFrame !== 0) {
+          return;
+        }
+
+        // Check if we should still capture this frame (allows in-flight frames to complete)
+        if (!shouldCapture) {
           return;
         }
 
@@ -568,8 +572,8 @@ export class DesktopCapturerService {
     };
 
     // Set up interval for frame capture
-    // With everyNthFrame=2, this gives us ~15 FPS (capture every 66ms, skip every other = 132ms between frames)
-    session.captureInterval = setInterval(captureFrame, 66);
+    // With everyNthFrame=2, this gives us ~1 FPS (capture every 500ms, skip every other = 1000ms between frames)
+    session.captureInterval = setInterval(captureFrame, 500);
     console.log(`▶️  [DesktopCapturerService] Started capture loop for window ${session.windowId}`);
   }
 
