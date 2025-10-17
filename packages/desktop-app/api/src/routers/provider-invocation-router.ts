@@ -9,6 +9,7 @@ import { AgentConfig, PathManager } from '@aglit-ai/types';
 
 import { buildSystemPromptWithAssets } from '../services/agent/agent-asset-utils';
 import { AgentManagementService } from '../services/agent/agent-management-service';
+import { ToolApprovalService } from '../services/agent/pending-approval-registry';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { BrowserService } from '../services/core/browser-service';
 import { DesktopCapturerService } from '../services/core/desktop-capturer-service';
@@ -244,6 +245,7 @@ export interface ProviderInvocationRouterDependencies {
   storageManager?: FileStorageManager;
   browserService?: BrowserService;
   toolsProviderService?: any; // ToolsProviderService
+  toolApprovalService?: ToolApprovalService;
 }
 
 export function createProviderInvocationRouter(
@@ -258,6 +260,8 @@ export function createProviderInvocationRouter(
     deps.providerInvocationService || container.resolve(ProviderInvocationService);
   const storageManager =
     deps.storageManager || container.resolve<FileStorageManager>('StorageManager');
+  const toolApprovalService =
+    deps.toolApprovalService || container.resolve(ToolApprovalService);
   const toolsProviderService = deps.toolsProviderService || (() => {
     try {
       return container.resolve('ToolsProviderService');
@@ -833,10 +837,55 @@ export function createProviderInvocationRouter(
               toolName?: string | null;
               appBundleId?: string | null;
               windowId?: string | null;
+              firstFrameSent?: boolean;
             }
           >();
           let browserStreamAutoStarted = false;
           const desktopStreamAutoStarted = false;
+          let completionDetails: { exitCode: number; duration: number } | null = null;
+
+          // Function to check if all conditions are met to send complete event
+          const checkAndSendComplete = () => {
+            if (!finished || !completionDetails) return; // CLI hasn't exited yet
+
+            const pendingApprovals = toolApprovalService.listPendingApprovalsForSession(actualSessionId);
+            const hasPendingApproval = pendingApprovals.length > 0;
+
+            // Check if any desktop stream hasn't sent first frame yet
+            const hasDesktopStreamWaiting = Array.from(activeDesktopStreams.values()).some(
+              stream => !stream.firstFrameSent
+            );
+
+            if (!hasPendingApproval && !hasDesktopStreamWaiting) {
+              // All conditions satisfied - send complete
+              console.log('✅ [ProviderInvocationRouter] All conditions met, sending complete:', {
+                sessionId: actualSessionId,
+                agentId,
+                hasPendingApproval,
+                hasDesktopStreamWaiting,
+              });
+
+              safeWrite({
+                type: 'complete',
+                success: completionDetails.exitCode === 0,
+                exitCode: completionDetails.exitCode,
+                duration: completionDetails.duration,
+                sessionId: actualSessionId,
+                agentId,
+              });
+
+              if (!res.writableEnded) {
+                res.end();
+              }
+            } else {
+              console.log('⏸️ [ProviderInvocationRouter] Cannot send complete yet:', {
+                sessionId: actualSessionId,
+                hasPendingApproval,
+                hasDesktopStreamWaiting,
+                activeDesktopStreamsCount: activeDesktopStreams.size,
+              });
+            }
+          };
 
           const safeWrite = (event: Record<string, unknown>) => {
             if (clientDisconnected || res.writableEnded) {
@@ -863,6 +912,15 @@ export function createProviderInvocationRouter(
               }
 
               res.write(`data: ${JSON.stringify(event)}\n\n`);
+
+              // After forwarding paused_action_resolved event, check if we can complete session
+              if (eventType === 'paused_action_resolved') {
+                console.log('✅ [ProviderInvocationRouter] Approval resolved, checking if can complete:', {
+                  sessionId: actualSessionId,
+                  finished,
+                });
+                checkAndSendComplete();
+              }
 
               if (browserService) {
                 const eventPayload = event as any;
@@ -1058,6 +1116,7 @@ export function createProviderInvocationRouter(
               stop: async () => {},
               toolName,
               appBundleId: bundleId,
+              firstFrameSent: false,
             });
 
             try {
@@ -1129,6 +1188,9 @@ export function createProviderInvocationRouter(
               const unsubscribe = await desktopCapturerService.startWindowCapture(
                 window.id,
                 frame => {
+                  const stream = activeDesktopStreams.get(actualSessionId);
+                  const isFirstFrame = !stream?.firstFrameSent;
+
                   const metadata = {
                     ...(frame.metadata ?? {}),
                     sequence: ++frameSequence,
@@ -1147,6 +1209,29 @@ export function createProviderInvocationRouter(
                       metadata,
                     },
                   });
+
+                  // Mark first frame as sent
+                  if (isFirstFrame && stream) {
+                    console.log('📸 [ProviderInvocationRouter] First desktop frame sent:', {
+                      sessionId: actualSessionId,
+                      toolName,
+                      appName: frame.metadata.appName,
+                    });
+
+                    activeDesktopStreams.set(actualSessionId, {
+                      ...stream,
+                      firstFrameSent: true,
+                    });
+
+                    // Stop after first frame if session is waiting to complete
+                    if (finished) {
+                      console.log('🛑 [ProviderInvocationRouter] Session finished, stopping desktop stream after first frame');
+                      void stopDesktopStream('first_frame_sent');
+
+                      // Check if we can now send complete
+                      checkAndSendComplete();
+                    }
+                  }
                 },
                 {
                   format: 'jpeg',
@@ -1165,6 +1250,7 @@ export function createProviderInvocationRouter(
                 toolName,
                 appBundleId: bundleId,
                 windowId: window.id,
+                firstFrameSent: false,
               });
             } catch (error) {
               console.warn('⚠️ [ProviderInvocationRouter] Failed to start desktop capture:', error);
@@ -3072,6 +3158,12 @@ export function createProviderInvocationRouter(
 
             const effectiveExitCode = childExitCode ?? code ?? 0;
 
+            // Store completion details for checkAndSendComplete
+            completionDetails = {
+              exitCode: effectiveExitCode,
+              duration,
+            };
+
             console.log('\n========== ONE-SHOT TERMINAL OUTPUT END ==========');
             console.log(
               `✅ [ProviderInvocationRouter] Completed in ${duration}ms with exit code ${effectiveExitCode}`
@@ -3103,17 +3195,46 @@ export function createProviderInvocationRouter(
             // Tool executions are now logged immediately when tool_result arrives (see tool_result handler)
             // No need for batch logging here
 
-            safeWrite({
-              type: 'complete',
-              success: effectiveExitCode === 0,
-              exitCode: effectiveExitCode,
-              duration,
-              sessionId: actualSessionId,
-              agentId,
-            });
+            // Check if there are pending approvals or desktop streams waiting to send first frame
+            const pendingApprovals = toolApprovalService.listPendingApprovalsForSession(actualSessionId);
+            const hasPendingApproval = pendingApprovals.length > 0;
 
-            if (!res.writableEnded) {
-              res.end();
+            // Check if any desktop stream hasn't sent first frame yet
+            const hasDesktopStreamWaiting = Array.from(activeDesktopStreams.values()).some(
+              stream => !stream.firstFrameSent
+            );
+
+            if (hasPendingApproval || hasDesktopStreamWaiting) {
+              // Keep SSE alive - session is paused for approval or waiting for first desktop frame
+              console.log('⏸️ [ProviderInvocationRouter] Session paused, keeping SSE alive:', {
+                sessionId: actualSessionId,
+                agentId,
+                exitCode: effectiveExitCode,
+                hasPendingApproval,
+                hasDesktopStreamWaiting,
+                pendingApprovals: pendingApprovals.map(p => ({ toolName: p.toolName, toolExecutionId: p.toolExecutionId })),
+              });
+
+              safeWrite({
+                type: 'session_paused',
+                sessionId: actualSessionId,
+                agentId,
+                exitCode: effectiveExitCode,
+                duration,
+                pendingApprovals: pendingApprovals.map(p => ({
+                  toolExecutionId: p.toolExecutionId,
+                  toolName: p.toolName,
+                })),
+              });
+
+              // Keep SSE connection alive - don't call res.end()
+              // Connection will stay open for:
+              // 1. Approval events from MCP stdio server
+              // 2. Desktop stream first frame from desktop capturer service
+              // checkAndSendComplete() will be called when these complete
+            } else {
+              // All conditions met - send complete immediately
+              checkAndSendComplete();
             }
 
             resolve();

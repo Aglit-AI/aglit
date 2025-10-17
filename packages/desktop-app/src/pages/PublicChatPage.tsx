@@ -464,7 +464,6 @@ export function PublicChatPage() {
                     initialMessage=""
                     autoLaunch={false}
                     onAutoLaunchComplete={() => {}}
-                    shouldPrefillInitialMessage={false}
                     initialSession={null}
                     allowSessionActions={false}
                     streamPreferencesOverride={streamPreferencesOverride ?? undefined}

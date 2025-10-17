@@ -292,3 +292,56 @@ export async function runEventKitCreate(options: EventKitCreateOptions): Promise
 
   return runPythonScript<EventKitCreateResult>({ args });
 }
+
+export interface EventKitReminderRecord {
+  title: string;
+  list: string;
+  notes: string;
+  priority: number;
+  completed: boolean;
+  reminder_id: string;
+  due_date?: string;
+}
+
+export interface EventKitCreateReminderOptions {
+  title: string;
+  listName?: string;
+  dueDate?: string; // ISO format
+  notes?: string;
+  priority?: 0 | 1 | 5 | 9; // 0=None, 1=High, 5=Medium, 9=Low
+  alarmMinutes?: number;
+}
+
+export interface EventKitCreateReminderResult {
+  reminder: EventKitReminderRecord;
+  list_used: string;
+}
+
+export async function runEventKitCreateReminder(options: EventKitCreateReminderOptions): Promise<EventKitInvocationResult<EventKitCreateReminderResult>> {
+  const args = [
+    'create-reminder',
+    '--title', options.title
+  ];
+
+  if (options.listName) {
+    args.push('--list', options.listName);
+  }
+
+  if (options.dueDate) {
+    args.push('--due-date', options.dueDate);
+  }
+
+  if (options.notes) {
+    args.push('--notes', options.notes);
+  }
+
+  if (typeof options.priority === 'number') {
+    args.push('--priority', String(options.priority));
+  }
+
+  if (typeof options.alarmMinutes === 'number' && options.alarmMinutes > 0) {
+    args.push('--alarm-minutes', String(options.alarmMinutes));
+  }
+
+  return runPythonScript<EventKitCreateReminderResult>({ args });
+}

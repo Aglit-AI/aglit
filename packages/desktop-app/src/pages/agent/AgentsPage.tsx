@@ -2110,7 +2110,6 @@ export function AgentsPage() {
         initialMessage={enhanceSessionInitialMessage}
         autoLaunch={enhanceSessionAutoLaunch}
         onAutoLaunchComplete={() => setEnhanceSessionAutoLaunch(false)}
-        shouldPrefillInitialMessage={false}
         initialSession={enhanceSessionInitialSession}
         messagePlaceholder="Example: Craft an agent that triages customer feedback and files crisp bug reports."
       />
