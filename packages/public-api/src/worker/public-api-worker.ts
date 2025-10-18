@@ -34,17 +34,36 @@ interface Env {
 // Create main Hono app
 const app = new Hono<{ Bindings: Env }>();
 
-// Global CORS middleware
+// Global CORS middleware - allow specific origins with credentials
 app.use('*', cors({
-  origin: '*',
+  origin: (origin) => {
+    // Allow localhost for development and app.aglit.ai for production
+    const allowedOrigins = [
+      'http://localhost:6173',
+      'http://localhost:5173',
+      'https://app.aglit.ai',
+      'https://aglit.ai'
+    ];
+
+    // Allow if origin is in allowed list, or if no origin (same-origin requests)
+    if (!origin || allowedOrigins.includes(origin)) {
+      return origin || allowedOrigins[0];
+    }
+
+    // Reject other origins - return first allowed origin as fallback
+    return allowedOrigins[0];
+  },
+  credentials: true,
   allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowHeaders: ['Content-Type', 'Authorization', 'stripe-signature'],
+  exposeHeaders: ['Content-Type'],
+  maxAge: 86400, // 24 hours
 }));
 
 // Mount service-specific workers with their path prefixes
-app.route('/api/users', userManagementApp);
-app.route('/api/subscriptions', subscriptionManagementApp);
-app.route('/api/subdomains', subdomainManagementApp);
+app.route('/users', userManagementApp);
+app.route('/subscriptions', subscriptionManagementApp);
+app.route('/subdomains', subdomainManagementApp);
 
 // Health check endpoint
 app.get('/health', (c) => {

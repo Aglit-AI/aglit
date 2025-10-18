@@ -17,7 +17,7 @@ export function VMSettings() {
       setIsLaunching(true);
       console.log('Launching Aglit in VM...');
 
-      // Launch VM
+      // Launch VM (opens UTM for manual creation if needed)
       const response = await api.call<{
         success: boolean;
         needsSetup?: boolean;
@@ -34,12 +34,12 @@ export function VMSettings() {
       });
 
       if (response.needsSetup) {
-        // VM needs to be created
-        const instructions = response.instructions?.join('\n  • ') || '';
+        // Show manual creation instructions
+        const instructions = response.instructions?.join('\n• ') || '';
         alert(
-          `UTM is now open!\n\n` +
-          `Please create a macOS VM:\n\n  • ${instructions}\n\n` +
-          `Once the VM is created and macOS download completes, click "Launch in VM" again.`
+          `Create macOS VM in UTM\n\n` +
+          `IMPORTANT: Select "Virtualize" (NOT Emulate) to use ARM64 on M1.\n\n` +
+          `Steps:\n• ${instructions}`
         );
         setIsLaunching(false);
         return;

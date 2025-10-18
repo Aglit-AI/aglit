@@ -125,7 +125,7 @@ export function createSubscriptionRouter(
 
       // Attempt user sync with the valid access token
       try {
-        const syncResponse = await fetch('https://aglit.ai/api/users/create-with-oauth', {
+        const syncResponse = await fetch('https://api.aglit.ai/users/create-with-oauth', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -157,7 +157,7 @@ export function createSubscriptionRouter(
       }
 
       // Proxy to public API for subscription
-      const publicApiResponse = await fetch('https://aglit.ai/api/subscriptions/checkout', {
+      const publicApiResponse = await fetch('https://api.aglit.ai/subscriptions/checkout', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -201,7 +201,7 @@ export function createSubscriptionRouter(
       }
 
       // Proxy to public API
-      const publicApiResponse = await fetch('https://aglit.ai/api/subscriptions/upgrade', {
+      const publicApiResponse = await fetch('https://api.aglit.ai/subscriptions/upgrade', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -247,7 +247,7 @@ export function createSubscriptionRouter(
       }
 
       // Proxy to public API
-      const publicApiResponse = await fetch('https://aglit.ai/api/subscriptions/cancel', {
+      const publicApiResponse = await fetch('https://api.aglit.ai/subscriptions/cancel', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -310,7 +310,7 @@ export function createSubscriptionRouter(
       }
 
       // Proxy to public API with authorization header
-      const publicApiResponse = await fetch('https://aglit.ai/api/subscriptions/status', {
+      const publicApiResponse = await fetch('https://api.aglit.ai/subscriptions/status', {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
@@ -354,7 +354,7 @@ export function createSubscriptionRouter(
       }
 
       // Proxy to public API
-      const publicApiResponse = await fetch(`https://aglit.ai/api/subscriptions/${currentUser.user.id}/receipts`, {
+      const publicApiResponse = await fetch(`https://api.aglit.ai/subscriptions/${currentUser.user.id}/receipts`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',

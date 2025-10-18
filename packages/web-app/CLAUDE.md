@@ -2,7 +2,36 @@
 
 ## Overview
 
-The web-app package contains the React frontend application that provides the user interface for the Enterprise Desktop application. It implements a unified API system and context optimization for efficient communication with the backend.
+The web-app package contains two separate React frontend applications:
+
+1. **Landing Page (aglit.ai)** - Marketing website on port 5173
+2. **Authenticated App (app.aglit.ai)** - OAuth-protected remote access on port 6173
+
+Both share the same codebase but use different entry points and Vite configurations.
+
+## ⚠️ CRITICAL SECURITY WARNING: OAuth Cookie Domain Isolation
+
+**NEVER set OAuth cookies on the `aglit.ai` domain!**
+
+**Why This Matters:**
+- User-controlled subdomains exist on `*.aglit.ai` for MCP servers and dedicated chat URLs
+- If OAuth cookies are set on `.aglit.ai`, malicious users can access them via their subdomain
+- This allows credential theft and unauthorized access to other users' accounts
+
+**Correct Architecture:**
+- OAuth cookies MUST be set ONLY on `app.aglit.ai` domain (never on `aglit.ai`)
+- Landing page (`aglit.ai`) remains public and unauthenticated
+- Authenticated app (`app.aglit.ai`) uses OAuth-protected proxy endpoints
+- Cloudflare Worker validates OAuth token and proxies to user's desktop tunnel via KV lookup
+
+**Implementation:**
+- OAuth flow happens at `app.aglit.ai`
+- Worker endpoints: `/api/users/agents-proxy` and `/api/users/chats-proxy`
+- Worker validates OAuth session cookies (scoped to `app.aglit.ai`)
+- Worker looks up user's tunnel URL from KV storage (`user-tunnel:{userId}`)
+- Worker proxies request to user's desktop at `{tunnelUrl}/public/agents` or `{tunnelUrl}/public/chats`
+
+The web-app package also implements a unified API system and context optimization for efficient communication with the backend.
 
 ## Unified API System
 
@@ -301,7 +330,8 @@ npm run preview:web
 ## Development Server
 
 ### Port Configuration
-- **Frontend**: http://localhost:5173 (Vite)
+- **Frontend**: http://localhost:5173 (Vite) - aglit.ai landing page
+- **App Frontend**: http://localhost:6173 (Vite) - app.aglit.ai authenticated app
 - **Backend**: http://localhost:8081 (API backend)
 
 ### Persistent Development Environment

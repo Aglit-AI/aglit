@@ -1,15 +1,18 @@
 import { useCallback, useState, useEffect } from 'react';
 
-import { ArrowRight, Sparkles, X, LogIn, Grid3x3, MessageSquare } from 'lucide-react';
+import { ArrowRight, Sparkles, X, LogIn, Bot, MessageSquare } from 'lucide-react';
+import { AgentsSidebar } from '../components/AgentsSidebar';
+import { ChatsSidebar } from '../components/ChatsSidebar';
 import { useAuth } from '../hooks/useAuth';
-import { canAccessPublicAPIs, getUserStableURL } from '../services/userService';
 
 export function HomePage() {
   const [showPrivacy, setShowPrivacy] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
-  const { user, isLoading: authLoading, signIn, signOut, checkAuth } = useAuth();
-  const [hasRemoteAccess, setHasRemoteAccess] = useState(false);
+  const { user, isLoading: authLoading, signOut, checkAuth } = useAuth();
   const [showUserMenu, setShowUserMenu] = useState(false);
+  const [showAgentsSidebar, setShowAgentsSidebar] = useState(false);
+  const [showChatsSidebar, setShowChatsSidebar] = useState(false);
+  const [hasRemoteAccess, setHasRemoteAccess] = useState(false);
 
   // Handle OAuth callback
   useEffect(() => {
@@ -29,7 +32,7 @@ export function HomePage() {
 
           // Exchange code for tokens
           const redirectUri = `${window.location.origin}/`;
-          const response = await fetch('/api/users/create-with-oauth', {
+          const response = await fetch('https://api.aglit.ai/users/create-with-oauth', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',
@@ -61,16 +64,30 @@ export function HomePage() {
   // Check if user has remote access enabled
   useEffect(() => {
     const checkRemoteAccess = async () => {
-      if (user && !authLoading) {
-        const accessCheck = await canAccessPublicAPIs();
-        setHasRemoteAccess(accessCheck?.canAccessPublicAPIs || false);
-      } else {
+      if (!user) {
+        setHasRemoteAccess(false);
+        return;
+      }
+
+      try {
+        const response = await fetch('https://api.aglit.ai/users/me/agents', {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${localStorage.getItem('google_access_token') || ''}`,
+          },
+          credentials: 'include',
+        });
+
+        // If we get a successful response, remote access is enabled
+        setHasRemoteAccess(response.ok);
+      } catch (err) {
         setHasRemoteAccess(false);
       }
     };
 
     checkRemoteAccess();
-  }, [user, authLoading]);
+  }, [user]);
 
   // Close user menu when clicking outside
   useEffect(() => {
@@ -115,25 +132,19 @@ export function HomePage() {
       {/* Floating Auth/Navigation */}
       {!authLoading && (
         <div className="absolute top-6 left-0 right-0 z-50 px-6">
-          <div className="mx-auto max-w-7xl flex items-center justify-between">
-            {/* Left: Navigation (shown only if user has remote access) */}
-            {user && hasRemoteAccess && (
+          <div className="mx-auto max-w-7xl flex items-center">
+            {/* Left: Navigation (shown for all authenticated users) */}
+            {user && (
               <div className="flex items-center gap-3">
                 <button
-                  onClick={async () => {
-                    const stableURL = await getUserStableURL();
-                    if (stableURL) window.location.href = `${stableURL}/public-agents`;
-                  }}
+                  onClick={() => setShowAgentsSidebar(true)}
                   className="flex items-center gap-2 px-4 py-2 rounded-full bg-blue-500/10 border border-blue-400/20 text-sm text-blue-300/90 hover:text-cyan-300 hover:bg-blue-500/20 hover:border-blue-400/40 font-medium transition-all duration-300 backdrop-blur-sm"
                 >
-                  <Grid3x3 className="w-4 h-4" />
+                  <Bot className="w-4 h-4" />
                   <span>Agents</span>
                 </button>
                 <button
-                  onClick={async () => {
-                    const stableURL = await getUserStableURL();
-                    if (stableURL) window.location.href = `${stableURL}/public-chats`;
-                  }}
+                  onClick={() => setShowChatsSidebar(true)}
                   className="flex items-center gap-2 px-4 py-2 rounded-full bg-blue-500/10 border border-blue-400/20 text-sm text-blue-300/90 hover:text-cyan-300 hover:bg-blue-500/20 hover:border-blue-400/40 font-medium transition-all duration-300 backdrop-blur-sm"
                 >
                   <MessageSquare className="w-4 h-4" />
@@ -143,10 +154,28 @@ export function HomePage() {
             )}
 
             {/* Right: Login button or User menu */}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 ml-auto">
               {!user ? (
                 <button
-                  onClick={signIn}
+                  onClick={() => {
+                    // Start OAuth flow with redirect to app.aglit.ai
+                    const isDev = window.location.hostname === 'localhost';
+                    const redirectUri = isDev ? 'http://localhost:6173/' : 'https://app.aglit.ai/';
+                    const state = Math.random().toString(36).substring(7);
+                    localStorage.setItem('oauth_state', state);
+
+                    const params = new URLSearchParams({
+                      client_id: '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com',
+                      redirect_uri: redirectUri,
+                      response_type: 'code',
+                      scope: 'openid email profile',
+                      state: state,
+                      access_type: 'offline',
+                      prompt: 'consent',
+                    });
+
+                    window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+                  }}
                   className="flex items-center gap-2 px-4 py-2 rounded-full bg-blue-500/10 border border-blue-400/20 text-sm text-blue-300/90 hover:text-cyan-300 hover:bg-blue-500/20 hover:border-blue-400/40 font-medium transition-all duration-300 backdrop-blur-sm"
                 >
                   <LogIn className="w-4 h-4" />
@@ -156,9 +185,17 @@ export function HomePage() {
                 <div className="relative user-menu-container">
                   <button
                     onClick={() => setShowUserMenu(!showUserMenu)}
-                    className="px-4 py-2 rounded-full bg-blue-500/10 border border-blue-400/20 text-sm text-blue-200/80 hover:text-cyan-300 hover:bg-blue-500/20 hover:border-blue-400/40 font-medium transition-all duration-300 backdrop-blur-sm"
+                    className="relative px-4 py-2 rounded-full bg-blue-500/10 border border-blue-400/20 text-sm text-blue-200/80 hover:text-cyan-300 hover:bg-blue-500/20 hover:border-blue-400/40 font-medium transition-all duration-300 backdrop-blur-sm"
                   >
                     {user.email}
+
+                    {/* Remote Access Indicator - Green flashing dot */}
+                    {hasRemoteAccess && (
+                      <span className="absolute -top-1 -right-1 flex h-3 w-3">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
+                        <span className="relative inline-flex rounded-full h-3 w-3 bg-green-500"></span>
+                      </span>
+                    )}
                   </button>
 
                   {/* Dropdown menu */}
@@ -710,6 +747,10 @@ export function HomePage() {
           </div>
         </div>
       )}
+
+      {/* Sidebars */}
+      <AgentsSidebar isOpen={showAgentsSidebar} onClose={() => setShowAgentsSidebar(false)} />
+      <ChatsSidebar isOpen={showChatsSidebar} onClose={() => setShowChatsSidebar(false)} />
     </div>
   );
 }

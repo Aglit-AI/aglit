@@ -4,9 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite & vite --config vite.config.app.ts",
+    "dev:landing": "vite",
+    "dev:app": "vite --config vite.config.app.ts",
     "build": "tsc && NODE_ENV=production vite build",
+    "build:app": "tsc && NODE_ENV=production vite build --config vite.config.app.ts",
     "preview": "vite preview",
+    "preview:app": "vite preview --config vite.config.app.ts",
     "lint": "eslint src --ext .ts,.tsx,.js,.jsx --quiet",
     "lint:fix": "eslint src --ext .ts,.tsx,.js,.jsx --fix --quiet",
     "format": "prettier --write \"src/**/*.{ts,tsx,js,jsx,json,css,md}\"",
@@ -17,7 +21,7 @@
     "release:minor": "node ../../scripts/web-release.js minor",
     "release:major": "node ../../scripts/web-release.js major",
     "release:push": "git push origin master && git push origin --tags",
-    "deploy": "npm run build && wrangler pages deploy dist --project-name=aglit-ai",
+    "deploy": "npm run build && npm run build:app && wrangler pages deploy dist --project-name=aglit-ai --branch=main && wrangler pages deploy dist-app --project-name=aglit-app --branch=main",
     "deploy:production": "npm run release:patch && npm run release:push && npm run deploy"
   },
   "dependencies": {
