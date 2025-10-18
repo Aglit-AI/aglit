@@ -34,6 +34,7 @@ import { Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { SessionDialog } from './session-viewer/session-dialog/SessionDialog';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
+import { VMSettings } from './settings/VMSettings';
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -789,19 +790,20 @@ export function Sidebar({
             </section>
           )}
 
+          {/* Virtual Machine Settings */}
+          <section>
+            <VMSettings />
+          </section>
+
           {/* Data Management Section */}
           <section>
             <div className="flex items-center gap-2 mb-3">
               <Settings size={16} className="text-blue-300" />
               <h4 className="text-md font-medium text-blue-100">Data Management</h4>
             </div>
-            <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30 space-y-3">
-              <div>
-                <p className="text-sm font-medium text-blue-100 mb-1">Session History</p>
-                <p className="text-xs text-blue-100/60 mb-3">
-                  Delete all agent session data including conversation history, tool executions, and
-                  browser sessions
-                </p>
+            <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30">
+              <div className="flex items-start justify-between mb-1">
+                <p className="text-sm font-medium text-blue-100">Session History</p>
                 <button
                   onClick={async () => {
                     if (
@@ -830,11 +832,14 @@ export function Sidebar({
                       }
                     }
                   }}
-                  className="px-3 py-2 text-xs font-medium text-red-100 bg-red-500/20 hover:bg-red-500/30 border border-red-400/30 rounded-md transition-colors"
+                  className="px-3 py-1.5 text-xs text-red-100 bg-red-500/20 hover:bg-red-500/30 border border-red-400/30 rounded-md transition-colors"
                 >
-                  Delete All Session Data
+                  Delete All
                 </button>
               </div>
+              <p className="text-xs text-blue-100/60">
+                Delete all agent session data including conversation history, tool executions, and browser sessions
+              </p>
             </div>
           </section>
         </div>

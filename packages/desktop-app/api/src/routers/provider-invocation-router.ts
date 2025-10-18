@@ -833,10 +833,11 @@ export function createProviderInvocationRouter(
           const activeDesktopStreams = new Map<
             string,
             {
-              stop: () => Promise<void>;
+              stops: Array<() => Promise<void>>; // Array of unsubscribe functions, one per window
               toolName?: string | null;
               appBundleId?: string | null;
-              windowId?: string | null;
+              windowIds: string[]; // Track all window IDs being captured
+              windowCount: number; // Total number of windows
               firstFrameSent?: boolean;
             }
           >();
@@ -953,6 +954,24 @@ export function createProviderInvocationRouter(
                     // We must enrich metadata BEFORE checking isDesktopToolEvent
                     void (async () => {
                       try {
+                        // Special handling for open_application tool - extract bundleId from arguments
+                        if (toolName === '1p_desktop_open_application' && eventPayload.data.arguments) {
+                          const args = eventPayload.data.arguments;
+                          const bundleId = args.bundleId;
+
+                          if (bundleId) {
+                            if (!eventPayload.data.metadata) {
+                              eventPayload.data.metadata = {};
+                            }
+                            eventPayload.data.metadata.desktopAppleBundleId = bundleId;
+                            console.log(`🔧 [Desktop Stream] Extracted bundleId from open_application args: ${bundleId}`);
+                          } else if (args.appName) {
+                            // If only appName is provided, we'll need to resolve the bundleId
+                            // For now, log it and let the tool execution handle streaming via tool_result
+                            console.log(`📝 [Desktop Stream] open_application has appName but no bundleId: ${args.appName}`);
+                          }
+                        }
+
                         const tool = await toolsProviderService.findTool(toolName);
                         if (tool?.desktopAppleBundleId) {
                           if (!eventPayload.data.metadata) {
@@ -978,6 +997,25 @@ export function createProviderInvocationRouter(
                   } else if (isDesktopToolEvent(eventPayload.data)) {
                     // Already has desktopAppleBundleId or no toolsProviderService - check immediately
                     console.log('✅ [Desktop Stream] Starting desktop stream for tool_start event (metadata already present)');
+                    void startDesktopStream(eventPayload.data);
+                  }
+                } else if (eventType === 'tool_result' && eventPayload?.data) {
+                  // Check tool_result events for desktop streaming metadata (e.g., when tool resolves bundleId during execution)
+                  // Extract metadata from the result's _meta field
+                  const result = eventPayload.data.result;
+                  if (result?._meta?.desktopAppleBundleId) {
+                    console.log(`🔍 [Desktop Stream] tool_result has desktopAppleBundleId: ${result._meta.desktopAppleBundleId}`);
+
+                    // Create metadata if it doesn't exist
+                    if (!eventPayload.data.metadata) {
+                      eventPayload.data.metadata = {};
+                    }
+
+                    // Copy the bundleId to metadata for streaming
+                    eventPayload.data.metadata.desktopAppleBundleId = result._meta.desktopAppleBundleId;
+
+                    // Start desktop streaming
+                    console.log('✅ [Desktop Stream] Starting desktop stream from tool_result event');
                     void startDesktopStream(eventPayload.data);
                   }
                 } else if (eventType === 'tool_error' && isDesktopToolEvent(eventPayload?.data)) {
@@ -1113,9 +1151,11 @@ export function createProviderInvocationRouter(
             );
 
             activeDesktopStreams.set(actualSessionId, {
-              stop: async () => {},
+              stops: [],
               toolName,
               appBundleId: bundleId,
+              windowIds: [],
+              windowCount: 0,
               firstFrameSent: false,
             });
 
@@ -1127,28 +1167,28 @@ export function createProviderInvocationRouter(
                 // Don't focus - keep it in background to avoid interrupting the user
               }
 
-              // Get the window for the application, with retries
-              console.log(`🔍 [ProviderInvocationRouter] Looking for window for bundle ID: ${bundleId}`);
-              let window = bundleId
-                ? await desktopCapturerService.getWindowByBundleId(bundleId)
-                : null;
+              // Get ALL windows for the application (not just the first one)
+              console.log(`🔍 [ProviderInvocationRouter] Looking for windows for bundle ID: ${bundleId}`);
+              let windows = bundleId
+                ? await desktopCapturerService.listWindows(bundleId)
+                : [];
 
-              // Retry up to 3 times with 1 second delays if window not found
+              // Retry up to 3 times with 1 second delays if no windows found
               // Some apps need extra time to create their first window
-              if (!window && bundleId) {
+              if (windows.length === 0 && bundleId) {
                 for (let attempt = 1; attempt <= 3; attempt++) {
-                  console.log(`🔄 [ProviderInvocationRouter] Retry ${attempt}/3: Looking for ${bundleId} window...`);
+                  console.log(`🔄 [ProviderInvocationRouter] Retry ${attempt}/3: Looking for ${bundleId} windows...`);
                   await new Promise(resolve => setTimeout(resolve, 1000));
-                  window = await desktopCapturerService.getWindowByBundleId(bundleId);
-                  if (window) {
-                    console.log(`✅ [ProviderInvocationRouter] Found window on retry ${attempt}`);
+                  windows = await desktopCapturerService.listWindows(bundleId);
+                  if (windows.length > 0) {
+                    console.log(`✅ [ProviderInvocationRouter] Found ${windows.length} window(s) on retry ${attempt}`);
                     break;
                   }
                 }
               }
 
-              if (!window) {
-                console.warn(`⚠️ [ProviderInvocationRouter] No window found for bundle ID: ${bundleId}`);
+              if (windows.length === 0) {
+                console.warn(`⚠️ [ProviderInvocationRouter] No windows found for bundle ID: ${bundleId}`);
                 console.warn(`💡 [ProviderInvocationRouter] Desktop streaming requires the app to be open or launchable`);
                 console.log(`💡 [ProviderInvocationRouter] Alternatively, open the app (${bundleId}) manually before using tools`);
 
@@ -1159,7 +1199,7 @@ export function createProviderInvocationRouter(
                     sessionId: actualSessionId,
                     reason: 'window_not_found',
                     appBundleId: bundleId,
-                    message: `Unable to find window for ${bundleId}. Open the app manually or check if it's installed.`,
+                    message: `Unable to find any windows for ${bundleId}. Open the app manually or check if it's installed.`,
                   },
                 });
 
@@ -1167,91 +1207,141 @@ export function createProviderInvocationRouter(
                 return;
               }
 
-              console.log(`✅ [ProviderInvocationRouter] Found window: "${window.name}" (${window.appName}) for bundle ID: ${bundleId}`);
+              console.log(`✅ [ProviderInvocationRouter] Found ${windows.length} window(s) for ${bundleId}:`);
+              windows.forEach((w, idx) => {
+                console.log(`   ${idx + 1}. "${w.name}" (ID: ${w.id})`);
+              });
 
-              // Update the desktop_stream_begin with the actual app name now that we found the window
+              // Update the desktop_stream_begin with the actual app name and window count
               safeWrite({
                 type: 'desktop_stream_begin',
                 data: {
                   sessionId: actualSessionId,
                   toolName,
                   appBundleId: bundleId,
-                  appName: window.appName, // Human-readable name like "Mail", "Calendar"
+                  appName: windows[0].appName, // Human-readable name like "Mail", "Calendar"
+                  windowCount: windows.length, // Tell UI how many windows we're streaming
+                  windowTitles: windows.map(w => w.name), // Include all window titles
                 },
               });
 
               console.log(
-                `🎥 [ProviderInvocationRouter] Starting desktop capture for ${window.appName} (${bundleId}, window: ${window.id})`
+                `🎥 [ProviderInvocationRouter] Starting desktop capture for ${windows.length} window(s) of ${windows[0].appName} (${bundleId})`
               );
 
-              let frameSequence = 0;
-              const unsubscribe = await desktopCapturerService.startWindowCapture(
-                window.id,
-                frame => {
-                  const stream = activeDesktopStreams.get(actualSessionId);
-                  const isFirstFrame = !stream?.firstFrameSent;
+              // Start capture for ALL windows
+              const unsubscribeFunctions: Array<() => Promise<void>> = [];
+              const windowIds: string[] = [];
+              let globalFrameSequence = 0;
 
-                  const metadata = {
-                    ...(frame.metadata ?? {}),
-                    sequence: ++frameSequence,
-                    receivedAt: Date.now(),
-                  };
+              for (let windowIndex = 0; windowIndex < windows.length; windowIndex++) {
+                const window = windows[windowIndex];
+                const windowNum = windowIndex + 1; // 1-based for display
 
-                  safeWrite({
-                    type: 'desktop_stream_frame',
-                    data: {
-                      sessionId: actualSessionId,
-                      toolName,
-                      appName: frame.metadata.appName,
-                      windowName: frame.metadata.windowName,
-                      format: frame.format,
-                      frame: frame.data,
-                      metadata,
+                console.log(`🎬 [ProviderInvocationRouter] Starting capture ${windowNum}/${windows.length}: "${window.name}" (${window.id})`);
+
+                try {
+                  const unsubscribe = await desktopCapturerService.startWindowCapture(
+                    window.id,
+                    frame => {
+                      const stream = activeDesktopStreams.get(actualSessionId);
+                      const isFirstFrame = !stream?.firstFrameSent;
+
+                      const metadata = {
+                        ...(frame.metadata ?? {}),
+                        sequence: ++globalFrameSequence,
+                        receivedAt: Date.now(),
+                        windowIndex, // 0-based index
+                        windowNumber: windowNum, // 1-based number for display
+                        totalWindows: windows.length,
+                        windowId: window.id,
+                      };
+
+                      safeWrite({
+                        type: 'desktop_stream_frame',
+                        data: {
+                          sessionId: actualSessionId,
+                          toolName,
+                          appName: frame.metadata.appName,
+                          windowName: frame.metadata.windowName,
+                          windowId: window.id,
+                          windowIndex,
+                          windowNumber: windowNum,
+                          totalWindows: windows.length,
+                          format: frame.format,
+                          frame: frame.data,
+                          metadata,
+                        },
+                      });
+
+                      // Mark first frame as sent (for any window)
+                      if (isFirstFrame && stream) {
+                        console.log('📸 [ProviderInvocationRouter] First desktop frame sent from window', {
+                          sessionId: actualSessionId,
+                          toolName,
+                          appName: frame.metadata.appName,
+                          windowNumber: windowNum,
+                          windowName: frame.metadata.windowName,
+                        });
+
+                        activeDesktopStreams.set(actualSessionId, {
+                          ...stream,
+                          firstFrameSent: true,
+                        });
+
+                        // Stop after first frame if session is waiting to complete
+                        if (finished) {
+                          console.log('🛑 [ProviderInvocationRouter] Session finished, stopping desktop stream after first frame');
+                          void stopDesktopStream('first_frame_sent');
+
+                          // Check if we can now send complete
+                          checkAndSendComplete();
+                        }
+                      }
                     },
-                  });
-
-                  // Mark first frame as sent
-                  if (isFirstFrame && stream) {
-                    console.log('📸 [ProviderInvocationRouter] First desktop frame sent:', {
-                      sessionId: actualSessionId,
-                      toolName,
-                      appName: frame.metadata.appName,
-                    });
-
-                    activeDesktopStreams.set(actualSessionId, {
-                      ...stream,
-                      firstFrameSent: true,
-                    });
-
-                    // Stop after first frame if session is waiting to complete
-                    if (finished) {
-                      console.log('🛑 [ProviderInvocationRouter] Session finished, stopping desktop stream after first frame');
-                      void stopDesktopStream('first_frame_sent');
-
-                      // Check if we can now send complete
-                      checkAndSendComplete();
+                    {
+                      format: 'jpeg',
+                      quality: 70,
+                      everyNthFrame: 2,
                     }
-                  }
-                },
-                {
-                  format: 'jpeg',
-                  quality: 70,
-                  everyNthFrame: 2,
-                }
-              );
+                  );
 
-              if (!activeDesktopStreams.has(actualSessionId)) {
-                await unsubscribe();
+                  unsubscribeFunctions.push(unsubscribe);
+                  windowIds.push(window.id);
+                  console.log(`✅ [ProviderInvocationRouter] Capture started for window ${windowNum}/${windows.length}: "${window.name}"`);
+                } catch (error) {
+                  console.error(`❌ [ProviderInvocationRouter] Failed to start capture for window ${windowNum}: "${window.name}"`, error);
+                  // Continue with other windows even if one fails
+                }
+              }
+
+              // Check if at least one window started successfully
+              if (unsubscribeFunctions.length === 0) {
+                console.error(`❌ [ProviderInvocationRouter] Failed to start capture for any window`);
+                activeDesktopStreams.delete(actualSessionId);
                 return;
               }
 
+              // Check if session was cancelled while we were starting captures
+              if (!activeDesktopStreams.has(actualSessionId)) {
+                console.log(`🛑 [ProviderInvocationRouter] Session cancelled, stopping all captures`);
+                for (const unsub of unsubscribeFunctions) {
+                  await unsub();
+                }
+                return;
+              }
+
+              // Update with all capture functions
               activeDesktopStreams.set(actualSessionId, {
-                stop: unsubscribe,
+                stops: unsubscribeFunctions,
                 toolName,
                 appBundleId: bundleId,
-                windowId: window.id,
+                windowIds,
+                windowCount: windows.length,
                 firstFrameSent: false,
               });
+
+              console.log(`🎉 [ProviderInvocationRouter] Desktop streaming started for ${unsubscribeFunctions.length}/${windows.length} window(s)`);
             } catch (error) {
               console.warn('⚠️ [ProviderInvocationRouter] Failed to start desktop capture:', error);
               activeDesktopStreams.delete(actualSessionId);
@@ -1266,10 +1356,19 @@ export function createProviderInvocationRouter(
 
             activeDesktopStreams.delete(actualSessionId);
 
-            try {
-              await activeStream.stop();
-            } catch (error) {
-              console.warn('⚠️ [ProviderInvocationRouter] Failed to stop desktop capture:', error);
+            // Stop ALL window captures
+            console.log(`🛑 [ProviderInvocationRouter] Stopping ${activeStream.stops.length} desktop capture(s)...`);
+            for (let i = 0; i < activeStream.stops.length; i++) {
+              const stop = activeStream.stops[i];
+              try {
+                await stop();
+                console.log(`✅ [ProviderInvocationRouter] Stopped capture ${i + 1}/${activeStream.stops.length}`);
+              } catch (error) {
+                console.warn(
+                  `⚠️ [ProviderInvocationRouter] Failed to stop desktop capture ${i + 1}/${activeStream.stops.length}:`,
+                  error
+                );
+              }
             }
 
             safeWrite({
@@ -1278,6 +1377,7 @@ export function createProviderInvocationRouter(
                 sessionId: actualSessionId,
                 toolName: activeStream.toolName ?? null,
                 appBundleId: activeStream.appBundleId ?? null,
+                windowCount: activeStream.windowCount,
                 reason: reason ?? null,
               },
             });

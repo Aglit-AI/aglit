@@ -17,6 +17,7 @@
 
 import cookieParser from 'cookie-parser';
 import express, { NextFunction, Response } from 'express';
+import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
@@ -228,8 +229,19 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     })
   );
 
+  // Detect if we're in development mode
+  const isDev = process.env.NODE_ENV !== 'production';
+  const VITE_DEV_PORT = process.env.VITE_DESKTOP_APP_PORT || '5174';
+
   const distDir = resolveDesktopDistDir();
-  console.log(`📁 [RemoteAccess] Serving static assets from: ${distDir}`);
+
+  if (isDev) {
+    console.log(`🔥 [RemoteAccess] Development mode - will proxy /public-* routes to Vite dev server (port ${VITE_DEV_PORT})`);
+    console.log(`📁 [RemoteAccess] Static assets from: ${distDir} (for /chat and other routes)`);
+  } else {
+    console.log(`📁 [RemoteAccess] Production mode - serving static assets from: ${distDir}`);
+  }
+
   app.use(
     '/',
     express.static(distDir, {
@@ -789,6 +801,75 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   // Chat endpoint is now handled by the unified remote access router above
   // (no separate mounting needed)
 
+  // Redirect root to public agents page
+  app.get('/', (req: any, res: any) => {
+    // Check if this is a subdomain request (for MCP/chat)
+    const host = req.get('host') || '';
+    const subdomain = req.resolvedAgent?.agentId;
+
+    // If subdomain exists, this is for MCP/chat, let it fall through
+    if (subdomain) {
+      return res.status(404).json({
+        error: 'Not Found',
+        message: 'Root path not available for agent subdomains. Use /chat for published chats.',
+      });
+    }
+
+    // Otherwise redirect to public agents page
+    res.redirect(302, '/public-agents');
+  });
+
+  // Public pages - proxy to Vite dev server in dev mode, serve static in production
+  if (isDev) {
+    // In development, proxy to Vite dev server for HMR
+    app.get('/public-agents', async (req, res) => {
+      try {
+        const viteUrl = `http://localhost:${VITE_DEV_PORT}/public-agents`;
+        console.log(`🔄 [RemoteAccess] Proxying to Vite dev server: ${viteUrl}`);
+        const response = await fetch(viteUrl);
+        const html = await response.text();
+        res.setHeader('Content-Type', 'text/html');
+        res.send(html);
+      } catch (error) {
+        console.error('❌ [RemoteAccess] Failed to proxy to Vite dev server:', error);
+        res.status(500).send('Failed to load page from dev server. Is Vite running on port ' + VITE_DEV_PORT + '?');
+      }
+    });
+
+    app.get('/public-chats', async (req, res) => {
+      try {
+        const viteUrl = `http://localhost:${VITE_DEV_PORT}/public-chats`;
+        console.log(`🔄 [RemoteAccess] Proxying to Vite dev server: ${viteUrl}`);
+        const response = await fetch(viteUrl);
+        const html = await response.text();
+        res.setHeader('Content-Type', 'text/html');
+        res.send(html);
+      } catch (error) {
+        console.error('❌ [RemoteAccess] Failed to proxy to Vite dev server:', error);
+        res.status(500).send('Failed to load page from dev server. Is Vite running on port ' + VITE_DEV_PORT + '?');
+      }
+    });
+  } else {
+    // In production, serve from dist
+    app.get('/public-agents', (req, res) => {
+      const indexPath = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexPath)) {
+        res.sendFile(indexPath);
+      } else {
+        res.status(404).send('Application bundle not found');
+      }
+    });
+
+    app.get('/public-chats', (req, res) => {
+      const indexPath = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexPath)) {
+        res.sendFile(indexPath);
+      } else {
+        res.status(404).send('Application bundle not found');
+      }
+    });
+  }
+
   // 404 handler for unknown routes
   app.use((req, res) => {
     console.log(`❌ [RemoteAccess] 404 Not Found: ${req.method} ${req.path}`);
@@ -816,6 +897,8 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
       console.log(`🌐 Remote Access Server running on http://${host}:${port}`);
       console.log(`📊 Health check: http://${host}:${port}/health`);
       console.log(`💬 Chat endpoint: http://${host}:${port}/chat`);
+      console.log(`🌍 Public Agents: http://${host}:${port}/public-agents`);
+      console.log(`💬 Public Chats: http://${host}:${port}/public-chats`);
       console.log(`🔒 MCP endpoints: http://${host}:${port}/ (via subdomain routing)`);
       console.log('⚠️  This server is exposed to the internet via Cloudflare tunnel');
       resolve(server);

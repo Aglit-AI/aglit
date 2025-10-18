@@ -1,4 +1,4 @@
-import type { ChangeEvent, RefObject } from 'react';
+import type { ChangeEvent, KeyboardEvent, RefObject } from 'react';
 
 import { Mic, Paperclip, Send, Square } from 'lucide-react';
 
@@ -59,6 +59,17 @@ export function SessionFollowUpPanel({
       ? 'min-h-[7.5rem] sm:min-h-[9rem] pl-4 pr-4 pt-4 pb-16'
       : 'h-20 sm:h-28 pl-4 pr-4 pt-3 pb-14';
 
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Enter without Shift sends the message
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      if (!followUpDisabled) {
+        onSendClick();
+      }
+    }
+    // Shift+Enter allows new line (default textarea behavior)
+  };
+
   if (layout === 'inline') {
     return (
       <div className="border-t border-slate-800/60 bg-slate-900/70 p-4 sm:p-6 flex-shrink-0 space-y-3 text-[0.85rem] sm:text-[0.95rem]">
@@ -74,6 +85,7 @@ export function SessionFollowUpPanel({
           <textarea
             value={followUpMessage}
             onChange={event => onMessageChange(event.target.value)}
+            onKeyDown={handleKeyDown}
             placeholder={placeholder}
             className={`${textareaBaseClasses} ${textareaSizeClasses}`}
           />
@@ -185,6 +197,7 @@ export function SessionFollowUpPanel({
           <textarea
             value={followUpMessage}
             onChange={event => onMessageChange(event.target.value)}
+            onKeyDown={handleKeyDown}
             placeholder={placeholder}
             className={`${textareaBaseClasses} ${textareaSizeClasses}`}
           />

@@ -80,7 +80,7 @@ export interface VMInstance {
   id: string;               // VM UUID
   name: string;
   profileId: string;
-  status: 'poweroff' | 'running' | 'paused' | 'saved' | 'aborted';
+  status: 'poweroff' | 'running' | 'paused' | 'saved' | 'aborted' | 'needs-creation';
   sessionName?: string;
   sessionType?: string;
   configFile: string;
@@ -90,7 +90,7 @@ export interface VMInstance {
 }
 
 export interface VMStatus {
-  status: 'poweroff' | 'running' | 'paused' | 'saved' | 'aborted';
+  status: 'poweroff' | 'running' | 'paused' | 'saved' | 'aborted' | 'needs-creation';
   cpuUsage?: number;
   memoryUsage?: number;
   uptime?: number;

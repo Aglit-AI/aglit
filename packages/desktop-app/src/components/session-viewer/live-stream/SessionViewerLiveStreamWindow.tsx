@@ -315,7 +315,7 @@ export function SessionViewerLiveStreamWindow({
   const streamLabel = stream.title ? `${stream.title} Stream` : 'Live Stream';
 
   const baseHeaderClasses =
-    'flex items-start justify-between border-b border-slate-800/70 px-4 py-3 cursor-default select-none';
+    'flex items-start justify-between border-b border-slate-800/70 px-4 py-3 cursor-default select-none rounded-t-2xl';
 
   const windowContent = (
     <div className="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950/95 shadow-[0_40px_120px_rgba(8,15,28,0.6)] backdrop-blur-2xl">

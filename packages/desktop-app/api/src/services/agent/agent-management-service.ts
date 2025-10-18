@@ -41,11 +41,14 @@ import { TERMINAL_EXPLORER } from './defaults/terminal-explorer-agent';
 import { WEB_DEVELOPMENT_AGENT } from './defaults/web-development-agent';
 import { AGENT_BUILDER } from './system/agent-builder-agent';
 import { BROWSER_PROFILE_BUILDER_AGENT } from './system/browser-profile-builder-agent';
+import { BROWSER_TOOL_BUILDER } from './system/browser-tool-builder-agent';
+import { APP_TOOL_BUILDER } from './system/app-tool-builder-agent';
 import { CHAT_BUILDER_AGENT } from './system/chat-builder-agent';
 import { CONTAINER_PROFILE_BUILDER_AGENT } from './system/container-profile-builder-agent';
 import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
-import { TOOL_BUILDER } from './system/tool-builder-agent';
+import { SHELL_SCRIPT_TOOL_BUILDER } from './system/shell-script-tool-builder-agent';
 import { TASK_BUILDER_AGENT } from './system/task-builder-agent';
+import { MCP_TOOL_INTEGRATOR } from './system/mcp-tool-integrator-agent';
 
 const DEFAULT_AGENTS: AgentConfig[] = [
   AGENT_BUILDER,
@@ -53,11 +56,14 @@ const DEFAULT_AGENTS: AgentConfig[] = [
   AGLIT_AI_DEVELOPER_AGENT,
   BROWSER_EXPLORER,
   BROWSER_PROFILE_BUILDER_AGENT,
-  TOOL_BUILDER,
+  SHELL_SCRIPT_TOOL_BUILDER,
+  BROWSER_TOOL_BUILDER,
+  APP_TOOL_BUILDER,
   CHAT_BUILDER_AGENT,
   TASK_BUILDER_AGENT,
   CONTAINER_PROFILE_BUILDER_AGENT,
   ROOT_AGENT,
+  MCP_TOOL_INTEGRATOR,
   EXECUTIVE_ASSISTANT,
   TERMINAL_EXPLORER,
   AGENT_EVALUATOR,
@@ -70,6 +76,7 @@ export class AgentManagementService {
   private ephemeralAgents: Map<string, { agent: AgentConfig; expiresAt?: number }> = new Map();
   private agentVersions: Map<string, AgentVersionHistory> = new Map();
   private backgroundManager: BackgroundExecutionManager;
+  private sseResponseRegistry: Map<string, Response> = new Map();
 
   constructor(
     private toolsProviderService: ToolsProviderService | null,
@@ -1341,6 +1348,10 @@ export class AgentManagementService {
           this.toolApprovalService.registerPendingApproval(pendingEntry);
           const pausedAction = toSessionPausedAction(pendingEntry);
 
+          // Store SSE response for later use when approval is resolved
+          this.sseResponseRegistry.set(pendingEntry.toolExecutionId, res);
+          console.log(`🔗 [AgentManagementService] Stored SSE response for toolExecutionId: ${pendingEntry.toolExecutionId}, registry size: ${this.sseResponseRegistry.size}`);
+
           if (requestSessionId) {
             const emitted = emitEventToSession(requestSessionId, {
               type: 'paused_action_created',
@@ -1394,8 +1405,15 @@ export class AgentManagementService {
 
           // Then notify SSE client that execution is paused awaiting approval
           // Keep connection alive - don't call res.end() so we can continue receiving events
+          const pausedActionEvent = { type: 'paused_action_created', data: pausedAction };
+          console.log('📤 [AgentManagementService] Sending paused_action_created SSE event:', {
+            toolExecutionId: pendingEntry.toolExecutionId,
+            toolName,
+            sessionId: requestSessionId,
+            eventData: pausedActionEvent,
+          });
           res.write(
-            `data: ${JSON.stringify({ type: 'paused_action_created', data: pausedAction })}\n\n`
+            `data: ${JSON.stringify(pausedActionEvent)}\n\n`
           );
 
           // Don't end the response - keep SSE connection alive for desktop streams and approval resolution
@@ -1860,6 +1878,9 @@ export class AgentManagementService {
 
     const pausedAction = toSessionPausedAction(entry);
 
+    // Check if we have an SSE response stored for this approval
+    const sseResponse = this.sseResponseRegistry.get(toolExecutionId);
+
     console.log(
       '▶️ [AgentManagementService] Paused action approved, executing tool in background:',
       {
@@ -1867,6 +1888,8 @@ export class AgentManagementService {
         agentId,
         sessionId,
         toolName: resolvedToolId,
+        hasSSEResponse: !!sseResponse,
+        sseResponseWritableEnded: sseResponse?.writableEnded,
       }
     );
 
@@ -1892,14 +1915,51 @@ export class AgentManagementService {
           toolName: resolvedToolId,
         });
 
-        if (sessionId) {
-          emitEventToSession(sessionId, {
-            type: 'paused_action_resolved',
-            data: {
-              action: pausedAction,
+        // Send result through SSE response if available
+        if (sseResponse && !sseResponse.writableEnded) {
+          try {
+            // Update status to approved before sending
+            const resolvedAction = {
+              ...pausedAction,
+              status: 'approved' as const,
               result,
-            },
+            };
+            const resolvedEvent = {
+              type: 'paused_action_resolved',
+              data: resolvedAction,
+            };
+            console.log('📤 [AgentManagementService] Sending paused_action_resolved via SSE:', {
+              toolExecutionId,
+              event: resolvedEvent,
+            });
+            sseResponse.write(`data: ${JSON.stringify(resolvedEvent)}\n\n`);
+            sseResponse.end();
+            console.log('✅ [AgentManagementService] Sent result via SSE response');
+          } catch (err) {
+            console.warn('⚠️ [AgentManagementService] Failed to write to SSE response:', err);
+          } finally {
+            // Clean up the stored response
+            this.sseResponseRegistry.delete(toolExecutionId);
+          }
+        } else {
+          console.warn('⚠️ [AgentManagementService] No SSE response available, falling back to emitEventToSession:', {
+            toolExecutionId,
+            hasSSEResponse: !!sseResponse,
+            sseResponseWritableEnded: sseResponse?.writableEnded,
+            hasSessionId: !!sessionId,
           });
+          if (sessionId) {
+            // Fallback to emitEventToSession for CLI mode
+            const resolvedAction = {
+              ...pausedAction,
+              status: 'approved' as const,
+              result,
+            };
+            emitEventToSession(sessionId, {
+              type: 'paused_action_resolved',
+              data: resolvedAction,
+            });
+          }
         }
       } catch (error) {
         console.error('❌ [AgentManagementService] Tool execution failed:', error);
@@ -1930,16 +1990,45 @@ export class AgentManagementService {
           );
         }
 
-        if (sessionId) {
-          emitEventToSession(sessionId, {
-            type: 'paused_action_resolved',
-            data: {
-              action: pausedAction,
+        // Send error through SSE response if available
+        if (sseResponse && !sseResponse.writableEnded) {
+          try {
+            // Update status to rejected (failed) before sending
+            const resolvedAction = {
+              ...pausedAction,
+              status: 'rejected' as const,
               result: {
                 content: [{ type: 'text' as const, text: `Error: ${errorMessage}` }],
                 isError: true,
               },
+            };
+            sseResponse.write(
+              `data: ${JSON.stringify({
+                type: 'paused_action_resolved',
+                data: resolvedAction,
+              })}\n\n`
+            );
+            sseResponse.end();
+            console.log('✅ [AgentManagementService] Sent error via SSE response');
+          } catch (err) {
+            console.warn('⚠️ [AgentManagementService] Failed to write error to SSE response:', err);
+          } finally {
+            // Clean up the stored response
+            this.sseResponseRegistry.delete(toolExecutionId);
+          }
+        } else if (sessionId) {
+          // Fallback to emitEventToSession for CLI mode
+          const resolvedAction = {
+            ...pausedAction,
+            status: 'rejected' as const,
+            result: {
+              content: [{ type: 'text' as const, text: `Error: ${errorMessage}` }],
+              isError: true,
             },
+          };
+          emitEventToSession(sessionId, {
+            type: 'paused_action_resolved',
+            data: resolvedAction,
           });
         }
       }
@@ -1967,6 +2056,9 @@ export class AgentManagementService {
 
     const { resolvedToolId, arguments: toolArgs, sessionId, sessionPath, requestedAt } = entry;
 
+    // Check if we have an SSE response stored for this approval
+    const sseResponse = this.sseResponseRegistry.get(toolExecutionId);
+
     if (sessionPath) {
       await this.logToolRejection(
         agentId,
@@ -1990,15 +2082,42 @@ export class AgentManagementService {
       sessionId,
       toolName: resolvedToolId,
       reason: reason || 'User rejected the request.',
+      hasSSEResponse: !!sseResponse,
     });
 
-    if (sessionId) {
+    // Send rejection through SSE response if available
+    if (sseResponse && !sseResponse.writableEnded) {
+      try {
+        // Update status to rejected before sending
+        const resolvedAction = {
+          ...pausedAction,
+          status: 'rejected' as const,
+          reason: reason || 'User rejected the request.',
+        };
+        sseResponse.write(
+          `data: ${JSON.stringify({
+            type: 'paused_action_resolved',
+            data: resolvedAction,
+          })}\n\n`
+        );
+        sseResponse.end();
+        console.log('✅ [AgentManagementService] Sent rejection via SSE response');
+      } catch (err) {
+        console.warn('⚠️ [AgentManagementService] Failed to write rejection to SSE response:', err);
+      } finally {
+        // Clean up the stored response
+        this.sseResponseRegistry.delete(toolExecutionId);
+      }
+    } else if (sessionId) {
+      // Fallback to emitEventToSession for CLI mode
+      const resolvedAction = {
+        ...pausedAction,
+        status: 'rejected' as const,
+        reason: reason || 'User rejected the request.',
+      };
       emitEventToSession(sessionId, {
         type: 'paused_action_resolved',
-        data: {
-          action: pausedAction,
-          reason: reason || 'User rejected the request.',
-        },
+        data: resolvedAction,
       });
     }
   }

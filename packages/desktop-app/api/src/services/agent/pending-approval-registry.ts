@@ -29,17 +29,19 @@ export class ToolApprovalService {
 
   private async loadFromStorage(): Promise<void> {
     try {
+      // Clear all stale approvals from storage on startup
+      // SSE connections don't persist across restarts, so any approvals in storage are stale
       const keys = await this.storageManager.list(STORAGE_NAMESPACE);
-      for (const key of keys) {
-        const entry = await this.storageManager.get<PendingApprovalEntry>(STORAGE_NAMESPACE, key);
-        if (entry) {
-          this.pendingApprovals.set(entry.toolExecutionId, entry);
+      if (keys.length > 0) {
+        console.log(`🗑️ [ToolApprovalService] Clearing ${keys.length} stale pending approvals from storage`);
+        for (const key of keys) {
+          await this.storageManager.delete(STORAGE_NAMESPACE, key);
         }
       }
       this.loaded = true;
-      console.log(`📋 [ToolApprovalService] Loaded ${this.pendingApprovals.size} pending approvals from storage`);
+      console.log('✅ [ToolApprovalService] Initialized with clean approval state');
     } catch (error) {
-      console.error('❌ [ToolApprovalService] Failed to load from storage:', error);
+      console.error('❌ [ToolApprovalService] Failed to clear stale approvals from storage:', error);
       this.loaded = true; // Mark as loaded even on error to prevent blocking
     }
   }

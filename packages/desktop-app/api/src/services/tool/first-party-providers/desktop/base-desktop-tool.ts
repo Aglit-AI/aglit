@@ -49,12 +49,24 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   }
 
   /**
-   * Execute AppleScript with proper error handling
+   * Execute AppleScript with proper error handling and timeout protection
    */
-  protected async executeAppleScript(script: string): Promise<string> {
+  protected async executeAppleScript(script: string, timeoutMs: number = 5000): Promise<string> {
     try {
       const escapedScript = this.escapeForShell(script);
-      const { stdout } = await execAsync(`osascript -e ${escapedScript}`);
+
+      // Create a promise that executes the script
+      const execPromise = execAsync(`osascript -e ${escapedScript}`);
+
+      // Create a timeout promise
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        setTimeout(() => {
+          reject(new Error(`AppleScript execution timed out after ${timeoutMs}ms. The target app may be unresponsive.`));
+        }, timeoutMs);
+      });
+
+      // Race between execution and timeout
+      const { stdout } = await Promise.race([execPromise, timeoutPromise]);
       return stdout.trim();
     } catch (error: any) {
       throw new Error(this.parseAppleScriptError(error.message || error));
@@ -185,19 +197,125 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
 
     for (const pattern of dangerousPatterns) {
       if (pattern.test(text)) {
-        throw new Error(`${ERROR_MESSAGES.INVALID_TEXT}: Contains invalid control characters`);
+        throw new Error(`${ERROR_MESSAGES.INVALID_TEXT}: Contains invalid control characters. Use \\n for newline, \\t for tab.`);
       }
+    }
+
+    // Check for hex escape sequences in the literal string
+    if (text.includes('\\x')) {
+      console.warn(`⚠️ [Text Input] Text contains hex escape sequence (\\x). Only \\n, \\t, and \\\\ are supported.`);
     }
   }
 
   /**
    * Process escape sequences in text
+   * Only supports: \\n (newline), \\t (tab), \\r (carriage return), \\\\ (backslash)
+   * Does NOT support hex escape sequences (\\x1b, etc) as they cause AppleScript timeouts
    */
   protected processEscapeSequences(text: string): string {
+    // First, remove any hex escape sequences (they cause AppleScript to timeout)
+    // Warn if we find any
+    const hasHexEscapes = /\\x[0-9a-fA-F]{2}/.test(text);
+    if (hasHexEscapes) {
+      console.warn(`⚠️ [Escape Sequences] Removing hex escape sequences (\\xNN) - not supported. Use \\n, \\t instead.`);
+      // Remove them
+      text = text.replace(/\\x[0-9a-fA-F]{2}/g, '');
+    }
+
+    // Process supported escape sequences
     return text
       .replace(/\\n/g, '\n')
       .replace(/\\t/g, '\t')
       .replace(/\\r/g, '\r')
       .replace(/\\\\/g, '\\');
+  }
+
+  /**
+   * Save the current frontmost app's bundle ID
+   * Used for focus preservation to minimize user disruption
+   */
+  protected async saveFrontmostApp(): Promise<string> {
+    try {
+      const script = `tell application "System Events" to get bundle identifier of first process whose frontmost is true`;
+      const bundleId = await this.executeAppleScript(script);
+      return bundleId;
+    } catch (error: any) {
+      console.warn(`⚠️ [Focus Preservation] Could not save frontmost app:`, error.message);
+      return ''; // Return empty string if we can't determine frontmost app
+    }
+  }
+
+  /**
+   * Restore focus to a specific app by bundle ID
+   * Used to return focus to user's previous app after automation
+   */
+  protected async restoreFrontmostApp(bundleId: string): Promise<void> {
+    if (!bundleId) {
+      return; // Nothing to restore
+    }
+
+    try {
+      const script = `tell application "System Events" to set frontmost of first process whose bundle identifier is "${bundleId}" to true`;
+      await this.executeAppleScript(script);
+      console.log(`✅ [Focus Preservation] Restored focus to ${bundleId}`);
+    } catch (error: any) {
+      console.warn(`⚠️ [Focus Preservation] Could not restore focus to ${bundleId}:`, error.message);
+      // Non-fatal - continue even if restore fails
+    }
+  }
+
+  /**
+   * Execute an action with focus preservation
+   * Saves current frontmost app, executes action, then restores focus
+   * This minimizes disruption to the user's workflow
+   * Ensures focus is ALWAYS restored, even if action fails or times out
+   */
+  protected async executeWithFocusPreservation<T>(
+    action: () => Promise<T>
+  ): Promise<T> {
+    const previousApp = await this.saveFrontmostApp();
+    let actionError: Error | null = null;
+
+    try {
+      const result = await action();
+      return result;
+    } catch (error) {
+      // Save the error to re-throw after cleanup
+      actionError = error instanceof Error ? error : new Error(String(error));
+      throw error;
+    } finally {
+      // CRITICAL: Always restore focus, even if action failed
+      // This prevents the app from getting "stuck" in the target app
+      if (previousApp) {
+        try {
+          // Small delay to ensure action completes before restoring focus
+          await new Promise(resolve => setTimeout(resolve, 100));
+          await this.restoreFrontmostApp(previousApp);
+
+          if (actionError) {
+            console.log(`🔄 [Focus Preservation] Restored focus after error: ${actionError.message}`);
+          }
+        } catch (restoreError: any) {
+          // If restore fails, log but don't throw - the original error is more important
+          console.error(`❌ [Focus Preservation] Failed to restore focus to ${previousApp}:`, restoreError.message);
+          console.error(`⚠️ [Focus Preservation] User may need to manually switch back to their previous app`);
+        }
+      }
+    }
+  }
+
+  /**
+   * Get app name from bundle ID
+   */
+  protected async getAppNameFromBundleId(bundleId: string): Promise<string> {
+    try {
+      const script = `tell application id "${bundleId}" to get name`;
+      const appName = await this.executeAppleScript(script);
+      return appName;
+    } catch (error: any) {
+      // If we can't get the name, return the bundle ID
+      console.warn(`⚠️ Could not get app name for ${bundleId}:`, error.message);
+      return bundleId;
+    }
   }
 }

@@ -122,6 +122,8 @@ export class UserInformationService {
       ...(request.subscriptionID !== undefined && { subscriptionID: request.subscriptionID }),
       ...(request.planExpirationDate !== undefined && { planExpirationDate: request.planExpirationDate }),
       ...(request.isAutomaticRenewalDisabled !== undefined && { isAutomaticRenewalDisabled: request.isAutomaticRenewalDisabled }),
+      ...(request.llmProvider !== undefined && { llmProvider: request.llmProvider }),
+      ...(request.enableFullRemoteAccess !== undefined && { enableFullRemoteAccess: request.enableFullRemoteAccess }),
       updatedAt: new Date().toISOString(),
     };
 
@@ -277,5 +279,55 @@ export class UserInformationService {
     return this.updateUser(userId, {
       llmProvider
     });
+  }
+
+  /**
+   * Update user remote access settings
+   * Convenience method for remote access settings
+   */
+  async updateRemoteAccessSetting(
+    userId: string,
+    enableFullRemoteAccess: boolean
+  ): Promise<UpdateUserResponse> {
+    return this.updateUser(userId, {
+      enableFullRemoteAccess
+    });
+  }
+
+  /**
+   * Update user VM settings
+   * Convenience method for VM settings
+   */
+  async updateVMSetting(
+    userId: string,
+    runInVirtualMachine: boolean
+  ): Promise<UpdateUserResponse> {
+    return this.updateUser(userId, {
+      runInVirtualMachine
+    });
+  }
+
+  /**
+   * Check if user has full remote access enabled and paid plan
+   */
+  async canAccessPublicAPIs(userId: string): Promise<boolean> {
+    try {
+      const user = await this.storage.get<User>('users', userId);
+
+      if (!user) {
+        return false;
+      }
+
+      // Check if user has paid plan (Pro, Business, or Enterprise)
+      const hasPaidPlan = Boolean(user.plan && user.plan !== 'Free');
+
+      // Check if remote access is enabled
+      const hasRemoteAccessEnabled = user.enableFullRemoteAccess === true;
+
+      return hasPaidPlan && hasRemoteAccessEnabled;
+    } catch (error) {
+      console.error('❌ [UserInformationService] Failed to check public API access:', error);
+      return false;
+    }
   }
 }

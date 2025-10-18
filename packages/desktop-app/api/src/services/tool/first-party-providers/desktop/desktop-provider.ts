@@ -11,9 +11,12 @@ import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
 import { ClickTool } from './tools/click';
 import { TypeTool } from './tools/type';
+import { DragTool } from './tools/drag';
+import { ScrollTool } from './tools/scroll';
 import { MoveCursorTool } from './tools/move-cursor';
 import { GetDisplaysTool } from './tools/get-displays';
 import { GetCursorPositionTool } from './tools/get-cursor-position';
+import { OpenApplicationTool } from './tools/open-application';
 
 /**
  * Desktop Provider - Provides desktop automation tools
@@ -36,9 +39,12 @@ export class DesktopProvider {
       StopRecordingTool,
       ClickTool,
       TypeTool,
+      DragTool,
+      ScrollTool,
       MoveCursorTool,
       GetDisplaysTool,
       GetCursorPositionTool,
+      OpenApplicationTool,
     ]);
 
     logger.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);

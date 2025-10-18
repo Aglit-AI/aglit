@@ -283,15 +283,8 @@ export function PublicChatPage() {
   const hasLiveStreams = streamCards.length > 0;
 
   const determineDockPlacement = useCallback((): LiveStreamDockPlacement => {
-    if (typeof window === 'undefined') {
-      return 'top';
-    }
-    const { innerWidth: width, innerHeight: height } = window;
-
-    if (width < 1280 || height < 760) {
-      return 'top';
-    }
-    return 'side';
+    // Always use bottom placement for public chat page
+    return 'bottom';
   }, []);
 
   const [liveStreamDockPlacement, setLiveStreamDockPlacement] = useState<LiveStreamDockPlacement>(() =>
@@ -413,37 +406,30 @@ export function PublicChatPage() {
 
       {isAuthenticated && agent && agentId ? (
         <div className={containerClass}>
-          <div className="flex w-full justify-center pb-0 sm:pb-0">
-            <a
-              href="https://aglit.ai"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="group inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600/18 via-slate-800/22 to-sky-500/20 border border-blue-300/45 px-3.5 py-2 backdrop-blur-2xl shadow-[0_0_32px_rgba(56,189,248,0.35)] transition-all duration-500 hover:shadow-[0_0_70px_rgba(56,189,248,0.7)] hover:scale-105"
-            >
-              <img
-                src="/logo.png"
-                alt="Aglit AI logo"
-                className="h-3.5 w-3.5 brightness-0 invert transition-transform duration-700 group-hover:scale-125 group-hover:rotate-[360deg]"
-              />
-              <span className="text-[0.6rem] font-bold uppercase tracking-[0.42em] bg-gradient-to-r from-white via-blue-100 to-cyan-200 bg-clip-text text-transparent whitespace-nowrap drop-shadow-[0_0_30px_rgba(148,197,255,0.65)] transition-colors duration-500 group-hover:from-white group-hover:via-cyan-100 group-hover:to-white">
-                Made with Aglit AI
-              </span>
-            </a>
-          </div>
-
-          {liveStreamDockPlacement === 'top' ? (
-            <LiveStreamDock
-              streams={visibleStreamCards}
-              placement="top"
-              onOpenStream={handleOpenStream}
-              className="px-3 pt-2 sm:px-0"
-            />
-          ) : null}
+          {!hasLiveStreams && (
+            <div className="flex w-full justify-center pb-0 sm:pb-0">
+              <a
+                href="https://aglit.ai"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="group inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600/18 via-slate-800/22 to-sky-500/20 border border-blue-300/45 px-3.5 py-2 backdrop-blur-2xl shadow-[0_0_32px_rgba(56,189,248,0.35)] transition-all duration-500 hover:shadow-[0_0_70px_rgba(56,189,248,0.7)] hover:scale-105"
+              >
+                <img
+                  src="/logo.png"
+                  alt="Aglit AI logo"
+                  className="h-3.5 w-3.5 brightness-0 invert transition-transform duration-700 group-hover:scale-125 group-hover:rotate-[360deg]"
+                />
+                <span className="text-[0.6rem] font-bold uppercase tracking-[0.42em] bg-gradient-to-r from-white via-blue-100 to-cyan-200 bg-clip-text text-transparent whitespace-nowrap drop-shadow-[0_0_30px_rgba(148,197,255,0.65)] transition-colors duration-500 group-hover:from-white group-hover:via-cyan-100 group-hover:to-white">
+                  Made with Aglit AI
+                </span>
+              </a>
+            </div>
+          )}
 
           <div className="flex min-h-0 flex-1 min-w-0 items-stretch justify-center px-1 pt-0 sm:px-1">
-            <div className="flex w-full max-w-[clamp(360px,96vw,1200px)] flex-col gap-4 lg:flex-row lg:items-stretch lg:gap-6">
+            <div className="flex w-full max-w-[clamp(360px,96vw,1200px)] flex-col gap-4">
               <div
-                className="relative flex min-w-0 flex-1 overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem]"
+                className={`relative flex min-w-0 overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] ${hasLiveStreams ? 'max-h-[60vh]' : 'flex-1'}`}
               >
                 <span
                   aria-hidden
@@ -485,14 +471,14 @@ export function PublicChatPage() {
                 </div>
               </div>
 
-              {liveStreamDockPlacement === 'side' ? (
+              {hasLiveStreams && (
                 <LiveStreamDock
                   streams={visibleStreamCards}
-                  placement="side"
+                  placement="bottom"
                   onOpenStream={handleOpenStream}
-                  className="lg:pl-1"
+                  className="px-0"
                 />
-              ) : null}
+              )}
             </div>
           </div>
 

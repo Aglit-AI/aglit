@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { SessionLiveStreamPreview } from './SessionLiveStreamPreview';
 
-export type LiveStreamDockPlacement = 'top' | 'side';
+export type LiveStreamDockPlacement = 'top' | 'side' | 'bottom';
 
 interface LiveStreamDockProps {
   streams: SessionScreenCard[];
@@ -34,9 +34,11 @@ export function LiveStreamDock({
     return null;
   }
 
-  if (placement === 'top') {
+  if (placement === 'top' || placement === 'bottom') {
     const outerClassName = mergeClasses('w-full', className);
-    const stickyClasses = mergeClasses('sticky top-3 z-30', stickyClassName);
+    const stickyClasses = placement === 'bottom'
+      ? mergeClasses('z-30', stickyClassName)
+      : mergeClasses('sticky top-3 z-30', stickyClassName);
 
     return (
       <div className={outerClassName}>

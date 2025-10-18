@@ -14,7 +14,15 @@ export default defineConfig(({ mode }) => ({
   ],
   base: '/',
   server: {
-    port: parseInt(process.env.VITE_WEB_APP_PORT || '5173')
+    port: parseInt(process.env.VITE_WEB_APP_PORT || '5173'),
+    proxy: {
+      // Proxy API routes to Cloudflare Worker (production) or local dev server
+      '/api': {
+        target: process.env.PUBLIC_API_URL || 'https://aglit.ai',
+        changeOrigin: true,
+        secure: false,
+      },
+    },
   },
   resolve: {
     alias: {

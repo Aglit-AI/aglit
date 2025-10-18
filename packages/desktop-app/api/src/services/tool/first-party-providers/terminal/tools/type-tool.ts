@@ -72,8 +72,9 @@ export class TypeTool {
         console.log(`📝 [TypeTool] Session ${sessionId} not found, creating new session automatically`);
 
         // Auto-create session using terminal profile settings from context
+        // Default to headless: false so typing goes to PTY-controlled terminal (tmux)
         const securityOptions: any = {
-          headless: true,
+          headless: false,
         };
 
         // Use terminal profile settings if available (loaded by terminal-provider)

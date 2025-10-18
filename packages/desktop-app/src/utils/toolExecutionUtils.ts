@@ -27,15 +27,22 @@ const hasMeaningfulResult = (execution: ToolExecutionRecord | undefined): boolea
 };
 
 const sanitizeExecutionResult = (execution: ToolExecutionRecord): ToolExecutionRecord => {
+  // Check if requiresApproval is explicitly set in metadata or on the execution itself
+  const metadataRequiresApproval = execution.metadata?.requiresApproval === true;
+  const topLevelRequiresApproval = execution.requiresApproval === true;
+  const actuallyRequiresApproval = metadataRequiresApproval || topLevelRequiresApproval;
+
   if (isPlaceholderResult(execution.result)) {
     return {
       ...execution,
       result: undefined,
       approvalStatus: execution.approvalStatus === 'pending' ? 'pending' : execution.approvalStatus,
-      requiresApproval: execution.approvalStatus === 'pending' ? true : false,
+      // Preserve requiresApproval if it's already set
+      requiresApproval: actuallyRequiresApproval ? actuallyRequiresApproval : execution.requiresApproval,
     };
   }
 
+  // If the tool has been approved or rejected, clear the requiresApproval flag
   if (
     execution.approvalStatus &&
     execution.approvalStatus !== 'pending' &&
