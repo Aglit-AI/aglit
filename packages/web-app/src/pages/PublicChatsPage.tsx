@@ -1,21 +1,24 @@
 /**
- * Public Chats Page
+ * Public Chats Page (app.aglit.ai)
  *
- * Displays all user conversation history in a public web interface.
- * Requires authentication, paid plan, and full remote access enabled.
+ * Displays all user conversations via OAuth-protected proxy.
+ * Accessed at app.aglit.ai/chats
+ *
+ * Architecture:
+ * - OAuth cookies set ONLY on app.aglit.ai (never on aglit.ai)
+ * - Calls /api/users/chats-proxy which validates OAuth and proxies to user's desktop
+ * - Worker looks up user's tunnel URL from KV and proxies request
  *
  * Features:
  * - Login button (top left)
  * - Navigation to agents/chats (top right)
- * - Full-page conversations list (reuses RecentConversationsPanel)
- * - Click conversation to open PublicChatPage
+ * - Full-page conversations list
+ * - Click conversation to open chat
  */
 
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import api from '@/hooks/api';
-import { useAuth } from '@/hooks/useAuth';
-import { useUserContext } from '@/hooks/useUser';
+import { useAuth } from '../hooks/useAuth';
 import {
   Sparkles,
   LogIn,
@@ -40,63 +43,44 @@ interface PublicChatsResponse {
 export function PublicChatsPage() {
   const navigate = useNavigate();
   const { user, signIn, signOut } = useAuth();
-  const { subscription } = useUserContext();
 
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [canAccessPublicAPIs, setCanAccessPublicAPIs] = useState(false);
 
-  // Check if user can access public APIs
+  // Load conversations when user is authenticated
   useEffect(() => {
-    checkAccess();
-  }, [user, subscription]);
-
-  // Load conversations
-  useEffect(() => {
-    if (canAccessPublicAPIs) {
+    if (user) {
       loadConversations();
-    }
-  }, [canAccessPublicAPIs]);
-
-  const checkAccess = async () => {
-    if (!user) {
-      setCanAccessPublicAPIs(false);
+    } else {
       setIsLoading(false);
-      return;
     }
-
-    try {
-      const response = await api.call<{
-        success: boolean;
-        canAccessPublicAPIs: boolean;
-        hasPaidPlan: boolean;
-        hasRemoteAccessEnabled: boolean;
-        currentPlan: string;
-      }>({
-        method: 'GET',
-        path: '/user/settings/can-access-public-apis',
-      });
-
-      setCanAccessPublicAPIs(response.canAccessPublicAPIs);
-    } catch (err) {
-      console.error('Failed to check public API access:', err);
-      setCanAccessPublicAPIs(false);
-    }
-  };
+  }, [user]);
 
   const loadConversations = async () => {
     try {
       setIsLoading(true);
       setError(null);
 
-      const response = await api.call<PublicChatsResponse>({
+      // Call OAuth-protected proxy endpoint
+      // Worker validates OAuth, looks up tunnel URL, and proxies to user's desktop
+      const response = await fetch('https://api.aglit.ai/users/me/chats?limit=50', {
         method: 'GET',
-        path: '/public/chats?limit=50',
+        headers: {
+          'Content-Type': 'application/json',
+          // OAuth token is sent via cookies on app.aglit.ai domain
+        },
+        credentials: 'include', // Include cookies
       });
 
-      if (response.success) {
-        setConversations(response.conversations as ConversationSummary[]);
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
+
+      const data: PublicChatsResponse = await response.json();
+
+      if (data.success) {
+        setConversations(data.conversations as ConversationSummary[]);
       }
     } catch (err: any) {
       console.error('Failed to load public chats:', err);
@@ -107,7 +91,7 @@ export function PublicChatsPage() {
   };
 
   const handleConversationClick = useCallback((conversation: ConversationSummary) => {
-    navigate(`/public-chat?sessionId=${conversation.id}&agentId=${conversation.agentId}`);
+    navigate(`/chat?sessionId=${conversation.id}&agentId=${conversation.agentId}`);
   }, [navigate]);
 
   // Render login prompt if not authenticated
@@ -152,74 +136,33 @@ export function PublicChatsPage() {
     );
   }
 
-  // Render access denied if user doesn't have permissions
-  if (!isLoading && !canAccessPublicAPIs) {
-    return (
-      <div className="min-h-screen bg-gradient-to-b from-gray-900 to-black text-white flex flex-col">
-        <header className="border-b border-gray-800 bg-gray-900/50 backdrop-blur-sm">
-          <div className="container mx-auto px-4 py-4 flex items-center justify-between">
-            <div className="flex items-center space-x-2">
-              <MessageSquare className="w-6 h-6 text-blue-400" />
-              <h1 className="text-xl font-bold">Public Chats</h1>
-            </div>
-            <div className="flex items-center space-x-4">
-              <span className="text-sm text-gray-400">{user.email}</span>
-              <button
-                onClick={signOut}
-                className="px-3 py-1.5 text-sm text-gray-400 hover:text-white transition-colors"
-              >
-                Sign Out
-              </button>
-            </div>
-          </div>
-        </header>
-
-        <div className="flex-1 flex items-center justify-center p-8">
-          <div className="text-center max-w-md">
-            <AlertCircle className="w-16 h-16 text-amber-400 mx-auto mb-4" />
-            <h2 className="text-2xl font-bold mb-2">Access Denied</h2>
-            <p className="text-gray-400 mb-6">
-              This feature requires a paid plan and full remote access to be enabled.
-            </p>
-            <a
-              href="/settings"
-              className="inline-block px-6 py-3 bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors font-medium"
-            >
-              Go to Settings
-            </a>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="min-h-screen bg-gradient-to-b from-gray-900 to-black text-white flex flex-col">
       {/* Header */}
       <header className="border-b border-gray-800 bg-gray-900/50 backdrop-blur-sm sticky top-0 z-50">
         <div className="container mx-auto px-4 py-4 flex items-center justify-between">
-          {/* Left: User Info */}
+          {/* Left: Navigation */}
           <div className="flex items-center space-x-4">
-            <MessageSquare className="w-6 h-6 text-blue-400" />
-            <span className="text-sm text-gray-400">{user?.email}</span>
-          </div>
-
-          {/* Right: Navigation */}
-          <div className="flex items-center space-x-4">
+            <Sparkles className="w-6 h-6 text-blue-400" />
             <button
-              onClick={() => navigate('/public-agents')}
+              onClick={() => navigate('/agents')}
               className="flex items-center space-x-2 px-3 py-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-sm font-medium transition-colors"
             >
               <Grid3x3 className="w-4 h-4" />
               <span>Agents</span>
             </button>
             <button
-              onClick={() => navigate('/public-chats')}
+              onClick={() => navigate('/chats')}
               className="flex items-center space-x-2 px-3 py-2 bg-blue-600 rounded-lg text-sm font-medium"
             >
               <MessageSquare className="w-4 h-4" />
               <span>Chats</span>
             </button>
+          </div>
+
+          {/* Right: User Info */}
+          <div className="flex items-center space-x-4">
+            <span className="text-sm text-gray-400">{user?.email}</span>
             <button
               onClick={signOut}
               className="px-3 py-1.5 text-sm text-gray-400 hover:text-white transition-colors"

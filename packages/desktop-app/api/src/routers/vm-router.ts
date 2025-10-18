@@ -297,30 +297,31 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
         try {
           console.log('[VM Launch] Starting VM launch flow...');
 
-          // Step 1: Get or create dedicated VM
+          // Step 1: Get or create dedicated VM (this now creates automatically)
           const vm = await vmService.getOrCreateDedicatedVM();
-          console.log(`[VM Launch] VM ready: ${vm.id}`);
+          console.log(`[VM Launch] VM created/retrieved: ${vm.id}`);
 
           // Check if the VM actually exists in UTM
           const vms = await vmService.listVMs();
           const refreshedVM = vms.find(v => v.name === vm.name);
 
-          if (!refreshedVM || vm.status === 'needs-creation') {
-            // VM needs to be created by user
+          if (!refreshedVM && vm.status === 'needs-creation') {
+            // VM needs manual creation with proper instructions
             res.json({
               success: false,
               needsSetup: true,
               instructions: [
-                'Click the + button in UTM',
-                'Select "Virtualize"',
+                'Click the + button',
+                'Select "Virtualize" (NOT Emulate - this ensures ARM64 on M1)',
                 'Select "macOS 12+"',
-                'Click "Download the latest macOS"',
-                'Set RAM to 4GB, CPUs to 2, Storage to 64GB',
-                `Name it exactly: ${vm.name}`,
-                'Click Save and wait for macOS to download',
-                'Once done, click "Launch in VM" again'
+                'Select "Download the latest macOS"',
+                'Set Name: aglit-ai',
+                'Set RAM: 4GB, CPU: 2 cores, Storage: 64GB',
+                'Click Save',
+                'Wait for macOS to download',
+                'Then click "Launch in VM" again'
               ],
-              message: `Please create a macOS VM named "${vm.name}" in UTM`,
+              message: `Please create VM "${vm.name}" in UTM (make sure to select Virtualize for ARM64)`,
               data: {
                 vmId: vm.id,
                 vmName: vm.name,

@@ -239,9 +239,9 @@ export class RemoteAccessService extends EventEmitter {
       debug: process.env.NODE_ENV === 'development',
     };
 
-    // Initialize domain verification configuration using the main domain
+    // Initialize domain verification configuration using the API subdomain
     const domain = process.env.CLOUDFLARE_DOMAIN || 'aglit.ai';
-    this.managementServiceUrl = `https://${domain}`;
+    this.managementServiceUrl = `https://api.${domain}`;
 
     console.log(`🚀 [RemoteAccess] Initializing RemoteAccessService...`);
     void this.loadMappingsFromDisk();
@@ -3218,6 +3218,214 @@ export class RemoteAccessService extends EventEmitter {
   private debug(message: string): void {
     if (this.tunnelConfig.debug) {
       console.debug(`[RemoteAccessService] ${message}`);
+    }
+  }
+
+  /**
+   * Update user's remote access setting
+   * When enabled, ensures remote access server is accessible and registers public URLs
+   */
+  async updateUserRemoteAccessSetting(
+    userId: string,
+    enableFullRemoteAccess: boolean
+  ): Promise<{ success: boolean; user: any; publicUrl?: string }> {
+    try {
+      // Get current user
+      const user = await this.storageManager.get<any>('users', userId);
+
+      if (!user) {
+        throw new Error(`User ${userId} not found`);
+      }
+
+      // Check if user has paid plan before allowing remote access
+      const hasPaidPlan = user.plan && user.plan !== 'Free';
+
+      if (enableFullRemoteAccess && !hasPaidPlan) {
+        throw new Error('Full remote access requires a paid plan');
+      }
+
+      // Update setting
+      user.enableFullRemoteAccess = enableFullRemoteAccess;
+      user.updatedAt = new Date().toISOString();
+
+      await this.storageManager.put('users', userId, user);
+
+      this.log(
+        `✅ Updated user ${userId} remote access setting: ${enableFullRemoteAccess ? 'enabled' : 'disabled'}`
+      );
+
+      let publicUrl: string | undefined;
+
+      if (enableFullRemoteAccess) {
+        // Enable remote access - ensure tunnel is running for remote access server
+        try {
+          publicUrl = await this.enableUserRemoteAccess(userId);
+          this.log(`✅ User remote access enabled with public URL: ${publicUrl}`);
+        } catch (tunnelError) {
+          this.log(
+            `⚠️ Failed to setup tunnel for user remote access: ${tunnelError instanceof Error ? tunnelError.message : 'Unknown error'}`
+          );
+          // Don't fail the entire operation - user setting is still updated
+          // They can access via localhost in development
+        }
+      } else {
+        // Disable remote access - cleanup tunnels
+        try {
+          await this.disableUserRemoteAccess(userId);
+          this.log(`✅ User remote access disabled and tunnels cleaned up`);
+        } catch (cleanupError) {
+          this.log(
+            `⚠️ Failed to cleanup user remote access tunnels: ${cleanupError instanceof Error ? cleanupError.message : 'Unknown error'}`
+          );
+          // Don't fail - setting is still updated
+        }
+      }
+
+      return {
+        success: true,
+        user,
+        publicUrl,
+      };
+    } catch (error) {
+      this.log(
+        `❌ Failed to update user remote access setting: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+      throw error;
+    }
+  }
+
+  /**
+   * Enable user-level remote access
+   * Sets up cloudflare tunnel for the remote access server (port 49118)
+   * This makes public-agents and public-chats pages accessible remotely
+   */
+  private async enableUserRemoteAccess(userId: string): Promise<string> {
+    const remoteAccessPort = parseInt(process.env.REMOTE_ACCESS_PORT || '49118', 10);
+
+    this.log(`🔐 Enabling user remote access for user ${userId} on port ${remoteAccessPort}`);
+
+    // Check if we already have a tunnel for the remote access server
+    const existingTunnel = this.agentTunnels.get('remote-access-server');
+
+    if (existingTunnel && existingTunnel.info.url) {
+      this.log(`✅ Remote access server tunnel already running: ${existingTunnel.info.url}`);
+      return existingTunnel.info.url;
+    }
+
+    // Start a new tunnel for the remote access server
+    try {
+      const tunnelInfo = await this.startAgentTunnel('remote-access-server');
+      const tunnelUrl = tunnelInfo.url;
+      this.log(`✅ Started remote access server tunnel: ${tunnelUrl}`);
+
+      // Register with public API
+      await this.registerUserRemoteAccessWithAPI(userId, tunnelUrl);
+
+      return tunnelUrl;
+    } catch (error) {
+      this.log(
+        `❌ Failed to start remote access server tunnel: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+      throw new TunnelError('Failed to enable user remote access');
+    }
+  }
+
+  /**
+   * Disable user-level remote access
+   * Cleans up tunnels and deregisters from public API
+   */
+  private async disableUserRemoteAccess(userId: string): Promise<void> {
+    this.log(`🔒 Disabling user remote access for user ${userId}`);
+
+    // Stop the remote access server tunnel if it exists
+    const existingTunnel = this.agentTunnels.get('remote-access-server');
+
+    if (existingTunnel) {
+      await this.cleanupAgentTunnel('remote-access-server');
+      this.log(`✅ Stopped remote access server tunnel`);
+    }
+
+    // Deregister from public API
+    await this.deregisterUserRemoteAccessFromAPI(userId);
+  }
+
+  /**
+   * Register user's remote access URLs with the public API
+   */
+  private async registerUserRemoteAccessWithAPI(userId: string, tunnelUrl: string): Promise<void> {
+    try {
+      const managementServiceUrl = this.managementServiceUrl;
+      const registrationUrl = `${managementServiceUrl}/api/users/${userId}/remote-access`;
+
+      this.log(`📡 Registering user remote access with API: ${registrationUrl}`);
+
+      const response = await this.callManagementService<{ success: boolean }>(
+        `api/users/${userId}/remote-access`,
+        {
+          tunnelUrl,
+          publicAgentsUrl: `${tunnelUrl}/public-agents`,
+          publicChatsUrl: `${tunnelUrl}/public-chats`,
+          enabled: true,
+        }
+      );
+
+      if (response.success) {
+        this.log(`✅ Successfully registered user remote access with public API`);
+      }
+    } catch (error) {
+      this.log(
+        `⚠️ Failed to register with public API (non-critical): ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+      // Don't throw - registration with API is optional
+    }
+  }
+
+  /**
+   * Deregister user's remote access from the public API
+   */
+  private async deregisterUserRemoteAccessFromAPI(userId: string): Promise<void> {
+    try {
+      const managementServiceUrl = this.managementServiceUrl;
+      const deregistrationUrl = `${managementServiceUrl}/api/users/${userId}/remote-access`;
+
+      this.log(`📡 Deregistering user remote access from API: ${deregistrationUrl}`);
+
+      const fetch = await getFetch();
+      const response = await fetch(deregistrationUrl, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
+
+      if (response.ok) {
+        this.log(`✅ Successfully deregistered user remote access from public API`);
+      }
+    } catch (error) {
+      this.log(
+        `⚠️ Failed to deregister from public API (non-critical): ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+      // Don't throw - deregistration is optional
+    }
+  }
+
+  /**
+   * Get user's remote access setting
+   */
+  async getUserRemoteAccessSetting(userId: string): Promise<boolean> {
+    try {
+      const user = await this.storageManager.get<any>('users', userId);
+
+      if (!user) {
+        return false;
+      }
+
+      return user.enableFullRemoteAccess || false;
+    } catch (error) {
+      this.log(
+        `❌ Failed to get user remote access setting: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+      return false;
     }
   }
 

@@ -8,8 +8,6 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import App from './App';
 import './index.css';
 import { PublicChatPage } from './pages/PublicChatPage';
-import { PublicAgentsPage } from './pages/PublicAgentsPage';
-import { PublicChatsPage } from './pages/PublicChatsPage';
 import { useThemeStore } from './stores/themeStore';
 
 // Create a client
@@ -39,11 +37,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     {isPublicChatMode || isPublicPage ? (
       <BrowserRouter>
         <Routes>
-          <Route path="/public-agents" element={<PublicAgentsPage />} />
-          <Route path="/public-chats" element={<PublicChatsPage />} />
           <Route path="/public-chat" element={<PublicChatPage />} />
           <Route path="/chat" element={<PublicChatPage />} />
-          <Route path="*" element={<Navigate to="/public-agents" replace />} />
+          <Route path="*" element={<Navigate to="/public-chat" replace />} />
         </Routes>
       </BrowserRouter>
     ) : (

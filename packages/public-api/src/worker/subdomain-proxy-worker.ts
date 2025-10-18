@@ -86,6 +86,11 @@ app.all('*', async (c) => {
   const url = new URL(c.req.url);
   const hostname = url.hostname;
 
+  // Exclude app.aglit.ai - let Cloudflare Pages handle it
+  if (hostname === 'app.aglit.ai') {
+    return fetch(c.req.raw);
+  }
+
   logEvent(c, 'REQUEST_START', {
     hostname,
     path: url.pathname,
