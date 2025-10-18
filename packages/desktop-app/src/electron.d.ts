@@ -124,6 +124,9 @@ interface ElectronAPI {
 
   // General IPC send method for simple events
   send: (channel: string, ...args: any[]) => void;
+
+  // App quit
+  quit: () => Promise<{ success: boolean }>;
 }
 
 declare global {

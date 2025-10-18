@@ -62,6 +62,21 @@ export default defineConfig(({ mode }) => ({
         changeOrigin: true,
         secure: false,
       },
+      '/public': {
+        target: `http://localhost:${process.env.SERVER_PORT || '49117'}`,
+        changeOrigin: true,
+        secure: false,
+      },
+      '/user': {
+        target: `http://localhost:${process.env.SERVER_PORT || '49117'}`,
+        changeOrigin: true,
+        secure: false,
+      },
+      '/oauth': {
+        target: `http://localhost:${process.env.SERVER_PORT || '49117'}`,
+        changeOrigin: true,
+        secure: false,
+      },
     },
   },
   build: {

@@ -1,5 +1,6 @@
 import analyticsService from '@/analytics';
 import { SessionDialog } from '@/components/session-viewer/session-dialog/SessionDialog';
+import { ToolTypeSelectionDialog } from '@/components/ToolTypeSelectionDialog';
 import api from '@/hooks/api';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
@@ -190,13 +191,10 @@ const AgentCard = memo(function AgentCard({
 
 export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const AGENT_BUILDER_ID = 'agent-builder';
-  const TOOL_BUILDER_ID = 'tool-builder';
+  const SHELL_SCRIPT_TOOL_BUILDER_ID = 'shell-script-tool-builder';
+  const BROWSER_TOOL_BUILDER_ID = 'browser-tool-builder';
+  const APP_TOOL_BUILDER_ID = 'app-tool-builder';
   const TASK_BUILDER_ID = 'task-builder';
-  const TOOL_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
-    { phrase: 'Make a tool that says things out loud' },
-    { phrase: 'Make a tool that gets the top 10 stocks today from Yahoo Finance' },
-    { phrase: 'Watch what I do in the browser and make a tool for it' },
-  ];
   const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
     { phrase: 'Build an agent that helps me triage customer support tickets' },
     { phrase: 'Create an agent that analyzes code reviews and suggests improvements' },
@@ -253,14 +251,35 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       return preferredProviderRef.current;
     }
   }, []);
+  const [showToolTypeDialog, setShowToolTypeDialog] = useState(false);
+
   const openBuildToolDialog = useCallback(async () => {
+    // Show the tool type selection dialog first
+    setShowToolTypeDialog(true);
+  }, []);
+
+  const handleToolTypeSelected = useCallback(async (toolType: 'shell' | 'browser' | 'app') => {
     try {
+      // Map tool type to agent ID
+      let agentId: string;
+      let defaultPhrase: string;
+
+      if (toolType === 'shell') {
+        agentId = SHELL_SCRIPT_TOOL_BUILDER_ID;
+        defaultPhrase = 'Create a shell script to process data';
+      } else if (toolType === 'browser') {
+        agentId = BROWSER_TOOL_BUILDER_ID;
+        defaultPhrase = 'Build a browser automation tool';
+      } else {
+        // App-based tools use the app tool builder
+        agentId = APP_TOOL_BUILDER_ID;
+        defaultPhrase = 'Create a tool to interact with desktop applications';
+      }
+
       // Fetch provider BEFORE opening dialog to ensure correct provider is used
       const provider = await fetchPreferredProvider();
       setSessionProvider(provider);
-      setSessionAgentId(TOOL_BUILDER_ID);
-      // Use first sample phrase as default - user can manually click Send to start
-      const defaultPhrase = TOOL_BUILDER_SAMPLE_PHRASES[0]?.phrase || 'Build a tool for me';
+      setSessionAgentId(agentId);
       setSessionInitialMessage(defaultPhrase);
       setSessionInitialSession(null);
       setSessionAutoLaunch(false);
@@ -269,7 +288,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     } catch (error) {
       console.error('❌ [HomePage] Failed to open tool builder:', error);
     }
-  }, [fetchPreferredProvider]);
+  }, [fetchPreferredProvider, APP_TOOL_BUILDER_ID, SHELL_SCRIPT_TOOL_BUILDER_ID, BROWSER_TOOL_BUILDER_ID]);
   const openBuildTaskDialog = useCallback(async () => {
     try {
       // Fetch provider BEFORE opening dialog to ensure correct provider is used
@@ -364,19 +383,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const featuredAgents = useMemo(
     () =>
       agents.filter(agent => {
-        if (!agent?.id) return false;
-        // Exclude hidden agents and agent/tool builders (covered by hero CTAs)
-        return (
-          agent.id !== AGENT_BUILDER_ID &&
-          agent.id !== TOOL_BUILDER_ID &&
-          agent.id !== TASK_BUILDER_ID &&
-          agent.id !== 'root-agent' &&
-          agent.id !== 'aglit-ai-developer' &&
-          agent.id !== 'browser-profile-builder' &&
-          agent.id !== 'container-profile-builder' &&
-          agent.id !== 'chat-builder' &&
-          agent.id !== 'agent-evaluator'
-        );
+        if (!agent?.categories?.includes("System"))  return true;
+
       }),
     [agents, TASK_BUILDER_ID]
   );
@@ -458,12 +466,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     },
     [setCurrentAgent, onNavigateToAgents]
   );
-
-  const heroStats = [
-    { label: '# Agents', value: '5', hint: 'from launch to first prompt' },
-    { label: '# Convos', value: '128', hint: 'ready-to-run templates' },
-    { label: 'Live agent fleet', value: '18', hint: 'curated for this workspace' },
-  ];
 
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 dark:from-slate-950 dark:via-slate-900 dark:to-neutral-950">
@@ -652,26 +654,33 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         </div>
       </div>
 
+      {/* Tool Type Selection Dialog */}
+      <ToolTypeSelectionDialog
+        isOpen={showToolTypeDialog}
+        onClose={() => setShowToolTypeDialog(false)}
+        onSelectType={handleToolTypeSelected}
+      />
+
       {/* Session Dialog */}
       <SessionDialog
         key={sessionDialogKey}
         isOpen={showSessionDialog && Boolean(sessionAgentId)}
-      onClose={() => {
-        setShowSessionDialog(false);
-        setSessionInitialMessage('');
-        setSessionAutoLaunch(false);
-        setSessionInitialSession(null);
-      }}
-      agentId={sessionAgentId}
-      provider={sessionProvider}
-      initialMessage={sessionInitialMessage}
-      autoLaunch={sessionAutoLaunch}
-      onAutoLaunchComplete={() => {
-        setSessionAutoLaunch(false);
-        setSessionInitialMessage('');
-      }}
-      initialSession={sessionInitialSession}
-    />
-  </div>
-);
+        onClose={() => {
+          setShowSessionDialog(false);
+          setSessionInitialMessage('');
+          setSessionAutoLaunch(false);
+          setSessionInitialSession(null);
+        }}
+        agentId={sessionAgentId}
+        provider={sessionProvider}
+        initialMessage={sessionInitialMessage}
+        autoLaunch={sessionAutoLaunch}
+        onAutoLaunchComplete={() => {
+          setSessionAutoLaunch(false);
+          setSessionInitialMessage('');
+        }}
+        initialSession={sessionInitialSession}
+      />
+    </div>
+  );
 }

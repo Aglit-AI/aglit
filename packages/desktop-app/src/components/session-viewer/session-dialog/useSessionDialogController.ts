@@ -1341,6 +1341,10 @@ export function useSessionDialogController({
       }
 
       if (event.type === 'paused_action_created') {
+        console.log('📥 [SessionDialogController] Received paused_action_created SSE event:', {
+          event,
+          sessionId: trackedSessionId,
+        });
         if (!event.data || typeof event.data !== 'object') {
           console.warn('⚠️ [SessionDialogController] paused_action_created with invalid data:', event);
           return;
@@ -1351,8 +1355,10 @@ export function useSessionDialogController({
           toolName: pausedAction.tool?.name,
           status: pausedAction.status,
           sessionId: trackedSessionId,
+          willSetPendingApproval: true,
         });
         setPendingToolApproval(pausedAction);
+        console.log('✅ [SessionDialogController] Set pendingToolApproval state');
         markSessionActive(trackedSessionId, {
           hasPendingApproval: true,
           pausedAction,
@@ -1362,6 +1368,11 @@ export function useSessionDialogController({
       }
 
       if (event.type === 'paused_action_resolved') {
+        console.log('📥 [SessionDialogController] Received paused_action_resolved SSE event:', {
+          event,
+          sessionId: trackedSessionId,
+        });
+
         // Clear the approval timeout since we received the event
         if (approvalTimeoutRef.current) {
           clearTimeout(approvalTimeoutRef.current);
@@ -1370,13 +1381,35 @@ export function useSessionDialogController({
 
         // Update tool execution approval status based on resolution
         if (event.data && typeof event.data === 'object') {
-          const resolvedAction = event.data as SessionPausedAction;
+          // Handle both old and new event structure for backward compatibility
+          let resolvedAction: SessionPausedAction;
+          const eventData = event.data as any;
+
+          if (eventData.action && typeof eventData.action === 'object') {
+            // Old structure: { action: SessionPausedAction, result/reason }
+            console.log('📦 [SessionDialogController] Using legacy event structure (data.action)');
+            resolvedAction = eventData.action as SessionPausedAction;
+            // Add result/reason to the resolved action if not present
+            if (eventData.result && !(resolvedAction as any).result) {
+              (resolvedAction as any).result = eventData.result;
+            }
+            if (eventData.reason && !(resolvedAction as any).reason) {
+              (resolvedAction as any).reason = eventData.reason;
+            }
+          } else {
+            // New structure: SessionPausedAction directly with status updated
+            console.log('📦 [SessionDialogController] Using new event structure (direct data)');
+            resolvedAction = eventData as SessionPausedAction;
+          }
+
           const toolExecutionId = resolvedAction.id;
           const resolvedStatus = resolvedAction.status; // 'approved' or 'rejected'
 
           console.log('✅ [SessionDialogController] Updating tool execution approval status:', {
             toolExecutionId,
             resolvedStatus,
+            hasResult: !!(resolvedAction as any).result,
+            hasReason: !!(resolvedAction as any).reason,
           });
 
           updateSessionMessages(prev => {
@@ -1417,6 +1450,7 @@ export function useSessionDialogController({
 
         setPendingToolApproval(null);
         setApprovingToolId(null);
+        console.log('✅ [SessionDialogController] Cleared pendingToolApproval state');
         markSessionActive(trackedSessionId, {
           hasPendingApproval: false,
           pausedAction: null,

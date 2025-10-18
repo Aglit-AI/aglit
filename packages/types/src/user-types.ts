@@ -17,6 +17,10 @@ export interface User {
   isAutomaticRenewalDisabled?: boolean;
   // LLM provider preference
   llmProvider?: 'anthropic' | 'openai';
+  // Remote access settings
+  enableFullRemoteAccess?: boolean;
+  // Virtual machine settings
+  runInVirtualMachine?: boolean;
 }
 
 // Request/Response types for user operations
@@ -37,6 +41,10 @@ export interface UpdateUserRequest {
   isAutomaticRenewalDisabled?: boolean;
   // LLM provider preference
   llmProvider?: 'anthropic' | 'openai';
+  // Remote access settings
+  enableFullRemoteAccess?: boolean;
+  // Virtual machine settings
+  runInVirtualMachine?: boolean;
 }
 
 export interface GetUserResponse {

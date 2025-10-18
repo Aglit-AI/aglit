@@ -26,8 +26,11 @@ export const AGENT_BUILDER: AgentConfig = {
       '6. **Update Existing Agents**: Use `update_agent` to modify agent configurations, prompts, and tool assignments\n' +
       '7. **Manage Agents**: Use `list_agents` and `get_agent` to explore existing agents\n\n' +
       '## Tool Building\n' +
-      '8. **Test Tools**: Use `test_tool` to verify tool functionality\n' +
-      '9. **Integrate MCP Servers**: Use `integrate_with_mcp` to connect helpful MCP providers (authentication handled automatically)\n\n' +
+      '- **Delegate to Tool Builders**: Use `delegate` to hand off tool building work to specialized agents:\n' +
+      '  - `shell-script-tool-builder`: For shell script tools only\n' +
+      '  - `browser-tool-builder`: For browser automation tools\n' +
+      '  - `app-tool-builder`: For macOS app automation tools\n' +
+      '- **Integrate MCP Servers**: Use `integrate_with_mcp` to connect helpful MCP providers (authentication handled automatically)\n\n' +
       'When helping users build agents:\n' +
       '- Start by understanding their goals and use cases. Ask for clarification if needed\n' +
       '- Explore available tools to find the best fit. Search for existing MCP integrations or search online or use the browser tools to search\n' +
@@ -59,10 +62,7 @@ export const AGENT_BUILDER: AgentConfig = {
       '1p_agent_builder_update_agent',
       '1p_agent_builder_list_agents',
       '1p_agent_builder_get_agent',
-      '1p_agent_builder_create_tool',
-      '1p_agent_builder_update_tool',
       '1p_agent_builder_get_feedback' as ToolId,
-      '1p_agent_builder_test_tool',
       '1p_agent_builder_test_agent' as ToolId,
       '1p_agent_builder_view_session' as ToolId,
       '1p_agent_builder_integrate_with_mcp' as ToolId,
@@ -79,8 +79,16 @@ export const AGENT_BUILDER: AgentConfig = {
         customDescription: 'Delegate focused build or refactor tasks to the Tool Builder agent when deeper implementation work is required. Provide the current context, goals, and acceptance criteria.',
         delegateTargets: [
           {
-            id: 'tool-builder',
-            name: 'Tool Builder'
+            id: 'shell-script-tool-builder',
+            name: 'Shell Script Tool Builder'
+          },
+          {
+            id: 'browser-tool-builder',
+            name: 'Browser Tool Builder'
+          },
+          {
+            id: 'app-tool-builder',
+            name: 'App Tool Builder'
           }
         ]
       }
