@@ -289,6 +289,118 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
       },
     },
 
+    // Launch in VM - Complete flow
+    {
+      path: '/launch',
+      method: 'POST',
+      handler: async (req, res) => {
+        try {
+          console.log('[VM Launch] Starting VM launch flow...');
+
+          // Step 1: Get or create dedicated VM
+          const vm = await vmService.getOrCreateDedicatedVM();
+          console.log(`[VM Launch] VM ready: ${vm.id}`);
+
+          // Check if the VM actually exists in UTM
+          const vms = await vmService.listVMs();
+          const refreshedVM = vms.find(v => v.name === vm.name);
+
+          if (!refreshedVM || vm.status === 'needs-creation') {
+            // VM needs to be created by user
+            res.json({
+              success: false,
+              needsSetup: true,
+              instructions: [
+                'Click the + button in UTM',
+                'Select "Virtualize"',
+                'Select "macOS 12+"',
+                'Click "Download the latest macOS"',
+                'Set RAM to 4GB, CPUs to 2, Storage to 64GB',
+                `Name it exactly: ${vm.name}`,
+                'Click Save and wait for macOS to download',
+                'Once done, click "Launch in VM" again'
+              ],
+              message: `Please create a macOS VM named "${vm.name}" in UTM`,
+              data: {
+                vmId: vm.id,
+                vmName: vm.name,
+                status: 'needs-creation'
+              }
+            });
+            return;
+          }
+
+          // Step 3: Start the VM if not running
+          if (vm.status !== 'running') {
+            console.log('[VM Launch] Starting VM...');
+            await vmService.startVM(vm.id, 'headless');
+          }
+
+          res.json({
+            success: true,
+            message: 'VM launched successfully',
+            data: {
+              vmId: vm.id,
+              vmName: vm.name,
+              status: 'running'
+            }
+          });
+
+          // Note: The client should close the app after receiving this response
+        } catch (error: any) {
+          console.error('[VM Launch] Failed:', error);
+          res.status(500).json({
+            success: false,
+            error: error.message || 'Failed to launch VM'
+          });
+        }
+      },
+    },
+    // VM Setup with Bundled App
+    {
+      path: '/:vmId/setup-bundled-app',
+      method: 'POST',
+      handler: async (req, res) => {
+        try {
+          const { vmId } = req.params;
+          const { vmIP, username, password, osType = 'macos' } = req.body;
+
+          if (!vmIP || !username) {
+            return res.status(400).json({
+              success: false,
+              error: 'VM IP address and username are required'
+            });
+          }
+
+          await vmService.setupVMWithBundledApp(vmId, vmIP, username, password, osType);
+          res.json({
+            success: true,
+            message: 'VM setup complete with bundled app and autostart configured'
+          });
+        } catch (error: any) {
+          res.status(500).json({ success: false, error: error.message });
+        }
+      },
+    },
+    {
+      path: '/bundled-app/check',
+      method: 'GET',
+      handler: async (req, res) => {
+        try {
+          const bundledApp = await vmService.findLatestBundledApp();
+          res.json({
+            success: true,
+            data: {
+              found: bundledApp !== null,
+              path: bundledApp
+            }
+          });
+        } catch (error: any) {
+          res.status(500).json({ success: false, error: error.message });
+        }
+      },
+    },
+
     // Agent Management
     {
       path: '/:vmId/agents/:agentId',

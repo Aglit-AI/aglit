@@ -27,6 +27,8 @@ export { createTerminalSessionsRouter } from './routers/terminal-sessions-router
 export { createToolProvidersRouter } from './routers/tool-providers-router';
 export { createUserOAuthRouter } from './routers/user-oauth-router';
 export { createUserToolsRouter as createUserRouter } from './routers/user-tools-router';
+export { createUserSettingsRouter } from './routers/user-settings-router';
+export { createPublicApiRouter } from './routers/public-api-router';
 export {
   createVMInstallationRouter,
   createVMProfileRouter,

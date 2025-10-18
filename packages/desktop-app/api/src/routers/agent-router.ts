@@ -272,11 +272,13 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
   const approvePendingToolHandler = async (req: Request, res: Response) => {
     const { agentId, toolExecutionId } = req.params;
+    console.log(`🔵 [AgentRouter] Approval endpoint called: agentId=${agentId}, toolExecutionId=${toolExecutionId}`);
     try {
       const result = await agentManagementService.approvePendingTool(agentId, toolExecutionId);
+      console.log(`✅ [AgentRouter] Approval completed successfully for toolExecutionId=${toolExecutionId}`);
       res.json({ success: true, result });
     } catch (error: any) {
-      console.error('Approve pending tool error:', error);
+      console.error('❌ [AgentRouter] Approve pending tool error:', error);
       res.status(404).json({
         success: false,
         error: error instanceof Error ? error.message : 'Pending approval not found',

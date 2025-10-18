@@ -17,7 +17,7 @@ interface TerminalStreamViewProps {
 }
 
 const OUTER_BASE_CLASSES =
-  'flex h-full w-full flex-col overflow-hidden rounded-[10px] bg-[#1c1e23] text-[#dfe1e5] shadow-[0_12px_35px_rgba(0,0,0,0.45)]';
+  'flex h-full w-full flex-col overflow-hidden bg-[#1c1e23] text-[#dfe1e5] shadow-[0_12px_35px_rgba(0,0,0,0.45)]';
 const HEADER_CLASSES =
   'flex items-center gap-2 border-b border-[#252830] bg-[#202226] px-3 py-2 text-[#b7bac2]';
 const BODY_BASE_CLASSES = 'relative flex-1 overflow-hidden bg-[#181a1e]';
@@ -71,7 +71,6 @@ export function TerminalStreamView({
     const classes: string[] = [OUTER_BASE_CLASSES];
     if (isCompact) {
       classes.push(
-        'rounded-[12px]',
         'border border-[#2b3034]',
         'bg-[#181a1e]',
         'shadow-[0_10px_30px_rgba(0,0,0,0.35)]'
@@ -92,7 +91,7 @@ export function TerminalStreamView({
       convertEol: true,
       disableStdin: true,
       cursorBlink: false,
-      scrollback: 3000,
+      scrollback: 100000,
       fontSize: isCompact ? 11 : 13,
       fontFamily:
         '"Cascadia Code", "Fira Code", "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',

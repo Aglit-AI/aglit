@@ -70,19 +70,13 @@ function buildTimelineItems(
 
   items.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
 
-  // Associate tools with their preceding assistant message
+  // Associate tools with their preceding assistant message based on timestamp proximity
   const timeline: SessionTimelineItem[] = [];
-  let lastAssistantMessageIndex: number | null = null;
   const addedToolKeys = new Set<string>(); // Track which tools have been added to prevent duplicates
 
   for (const item of items) {
     if (item.type === 'message') {
       timeline.push({ ...item, data: { ...item.data, tools: [] } });
-      if (item.data.role === 'assistant') {
-        lastAssistantMessageIndex = timeline.length - 1;
-      } else {
-        lastAssistantMessageIndex = null; // User messages break the association
-      }
     } else if (item.type === 'tool') {
       const execution = item.data as ToolExecutionRecord;
 
@@ -98,21 +92,50 @@ function buildTimelineItems(
         continue;
       }
 
-      // Tools requiring approval are shown as standalone cards
-      if (execution.requiresApproval) {
-        timeline.push(item);
-        lastAssistantMessageIndex = null; // Break the association
-      } else if (lastAssistantMessageIndex !== null) {
-        // Attach tool to the last assistant message
-        const messageItem = timeline[lastAssistantMessageIndex];
+      // All tools are always shown as badges on messages, never as standalone cards
+      // Find the closest preceding assistant message by timestamp
+      let targetMessageIndex: number | null = null;
+      const toolTimestamp = item.timestamp.getTime();
+
+      for (let i = timeline.length - 1; i >= 0; i--) {
+        const timelineItem = timeline[i];
+        if (timelineItem.type === 'message') {
+          const messageTimestamp = timelineItem.timestamp.getTime();
+
+          // Stop if we hit a user message - tools don't attach across user messages
+          if (timelineItem.data.role === 'user') {
+            break;
+          }
+
+          // Found an assistant message that precedes this tool
+          if (timelineItem.data.role === 'assistant' && messageTimestamp <= toolTimestamp) {
+            targetMessageIndex = i;
+            break;
+          }
+        }
+      }
+
+      if (targetMessageIndex !== null) {
+        // Attach tool to the target assistant message
+        const messageItem = timeline[targetMessageIndex];
         if (!messageItem.data.tools) {
           messageItem.data.tools = [];
         }
         messageItem.data.tools.push(execution);
         addedToolKeys.add(toolKey); // Mark this tool as added
       } else {
-        // No assistant message to attach to, show as standalone
-        timeline.push(item);
+        // No preceding assistant message found - attach to the LAST assistant message
+        // This handles the case during streaming where tools arrive before their message
+        for (let i = timeline.length - 1; i >= 0; i--) {
+          if (timeline[i].type === 'message' && timeline[i].data.role === 'assistant') {
+            if (!timeline[i].data.tools) {
+              timeline[i].data.tools = [];
+            }
+            timeline[i].data.tools.push(execution);
+            addedToolKeys.add(toolKey);
+            break;
+          }
+        }
       }
     }
   }

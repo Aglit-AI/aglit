@@ -1,13 +1,15 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../desktop-service';
-import { ScreenshotFormat, ScreenshotRegion } from '../types';
+import { ScreenshotFormat } from '../types';
 import { DESKTOP_CATEGORIES, DEFAULT_PATHS, ERROR_MESSAGES } from '../constants';
+import { getOpenWindows } from 'active-win';
 import * as path from 'path';
 import * as os from 'os';
 
 /**
- * Screenshot tool - captures screenshots of the desktop
+ * Screenshot tool - captures screenshots of specific application windows
+ * Requires bundleId to ensure screenshots are scoped to specific apps
  */
 export class ScreenshotTool extends BaseDesktopTool {
   constructor(desktopService: DesktopService) {
@@ -23,11 +25,11 @@ export class ScreenshotTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Capture a screenshot of the desktop. Supports capturing all displays, specific displays, or a region. Screenshots are saved to the session folder.';
+    return 'Capture a screenshot of a specific application window by bundle ID. Works in the background without activating the window. Use this to capture visual state of apps during automation.';
   }
 
   get shortDescription(): string {
-    return 'Capture desktop screenshot';
+    return 'Capture app window screenshot';
   }
 
   get categories(): string[] {
@@ -38,31 +40,21 @@ export class ScreenshotTool extends BaseDesktopTool {
     return 'desktop';
   }
 
+  get autoExecute(): boolean {
+    return true;
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,
       properties: {
-        display: {
-          type: ['number', 'string'],
-          description:
-            'Which display to capture: 1, 2, 3, etc., or "all" for all displays (default: "all")',
-          default: 'all',
-        },
-        region: {
-          type: 'object',
-          description:
-            'Capture a specific region instead of full screen. Format: {x, y, width, height}',
-          properties: {
-            x: { type: 'number', description: 'X coordinate of region' },
-            y: { type: 'number', description: 'Y coordinate of region' },
-            width: { type: 'number', description: 'Width of region' },
-            height: { type: 'number', description: 'Height of region' },
-          },
-          required: ['x', 'y', 'width', 'height'],
+        bundleId: {
+          type: 'string',
+          description: 'Bundle ID of the application to screenshot (e.g., "com.apple.reminders", "com.apple.mail"). Required to scope screenshot to specific app.',
         },
         format: {
           type: 'string',
-          enum: ['png', 'jpg', 'pdf'],
+          enum: ['png', 'jpg'],
           description: 'Screenshot format (default: png)',
           default: 'png',
         },
@@ -72,34 +64,17 @@ export class ScreenshotTool extends BaseDesktopTool {
             'Custom filename (without extension). If not provided, a timestamped name will be used',
         },
       },
+      required: ['bundleId'],
     };
   }
 
   validateArgs(args: any): void {
-    if (args.display !== undefined && args.display !== 'all') {
-      const displayNum = parseInt(args.display);
-      if (isNaN(displayNum) || displayNum < 1) {
-        throw new Error('display must be a positive number or "all"');
-      }
+    if (!args.bundleId || typeof args.bundleId !== 'string') {
+      throw new Error('bundleId is required and must be a string');
     }
 
-    if (args.region) {
-      const { x, y, width, height } = args.region;
-      if (
-        typeof x !== 'number' ||
-        typeof y !== 'number' ||
-        typeof width !== 'number' ||
-        typeof height !== 'number'
-      ) {
-        throw new Error('region must have numeric x, y, width, and height properties');
-      }
-      if (width <= 0 || height <= 0) {
-        throw new Error('region width and height must be positive');
-      }
-    }
-
-    if (args.format && !['png', 'jpg', 'pdf'].includes(args.format)) {
-      throw new Error('format must be one of: png, jpg, pdf');
+    if (args.format && !['png', 'jpg'].includes(args.format)) {
+      throw new Error('format must be one of: png, jpg');
     }
   }
 
@@ -111,12 +86,35 @@ export class ScreenshotTool extends BaseDesktopTool {
       // Validate arguments
       this.validateArgs(args);
 
-      const display = args.display || 'all';
-      const region: ScreenshotRegion | undefined = args.region;
+      const bundleId: string = args.bundleId;
       const format: ScreenshotFormat = args.format || 'png';
       const customFilename = args.filename;
 
-      console.log(`📸 [Screenshot] Capturing screenshot (display: ${display}, format: ${format})`);
+      console.log(`📸 [Screenshot] Capturing screenshot of app: ${bundleId} (format: ${format})`);
+
+      // Get app name for logging
+      const appName = await this.getAppNameFromBundleId(bundleId);
+
+      // Find windows for this bundle ID
+      const allWindows = await getOpenWindows();
+      const appWindows = allWindows.filter((win: any) => {
+        const bundleIdMatch = win.owner.bundleId.toLowerCase() === bundleId.toLowerCase() ||
+                              win.owner.bundleId.toLowerCase().includes(bundleId.toLowerCase());
+        return bundleIdMatch;
+      });
+
+      if (appWindows.length === 0) {
+        return this.formatErrorResult(
+          `No windows found for ${appName} (${bundleId}). The app may not be running or may not have any visible windows.`,
+          { bundleId, appName }
+        );
+      }
+
+      // Use the first window
+      const window = appWindows[0];
+      const windowId = window.id;
+
+      console.log(`🔍 [Screenshot] Found window "${window.title}" (ID: ${windowId}) for ${appName}`);
 
       // Generate filename
       const filename = customFilename
@@ -127,54 +125,42 @@ export class ScreenshotTool extends BaseDesktopTool {
       const desktopPath = path.join(os.homedir(), 'Desktop');
       const outputPath = path.join(desktopPath, filename);
 
-      // Build screencapture command
-      let command = 'screencapture';
-
-      // Options
-      command += ' -x'; // No sound
-
-      // Display option
-      if (display !== 'all') {
-        command += ` -D ${display}`;
-      }
-
-      // Region option
-      if (region) {
-        command += ` -R ${region.x},${region.y},${region.width},${region.height}`;
-      }
-
-      // Format option (screencapture determines format from extension)
-      command += ` "${outputPath}"`;
+      // Use screencapture with window ID to capture without activation
+      // Extract just the numeric window ID
+      const formatExt = format === 'jpg' ? 'jpg' : 'png';
+      const command = `screencapture -l ${windowId} -x -t ${formatExt} "${outputPath}"`;
 
       console.log(`🔍 [Screenshot] Command: ${command}`);
 
-      // Execute screenshot command
+      // Execute screenshot command - captures in background without activating window
       await this.executeCommand(command);
 
       console.log(`✅ [Screenshot] Screenshot saved to: ${outputPath}`);
 
       return this.formatSuccessResult(
         `Screenshot captured successfully!\n\n` +
-          `**Display:** ${display}\n` +
+          `**App:** ${appName}\n` +
+          `**Bundle ID:** ${bundleId}\n` +
+          `**Window:** ${window.title}\n` +
           `**Format:** ${format}\n` +
-          `${region ? `**Region:** (${region.x}, ${region.y}) ${region.width}x${region.height}\n` : ''}` +
           `**Saved to:** ${outputPath}\n\n` +
-          `The screenshot has been saved to your Desktop for easy access.`,
+          `✨ **Captured in background** - No window activation required!`,
         {
           outputPath,
           filename,
-          display,
+          bundleId,
+          appName,
+          windowTitle: window.title,
+          windowId,
           format,
-          region,
           timestamp: new Date().toISOString(),
         }
       );
     } catch (error: any) {
       console.error(`❌ [Screenshot] Error:`, error);
       return this.formatErrorResult(error.message || ERROR_MESSAGES.SCREENSHOT_FAILED, {
-        display: args.display,
+        bundleId: args.bundleId,
         format: args.format,
-        region: args.region,
       });
     }
   }

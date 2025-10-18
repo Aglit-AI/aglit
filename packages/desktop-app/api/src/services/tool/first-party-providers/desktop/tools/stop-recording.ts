@@ -35,6 +35,10 @@ export class StopRecordingTool extends BaseDesktopTool {
     return 'desktop';
   }
 
+  get autoExecute(): boolean {
+    return true;
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

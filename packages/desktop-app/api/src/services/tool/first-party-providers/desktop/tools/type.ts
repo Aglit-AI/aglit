@@ -20,11 +20,11 @@ export class TypeTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Type text into the currently focused application. Supports escape sequences like \\n for Enter, \\t for Tab. Click on an input field first to focus it before typing.';
+    return 'Type text into a specific application window. Requires bundleId to scope typing to a particular app. Works in background with minimal disruption to user. Supported escape sequences: \\n (Enter), \\t (Tab), \\\\ (backslash). Note: Hex escape sequences (\\xNN) are not supported.';
   }
 
   get shortDescription(): string {
-    return 'Type text on desktop';
+    return 'Type text in app';
   }
 
   get categories(): string[] {
@@ -35,14 +35,22 @@ export class TypeTool extends BaseDesktopTool {
     return 'desktop';
   }
 
+  get autoExecute(): boolean {
+    return true;
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,
       properties: {
+        bundleId: {
+          type: 'string',
+          description: 'Bundle ID of the application to type in (e.g., "com.apple.reminders", "com.apple.mail"). Required to scope typing to specific app.',
+        },
         text: {
           type: 'string',
           description:
-            'Text to type. Supports escape sequences: \\n for Enter, \\t for Tab, \\\\ for backslash',
+            'Text to type. Supports escape sequences: \\n for Enter, \\t for Tab, \\\\ for backslash. Hex escapes (\\xNN) are not supported.',
         },
         delay: {
           type: 'number',
@@ -53,11 +61,15 @@ export class TypeTool extends BaseDesktopTool {
           maximum: 1000,
         },
       },
-      required: ['text'],
+      required: ['bundleId', 'text'],
     };
   }
 
   validateArgs(args: any): void {
+    if (!args.bundleId || typeof args.bundleId !== 'string') {
+      throw new Error('bundleId is required and must be a string');
+    }
+
     if (!args.text && args.text !== '') {
       throw new Error('text is required');
     }
@@ -83,46 +95,67 @@ export class TypeTool extends BaseDesktopTool {
       // Validate arguments
       this.validateArgs(args);
 
+      const bundleId: string = args.bundleId;
       const text = args.text;
       const delay = args.delay || 0;
 
+      // Get app name for logging
+      const appName = await this.getAppNameFromBundleId(bundleId);
+
       console.log(
-        `⌨️  [Type] Typing text: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`
+        `⌨️  [Type] Typing into ${appName}: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`
       );
 
-      // Try cliclick first for better reliability
-      const hasCliclick = await this.desktopService.hasCliclick();
-      let method = 'unknown';
-      const processedText = this.processEscapeSequences(text);
+      // Use executeWithFocusPreservation to minimize user disruption
+      const method = await this.executeWithFocusPreservation(async () => {
+        // Try cliclick first for better reliability
+        const hasCliclick = await this.desktopService.hasCliclick();
+        const processedText = this.processEscapeSequences(text);
 
-      if (hasCliclick) {
-        await this.performCliclickType(processedText, delay);
-        method = 'cliclick';
-        console.log(`✅ [Type] Text typed using cliclick`);
-      } else {
-        await this.performAppleScriptType(processedText);
-        method = 'applescript';
-        console.log(`✅ [Type] Text typed using AppleScript`);
-        console.log(`ℹ️  [Type] For more reliable typing, install cliclick: brew install cliclick`);
-      }
+        if (hasCliclick) {
+          await this.performCliclickType(bundleId, processedText, delay);
+          console.log(`✅ [Type] Text typed using cliclick`);
+          return 'cliclick';
+        } else {
+          await this.performAppleScriptType(bundleId, processedText);
+          console.log(`✅ [Type] Text typed using AppleScript`);
+          console.log(`ℹ️  [Type] For more reliable typing, install cliclick: brew install cliclick`);
+          return 'applescript';
+        }
+      });
 
       return this.formatSuccessResult(
-        `Text typed successfully\n\n` +
+        `Text typed successfully into ${appName}\n\n` +
+          `**App:** ${appName}\n` +
+          `**Bundle ID:** ${bundleId}\n` +
           `**Length:** ${text.length} characters\n` +
           `**Method:** ${method}\n` +
           `${delay > 0 ? `**Delay:** ${delay}ms per character\n` : ''}` +
-          `${!hasCliclick ? '\n**Tip:** Install cliclick for more reliable typing: `brew install cliclick`' : ''}`,
+          `\n✨ **Focus preserved** - User's current window restored after typing`,
         {
+          bundleId,
+          appName,
           textLength: text.length,
           method,
-          hasCliclick,
+          hasCliclick: method === 'cliclick',
           delay,
           timestamp: new Date().toISOString(),
         }
       );
     } catch (error: any) {
       console.error(`❌ [Type] Error:`, error);
-      return this.formatErrorResult(error.message || ERROR_MESSAGES.TYPE_FAILED, {
+
+      let errorMessage = error.message || ERROR_MESSAGES.TYPE_FAILED;
+
+      // Provide more helpful error messages for common issues
+      if (errorMessage.includes('timed out')) {
+        errorMessage = `Typing timed out. The app may be unresponsive or the text contains unsupported characters.\n\n**Troubleshooting:**\n- Make sure ${args.bundleId || 'the app'} is running and responsive\n- Check if your text contains hex escape sequences (\\xNN) - these are not supported\n- Try simpler text first to verify the app is working`;
+      } else if (errorMessage.includes('hex escape')) {
+        errorMessage = `Text contains unsupported hex escape sequences (\\xNN).\n\n**Supported escape sequences:**\n- \\n for Enter\n- \\t for Tab\n- \\\\ for backslash\n\nHex escapes cause AppleScript timeouts and cannot be used.`;
+      }
+
+      return this.formatErrorResult(errorMessage, {
+        bundleId: args.bundleId,
         textLength: args.text?.length,
         delay: args.delay,
       });
@@ -131,8 +164,16 @@ export class TypeTool extends BaseDesktopTool {
 
   /**
    * Perform typing using cliclick
+   * Note: cliclick doesn't support app-specific typing, so we briefly activate the app first
    */
-  private async performCliclickType(text: string, delay: number): Promise<void> {
+  private async performCliclickType(bundleId: string, text: string, delay: number): Promise<void> {
+    // Activate the app briefly so cliclick can type in it
+    const activateScript = `tell application id "${bundleId}" to activate`;
+    await this.executeAppleScript(activateScript);
+
+    // Small delay to ensure app is active
+    await new Promise(resolve => setTimeout(resolve, 100));
+
     if (delay > 0) {
       // Type character by character with delay
       for (const char of text) {
@@ -149,8 +190,16 @@ export class TypeTool extends BaseDesktopTool {
 
   /**
    * Perform typing using AppleScript (fallback)
+   * Targets specific app by bundle ID
    */
-  private async performAppleScriptType(text: string): Promise<void> {
+  private async performAppleScriptType(bundleId: string, text: string): Promise<void> {
+    // Activate the app first so typing goes to it
+    const activateScript = `tell application id "${bundleId}" to activate`;
+    await this.executeAppleScript(activateScript);
+
+    // Small delay to ensure app is active
+    await new Promise(resolve => setTimeout(resolve, 100));
+
     // Split text into regular text and special keys
     const parts = this.splitTextWithSpecialKeys(text);
 

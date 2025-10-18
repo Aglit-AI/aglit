@@ -184,7 +184,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // General IPC send method for simple events
-  send: (channel: string, ...args: any[]) => ipcRenderer.send(channel, ...args)
+  send: (channel: string, ...args: any[]) => ipcRenderer.send(channel, ...args),
+
+  // App quit
+  quit: () => ipcRenderer.invoke('app:quit')
 })
 
 // Also expose as api for backward compatibility

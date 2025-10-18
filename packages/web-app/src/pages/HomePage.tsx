@@ -1,10 +1,89 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useState, useEffect } from 'react';
 
-import { ArrowRight, Sparkles, X } from 'lucide-react';
+import { ArrowRight, Sparkles, X, LogIn, Grid3x3, MessageSquare } from 'lucide-react';
+import { useAuth } from '../hooks/useAuth';
+import { canAccessPublicAPIs, getUserStableURL } from '../services/userService';
 
 export function HomePage() {
   const [showPrivacy, setShowPrivacy] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
+  const { user, isLoading: authLoading, signIn, signOut, checkAuth } = useAuth();
+  const [hasRemoteAccess, setHasRemoteAccess] = useState(false);
+  const [showUserMenu, setShowUserMenu] = useState(false);
+
+  // Handle OAuth callback
+  useEffect(() => {
+    const handleOAuthCallback = async () => {
+      const params = new URLSearchParams(window.location.search);
+      const code = params.get('code');
+      const state = params.get('state');
+
+      if (code && state) {
+        try {
+          // Verify state
+          const savedState = localStorage.getItem('oauth_state');
+          if (savedState !== state) {
+            console.error('Invalid OAuth state');
+            return;
+          }
+
+          // Exchange code for tokens
+          const redirectUri = `${window.location.origin}/`;
+          const response = await fetch('/api/users/create-with-oauth', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ authorizationCode: code, redirectUri }),
+          });
+
+          if (response.ok) {
+            const data = await response.json();
+            if (data.accessToken) {
+              localStorage.setItem('google_access_token', data.accessToken);
+            }
+            localStorage.removeItem('oauth_state');
+
+            // Clean up URL
+            window.history.replaceState({}, document.title, '/');
+
+            // Trigger auth check
+            checkAuth();
+          }
+        } catch (error) {
+          console.error('OAuth callback error:', error);
+        }
+      }
+    };
+
+    handleOAuthCallback();
+  }, [checkAuth]);
+
+  // Check if user has remote access enabled
+  useEffect(() => {
+    const checkRemoteAccess = async () => {
+      if (user && !authLoading) {
+        const accessCheck = await canAccessPublicAPIs();
+        setHasRemoteAccess(accessCheck?.canAccessPublicAPIs || false);
+      } else {
+        setHasRemoteAccess(false);
+      }
+    };
+
+    checkRemoteAccess();
+  }, [user, authLoading]);
+
+  // Close user menu when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target as HTMLElement;
+      if (showUserMenu && !target.closest('.user-menu-container')) {
+        setShowUserMenu(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [showUserMenu]);
 
   const handleDownload = useCallback(async () => {
     try {
@@ -33,6 +112,76 @@ export function HomePage() {
 
   return (
     <div className="home-page safe-area-container relative flex flex-col bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 overflow-hidden">
+      {/* Floating Auth/Navigation */}
+      {!authLoading && (
+        <div className="absolute top-6 left-0 right-0 z-50 px-6">
+          <div className="mx-auto max-w-7xl flex items-center justify-between">
+            {/* Left: Navigation (shown only if user has remote access) */}
+            {user && hasRemoteAccess && (
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={async () => {
+                    const stableURL = await getUserStableURL();
+                    if (stableURL) window.location.href = `${stableURL}/public-agents`;
+                  }}
+                  className="flex items-center gap-2 px-4 py-2 rounded-full bg-blue-500/10 border border-blue-400/20 text-sm text-blue-300/90 hover:text-cyan-300 hover:bg-blue-500/20 hover:border-blue-400/40 font-medium transition-all duration-300 backdrop-blur-sm"
+                >
+                  <Grid3x3 className="w-4 h-4" />
+                  <span>Agents</span>
+                </button>
+                <button
+                  onClick={async () => {
+                    const stableURL = await getUserStableURL();
+                    if (stableURL) window.location.href = `${stableURL}/public-chats`;
+                  }}
+                  className="flex items-center gap-2 px-4 py-2 rounded-full bg-blue-500/10 border border-blue-400/20 text-sm text-blue-300/90 hover:text-cyan-300 hover:bg-blue-500/20 hover:border-blue-400/40 font-medium transition-all duration-300 backdrop-blur-sm"
+                >
+                  <MessageSquare className="w-4 h-4" />
+                  <span>Chats</span>
+                </button>
+              </div>
+            )}
+
+            {/* Right: Login button or User menu */}
+            <div className="flex items-center gap-3">
+              {!user ? (
+                <button
+                  onClick={signIn}
+                  className="flex items-center gap-2 px-4 py-2 rounded-full bg-blue-500/10 border border-blue-400/20 text-sm text-blue-300/90 hover:text-cyan-300 hover:bg-blue-500/20 hover:border-blue-400/40 font-medium transition-all duration-300 backdrop-blur-sm"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>Sign In</span>
+                </button>
+              ) : (
+                <div className="relative user-menu-container">
+                  <button
+                    onClick={() => setShowUserMenu(!showUserMenu)}
+                    className="px-4 py-2 rounded-full bg-blue-500/10 border border-blue-400/20 text-sm text-blue-200/80 hover:text-cyan-300 hover:bg-blue-500/20 hover:border-blue-400/40 font-medium transition-all duration-300 backdrop-blur-sm"
+                  >
+                    {user.email}
+                  </button>
+
+                  {/* Dropdown menu */}
+                  {showUserMenu && (
+                    <div className="absolute right-0 mt-2 w-48 rounded-lg bg-gray-900/95 border border-blue-400/20 backdrop-blur-sm shadow-lg overflow-hidden">
+                      <button
+                        onClick={() => {
+                          signOut();
+                          setShowUserMenu(false);
+                        }}
+                        className="w-full px-4 py-3 text-left text-sm text-blue-300/90 hover:text-cyan-300 hover:bg-blue-500/20 transition-colors"
+                      >
+                        Sign Out
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Epic animated mesh background */}
       <div className="absolute inset-0 overflow-hidden">
         {/* Large animated orbs */}

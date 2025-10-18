@@ -117,6 +117,8 @@ import {
   createToolProvidersRouter,
   createUserOAuthRouter,
   createUserRouter,
+  createUserSettingsRouter,
+  createPublicApiRouter,
   createVMInstallationRouter,
   createVMProfileRouter,
   createVMRouter,
@@ -1011,6 +1013,25 @@ async function initializeServices() {
       });
       console.log('✅ Subscription router created');
 
+      // Create user settings router
+      console.log('🔧 Creating user settings router...');
+      const userSettingsRouter = createUserSettingsRouter({
+        userService: userInformationService,
+        storageManager: storageManager,
+      });
+      console.log('✅ User settings router created');
+
+      // Create public API router
+      console.log('🔧 Creating public API router...');
+      const publicApiRouter = createPublicApiRouter({
+        agentManagementService,
+        sessionsService: sessionService,
+        userService: userInformationService,
+        storageManager: storageManager,
+        remoteAccessService,
+      });
+      console.log('✅ Public API router created');
+
       // Create and mount the system router
       const systemRouter = createSystemRouter();
 
@@ -1392,9 +1413,11 @@ async function initializeServices() {
         'Provider Invocation'
       );
       validateAndMountRouter('/tasks', taskRouter, 'Tasks');
+      validateAndMountRouter('/user/settings', userSettingsRouter, 'User Settings');
       validateAndMountRouter('/user', userRouter, 'User');
       validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
       validateAndMountRouter('/subscriptions', subscriptionRouter, 'Subscription');
+      validateAndMountRouter('/public', publicApiRouter, 'Public API');
       validateAndMountRouter('/system', systemRouter, 'System');
       validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
 
@@ -1893,6 +1916,21 @@ async function initializeServices() {
               return { success: true, message: 'URL opened in external browser' };
             } catch (error) {
               console.error('📖 Main process: Failed to open external URL:', error);
+              return {
+                success: false,
+                error: error instanceof Error ? error.message : 'Unknown error',
+              };
+            }
+          });
+
+          // Add quit handler for VM launch
+          ipcMain.handle('app:quit', async () => {
+            try {
+              console.log('🛑 Main process: Quit requested');
+              app.quit();
+              return { success: true };
+            } catch (error) {
+              console.error('❌ Main process: Failed to quit:', error);
               return {
                 success: false,
                 error: error instanceof Error ? error.message : 'Unknown error',

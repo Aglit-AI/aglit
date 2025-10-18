@@ -1,0 +1,247 @@
+/**
+ * OAuth Authentication Middleware
+ *
+ * Authenticates public API requests using OAuth access tokens from the Authorization header.
+ * Validates tokens, handles auto-refresh, and attaches user session to the request.
+ */
+
+import { Request, Response, NextFunction } from 'express';
+import { FileStorageManager } from '../services/core/file-storage-manager';
+import {
+  OAuthStorageHelper,
+  UnifiedOAuthStorage,
+  UserOAuthSession
+} from '../services/core/oauth-storage-schema';
+
+/**
+ * Extended request interface with authenticated user session
+ */
+export interface AuthenticatedRequest extends Request {
+  userSession?: UserOAuthSession;
+  userId?: string;
+  userEmail?: string;
+}
+
+/**
+ * OAuth authentication middleware configuration
+ */
+export interface OAuthAuthConfig {
+  /**
+   * Storage manager for accessing OAuth sessions
+   */
+  storageManager: FileStorageManager;
+
+  /**
+   * Allow requests without authentication (optional auth)
+   */
+  optional?: boolean;
+
+  /**
+   * Auto-refresh expired tokens (default: true)
+   */
+  autoRefresh?: boolean;
+}
+
+/**
+ * Create OAuth authentication middleware
+ *
+ * @param config OAuth authentication configuration
+ * @returns Express middleware function
+ */
+export function createOAuthAuthMiddleware(config: OAuthAuthConfig) {
+  const { storageManager, optional = false, autoRefresh = true } = config;
+
+  return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      // Extract bearer token from Authorization header
+      const authHeader = req.headers.authorization;
+
+      if (!authHeader) {
+        if (optional) {
+          return next();
+        }
+        return res.status(401).json({
+          error: 'Unauthorized',
+          message: 'Missing Authorization header'
+        });
+      }
+
+      // Validate Bearer token format
+      const parts = authHeader.split(' ');
+      if (parts.length !== 2 || parts[0] !== 'Bearer') {
+        return res.status(401).json({
+          error: 'Unauthorized',
+          message: 'Invalid Authorization header format. Expected: Bearer <token>'
+        });
+      }
+
+      const accessToken = parts[1];
+
+      if (!accessToken) {
+        return res.status(401).json({
+          error: 'Unauthorized',
+          message: 'Missing access token'
+        });
+      }
+
+      // Load unified OAuth storage
+      const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
+        OAuthStorageHelper.STORAGE_KEY,
+        'sessions'
+      );
+
+      if (!unifiedStorage || !unifiedStorage.userSessions) {
+        console.warn('⚠️ [OAuthAuth] No OAuth storage found');
+        return res.status(401).json({
+          error: 'Unauthorized',
+          message: 'No active sessions found'
+        });
+      }
+
+      // Find session with matching access token
+      let matchingSession: UserOAuthSession | null = null;
+      for (const session of Object.values(unifiedStorage.userSessions)) {
+        if (session.tokens.accessToken === accessToken && session.session.isActive) {
+          matchingSession = session;
+          break;
+        }
+      }
+
+      if (!matchingSession) {
+        console.warn('⚠️ [OAuthAuth] Access token not found in any session');
+        return res.status(401).json({
+          error: 'Unauthorized',
+          message: 'Invalid or expired access token'
+        });
+      }
+
+      // Check if token is expired
+      const now = new Date();
+      const tokenExpiry = new Date(matchingSession.tokens.expiresAt);
+
+      if (tokenExpiry <= now) {
+        if (autoRefresh && matchingSession.tokens.refreshToken) {
+          console.log('🔄 [OAuthAuth] Token expired, attempting refresh...');
+
+          try {
+            const refreshedSession = await refreshTokenViaCloudflare(
+              matchingSession,
+              storageManager,
+              unifiedStorage
+            );
+
+            if (refreshedSession) {
+              matchingSession = refreshedSession;
+              console.log('✅ [OAuthAuth] Token refreshed successfully');
+            } else {
+              return res.status(401).json({
+                error: 'Unauthorized',
+                message: 'Token expired and refresh failed. Please re-authenticate.'
+              });
+            }
+          } catch (refreshError) {
+            console.error('❌ [OAuthAuth] Token refresh error:', refreshError);
+            return res.status(401).json({
+              error: 'Unauthorized',
+              message: 'Token expired and refresh failed'
+            });
+          }
+        } else {
+          return res.status(401).json({
+            error: 'Unauthorized',
+            message: 'Access token expired. Please re-authenticate.'
+          });
+        }
+      }
+
+      // Attach user session to request
+      req.userSession = matchingSession;
+      req.userId = matchingSession.user.id;
+      req.userEmail = matchingSession.user.email;
+
+      console.log(`✅ [OAuthAuth] Authenticated user: ${matchingSession.user.email}`);
+
+      next();
+    } catch (error) {
+      console.error('❌ [OAuthAuth] Middleware error:', error);
+      res.status(500).json({
+        error: 'Internal Server Error',
+        message: 'Authentication failed'
+      });
+    }
+  };
+}
+
+/**
+ * Refresh token via Cloudflare Worker public API
+ */
+async function refreshTokenViaCloudflare(
+  session: UserOAuthSession,
+  storageManager: FileStorageManager,
+  storage: UnifiedOAuthStorage
+): Promise<UserOAuthSession | null> {
+  try {
+    const refreshResponse = await fetch('https://aglit.ai/api/users/refresh-token', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        refreshToken: session.tokens.refreshToken,
+        userEmail: session.user.email
+      }),
+    });
+
+    if (!refreshResponse.ok) {
+      console.error('❌ [OAuthAuth] Token refresh failed:', refreshResponse.status);
+      return null;
+    }
+
+    const tokenData = await refreshResponse.json();
+
+    if (!tokenData.accessToken) {
+      console.error('❌ [OAuthAuth] No access token in refresh response');
+      return null;
+    }
+
+    // Update session with new tokens
+    const updatedSession: UserOAuthSession = {
+      ...session,
+      tokens: {
+        ...session.tokens,
+        accessToken: tokenData.accessToken,
+        refreshToken: tokenData.refreshToken || session.tokens.refreshToken,
+        expiresAt: new Date(Date.now() + (tokenData.expiresIn || 3600) * 1000).toISOString(),
+      },
+      session: {
+        ...session.session,
+        lastActivity: new Date().toISOString(),
+      },
+    };
+
+    // Persist updated session
+    const updatedStorage = OAuthStorageHelper.addSession(storage, updatedSession);
+    await storageManager.put(
+      OAuthStorageHelper.STORAGE_KEY,
+      'sessions',
+      updatedStorage
+    );
+
+    return updatedSession;
+  } catch (error) {
+    console.error('❌ [OAuthAuth] Error refreshing token:', error);
+    return null;
+  }
+}
+
+/**
+ * Convenience middleware creator with default config
+ * Uses injected storage manager from DI container
+ */
+export function oauthAuth(storageManager: FileStorageManager, optional = false) {
+  return createOAuthAuthMiddleware({
+    storageManager,
+    optional,
+    autoRefresh: true
+  });
+}

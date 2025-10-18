@@ -104,6 +104,7 @@ declare global {
       body?: string;
       silent?: boolean;
     }) => Promise<{ success: boolean; message?: string; error?: string }>;
+    quit: () => Promise<{ success: boolean }>;
   }
 
   interface Window {

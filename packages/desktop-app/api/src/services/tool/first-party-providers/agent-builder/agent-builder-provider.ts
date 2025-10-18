@@ -15,6 +15,9 @@ import * as logger from '../../../../utils/mcp-logger';
 import { ClearEvaluationTool } from './tools/clear-evaluation';
 import { CreateAgentTool } from './tools/create-agent';
 import { CreateToolTool } from './tools/create-tool';
+import { CreateShellScriptToolTool } from './tools/create-shell-script-tool';
+import { CreateBrowserToolTool } from './tools/create-browser-tool';
+import { CreateAppToolTool } from './tools/create-app-tool';
 import { ExecuteToolTool } from './tools/execute-tool';
 import { GetAgentTool } from './tools/get-agent';
 import { GetEvaluationTool } from './tools/get-evaluation';
@@ -22,14 +25,21 @@ import { GetToolDetailsTool } from './tools/get-tool-details';
 import { IntegrateWithMcpTool } from './tools/integrate-with-mcp';
 import { ListAgentsTool } from './tools/list-agents';
 import { ListToolNamesTool } from './tools/list-tool-names';
+import { ListShellScriptToolsTool } from './tools/list-shell-script-tools';
+import { ListBrowserToolsTool } from './tools/list-browser-tools';
+import { ListAppToolsTool } from './tools/list-app-tools';
 import { SubmitEvaluationTool } from './tools/submit-evaluation';
 import { TestToolTool } from './tools/test-tool';
 import { TestAgentTool } from './tools/test-agent';
 import { ViewSessionTool } from './tools/view-session';
 import { UpdateAgentTool } from './tools/update-agent';
 import { UpdateToolTool } from './tools/update-tool';
+import { UpdateShellScriptToolTool } from './tools/update-shell-script-tool';
+import { UpdateBrowserToolTool } from './tools/update-browser-tool';
+import { UpdateAppToolTool } from './tools/update-app-tool';
 import { SessionsService } from '../../../sessions-service';
 import { GetFeedbackTool } from './tools/get-feedback';
+import { SearchMcpServersTool } from './tools/search-mcp-servers';
 
 const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
   const normalized: ExtendedJSONSchema = {
@@ -85,10 +95,23 @@ export class AgentBuilderProvider {
       TestAgentTool,
       ViewSessionTool,
       IntegrateWithMcpTool,
+      SearchMcpServersTool,
       SubmitEvaluationTool,
       GetFeedbackTool,
       GetEvaluationTool,
-      ClearEvaluationTool
+      ClearEvaluationTool,
+      // Shell script specific tools
+      CreateShellScriptToolTool,
+      UpdateShellScriptToolTool,
+      ListShellScriptToolsTool,
+      // Browser automation specific tools
+      CreateBrowserToolTool,
+      UpdateBrowserToolTool,
+      ListBrowserToolsTool,
+      // App automation specific tools
+      CreateAppToolTool,
+      UpdateAppToolTool,
+      ListAppToolsTool
     ]);
 
     logger.log(`🔧 [AgentBuilderProvider] Initialized with ${this.tools.size} agent builder tools`);

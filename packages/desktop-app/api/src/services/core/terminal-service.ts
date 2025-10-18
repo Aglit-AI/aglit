@@ -777,10 +777,13 @@ export class TerminalService {
       `🔍 [TerminalService] Expected Session Sandbox ID: ${DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX}`
     );
 
-    // Security override: Force isolation for Session Sandbox profile
+    // Security override: Force isolation for Session Sandbox profile only
     let resolvedWorkingDirectory: string | undefined;
     let agentSessionDir: string | undefined;
     let resolvedAgentVersion: string | number | null | undefined;
+
+    // Check if this is the "No Sandbox" profile
+    const isNoSandbox = profileId === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX;
 
     if (profileId === DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX) {
       const sessionWorkspace = this.storageManager.getFullFilePath(
@@ -827,8 +830,8 @@ export class TerminalService {
       }
 
       if (!resolvedWorkingDirectory) {
-        // For container execution mode, create an isolated session directory instead of using home
-        if (executionMode === 'container') {
+        // For container execution mode with sandboxed profiles, create an isolated session directory
+        if (executionMode === 'container' && !isNoSandbox) {
           const sessionWorkspace = this.storageManager.getFullFilePath(
             ['tmp', `session-workspace-${sessionId}`],
             { ensureDirectory: true }
@@ -837,8 +840,18 @@ export class TerminalService {
           console.log(
             `📁 [TerminalService] Created isolated session workspace for container: ${resolvedWorkingDirectory}`
           );
+        } else if (executionMode === 'unrestricted' && agentSessionDir) {
+          // For unrestricted mode (including No Sandbox), prefer agent session directory if available
+          resolvedWorkingDirectory = this.normalizePath(agentSessionDir);
+          console.log(
+            `📁 [TerminalService] Using agent session directory for ${isNoSandbox ? 'No Sandbox' : 'unrestricted'} mode: ${resolvedWorkingDirectory}`
+          );
         } else {
-          resolvedWorkingDirectory = this.normalizePath(os.homedir());
+          // Final fallback: use current directory
+          resolvedWorkingDirectory = this.normalizePath(process.cwd());
+          console.log(
+            `📁 [TerminalService] Using current working directory: ${resolvedWorkingDirectory}`
+          );
         }
       }
     }

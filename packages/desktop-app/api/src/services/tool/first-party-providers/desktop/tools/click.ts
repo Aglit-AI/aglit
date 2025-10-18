@@ -21,11 +21,11 @@ export class ClickTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Click at specific x,y coordinates on the desktop. Works across all displays in the unified coordinate space. Use get_displays to see display bounds and get_cursor_position to find coordinates.';
+    return 'Click at specific x,y coordinates within a specific application window. Requires bundleId to scope clicks to a particular app. Works in background with minimal disruption to user. Use screenshot to find click coordinates within the app window.';
   }
 
   get shortDescription(): string {
-    return 'Click at desktop coordinates';
+    return 'Click in app window';
   }
 
   get categories(): string[] {
@@ -36,17 +36,25 @@ export class ClickTool extends BaseDesktopTool {
     return 'desktop';
   }
 
+  get autoExecute(): boolean {
+    return true;
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,
       properties: {
+        bundleId: {
+          type: 'string',
+          description: 'Bundle ID of the application to click in (e.g., "com.apple.reminders", "com.apple.mail"). Required to scope click to specific app.',
+        },
         x: {
           type: 'number',
-          description: 'X coordinate (pixels from left edge of primary display)',
+          description: 'X coordinate (pixels from left edge of screen - use global coordinates)',
         },
         y: {
           type: 'number',
-          description: 'Y coordinate (pixels from top edge of primary display)',
+          description: 'Y coordinate (pixels from top edge of screen - use global coordinates)',
         },
         clickType: {
           type: 'string',
@@ -55,11 +63,15 @@ export class ClickTool extends BaseDesktopTool {
           default: 'left',
         },
       },
-      required: ['x', 'y'],
+      required: ['bundleId', 'x', 'y'],
     };
   }
 
   validateArgs(args: any): void {
+    if (!args.bundleId || typeof args.bundleId !== 'string') {
+      throw new Error('bundleId is required and must be a string');
+    }
+
     if (typeof args.x !== 'number' || typeof args.y !== 'number') {
       throw new Error('x and y must be numbers');
     }
@@ -81,9 +93,13 @@ export class ClickTool extends BaseDesktopTool {
       // Validate arguments
       this.validateArgs(args);
 
+      const bundleId: string = args.bundleId;
       const x = args.x;
       const y = args.y;
       const clickType: ClickType = args.clickType || 'left';
+
+      // Get app name for logging
+      const appName = await this.getAppNameFromBundleId(bundleId);
 
       // Validate coordinates are within screen bounds
       const validation = await this.desktopService.validateCoordinates(x, y);
@@ -96,46 +112,61 @@ export class ClickTool extends BaseDesktopTool {
             `X: ${bounds.minX} to ${bounds.maxX}\n` +
             `Y: ${bounds.minY} to ${bounds.maxY}`;
         }
-        return this.formatErrorResult(errorMsg, { x, y, validation });
+        return this.formatErrorResult(errorMsg, { bundleId, appName, x, y, validation });
       }
 
-      console.log(`🖱️  [Click] Clicking at (${x}, ${y}) - type: ${clickType}`);
+      console.log(`🖱️  [Click] Clicking in ${appName} at (${x}, ${y}) - type: ${clickType}`);
 
-      // Try cliclick first for better multi-monitor support
-      const hasCliclick = await this.desktopService.hasCliclick();
-      let method = 'unknown';
+      // Use executeWithFocusPreservation to minimize user disruption
+      const method = await this.executeWithFocusPreservation(async () => {
+        // Try cliclick first for better multi-monitor support
+        const hasCliclick = await this.desktopService.hasCliclick();
 
-      if (hasCliclick) {
-        await this.performCliclickClick(x, y, clickType);
-        method = 'cliclick';
-        console.log(`✅ [Click] Click performed using cliclick`);
-      } else {
-        await this.performAppleScriptClick(x, y, clickType);
-        method = 'applescript';
-        console.log(`✅ [Click] Click performed using AppleScript`);
-        console.log(
-          `ℹ️  [Click] For better multi-monitor support, install cliclick: brew install cliclick`
-        );
-      }
+        if (hasCliclick) {
+          await this.performCliclickClick(bundleId, x, y, clickType);
+          console.log(`✅ [Click] Click performed using cliclick`);
+          return 'cliclick';
+        } else {
+          await this.performAppleScriptClick(bundleId, x, y, clickType);
+          console.log(`✅ [Click] Click performed using AppleScript`);
+          console.log(
+            `ℹ️  [Click] For better multi-monitor support, install cliclick: brew install cliclick`
+          );
+          return 'applescript';
+        }
+      });
 
       return this.formatSuccessResult(
-        `Click performed at (${x}, ${y})\n\n` +
+        `Click performed in ${appName} at (${x}, ${y})\n\n` +
+          `**App:** ${appName}\n` +
+          `**Bundle ID:** ${bundleId}\n` +
           `**Type:** ${clickType}\n` +
           `**Method:** ${method}\n` +
-          `**Coordinates:** (${x}, ${y})\n` +
-          `${!hasCliclick ? '\n**Tip:** Install cliclick for better multi-monitor support: `brew install cliclick`' : ''}`,
+          `**Coordinates:** (${x}, ${y})\n\n` +
+          `✨ **Focus preserved** - User's current window restored after click`,
         {
+          bundleId,
+          appName,
           x,
           y,
           clickType,
           method,
-          hasCliclick,
+          hasCliclick: method === 'cliclick',
           timestamp: new Date().toISOString(),
         }
       );
     } catch (error: any) {
       console.error(`❌ [Click] Error:`, error);
-      return this.formatErrorResult(error.message || ERROR_MESSAGES.CLICK_FAILED, {
+
+      let errorMessage = error.message || ERROR_MESSAGES.CLICK_FAILED;
+
+      // Provide more helpful error messages for common issues
+      if (errorMessage.includes('timed out')) {
+        errorMessage = `Click operation timed out. The app may be unresponsive.\n\n**Troubleshooting:**\n- Make sure ${args.bundleId || 'the app'} is running and responsive\n- Try taking a screenshot first to verify the app is available\n- Check if the app requires special permissions`;
+      }
+
+      return this.formatErrorResult(errorMessage, {
+        bundleId: args.bundleId,
         x: args.x,
         y: args.y,
         clickType: args.clickType,
@@ -145,8 +176,16 @@ export class ClickTool extends BaseDesktopTool {
 
   /**
    * Perform click using cliclick
+   * Note: cliclick doesn't support app-specific clicks, so we briefly activate the app first
    */
-  private async performCliclickClick(x: number, y: number, clickType: ClickType): Promise<void> {
+  private async performCliclickClick(bundleId: string, x: number, y: number, clickType: ClickType): Promise<void> {
+    // Activate the app briefly so cliclick can click in it
+    const activateScript = `tell application id "${bundleId}" to activate`;
+    await this.executeAppleScript(activateScript);
+
+    // Small delay to ensure app is active
+    await new Promise(resolve => setTimeout(resolve, 100));
+
     let command: string;
 
     switch (clickType) {
@@ -167,18 +206,23 @@ export class ClickTool extends BaseDesktopTool {
 
   /**
    * Perform click using AppleScript (fallback)
+   * Targets specific app by bundle ID
    */
-  private async performAppleScriptClick(x: number, y: number, clickType: ClickType): Promise<void> {
+  private async performAppleScriptClick(bundleId: string, x: number, y: number, clickType: ClickType): Promise<void> {
+    // Activate the app first so click goes to it
+    const activateScript = `tell application id "${bundleId}" to activate`;
+    await this.executeAppleScript(activateScript);
+
+    // Small delay to ensure app is active
+    await new Promise(resolve => setTimeout(resolve, 100));
+
     let script: string;
 
     switch (clickType) {
       case 'right':
         script = `
           tell application "System Events"
-            tell application process "Finder"
-              set frontmost to true
-              do shell script "osascript -e 'tell application \\"System Events\\" to click at {${x}, ${y}} holding {control down}'"
-            end tell
+            click at {${x}, ${y}} holding {control down}
           end tell
         `.trim();
         break;
