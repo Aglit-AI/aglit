@@ -15,12 +15,33 @@ import {
 } from '../services/remote/remote-access-service';
 import { BrowserProvider } from '../services/tool/first-party-providers/browser/browser-provider';
 import { UserInformationService } from '../services/user/user-information-service';
+import { FileStorageManager } from '../services/core/file-storage-manager';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { resolveToolDirectory, touchToolIndexEntry } from '../utils/tool-filesystem';
 import { openTerminalWindow } from './terminal-profile-router';
+import { UserOAuthRouter } from './user-oauth-router';
 
 export interface SystemRouterDependencies {
-  // Future system dependencies can be added here
+  storageManager: FileStorageManager;
+}
+
+interface GoogleTokenInfo {
+  user_id: string;
+  email: string;
+  verified_email?: boolean;
+  expires_in?: number;
+}
+
+interface AuthenticatedUser {
+  id: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+}
+
+interface CurrentUserResult {
+  user: AuthenticatedUser;
+  accessToken: string;
 }
 
 export function createSystemRouter(deps?: SystemRouterDependencies, config?: BaseRouterConfig) {
@@ -30,6 +51,69 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   });
 
   const router = Router();
+
+  // Helper function to get current authenticated user from Google OAuth
+  const getCurrentUser = async (): Promise<CurrentUserResult | null> => {
+    if (!deps?.storageManager) {
+      console.warn('⚠️ [SystemRouter] No storageManager available for OAuth');
+      return null;
+    }
+
+    try {
+      // Get access token from unified storage
+      const accessToken = await UserOAuthRouter.getCurrentSessionAccessToken(deps.storageManager);
+
+      if (!accessToken) {
+        return null;
+      }
+
+      // Test the token validity by calling Google's tokeninfo endpoint
+      const tokenInfoResponse = await fetch(`https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${accessToken}`);
+
+      if (!tokenInfoResponse.ok) {
+        // Try to refresh the token
+        const refreshedToken = await UserOAuthRouter.refreshAccessToken(deps.storageManager);
+
+        if (!refreshedToken) {
+          return null;
+        }
+
+        // Use the refreshed token
+        const refreshedTokenInfo = await fetch(`https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${refreshedToken}`);
+        if (!refreshedTokenInfo.ok) {
+          console.log('❌ [SystemRouter] Refreshed token is also invalid');
+          return null;
+        }
+
+        const refreshedUserInfo: GoogleTokenInfo = await refreshedTokenInfo.json();
+        return {
+          user: {
+            id: `google_${refreshedUserInfo.user_id}`,
+            email: refreshedUserInfo.email,
+            firstName: '',
+            lastName: '',
+          },
+          accessToken: refreshedToken
+        };
+      }
+
+      // Token is valid, get user info
+      const tokenInfo: GoogleTokenInfo = await tokenInfoResponse.json();
+
+      return {
+        user: {
+          id: `google_${tokenInfo.user_id}`,
+          email: tokenInfo.email,
+          firstName: '',
+          lastName: '',
+        },
+        accessToken
+      };
+    } catch (error) {
+      console.error('❌ [SystemRouter] Failed to get current user:', error);
+      return null;
+    }
+  };
 
   const readFileForKeywords = (filePath: string, keywords: string[]): boolean => {
     try {
@@ -382,9 +466,19 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   // User settings endpoints
   const getUserSettingsHandler = async (req: Request, res: Response) => {
     try {
+      // Get authenticated Google OAuth user
+      const currentUser = await getCurrentUser();
+      if (!currentUser) {
+        return res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          message: 'Google OAuth authentication required'
+        });
+      }
+
+      const userId = currentUser.user.id; // format: google_{googleId}
       const userInformationService = container.resolve(UserInformationService);
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-      const userId = 'default-user';
 
       // Get user and return their LLM provider setting and remote access setting
       try {
@@ -437,21 +531,33 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         });
       }
 
+      // Get authenticated Google OAuth user
+      const currentUser = await getCurrentUser();
+      if (!currentUser) {
+        return res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          message: 'Google OAuth authentication required'
+        });
+      }
+
+      const userId = currentUser.user.id; // format: google_{googleId}
+      console.log(`✅ [System] Using Google OAuth user ID: ${userId}`);
+
       const storage = container.resolve<StorageInterface>('StorageInterface');
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-      const userId = 'default-user';
 
-      // Get or create user directly in storage with fixed ID
+      // Get or create user in storage with Google OAuth ID
       let user = await storage.get<any>('users', userId);
 
       if (!user) {
-        // Create user with fixed ID
+        // Create user with Google OAuth ID
         const now = new Date().toISOString();
         user = {
           id: userId,
-          email: 'default@aglit.ai',
-          firstName: 'Default',
-          lastName: 'User',
+          email: currentUser.user.email,
+          firstName: currentUser.user.firstName,
+          lastName: currentUser.user.lastName,
           createdAt: now,
           updatedAt: now,
           plan: 'Pro',
@@ -459,7 +565,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         };
         await storage.put('users', userId, user);
         await storage.put('user-emails', user.email, userId);
-        console.log('✅ [System] Created default user with fixed ID');
+        console.log(`✅ [System] Created user with Google OAuth ID: ${userId}`);
       }
 
       // Update llmProvider if provided
@@ -481,7 +587,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           user = result.user;
           publicUrl = result.publicUrl;
           console.log(
-            `✅ [System] Updated user ${userId} with enableFullRemoteAccess: ${enableFullRemoteAccess}`
+            `✅ [System] Updated remote access for ${userId} with enableFullRemoteAccess: ${enableFullRemoteAccess}`
           );
           if (publicUrl) {
             console.log(`✅ [System] Public URL for remote access: ${publicUrl}`);

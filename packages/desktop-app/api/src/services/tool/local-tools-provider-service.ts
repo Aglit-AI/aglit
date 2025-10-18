@@ -1046,7 +1046,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   }
 
   private async createRecord(
-    userId: string,
     payload: any,
     existing?: StoredCustomToolRecord,
     explicitId?: string,
@@ -1086,10 +1085,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     };
   }
 
-  async saveCustomTool(userId: string, payload: any): Promise<CustomToolApiModel> {
+  async saveCustomTool(payload: any): Promise<CustomToolApiModel> {
     console.log(`💾 [USER-TOOLS] saveCustomTool called with payload:`, JSON.stringify(payload, null, 2));
 
-    const record = await this.createRecord(userId, payload, undefined, undefined, 0);
+    const record = await this.createRecord(payload, undefined, undefined, 0);
     const toolId = record.id;
 
     this.ensureDefaultImplementationFiles(toolId);
@@ -1121,10 +1120,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     };
 
     // Save the tool version and metadata
-    console.log(`💾 [USER-TOOLS] Saving version to: tools/${userId}.json with key: ${toolId}:0`);
+    console.log(`💾 [USER-TOOLS] Saving version for tool: ${toolId}:0`);
     await this.saveToolVersion(toolId, 0, record);
 
-    console.log(`💾 [USER-TOOLS] Saving metadata to: tools/${userId}.json with key: ${toolId}:metadata`);
+    console.log(`💾 [USER-TOOLS] Saving metadata for tool: ${toolId}:metadata`);
     await this.saveToolMetadata(toolId, metadata);
 
 
@@ -1164,7 +1163,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
   }
 
-  async updateCustomTool(userId: string, toolId: string, payload: any): Promise<CustomToolApiModel> {
+  async updateCustomTool(toolId: string, payload: any): Promise<CustomToolApiModel> {
     // Get current metadata
     const metadata = await this.loadToolMetadata(toolId);
     if (!metadata) {
@@ -1179,7 +1178,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     // Create new version
     const newVersion = metadata.latestVersion + 1;
-      const record = await this.createRecord(userId, payload, existing, toolId, newVersion);
+      const record = await this.createRecord(payload, existing, toolId, newVersion);
 
     // Create git commit for the new version
     const toolDir = resolveToolDirectory(toolId);
@@ -1218,7 +1217,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return this.toApiModel(record);
   }
 
-  async getCustomTools(_userId?: string): Promise<CustomToolApiModel[]> {
+  async getCustomTools(): Promise<CustomToolApiModel[]> {
     const directories = await this.listToolDirectories();
     const tools: CustomToolApiModel[] = [];
 
@@ -1240,18 +1239,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return tools.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
 
-  async getCustomTool(userIdOrToolId: string, toolIdOrVersion?: string | number, versionMaybe?: number): Promise<CustomToolApiModel | null> {
-    let toolId: string;
-    let version: number | undefined;
-
-    if (typeof toolIdOrVersion === 'string') {
-      toolId = toolIdOrVersion;
-      version = versionMaybe;
-    } else {
-      toolId = userIdOrToolId;
-      version = typeof toolIdOrVersion === 'number' ? toolIdOrVersion : undefined;
-    }
-
+  async getCustomTool(toolId: string, version?: number): Promise<CustomToolApiModel | null> {
     if (version !== undefined) {
       const record = await this.loadToolVersion(toolId, version);
       return record ? this.toApiModel(record) : null;
@@ -1261,7 +1249,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return record ? this.toApiModel(record) : null;
   }
 
-  async deleteCustomTool(_userId: string, toolId: string, version?: number): Promise<boolean> {
+  async deleteCustomTool(toolId: string, version?: number): Promise<boolean> {
     const metadata = await this.loadToolMetadata(toolId);
     if (!metadata) {
       return false;
@@ -1305,8 +1293,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
   }
 
-  async testCustomTool(userId: string, toolId: string, testParams: any = {}): Promise<any> {
-    const tool = await this.getCustomTool(userId, toolId);
+  async testCustomTool(toolId: string, testParams: any = {}): Promise<any> {
+    const tool = await this.getCustomTool(toolId);
     if (!tool) {
       throw new Error(`Custom tool not found: ${toolId}`);
     }
@@ -1326,16 +1314,16 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
   // New methods for version management
 
-  async getCustomToolVersions(_userId: string, toolId: string): Promise<CustomToolApiModel[]> {
+  async getCustomToolVersions(toolId: string): Promise<CustomToolApiModel[]> {
     const allVersions = await this.getAllToolVersions(toolId);
     return allVersions.map(record => this.toApiModel(record));
   }
 
-  async getCustomToolMetadata(_userId: string, toolId: string): Promise<VersionedToolMetadata | null> {
+  async getCustomToolMetadata(toolId: string): Promise<VersionedToolMetadata | null> {
     return await this.loadToolMetadata(toolId);
   }
 
-  async rollbackToVersion(userId: string, toolId: string, targetVersion: number): Promise<CustomToolApiModel> {
+  async rollbackToVersion(toolId: string, targetVersion: number): Promise<CustomToolApiModel> {
     const metadata = await this.loadToolMetadata(toolId);
     if (!metadata) {
       throw new Error(`Custom tool not found: ${toolId}`);

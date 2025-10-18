@@ -53,6 +53,17 @@ export function createOAuthAuthMiddleware(config: OAuthAuthConfig) {
 
   return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
+      // Check if request comes from Cloudflare Worker (which already validated OAuth)
+      const cloudflareEmail = req.headers['x-cloudflare-oauth-email'] as string;
+
+      if (cloudflareEmail) {
+        // Trust the Cloudflare Worker's authentication
+        console.log(`✅ [OAuthAuth] Request authenticated by Cloudflare Worker for: ${cloudflareEmail}`);
+        req.userEmail = cloudflareEmail;
+        // Don't set userId - let the handler look it up by email
+        return next();
+      }
+
       // Extract bearer token from Authorization header
       const authHeader = req.headers.authorization;
 

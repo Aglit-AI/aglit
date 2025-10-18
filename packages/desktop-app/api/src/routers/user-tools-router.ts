@@ -16,11 +16,11 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
   const userToolsService = container.resolve(LocalToolsProviderService);
   const toolsProviderService = deps.toolsProviderService || container.resolve(ToolsProviderService);
 
-  // Get all available tools for a user (using default user ID)
+  // Get all available tools
   const getUserToolsHandler = async (req: any, res: any) => {
     try {
-      // Use default user ID for now - will be extracted from cookie in the future
-      const userId = 'default-user';
+      // Note: For OAuth-required tools, we still check userId for OAuth connections
+      const userId = 'default-user'; // Used only for OAuth connection lookups
 
       const allTools = await toolsProviderService.getAllProviderTools();
 
@@ -53,7 +53,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
       };
 
       // Also include custom tools in the main response
-      const customTools = await userToolsService.getCustomTools('default-user');
+      const customTools = await userToolsService.getCustomTools();
 
       res.json({
         ...result,
@@ -68,7 +68,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
   // Create tool
   const createToolHandler = async (req: any, res: any) => {
     try {
-      const tool = await userToolsService.saveCustomTool('default-user', req.body);
+      const tool = await userToolsService.saveCustomTool(req.body);
       res.status(201).json(tool);
     } catch (error) {
       console.error('Create tool error:', error);
@@ -80,7 +80,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
   const updateToolHandler = async (req: any, res: any) => {
     try {
       const { toolId } = req.params;
-      const tool = await userToolsService.updateCustomTool('default-user', toolId, req.body);
+      const tool = await userToolsService.updateCustomTool(toolId, req.body);
       res.json(tool);
     } catch (error) {
       console.error('Update tool error:', error);
@@ -95,7 +95,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
       const { version } = req.query;
       const versionNumber = version ? parseInt(version, 10) : undefined;
 
-      const deleted = await userToolsService.deleteCustomTool('default-user', toolId, versionNumber);
+      const deleted = await userToolsService.deleteCustomTool(toolId, versionNumber);
       if (!deleted) {
         return res.status(404).json({ error: 'Tool not found' });
       }
@@ -110,7 +110,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
   const getToolVersionsHandler = async (req: any, res: any) => {
     try {
       const { toolId } = req.params;
-      const versions = await userToolsService.getCustomToolVersions('default-user', toolId);
+      const versions = await userToolsService.getCustomToolVersions(toolId);
       res.json({ versions });
     } catch (error) {
       console.error('Get tool versions error:', error);
@@ -122,7 +122,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
   const getToolMetadataHandler = async (req: any, res: any) => {
     try {
       const { toolId } = req.params;
-      const metadata = await userToolsService.getCustomToolMetadata('default-user', toolId);
+      const metadata = await userToolsService.getCustomToolMetadata(toolId);
       if (!metadata) {
         return res.status(404).json({ error: 'Tool not found' });
       }
@@ -142,7 +142,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
         return res.status(400).json({ error: 'Version number is required' });
       }
 
-      const tool = await userToolsService.rollbackToVersion('default-user', toolId, version);
+      const tool = await userToolsService.rollbackToVersion(toolId, version);
       res.json(tool);
     } catch (error) {
       console.error('Rollback tool error:', error);
@@ -157,7 +157,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
       const { version } = req.query;
       const versionNumber = version ? parseInt(version, 10) : undefined;
 
-      const tool = await userToolsService.getCustomTool('default-user', toolId, versionNumber);
+      const tool = await userToolsService.getCustomTool(toolId, versionNumber);
       if (!tool) {
         return res.status(404).json({ error: 'Tool or version not found' });
       }
