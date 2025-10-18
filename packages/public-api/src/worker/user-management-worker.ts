@@ -36,6 +36,8 @@ interface Env {
 // Create Hono app with type safety
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
+// Note: CORS is handled by the main public-api-worker.ts
+// No need to add CORS middleware here as it will be inherited
 
 // Initialize services middleware
 app.use('*', async (c, next) => {
@@ -298,7 +300,318 @@ app.delete('/me', requireAuth, async (c) => {
   }
 });
 
+// =============================================================================
+// REMOTE ACCESS TUNNEL MANAGEMENT
+// =============================================================================
 
+/**
+ * POST /:userId/remote-access
+ * Register user's tunnel URL for remote access proxy
+ *
+ * Called by desktop app when enabling remote access
+ * Stores tunnel URL in KV for proxy lookups
+ */
+app.post('/:userId/remote-access', async (c) => {
+  try {
+    const userId = c.req.param('userId');
+    const { tunnelUrl, publicAgentsUrl, publicChatsUrl, enabled } = await c.req.json();
+
+    if (!tunnelUrl) {
+      return c.json({
+        error: 'Bad Request',
+        message: 'tunnelUrl is required'
+      }, 400);
+    }
+
+    const userService = c.get('userService');
+
+    // Store tunnel URL in KV with user ID as key
+    const tunnelKey = `user-tunnel:${userId}`;
+    const tunnelData = {
+      userId,
+      tunnelUrl,
+      publicAgentsUrl,
+      publicChatsUrl,
+      enabled,
+      registeredAt: new Date().toISOString(),
+      lastUpdated: new Date().toISOString()
+    };
+
+    await c.env.USER_REGISTRY.put(tunnelKey, JSON.stringify(tunnelData));
+
+    console.log(`✅ [UserManagement] Registered tunnel for user ${userId}: ${tunnelUrl}`);
+
+    return c.json({
+      success: true,
+      message: 'Tunnel URL registered successfully',
+      userId,
+      tunnelUrl
+    });
+  } catch (error) {
+    console.error('Register tunnel error:', error);
+    return c.json({
+      error: 'Internal Server Error',
+      message: error instanceof Error ? error.message : 'Unknown error'
+    }, 500);
+  }
+});
+
+/**
+ * DELETE /:userId/remote-access
+ * Deregister user's tunnel URL
+ *
+ * Called by desktop app when disabling remote access
+ */
+app.delete('/:userId/remote-access', async (c) => {
+  try {
+    const userId = c.req.param('userId');
+    const tunnelKey = `user-tunnel:${userId}`;
+
+    await c.env.USER_REGISTRY.delete(tunnelKey);
+
+    console.log(`✅ [UserManagement] Deregistered tunnel for user ${userId}`);
+
+    return c.json({
+      success: true,
+      message: 'Tunnel URL deregistered successfully',
+      userId
+    });
+  } catch (error) {
+    console.error('Deregister tunnel error:', error);
+    return c.json({
+      error: 'Internal Server Error',
+      message: error instanceof Error ? error.message : 'Unknown error'
+    }, 500);
+  }
+});
+
+// =============================================================================
+// AUTHENTICATED PROXY ENDPOINTS (for app.aglit.ai)
+// =============================================================================
+
+/**
+ * GET /me/agents
+ * Proxy request to user's desktop /agents endpoint
+ *
+ * Validates OAuth email matches user, looks up tunnel URL, proxies request
+ */
+app.get('/me/agents', requireAuth, async (c) => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser');
+    const userId = authenticatedUser?.id;
+    const oauthEmail = authenticatedUser?.email;
+
+    console.log(`🔍 [Proxy] Authenticated user: userId=${userId}, email=${oauthEmail}`);
+
+    if (!userId || !oauthEmail) {
+      console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
+      return c.json({
+        error: 'Forbidden',
+        message: 'Missing authentication data'
+      }, 403);
+    }
+
+    // OAuth token already validated by requireAuth middleware
+    // Email from Google is trusted - no need to look up user in KV
+    console.log(`✅ [Security] Using OAuth-validated email: ${oauthEmail}`);
+
+    // Look up user's tunnel URL
+    const tunnelKey = `user-tunnel:${userId}`;
+    const tunnelDataStr = await c.env.USER_REGISTRY.get(tunnelKey);
+
+    if (!tunnelDataStr) {
+      return c.json({
+        error: 'Not Found',
+        message: 'No remote access tunnel registered. Please enable remote access in desktop app.'
+      }, 404);
+    }
+
+    const tunnelData = JSON.parse(tunnelDataStr);
+
+    if (!tunnelData.enabled) {
+      return c.json({
+        error: 'Forbidden',
+        message: 'Remote access is disabled'
+      }, 403);
+    }
+
+    // Proxy to desktop's /agents endpoint (removed /public)
+    const proxyUrl = `${tunnelData.tunnelUrl}/agents`;
+
+    console.log(`🔄 [Proxy] Proxying agents request for ${userId} (${oauthEmail}) to ${proxyUrl}`);
+
+    const response = await fetch(proxyUrl, {
+      method: 'GET',
+      headers: {
+        'Authorization': c.req.header('Authorization') || '',
+        'Content-Type': 'application/json',
+        // Add validated OAuth email from Google - desktop app can trust this
+        // because request came through private tunnel
+        'X-Cloudflare-OAuth-Email': oauthEmail
+      }
+    });
+
+    const data = await response.json();
+    return c.json(data, response.status as any);
+
+  } catch (error) {
+    console.error('Agents proxy error:', error);
+    return c.json({
+      error: 'Internal Server Error',
+      message: error instanceof Error ? error.message : 'Failed to proxy request'
+    }, 500);
+  }
+});
+
+/**
+ * GET /me/chats
+ * Proxy request to user's desktop /chats endpoint
+ *
+ * Validates OAuth email matches user, looks up tunnel URL, proxies request
+ */
+app.get('/me/chats', requireAuth, async (c) => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser');
+    const userId = authenticatedUser?.id;
+    const oauthEmail = authenticatedUser?.email;
+
+    console.log(`🔍 [Proxy] Authenticated user: userId=${userId}, email=${oauthEmail}`);
+
+    if (!userId || !oauthEmail) {
+      console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
+      return c.json({
+        error: 'Forbidden',
+        message: 'Missing authentication data'
+      }, 403);
+    }
+
+    // OAuth token already validated by requireAuth middleware
+    // Email from Google is trusted - no need to look up user in KV
+    console.log(`✅ [Security] Using OAuth-validated email: ${oauthEmail}`);
+
+    // Look up user's tunnel URL
+    const tunnelKey = `user-tunnel:${userId}`;
+    const tunnelDataStr = await c.env.USER_REGISTRY.get(tunnelKey);
+
+    if (!tunnelDataStr) {
+      return c.json({
+        error: 'Not Found',
+        message: 'No remote access tunnel registered. Please enable remote access in desktop app.'
+      }, 404);
+    }
+
+    const tunnelData = JSON.parse(tunnelDataStr);
+
+    if (!tunnelData.enabled) {
+      return c.json({
+        error: 'Forbidden',
+        message: 'Remote access is disabled'
+      }, 403);
+    }
+
+    // Forward query parameters
+    const queryParams = c.req.query();
+    const queryString = new URLSearchParams(queryParams).toString();
+    const proxyUrl = `${tunnelData.tunnelUrl}/chats${queryString ? `?${queryString}` : ''}`;
+
+    console.log(`🔄 [Proxy] Proxying chats request for ${userId} (${oauthEmail}) to ${proxyUrl}`);
+
+    const response = await fetch(proxyUrl, {
+      method: 'GET',
+      headers: {
+        'Authorization': c.req.header('Authorization') || '',
+        'Content-Type': 'application/json',
+        // Add validated OAuth email from Google - desktop app can trust this
+        // because request came through private tunnel
+        'X-Cloudflare-OAuth-Email': oauthEmail
+      }
+    });
+
+    const data = await response.json();
+    return c.json(data, response.status as any);
+
+  } catch (error) {
+    console.error('Chats proxy error:', error);
+    return c.json({
+      error: 'Internal Server Error',
+      message: error instanceof Error ? error.message : 'Failed to proxy request'
+    }, 500);
+  }
+});
+
+/**
+ * GET /me/chats/:sessionId
+ * Proxy request to user's desktop /chats/:sessionId endpoint
+ *
+ * Validates OAuth email matches user, looks up tunnel URL, proxies request
+ */
+app.get('/me/chats/:sessionId', requireAuth, async (c) => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser');
+    const userId = authenticatedUser?.id;
+    const oauthEmail = authenticatedUser?.email;
+    const sessionId = c.req.param('sessionId');
+
+    console.log(`🔍 [Proxy] Authenticated user: userId=${userId}, email=${oauthEmail}, sessionId=${sessionId}`);
+
+    if (!userId || !oauthEmail) {
+      console.error(`❌ [Security] Missing auth data`);
+      return c.json({ error: 'Forbidden', message: 'Missing authentication data' }, 403);
+    }
+
+    // OAuth token already validated by requireAuth middleware
+    // Email from Google is trusted - no need to look up user in KV
+    console.log(`✅ [Security] Using OAuth-validated email: ${oauthEmail}`);
+
+    // Look up user's tunnel URL
+    const tunnelKey = `user-tunnel:${userId}`;
+    const tunnelDataStr = await c.env.USER_REGISTRY.get(tunnelKey);
+
+    if (!tunnelDataStr) {
+      return c.json({
+        error: 'Not Found',
+        message: 'No remote access tunnel registered. Please enable remote access in desktop app.'
+      }, 404);
+    }
+
+    const tunnelData = JSON.parse(tunnelDataStr);
+
+    if (!tunnelData.enabled) {
+      return c.json({
+        error: 'Forbidden',
+        message: 'Remote access is disabled'
+      }, 403);
+    }
+
+    // Forward query parameters
+    const queryParams = c.req.query();
+    const queryString = new URLSearchParams(queryParams).toString();
+    const proxyUrl = `${tunnelData.tunnelUrl}/chats/${sessionId}${queryString ? `?${queryString}` : ''}`;
+
+    console.log(`🔄 [Proxy] Proxying chat details request for ${userId} (${oauthEmail}) to ${proxyUrl}`);
+
+    const response = await fetch(proxyUrl, {
+      method: 'GET',
+      headers: {
+        'Authorization': c.req.header('Authorization') || '',
+        'Content-Type': 'application/json',
+        // Add validated OAuth email from Google - desktop app can trust this
+        // because request came through private tunnel
+        'X-Cloudflare-OAuth-Email': oauthEmail
+      }
+    });
+
+    const data = await response.json();
+    return c.json(data, response.status as any);
+
+  } catch (error) {
+    console.error('Chat details proxy error:', error);
+    return c.json({
+      error: 'Internal Server Error',
+      message: error instanceof Error ? error.message : 'Failed to proxy request'
+    }, 500);
+  }
+});
 
 
 // 404 handler

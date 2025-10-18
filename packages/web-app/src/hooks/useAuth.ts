@@ -20,6 +20,7 @@ export interface UseAuthResult {
 
 // Google OAuth configuration
 const GOOGLE_CLIENT_ID = '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
+// Redirect URI for app.aglit.ai (port 6173 in dev)
 const REDIRECT_URI = `${window.location.origin}/`;
 
 /**
@@ -33,7 +34,7 @@ export function useAuth(): UseAuthResult {
   const checkAuth = useCallback(async () => {
     try {
       // Check if user is authenticated via Cloudflare Worker
-      const response = await fetch('/api/users/me', {
+      const response = await fetch('https://api.aglit.ai/users/me', {
         method: 'GET',
         credentials: 'include', // Include cookies
         headers: {

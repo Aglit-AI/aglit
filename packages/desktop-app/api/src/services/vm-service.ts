@@ -21,7 +21,7 @@ export class VMService {
   }
 
   /**
-   * Execute UTM CLI command and ensure GUI stays hidden
+   * Execute UTM CLI command
    */
   private async execUTMCommand(command: string): Promise<VBoxCommandResult> {
     try {
@@ -31,9 +31,6 @@ export class VMService {
       // Execute the command
       const { stdout, stderr } = await execAsync(fullCommand);
 
-      // Hide UTM GUI if it launched
-      await this.hideUTMGUI();
-
       return {
         success: true,
         output: stdout,
@@ -41,9 +38,6 @@ export class VMService {
       };
     } catch (error: any) {
       console.error(`[UTM] Command failed: ${error.message}`);
-
-      // Still try to hide GUI even if command failed
-      await this.hideUTMGUI();
 
       return {
         success: false,
@@ -448,29 +442,22 @@ export class VMService {
   }
 
   /**
-   * Open UTM for the user to create a VM
+   * Create a dedicated macOS VM - opens UTM for manual creation
+   * AppleScript automation was unreliable, so we guide the user through manual creation
    */
   private async createDedicatedVM(vmName: string): Promise<VMInstance> {
-    console.log(`[VMService] Opening UTM for VM creation: ${vmName}`);
-
-    // Just open UTM - let the user create the VM
-    const openScript = `
-      tell application "UTM"
-        activate
-      end tell
-    `;
+    console.log(`[VMService] Opening UTM for manual VM creation: ${vmName}`);
 
     try {
+      // Just open UTM - user will create manually following our instructions
+      const openScript = 'tell application "UTM" to activate';
       await this.execAppleScript(openScript);
-      console.log('[VMService] UTM opened successfully');
 
-      // Generate UUID for our tracking
-      const vmUUID = this.generateUUID();
+      console.log('[VMService] UTM opened for manual VM creation');
 
-      // Return a placeholder VM instance
-      // The actual VM will be detected when user creates it
+      // Return placeholder that will trigger instructions in the frontend
       return {
-        id: vmUUID,
+        id: this.generateUUID(),
         name: vmName,
         profileId: 'dedicated',
         status: 'needs-creation',

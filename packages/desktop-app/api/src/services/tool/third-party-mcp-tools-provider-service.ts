@@ -1282,7 +1282,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       get clientMetadata() {
         return {
           client_name: 'Aglit MCP Client',
-          client_uri: 'https://aglit.ai',
+          client_uri: 'https://api.aglit.ai',
           redirect_uris: [redirectUrl],
           token_endpoint_auth_method: 'none',
         };

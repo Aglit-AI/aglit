@@ -383,16 +383,22 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   const getUserSettingsHandler = async (req: Request, res: Response) => {
     try {
       const userInformationService = container.resolve(UserInformationService);
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
       const userId = 'default-user';
 
-      // Get user and return their LLM provider setting
+      // Get user and return their LLM provider setting and remote access setting
       try {
         const { user } = await userInformationService.getUser(userId);
+        const enableFullRemoteAccess = await remoteAccessService.getUserRemoteAccessSetting(
+          userId
+        );
+
         res.json({
           success: true,
           settings: {
             userId: user.id,
             llmProvider: user.llmProvider,
+            enableFullRemoteAccess,
             createdAt: user.createdAt,
             updatedAt: user.updatedAt,
           },
@@ -415,7 +421,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
   const updateUserSettingsHandler = async (req: Request, res: Response) => {
     try {
-      const { llmProvider } = req.body;
+      const { llmProvider, enableFullRemoteAccess } = req.body;
 
       if (llmProvider && !['anthropic', 'openai'].includes(llmProvider)) {
         return res.status(400).json({
@@ -424,7 +430,15 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         });
       }
 
+      if (enableFullRemoteAccess !== undefined && typeof enableFullRemoteAccess !== 'boolean') {
+        return res.status(400).json({
+          success: false,
+          error: 'enableFullRemoteAccess must be a boolean value',
+        });
+      }
+
       const storage = container.resolve<StorageInterface>('StorageInterface');
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
       const userId = 'default-user';
 
       // Get or create user directly in storage with fixed ID
@@ -448,19 +462,55 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         console.log('✅ [System] Created default user with fixed ID');
       }
 
-      // Update llmProvider
-      user.llmProvider = llmProvider;
-      user.updatedAt = new Date().toISOString();
-      await storage.put('users', userId, user);
+      // Update llmProvider if provided
+      if (llmProvider !== undefined) {
+        user.llmProvider = llmProvider;
+        user.updatedAt = new Date().toISOString();
+        await storage.put('users', userId, user);
+        console.log(`✅ [System] Updated user ${userId} with llmProvider: ${llmProvider}`);
+      }
 
-      console.log(`✅ [System] Updated user ${userId} with llmProvider: ${llmProvider}`);
+      // Update enableFullRemoteAccess via RemoteAccessService if provided
+      let publicUrl: string | undefined;
+      if (enableFullRemoteAccess !== undefined) {
+        try {
+          const result = await remoteAccessService.updateUserRemoteAccessSetting(
+            userId,
+            enableFullRemoteAccess
+          );
+          user = result.user;
+          publicUrl = result.publicUrl;
+          console.log(
+            `✅ [System] Updated user ${userId} with enableFullRemoteAccess: ${enableFullRemoteAccess}`
+          );
+          if (publicUrl) {
+            console.log(`✅ [System] Public URL for remote access: ${publicUrl}`);
+          }
+        } catch (error: any) {
+          // Check if error is due to missing paid plan
+          if (error.message && error.message.includes('paid plan')) {
+            return res.status(403).json({
+              success: false,
+              error: 'Full remote access requires a paid plan',
+              message: 'Please upgrade to Pro, Business, or Enterprise',
+            });
+          }
+          throw error;
+        }
+      }
+
+      const finalRemoteAccessSetting = await remoteAccessService.getUserRemoteAccessSetting(
+        userId
+      );
 
       res.json({
         success: true,
         settings: {
           userId: userId,
-          llmProvider,
+          llmProvider: user.llmProvider,
+          enableFullRemoteAccess: finalRemoteAccessSetting,
           updatedAt: user.updatedAt,
+          publicUrl, // Include public URL if available
         },
       });
     } catch (error) {

@@ -71,7 +71,19 @@ export function createPublicApiRouter(
    */
   const getPublicAgentsHandler = async (req: AuthenticatedRequest, res: Response) => {
     try {
-      console.log(`📋 [PublicAPI] Getting agents for user: ${req.userEmail}`);
+      console.log(`📋 [PublicAPI] Getting agents for OAuth user: ${req.userEmail}`);
+
+      // Validate OAuth email matches logged-in user
+      const currentUser = await userService.getUserByEmail(req.userEmail!);
+      if (!currentUser) {
+        console.error(`❌ [Security] OAuth email ${req.userEmail} not found in desktop app`);
+        return res.status(403).json({
+          success: false,
+          error: 'OAuth email does not match any user in desktop app'
+        });
+      }
+
+      console.log(`✅ [Security] OAuth email validated: ${req.userEmail}`);
 
       // Get all agents
       const agents = await agentManagementService.getAllAgents();
@@ -133,7 +145,19 @@ export function createPublicApiRouter(
    */
   const getPublicChatsHandler = async (req: AuthenticatedRequest, res: Response) => {
     try {
-      console.log(`💬 [PublicAPI] Getting chats for user: ${req.userEmail}`);
+      console.log(`💬 [PublicAPI] Getting chats for OAuth user: ${req.userEmail}`);
+
+      // Validate OAuth email matches logged-in user
+      const currentUser = await userService.getUserByEmail(req.userEmail!);
+      if (!currentUser) {
+        console.error(`❌ [Security] OAuth email ${req.userEmail} not found in desktop app`);
+        return res.status(403).json({
+          success: false,
+          error: 'OAuth email does not match any user in desktop app'
+        });
+      }
+
+      console.log(`✅ [Security] OAuth email validated: ${req.userEmail}`);
 
       const query: SessionHistoryQuery = {
         agentId: req.query.agentId as string | undefined,
@@ -181,7 +205,19 @@ export function createPublicApiRouter(
         });
       }
 
-      console.log(`💬 [PublicAPI] Getting chat details for session: ${sessionId}, agent: ${agentId}, user: ${req.userEmail}`);
+      console.log(`💬 [PublicAPI] Getting chat details for session: ${sessionId}, agent: ${agentId}, OAuth user: ${req.userEmail}`);
+
+      // Validate OAuth email matches logged-in user
+      const currentUser = await userService.getUserByEmail(req.userEmail!);
+      if (!currentUser) {
+        console.error(`❌ [Security] OAuth email ${req.userEmail} not found in desktop app`);
+        return res.status(403).json({
+          success: false,
+          error: 'OAuth email does not match any user in desktop app'
+        });
+      }
+
+      console.log(`✅ [Security] OAuth email validated: ${req.userEmail}`);
 
       const conversation = await sessionsService.getConversationById(sessionId, agentId);
 
