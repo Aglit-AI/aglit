@@ -854,6 +854,27 @@ export function useSessionDialogController({
     [sessionApiConfig]
   );
 
+  const resolveCancelStreamPath = useCallback(
+    (streamId: string, targetAgentId: string | null): string | null => {
+      if (!streamId) {
+        return null;
+      }
+      const builder = sessionApiConfig?.buildCancelStreamPath;
+      if (builder && targetAgentId) {
+        try {
+          const overridePath = builder(streamId, targetAgentId);
+          if (overridePath && typeof overridePath === 'string') {
+            return overridePath;
+          }
+        } catch {
+          // Fall through to default
+        }
+      }
+      return `/provider-invocations/streams/${encodeURIComponent(streamId)}/cancel`;
+    },
+    [sessionApiConfig]
+  );
+
   const resolvedAgent = useMemo<SessionAgentSummary | null>(() => {
     if (agentConfigOverride) {
       return toAgentSummary(agentConfigOverride);
@@ -1830,10 +1851,13 @@ export function useSessionDialogController({
           return;
         }
 
-        await api.call<{ success: boolean }>({
-          method: 'POST',
-          path: `/provider-invocations/streams/${encodeURIComponent(streamId)}/cancel`,
-        });
+        const cancelPath = resolveCancelStreamPath(streamId, agentId);
+        if (cancelPath) {
+          await api.call<{ success: boolean }>({
+            method: 'POST',
+            path: cancelPath,
+          });
+        }
         activeStreamIdRef.current = null;
       } catch (error) {
         console.warn('⚠️ Failed to cancel provider invocation stream:', error);
@@ -1841,7 +1865,7 @@ export function useSessionDialogController({
     };
 
     void cancelInvocation();
-  }, [markSessionComplete, setLoading]);
+  }, [markSessionComplete, setLoading, resolveCancelStreamPath, agentId]);
 
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
   const canSend = Boolean(message.trim()) && !loading;

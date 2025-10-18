@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Clock, Globe, Timer, X } from 'lucide-react';
 
@@ -356,11 +356,6 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-neutral-800 dark:text-neutral-100">
                             {session.status === 'active' ? 'Active session' : 'Previous session'}
-                            {session.status === 'active' && (
-                              <span className="inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
-                                Live
-                              </span>
-                            )}
                           </div>
                           <div className="text-xs text-neutral-500 dark:text-neutral-400">
                             Started {formatRelativeTime(session.startTime)}

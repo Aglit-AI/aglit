@@ -429,7 +429,7 @@ export function PublicChatPage() {
           <div className="flex min-h-0 flex-1 min-w-0 items-stretch justify-center px-1 pt-0 sm:px-1">
             <div className="flex w-full max-w-[clamp(360px,96vw,1200px)] flex-col gap-4">
               <div
-                className={`relative flex min-w-0 overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] ${hasLiveStreams ? 'max-h-[60vh]' : 'flex-1'}`}
+                className={`relative flex min-w-0 overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] ${hasLiveStreams ? 'min-h-[60vh]' : 'flex-1'} flex-1`}
               >
                 <span
                   aria-hidden
@@ -466,6 +466,8 @@ export function PublicChatPage() {
                       `/tools/approval/${encodeURIComponent(toolExecutionId)}/approve`,
                     buildRejectToolPath: (toolExecutionId, _agentId) =>
                       `/tools/approval/${encodeURIComponent(toolExecutionId)}/reject`,
+                    buildCancelStreamPath: (streamId, _agentId) =>
+                      `/provider-invocations/streams/${encodeURIComponent(streamId)}/cancel`,
                   }}
                 />
                 </div>

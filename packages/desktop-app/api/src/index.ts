@@ -13,7 +13,7 @@ export { createRemoteAccessMCPHttpRouter as createMCPHttpRouter } from './router
 export { killProviderInvocation } from './services/provider/provider-invocation-service';
 // MCP SDK OAuth integration completed - files removed
 export { createRemoteAccessServer, startRemoteAccessServer } from './remote-access-server';
-export { createRemoteAccessRouter, getMCPRouterManager } from './routers/remote-access-router';
+export { createRemoteAccessRouter, getMCPRouterManager } from './routers/remote-api-key-access-router';
 // Deprecated - kept for rollback capability
 export { createRemoteAccessChatRouter } from './routers/remote-access-chat-router';
 export { createSessionAssetsRouter } from './routers/session-assets-router';
@@ -29,6 +29,7 @@ export { createUserOAuthRouter } from './routers/user-oauth-router';
 export { createUserToolsRouter as createUserRouter } from './routers/user-tools-router';
 export { createUserSettingsRouter } from './routers/user-settings-router';
 export { createPublicApiRouter } from './routers/public-api-router';
+export { createRemoteUserAccessRouter } from './routers/remote-user-access-router';
 export {
   createVMInstallationRouter,
   createVMProfileRouter,

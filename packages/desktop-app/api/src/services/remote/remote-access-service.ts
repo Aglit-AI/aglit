@@ -3296,22 +3296,22 @@ export class RemoteAccessService extends EventEmitter {
 
   /**
    * Enable user-level remote access
-   * Sets up cloudflare tunnel for the remote access server (port 49117)
-   * This makes public-agents and public-chats pages accessible remotely
+   * Sets up cloudflare tunnel for the main API server (port 49117)
+   * This makes remote-user-access routes accessible remotely (OAuth-authenticated full access)
    */
   private async enableUserRemoteAccess(userId: string): Promise<string> {
-    const remoteAccessPort = parseInt(process.env.REMOTE_ACCESS_PORT || '49118', 10);
+    const remoteAccessPort = parseInt(process.env.EXPRESS_PORT || '49117', 10);
 
     this.log(`🔐 Enabling user remote access for user ${userId} on port ${remoteAccessPort}`);
 
-    // Check if we already have a tunnel for the remote access server
-    const existingTunnel = this.agentTunnels.get('remote-access-server');
+    // Check if we already have a tunnel for user-level remote access
+    const existingTunnel = this.agentTunnels.get('user-remote-access');
     let tunnelUrl: string;
     let needsRegistration = false;
 
     if (existingTunnel && existingTunnel.info.url) {
       tunnelUrl = existingTunnel.info.url;
-      this.log(`✅ Remote access server tunnel already running: ${tunnelUrl}`);
+      this.log(`✅ User remote access tunnel already running: ${tunnelUrl}`);
 
       // Check if tunnel is healthy
       const isHealthy = await this.checkTunnelReachability(tunnelUrl);
@@ -3319,13 +3319,13 @@ export class RemoteAccessService extends EventEmitter {
         this.log(`⚠️ Existing tunnel ${tunnelUrl} is unhealthy, creating new one`);
         // Start a new tunnel
         try {
-          const tunnelInfo = await this.startAgentTunnel('remote-access-server');
+          const tunnelInfo = await this.startAgentTunnel('user-remote-access');
           tunnelUrl = tunnelInfo.url;
           needsRegistration = true;
-          this.log(`✅ Started new remote access server tunnel: ${tunnelUrl}`);
+          this.log(`✅ Started new user remote access tunnel: ${tunnelUrl}`);
         } catch (error) {
           this.log(
-            `❌ Failed to start remote access server tunnel: ${error instanceof Error ? error.message : 'Unknown error'}`
+            `❌ Failed to start user remote access tunnel: ${error instanceof Error ? error.message : 'Unknown error'}`
           );
           throw new TunnelError('Failed to enable user remote access');
         }
@@ -3336,13 +3336,13 @@ export class RemoteAccessService extends EventEmitter {
     } else {
       // No existing tunnel, start a new one
       try {
-        const tunnelInfo = await this.startAgentTunnel('remote-access-server');
+        const tunnelInfo = await this.startAgentTunnel('user-remote-access');
         tunnelUrl = tunnelInfo.url;
         needsRegistration = true;
-        this.log(`✅ Started remote access server tunnel: ${tunnelUrl}`);
+        this.log(`✅ Started user remote access tunnel: ${tunnelUrl}`);
       } catch (error) {
         this.log(
-          `❌ Failed to start remote access server tunnel: ${error instanceof Error ? error.message : 'Unknown error'}`
+          `❌ Failed to start user remote access tunnel: ${error instanceof Error ? error.message : 'Unknown error'}`
         );
         throw new TunnelError('Failed to enable user remote access');
       }
@@ -3363,12 +3363,12 @@ export class RemoteAccessService extends EventEmitter {
   private async disableUserRemoteAccess(userId: string): Promise<void> {
     this.log(`🔒 Disabling user remote access for user ${userId}`);
 
-    // Stop the remote access server tunnel if it exists
-    const existingTunnel = this.agentTunnels.get('remote-access-server');
+    // Stop the user remote access tunnel if it exists
+    const existingTunnel = this.agentTunnels.get('user-remote-access');
 
     if (existingTunnel) {
-      await this.cleanupAgentTunnel('remote-access-server');
-      this.log(`✅ Stopped remote access server tunnel`);
+      await this.cleanupAgentTunnel('user-remote-access');
+      this.log(`✅ Stopped user remote access tunnel`);
     }
 
     // Deregister from public API

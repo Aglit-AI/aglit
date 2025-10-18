@@ -732,7 +732,7 @@ export function SessionDialog(props: SessionDialogProps) {
     return {
       height: 'calc(100vh - 110px)',
       maxHeight: 'calc(100vh - 110px)',
-      minHeight: '640px',
+      minHeight: '740px',
     };
   }, [renderInline]);
 
@@ -756,8 +756,8 @@ export function SessionDialog(props: SessionDialogProps) {
         variant={headerVariant}
       />
 
-      <div className="flex flex-1 flex-col overflow-hidden">
-        <div className="flex flex-1 min-w-0 overflow-hidden">
+      <div className="flex flex-1 flex-col">
+        <div className="flex flex-1 min-w-0">
           <div className="flex flex-1 min-w-0 flex-col">
             <div className="flex-1 overflow-y-auto min-h-[360px] px-1 pb-5 pt-3 sm:px-3 sm:pb-6">
               <SessionViewerTimeline
