@@ -297,17 +297,19 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
         try {
           console.log('[VM Launch] Starting VM launch flow...');
 
-          // Step 1: Get or create dedicated VM (this now creates automatically)
+          // Step 1: Get or create dedicated VM (opens UTM for manual creation)
           const vm = await vmService.getOrCreateDedicatedVM();
-          console.log(`[VM Launch] VM created/retrieved: ${vm.id}`);
+          console.log(`[VM Launch] VM status: ${vm.status}, ID: ${vm.id}`);
 
           // Check if the VM actually exists in UTM
           const vms = await vmService.listVMs();
+          console.log(`[VM Launch] Found ${vms.length} VMs in UTM`);
           const refreshedVM = vms.find(v => v.name === vm.name);
 
           if (!refreshedVM && vm.status === 'needs-creation') {
+            console.log('[VM Launch] VM needs manual creation');
             // VM needs manual creation with proper instructions
-            res.json({
+            return res.json({
               success: false,
               needsSetup: true,
               instructions: [
@@ -328,21 +330,22 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
                 status: 'needs-creation'
               }
             });
-            return;
           }
 
           // Step 3: Start the VM if not running
-          if (vm.status !== 'running') {
+          const vmToStart = refreshedVM || vm;
+          if (vmToStart.status !== 'running') {
             console.log('[VM Launch] Starting VM...');
-            await vmService.startVM(vm.id, 'headless');
+            await vmService.startVM(vmToStart.id, 'headless');
           }
 
-          res.json({
+          console.log('[VM Launch] VM launched successfully');
+          return res.json({
             success: true,
             message: 'VM launched successfully',
             data: {
-              vmId: vm.id,
-              vmName: vm.name,
+              vmId: vmToStart.id,
+              vmName: vmToStart.name,
               status: 'running'
             }
           });
@@ -350,9 +353,11 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           // Note: The client should close the app after receiving this response
         } catch (error: any) {
           console.error('[VM Launch] Failed:', error);
-          res.status(500).json({
+          console.error('[VM Launch] Error stack:', error.stack);
+          return res.status(500).json({
             success: false,
-            error: error.message || 'Failed to launch VM'
+            error: error.message || 'Failed to launch VM',
+            details: error.stack
           });
         }
       },

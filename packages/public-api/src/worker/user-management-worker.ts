@@ -314,7 +314,7 @@ app.delete('/me', requireAuth, async (c) => {
 app.post('/:userId/remote-access', async (c) => {
   try {
     const userId = c.req.param('userId');
-    const { tunnelUrl, publicAgentsUrl, publicChatsUrl, enabled } = await c.req.json();
+    const { tunnelUrl, enabled } = await c.req.json();
 
     if (!tunnelUrl) {
       return c.json({
@@ -324,6 +324,10 @@ app.post('/:userId/remote-access', async (c) => {
     }
 
     const userService = c.get('userService');
+
+    // Derive public URLs from tunnel URL
+    const publicAgentsUrl = `${tunnelUrl}/public/agents`;
+    const publicChatsUrl = `${tunnelUrl}/public/chats`;
 
     // Store tunnel URL in KV with user ID as key
     const tunnelKey = `user-tunnel:${userId}`;
@@ -435,8 +439,8 @@ app.get('/me/agents', requireAuth, async (c) => {
       }, 403);
     }
 
-    // Proxy to desktop's /agents endpoint (removed /public)
-    const proxyUrl = `${tunnelData.tunnelUrl}/agents`;
+    // Proxy to desktop's /public/agents endpoint
+    const proxyUrl = `${tunnelData.tunnelUrl}/public/agents`;
 
     console.log(`🔄 [Proxy] Proxying agents request for ${userId} (${oauthEmail}) to ${proxyUrl}`);
 
@@ -451,7 +455,17 @@ app.get('/me/agents', requireAuth, async (c) => {
       }
     });
 
-    const data = await response.json();
+    const responseText = await response.text();
+    let data;
+    try {
+      data = JSON.parse(responseText);
+    } catch (parseError) {
+      console.error(`❌ [Proxy] Failed to parse JSON response from ${proxyUrl}:`, responseText.substring(0, 200));
+      return c.json({
+        error: 'Internal Server Error',
+        message: 'Invalid JSON response from desktop app'
+      }, 500);
+    }
     return c.json(data, response.status as any);
 
   } catch (error) {
@@ -512,7 +526,7 @@ app.get('/me/chats', requireAuth, async (c) => {
     // Forward query parameters
     const queryParams = c.req.query();
     const queryString = new URLSearchParams(queryParams).toString();
-    const proxyUrl = `${tunnelData.tunnelUrl}/chats${queryString ? `?${queryString}` : ''}`;
+    const proxyUrl = `${tunnelData.tunnelUrl}/public/chats${queryString ? `?${queryString}` : ''}`;
 
     console.log(`🔄 [Proxy] Proxying chats request for ${userId} (${oauthEmail}) to ${proxyUrl}`);
 
@@ -527,7 +541,17 @@ app.get('/me/chats', requireAuth, async (c) => {
       }
     });
 
-    const data = await response.json();
+    const responseText = await response.text();
+    let data;
+    try {
+      data = JSON.parse(responseText);
+    } catch (parseError) {
+      console.error(`❌ [Proxy] Failed to parse JSON response from ${proxyUrl}:`, responseText.substring(0, 200));
+      return c.json({
+        error: 'Internal Server Error',
+        message: 'Invalid JSON response from desktop app'
+      }, 500);
+    }
     return c.json(data, response.status as any);
 
   } catch (error) {
@@ -586,7 +610,7 @@ app.get('/me/chats/:sessionId', requireAuth, async (c) => {
     // Forward query parameters
     const queryParams = c.req.query();
     const queryString = new URLSearchParams(queryParams).toString();
-    const proxyUrl = `${tunnelData.tunnelUrl}/chats/${sessionId}${queryString ? `?${queryString}` : ''}`;
+    const proxyUrl = `${tunnelData.tunnelUrl}/public/chats/${sessionId}${queryString ? `?${queryString}` : ''}`;
 
     console.log(`🔄 [Proxy] Proxying chat details request for ${userId} (${oauthEmail}) to ${proxyUrl}`);
 
@@ -601,7 +625,17 @@ app.get('/me/chats/:sessionId', requireAuth, async (c) => {
       }
     });
 
-    const data = await response.json();
+    const responseText = await response.text();
+    let data;
+    try {
+      data = JSON.parse(responseText);
+    } catch (parseError) {
+      console.error(`❌ [Proxy] Failed to parse JSON response from ${proxyUrl}:`, responseText.substring(0, 200));
+      return c.json({
+        error: 'Internal Server Error',
+        message: 'Invalid JSON response from desktop app'
+      }, 500);
+    }
     return c.json(data, response.status as any);
 
   } catch (error) {

@@ -22,6 +22,7 @@ import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { oauthAuth, AuthenticatedRequest } from '../middleware/oauth-auth-middleware';
 import { strictPlanGate } from '../middleware/plan-gate-middleware';
 import { standardRateLimit } from '../middleware/rate-limit-middleware';
+import { OAuthStorageHelper, UnifiedOAuthStorage, UserOAuthSession } from '../services/core/oauth-storage-schema';
 
 /**
  * Dependencies for public API router
@@ -55,13 +56,37 @@ export function createPublicApiRouter(
     enableCSRF: false // Disable automatic CSRF, we'll handle middleware manually
   });
 
-  // Get the Express router to add routes with custom middleware
-  const router = baseRouter.getRouter();
+  // Get the raw Express router to add routes with custom middleware
+  // Don't add 404 handler yet - we'll do that after all routes are registered
+  const router = baseRouter.getRawRouter();
 
   // Create middleware chain: rate limit → auth → plan gate → CSRF
   const authMiddleware = oauthAuth(storageManager, false);
   const planGateMiddleware = strictPlanGate(userService);
   const rateLimitMiddleware = standardRateLimit;
+
+  // Helper function to get current authenticated user email from Google OAuth
+  const getCurrentUserEmail = async (): Promise<string | null> => {
+    try {
+      const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
+        OAuthStorageHelper.STORAGE_KEY,
+        'sessions'
+      );
+
+      if (!unifiedStorage || !unifiedStorage.userSessions) {
+        return null;
+      }
+
+      // Get the first active session (single-user app)
+      const sessions = Object.values(unifiedStorage.userSessions) as UserOAuthSession[];
+      const activeSession = sessions.find(s => s.session.isActive);
+
+      return activeSession?.user.email || null;
+    } catch (error) {
+      console.error('❌ [PublicAPI] Failed to get current user email:', error);
+      return null;
+    }
+  };
 
   /**
    * GET /public/agents
@@ -73,13 +98,13 @@ export function createPublicApiRouter(
     try {
       console.log(`📋 [PublicAPI] Getting agents for OAuth user: ${req.userEmail}`);
 
-      // Validate OAuth email matches logged-in user
-      const currentUser = await userService.getUserByEmail(req.userEmail!);
-      if (!currentUser) {
-        console.error(`❌ [Security] OAuth email ${req.userEmail} not found in desktop app`);
+      // Verify OAuth email matches the desktop app owner
+      const currentUserEmail = await getCurrentUserEmail();
+      if (currentUserEmail && currentUserEmail !== req.userEmail) {
+        console.error(`❌ [Security] OAuth email ${req.userEmail} does not match desktop app owner ${currentUserEmail}`);
         return res.status(403).json({
           success: false,
-          error: 'OAuth email does not match any user in desktop app'
+          error: 'Forbidden: OAuth email does not match desktop app owner'
         });
       }
 
@@ -147,13 +172,13 @@ export function createPublicApiRouter(
     try {
       console.log(`💬 [PublicAPI] Getting chats for OAuth user: ${req.userEmail}`);
 
-      // Validate OAuth email matches logged-in user
-      const currentUser = await userService.getUserByEmail(req.userEmail!);
-      if (!currentUser) {
-        console.error(`❌ [Security] OAuth email ${req.userEmail} not found in desktop app`);
+      // Verify OAuth email matches the desktop app owner
+      const currentUserEmail = await getCurrentUserEmail();
+      if (currentUserEmail && currentUserEmail !== req.userEmail) {
+        console.error(`❌ [Security] OAuth email ${req.userEmail} does not match desktop app owner ${currentUserEmail}`);
         return res.status(403).json({
           success: false,
-          error: 'OAuth email does not match any user in desktop app'
+          error: 'Forbidden: OAuth email does not match desktop app owner'
         });
       }
 
@@ -207,13 +232,13 @@ export function createPublicApiRouter(
 
       console.log(`💬 [PublicAPI] Getting chat details for session: ${sessionId}, agent: ${agentId}, OAuth user: ${req.userEmail}`);
 
-      // Validate OAuth email matches logged-in user
-      const currentUser = await userService.getUserByEmail(req.userEmail!);
-      if (!currentUser) {
-        console.error(`❌ [Security] OAuth email ${req.userEmail} not found in desktop app`);
+      // Verify OAuth email matches the desktop app owner
+      const currentUserEmail = await getCurrentUserEmail();
+      if (currentUserEmail && currentUserEmail !== req.userEmail) {
+        console.error(`❌ [Security] OAuth email ${req.userEmail} does not match desktop app owner ${currentUserEmail}`);
         return res.status(403).json({
           success: false,
-          error: 'OAuth email does not match any user in desktop app'
+          error: 'Forbidden: OAuth email does not match desktop app owner'
         });
       }
 
@@ -255,12 +280,12 @@ export function createPublicApiRouter(
     });
   };
 
-  // Register routes with rate limiting, authentication, and plan-gate middleware
+  // Register routes with rate limiting and authentication
+  // Note: Plan gate is not needed - Cloudflare Worker already validated remote access is enabled
   router.get(
     '/agents',
     rateLimitMiddleware,
     authMiddleware,
-    planGateMiddleware,
     getPublicAgentsHandler as any
   );
 
@@ -268,7 +293,6 @@ export function createPublicApiRouter(
     '/chats',
     rateLimitMiddleware,
     authMiddleware,
-    planGateMiddleware,
     getPublicChatsHandler as any
   );
 
@@ -276,12 +300,14 @@ export function createPublicApiRouter(
     '/chats/:sessionId',
     rateLimitMiddleware,
     authMiddleware,
-    planGateMiddleware,
     getPublicChatDetailsHandler as any
   );
 
   // Health check (no auth required, but rate limited)
   router.get('/health', rateLimitMiddleware, healthCheckHandler as any);
+
+  // Add 404 handler after all routes are registered
+  baseRouter.add404Handler();
 
   return router;
 }
