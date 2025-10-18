@@ -127,6 +127,31 @@ export function killProviderInvocation(
   }
 }
 
+export function getActiveProviderInvocations(): Array<{
+  streamId: string;
+  agentId: string;
+  sessionId?: string;
+  startTime: number;
+}> {
+  const result: Array<{
+    streamId: string;
+    agentId: string;
+    sessionId?: string;
+    startTime: number;
+  }> = [];
+
+  for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    result.push({
+      streamId,
+      agentId: entry.agentId,
+      sessionId: entry.sessionId,
+      startTime: entry.startTime,
+    });
+  }
+
+  return result;
+}
+
 export function emitEventToProcess(
   streamId: string,
   event: Record<string, unknown>
@@ -183,6 +208,19 @@ export function killProcessBySessionId(
 export class ProviderInvocationService {
   private readonly codexAdapter: CodexAdapter;
   private readonly claudeAdapter: ClaudeAdapter;
+
+  /**
+   * Returns a lightweight snapshot of currently active provider invocations.
+   * Useful for diagnostics or when callers need to restore UI state using persisted sessions.
+   */
+  public static listActiveInvocations(): Array<{
+    streamId: string;
+    agentId: string;
+    sessionId?: string;
+    startTime: number;
+  }> {
+    return getActiveProviderInvocations();
+  }
 
   constructor(
     @inject('AgentManagementService')

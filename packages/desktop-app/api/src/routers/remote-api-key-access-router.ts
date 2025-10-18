@@ -17,9 +17,10 @@ import {
   clearAgentConfigCache,
   createRemoteAccessSecurityMiddleware,
   RemoteAccessRequest,
-} from '../middleware/remote-access-security.js';
+} from '../middleware/remote-api-access-security-middleware.js';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import { ApiKeyService } from '../services/auth/api-key-service.js';
+import { killProviderInvocation } from '../services/provider/provider-invocation-service.js';
 import {
   PersistedStreamSnapshot,
   RateLimitError,
@@ -1015,6 +1016,22 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
         res.status(500).send('Failed to load chat interface');
       }
     });
+
+    /**
+     * Cancel provider invocation stream
+     * POST /provider-invocations/streams/:streamId/cancel
+     */
+    router.post('/provider-invocations/streams/:streamId/cancel', chatSecurity, async (req: RemoteAccessRequest, res: Response) => {
+      const { streamId } = req.params ?? {};
+      if (!streamId) {
+        return res.status(400).json({ success: false, error: 'Stream ID is required' });
+      }
+
+      console.log(`🛑 [ChatCancel] Cancelling stream: ${streamId}`);
+      const killed = killProviderInvocation(streamId, 'SIGTERM');
+      res.json({ success: killed });
+    });
+
   }
 
   router.use(baseRouter.getRouter());

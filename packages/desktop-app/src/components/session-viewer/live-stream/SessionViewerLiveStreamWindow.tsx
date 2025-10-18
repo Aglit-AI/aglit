@@ -362,9 +362,6 @@ export function SessionViewerLiveStreamWindow({
             </div>
           </div>
           <div className="flex items-center gap-3">
-            <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
-              Live
-            </span>
             {isBrowserStream ? (
               <button
                 type="button"
@@ -444,13 +441,13 @@ export function SessionViewerLiveStreamWindow({
 
   if (mode === 'modal') {
     return ReactDOM.createPortal(
-      <div className="fixed inset-0 z-[100000] flex items-center justify-center px-4 py-6">
+      <div className="fixed inset-0 z-[100000] flex items-center justify-center p-2 sm:p-4">
         <div
           className="absolute inset-0 bg-slate-950/70 backdrop-blur-sm"
           aria-hidden
           onClick={onDismiss}
         />
-        <div className="pointer-events-auto relative w-full max-w-[min(90vw,1000px)] max-h-[90vh]">
+        <div className="pointer-events-auto relative w-full h-full max-w-[min(98vw,1400px)] max-h-[96vh]">
           <div className="h-full w-full">{windowContent}</div>
         </div>
       </div>,

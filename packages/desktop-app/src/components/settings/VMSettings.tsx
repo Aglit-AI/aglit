@@ -34,12 +34,11 @@ export function VMSettings() {
       });
 
       if (response.needsSetup) {
-        // Show manual creation instructions
-        const instructions = response.instructions?.join('\n• ') || '';
+        // VM was created, show next steps
         alert(
-          `Create macOS VM in UTM\n\n` +
-          `IMPORTANT: Select "Virtualize" (NOT Emulate) to use ARM64 on M1.\n\n` +
-          `Steps:\n• ${instructions}`
+          `macOS VM Created!\n\n` +
+          `${response.message}\n\n` +
+          `This uses macOS Recovery for a fast, lightweight installation (~500MB vs 13GB download).`
         );
         setIsLaunching(false);
         return;
@@ -83,7 +82,7 @@ export function VMSettings() {
           </button>
         </div>
         <p className="text-xs text-blue-100/60">
-          Aglit will run in a VM and control resources in that VM. The app will close on this app.
+          Creates a lightweight ARM64 macOS VM (using Recovery, ~500MB). Aglit will run in the VM with isolated resources.
         </p>
       </div>
     </>
