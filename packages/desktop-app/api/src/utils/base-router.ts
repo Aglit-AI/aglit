@@ -222,10 +222,18 @@ export class BaseRouter {
   }
 
   /**
-   * Get the Express router instance
+   * Get the raw Express router instance without 404 handler
+   * Use this when you need to add routes manually and will call add404Handler() later
    */
-  getRouter(): Router {
-    // Add 404 handler for missing routes (Express 5 compatible)
+  getRawRouter(): Router {
+    return this.router;
+  }
+
+  /**
+   * Add 404 handler to the router
+   * Call this after all routes are registered
+   */
+  add404Handler(): void {
     this.router.use((req: Request, res: Response) => {
       console.log(`❌ [404] ${req.method} ${req.path}`);
 
@@ -235,7 +243,13 @@ export class BaseRouter {
         prefix: this.prefix,
       });
     });
+  }
 
+  /**
+   * Get the Express router instance with 404 handler added
+   */
+  getRouter(): Router {
+    this.add404Handler();
     return this.router;
   }
 

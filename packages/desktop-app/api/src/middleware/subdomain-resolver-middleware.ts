@@ -186,10 +186,12 @@ function addPrivacyHeaders(req: Request, res: Response, host: string) {
 export function createSubdomainResolver(options: SubdomainResolutionOptions = {}) {
   return async (req: SubdomainRequest, res: Response, next: NextFunction) => {
     try {
-      const host = req.get('Host');
+      // Check X-Forwarded-Host first (set by Cloudflare Worker proxy)
+      // Then fall back to Host header for direct tunnel access
+      const host = req.get('X-Forwarded-Host') || req.get('Host');
 
       if (!host) {
-        console.log('⚠️ [Subdomain] No Host header found in request');
+        console.log('⚠️ [Subdomain] No Host or X-Forwarded-Host header found in request');
         return next();
       }
 

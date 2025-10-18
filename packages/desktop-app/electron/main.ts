@@ -1033,7 +1033,7 @@ async function initializeServices() {
       console.log('✅ Public API router created');
 
       // Create and mount the system router
-      const systemRouter = createSystemRouter();
+      const systemRouter = createSystemRouter({ storageManager });
 
       // Create and mount the remote access router (unified MCP + Chat + OAuth)
       const remoteAccessRouter = createRemoteAccessRouter();

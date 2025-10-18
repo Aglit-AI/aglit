@@ -899,19 +899,6 @@ export function Sidebar({
                       </p>
                     </div>
                   )}
-                  {enableFullRemoteAccess && remoteAccessPublicUrl && (
-                    <div className="mt-2 p-2 rounded bg-blue-900/20 border border-blue-400/20">
-                      <p className="text-xs text-blue-100/70 mb-1">Public URL:</p>
-                      <a
-                        href={remoteAccessPublicUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-xs text-blue-400 hover:text-blue-300 break-all underline"
-                      >
-                        {remoteAccessPublicUrl}
-                      </a>
-                    </div>
-                  )}
                 </div>
                 <button
                   type="button"

@@ -847,7 +847,7 @@ export class RemoteAccessService extends EventEmitter {
     try {
       const fetch = await getFetch();
       const managementServiceUrl = process.env.AGLIT_DOMAIN_URL || this.managementServiceUrl;
-      const response = await fetch(`${managementServiceUrl}/api/subdomains/status`, {
+      const response = await fetch(`${managementServiceUrl}/subdomains/status`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1781,7 +1781,7 @@ export class RemoteAccessService extends EventEmitter {
         subdomainHash: string;
         subdomain: string;
         status: string;
-      }>('api/subdomains/register', registrationPayload);
+      }>('subdomains/register', registrationPayload);
 
       // Logging handled by caller (monitorAgentTunnel)
 
@@ -1837,7 +1837,7 @@ export class RemoteAccessService extends EventEmitter {
         subdomainHash: string;
         status: string;
         message?: string;
-      }>('api/subdomains/unregister', unregistrationPayload);
+      }>('subdomains/unregister', unregistrationPayload);
 
       this.log(
         `✅ [RSA] Successfully unregistered agent ${agentId} from subdomain: ${subdomainHash}.aglit.ai`
@@ -2720,7 +2720,7 @@ export class RemoteAccessService extends EventEmitter {
       if (!tunnelUrl && output.includes('trycloudflare.com')) {
         const domainMatch = output.match(/([a-z0-9-]+)\.trycloudflare\.com/);
         if (domainMatch) {
-          tunnelUrl = `${domainMatch[1]}.trycloudflare.com`;
+          tunnelUrl = `https://${domainMatch[1]}.trycloudflare.com`;
         }
       }
 
@@ -3296,7 +3296,7 @@ export class RemoteAccessService extends EventEmitter {
 
   /**
    * Enable user-level remote access
-   * Sets up cloudflare tunnel for the remote access server (port 49118)
+   * Sets up cloudflare tunnel for the remote access server (port 49117)
    * This makes public-agents and public-chats pages accessible remotely
    */
   private async enableUserRemoteAccess(userId: string): Promise<string> {
@@ -3306,28 +3306,54 @@ export class RemoteAccessService extends EventEmitter {
 
     // Check if we already have a tunnel for the remote access server
     const existingTunnel = this.agentTunnels.get('remote-access-server');
+    let tunnelUrl: string;
+    let needsRegistration = false;
 
     if (existingTunnel && existingTunnel.info.url) {
-      this.log(`✅ Remote access server tunnel already running: ${existingTunnel.info.url}`);
-      return existingTunnel.info.url;
+      tunnelUrl = existingTunnel.info.url;
+      this.log(`✅ Remote access server tunnel already running: ${tunnelUrl}`);
+
+      // Check if tunnel is healthy
+      const isHealthy = await this.checkTunnelReachability(tunnelUrl);
+      if (!isHealthy) {
+        this.log(`⚠️ Existing tunnel ${tunnelUrl} is unhealthy, creating new one`);
+        // Start a new tunnel
+        try {
+          const tunnelInfo = await this.startAgentTunnel('remote-access-server');
+          tunnelUrl = tunnelInfo.url;
+          needsRegistration = true;
+          this.log(`✅ Started new remote access server tunnel: ${tunnelUrl}`);
+        } catch (error) {
+          this.log(
+            `❌ Failed to start remote access server tunnel: ${error instanceof Error ? error.message : 'Unknown error'}`
+          );
+          throw new TunnelError('Failed to enable user remote access');
+        }
+      } else {
+        // Tunnel is healthy, but check if it needs re-registration with API
+        needsRegistration = true; // Always re-register to ensure KV is in sync
+      }
+    } else {
+      // No existing tunnel, start a new one
+      try {
+        const tunnelInfo = await this.startAgentTunnel('remote-access-server');
+        tunnelUrl = tunnelInfo.url;
+        needsRegistration = true;
+        this.log(`✅ Started remote access server tunnel: ${tunnelUrl}`);
+      } catch (error) {
+        this.log(
+          `❌ Failed to start remote access server tunnel: ${error instanceof Error ? error.message : 'Unknown error'}`
+        );
+        throw new TunnelError('Failed to enable user remote access');
+      }
     }
 
-    // Start a new tunnel for the remote access server
-    try {
-      const tunnelInfo = await this.startAgentTunnel('remote-access-server');
-      const tunnelUrl = tunnelInfo.url;
-      this.log(`✅ Started remote access server tunnel: ${tunnelUrl}`);
-
-      // Register with public API
+    // Register/update with public API if needed
+    if (needsRegistration) {
       await this.registerUserRemoteAccessWithAPI(userId, tunnelUrl);
-
-      return tunnelUrl;
-    } catch (error) {
-      this.log(
-        `❌ Failed to start remote access server tunnel: ${error instanceof Error ? error.message : 'Unknown error'}`
-      );
-      throw new TunnelError('Failed to enable user remote access');
     }
+
+    return tunnelUrl;
   }
 
   /**
@@ -3355,16 +3381,17 @@ export class RemoteAccessService extends EventEmitter {
   private async registerUserRemoteAccessWithAPI(userId: string, tunnelUrl: string): Promise<void> {
     try {
       const managementServiceUrl = this.managementServiceUrl;
-      const registrationUrl = `${managementServiceUrl}/api/users/${userId}/remote-access`;
+      const registrationUrl = `${managementServiceUrl}/users/${userId}/remote-access`;
+
+      // Ensure tunnel URL has https:// protocol
+      const normalizedTunnelUrl = tunnelUrl.startsWith('http') ? tunnelUrl : `https://${tunnelUrl}`;
 
       this.log(`📡 Registering user remote access with API: ${registrationUrl}`);
 
       const response = await this.callManagementService<{ success: boolean }>(
-        `api/users/${userId}/remote-access`,
+        `users/${userId}/remote-access`,
         {
-          tunnelUrl,
-          publicAgentsUrl: `${tunnelUrl}/public-agents`,
-          publicChatsUrl: `${tunnelUrl}/public-chats`,
+          tunnelUrl: normalizedTunnelUrl,
           enabled: true,
         }
       );
@@ -3386,7 +3413,7 @@ export class RemoteAccessService extends EventEmitter {
   private async deregisterUserRemoteAccessFromAPI(userId: string): Promise<void> {
     try {
       const managementServiceUrl = this.managementServiceUrl;
-      const deregistrationUrl = `${managementServiceUrl}/api/users/${userId}/remote-access`;
+      const deregistrationUrl = `${managementServiceUrl}/users/${userId}/remote-access`;
 
       this.log(`📡 Deregistering user remote access from API: ${deregistrationUrl}`);
 
