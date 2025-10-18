@@ -119,6 +119,7 @@ import {
   createUserRouter,
   createUserSettingsRouter,
   createPublicApiRouter,
+  createRemoteUserAccessRouter,
   createVMInstallationRouter,
   createVMProfileRouter,
   createVMRouter,
@@ -1032,6 +1033,17 @@ async function initializeServices() {
       });
       console.log('✅ Public API router created');
 
+      // Create remote user access router (OAuth-authenticated full user access)
+      console.log('🔧 Creating remote user access router...');
+      const remoteUserAccessRouter = createRemoteUserAccessRouter({
+        agentManagementService,
+        sessionsService: sessionService,
+        userService: userInformationService,
+        storageManager: storageManager,
+        remoteAccessService,
+      });
+      console.log('✅ Remote user access router created');
+
       // Create and mount the system router
       const systemRouter = createSystemRouter({ storageManager });
 
@@ -1418,6 +1430,7 @@ async function initializeServices() {
       validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
       validateAndMountRouter('/subscriptions', subscriptionRouter, 'Subscription');
       validateAndMountRouter('/public', publicApiRouter, 'Public API');
+      validateAndMountRouter('/remote-user-access', remoteUserAccessRouter, 'Remote User Access');
       validateAndMountRouter('/system', systemRouter, 'System');
       validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
 

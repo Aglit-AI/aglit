@@ -1,6 +1,5 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 
-import { Maximize2, X } from 'lucide-react';
 
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { TerminalStreamView } from './TerminalStreamView';
@@ -95,9 +94,6 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, onMinimize, 
                   {stream.title} Stream
                 </span>
               </div>
-              <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
-                Live
-              </span>
             </div>
             <TerminalStreamView
               content={textMedia ? textMedia.text : ''}
@@ -137,9 +133,6 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, onMinimize, 
                   {stream.title} Stream
                 </span>
               </div>
-              <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
-                Live
-              </span>
             </div>
             <div className="h-full w-full overflow-hidden">
               {videoMedia ? (

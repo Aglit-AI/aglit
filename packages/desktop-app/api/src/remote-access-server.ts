@@ -22,6 +22,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
+import { createRemoteAccessRouter } from './routers/remote-api-key-access-router.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
@@ -766,7 +767,6 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   // Mount unified remote access router (handles MCP, OAuth, and Chat)
   // This consolidates all remote access routing with consistent security enforcement
   console.log('🔧 [RemoteAccess] Mounting unified remote access router...');
-  const { createRemoteAccessRouter } = require('./routers/remote-access-router.js');
   const remoteAccessRouter = createRemoteAccessRouter({
     enableMCP: true,
     enableChat: true,

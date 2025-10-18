@@ -306,28 +306,17 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           console.log(`[VM Launch] Found ${vms.length} VMs in UTM`);
           const refreshedVM = vms.find(v => v.name === vm.name);
 
-          if (!refreshedVM && vm.status === 'needs-creation') {
-            console.log('[VM Launch] VM needs manual creation');
-            // VM needs manual creation with proper instructions
+          if (!refreshedVM) {
+            console.log('[VM Launch] VM was just created, needs to be started');
+            // VM was just created programmatically, user needs to start it
             return res.json({
               success: false,
               needsSetup: true,
-              instructions: [
-                'Click the + button',
-                'Select "Virtualize" (NOT Emulate - this ensures ARM64 on M1)',
-                'Select "macOS 12+"',
-                'Select "Download the latest macOS"',
-                'Set Name: aglit-ai',
-                'Set RAM: 4GB, CPU: 2 cores, Storage: 64GB',
-                'Click Save',
-                'Wait for macOS to download',
-                'Then click "Launch in VM" again'
-              ],
-              message: `Please create VM "${vm.name}" in UTM (make sure to select Virtualize for ARM64)`,
+              message: `VM "${vm.name}" created! Click the VM in UTM and press Play to install macOS. This will use macOS Recovery (fast, ~500MB). Once installation starts, click "Launch in VM" again.`,
               data: {
                 vmId: vm.id,
                 vmName: vm.name,
-                status: 'needs-creation'
+                status: vm.status
               }
             });
           }
