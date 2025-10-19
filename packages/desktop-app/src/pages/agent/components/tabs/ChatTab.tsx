@@ -1,30 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { AgentConfig } from '@aglit-ai/types';
-import {
-  AlertTriangle,
-  ExternalLink,
-  EyeOff,
-  Key,
-  Loader2,
-  Monitor,
-  Share2,
-  Sparkles,
-  TerminalSquare
-} from 'lucide-react';
+import { ExternalLink, Key, Loader2, Share2, Sparkles } from 'lucide-react';
 
-import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { GradientButton } from '../../../../components/GradientButton';
-import SessionDialog from '../../../../components/session-viewer/session-dialog/SessionDialog';
-import { PublishModal } from '../shared/PublishModal';
-import { PublishConfiguratorDialog } from '../shared/PublishConfiguratorDialog';
-import { UpgradePlanDialog } from '../../../../components/UpgradePlanDialog';
 import api from '../../../../hooks/api';
 import { type RemoteAccessResult, useDomainSetup } from '../../../../hooks/useDomainSetup';
 import { useUserContext } from '../../../../hooks/useUser';
 import { useAgentStatusStore } from '../../../../stores/agentStatusStore';
 import { useAgentStore } from '../../../../stores/agentStore';
 import { copyToClipboard } from '../../../../utils/urlUtils';
+import { PublishConfiguratorDialog } from '../shared/PublishConfiguratorDialog';
+import { PublishModal } from '../shared/PublishModal';
 
 interface ChatTabProps {
   item: AgentConfig;
@@ -38,7 +25,7 @@ interface GeneratedApiKey {
   lastUsed?: string;
 }
 
-const THEME_CSS_CHARACTER_LIMIT = 20000;
+type TabId = 'public' | 'anywhere';
 
 interface ChatConfigApiResponse {
   success: boolean;
@@ -122,13 +109,13 @@ function ChatTab({ item }: ChatTabProps) {
   const [copiedGeneratedKey, setCopiedGeneratedKey] = useState(false);
   const [publishDialogTab, setPublishDialogTab] = useState<'details' | 'settings'>('details');
 
-  const [customThemeCss, setCustomThemeCss] = useState<string | null>(null);
-  const [themeCssDraft, setThemeCssDraft] = useState('');
-  const [isSavingThemeCss, setIsSavingThemeCss] = useState(false);
-  const [themeCssFeedback, setThemeCssFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
-  const [isChatBuilderOpen, setIsChatBuilderOpen] = useState(false);
-  const [chatBuilderPrompt, setChatBuilderPrompt] = useState<string | null>(null);
-  const [configRefreshIndex, setConfigRefreshIndex] = useState(0);
+  const [activeTab, setActiveTab] = useState<TabId>('public');
+  const [anywhereEnabled, setAnywhereEnabled] = useState(false);
+  const [anywhereUrl, setAnywhereUrl] = useState<string | null>(null);
+  const [anywhereLoading, setAnywhereLoading] = useState(false);
+  const [anywhereError, setAnywhereError] = useState<string | null>(null);
+  const [updatingAnywhere, setUpdatingAnywhere] = useState(false);
+  const [copiedAnywhereUrl, setCopiedAnywhereUrl] = useState(false);
 
   // Get user subscription info
   const { subscription, syncSubscriptionStatus } = useUserContext();
@@ -217,6 +204,99 @@ function ChatTab({ item }: ChatTabProps) {
     [pollingTempUrl, agent, setAgentRemoteAccess]
   );
 
+  const loadAnywhereStatus = useCallback(async () => {
+    setAnywhereLoading(true);
+    setAnywhereError(null);
+    try {
+      const response = await api.call<{
+        success?: boolean;
+        status?: { enabled?: boolean; tunnelUrl?: string | null };
+      }>({
+        method: 'GET',
+        path: '/system/remote-user-access',
+      });
+
+      if (response?.success && response.status) {
+        setAnywhereEnabled(Boolean(response.status.enabled));
+        const tunnel = response.status.tunnelUrl ?? null;
+        setAnywhereUrl(tunnel && tunnel.length > 0 ? tunnel : null);
+      } else {
+        throw new Error('Unable to load Anywhere Access status');
+      }
+    } catch (error) {
+      console.error('Failed to load Anywhere Access status:', error);
+      setAnywhereEnabled(false);
+      setAnywhereUrl(null);
+      setAnywhereError(
+        error instanceof Error ? error.message : 'Unable to load Anywhere Access status'
+      );
+    } finally {
+      setAnywhereLoading(false);
+    }
+  }, []);
+
+  const anywhereDisplayUrl = useMemo(() => {
+    if (!anywhereUrl) {
+      return '';
+    }
+    return anywhereUrl.startsWith('http') ? anywhereUrl : `https://${anywhereUrl}`;
+  }, [anywhereUrl]);
+
+  const handleUpdateAnywhereAccess = useCallback(
+    async (enable: boolean) => {
+      if (enable) {
+        if (!remoteChatEnabled) {
+          setAnywhereError('Publish the public chat before enabling Anywhere Access.');
+          return;
+        }
+
+        if (subscriptionTier === 'free') {
+          setAnywhereError('Anywhere Access requires a paid plan.');
+          return;
+        }
+      }
+
+      setUpdatingAnywhere(true);
+      setAnywhereError(null);
+      try {
+        await api.call({
+          method: 'PUT',
+          path: '/system/user-settings',
+          body: { enableFullRemoteAccess: enable },
+        });
+        await loadAnywhereStatus();
+      } catch (error) {
+        console.error('Failed to update Anywhere Access:', error);
+        setAnywhereError(
+          error instanceof Error ? error.message : 'Failed to update Anywhere Access'
+        );
+      } finally {
+        setUpdatingAnywhere(false);
+      }
+    },
+    [remoteChatEnabled, subscriptionTier, loadAnywhereStatus]
+  );
+
+  const handleCopyAnywhereUrl = useCallback(() => {
+    if (!anywhereDisplayUrl) {
+      return;
+    }
+    copyToClipboard(anywhereDisplayUrl);
+    setCopiedAnywhereUrl(true);
+    setTimeout(() => setCopiedAnywhereUrl(false), 2000);
+  }, [anywhereDisplayUrl]);
+
+  const handleOpenAnywhereUrl = useCallback(() => {
+    if (!anywhereDisplayUrl) {
+      return;
+    }
+    window.open(anywhereDisplayUrl, '_blank');
+  }, [anywhereDisplayUrl]);
+
+  const handleRefreshAnywhere = useCallback(() => {
+    void loadAnywhereStatus();
+  }, [loadAnywhereStatus]);
+
   useEffect(() => {
     // Sync subscription status when component mounts
     syncSubscriptionStatus().catch(error => {
@@ -272,6 +352,19 @@ function ChatTab({ item }: ChatTabProps) {
   }, [publicChatUrl]);
 
   useEffect(() => {
+    void loadAnywhereStatus();
+  }, [loadAnywhereStatus]);
+
+  useEffect(() => {
+    if (remoteChatEnabled) {
+      void loadAnywhereStatus();
+    } else {
+      setAnywhereEnabled(false);
+      setAnywhereUrl(null);
+    }
+  }, [remoteChatEnabled, loadAnywhereStatus]);
+
+  useEffect(() => {
     if (!agent?.id) {
       return;
     }
@@ -307,13 +400,6 @@ function ChatTab({ item }: ChatTabProps) {
                 : defaultChatPreferences.showToolActivity,
           });
           setRequireApiKey(response.config.requireApiKey !== false);
-          const themeCss =
-            typeof response.config.customThemeCss === 'string'
-              ? response.config.customThemeCss
-              : null;
-          setCustomThemeCss(themeCss);
-          setThemeCssDraft(themeCss ?? '');
-          setThemeCssFeedback(null);
         } else {
           setChatPreferences({
             showBrowserStream: defaultChatPreferences.showBrowserStream,
@@ -321,9 +407,6 @@ function ChatTab({ item }: ChatTabProps) {
             showToolActivity: defaultChatPreferences.showToolActivity,
           });
           setRequireApiKey(true);
-          setCustomThemeCss(null);
-          setThemeCssDraft('');
-          setThemeCssFeedback(null);
         }
       })
       .catch(error => {
@@ -336,9 +419,6 @@ function ChatTab({ item }: ChatTabProps) {
             showToolActivity: defaultChatPreferences.showToolActivity,
           });
           setRequireApiKey(true);
-          setCustomThemeCss(null);
-          setThemeCssDraft('');
-          setThemeCssFeedback(null);
         } else {
           console.warn('⚠️ Failed to load chat stream preferences:', error);
           setChatConfigError('Unable to load stream preferences right now.');
@@ -353,7 +433,7 @@ function ChatTab({ item }: ChatTabProps) {
     return () => {
       isSubscribed = false;
     };
-  }, [agent?.id, defaultChatPreferences, configRefreshIndex]);
+  }, [agent?.id, defaultChatPreferences]);
 
   const updateChatConfig = useCallback(
     async (changes: {
@@ -461,13 +541,6 @@ function ChatTab({ item }: ChatTabProps) {
                 : defaultChatPreferences.showToolActivity,
           });
           setRequireApiKey(response.config.requireApiKey !== false);
-          if (Object.prototype.hasOwnProperty.call(response.config, 'customThemeCss')) {
-            setCustomThemeCss(
-              typeof response.config.customThemeCss === 'string'
-                ? response.config.customThemeCss
-                : null
-            );
-          }
         } else {
           throw new Error('Failed to update chat configuration');
         }
@@ -596,10 +669,14 @@ function ChatTab({ item }: ChatTabProps) {
 
       await refreshAgents();
       await useAgentStatusStore.getState().refreshAgent(agent.id);
+      setAnywhereEnabled(false);
+      setAnywhereUrl(null);
+      setAnywhereError(null);
+      void loadAnywhereStatus();
     } catch (error) {
       console.error('Failed to unpublish chat:', error);
     }
-  }, [agent?.id, refreshAgents]);
+  }, [agent?.id, refreshAgents, loadAnywhereStatus]);
 
   const handleCopyUrl = useCallback(() => {
     if (publicChatUrl) {
@@ -639,327 +716,286 @@ function ChatTab({ item }: ChatTabProps) {
     [isLoadingChatConfig, updatingPreference]
   );
 
-  const isThemeCssDirty = themeCssDraft !== (customThemeCss ?? '');
-  const isThemeCssTooLarge = themeCssDraft.length > THEME_CSS_CHARACTER_LIMIT;
-  const canSaveThemeCss = isThemeCssDirty && !isSavingThemeCss && !isThemeCssTooLarge;
-
-  useEffect(() => {
-    if (themeCssFeedback?.type !== 'success') {
-      return;
-    }
-    const timeout = window.setTimeout(() => setThemeCssFeedback(null), 3000);
-    return () => window.clearTimeout(timeout);
-  }, [themeCssFeedback]);
-
-  const handleThemeCssChange = useCallback((value: string) => {
-    setThemeCssDraft(value);
-    setThemeCssFeedback(null);
-  }, []);
-
-  const handleResetThemeCss = useCallback(() => {
-    setThemeCssDraft(customThemeCss ?? '');
-    setThemeCssFeedback(null);
-  }, [customThemeCss]);
-
-  const handleSaveThemeCss = useCallback(async () => {
-    if (!agent?.id) {
-      return;
-    }
-
-    if (themeCssDraft.length > THEME_CSS_CHARACTER_LIMIT) {
-      setThemeCssFeedback({
-        type: 'error',
-        message: `Custom CSS must be under ${THEME_CSS_CHARACTER_LIMIT.toLocaleString()} characters.`,
-      });
-      return;
-    }
-
-    setIsSavingThemeCss(true);
-    setThemeCssFeedback(null);
-
-    try {
-      const payloadCss = themeCssDraft.trim().length > 0 ? themeCssDraft : null;
-        const response = await api.call<ChatConfigApiResponse>({
-          method: 'PUT',
-          path: `/remote-access/agent/${agent.id}/chat-config`,
-          body: { customThemeCss: payloadCss },
-        });
-
-      if (response?.success && response.config) {
-        const preferences = response.config.preferences;
-        setChatPreferences({
-          showBrowserStream:
-            typeof preferences?.showBrowserStream === 'boolean'
-              ? preferences.showBrowserStream
-              : typeof preferences?.showDesktopStream === 'boolean'
-                ? preferences.showDesktopStream
-                : defaultChatPreferences.showBrowserStream,
-          showTerminalStream:
-            typeof preferences?.showTerminalStream === 'boolean'
-              ? preferences.showTerminalStream
-              : defaultChatPreferences.showTerminalStream,
-          showToolActivity:
-            typeof preferences?.hideToolUse === 'boolean'
-              ? !preferences.hideToolUse
-              : defaultChatPreferences.showToolActivity,
-        });
-        setRequireApiKey(response.config.requireApiKey !== false);
-        const nextCss =
-          typeof response.config.customThemeCss === 'string'
-            ? response.config.customThemeCss
-            : null;
-        setCustomThemeCss(nextCss);
-        setThemeCssDraft(nextCss ?? '');
-        setThemeCssFeedback({ type: 'success', message: 'Custom theme updated.' });
-        setConfigRefreshIndex(prev => prev + 1);
-      } else {
-        throw new Error('Failed to update chat configuration');
-      }
-    } catch (error) {
-      console.error('❌ Failed to update custom chat theme:', error);
-      setThemeCssFeedback({
-        type: 'error',
-        message:
-          error instanceof Error ? error.message : 'Failed to update custom theme.',
-      });
-    } finally {
-      setIsSavingThemeCss(false);
-    }
-  }, [agent?.id, themeCssDraft, defaultChatPreferences]);
-
-  const handleOpenChatBuilder = useCallback(() => {
-    if (!agent) {
-      return;
-    }
-    const togglesSummary = [
-      `- Browser stream: ${chatPreferences.showBrowserStream ? 'enabled' : 'hidden'}`,
-      `- Terminal stream: ${chatPreferences.showTerminalStream ? 'enabled' : 'hidden'}`,
-      `- Tool activity: ${chatPreferences.showToolActivity ? 'visible' : 'hidden'}`,
-      `- API key required: ${requireApiKey ? 'yes' : 'no'}`,
-    ].join('\n');
-    const cssExcerpt =
-      themeCssDraft.trim().length > 0
-        ? `Current CSS:\n${themeCssDraft}`
-        : 'There is no custom CSS applied yet.';
-    const prompt = `We are configuring the public chat experience for the agent \"${agent.name}\" (id: ${agent.id}).\nCurrent remote chat settings:\n${togglesSummary}\n\n${cssExcerpt}\n\nPlease propose improvements to the chat presentation, and use the 1p_chat_builder_update_chat_config tool to apply any changes (including toggles and CSS). When updating CSS, keep it concise and comment important sections.`;
-    setChatBuilderPrompt(prompt);
-    setIsChatBuilderOpen(true);
-  }, [agent, chatPreferences, requireApiKey, themeCssDraft]);
-
-  const handleChatBuilderClose = useCallback(() => {
-    setIsChatBuilderOpen(false);
-    setChatBuilderPrompt(null);
-    setConfigRefreshIndex(prev => prev + 1);
-  }, []);
-
   const isPublished = remoteChatEnabled && Boolean(publicChatUrl);
-  const preferenceBlocks: Array<{
-    key: 'showBrowserStream' | 'showTerminalStream' | 'showToolActivity';
-    title: string;
-    description: string;
-    icon: JSX.Element;
-  }> = useMemo(
-    () => [
-      {
-        key: 'showBrowserStream',
-        title: 'Show Browser Stream',
-        description: 'Allow visitors to follow live browsing sessions.',
-        icon: <Monitor className="h-4 w-4" />,
-      },
-      {
-        key: 'showTerminalStream',
-        title: 'Show Terminal Stream',
-        description: 'Share command output as it happens.',
-        icon: <TerminalSquare className="h-4 w-4" />,
-      },
-      {
-        key: 'showToolActivity',
-        title: 'Show Tool Activity',
-        description: 'Display tool execution details within the timeline.',
-        icon: <EyeOff className="h-4 w-4" />,
-      },
-    ],
-    []
-  );
+  const tabs: Array<{ id: TabId; label: string; subtitle: string }> = [
+    {
+      id: 'public',
+      label: 'Public Link',
+      subtitle: 'Share a simple chat link that anyone can use.',
+    },
+    {
+      id: 'anywhere',
+      label: 'Anywhere Access',
+      subtitle: 'Reach this agent from app.aglit.ai with your Aglit account.',
+    },
+  ];
 
+  const activeTabMeta = tabs.find(tab => tab.id === activeTab);
 
-  return (
-    <div className="space-y-6 py-8">
-      <DetailSectionCard
-        title="Remote Chat"
-        description="Publish a secure, read-only chat experience for this agent."
-      >
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/70 bg-white/90 px-4 py-3 shadow-sm dark:border-slate-700/60 dark:bg-neutral-900/70">
-            <div className="flex items-center gap-3">
-              <span
-                className={`inline-flex h-2.5 w-2.5 rounded-full ${
-                  domainStatus === 'running' ? 'animate-pulse bg-amber-400' : isPublished ? 'bg-emerald-500' : 'bg-amber-400'
-                }`}
-              />
-              <div>
-                <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                  {isPublished ? 'Public chat is live' : 'Public chat is not published'}
-                </p>
-                <p className="text-xs text-slate-600 dark:text-slate-400">
-                  {isPublished
-                    ? 'Visitors can open the public chat right now.'
-                    : 'Launch publishing to generate a secure shareable URL.'}
-                </p>
-              </div>
+  const renderPublicTab = () => {
+    const statusIndicatorClass =
+      domainStatus === 'running'
+        ? 'bg-amber-400 animate-pulse'
+        : isPublished
+          ? 'bg-emerald-500'
+          : 'bg-slate-500';
+
+    const statusLabel =
+      domainStatus === 'running'
+        ? 'Publishing…'
+        : isPublished
+          ? 'Public chat live'
+          : 'Public chat offline';
+
+    const helperText =
+      domainStatus === 'running'
+        ? statusMessage || 'Provisioning a secure tunnel…'
+        : isPublished
+          ? 'Share this link with anyone to let them chat with your agent.'
+          : 'Publish to spin up a secure remote chat experience.';
+
+    return (
+      <div className="rounded-2xl border border-slate-700/50 bg-slate-900/40 p-5 space-y-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-300/80">
+              <span className={`inline-flex h-2.5 w-2.5 rounded-full ${statusIndicatorClass}`} />
+              <span>{statusLabel}</span>
             </div>
-            <div className="flex items-center gap-2">
-              {isPublished ? (
-                <button
-                  type="button"
-                  onClick={handleUnpublish}
-                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800/70"
-                >
-                  Unpublish
-                </button>
-              ) : null}
-              <GradientButton
-                variant="primary"
-                onClick={handlePublish}
+            <p className="mt-2 text-sm text-slate-300/80">{helperText}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {isPublished ? (
+              <button
+                type="button"
+                onClick={handleUnpublish}
                 disabled={domainStatus === 'running'}
-                className="px-4 py-2"
+                className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
               >
+                Unpublish
+              </button>
+            ) : null}
+            <GradientButton
+              variant="primary"
+              onClick={handlePublish}
+              disabled={domainStatus === 'running' || confirmingPublish}
+              className="px-4 py-2"
+            >
+              {domainStatus === 'running' || confirmingPublish ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
                 <Sparkles className="h-4 w-4" />
-                <span>
-                  {isPublished ? 'Manage publishing' : domainStatus === 'running' ? 'Publishing…' : 'Publish'}
-                </span>
-              </GradientButton>
-            </div>
+              )}
+              <span>
+                {isPublished
+                  ? 'Manage publishing'
+                  : domainStatus === 'running'
+                    ? 'Publishing…'
+                    : 'Publish'}
+              </span>
+            </GradientButton>
           </div>
-
-          <div className="rounded-xl border border-slate-200/60 bg-white/90 p-4 shadow-sm dark:border-slate-700/60 dark:bg-neutral-900/70">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
-                <Share2 className="h-3.5 w-3.5" />
-                <span>Public chat URL</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={handleCopyUrl}
-                  disabled={!isPublished || !publicChatUrl}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800/70"
-                >
-                  <Share2 className="h-3 w-3" />
-                  {copiedUrl ? 'Copied!' : 'Copy'}
-                </button>
-                <button
-                  onClick={handleOpenUrl}
-                  disabled={!isPublished || !publicChatUrl}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800/70"
-                >
-                  <ExternalLink className="h-3 w-3" />
-                  Open
-                </button>
-              </div>
-            </div>
-            <div className="mt-3 rounded-lg border border-dashed border-slate-300/80 bg-white/95 px-4 py-3 font-mono text-sm text-slate-800 dark:border-slate-600/60 dark:bg-neutral-950/60 dark:text-slate-100">
-              {isPublished && publicChatUrl ? publicChatUrl : 'Publish to generate a shareable URL'}
-            </div>
-            <p className="mt-3 text-xs text-slate-600 dark:text-slate-400">
-              Publishing reuses your existing tools and guardrails. Need to tweak the experience? Use the Publish
-              button to adjust live streams, API key requirements, and more.
-            </p>
-          </div>
-
-          {domainStatus === 'running' ? (
-            <div className="rounded-xl border border-slate-200/70 bg-white/80 px-4 py-3 text-xs text-slate-700 shadow-sm dark:border-slate-700/60 dark:bg-neutral-900/70 dark:text-slate-300">
-              <div>{statusMessage || 'Setting up secure public access…'}</div>
-              {progress !== undefined ? (
-                <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                  <div
-                    className="h-full rounded-full bg-slate-600 transition-all duration-300 dark:bg-slate-400"
-                    style={{ width: `${progress}%` }}
-                  />
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-
-          {error ? (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
-              Failed to publish: {error}
-            </div>
-          ) : null}
         </div>
-      </DetailSectionCard>
-      {/* <DetailSectionCard
-        title="Custom Theme"
-        description="Adjust optional CSS overrides for the public chat experience."
-      >
-        <div className="space-y-4">
-          {themeCssFeedback ? (
-            <p
-              className={`text-xs font-medium ${
-                themeCssFeedback.type === 'success'
-                  ? 'text-emerald-600 dark:text-emerald-400'
-                  : 'text-amber-600 dark:text-amber-400'
-              }`}
-            >
-              {themeCssFeedback.message}
-            </p>
-          ) : null}
-          <textarea
-            value={themeCssDraft}
-            onChange={event => handleThemeCssChange(event.target.value)}
-            placeholder=".public-chat-container { background: #0b1120; }"
-            rows={6}
-            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-mono text-slate-800 shadow-inner transition focus:border-slate-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-100 dark:focus:border-slate-500"
-          />
-          <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-            <span
-              className={
-                isThemeCssTooLarge
-                  ? 'text-amber-600 dark:text-amber-400'
-                  : 'text-slate-500 dark:text-slate-400'
-              }
-            >
-              {themeCssDraft.length.toLocaleString()} / {THEME_CSS_CHARACTER_LIMIT.toLocaleString()} characters
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleResetThemeCss}
-                disabled={!isThemeCssDirty || isSavingThemeCss}
-                className={`rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-800/60 ${
-                  !isThemeCssDirty || isSavingThemeCss ? 'cursor-not-allowed opacity-60' : ''
-                }`}
-              >
-                Reset
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  void handleSaveThemeCss();
-                }}
-                disabled={!canSaveThemeCss}
-                className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:bg-slate-500 dark:bg-slate-200 dark:text-slate-900 dark:hover:bg-slate-100"
-              >
-                {isSavingThemeCss ? 'Saving…' : 'Save CSS'}
-              </button>
-            </div>
+
+        <div className="space-y-2">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-300/80">
+            <Share2 className="h-3 w-3" />
+            <span>Public link</span>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-3 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400">
-            <span>
-              Need a hand designing the public chat? Launch the Chat Builder agent to iterate on these
-              settings.
-            </span>
+          <div className="rounded-lg border border-dashed border-slate-600/60 bg-slate-950/60 px-4 py-3 font-mono text-sm text-slate-100">
+            {isPublished && publicChatUrl ? publicChatUrl : 'Publish to generate a shareable URL.'}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={handleOpenChatBuilder}
-              disabled={isChatBuilderOpen}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800/60"
+              onClick={handleCopyUrl}
+              disabled={!isPublished || !publicChatUrl}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>Launch Builder Agent</span>
+              <Share2 className="h-3 w-3" />
+              {copiedUrl ? 'Copied!' : 'Copy'}
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenUrl}
+              disabled={!isPublished || !publicChatUrl}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <ExternalLink className="h-3 w-3" />
+              Open
             </button>
           </div>
         </div>
-      </DetailSectionCard> */}
+
+        {domainStatus === 'running' ? (
+          <div className="rounded-lg border border-slate-700/40 bg-slate-900/50 px-4 py-3 text-xs text-slate-300/90">
+            <div>{statusMessage || 'Provisioning secure tunnel…'}</div>
+            {typeof progress === 'number' ? (
+              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-800/60">
+                <div
+                  className="h-full rounded-full bg-cyan-400 transition-all duration-300"
+                  style={{ width: `${Math.min(Math.max(progress, 8), 100)}%` }}
+                />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {error ? (
+          <div className="text-xs text-rose-300">Failed to publish: {error}</div>
+        ) : null}
+      </div>
+    );
+  };
+
+  const renderAnywhereTab = () => {
+    let indicatorClass = 'bg-slate-500';
+    if (anywhereLoading || updatingAnywhere) {
+      indicatorClass = 'bg-amber-400 animate-pulse';
+    } else if (!remoteChatEnabled) {
+      indicatorClass = 'bg-amber-500';
+    } else if (anywhereEnabled) {
+      indicatorClass = 'bg-emerald-500';
+    }
+
+    const statusLabel =
+      anywhereLoading || updatingAnywhere
+        ? 'Checking status…'
+        : !remoteChatEnabled
+          ? 'Requires public link'
+          : anywhereEnabled
+            ? 'Anywhere Access enabled'
+            : 'Anywhere Access disabled';
+
+    const helperText = !remoteChatEnabled
+      ? 'Publish the public link before enabling Anywhere Access.'
+      : 'Use this signed link while the desktop app stays online. Your Google login keeps it private.';
+
+    const hasUrl = Boolean(anywhereDisplayUrl);
+    const displayUrl = hasUrl
+      ? anywhereDisplayUrl
+      : remoteChatEnabled
+        ? 'Enable Anywhere Access to generate a signed URL.'
+        : 'Publish the public link first.';
+
+    return (
+      <div className="rounded-2xl border border-slate-700/50 bg-slate-900/40 p-5 space-y-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-300/80">
+              <span className={`inline-flex h-2.5 w-2.5 rounded-full ${indicatorClass}`} />
+              <span>{statusLabel}</span>
+            </div>
+            <p className="mt-2 text-sm text-slate-300/80">{helperText}</p>
+            {subscriptionTier === 'free' ? (
+              <p className="mt-2 text-xs text-amber-400/90">
+                Upgrade to Pro to keep Anywhere Access running outside your network.
+              </p>
+            ) : null}
+            {anywhereError ? (
+              <p className="mt-2 text-xs text-rose-300">{anywhereError}</p>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {anywhereEnabled ? (
+              <button
+                type="button"
+                onClick={() => handleUpdateAnywhereAccess(false)}
+                disabled={updatingAnywhere}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Disable
+              </button>
+            ) : (
+              <GradientButton
+                variant="primary"
+                onClick={() => handleUpdateAnywhereAccess(true)}
+                disabled={
+                  !remoteChatEnabled || updatingAnywhere || subscriptionTier === 'free'
+                }
+                className="px-4 py-2"
+              >
+                {updatingAnywhere ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Key className="h-4 w-4" />
+                )}
+                <span>{updatingAnywhere ? 'Updating…' : 'Enable Anywhere Access'}</span>
+              </GradientButton>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-300/80">
+            <Share2 className="h-3 w-3" />
+            <span>Signed link</span>
+            {anywhereLoading || updatingAnywhere ? (
+              <Loader2 className="h-3 w-3 animate-spin text-slate-300" />
+            ) : null}
+          </div>
+          <div className="rounded-lg border border-dashed border-slate-600/60 bg-slate-950/60 px-4 py-3 font-mono text-sm text-slate-100">
+            {displayUrl}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyAnywhereUrl}
+              disabled={!hasUrl || anywhereLoading || updatingAnywhere}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <Share2 className="h-3 w-3" />
+              {copiedAnywhereUrl ? 'Copied!' : 'Copy'}
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenAnywhereUrl}
+              disabled={!hasUrl || anywhereLoading || updatingAnywhere}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <ExternalLink className="h-3 w-3" />
+              Open
+            </button>
+            <button
+              type="button"
+              onClick={handleRefreshAnywhere}
+              disabled={anywhereLoading || updatingAnywhere}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {anywhereLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+              <span>{anywhereLoading ? 'Refreshing…' : 'Refresh'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-6 py-6">
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap gap-2">
+          {tabs.map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition ${
+                activeTab === tab.id
+                  ? 'border-slate-500 bg-slate-800 text-white shadow'
+                  : 'border-slate-700 bg-slate-900/40 text-slate-300 hover:bg-slate-800/40'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        {activeTabMeta ? (
+          <p className="text-xs text-slate-400">{activeTabMeta.subtitle}</p>
+        ) : null}
+      </div>
+
+      {activeTab === 'public' ? renderPublicTab() : renderAnywhereTab()}
 
       <PublishModal
         isOpen={isPublishDialogOpen}
@@ -1004,23 +1040,6 @@ function ChatTab({ item }: ChatTabProps) {
         />
       </PublishModal>
 
-      {isChatBuilderOpen ? (
-        <SessionDialog
-          isOpen={isChatBuilderOpen}
-          onClose={handleChatBuilderClose}
-          agentId="chat-builder"
-          provider="claude"
-          initialMessage={chatBuilderPrompt || undefined}
-          autoLaunch={false}
-          inlineModeOverride
-          streamPreferencesOverride={{
-            browser: chatPreferences.showBrowserStream,
-            terminal: chatPreferences.showTerminalStream,
-          }}
-          hideToolEvents={false}
-          agentConfigOverride={agent}
-        />
-      ) : null}
     </div>
   );
 }
