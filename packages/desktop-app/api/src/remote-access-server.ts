@@ -261,6 +261,72 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   const MAIN_SERVER_PORT = process.env.SERVER_PORT || '49117';
   const MAIN_SERVER_URL = `http://localhost:${MAIN_SERVER_PORT}`;
 
+  // Proxy /public/* endpoints to the main server (used by web dashboards)
+  app.use('/public', async (req: any, res: any) => {
+    if (req.method === 'OPTIONS') {
+      res.status(200).end();
+      return;
+    }
+
+    try {
+      const targetUrl = `${MAIN_SERVER_URL}${req.originalUrl}`;
+      const headers: Record<string, string> = {
+        ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+        ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
+      };
+      const cloudflareEmailHeader =
+        (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
+        (req.headers['cf-access-authenticated-user-email'] as string | undefined);
+      if (cloudflareEmailHeader) {
+        headers['x-cloudflare-oauth-email'] = cloudflareEmailHeader;
+      }
+      if (typeof req.headers['content-type'] === 'string') {
+        headers['Content-Type'] = req.headers['content-type'] as string;
+      }
+
+      const response = await fetch(targetUrl, {
+        method: req.method,
+        headers,
+        body:
+          req.method === 'GET' || req.method === 'HEAD'
+            ? undefined
+            : typeof req.body === 'string' || req.body instanceof Buffer
+              ? req.body
+              : req.body
+                ? JSON.stringify(req.body)
+                : undefined,
+      });
+
+      res.status(response.status);
+      response.headers.forEach((value, key) => {
+        res.setHeader(key, value);
+      });
+
+      if (response.status === 204 || req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+
+      const contentType = response.headers.get('content-type');
+      if (contentType?.includes('application/json')) {
+        const payload = await response.json();
+        res.json(payload);
+      } else if (contentType?.startsWith('text/')) {
+        const body = await response.text();
+        res.send(body);
+      } else {
+        const buffer = await response.arrayBuffer();
+        res.end(Buffer.from(buffer));
+      }
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to proxy /public request:', error);
+      res.status(500).json({
+        error: 'Proxy Error',
+        message: error instanceof Error ? error.message : 'Failed to proxy public endpoint request',
+      });
+    }
+  });
+
   // Proxy /session-assets requests to the main server (requires API key)
   app.use('/session-assets', requireApiKey, async (req: any, res: any) => {
     try {

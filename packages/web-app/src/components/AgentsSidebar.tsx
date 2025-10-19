@@ -3,7 +3,8 @@
  */
 
 import { useEffect, useState } from 'react';
-import { X, Bot, Loader2, AlertCircle, ExternalLink, Settings } from 'lucide-react';
+import { X, Loader2, AlertCircle, Bot as BotIcon } from 'lucide-react';
+import { readStoredAccessToken } from '../hooks/useAuth';
 
 interface Agent {
   id: string;
@@ -25,7 +26,6 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [isRemoteAccessDisabled, setIsRemoteAccessDisabled] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -37,47 +37,59 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
     try {
       setIsLoading(true);
       setError(null);
-      setIsRemoteAccessDisabled(false);
+      const token = readStoredAccessToken();
+      if (!token) {
+        setAgents([]);
+        setError('You need to sign in to view agents.');
+        return;
+      }
 
       const response = await fetch('https://api.aglit.ai/users/me/agents', {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('google_access_token') || ''}`,
+          Authorization: `Bearer ${token}`,
         },
         credentials: 'include',
       });
 
       if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-
-        // Check if it's a remote access issue
-        if (response.status === 404 && data.message?.includes('No remote access tunnel')) {
-          setIsRemoteAccessDisabled(true);
+        await response.json().catch(() => ({}));
+        if (response.status === 404) {
+          setAgents([]);
           setError(null);
           return;
         }
-
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
 
-      const data = await response.json();
+      const data: { success?: boolean; agents?: Agent[] } = await response.json();
       if (data.success) {
-        setAgents(data.agents || []);
+        const agentList = Array.isArray(data.agents) ? data.agents : [];
+        const filteredAgents = agentList.filter((agent: Agent) => agent.remoteAccessEnabled);
+        setAgents(filteredAgents);
+        return;
       }
+      setAgents([]);
     } catch (err: any) {
       console.error('Failed to load agents:', err);
       setError(err.message || 'Failed to load agents');
+      setAgents([]);
     } finally {
       setIsLoading(false);
     }
   };
 
   const handleAgentClick = (agent: Agent) => {
-    if (agent.remoteAccessEnabled && agent.remoteAccessDomain) {
-      // Open agent's remote access URL in new tab
-      window.open(`https://${agent.remoteAccessDomain}`, '_blank');
+    if (!agent.id) {
+      return;
     }
+
+    const params = new URLSearchParams({
+      agentId: agent.id,
+    });
+
+    window.open(`/chat?${params.toString()}`, '_blank', 'noopener');
   };
 
   if (!isOpen) return null;
@@ -95,7 +107,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-blue-400/20">
           <div className="flex items-center gap-3">
-            <Bot className="w-5 h-5 text-blue-400" />
+            <BotIcon className="w-5 h-5 text-blue-400" />
             <h2 className="text-xl font-bold text-white">Your Agents</h2>
           </div>
           <button
@@ -113,29 +125,6 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
               <Loader2 className="w-8 h-8 animate-spin text-blue-400" />
               <span className="ml-3 text-gray-400">Loading agents...</span>
             </div>
-          ) : isRemoteAccessDisabled ? (
-            <div className="bg-blue-500/10 border border-blue-400/20 rounded-lg p-8 text-center">
-              <Settings className="w-16 h-16 text-blue-400 mx-auto mb-4" />
-              <h3 className="text-xl font-semibold text-white mb-3">Remote Access Not Enabled</h3>
-              <p className="text-gray-400 mb-6 leading-relaxed">
-                To access your agents remotely, please enable <span className="font-semibold text-blue-300">"Full Remote Access"</span> in your Aglit desktop app.
-              </p>
-              <div className="bg-gray-900/50 rounded-lg p-4 mb-6 text-left">
-                <p className="text-sm text-gray-300 font-medium mb-2">How to enable:</p>
-                <ol className="text-sm text-gray-400 space-y-2 list-decimal list-inside">
-                  <li>Open the Aglit desktop app</li>
-                  <li>Click on your profile in the top right</li>
-                  <li>Navigate to <span className="text-blue-300">Remote Access</span> settings</li>
-                  <li>Toggle <span className="text-blue-300">Full Remote Access</span> to ON</li>
-                </ol>
-              </div>
-              <button
-                onClick={loadAgents}
-                className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 rounded-lg text-sm font-medium transition-colors"
-              >
-                Check Again
-              </button>
-            </div>
           ) : error ? (
             <div className="bg-red-500/10 border border-red-500/20 rounded-lg p-6 text-center">
               <AlertCircle className="w-8 h-8 text-red-400 mx-auto mb-2" />
@@ -149,9 +138,10 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
             </div>
           ) : agents.length === 0 ? (
             <div className="text-center py-16">
-              <Bot className="w-16 h-16 text-gray-600 mx-auto mb-4" />
-              <h3 className="text-xl font-semibold text-gray-400 mb-2">No Agents Found</h3>
-              <p className="text-gray-500">Create agents in your desktop app to see them here.</p>
+              <h3 className="text-lg font-semibold text-gray-300 mb-3">No Remote Agents Found</h3>
+              <p className="text-sm text-gray-500">
+                Publish an agent for remote chat in the desktop app to see it here.
+              </p>
             </div>
           ) : (
             <div className="space-y-3">
@@ -159,12 +149,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
                 <button
                   key={agent.id}
                   onClick={() => handleAgentClick(agent)}
-                  disabled={!agent.remoteAccessEnabled}
-                  className={`w-full text-left p-4 rounded-lg border transition-all ${
-                    agent.remoteAccessEnabled
-                      ? 'bg-gray-800/50 border-blue-400/20 hover:border-blue-400/50 hover:bg-gray-800 cursor-pointer'
-                      : 'bg-gray-900/30 border-gray-700/20 cursor-not-allowed opacity-50'
-                  }`}
+                  className="w-full text-left p-4 rounded-lg border transition-all bg-gray-800/50 border-blue-400/20 hover:border-blue-400/50 hover:bg-gray-800 cursor-pointer"
                 >
                   <div className="flex items-start gap-3">
                     {agent.picture ? (
@@ -174,19 +159,16 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
                         className="w-10 h-10 rounded-lg object-cover"
                       />
                     ) : (
-                      <div className="w-10 h-10 rounded-lg bg-blue-500/20 flex items-center justify-center">
-                        <Bot className="w-5 h-5 text-blue-400" />
+                      <div className="w-10 h-10 rounded-lg bg-blue-500/20 flex items-center justify-center text-blue-200 font-semibold text-sm uppercase">
+                        {agent.name?.[0] ? agent.name[0].toUpperCase() : 'A'}
                       </div>
                     )}
 
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between">
                         <h3 className="font-semibold text-white truncate">{agent.name}</h3>
-                        {agent.remoteAccessEnabled && (
-                          <ExternalLink className="w-4 h-4 text-blue-400 flex-shrink-0 ml-2" />
-                        )}
                       </div>
-                      <p className="text-sm text-gray-400 mt-1 line-clamp-2">
+                      <p className="text-sm text-gray-400 mt-1 line-clamp-3">
                         {agent.shortDescription || agent.description}
                       </p>
 
@@ -201,10 +183,6 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
                             </span>
                           ))}
                         </div>
-                      )}
-
-                      {!agent.remoteAccessEnabled && (
-                        <p className="text-xs text-gray-500 mt-2">Remote access not enabled</p>
                       )}
                     </div>
                   </div>

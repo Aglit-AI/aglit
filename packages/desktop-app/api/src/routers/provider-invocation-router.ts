@@ -15,6 +15,7 @@ import { BrowserService } from '../services/core/browser-service';
 import { DesktopCapturerService } from '../services/core/desktop-capturer-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import {
+  getActiveProviderInvocations,
   killProviderInvocation,
   ProviderInvocationHandle,
   ProviderInvocationService,
@@ -3393,6 +3394,49 @@ export function createProviderInvocationRouter(
   };
 
   baseRouter.registerRoutes([
+    {
+      path: '/active',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        const { agentId: queryAgentId } = req.query ?? {};
+        const agentIdFilter =
+          typeof queryAgentId === 'string' && queryAgentId.trim().length > 0
+            ? queryAgentId.trim()
+            : null;
+
+        const sessions = getActiveProviderInvocations().filter(entry => {
+          if (!agentIdFilter) {
+            return true;
+          }
+          return entry.agentId === agentIdFilter;
+        });
+
+        res.json({
+          success: true,
+          sessions,
+        });
+      },
+    },
+    {
+      path: '/:agentId/active',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        const { agentId } = req.params ?? {};
+        if (!agentId) {
+          res.status(400).json({ success: false, error: 'Agent ID is required' });
+          return;
+        }
+
+        const sessions = getActiveProviderInvocations().filter(
+          entry => entry.agentId === agentId
+        );
+
+        res.json({
+          success: true,
+          sessions,
+        });
+      },
+    },
     {
       path: '/:agentId/stream',
       method: 'POST',

@@ -18,10 +18,51 @@ export interface UseAuthResult {
   checkAuth: () => Promise<void>;
 }
 
+export const ACCESS_TOKEN_STORAGE_KEY = 'google_access_token';
+export const ACCESS_TOKEN_EXPIRY_KEY = 'google_access_token_expires_at';
+const ACCESS_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 1 day
+
 // Google OAuth configuration
 const GOOGLE_CLIENT_ID = '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
 // Redirect URI for app.aglit.ai (port 6173 in dev)
 const REDIRECT_URI = `${window.location.origin}/`;
+
+export const readStoredAccessToken = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const token = localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
+  if (!token) {
+    return null;
+  }
+  const rawExpiry = localStorage.getItem(ACCESS_TOKEN_EXPIRY_KEY);
+  if (!rawExpiry) {
+    return token;
+  }
+  const expiry = Number(rawExpiry);
+  if (!Number.isFinite(expiry)) {
+    return token;
+  }
+  if (Date.now() > expiry) {
+    localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
+    localStorage.removeItem(ACCESS_TOKEN_EXPIRY_KEY);
+    return null;
+  }
+  return token;
+};
+
+export const persistAccessToken = (token: string | null) => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  if (!token) {
+    localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
+    localStorage.removeItem(ACCESS_TOKEN_EXPIRY_KEY);
+    return;
+  }
+  localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token);
+  localStorage.setItem(ACCESS_TOKEN_EXPIRY_KEY, String(Date.now() + ACCESS_TOKEN_TTL_MS));
+};
 
 /**
  * Hook for managing user authentication state in web-app
@@ -34,11 +75,18 @@ export function useAuth(): UseAuthResult {
   const checkAuth = useCallback(async () => {
     try {
       // Check if user is authenticated via Cloudflare Worker
+      const token = readStoredAccessToken();
+      if (!token) {
+        setUser(null);
+        setIsLoading(false);
+        return;
+      }
+
       const response = await fetch('https://api.aglit.ai/users/me', {
         method: 'GET',
         credentials: 'include', // Include cookies
         headers: {
-          'Authorization': `Bearer ${localStorage.getItem('google_access_token') || ''}`,
+          Authorization: `Bearer ${token}`,
         },
       });
 
@@ -46,16 +94,19 @@ export function useAuth(): UseAuthResult {
         const data = await response.json();
         if (data.user) {
           setUser(data.user);
+          persistAccessToken(token);
         } else {
           setUser(null);
+          persistAccessToken(null);
         }
       } else {
         setUser(null);
-        localStorage.removeItem('google_access_token');
+        persistAccessToken(null);
       }
     } catch (error) {
       console.error('Auth check failed:', error);
       setUser(null);
+      persistAccessToken(null);
     } finally {
       setIsLoading(false);
     }
@@ -83,7 +134,7 @@ export function useAuth(): UseAuthResult {
   const signOut = useCallback(async () => {
     try {
       // Clear local storage
-      localStorage.removeItem('google_access_token');
+      persistAccessToken(null);
       localStorage.removeItem('oauth_state');
       setUser(null);
     } catch (error) {

@@ -3,6 +3,7 @@ import { injectable } from 'tsyringe';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 import { DesktopService } from './desktop-service';
 import { DesktopTool } from './types';
+import { BaseDesktopTool } from './base-desktop-tool';
 import * as logger from '../../../../utils/mcp-logger';
 
 // Import all desktop tools
@@ -17,6 +18,7 @@ import { MoveCursorTool } from './tools/move-cursor';
 import { GetDisplaysTool } from './tools/get-displays';
 import { GetCursorPositionTool } from './tools/get-cursor-position';
 import { OpenApplicationTool } from './tools/open-application';
+import { ListApplicationsTool } from './tools/list-applications';
 
 /**
  * Desktop Provider - Provides desktop automation tools
@@ -45,6 +47,7 @@ export class DesktopProvider {
       GetDisplaysTool,
       GetCursorPositionTool,
       OpenApplicationTool,
+      ListApplicationsTool,
     ]);
 
     logger.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);
@@ -128,7 +131,24 @@ export class DesktopProvider {
       logger.log(`🖥️  [DesktopProvider] Executing tool: ${tool.name}`);
 
       // Execute the tool
-      return await tool.execute(args);
+      let result = await tool.execute(args, context);
+
+      if (tool instanceof BaseDesktopTool) {
+        const meta = (result?._meta as Record<string, unknown> | undefined) ?? {};
+        const bundleId =
+          (typeof tool.desktopAppleBundleId === 'string' && tool.desktopAppleBundleId) ||
+          (typeof meta.desktopAppleBundleId === 'string' ? (meta.desktopAppleBundleId as string) : undefined);
+        const appName = typeof meta.appName === 'string' ? (meta.appName as string) : undefined;
+
+        if (bundleId) {
+          result = await tool.augmentWithScreenshotHint(result, context, {
+            bundleId,
+            appName,
+          });
+        }
+      }
+
+      return result;
     } catch (error) {
       console.error(`❌ [DesktopProvider] Error in ${toolName}:`, error);
       return {

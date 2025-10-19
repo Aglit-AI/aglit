@@ -1,4 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
+import { ToolExecutionContext } from '../../tool-provider-types';
 
 /**
  * Desktop tool interface - extends base tool with desktop-specific properties
@@ -12,6 +13,7 @@ export interface DesktopTool {
   categories: string[];
   providerId: string;
   requiredApp?: string;
+  desktopAppleBundleId?: string;
   autoExecute: boolean;
   inputSchema: {
     type: 'object';
@@ -19,7 +21,7 @@ export interface DesktopTool {
     required?: string[];
   };
   validateArgs?: (args: any) => void;
-  execute(args: any): Promise<CallToolResult>;
+  execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult>;
 }
 
 /**

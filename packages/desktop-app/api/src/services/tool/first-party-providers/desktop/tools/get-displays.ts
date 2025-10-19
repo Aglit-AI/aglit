@@ -2,6 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../desktop-service';
 import { DESKTOP_CATEGORIES } from '../constants';
+import type { DisplayInfo } from '../types';
 
 /**
  * Get Displays tool - returns information about all connected displays
@@ -74,7 +75,10 @@ export class GetDisplaysTool extends BaseDesktopTool {
 
       // Calculate total coordinate space
       const totalBounds = displays.reduce(
-        (acc, display) => ({
+        (
+          acc: { minX: number; minY: number; maxX: number; maxY: number },
+          display: DisplayInfo
+        ) => ({
           minX: Math.min(acc.minX, display.bounds.x),
           minY: Math.min(acc.minY, display.bounds.y),
           maxX: Math.max(acc.maxX, display.bounds.x + display.bounds.width),

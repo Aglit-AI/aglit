@@ -14,7 +14,7 @@
  * 2. Email verification (OAuth email must match desktop app owner)
  */
 
-import { Request, Response } from 'express';
+import { Request, Response, NextFunction, RequestHandler } from 'express';
 import { SessionHistoryQuery } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { SessionsService } from '../services/sessions-service';
@@ -22,7 +22,6 @@ import { UserInformationService } from '../services/user/user-information-servic
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { oauthAuth, AuthenticatedRequest } from '../middleware/oauth-auth-middleware';
 import { standardRateLimit } from '../middleware/rate-limit-middleware';
 import { OAuthStorageHelper, UnifiedOAuthStorage, UserOAuthSession } from '../services/core/oauth-storage-schema';
 
@@ -62,8 +61,31 @@ export function createRemoteUserAccessRouter(
   const router = baseRouter.getRawRouter();
 
   // Create middleware chain: rate limit → auth
-  const authMiddleware = oauthAuth(storageManager, false);
-  const rateLimitMiddleware = standardRateLimit;
+  const rateLimitMiddleware: RequestHandler = standardRateLimit;
+
+  const requireCloudflareIdentity: RequestHandler = (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ) => {
+    const headerValue =
+      (req.headers['cf-access-authenticated-user-email'] as string | undefined) ??
+      (req.headers['x-cloudflare-oauth-email'] as string | undefined);
+
+    const email = headerValue?.trim();
+
+    if (!email) {
+      console.warn('🚫 [RemoteUserAccess] Missing Cloudflare authenticated user email header');
+      res.status(401).json({
+        success: false,
+        error: 'Unauthorized: missing Cloudflare authentication headers',
+      });
+      return;
+    }
+
+    (req as CloudflareAuthenticatedRequest).userEmail = email;
+    next();
+  };
 
   // Helper function to get current authenticated user email from Google OAuth
   const getCurrentUserEmail = async (): Promise<string | null> => {
@@ -94,21 +116,22 @@ export function createRemoteUserAccessRouter(
    *
    * Returns all user agents with metadata and remote access status
    */
-  const getRemoteAgentsHandler = async (req: AuthenticatedRequest, res: Response) => {
+  const getRemoteAgentsHandler: RequestHandler = async (req, res) => {
+    const cloudflareReq = req as CloudflareAuthenticatedRequest;
     try {
-      console.log(`📋 [RemoteUserAccess] Getting agents for OAuth user: ${req.userEmail}`);
+      console.log(`📋 [RemoteUserAccess] Getting agents for OAuth user: ${cloudflareReq.userEmail}`);
 
       // Verify OAuth email matches the desktop app owner
       const currentUserEmail = await getCurrentUserEmail();
-      if (currentUserEmail && currentUserEmail !== req.userEmail) {
-        console.error(`❌ [Security] OAuth email ${req.userEmail} does not match desktop app owner ${currentUserEmail}`);
+      if (currentUserEmail && currentUserEmail !== cloudflareReq.userEmail) {
+        console.error(`❌ [Security] OAuth email ${cloudflareReq.userEmail} does not match desktop app owner ${currentUserEmail}`);
         return res.status(403).json({
           success: false,
-          error: 'Forbidden: OAuth email does not match desktop app owner'
+          error: 'Forbidden: authenticated email does not match desktop app owner'
         });
       }
 
-      console.log(`✅ [Security] OAuth email validated: ${req.userEmail}`);
+      console.log(`✅ [Security] OAuth email validated: ${cloudflareReq.userEmail}`);
 
       // Get all agents
       const agents = await agentManagementService.getAllAgents();
@@ -129,25 +152,26 @@ export function createRemoteUserAccessRouter(
       }
 
       // Filter out sensitive data for remote access
-      const publicAgents = enhancedAgents.map(agent => ({
-        id: agent.id,
-        name: agent.name,
-        shortDescription: agent.shortDescription,
-        description: agent.description,
-        picture: agent.picture,
-        tags: agent.tags,
-        examplePhrases: agent.examplePhrases,
-        version: agent.version,
-        remoteAccessEnabled: (agent as any).remoteAccessEnabled,
-        remoteAccessDomain: (agent as any).remoteAccessDomain,
-        // Exclude sensitive fields like systemPrompt, toolIds, etc.
-      }));
+      const publicAgents = enhancedAgents
+        .filter(agent => (agent as any).remoteChatEnabled === true)
+        .map(agent => ({
+          id: agent.id,
+          name: agent.name,
+          shortDescription: agent.shortDescription,
+          description: agent.description,
+          picture: agent.picture,
+          tags: agent.tags,
+          examplePhrases: agent.examplePhrases,
+          version: agent.version,
+          remoteChatEnabled: true,
+          remoteAccessDomain: (agent as any).remoteAccessDomain ?? null,
+        }));
 
       res.json({
         success: true,
         agents: publicAgents,
         totalCount: publicAgents.length,
-        userEmail: req.userEmail
+        userEmail: cloudflareReq.userEmail
       });
     } catch (error: any) {
       console.error('❌ [RemoteUserAccess] Failed to get agents:', error);
@@ -168,21 +192,22 @@ export function createRemoteUserAccessRouter(
    * - sortBy: 'lastActivity' | 'startTime' | 'title'
    * - sortOrder: 'asc' | 'desc'
    */
-  const getRemoteChatsHandler = async (req: AuthenticatedRequest, res: Response) => {
+  const getRemoteChatsHandler: RequestHandler = async (req, res) => {
+    const cloudflareReq = req as CloudflareAuthenticatedRequest;
     try {
-      console.log(`💬 [RemoteUserAccess] Getting chats for OAuth user: ${req.userEmail}`);
+      console.log(`💬 [RemoteUserAccess] Getting chats for OAuth user: ${cloudflareReq.userEmail}`);
 
       // Verify OAuth email matches the desktop app owner
       const currentUserEmail = await getCurrentUserEmail();
-      if (currentUserEmail && currentUserEmail !== req.userEmail) {
-        console.error(`❌ [Security] OAuth email ${req.userEmail} does not match desktop app owner ${currentUserEmail}`);
+      if (currentUserEmail && currentUserEmail !== cloudflareReq.userEmail) {
+        console.error(`❌ [Security] OAuth email ${cloudflareReq.userEmail} does not match desktop app owner ${currentUserEmail}`);
         return res.status(403).json({
           success: false,
-          error: 'Forbidden: OAuth email does not match desktop app owner'
+          error: 'Forbidden: authenticated email does not match desktop app owner'
         });
       }
 
-      console.log(`✅ [Security] OAuth email validated: ${req.userEmail}`);
+      console.log(`✅ [Security] OAuth email validated: ${cloudflareReq.userEmail}`);
 
       const query: SessionHistoryQuery = {
         agentId: req.query.agentId as string | undefined,
@@ -194,13 +219,20 @@ export function createRemoteUserAccessRouter(
       };
 
       const result = await sessionsService.getRecentConversations(query);
+      const allAgents = await agentManagementService.getAllAgents();
+      const chatEnabledAgents = new Set(
+        allAgents.filter(agent => agent.remoteChatEnabled).map(agent => agent.id)
+      );
+      const filteredConversations = (result.conversations || []).filter(conversation =>
+        chatEnabledAgents.has(conversation.agentId)
+      );
 
       res.json({
         success: true,
-        conversations: result.conversations,
+        conversations: filteredConversations,
         totalCount: result.totalCount,
         lastScanTime: result.lastScanTime,
-        userEmail: req.userEmail
+        userEmail: cloudflareReq.userEmail
       });
     } catch (error: any) {
       console.error('❌ [RemoteUserAccess] Failed to get chats:', error);
@@ -218,7 +250,8 @@ export function createRemoteUserAccessRouter(
    * Returns complete conversation with messages and tool executions
    * Requires agentId as query parameter
    */
-  const getRemoteChatDetailsHandler = async (req: AuthenticatedRequest, res: Response) => {
+  const getRemoteChatDetailsHandler: RequestHandler = async (req, res) => {
+    const cloudflareReq = req as CloudflareAuthenticatedRequest;
     try {
       const { sessionId } = req.params;
       const { agentId } = req.query;
@@ -230,19 +263,19 @@ export function createRemoteUserAccessRouter(
         });
       }
 
-      console.log(`💬 [RemoteUserAccess] Getting chat details for session: ${sessionId}, agent: ${agentId}, OAuth user: ${req.userEmail}`);
+      console.log(`💬 [RemoteUserAccess] Getting chat details for session: ${sessionId}, agent: ${agentId}, OAuth user: ${cloudflareReq.userEmail}`);
 
       // Verify OAuth email matches the desktop app owner
       const currentUserEmail = await getCurrentUserEmail();
-      if (currentUserEmail && currentUserEmail !== req.userEmail) {
-        console.error(`❌ [Security] OAuth email ${req.userEmail} does not match desktop app owner ${currentUserEmail}`);
+      if (currentUserEmail && currentUserEmail !== cloudflareReq.userEmail) {
+        console.error(`❌ [Security] OAuth email ${cloudflareReq.userEmail} does not match desktop app owner ${currentUserEmail}`);
         return res.status(403).json({
           success: false,
-          error: 'Forbidden: OAuth email does not match desktop app owner'
+          error: 'Forbidden: authenticated email does not match desktop app owner'
         });
       }
 
-      console.log(`✅ [Security] OAuth email validated: ${req.userEmail}`);
+      console.log(`✅ [Security] OAuth email validated: ${cloudflareReq.userEmail}`);
 
       const conversation = await sessionsService.getConversationById(sessionId, agentId);
 
@@ -256,7 +289,7 @@ export function createRemoteUserAccessRouter(
       res.json({
         success: true,
         conversation,
-        userEmail: req.userEmail
+        userEmail: cloudflareReq.userEmail
       });
     } catch (error: any) {
       console.error('❌ [RemoteUserAccess] Failed to get chat details:', error);
@@ -271,7 +304,7 @@ export function createRemoteUserAccessRouter(
    * GET /remote-user-access/health
    * Health check endpoint (no authentication required)
    */
-  const healthCheckHandler = async (_req: Request, res: Response) => {
+  const healthCheckHandler: RequestHandler = (_req, res) => {
     res.json({
       success: true,
       service: 'remote-user-access',
@@ -281,32 +314,25 @@ export function createRemoteUserAccessRouter(
   };
 
   // Register routes with rate limiting and authentication
-  router.get(
-    '/agents',
-    rateLimitMiddleware,
-    authMiddleware,
-    getRemoteAgentsHandler as any
-  );
+  router.get('/agents', rateLimitMiddleware, requireCloudflareIdentity, getRemoteAgentsHandler);
 
-  router.get(
-    '/chats',
-    rateLimitMiddleware,
-    authMiddleware,
-    getRemoteChatsHandler as any
-  );
+  router.get('/chats', rateLimitMiddleware, requireCloudflareIdentity, getRemoteChatsHandler);
 
   router.get(
     '/chats/:sessionId',
     rateLimitMiddleware,
-    authMiddleware,
-    getRemoteChatDetailsHandler as any
+    requireCloudflareIdentity,
+    getRemoteChatDetailsHandler
   );
 
   // Health check (no auth required, but rate limited)
-  router.get('/health', rateLimitMiddleware, healthCheckHandler as any);
+  router.get('/health', rateLimitMiddleware, healthCheckHandler);
 
   // Add 404 handler after all routes are registered
   baseRouter.add404Handler();
 
   return router;
+}
+interface CloudflareAuthenticatedRequest extends Request {
+  userEmail?: string;
 }

@@ -13,7 +13,7 @@ export class TypeTool {
   }
 
   get description(): string {
-    return 'Type text into a terminal session. Use literal characters like \\n for newlines, \\t for tabs, \\x03 for Ctrl+C, etc. Text is sent directly to the terminal process. If you have other tools you have access that makes it easier to write code, you can use those too.';
+    return 'Type text into a terminal session. Use literal characters like \\n for newlines, \\t for tabs, \\x03 for Ctrl+C, etc. Text is sent directly to the terminal process. Create files using simple echo commands line-by-line. Use a proper file writing tool instead of heredocs. Keep scripts simple and avoid nested quoting';
   }
 
   get shortDescription(): string {
