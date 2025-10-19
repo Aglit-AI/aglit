@@ -204,10 +204,18 @@ export interface AgentConfig
   remoteMcpEnabled?: boolean;
   /** Whether remote public chat interface is enabled for this agent. */
   remoteChatEnabled?: boolean;
+  /** Whether remote public chat interface is enabled (new canonical field). */
+  remotePublicChatEnabled?: boolean;
+  /** Whether signed, user-authenticated chat access is enabled for this agent. */
+  remoteUserChatEnabled?: boolean;
   /** Domain associated with remote access sessions (shared by both MCP and chat). */
   remoteAccessDomain?: string;
   /** Public key used to secure remote access. */
   remoteAccessPublicKey?: string;
+  /** Preferred domain/URL for public chat access. */
+  remotePublicChatUrl?: string | null;
+  /** Preferred URL for user-authenticated chat access via app.aglit.ai. */
+  remoteUserChatUrl?: string | null;
 
   /** Longer description shown in detail views. */
   description?: string;

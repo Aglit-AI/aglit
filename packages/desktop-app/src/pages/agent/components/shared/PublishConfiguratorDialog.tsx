@@ -14,6 +14,8 @@ import {
 import type { GeneratedApiKey, PublishPreference } from '../../../../hooks/useRemoteChatPublish';
 import { UpgradePlanDialog } from '../../../../components/UpgradePlanDialog';
 
+type PublishDialogTab = 'public' | 'anywhere';
+
 interface PublishConfiguratorDialogProps {
   isPublished: boolean;
   domainStatus: 'idle' | 'running' | 'success' | 'error';
@@ -40,8 +42,19 @@ interface PublishConfiguratorDialogProps {
   isPreferenceDisabled: (preference: PublishPreference) => boolean;
   publishError?: string | null;
   chatConfigError: string | null;
-  activeTab: 'details' | 'settings';
-  onTabChange: (tab: 'details' | 'settings') => void;
+  activeTab: PublishDialogTab;
+  onTabChange: (tab: PublishDialogTab) => void;
+  remoteChatEnabled: boolean;
+  anywhereEnabled: boolean;
+  anywhereLoading: boolean;
+  anywhereError?: string | null;
+  anywhereDisplayUrl: string;
+  copiedAnywhereUrl: boolean;
+  updatingAnywhere: boolean;
+  onToggleAnywhere: (enable: boolean) => void;
+  onCopyAnywhereUrl: () => void;
+  onOpenAnywhereUrl: () => void;
+  onRefreshAnywhere: () => void;
 }
 
 function ToggleButton({
@@ -104,6 +117,17 @@ export function PublishConfiguratorDialog({
   chatConfigError,
   activeTab,
   onTabChange,
+  remoteChatEnabled,
+  anywhereEnabled,
+  anywhereLoading,
+  anywhereError,
+  anywhereDisplayUrl,
+  copiedAnywhereUrl,
+  updatingAnywhere,
+  onToggleAnywhere,
+  onCopyAnywhereUrl,
+  onOpenAnywhereUrl,
+  onRefreshAnywhere,
 }: PublishConfiguratorDialogProps) {
   const preferenceBlocks = useMemo(
     () => [

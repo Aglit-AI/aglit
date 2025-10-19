@@ -1207,8 +1207,10 @@ export class RemoteAccessService extends EventEmitter {
       const { container } = await import('tsyringe');
       const agentManagementService = container.resolve('AgentManagementService') as any;
       await agentManagementService.updateAgent(agentId, {
-        remoteChatEnabled: true,
+        remoteChatEnabled: true, // legacy flag maintained for backward compatibility
+        remotePublicChatEnabled: true,
         remoteAccessDomain: mapping.domain,
+        remotePublicChatUrl: mapping.domain ? `https://${mapping.domain}/chat` : null,
         remoteAccessPublicKey: await this.getAppPublicKey(),
       });
 
