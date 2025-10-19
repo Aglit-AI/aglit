@@ -1,7 +1,15 @@
 import React from 'react';
 
 import { ConversationSummary, SessionPausedAction } from '@aglit-ai/types';
-import { AlertTriangle, Bot, FlaskConical, GitBranch, MessageCircle, Sparkles } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bot,
+  FlaskConical,
+  GitBranch,
+  MessageCircle,
+  Sparkles,
+  Square,
+} from 'lucide-react';
 
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import {
@@ -33,22 +41,26 @@ interface CustomConversationEntry {
 
 interface RecentConversationsPanelProps {
   onConversationClick?: (summary: ConversationSummary, context: RecentConversationContext) => void;
+  onCancelActiveSession?: (summary: ConversationSummary, context: RecentConversationContext) => void;
   title?: string;
   emptyStateMessage?: string;
   customEntries?: CustomConversationEntry[];
   includeRecentHistory?: boolean;
   includeActiveSessions?: boolean;
   hideHeader?: boolean;
+  cancellingSessionIds?: string[];
 }
 
 export function RecentConversationsPanel({
   onConversationClick,
+  onCancelActiveSession,
   title = 'Recents',
   emptyStateMessage = 'No recent sessions',
   customEntries = [],
   includeRecentHistory = true,
   includeActiveSessions = true,
   hideHeader = false,
+  cancellingSessionIds = [],
 }: RecentConversationsPanelProps) {
   const summaries = useSessionHistoryStore(state => state.summaries);
   const loading = useSessionHistoryStore(state => state.loading);
@@ -163,6 +175,7 @@ export function RecentConversationsPanel({
         disabled?: boolean;
       }
     >();
+    const cancellingSet = new Set(cancellingSessionIds);
 
     const sourceSummaries = includeRecentHistory ? summaries : [];
 
@@ -266,6 +279,16 @@ export function RecentConversationsPanel({
       });
     });
 
+    entries.forEach((value, sessionId) => {
+      if (cancellingSet.has(sessionId)) {
+        value.disabled = true;
+        value.metadata = {
+          ...(value.metadata ?? {}),
+          statusLabel: value.metadata?.statusLabel ?? 'Stopping…',
+        };
+      }
+    });
+
     const sorted = Array.from(entries.values()).sort((a, b) => {
       const aTime = new Date(a.summary.lastActivity).getTime();
       const bTime = new Date(b.summary.lastActivity).getTime();
@@ -273,7 +296,14 @@ export function RecentConversationsPanel({
     });
 
     return sorted;
-  }, [activeSessions, customEntries, includeActiveSessions, includeRecentHistory, summaries]);
+  }, [
+    activeSessions,
+    cancellingSessionIds,
+    customEntries,
+    includeActiveSessions,
+    includeRecentHistory,
+    summaries,
+  ]);
 
   const handleConversationClick = (
     item: ConversationSummary,
@@ -300,9 +330,10 @@ export function RecentConversationsPanel({
           <div className="py-2 text-center text-xs text-slate-400">{emptyStateMessage}</div>
         ) : (
           <div className="space-y-1">
-            {displaySummaries.map(
-              ({
-                summary,
+            {displaySummaries.map(entry => {
+              const { summary, isActive, isSynthetic, activeEntry, source, customTag, metadata, disabled } =
+                entry;
+              const context: RecentConversationContext = {
                 isActive,
                 isSynthetic,
                 activeEntry,
@@ -310,96 +341,94 @@ export function RecentConversationsPanel({
                 customTag,
                 metadata,
                 disabled,
-              }) => {
-                return (
-                  <button
-                    key={summary.id}
-                    onClick={() =>
-                      handleConversationClick(summary, {
-                        isActive,
-                        isSynthetic,
-                        activeEntry,
-                        source,
-                        customTag,
-                        metadata,
-                        disabled,
-                      })
-                    }
-                    className={`group relative w-full rounded-lg p-2 text-left transition-all hover:bg-slate-900/40 ${disabled ? 'opacity-60 cursor-not-allowed hover:bg-transparent' : ''}`}
-                    disabled={disabled}
-                  >
-                    <div className="flex flex-col gap-1">
-                      <div className="flex items-start gap-2">
-                        {summary.hasPendingApproval ? (
-                          <AlertTriangle
-                            size={14}
-                            className="mt-[2px] flex-shrink-0 text-amber-300"
+              };
+
+              return (
+                <button
+                  key={summary.id}
+                  onClick={() => handleConversationClick(summary, context)}
+                  className={`group relative w-full rounded-lg p-2 text-left transition-all hover:bg-slate-900/40 ${disabled ? 'opacity-60 cursor-not-allowed hover:bg-transparent' : ''}`}
+                  disabled={disabled}
+                >
+                  {isActive && activeEntry?.streamId && onCancelActiveSession ? (
+                    <button
+                      type="button"
+                      onClick={event => {
+                        event.stopPropagation();
+                        onCancelActiveSession(summary, context);
+                      }}
+                      className="absolute top-2 right-2 inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-600/60 bg-slate-800/70 text-slate-200 hover:border-red-400/60 hover:text-red-200 hover:bg-red-500/20 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                      title="Stop live stream"
+                      disabled={disabled}
+                    >
+                      <Square size={12} />
+                    </button>
+                  ) : null}
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-start gap-2">
+                      {summary.hasPendingApproval ? (
+                        <AlertTriangle
+                          size={14}
+                          className="mt-[2px] flex-shrink-0 text-amber-300"
+                        />
+                      ) : customTag === 'agent-test' ? (
+                        <Bot size={14} className="mt-[2px] flex-shrink-0 text-emerald-300" />
+                      ) : customTag === 'tool-test' ? (
+                        <FlaskConical size={14} className="mt-[2px] flex-shrink-0 text-sky-300" />
+                      ) : customTag === 'delegation-child' || customTag === 'delegation-parent' ? (
+                        <GitBranch size={14} className="mt-[2px] flex-shrink-0 text-blue-300" />
+                      ) : isActive ? (
+                        <div className="flex-shrink-0 flex items-center gap-[2px] mt-[2px]">
+                          <span
+                            className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
+                            style={{ animationDelay: '0ms', animationDuration: '900ms' }}
                           />
-                        ) : customTag === 'agent-test' ? (
-                          <Bot size={14} className="mt-[2px] flex-shrink-0 text-emerald-300" />
-                        ) : customTag === 'tool-test' ? (
-                          <FlaskConical size={14} className="mt-[2px] flex-shrink-0 text-sky-300" />
-                        ) : customTag === 'delegation-child' ||
-                          customTag === 'delegation-parent' ? (
-                          <GitBranch size={14} className="mt-[2px] flex-shrink-0 text-blue-300" />
-                        ) : isActive ? (
-                          <div className="flex-shrink-0 flex items-center gap-[2px] mt-[2px]">
-                            <span
-                              className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
-                              style={{ animationDelay: '0ms', animationDuration: '900ms' }}
-                            />
-                            <span
-                              className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
-                              style={{ animationDelay: '220ms', animationDuration: '900ms' }}
-                            />
-                            <span
-                              className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
-                              style={{ animationDelay: '440ms', animationDuration: '900ms' }}
-                            />
-                          </div>
-                        ) : (
-                          <MessageCircle
-                            size={12}
-                            className="mt-0.5 flex-shrink-0 text-slate-400"
+                          <span
+                            className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
+                            style={{ animationDelay: '220ms', animationDuration: '900ms' }}
                           />
-                        )}
-                        <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
-                          {summary.title || (isActive ? 'Active session' : 'Session')}
+                          <span
+                            className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
+                            style={{ animationDelay: '440ms', animationDuration: '900ms' }}
+                          />
                         </div>
-                        {metadata?.badge ? (
-                          <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-blue-300 bg-blue-500/10 border border-blue-400/30 rounded-full px-2 py-[2px]">
-                            {metadata.badge}
-                          </span>
-                        ) : customTag === 'agent-test' || customTag === 'tool-test' ? (
-                          <Sparkles size={12} className="text-blue-300 flex-shrink-0" />
-                        ) : null}
-                      </div>
-                      <div className="flex items-center gap-2 text-[10px] text-slate-400">
-                        <span className="flex-shrink-0">{summary.agentName}</span>
-                        <span className="flex-shrink-0">•</span>
-                        <span className="flex-shrink-0">
-                          {formatRelativeTime(summary.lastActivity)}
-                        </span>
-                        {metadata?.statusLabel && (
-                          <>
-                            <span className="flex-shrink-0">•</span>
-                            <span className="flex-shrink-0">{metadata.statusLabel}</span>
-                          </>
-                        )}
-                      </div>
-                      {summary.preview && (
-                        <div className="text-[10px] text-slate-400/80 line-clamp-2">
-                          {summary.preview}
-                        </div>
+                      ) : (
+                        <MessageCircle size={12} className="mt-0.5 flex-shrink-0 text-slate-400" />
                       )}
-                      {summary.hasErrors && (
-                        <div className="text-[10px] text-red-400">Has errors</div>
+                      <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
+                        {summary.title || (isActive ? 'Active session' : 'Session')}
+                      </div>
+                      {metadata?.badge ? (
+                        <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-blue-300 bg-blue-500/10 border border-blue-400/30 rounded-full px-2 py-[2px]">
+                          {metadata.badge}
+                        </span>
+                      ) : customTag === 'agent-test' || customTag === 'tool-test' ? (
+                        <Sparkles size={12} className="text-blue-300 flex-shrink-0" />
+                      ) : null}
+                    </div>
+                    <div className="flex items-center gap-2 text-[10px] text-slate-400">
+                      <span className="flex-shrink-0">{summary.agentName}</span>
+                      <span className="flex-shrink-0">•</span>
+                      <span className="flex-shrink-0">{formatRelativeTime(summary.lastActivity)}</span>
+                      {metadata?.statusLabel && (
+                        <>
+                          <span className="flex-shrink-0">•</span>
+                          <span className="flex-shrink-0">{metadata.statusLabel}</span>
+                        </>
                       )}
                     </div>
-                  </button>
-                );
-              }
-            )}
+                    {summary.preview && (
+                      <div className="text-[10px] text-slate-400/80 line-clamp-2">
+                        {summary.preview}
+                      </div>
+                    )}
+                    {summary.hasErrors && (
+                      <div className="text-[10px] text-red-400">Has errors</div>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>

@@ -21,6 +21,10 @@ interface PublishModalProps {
   onOpenUrl: () => void;
   copiedUrl: boolean;
   children?: ReactNode;
+  tabs?: Array<{ id: string; label: string; description?: string }>;
+  activeTabId?: string;
+  onTabChange?: (id: string) => void;
+  footerSlot?: ReactNode;
 }
 
 export function PublishModal({
@@ -39,11 +43,19 @@ export function PublishModal({
   onOpenUrl,
   copiedUrl,
   children,
+  tabs,
+  activeTabId,
+  onTabChange,
+  footerSlot,
 }: PublishModalProps) {
   const busy = confirming || status === 'running';
   const shareReady = isPublished && publicChatUrl.trim().length > 0;
   const effectiveStatus = statusMessage && statusMessage.trim().length > 0 ? statusMessage : null;
   const effectiveError = errorMessage && errorMessage.trim().length > 0 ? errorMessage : null;
+  const activeTab = tabs?.find(tab => tab.id === activeTabId);
+  const baseTitle =
+    agentName?.trim().length ? `Publish ${agentName.trim()}` : 'Publish Agent';
+  const dialogTitle = activeTab ? `${baseTitle} · ${activeTab.label}` : baseTitle;
 
   const handleClose = () => {
     if (busy) {
@@ -60,10 +72,41 @@ export function PublishModal({
     <Dialog
       isOpen={isOpen}
       onClose={handleClose}
-      title={agentName?.trim().length ? `Publish ${agentName.trim()}` : 'Publish Agent'}
+      title={dialogTitle}
       maxWidth="5xl"
       contentClassName="px-4 sm:px-8 py-6 space-y-6"
     >
+      {tabs?.length ? (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-800/60 pb-3">
+            {tabs.map(tab => {
+              const isActive = tab.id === activeTab?.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    if (!isActive) {
+                      onTabChange?.(tab.id);
+                    }
+                  }}
+                  className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${
+                    isActive
+                      ? 'border-slate-500 bg-slate-800 text-white shadow'
+                      : 'border-transparent text-slate-300 hover:bg-slate-800/50'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+          {activeTab?.description ? (
+            <p className="text-xs text-slate-300/85">{activeTab.description}</p>
+          ) : null}
+        </div>
+      ) : null}
+
       {children}
 
       {status === 'running' ? (
@@ -88,74 +131,76 @@ export function PublishModal({
         </div>
       ) : null}
 
-      <div className="flex flex-col gap-3 border-t border-slate-700/50 pt-4">
-        {shareReady ? (
-          <>
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700/40 bg-slate-900/45 px-4 py-3">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-300">Public chat URL</p>
-                <p className="mt-1 truncate font-mono text-sm text-white">{publicChatUrl}</p>
+      {footerSlot ?? (
+        <div className="flex flex-col gap-3 border-t border-slate-700/50 pt-4">
+          {shareReady ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700/40 bg-slate-900/45 px-4 py-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-300">Public chat URL</p>
+                  <p className="mt-1 truncate font-mono text-sm text-white">{publicChatUrl}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onCopyUrl}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70"
+                  >
+                    <Share2 className="h-3 w-3" />
+                    {copiedUrl ? 'Copied!' : 'Copy'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenUrl}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    Open
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={onCopyUrl}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70"
+                  onClick={handleClose}
+                  className="rounded-md border border-slate-600/60 px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-800/70"
                 >
-                  <Share2 className="h-3 w-3" />
-                  {copiedUrl ? 'Copied!' : 'Copy'}
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenUrl}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70"
-                >
-                  <ExternalLink className="h-3 w-3" />
-                  Open
+                  Done
                 </button>
               </div>
-            </div>
+            </>
+          ) : (
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={handleClose}
-                className="rounded-md border border-slate-600/60 px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-800/70"
+                disabled={busy}
+                className="rounded-md border border-slate-600/60 px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                Done
+                Cancel
               </button>
+              <GradientButton
+                onClick={onConfirm}
+                disabled={busy}
+                variant="primary"
+                className="px-4 py-2"
+              >
+                {busy ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Publishing…</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4" />
+                    <span>Publish</span>
+                  </>
+                )}
+              </GradientButton>
             </div>
-          </>
-        ) : (
-          <div className="flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={handleClose}
-              disabled={busy}
-              className="rounded-md border border-slate-600/60 px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              Cancel
-            </button>
-            <GradientButton
-              onClick={onConfirm}
-              disabled={busy}
-              variant="primary"
-              className="px-4 py-2"
-            >
-              {busy ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Publishing…</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="h-4 w-4" />
-                  <span>Publish</span>
-                </>
-              )}
-            </GradientButton>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </Dialog>
   );
 }

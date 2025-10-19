@@ -67,7 +67,9 @@ export const mapLiveStreamEntryToScreenCard = (
         ? 'browser'
         : entry.streamType === 'terminal'
           ? 'terminal'
-          : 'other',
+          : entry.streamType === 'desktop'
+            ? 'desktop'
+            : 'other',
     status: statusToScreenStatus(entry.status),
     timestamp,
     description: entry.toolName ?? undefined,

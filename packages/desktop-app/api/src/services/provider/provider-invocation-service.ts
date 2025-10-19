@@ -209,19 +209,6 @@ export class ProviderInvocationService {
   private readonly codexAdapter: CodexAdapter;
   private readonly claudeAdapter: ClaudeAdapter;
 
-  /**
-   * Returns a lightweight snapshot of currently active provider invocations.
-   * Useful for diagnostics or when callers need to restore UI state using persisted sessions.
-   */
-  public static listActiveInvocations(): Array<{
-    streamId: string;
-    agentId: string;
-    sessionId?: string;
-    startTime: number;
-  }> {
-    return getActiveProviderInvocations();
-  }
-
   constructor(
     @inject('AgentManagementService')
     private readonly agentManagementService: AgentManagementService,

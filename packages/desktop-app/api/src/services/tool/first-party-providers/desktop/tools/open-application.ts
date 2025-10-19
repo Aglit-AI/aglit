@@ -155,7 +155,7 @@ export class OpenApplicationTool extends BaseDesktopTool {
           content: [
             {
               type: 'text',
-              text: `✅ App opened: ${resolvedAppName || resolvedBundleId || identifier}${activateApp ? ' (active)' : ''}\n\n🎥 **Desktop streaming enabled** - You can now see the application window in real-time.`,
+              text: `✅ App opened: ${resolvedAppName || resolvedBundleId || identifier}${activateApp ? ' (active)' : ''}\n\n🎥 **Desktop streaming enabled** - You can now see the application window in real-time.\n\n💡 *App Builder Tip*: If you need to confirm which apps are running, call \`1p_desktop_list_applications\` before continuing.`,
             },
           ],
           isError: false,
@@ -169,19 +169,17 @@ export class OpenApplicationTool extends BaseDesktopTool {
         const errorMsg = error.stderr || error.message || 'Unknown error';
 
         // Check if app doesn't exist
-        if (errorMsg.includes('Can\'t get application') || errorMsg.includes('not found')) {
-          return this.createErrorResult(
+        if (errorMsg.includes("Can't get application") || errorMsg.includes('not found')) {
+          return this.formatErrorResult(
             `Application not found: ${identifier}. Make sure the app is installed.`
           );
         }
 
-        return this.createErrorResult(
-          `Failed to open application: ${errorMsg}`
-        );
+        return this.formatErrorResult(`Failed to open application: ${errorMsg}`);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Failed to open application: ${message}`);
+      return this.formatErrorResult(`Failed to open application: ${message}`);
     }
   }
 }

@@ -5,6 +5,14 @@ import { ERROR_MESSAGES } from './constants';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { DesktopService } from './desktop-service';
+import { ToolExecutionContext } from '../../tool-provider-types';
+import {
+  readLatestScreenshotMetadata,
+  resolveSessionDirectories,
+  writeLatestScreenshotMetadata,
+  SessionDirectoryInfo,
+  LatestScreenshotMetadata,
+} from '../../utils/session-desktop-artifacts';
 
 const execAsync = promisify(exec);
 
@@ -30,10 +38,95 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     return false;
   }
 
-  abstract execute(args: any): Promise<CallToolResult>;
-
   constructor(protected desktopService: DesktopService) {
     super();
+  }
+
+  get desktopAppleBundleId(): string | undefined {
+    return undefined;
+  }
+
+  protected resolveSessionDirectories(context?: ToolExecutionContext): SessionDirectoryInfo | null {
+    return resolveSessionDirectories(context);
+  }
+
+  protected async recordLatestScreenshotMetadata(
+    context: ToolExecutionContext | undefined,
+    metadata: LatestScreenshotMetadata
+  ): Promise<void> {
+    const dirs = this.resolveSessionDirectories(context);
+    if (!dirs) {
+      return;
+    }
+    await writeLatestScreenshotMetadata(dirs, metadata);
+  }
+
+  protected async readLatestScreenshotMetadata(
+    context?: ToolExecutionContext
+  ): Promise<LatestScreenshotMetadata | null> {
+    const dirs = this.resolveSessionDirectories(context);
+    if (!dirs) {
+      return null;
+    }
+    return readLatestScreenshotMetadata(dirs);
+  }
+
+  public async augmentWithScreenshotHint(
+    result: CallToolResult,
+    context?: ToolExecutionContext,
+    options?: { bundleId?: string; appName?: string }
+  ): Promise<CallToolResult> {
+    const metadata = await this.readLatestScreenshotMetadata(context);
+    if (!metadata) {
+      return result;
+    }
+
+    const assetReference = metadata.sessionAssetUri || metadata.sharedPath || metadata.fileUri;
+    if (!assetReference) {
+      return result;
+    }
+
+    const existingContent = Array.isArray(result.content) ? [...result.content] : [];
+    const alreadyIncluded = existingContent.some(
+      entry => typeof entry?.text === 'string' && entry.text.includes('Latest Desktop Screenshot')
+    );
+    if (alreadyIncluded) {
+      return result;
+    }
+
+    const lines: string[] = [];
+    lines.push('📸 **Latest Desktop Screenshot Available**');
+    if (metadata.sessionAssetUri) {
+      lines.push(`• Session asset: \`${metadata.sessionAssetUri}\``);
+    }
+    if (metadata.sharedPath) {
+      lines.push(`• Shared path: \`${metadata.sharedPath}\``);
+    }
+    if (metadata.fileUri && metadata.fileUri !== metadata.sharedPath) {
+      lines.push(`• File URI: \`${metadata.fileUri}\``);
+    }
+    if (metadata.timestamp) {
+      lines.push(`• Captured: ${metadata.timestamp}`);
+    }
+    if (options?.appName) {
+      lines.push(`• Application: ${options.appName}`);
+    }
+    if (options?.bundleId) {
+      lines.push(`• Bundle ID: ${options.bundleId}`);
+    }
+    lines.push('');
+    lines.push('Review this screenshot to understand the current UI state before taking further actions.');
+
+    existingContent.push({
+      type: 'text',
+      text: lines.join('\n'),
+      mimeType: 'text/markdown',
+    });
+
+    return {
+      ...result,
+      content: existingContent,
+    };
   }
 
   /**
