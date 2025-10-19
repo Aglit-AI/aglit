@@ -19,6 +19,8 @@ export interface RemoteAccessSecurityOptions {
   requireApiKey?: boolean;
   /** Whether to allow access if no API key is provided (for chat login page) */
   allowNoApiKey?: boolean;
+  /** Whether bearer tokens may be accepted instead of an API key */
+  allowBearerToken?: boolean;
 }
 
 /**
@@ -171,27 +173,42 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
       }
 
       // Step 4: API key authentication (if required)
-      if (options.requireApiKey) {
-        const apiKey = req.headers['x-api-key'] as string;
-        const authHeader =
-          typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined;
-        const hasBearerToken = Boolean(authHeader && authHeader.startsWith('Bearer '));
+      const authHeader =
+        typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined;
+      const hasBearerToken = Boolean(authHeader && authHeader.startsWith('Bearer '));
 
-        // Check if API key or bearer token is provided
-        if (!apiKey && !hasBearerToken) {
-          if (options.allowNoApiKey) {
-            // Allow request to proceed (e.g., for chat login page)
-            console.log(`🔓 [RemoteAccessSec] [${requestId}] No API key provided, but allowNoApiKey=true`);
+      if (options.requireApiKey) {
+        const apiKey = req.headers['x-api-key'] as string | undefined;
+
+        if (!apiKey) {
+          if (hasBearerToken && options.allowBearerToken) {
+            console.log(
+              `🔑 [RemoteAccessSec] [${requestId}] Bearer token accepted for agent: ${agentId}`
+            );
+          } else if (options.allowNoApiKey) {
+            console.log(
+              `🔓 [RemoteAccessSec] [${requestId}] Proceeding without API key (allowNoApiKey=true)`
+            );
           } else {
             console.warn(`🚫 [RemoteAccessSec] [${requestId}] Missing API key for agent: ${agentId}`);
             return res.status(401).json({
               error: 'Unauthorized',
               message: 'API key is required. Please provide an x-api-key header.',
-              code: 'API_KEY_REQUIRED'
+              code: 'API_KEY_REQUIRED',
             });
           }
-        } else if (apiKey) {
-          // Validate API key
+        } else {
+          if (hasBearerToken && !options.allowBearerToken) {
+            console.warn(
+              `🚫 [RemoteAccessSec] [${requestId}] Bearer tokens are not permitted for agent: ${agentId}`
+            );
+            return res.status(401).json({
+              error: 'Unauthorized',
+              message: 'Bearer tokens are not accepted for this endpoint.',
+              code: 'BEARER_TOKEN_NOT_ALLOWED',
+            });
+          }
+
           const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
           const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
 
@@ -200,16 +217,21 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
             return res.status(401).json({
               error: 'Unauthorized',
               message: 'Invalid API key',
-              code: 'INVALID_API_KEY'
+              code: 'INVALID_API_KEY',
             });
           }
 
           console.log(`✅ [RemoteAccessSec] [${requestId}] API key validated for agent: ${agentId}`);
-        } else if (hasBearerToken) {
-          console.log(
-            `🔑 [RemoteAccessSec] [${requestId}] Bearer token detected; skipping API key validation for agent: ${agentId}`
-          );
         }
+      } else if (hasBearerToken && !options.allowBearerToken) {
+        console.warn(
+          `🚫 [RemoteAccessSec] [${requestId}] Bearer tokens are not permitted for agent: ${agentId}`
+        );
+        return res.status(401).json({
+          error: 'Unauthorized',
+          message: 'Bearer tokens are not accepted for this endpoint.',
+          code: 'BEARER_TOKEN_NOT_ALLOWED',
+        });
       }
 
       // Step 5: Attach agent info to request and proceed
@@ -246,7 +268,8 @@ export const mcpSecurity = createRemoteAccessSecurityMiddleware({
 export const chatSecurity = createRemoteAccessSecurityMiddleware({
   requiredType: 'chat',
   requireApiKey: false,
-  allowNoApiKey: true
+  allowNoApiKey: true,
+  allowBearerToken: true
 });
 
 /** Security middleware for Chat API endpoints (requires API key) */

@@ -129,19 +129,20 @@ export function createPublicApiRouter(
       }
 
       // Filter out sensitive data for public API
-      const publicAgents = enhancedAgents.map(agent => ({
-        id: agent.id,
-        name: agent.name,
-        shortDescription: agent.shortDescription,
-        description: agent.description,
-        picture: agent.picture,
-        tags: agent.tags,
-        examplePhrases: agent.examplePhrases,
-        version: agent.version,
-        remoteAccessEnabled: (agent as any).remoteAccessEnabled,
-        remoteAccessDomain: (agent as any).remoteAccessDomain,
-        // Exclude sensitive fields like systemPrompt, toolIds, etc.
-      }));
+      const publicAgents = enhancedAgents
+        .filter(agent => (agent as any).remoteChatEnabled === true)
+        .map(agent => ({
+          id: agent.id,
+          name: agent.name,
+          shortDescription: agent.shortDescription,
+          description: agent.description,
+          picture: agent.picture,
+          tags: agent.tags,
+          examplePhrases: agent.examplePhrases,
+          version: agent.version,
+          remoteChatEnabled: true,
+          remoteAccessDomain: (agent as any).remoteAccessDomain ?? null,
+        }));
 
       res.json({
         success: true,
@@ -194,10 +195,17 @@ export function createPublicApiRouter(
       };
 
       const result = await sessionsService.getRecentConversations(query);
+      const allAgents = await agentManagementService.getAllAgents();
+      const chatEnabledAgents = new Set(
+        allAgents.filter(agent => agent.remoteChatEnabled).map(agent => agent.id)
+      );
+      const filteredConversations = (result.conversations || []).filter(conversation =>
+        chatEnabledAgents.has(conversation.agentId)
+      );
 
       res.json({
         success: true,
-        conversations: result.conversations,
+        conversations: filteredConversations,
         totalCount: result.totalCount,
         lastScanTime: result.lastScanTime,
         userEmail: req.userEmail

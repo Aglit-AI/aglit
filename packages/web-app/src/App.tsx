@@ -1,10 +1,9 @@
 import { Route, BrowserRouter as Router, Routes } from 'react-router-dom';
 
 import { HomePage } from './pages/HomePage';
-import { PublicAgentsPage } from './pages/PublicAgentsPage';
-import { PublicChatsPage } from './pages/PublicChatsPage';
 import SubscriptionCancelledPage from './pages/SubscriptionCancelledPage';
 import SubscriptionSuccessPage from './pages/SubscriptionSuccessPage';
+import RemoteChatPage from './pages/RemoteChatPage';
 
 // Main application component
 // Serves both aglit.ai (landing) and app.aglit.ai (authenticated app)
@@ -18,10 +17,7 @@ function App() {
           <Route path="/" element={<HomePage />} />
           <Route path="/subscription-success" element={<SubscriptionSuccessPage />} />
           <Route path="/subscription-cancelled" element={<SubscriptionCancelledPage />} />
-
-          {/* Authenticated app routes (app.aglit.ai) */}
-          <Route path="/agents" element={<PublicAgentsPage />} />
-          <Route path="/chats" element={<PublicChatsPage />} />
+          <Route path="/chat" element={<RemoteChatPage />} />
         </Routes>
       </div>
     </Router>

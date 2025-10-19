@@ -7,8 +7,8 @@ import { ToastContainer } from './components/ToastNotification';
 import { UpdateNotificationContainer } from './components/UpdateNotification';
 import { LLMProviderSetupDialog } from './components/settings/LLMProviderSetupDialog';
 import api from './hooks/api';
-import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
+import { useAuth } from './hooks/useAuth';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { useToastStore } from './hooks/useToast';
 import { useSubscriptionSync } from './hooks/useUser';
@@ -19,8 +19,10 @@ import { TasksPage } from './pages/task/TasksPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
 import { ToolsPage } from './pages/tools/ToolsPage';
 import { VMPage } from './pages/vm/VMPage';
+import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
+import { useSessionStreamingStore } from './stores/sessionStreamingStore';
 
 // Window typings are declared in src/electron.d.ts
 // Aglit AI - AI-powered workspace with modern design and chat functionality
@@ -54,6 +56,8 @@ export default function App() {
 
   // Authentication state
   const { isAuthenticated } = useAuth();
+  const { agents } = useAgentStore();
+  const syncActiveSessions = useSessionStreamingStore(state => state.syncActiveSessions);
 
   // Subscription sync
   const { syncNow } = useSubscriptionSync();
@@ -123,6 +127,61 @@ export default function App() {
 
     syncSubscriptionStatus();
   }, [syncNow, isAuthenticated]);
+
+  // Periodically sync active provider invocations so users can cancel streams after reloads
+  useEffect(() => {
+    if (!isAuthenticated) {
+      syncActiveSessions([]);
+      return;
+    }
+
+    let cancelled = false;
+    const agentNameMap = new Map(agents.map(agent => [agent.id, agent.name ?? agent.id]));
+
+    const fetchActiveInvocations = async () => {
+      try {
+        const response = await api.call<{
+          success: boolean;
+          sessions: Array<{ streamId: string; agentId: string; sessionId?: string; startTime: number }>;
+        }>({
+          method: 'GET',
+          path: '/provider-invocations/active',
+        });
+
+        if (!response.success || cancelled) {
+          return;
+        }
+
+        const snapshots = response.sessions.map(session => ({
+          agentId: session.agentId,
+          agentName: agentNameMap.get(session.agentId),
+          streamId: session.streamId,
+          sessionId: session.sessionId ?? session.streamId,
+          startTime: session.startTime,
+          lastActivity: Date.now(),
+          title: agentNameMap.get(session.agentId)
+            ? `${agentNameMap.get(session.agentId)}`
+            : 'Active session',
+        }));
+
+        syncActiveSessions(snapshots);
+      } catch (error) {
+        if (!cancelled) {
+          console.warn('⚠️ [App] Failed to fetch active provider invocations:', error);
+        }
+      }
+    };
+
+    void fetchActiveInvocations();
+    const interval = window.setInterval(() => {
+      void fetchActiveInvocations();
+    }, 8000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [agents, isAuthenticated, syncActiveSessions]);
 
   // Global keyboard shortcuts for input fields
   useEffect(() => {

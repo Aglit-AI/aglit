@@ -40,6 +40,16 @@ interface ActiveSessionEntry extends Omit<ActiveSessionMetadata, 'pausedAction'>
   status?: 'active' | 'completed';
 }
 
+interface ActiveSessionSnapshot {
+  agentId: string;
+  streamId: string;
+  sessionId?: string;
+  startTime?: number;
+  lastActivity?: number;
+  agentName?: string;
+  title?: string;
+}
+
 type LiveStreamMedia = StreamMedia;
 
 interface LiveStreamEntry {
@@ -66,6 +76,7 @@ interface SessionStreamingState {
   clearLiveStream: (sessionId: string, streamId?: string) => void;
   clearAll: () => void;
   cleanupOldSessions: () => void;
+  syncActiveSessions: (snapshots: ActiveSessionSnapshot[]) => void;
 }
 
 const fallbackStorage: StateStorage = {
@@ -423,6 +434,61 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           return { activeSessions: next, liveStreams: nextStreams };
         });
       },
+
+      syncActiveSessions: (snapshots: ActiveSessionSnapshot[]) => {
+        set(state => {
+          const nextSessions: Record<string, ActiveSessionEntry> = { ...state.activeSessions };
+          const nextStreams: Record<string, SessionLiveStreamMap> = { ...state.liveStreams };
+          const seen = new Set<string>();
+          const now = Date.now();
+
+          snapshots.forEach(snapshot => {
+            const sessionId = snapshot.sessionId || snapshot.streamId;
+            if (!sessionId) {
+              return;
+            }
+
+            seen.add(sessionId);
+            const existing = nextSessions[sessionId];
+            const startedAt = existing?.startedAt ?? snapshot.startTime ?? now;
+            const agentName =
+              snapshot.agentName ??
+              existing?.agentName ??
+              snapshot.agentId ??
+              existing?.agentId;
+
+            nextSessions[sessionId] = {
+              ...existing,
+              agentId: snapshot.agentId || existing?.agentId || 'unknown-agent',
+              agentName,
+              title: snapshot.title ?? existing?.title ?? 'Active session',
+              streamId: snapshot.streamId || existing?.streamId,
+              startedAt,
+              lastActivity: snapshot.lastActivity ?? existing?.lastActivity ?? now,
+              status: 'active',
+              hasPendingApproval: existing?.hasPendingApproval ?? false,
+            };
+          });
+
+          Object.keys(nextSessions).forEach(sessionId => {
+            if (!seen.has(sessionId) && nextSessions[sessionId]?.status !== 'completed') {
+              delete nextSessions[sessionId];
+              delete nextStreams[sessionId];
+            }
+          });
+
+          Object.entries(nextSessions).forEach(([sessionId, entry]) => {
+            if (entry.status === 'completed' && !seen.has(sessionId)) {
+              delete nextStreams[sessionId];
+            }
+          });
+
+          return {
+            activeSessions: nextSessions,
+            liveStreams: nextStreams,
+          };
+        });
+      },
     }),
     {
       name: 'agent-session-streaming',
@@ -454,4 +520,5 @@ export type {
   ActivePausedAction,
   LiveStreamEntry,
   LiveStreamMedia,
+  ActiveSessionSnapshot,
 };

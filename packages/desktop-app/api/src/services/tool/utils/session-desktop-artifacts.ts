@@ -1,0 +1,121 @@
+import * as fs from 'fs';
+import * as path from 'path';
+
+import type { ToolExecutionContext } from '../tool-provider-types';
+import { FileStorageManager } from '../../core/file-storage-manager';
+
+const storageManager = new FileStorageManager();
+
+export interface SessionDirectoryInfo {
+  sessionPath: string;
+  appsDir: string;
+  screenshotsDir: string;
+  latestMetadataPath: string;
+}
+
+export interface LatestScreenshotMetadata {
+  fileUri?: string;
+  sessionAssetUri?: string;
+  sharedPath?: string;
+  assetPath?: string;
+  timestamp?: string;
+  appName?: string;
+  bundleId?: string;
+  windowTitle?: string;
+}
+
+export const resolveSessionDirectories = (
+  context?: ToolExecutionContext
+): SessionDirectoryInfo | null => {
+  const agentId = context?.agentId;
+  const sessionId = context?.sessionId;
+
+  if (!agentId || !sessionId) {
+    return null;
+  }
+
+  const sessionPath = storageManager.getFullFilePath(
+    ['agents', agentId, 'sessions', sessionId],
+    { ensureDirectory: true }
+  );
+
+  const appsDir = storageManager.getFullFilePath(
+    ['agents', agentId, 'sessions', sessionId, 'apps'],
+    { ensureDirectory: true }
+  );
+
+  const screenshotsDir = storageManager.getFullFilePath(
+    ['agents', agentId, 'sessions', sessionId, 'apps', 'screenshots'],
+    { ensureDirectory: true }
+  );
+
+  const latestMetadataPath = storageManager.getFullFilePath(
+    ['agents', agentId, 'sessions', sessionId, 'apps', 'latest-screenshot.json']
+  );
+
+  return {
+    sessionPath,
+    appsDir,
+    screenshotsDir,
+    latestMetadataPath,
+  };
+};
+
+export const ensureDetachedSessionDirectories = (): SessionDirectoryInfo => {
+  const baseDir = storageManager.getFullFilePath(
+    ['agents', '_shared', 'sessions', 'desktop-tools'],
+    { ensureDirectory: true }
+  );
+
+  const appsDir = path.join(baseDir, 'apps');
+  const screenshotsDir = path.join(appsDir, 'screenshots');
+  const latestMetadataPath = path.join(appsDir, 'latest-screenshot.json');
+
+  fs.mkdirSync(appsDir, { recursive: true });
+  fs.mkdirSync(screenshotsDir, { recursive: true });
+
+  return {
+    sessionPath: baseDir,
+    appsDir,
+    screenshotsDir,
+    latestMetadataPath,
+  };
+};
+
+export const writeLatestScreenshotMetadata = async (
+  dirs: SessionDirectoryInfo,
+  metadata: LatestScreenshotMetadata
+): Promise<void> => {
+  await fs.promises.mkdir(dirs.appsDir, { recursive: true });
+  await fs.promises.writeFile(
+    dirs.latestMetadataPath,
+    JSON.stringify(
+      {
+        ...metadata,
+        timestamp: metadata.timestamp ?? new Date().toISOString(),
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+};
+
+export const readLatestScreenshotMetadata = async (
+  dirs: SessionDirectoryInfo
+): Promise<LatestScreenshotMetadata | null> => {
+  try {
+    const raw = await fs.promises.readFile(dirs.latestMetadataPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return parsed as LatestScreenshotMetadata;
+    }
+    return null;
+  } catch (error: any) {
+    if (error && error.code === 'ENOENT') {
+      return null;
+    }
+    console.warn('⚠️ [SessionDesktopArtifacts] Failed to read latest screenshot metadata:', error);
+    return null;
+  }
+};

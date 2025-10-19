@@ -724,6 +724,7 @@ export function SessionViewerTimeline({
   const [expandedGroupTools, setExpandedGroupTools] = useState<Record<string, number | null>>({});
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
   const [showRawResponse, setShowRawResponse] = useState(false);
+  const previousStreamingRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (!items.length || !virtuosoRef.current || !isAtBottom) {
@@ -744,6 +745,49 @@ export function SessionViewerTimeline({
 
     return () => cancelAnimationFrame(handle);
   }, [items.length, isStreaming, isAtBottom]);
+
+  useEffect(() => {
+    const wasStreaming = previousStreamingRef.current;
+    previousStreamingRef.current = isStreaming;
+
+    if (!isStreaming || wasStreaming) {
+      return;
+    }
+
+    if (!items.length || !virtuosoRef.current) {
+      return;
+    }
+
+    const raf = requestAnimationFrame(() => {
+      const handle = virtuosoRef.current;
+      if (!handle) {
+        return;
+      }
+      handle.scrollToIndex({
+        index: Math.max(items.length - 1, 0),
+        behavior: 'smooth',
+        align: 'end',
+      });
+      if (typeof handle.autoscrollToBottom === 'function') {
+        handle.autoscrollToBottom();
+      } else {
+        if (typeof handle.scrollIntoView === 'function') {
+          handle.scrollIntoView({
+            index: Math.max(items.length - 1, 0),
+            behavior: 'smooth',
+            align: 'end',
+          });
+        }
+        if (typeof handle.scrollTo === 'function') {
+          handle.scrollTo({ top: 1e9, behavior: 'smooth' });
+        } else if (typeof handle.scrollBy === 'function') {
+          handle.scrollBy({ top: 1e9, behavior: 'smooth' });
+        }
+      }
+    });
+
+    return () => cancelAnimationFrame(raf);
+  }, [isStreaming, items.length]);
 
   const renderSingleTool = (execution: ToolExecutionRecord, toolKey: string, forceExpanded: boolean = false, inDialog: boolean = false): JSX.Element => {
     const isToolExpanded = forceExpanded || expandedTools.has(Number(toolKey));

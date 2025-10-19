@@ -658,6 +658,30 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     handler: updateUserSettingsHandler,
   });
 
+  const getRemoteUserAccessStatusHandler = async (_req: Request, res: Response) => {
+    try {
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+      const status = await remoteAccessService.getUserRemoteAccessInfo();
+
+      res.json({
+        success: true,
+        status,
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to get remote user access status:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to get remote user access status',
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/remote-user-access',
+    method: 'GET',
+    handler: getRemoteUserAccessStatusHandler,
+  });
+
   baseRouter.registerRoute({
     path: '/user-settings/setup-status',
     method: 'GET',

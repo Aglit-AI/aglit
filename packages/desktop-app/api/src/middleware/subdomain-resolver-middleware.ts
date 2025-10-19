@@ -226,6 +226,20 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
  * Get resolved agent ID from request - throws error if not resolved
  */
 export async function getResolvedAgentId(req: SubdomainRequest): Promise<string> {
+  // Allow direct agentId query parameter (used for OAuth-authenticated routes)
+  const directAgentId = typeof (req.query as any)?.agentId === 'string'
+    ? ((req.query as any).agentId as string).trim()
+    : '';
+
+  if (directAgentId) {
+    req.resolvedAgent = {
+      agentId: directAgentId,
+      subdomainHash: 'direct-agent',
+      isVerified: false,
+    };
+    return directAgentId;
+  }
+
   // First try to use already resolved agent
   if (req.resolvedAgent?.agentId) {
     return req.resolvedAgent.agentId;

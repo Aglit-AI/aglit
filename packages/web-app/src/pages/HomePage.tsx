@@ -3,7 +3,7 @@ import { useCallback, useState, useEffect } from 'react';
 import { ArrowRight, Sparkles, X, LogIn, Bot, MessageSquare } from 'lucide-react';
 import { AgentsSidebar } from '../components/AgentsSidebar';
 import { ChatsSidebar } from '../components/ChatsSidebar';
-import { useAuth } from '../hooks/useAuth';
+import { useAuth, persistAccessToken, readStoredAccessToken } from '../hooks/useAuth';
 
 export function HomePage() {
   const [showPrivacy, setShowPrivacy] = useState(false);
@@ -42,7 +42,7 @@ export function HomePage() {
           if (response.ok) {
             const data = await response.json();
             if (data.accessToken) {
-              localStorage.setItem('google_access_token', data.accessToken);
+              persistAccessToken(data.accessToken);
             }
             localStorage.removeItem('oauth_state');
 
@@ -70,11 +70,17 @@ export function HomePage() {
       }
 
       try {
+        const token = readStoredAccessToken();
+        if (!token) {
+          setHasRemoteAccess(false);
+          return;
+        }
+
         const response = await fetch('https://api.aglit.ai/users/me/agents', {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${localStorage.getItem('google_access_token') || ''}`,
+            Authorization: `Bearer ${token}`,
           },
           credentials: 'include',
         });

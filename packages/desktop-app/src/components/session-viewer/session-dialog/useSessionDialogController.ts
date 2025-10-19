@@ -28,6 +28,7 @@ import {
 import type { Agent } from '../../../stores/agentStore';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 import { dedupeSessionToolExecutions } from '../../../utils/toolExecutionUtils';
+import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 
 import type { Provider, SessionAgentSummary, SessionDialogProps, StreamPreferences } from './types';
 
@@ -100,6 +101,173 @@ const toAgentSummary = (
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+
+const collectMetadataRecords = (...values: unknown[]): Record<string, unknown>[] => {
+  const records: Record<string, unknown>[] = [];
+  values.forEach(value => {
+    const record = asRecord(value);
+    if (!record) {
+      return;
+    }
+    records.push(record);
+    const nestedData = asRecord(record.data);
+    if (nestedData) {
+      records.push(nestedData);
+    }
+    const nestedMetadata = asRecord(record.metadata);
+    if (nestedMetadata) {
+      records.push(nestedMetadata);
+    }
+  });
+  return records;
+};
+
+const inferMimeTypeFromFormat = (format?: string | null, src?: string): string => {
+  if (typeof format === 'string' && format.length > 0) {
+    const normalized = format.toLowerCase();
+    if (normalized.includes('jpg') || normalized.includes('jpeg')) {
+      return 'image/jpeg';
+    }
+    if (normalized.includes('webp')) {
+      return 'image/webp';
+    }
+    if (normalized.includes('png')) {
+      return 'image/png';
+    }
+  }
+
+  if (typeof src === 'string') {
+    const normalizedSrc = src.split('?')[0]?.toLowerCase() ?? '';
+    if (normalizedSrc.endsWith('.jpg') || normalizedSrc.endsWith('.jpeg')) {
+      return 'image/jpeg';
+    }
+    if (normalizedSrc.endsWith('.webp')) {
+      return 'image/webp';
+    }
+    if (normalizedSrc.endsWith('.png')) {
+      return 'image/png';
+    }
+  }
+
+  return 'image/png';
+};
+
+const deriveSessionAssetCandidate = (value: string): string | undefined => {
+  if (typeof value !== 'string' || value.length === 0) {
+    return undefined;
+  }
+
+  let pathCandidate = value;
+  try {
+    if (value.startsWith('file://')) {
+      const fileUrl = new URL(value);
+      pathCandidate = fileUrl.pathname;
+    }
+  } catch {
+    // ignore URL parsing errors
+  }
+
+  const match = pathCandidate.match(/\/\.aglit-ai\/(.+)$/);
+  if (!match) {
+    return undefined;
+  }
+
+  const relative = match[1];
+  if (!relative) {
+    return undefined;
+  }
+
+  const segments = relative.split('/').filter(Boolean);
+  if (segments.length < 4 || segments[0] !== 'agents' || segments[2] !== 'sessions') {
+    return undefined;
+  }
+
+  const agentId = encodeURIComponent(segments[1]);
+  const sessionId = encodeURIComponent(segments[3]);
+  const remaining = segments.slice(4);
+  const encodedRemaining = remaining.map(part => encodeURIComponent(part)).join('/');
+
+  return encodedRemaining
+    ? `/session-assets/${agentId}/${sessionId}/${encodedRemaining}`
+    : `/session-assets/${agentId}/${sessionId}`;
+};
+
+const resolveImageMediaFromMetadata = (
+  metadata: Record<string, unknown> | null | undefined,
+  result: unknown
+): { media: StreamMedia; title?: string } | null => {
+  const resultRecord = asRecord(result);
+  const resultMeta = resultRecord ? asRecord(resultRecord._meta) : null;
+
+  const records = collectMetadataRecords(metadata, resultRecord, resultMeta);
+  if (records.length === 0) {
+    return null;
+  }
+
+  const candidateKeys = [
+    'sessionAssetUri',
+    'fileUri',
+    'sharedPath',
+    'outputPath',
+    'hostScreenshotPath',
+    'screenshotPath',
+    'uri',
+  ];
+
+  const candidates: string[] = [];
+  records.forEach(record => {
+    candidateKeys.forEach(key => {
+      const value = record[key as keyof typeof record];
+      if (typeof value === 'string' && value.trim().length > 0) {
+        candidates.push(value.trim());
+      }
+    });
+  });
+
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  const expandedCandidates = [...candidates];
+  candidates.forEach(candidate => {
+    const derived = deriveSessionAssetCandidate(candidate);
+    if (derived) {
+      expandedCandidates.unshift(derived);
+    }
+  });
+
+  const resolvedSrc = resolveSessionAssetSrc(expandedCandidates);
+  if (!resolvedSrc) {
+    return null;
+  }
+
+  const formatCandidate = records
+    .map(record => record.format)
+    .find(value => typeof value === 'string') as string | undefined;
+
+  const labelCandidate =
+    (records.find(record => typeof record.appName === 'string')?.appName as string | undefined) ??
+    (records.find(record => typeof record.windowTitle === 'string')?.windowTitle as string | undefined) ??
+    (records.find(record => typeof record.label === 'string')?.label as string | undefined);
+
+  const metadataRecord =
+    records.find(record =>
+      typeof record.sessionAssetUri === 'string' ||
+      typeof record.sharedPath === 'string' ||
+      typeof record.outputPath === 'string'
+    ) ?? records[0];
+
+  return {
+    media: {
+      kind: 'image',
+      src: resolvedSrc,
+      mimeType: inferMimeTypeFromFormat(formatCandidate, resolvedSrc),
+      label: labelCandidate ?? null,
+      metadata: (metadataRecord as Record<string, any>) ?? null,
+    },
+    title: labelCandidate,
+  };
+};
 
 const BROWSER_STREAM_DEFAULT_LABEL = 'Browser';
 const DESKTOP_STREAM_DEFAULT_LABEL = 'Desktop';
@@ -400,13 +568,44 @@ const appendToolStreamUpdate = ({
 
   const storeState = useSessionStreamingStore.getState();
   const existing = storeState.liveStreams[sessionId]?.[streamId];
+
+  let createdMediaStream = false;
+  let createdImageEntry: LiveStreamEntry | null = null;
+  if (!canStream) {
+    const imageMedia = resolveImageMediaFromMetadata(metadata ?? null, result);
+    if (imageMedia) {
+      const imageEntry: LiveStreamEntry = {
+        streamId,
+        title: imageMedia.title || toolName || 'Desktop Capture',
+        media: imageMedia.media,
+        streamType: 'desktop',
+        toolName: toolName || 'desktop_tool',
+        updatedAt: Date.now(),
+        status: phase === 'error' ? 'error' : 'completed',
+      };
+      updateLiveStream(sessionId, imageEntry);
+      markSessionActive(sessionId, {
+        streamId,
+        lastActivity: Date.now(),
+      });
+      createdMediaStream = true;
+      createdImageEntry = imageEntry;
+    }
+  }
+
   if (!canStream && !existing) {
-    return null;
+    if (!createdMediaStream) {
+      return null;
+    }
   }
 
   const friendlyName = toolName || 'Tool Execution';
   const isOpenTerminal =
     toolName.toLowerCase().includes('open') && toolName.toLowerCase().includes('terminal');
+
+  if (!(canStream || !createdMediaStream)) {
+    return createdImageEntry ? { streamId, entry: createdImageEntry } : null;
+  }
 
   const segments: string[] = [];
   if (phase === 'start') {
@@ -1236,16 +1435,48 @@ export function useSessionDialogController({
         const finalMessage = message || (isError ? 'Stream ended with error' : 'Stream ended');
         const label = appName || (existing?.toolName) || DESKTOP_STREAM_DEFAULT_LABEL;
 
-        // Always update stream, even if no frames were sent
-        updateLiveStream(trackedSessionId, {
-          streamId,
-          title: label,
-          media: {
+        let nextMedia: LiveStreamEntry['media'];
+        if (existing?.media) {
+          if (existing.media.kind === 'text') {
+            const existingText = existing.media.text ?? '';
+            const appended = existingText
+              ? `${existingText.trimEnd()}\n${finalMessage}`
+              : finalMessage;
+            nextMedia = {
+              ...existing.media,
+              text: appended,
+              label,
+              metadata: {
+                ...(existing.media.metadata ?? {}),
+                statusMessage: finalMessage,
+              },
+            };
+          } else {
+            nextMedia = {
+              ...existing.media,
+              metadata: {
+                ...(existing.media.metadata ?? {}),
+                statusMessage: finalMessage,
+              },
+            } as LiveStreamEntry['media'];
+          }
+        } else {
+          nextMedia = {
             kind: 'text',
             text: finalMessage,
             label,
             format: 'plain',
-          },
+            metadata: {
+              statusMessage: finalMessage,
+            },
+          };
+        }
+
+        // Always update stream, even if no frames were sent
+        updateLiveStream(trackedSessionId, {
+          streamId,
+          title: label,
+          media: nextMedia,
           toolName: label,
           streamType: 'desktop',
           updatedAt: Date.now(),

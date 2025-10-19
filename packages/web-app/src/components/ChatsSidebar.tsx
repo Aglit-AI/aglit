@@ -3,7 +3,8 @@
  */
 
 import { useEffect, useState } from 'react';
-import { X, MessageSquare, Loader2, AlertCircle, Clock, Hash, Settings } from 'lucide-react';
+import { X, MessageSquare, Loader2, AlertCircle, Clock, Hash } from 'lucide-react';
+import { readStoredAccessToken } from '../hooks/useAuth';
 
 interface ConversationSummary {
   id: string;
@@ -27,7 +28,6 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [isRemoteAccessDisabled, setIsRemoteAccessDisabled] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -39,45 +39,53 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
     try {
       setIsLoading(true);
       setError(null);
-      setIsRemoteAccessDisabled(false);
+      const token = readStoredAccessToken();
+      if (!token) {
+        setConversations([]);
+        setError('You need to sign in to view conversations.');
+        return;
+      }
 
       const response = await fetch('https://api.aglit.ai/users/me/chats?limit=50', {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('google_access_token') || ''}`,
+          Authorization: `Bearer ${token}`,
         },
         credentials: 'include',
       });
 
       if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-
-        // Check if it's a remote access issue
-        if (response.status === 404 && data.message?.includes('No remote access tunnel')) {
-          setIsRemoteAccessDisabled(true);
+        await response.json().catch(() => ({}));
+        if (response.status === 404) {
+          setConversations([]);
           setError(null);
           return;
         }
-
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
 
-      const data = await response.json();
+      const data: { success?: boolean; conversations?: ConversationSummary[] } = await response.json();
       if (data.success) {
-        setConversations(data.conversations || []);
+        setConversations(Array.isArray(data.conversations) ? data.conversations : []);
+        return;
       }
+      setConversations([]);
     } catch (err: any) {
       console.error('Failed to load conversations:', err);
       setError(err.message || 'Failed to load conversations');
+      setConversations([]);
     } finally {
       setIsLoading(false);
     }
   };
 
   const handleConversationClick = (conversation: ConversationSummary) => {
-    // Navigate to chat page (you can customize this behavior)
-    window.location.href = `/chat?sessionId=${conversation.id}&agentId=${conversation.agentId}`;
+    const params = new URLSearchParams({
+      agentId: conversation.agentId,
+      sessionId: conversation.id,
+    });
+    window.open(`/chat?${params.toString()}`, '_blank', 'noopener');
   };
 
   const timeAgo = (date: Date) => {
@@ -126,29 +134,6 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
             <div className="flex items-center justify-center py-16">
               <Loader2 className="w-8 h-8 animate-spin text-blue-400" />
               <span className="ml-3 text-gray-400">Loading conversations...</span>
-            </div>
-          ) : isRemoteAccessDisabled ? (
-            <div className="bg-blue-500/10 border border-blue-400/20 rounded-lg p-8 text-center">
-              <Settings className="w-16 h-16 text-blue-400 mx-auto mb-4" />
-              <h3 className="text-xl font-semibold text-white mb-3">Remote Access Not Enabled</h3>
-              <p className="text-gray-400 mb-6 leading-relaxed">
-                To access your conversations remotely, please enable <span className="font-semibold text-blue-300">"Full Remote Access"</span> in your Aglit desktop app.
-              </p>
-              <div className="bg-gray-900/50 rounded-lg p-4 mb-6 text-left">
-                <p className="text-sm text-gray-300 font-medium mb-2">How to enable:</p>
-                <ol className="text-sm text-gray-400 space-y-2 list-decimal list-inside">
-                  <li>Open the Aglit desktop app</li>
-                  <li>Click on your profile in the top right</li>
-                  <li>Navigate to <span className="text-blue-300">Remote Access</span> settings</li>
-                  <li>Toggle <span className="text-blue-300">Full Remote Access</span> to ON</li>
-                </ol>
-              </div>
-              <button
-                onClick={loadConversations}
-                className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 rounded-lg text-sm font-medium transition-colors"
-              >
-                Check Again
-              </button>
             </div>
           ) : error ? (
             <div className="bg-red-500/10 border border-red-500/20 rounded-lg p-6 text-center">

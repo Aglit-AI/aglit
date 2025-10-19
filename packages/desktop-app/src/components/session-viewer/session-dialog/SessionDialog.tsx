@@ -54,7 +54,11 @@ function buildTimelineItems(
       if (message.role === 'system') {
         return;
       }
-      items.push({ type: 'message', timestamp: new Date(message.timestamp), data: message });
+      items.push({
+        type: 'message',
+        timestamp: new Date(message.timestamp),
+        data: message,
+      });
     });
   }
 
@@ -73,10 +77,74 @@ function buildTimelineItems(
   // Associate tools with their preceding assistant message based on timestamp proximity
   const timeline: SessionTimelineItem[] = [];
   const addedToolKeys = new Set<string>(); // Track which tools have been added to prevent duplicates
+  const pendingTools: Array<{
+    key: string;
+    execution: ToolExecutionRecord;
+    timestamp: number;
+  }> = [];
 
   for (const item of items) {
     if (item.type === 'message') {
-      timeline.push({ ...item, data: { ...item.data, tools: [] } });
+      const existingTools =
+        item.data && Array.isArray((item.data as any).tools)
+          ? [ ...(item.data as any).tools ]
+          : [];
+      if (existingTools.length > 0) {
+        existingTools.forEach(existingTool => {
+          if (!existingTool) return;
+          const toolName =
+            typeof existingTool.toolName === 'string' ? existingTool.toolName : 'tool';
+          const timestampMs =
+            existingTool.timestamp instanceof Date
+              ? existingTool.timestamp.getTime()
+              : typeof existingTool.timestamp === 'string' || typeof existingTool.timestamp === 'number'
+                ? new Date(existingTool.timestamp).getTime()
+                : item.timestamp.getTime();
+          const roundedTimestamp = Number.isFinite(timestampMs)
+            ? Math.floor(timestampMs / 1000)
+            : Math.floor(item.timestamp.getTime() / 1000);
+          const argsKey =
+            existingTool.arguments && typeof existingTool.arguments === 'object'
+              ? JSON.stringify(existingTool.arguments)
+              : '';
+          addedToolKeys.add(`${toolName}-${roundedTimestamp}-${argsKey}`);
+        });
+      }
+      const messageEntry: SessionTimelineItem = {
+        ...item,
+        data: {
+          ...item.data,
+          tools: existingTools,
+        },
+      };
+      timeline.push(messageEntry);
+
+      // Attach any pending tools waiting for the next assistant response
+      if (messageEntry.data.role === 'assistant' && pendingTools.length > 0) {
+        const messageTimestamp = messageEntry.timestamp.getTime();
+        const attachable: typeof pendingTools = [];
+        const remaining: typeof pendingTools = [];
+
+        pendingTools.forEach(pending => {
+          // Allow small negative skew (tool slightly after message timestamp due to clock drift)
+          if (messageTimestamp + 15000 >= pending.timestamp) {
+            attachable.push(pending);
+          } else {
+            remaining.push(pending);
+          }
+        });
+
+        if (attachable.length > 0) {
+          messageEntry.data.tools = messageEntry.data.tools || [];
+          attachable.forEach(pending => {
+            messageEntry.data.tools.push(pending.execution);
+            addedToolKeys.add(pending.key);
+          });
+        }
+
+        pendingTools.length = 0;
+        pendingTools.push(...remaining);
+      }
     } else if (item.type === 'tool') {
       const execution = item.data as ToolExecutionRecord;
 
@@ -124,20 +192,32 @@ function buildTimelineItems(
         messageItem.data.tools.push(execution);
         addedToolKeys.add(toolKey); // Mark this tool as added
       } else {
-        // No preceding assistant message found - attach to the LAST assistant message
-        // This handles the case during streaming where tools arrive before their message
-        for (let i = timeline.length - 1; i >= 0; i--) {
-          if (timeline[i].type === 'message' && timeline[i].data.role === 'assistant') {
-            if (!timeline[i].data.tools) {
-              timeline[i].data.tools = [];
-            }
-            timeline[i].data.tools.push(execution);
-            addedToolKeys.add(toolKey);
-            break;
-          }
-        }
+        pendingTools.push({
+          key: toolKey,
+          execution,
+          timestamp: toolTimestamp,
+        });
       }
     }
+  }
+
+  if (pendingTools.length > 0) {
+    for (let i = timeline.length - 1; i >= 0; i--) {
+      const timelineItem = timeline[i];
+      if (timelineItem.type === 'message' && timelineItem.data.role === 'assistant') {
+        const targetTools = timelineItem.data.tools ?? [];
+        pendingTools.forEach(pending => {
+          targetTools.push(pending.execution);
+          addedToolKeys.add(pending.key);
+        });
+        timelineItem.data.tools = targetTools;
+        pendingTools.length = 0;
+        break;
+      }
+    }
+
+    // If we still have pending tools (no assistant message at all), just clear them
+    pendingTools.length = 0;
   }
 
   return timeline;
@@ -597,11 +677,12 @@ export function SessionDialog(props: SessionDialogProps) {
     [streamCards, minimizedStreamIds]
   );
 
-  const hasLiveStreams = visibleStreamCards.length > 0;
+  const dockStreamsAvailable = visibleStreamCards.length > 0;
+  const hasLiveStreams = streamCards.length > 0;
   const hasMinimizedStreams = minimizedStreamCards.length > 0;
 
-  const showSideLiveStreamDock = renderInline && hasLiveStreams;
-  const showFloatingDock = !renderInline && hasLiveStreams;
+  const showSideLiveStreamDock = renderInline && dockStreamsAvailable;
+  const showFloatingDock = !renderInline && dockStreamsAvailable;
   const reserveSideSpace = showFloatingDock;
 
   const sendDisabled = !canSend;
@@ -759,51 +840,58 @@ export function SessionDialog(props: SessionDialogProps) {
       <div className="flex flex-1 flex-col">
         <div className="flex flex-1 min-w-0">
           <div className="flex flex-1 min-w-0 flex-col">
-            <div className="flex-1 overflow-y-auto min-h-[360px] px-1 pb-5 pt-3 sm:px-3 sm:pb-6">
-              <SessionViewerTimeline
-                items={timelineItems}
-                session={sessionForTimeline}
-                latestAssistantMessage={latestAssistantMessage}
-                collapsedMessages={collapsedMessages}
-                onToggleMessageCollapsed={handleToggleMessageCollapsed}
-                expandedTools={expandedTools}
-                expandedArgs={expandedArgs}
-                onToggleToolExpanded={handleToggleToolExpanded}
-                onToggleArgsExpanded={handleToggleArgsExpanded}
-                pendingToolApproval={pendingToolApproval}
-                onApproveTool={toolId => handleApproveTool(toolId)}
-                onRejectTool={toolId => handleRejectTool(toolId)}
-                approvingToolId={approvingToolId}
-                formatTimestamp={formatTimestamp}
-                isStreaming={loading}
-                agentName={resolvedAgentName}
-                agentShortDescription={resolvedAgentDescription}
-                examplePhrases={examplePhrases}
-                onExamplePhraseSelect={onExamplePhraseSelect}
-                showExampleChipsInEmptyState={exampleChipsVisible}
-              />
-
-              {hasMinimizedStreams && (
-                <div className="mt-4 flex flex-wrap items-center gap-2">
-                  {minimizedStreamCards.map(card => {
-                    const streamId = card.streamId || card.id;
-                    const isTerminal = card.kind === 'terminal' || card.id.includes(':terminal');
-                    const streamLabel = isTerminal ? 'Terminal Stream' : 'Browser Stream';
-                    const StreamIcon = isTerminal ? TerminalIcon : Monitor;
-                    return (
-                      <button
-                        key={streamId}
-                        type="button"
-                        onClick={() => handleRestoreStream(streamId)}
-                        className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-sky-500/60 hover:bg-slate-700/80 hover:text-sky-200"
-                      >
-                        <StreamIcon className="h-3 w-3" />
-                        View {streamLabel}
-                      </button>
-                    );
-                  })}
+            <div className="flex-1 min-h-[360px] px-1 pb-5 pt-3 sm:px-3 sm:pb-6">
+              <div className="flex h-full min-h-0 flex-col gap-3">
+                <div className="flex-1 overflow-y-auto">
+                  <SessionViewerTimeline
+                    items={timelineItems}
+                    session={sessionForTimeline}
+                    latestAssistantMessage={latestAssistantMessage}
+                    collapsedMessages={collapsedMessages}
+                    onToggleMessageCollapsed={handleToggleMessageCollapsed}
+                    expandedTools={expandedTools}
+                    expandedArgs={expandedArgs}
+                    onToggleToolExpanded={handleToggleToolExpanded}
+                    onToggleArgsExpanded={handleToggleArgsExpanded}
+                    pendingToolApproval={pendingToolApproval}
+                    onApproveTool={toolId => handleApproveTool(toolId)}
+                    onRejectTool={toolId => handleRejectTool(toolId)}
+                    approvingToolId={approvingToolId}
+                    formatTimestamp={formatTimestamp}
+                    isStreaming={loading}
+                    agentName={resolvedAgentName}
+                    agentShortDescription={resolvedAgentDescription}
+                    examplePhrases={examplePhrases}
+                    onExamplePhraseSelect={onExamplePhraseSelect}
+                    showExampleChipsInEmptyState={exampleChipsVisible}
+                  />
                 </div>
-              )}
+
+                {hasMinimizedStreams ? (
+                  <div className="-mt-1 flex overflow-x-auto px-1 pb-1 sm:px-3">
+                    <div className="flex flex-nowrap items-center gap-2">
+                      {minimizedStreamCards.map(card => {
+                        const streamId = card.streamId || card.id;
+                        const isTerminal =
+                          card.kind === 'terminal' || card.id.includes(':terminal');
+                        const streamLabel = isTerminal ? 'Terminal Stream' : 'Browser Stream';
+                        const StreamIcon = isTerminal ? TerminalIcon : Monitor;
+                        return (
+                          <button
+                            key={streamId}
+                            type="button"
+                            onClick={() => handleRestoreStream(streamId)}
+                            className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-sky-500/60 hover:bg-slate-700/80 hover:text-sky-200"
+                          >
+                            <StreamIcon className="h-3 w-3" />
+                            View {streamLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
             </div>
 
             <SessionFollowUpPanel
