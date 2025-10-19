@@ -107,7 +107,7 @@ function ChatTab({ item }: ChatTabProps) {
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [generatingApiKey, setGeneratingApiKey] = useState(false);
   const [copiedGeneratedKey, setCopiedGeneratedKey] = useState(false);
-  const [publishDialogTab, setPublishDialogTab] = useState<'details' | 'settings'>('details');
+  const [publishDialogTab, setPublishDialogTab] = useState<TabId>('public');
 
   const [activeTab, setActiveTab] = useState<TabId>('public');
   const [anywhereEnabled, setAnywhereEnabled] = useState(false);
@@ -572,7 +572,7 @@ function ChatTab({ item }: ChatTabProps) {
     setGenerateError(null);
     setCopiedGeneratedKey(false);
     setCopiedUrl(false);
-    setPublishDialogTab('details');
+    setPublishDialogTab('public');
     setIsPublishDialogOpen(true);
   }, [confirmingPublish, domainStatus]);
 
@@ -605,7 +605,7 @@ function ChatTab({ item }: ChatTabProps) {
     setIsPublishDialogOpen(false);
     setGenerateError(null);
     setCopiedGeneratedKey(false);
-    setPublishDialogTab('details');
+    setPublishDialogTab('public');
     resetDomainSetup();
   }, [confirmingPublish, domainStatus, resetDomainSetup]);
 
