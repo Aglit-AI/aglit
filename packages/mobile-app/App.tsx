@@ -1,10 +1,11 @@
-import { Ionicons } from '@expo/vector-icons';
 import * as AuthSession from 'expo-auth-session';
 import * as SecureStore from 'expo-secure-store';
+import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Image,
   Modal,
   SafeAreaView,
@@ -12,7 +13,10 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  View
+  View,
+  Easing,
+  useWindowDimensions,
+  Platform,
 } from 'react-native';
 import { WebView } from 'react-native-webview';
 
@@ -20,6 +24,10 @@ const API_BASE_URL = 'https://api.aglit.ai';
 const CHAT_HOST_URL = 'https://app.aglit.ai';
 const GOOGLE_CLIENT_ID =
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
+const AGLIT_LOGO_URI = 'https://aglit.ai/logo.png';
+const PRODUCTION_REDIRECT_URI = 'https://app.aglit.ai/auth-callback';
+const DESKTOP_REQUIREMENT_COPY =
+  'Requires the Aglit desktop app to be running with an active OpenAI or Anthropic subscription.';
 
 const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
 const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000; // 55 minutes
@@ -128,6 +136,65 @@ export default function App(): JSX.Element {
   const [showChatsMenu, setShowChatsMenu] = useState(false);
   const [activeChat, setActiveChat] = useState<ActiveChatTarget | null>(null);
   const [infoModal, setInfoModal] = useState<{ title: string; url: string } | null>(null);
+
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+
+  const floatingParticles = useMemo(
+    () => [
+      { size: 220, x: 0.08, y: 0.05, color: 'rgba(56,189,248,0.18)', floatRange: 24 },
+      { size: 140, x: 0.74, y: 0.09, color: 'rgba(59,130,246,0.2)', floatRange: 18 },
+      { size: 120, x: 0.2, y: 0.45, color: 'rgba(12,74,110,0.18)', floatRange: 20 },
+      { size: 180, x: 0.8, y: 0.55, color: 'rgba(14,165,233,0.17)', floatRange: 26 },
+      { size: 90, x: 0.05, y: 0.75, color: 'rgba(14,116,144,0.2)', floatRange: 16 },
+      { size: 110, x: 0.45, y: 0.82, color: 'rgba(56,189,248,0.15)', floatRange: 22 },
+    ],
+    []
+  );
+
+  const floatingAnimationsRef = useRef(
+    floatingParticles.map(() => new Animated.Value(Math.random()))
+  );
+  const floatingAnimations = floatingAnimationsRef.current;
+
+  const resolveRedirectUri = useCallback(() => {
+    if (Platform.OS === 'web') {
+      const globalLocation = (globalThis as Record<string, any> | undefined)?.location;
+      if (globalLocation?.origin) {
+        const origin = String(globalLocation.origin).replace(/\/$/, '');
+        return `${origin}/auth-callback`;
+      }
+    }
+
+    return PRODUCTION_REDIRECT_URI;
+  }, []);
+
+  useEffect(() => {
+    // Keep the floating particles gently moving like the web gradients.
+    const loops = floatingAnimations.map((animation, index) =>
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(animation, {
+            toValue: 1,
+            duration: 6000 + index * 450,
+            delay: index * 120,
+            easing: Easing.inOut(Easing.quad),
+            useNativeDriver: true,
+          }),
+          Animated.timing(animation, {
+            toValue: 0,
+            duration: 6000 + index * 450,
+            easing: Easing.inOut(Easing.quad),
+            useNativeDriver: true,
+          }),
+        ])
+      )
+    );
+
+    loops.forEach(loop => loop.start());
+    return () => {
+      loops.forEach(loop => loop.stop());
+    };
+  }, [floatingAnimations]);
 
   const chatSource = useMemo(() => {
     if (!activeChat) {
@@ -312,10 +379,10 @@ export default function App(): JSX.Element {
       setAuthError(null);
       setIsSigningIn(true);
 
-      const redirectUri = AuthSession.makeRedirectUri({
-        preferLocalhost: true,
-        path: 'auth-callback',
-      });
+      const redirectUri = resolveRedirectUri();
+      if (__DEV__) {
+        console.log('[auth] Using redirect URI:', redirectUri);
+      }
 
       const discovery = {
         authorizationEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
@@ -335,7 +402,7 @@ export default function App(): JSX.Element {
         discovery
       );
 
-      const result = await request.promptAsync(discovery, {});
+      const result = await request.promptAsync(discovery);
 
       if (result.type !== 'success') {
         return;
@@ -799,108 +866,156 @@ export default function App(): JSX.Element {
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar style="light" />
-      <View style={styles.backgroundOverlay} />
+      <View style={styles.gradientBackground} />
+      <View
+        pointerEvents="none"
+        style={[
+          styles.backgroundGlow,
+          {
+            width: windowWidth * 0.9,
+            height: windowWidth * 0.9,
+            left: -windowWidth * 0.35,
+            top: -windowWidth * 0.4,
+          },
+        ]}
+      />
+      <View
+        pointerEvents="none"
+        style={[
+          styles.backgroundGlowSecondary,
+          {
+            width: windowWidth * 0.85,
+            height: windowWidth * 0.85,
+            right: -windowWidth * 0.25,
+            bottom: -windowWidth * 0.3,
+          },
+        ]}
+      />
+      <View pointerEvents="none" style={styles.particlesLayer}>
+        {floatingParticles.map((particle, index) => {
+          const animation = floatingAnimations[index];
+          const translateY = animation.interpolate({
+            inputRange: [0, 1],
+            outputRange: [0, particle.floatRange],
+          });
+          const translateX = animation.interpolate({
+            inputRange: [0, 1],
+            outputRange: [
+              0,
+              index % 2 === 0 ? particle.floatRange / 2 : -particle.floatRange / 2,
+            ],
+          });
+
+          return (
+            <Animated.View
+              key={`particle-${index}`}
+              style={[
+                styles.particle,
+                {
+                  width: particle.size,
+                  height: particle.size,
+                  borderRadius: particle.size / 2,
+                  backgroundColor: particle.color,
+                  left: windowWidth * particle.x,
+                  top: windowHeight * particle.y,
+                  transform: [{ translateY }, { translateX }],
+                },
+              ]}
+            />
+          );
+        })}
+      </View>
 
       <View style={styles.container}>
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.smallCaps}>Aglit AI</Text>
-            <Text style={styles.headline}>Anywhere Access</Text>
-          </View>
-
-          {accessToken ? (
-            <View style={styles.headerActions}>
-              <TouchableOpacity style={styles.hamburgerButton} onPress={openAgentsPanel}>
-                <Ionicons name="sparkles-outline" size={20} color="#38bdf8" />
-                <Text style={styles.hamburgerLabel}>Agents</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.hamburgerButton} onPress={openChatsPanel}>
-                <Ionicons name="chatbubbles-outline" size={20} color="#38bdf8" />
-                <Text style={styles.hamburgerLabel}>Chats</Text>
-              </TouchableOpacity>
-            </View>
-          ) : null}
-        </View>
 
         <ScrollView contentContainerStyle={styles.content}>
           <View style={styles.heroCard}>
-            <View style={styles.heroBadge}>
-              <Image
-                source={{ uri: 'https://aglit.ai/logo.png' }}
-                style={styles.heroBadgeLogo}
-                resizeMode="contain"
-              />
-              <Text style={styles.heroBadgeText}>Aglit AI</Text>
-            </View>
-            <Text style={styles.heroTitle}>Build once. Use anywhere.</Text>
-            <Text style={styles.heroSubtitle}>
-              Keep your desktop agents and conversations accessible from your phone while the Aglit
-              desktop app is running.
-            </Text>
+            <View style={styles.heroCardGradient} />
+            <View style={styles.heroCardAccent} />
+            <View style={styles.heroContent}>
+              <View style={styles.heroBadge}>
+                <Image
+                  source={{ uri: AGLIT_LOGO_URI }}
+                  style={styles.heroBadgeLogo}
+                  resizeMode="contain"
+                />
+                <Text style={styles.heroBadgeText}>Aglit AI</Text>
+              </View>
+              <Text style={styles.heroTitle}>
+                Build agents in <Text style={styles.heroTitleAccent}>minutes</Text>
+                {'\n'}not months.
+              </Text>
+              <Text style={styles.heroSubtitle}>
+                <Text style={styles.heroSubtitleAccent}>One click.</Text> Production-ready AI agents
+                that follow you from desktop to mobile.
+              </Text>
+              <Text style={styles.requirementNote}>{DESKTOP_REQUIREMENT_COPY}</Text>
 
-            {authError ? <Text style={styles.errorText}>{authError}</Text> : null}
+              {authError ? <Text style={styles.errorText}>{authError}</Text> : null}
 
-            {accessToken ? (
-              <View style={styles.authenticatedSection}>
-                <View style={styles.userBadge}>
-                  <Ionicons name="person-circle-outline" size={24} color="#38bdf8" />
-                  <View style={styles.userBadgeText}>
-                    <Text style={styles.userBadgeLabel}>
-                      {userEmail || 'Signed in with Google'}
-                    </Text>
-                    <Text style={styles.userBadgeCaption}>
-                      Tokens refresh automatically while you stay signed in.
-                    </Text>
+              {accessToken ? (
+                <View style={styles.authenticatedSection}>
+                  <View style={styles.userBadge}>
+                    <Ionicons name="person-circle-outline" size={24} color="#38bdf8" />
+                    <View style={styles.userBadgeText}>
+                      <Text style={styles.userBadgeLabel}>
+                        {userEmail || 'Signed in with Google'}
+                      </Text>
+                      <Text style={styles.userBadgeCaption}>
+                        Tokens refresh automatically while you stay signed in.
+                      </Text>
+                    </View>
+                  </View>
+
+                  <TouchableOpacity style={styles.signOutButton} onPress={handleSignOut}>
+                    <Ionicons name="log-out-outline" size={18} color="#f87171" />
+                    <Text style={styles.signOutLabel}>Sign out</Text>
+                  </TouchableOpacity>
+
+                  <View style={styles.legalRow}>
+                    <TouchableOpacity onPress={handlePrivacyPress}>
+                      <Text style={styles.legalLink}>Privacy</Text>
+                    </TouchableOpacity>
+                    <Text style={styles.legalSeparator}>•</Text>
+                    <TouchableOpacity onPress={handleTermsPress}>
+                      <Text style={styles.legalLink}>Terms of Service</Text>
+                    </TouchableOpacity>
                   </View>
                 </View>
-
-                <TouchableOpacity style={styles.signOutButton} onPress={handleSignOut}>
-                  <Ionicons name="log-out-outline" size={18} color="#f87171" />
-                  <Text style={styles.signOutLabel}>Sign out</Text>
-                </TouchableOpacity>
-
-                <View style={styles.legalRow}>
-                  <TouchableOpacity onPress={handlePrivacyPress}>
-                    <Text style={styles.legalLink}>Privacy</Text>
+              ) : (
+                <View style={styles.unauthenticatedSection}>
+                  <Text style={styles.callout}>
+                    Sign in with your Google account to sync tokens securely, unlock remote access
+                    wherever you are, and coordinate with the desktop app.
+                  </Text>
+                  <TouchableOpacity
+                    style={[styles.primaryButton, isSigningIn && styles.primaryButtonDisabled]}
+                    disabled={isSigningIn}
+                    onPress={handleSignIn}
+                    activeOpacity={0.85}
+                  >
+                    {isSigningIn ? (
+                      <ActivityIndicator color="#0f172a" />
+                    ) : (
+                      <>
+                        <Ionicons name="logo-google" size={18} color="#0f172a" />
+                        <Text style={styles.primaryButtonLabel}>Sign in with Google</Text>
+                      </>
+                    )}
                   </TouchableOpacity>
-                  <Text style={styles.legalSeparator}>•</Text>
-                  <TouchableOpacity onPress={handleTermsPress}>
-                    <Text style={styles.legalLink}>Terms of Service</Text>
-                  </TouchableOpacity>
+
+                  <View style={styles.legalRow}>
+                    <TouchableOpacity onPress={handlePrivacyPress}>
+                      <Text style={styles.legalLink}>Privacy</Text>
+                    </TouchableOpacity>
+                    <Text style={styles.legalSeparator}>•</Text>
+                    <TouchableOpacity onPress={handleTermsPress}>
+                      <Text style={styles.legalLink}>Terms of Service</Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
-              </View>
-            ) : (
-              <View style={styles.unauthenticatedSection}>
-                <Text style={styles.callout}>
-                  Sign in with your Google account to sync tokens securely and unlock Anywhere
-                  Access for your agents.
-                </Text>
-                <TouchableOpacity
-                  style={styles.primaryButton}
-                  disabled={isSigningIn}
-                  onPress={handleSignIn}
-                >
-                  {isSigningIn ? (
-                    <ActivityIndicator color="#0f172a" />
-                  ) : (
-                    <>
-                      <Ionicons name="logo-google" size={18} color="#0f172a" />
-                      <Text style={styles.primaryButtonLabel}>Sign in with Google</Text>
-                    </>
-                  )}
-                </TouchableOpacity>
-
-                <View style={styles.legalRow}>
-                  <TouchableOpacity onPress={handlePrivacyPress}>
-                    <Text style={styles.legalLink}>Privacy</Text>
-                  </TouchableOpacity>
-                  <Text style={styles.legalSeparator}>•</Text>
-                  <TouchableOpacity onPress={handleTermsPress}>
-                    <Text style={styles.legalLink}>Terms of Service</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-            )}
+              )}
+            </View>
           </View>
 
           {accessToken ? (
@@ -916,7 +1031,7 @@ export default function App(): JSX.Element {
                   </View>
                 </View>
 
-                <View style={styles.navGrid}>
+                <View style={styles.sectionSurface}>
                   {chatShortcuts.map(item => (
                     <TouchableOpacity
                       key={item.key}
@@ -947,7 +1062,7 @@ export default function App(): JSX.Element {
                   </View>
                 </View>
 
-                <View style={styles.navGrid}>
+                <View style={styles.sectionSurface}>
                   {buildShortcuts.map(item => (
                     <TouchableOpacity
                       key={item.key}
@@ -988,67 +1103,76 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#020617',
   },
-  backgroundOverlay: {
+  gradientBackground: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#020617',
   },
   container: {
     flex: 1,
     paddingHorizontal: 20,
+    paddingBottom: 16,
   },
-  header: {
-    paddingTop: 16,
-    paddingBottom: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+  backgroundGlow: {
+    position: 'absolute',
+    borderRadius: 600,
+    backgroundColor: 'rgba(59,130,246,0.18)',
+    transform: [{ rotate: '18deg' }],
   },
-  smallCaps: {
-    textTransform: 'uppercase',
-    letterSpacing: 6,
-    color: '#38bdf8',
-    fontSize: 12,
-    fontWeight: '600',
+  backgroundGlowSecondary: {
+    position: 'absolute',
+    borderRadius: 600,
+    backgroundColor: 'rgba(14,116,144,0.2)',
+    transform: [{ rotate: '-12deg' }],
   },
-  headline: {
-    marginTop: 4,
-    fontSize: 26,
-    color: '#e2e8f0',
-    fontWeight: '700',
+  particlesLayer: {
+    ...StyleSheet.absoluteFillObject,
+    pointerEvents: 'none',
   },
-  headerActions: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  hamburgerButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.35)',
-    backgroundColor: 'rgba(15,23,42,0.6)',
-  },
-  hamburgerLabel: {
-    color: '#e2e8f0',
-    fontSize: 13,
-    fontWeight: '600',
+  particle: {
+    position: 'absolute',
+    opacity: 0.65,
+    shadowColor: '#38bdf8',
+    shadowOpacity: 0.4,
+    shadowRadius: 30,
+    shadowOffset: { width: 0, height: 0 },
   },
   content: {
-    paddingBottom: 32,
+    paddingTop: 24,
+    paddingBottom: 48,
+    gap: 28,
   },
   heroCard: {
-    backgroundColor: 'rgba(15,23,42,0.75)',
-    borderRadius: 24,
-    paddingVertical: 26,
-    paddingHorizontal: 22,
+    position: 'relative',
+    borderRadius: 28,
+    paddingVertical: 32,
+    paddingHorizontal: 24,
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.15)',
-    marginBottom: 24,
+    borderColor: 'rgba(56,189,248,0.22)',
+    marginBottom: 12,
+    backgroundColor: 'rgba(10,25,47,0.85)',
+    overflow: 'hidden',
+    shadowColor: '#1d4ed8',
+    shadowOpacity: 0.28,
+    shadowRadius: 32,
+    shadowOffset: { width: 0, height: 24 },
+    elevation: 8,
+  },
+  heroCardGradient: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: 28,
+    backgroundColor: 'rgba(2,6,23,0.92)',
+    opacity: 0.96,
+  },
+  heroCardAccent: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: 28,
+    backgroundColor: 'rgba(37,99,235,0.18)',
+    transform: [{ rotate: '-4deg' }],
+    opacity: 0.75,
+  },
+  heroContent: {
     alignItems: 'center',
-    gap: 12,
+    gap: 14,
   },
   heroBadge: {
     flexDirection: 'row',
@@ -1064,6 +1188,8 @@ const styles = StyleSheet.create({
   heroBadgeLogo: {
     width: 22,
     height: 22,
+    tintColor: '#f8fafc',
+    opacity: 0.92,
   },
   heroBadgeText: {
     color: '#38bdf8',
@@ -1073,16 +1199,32 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   heroTitle: {
-    fontSize: 24,
+    fontSize: 28,
     color: '#f8fafc',
-    fontWeight: '700',
+    fontWeight: '800',
     textAlign: 'center',
+    lineHeight: 34,
+  },
+  heroTitleAccent: {
+    color: '#38bdf8',
   },
   heroSubtitle: {
     color: '#cbd5f5',
     fontSize: 15,
     lineHeight: 22,
     textAlign: 'center',
+    maxWidth: 320,
+  },
+  heroSubtitleAccent: {
+    color: '#7dd3fc',
+    fontWeight: '700',
+  },
+  requirementNote: {
+    color: '#94a3b8',
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: 'center',
+    maxWidth: 320,
   },
   errorText: {
     marginTop: 12,
@@ -1099,6 +1241,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 21,
     textAlign: 'center',
+    maxWidth: 320,
   },
   primaryButton: {
     marginTop: 4,
@@ -1111,6 +1254,14 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     paddingHorizontal: 18,
     alignSelf: 'stretch',
+    shadowColor: '#38bdf8',
+    shadowOpacity: 0.35,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 6,
+  },
+  primaryButtonDisabled: {
+    opacity: 0.7,
   },
   primaryButtonLabel: {
     color: '#0f172a',
@@ -1176,8 +1327,21 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   section: {
-    marginBottom: 24,
+    marginBottom: 28,
+    gap: 14,
+  },
+  sectionSurface: {
     gap: 12,
+    padding: 14,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.18)',
+    backgroundColor: 'rgba(5,16,32,0.82)',
+    shadowColor: '#0ea5e9',
+    shadowOpacity: 0.16,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 18 },
+    elevation: 6,
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -1194,25 +1358,27 @@ const styles = StyleSheet.create({
     fontSize: 12,
     maxWidth: 300,
   },
-  navGrid: {
-    gap: 12,
-  },
   navCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    borderRadius: 18,
+    gap: 16,
+    paddingVertical: 16,
+    paddingHorizontal: 18,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.12)',
-    backgroundColor: 'rgba(15,23,42,0.7)',
+    borderColor: 'rgba(56,189,248,0.16)',
+    backgroundColor: 'rgba(3,13,27,0.9)',
+    shadowColor: '#0ea5e9',
+    shadowOpacity: 0.12,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 4,
   },
   navIcon: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: 'rgba(56,189,248,0.2)',
+    backgroundColor: 'rgba(37,99,235,0.25)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1231,12 +1397,16 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   footer: {
+    marginTop: 12,
     paddingVertical: 18,
+    paddingHorizontal: 18,
     borderTopWidth: 1,
     borderTopColor: 'rgba(56,189,248,0.12)',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: 'rgba(4,12,24,0.8)',
+    borderRadius: 20,
   },
   footerNote: {
     color: '#64748b',

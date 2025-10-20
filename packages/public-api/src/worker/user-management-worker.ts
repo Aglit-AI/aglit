@@ -6,7 +6,9 @@
  */
 
 import { Hono } from 'hono';
+import type { Context } from 'hono';
 import { cors } from 'hono/cors';
+import type { StatusCode } from 'hono/utils/http-status';
 import { UserInformationService } from '../core/services/user-information-service';
 import { AuthorizationService } from '../services/authorization-service';
 import {
@@ -19,10 +21,19 @@ import {
 // Import Cloudflare Workers types
 import type { KVNamespace } from '@cloudflare/workers-types';
 
+type AuthenticatedContextUser = {
+  id: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  picture?: string;
+};
+
 type Variables = {
   userService: UserInformationService;
   authService: AuthorizationService;
-  authenticatedUser?: any;
+  authenticatedUser?: AuthenticatedContextUser;
+  sessionId?: string | null;
 };
 
 interface Env {
@@ -34,7 +45,37 @@ interface Env {
 }
 
 // Create Hono app with type safety
+type WorkerContext = Context<{ Bindings: Env; Variables: Variables }>;
+
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
+
+const resolveCookieConfig = (c: WorkerContext) => {
+  const hostname = new URL(c.req.url).hostname;
+  const isProductionDomain = hostname.endsWith('.aglit.ai');
+  return {
+    domain: isProductionDomain ? '.aglit.ai' : undefined,
+    secure: isProductionDomain,
+  };
+};
+
+const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const SECURITY_HEADERS: Record<string, string> = {
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self' https://accounts.google.com https://apis.google.com; connect-src 'self' https://api.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com wss://*.aglit.ai wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com; frame-src 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com; object-src 'none'; upgrade-insecure-requests",
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+};
+
+const toStatusCode = (status: number): StatusCode => {
+  if (status >= 100 && status <= 599) {
+    return status as StatusCode;
+  }
+  return 500;
+};
 
 // Note: CORS is handled by the main public-api-worker.ts
 // No need to add CORS middleware here as it will be inherited
@@ -50,36 +91,110 @@ app.use('*', async (c, next) => {
   await next();
 });
 
-// Authentication middleware (for protected routes)
-const requireAuth = async (c: any, next: any) => {
-  const authHeader = c.req.header('Authorization');
+app.use('*', async (c, next) => {
+  await next();
+  Object.entries(SECURITY_HEADERS).forEach(([key, value]) => {
+    c.res.headers.set(key, value);
+  });
+});
 
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return c.json({
-      error: 'Unauthorized',
-      message: 'Missing or invalid Authorization header. Use: Authorization: Bearer <google_access_token>'
-    }, 401);
+// Authentication middleware (for protected routes)
+const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
+  const authService = c.get('authService') as AuthorizationService;
+  const userService = c.get('userService') as UserInformationService;
+
+  // Prefer session cookie authentication
+  const cookieHeader = c.req.header('Cookie') ?? c.req.header('cookie') ?? null;
+  console.log('🍪 [Auth] Incoming cookie header:', cookieHeader ? cookieHeader.replace(/session_id=[^;]+/, 'session_id=[redacted]') : 'none');
+  const sessionId = authService.extractSessionFromCookie(cookieHeader);
+
+  if (sessionId) {
+    const session = await authService.validateSession(sessionId);
+    if (session) {
+      if (!SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())) {
+        const headerToken =
+          c.req.header('X-AGLIT-CSRF') ?? c.req.header('x-aglit-csrf') ?? '';
+        if (!authService.validateCsrfToken(session.csrfToken, headerToken)) {
+          return c.json(
+            {
+              error: 'Forbidden',
+              message: 'Invalid CSRF token',
+            },
+            403
+          );
+        }
+      }
+
+      let userProfile:
+        | { firstName?: string; lastName?: string; picture?: string }
+        | null = null;
+      try {
+        const { user } = await userService.getUser(session.userId);
+        userProfile = user;
+      } catch (error) {
+        console.warn('[UserManagement] Failed to load user profile for session:', error);
+      }
+
+      c.set('authenticatedUser', {
+        id: session.userId,
+        email: session.email,
+        firstName: userProfile?.firstName ?? '',
+        lastName: userProfile?.lastName ?? '',
+        picture: userProfile?.picture,
+      });
+      c.set('sessionId', sessionId);
+      c.set('sessionCsrfToken', session.csrfToken);
+
+      await next();
+      return;
+    }
   }
 
-  const accessToken = authHeader.substring(7); // Remove "Bearer "
-  const authService = c.get('authService');
+  // Fall back to Google OAuth bearer token authentication
+  const authHeader = c.req.header('Authorization');
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return c.json(
+      {
+        error: 'Unauthorized',
+        message:
+          'Missing authentication. Provide session cookie or Authorization: Bearer <google_access_token> header.',
+      },
+      401
+    );
+  }
+
+  const accessToken = authHeader.substring(7);
   const googleUserInfo = await authService.verifyGoogleToken(accessToken);
 
   if (!googleUserInfo) {
-    return c.json({
-      error: 'Unauthorized',
-      message: 'Invalid or expired Google access token'
-    }, 401);
+    return c.json(
+      {
+        error: 'Unauthorized',
+        message: 'Invalid or expired Google access token',
+      },
+      401
+    );
   }
 
-  // Set authenticated user info
+  let resolvedUserId = `google_${googleUserInfo.id}`;
+  try {
+    const existing = await userService.getUserByEmail(googleUserInfo.email);
+    if (existing) {
+      resolvedUserId = existing.id;
+    }
+  } catch (error) {
+    console.warn('[UserManagement] Failed to resolve user by email during bearer auth:', error);
+  }
+
   c.set('authenticatedUser', {
-    id: `google_${googleUserInfo.id}`,
+    id: resolvedUserId,
     email: googleUserInfo.email,
     firstName: googleUserInfo.given_name || '',
     lastName: googleUserInfo.family_name || '',
-    picture: googleUserInfo.picture
+    picture: googleUserInfo.picture,
   });
+  c.set('sessionId', null);
+  c.set('sessionCsrfToken', null);
 
   await next();
 };
@@ -94,6 +209,14 @@ app.post('/create-with-oauth', async (c) => {
   try {
     const requestBody = await c.req.json();
     const { googleAccessToken, authorizationCode, redirectUri } = requestBody;
+
+    if (!redirectUri || new URL(redirectUri).origin !== 'https://app.aglit.ai') {
+      console.warn('⚠️ [Hono] Ignoring OAuth callback with unexpected redirect:', redirectUri);
+      return c.json({
+        error: 'Unauthorized',
+        message: 'Invalid redirect origin',
+      }, 401);
+    }
 
     const authService = c.get('authService');
     const userService = c.get('userService');
@@ -177,13 +300,79 @@ app.post('/create-with-oauth', async (c) => {
       console.log('✅ [Hono] Created new user via OAuth:', user.email);
     }
 
+    const session = await authService.createSession(user);
+    const hostname = new URL(c.req.url).hostname;
+    const baseSessionOptions = authService.getSecureCookieOptions({
+      secure: true,
+      sameSite: 'None',
+    });
+    const baseCsrfOptions = authService.getCsrfCookieOptions({
+      secure: true,
+      sameSite: 'None',
+    });
+
+    if (hostname === 'app.aglit.ai' || hostname === 'api.aglit.ai') {
+      c.header(
+        'Set-Cookie',
+        `${authService.getSessionCookieName()}=${session.sessionId}; ${baseSessionOptions}`
+      );
+      c.header(
+        'Set-Cookie',
+        `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${baseCsrfOptions}`,
+        { append: true }
+      );
+    }
+
+    const apiSessionOptions = authService.getSecureCookieOptions({
+      domain: 'api.aglit.ai',
+      secure: true,
+      sameSite: 'None',
+    });
+    const appSessionOptions = authService.getSecureCookieOptions({
+      domain: 'app.aglit.ai',
+      secure: true,
+      sameSite: 'None',
+    });
+    c.header(
+      'Set-Cookie',
+      `${authService.getSessionCookieName()}=${session.sessionId}; ${apiSessionOptions}`,
+      { append: true }
+    );
+    c.header(
+      'Set-Cookie',
+      `${authService.getSessionCookieName()}=${session.sessionId}; ${appSessionOptions}`,
+      { append: true }
+    );
+
+    const apiCsrfOptions = authService.getCsrfCookieOptions({
+      domain: 'api.aglit.ai',
+      secure: true,
+      sameSite: 'None',
+    });
+    const appCsrfOptions = authService.getCsrfCookieOptions({
+      domain: 'app.aglit.ai',
+      secure: true,
+      sameSite: 'None',
+    });
+    c.header(
+      'Set-Cookie',
+      `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${apiCsrfOptions}`,
+      { append: true }
+    );
+    c.header(
+      'Set-Cookie',
+      `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${appCsrfOptions}`,
+      { append: true }
+    );
+
     const response: CreateUserWithOAuthResponse = {
       user,
-      sessionId: '', // Not using sessions
+      sessionId: session.sessionId,
       message: 'User authenticated successfully',
       accessToken, // Include access token for desktop app
       refreshToken, // Include refresh token for automatic refresh
-      expiresIn // Include token expiry for accurate session management
+      expiresIn, // Include token expiry for accurate session management
+      csrfToken: session.csrfToken,
     };
 
     return c.json(response, 201);
@@ -297,6 +486,73 @@ app.delete('/me', requireAuth, async (c) => {
       error: 'Internal Server Error',
       message: error instanceof Error ? error.message : 'Unknown error'
     }, 500);
+  }
+});
+
+// POST /me/logout - Invalidate current session and clear cookie
+app.post('/me/logout', requireAuth, async (c) => {
+  try {
+    const authService = c.get('authService') as AuthorizationService;
+    const sessionId = c.get('sessionId') as string | null;
+
+    if (sessionId) {
+      await authService.invalidateSession(sessionId);
+    }
+
+    const cookieName = authService.getSessionCookieName();
+    const baseCookieOptions = authService.getSecureCookieOptions({
+      secure: true,
+      sameSite: 'None',
+      maxAgeSeconds: 0,
+    });
+    const apiCookieOptions = authService.getSecureCookieOptions({
+      domain: 'api.aglit.ai',
+      secure: true,
+      sameSite: 'None',
+      maxAgeSeconds: 0,
+    });
+    const appCookieOptions = authService.getSecureCookieOptions({
+      domain: 'app.aglit.ai',
+      secure: true,
+      sameSite: 'None',
+      maxAgeSeconds: 0,
+    });
+    c.header('Set-Cookie', `${cookieName}=; ${baseCookieOptions}`);
+    c.header('Set-Cookie', `${cookieName}=; ${apiCookieOptions}`, { append: true });
+    c.header('Set-Cookie', `${cookieName}=; ${appCookieOptions}`, { append: true });
+
+    const csrfCookieName = authService.getCsrfCookieName();
+    const baseCsrfOptions = authService.getCsrfCookieOptions({
+      secure: true,
+      sameSite: 'None',
+      maxAgeSeconds: 0,
+    });
+    const apiCsrfOptions = authService.getCsrfCookieOptions({
+      domain: 'api.aglit.ai',
+      secure: true,
+      sameSite: 'None',
+      maxAgeSeconds: 0,
+    });
+    const appCsrfOptions = authService.getCsrfCookieOptions({
+      domain: 'app.aglit.ai',
+      secure: true,
+      sameSite: 'None',
+      maxAgeSeconds: 0,
+    });
+    c.header('Set-Cookie', `${csrfCookieName}=; ${baseCsrfOptions}`, { append: true });
+    c.header('Set-Cookie', `${csrfCookieName}=; ${apiCsrfOptions}`, { append: true });
+    c.header('Set-Cookie', `${csrfCookieName}=; ${appCsrfOptions}`, { append: true });
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Logout error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
   }
 });
 
@@ -466,7 +722,7 @@ app.get('/me/agents', requireAuth, async (c) => {
         message: 'Invalid JSON response from desktop app'
       }, 500);
     }
-    return c.json(data, response.status as any);
+    return c.json(data, toStatusCode(response.status));
 
   } catch (error) {
     console.error('Agents proxy error:', error);
@@ -552,7 +808,7 @@ app.get('/me/chats', requireAuth, async (c) => {
         message: 'Invalid JSON response from desktop app'
       }, 500);
     }
-    return c.json(data, response.status as any);
+    return c.json(data, toStatusCode(response.status));
 
   } catch (error) {
     console.error('Chats proxy error:', error);
@@ -636,7 +892,7 @@ app.get('/me/chats/:sessionId', requireAuth, async (c) => {
         message: 'Invalid JSON response from desktop app'
       }, 500);
     }
-    return c.json(data, response.status as any);
+    return c.json(data, toStatusCode(response.status));
 
   } catch (error) {
     console.error('Chat details proxy error:', error);
@@ -650,12 +906,14 @@ app.get('/me/chats/:sessionId', requireAuth, async (c) => {
 
 // 404 handler
 app.notFound((c) => {
+  Object.entries(SECURITY_HEADERS).forEach(([key, value]) => c.header(key, value));
   return c.json({ error: 'Not Found' }, 404);
 });
 
 // Error handler
 app.onError((err, c) => {
   console.error('User management error:', err);
+  Object.entries(SECURITY_HEADERS).forEach(([key, value]) => c.header(key, value));
   return c.json({
     error: 'Internal Server Error',
     message: err.message

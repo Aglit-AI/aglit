@@ -42,23 +42,22 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
       setIsLoading(true);
       setError(null);
       const token = readStoredAccessToken();
-      if (!token) {
-        setAgents([]);
-        setError('You need to sign in to view agents.');
-        return;
-      }
-
       const response = await fetch('https://api.aglit.ai/users/me/agents', {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         credentials: 'include',
       });
 
       if (!response.ok) {
         await response.json().catch(() => ({}));
+        if (response.status === 401) {
+          setAgents([]);
+          setError('You need to sign in to view agents.');
+          return;
+        }
         if (response.status === 404) {
           setAgents([]);
           setError(null);
@@ -77,9 +76,10 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
         return;
       }
       setAgents([]);
-    } catch (err: any) {
-      console.error('Failed to load agents:', err);
-      setError(err.message || 'Failed to load agents');
+    } catch (error) {
+      console.error('Failed to load agents:', error);
+      const message = error instanceof Error ? error.message : 'Failed to load agents';
+      setError(message);
       setAgents([]);
     } finally {
       setIsLoading(false);

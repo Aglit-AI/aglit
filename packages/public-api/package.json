@@ -13,7 +13,7 @@
     "deploy": "npm run deploy:subdomain-proxy && npm run deploy:public-api",
     "deploy:subdomain-proxy": "wrangler deploy --config wrangler-subdomain-proxy.toml",
     "deploy:public-api": "wrangler deploy",
-    "deploy:staging": "wrangler deploy --env staging",
+    "deploy:staging": "npm run deploy:subdomain-proxy && wrangler deploy --env staging",
     "deploy:production": "npm run deploy:subdomain-proxy && wrangler deploy --env production",
     "dev:worker": "wrangler dev",
     "tail": "wrangler tail",

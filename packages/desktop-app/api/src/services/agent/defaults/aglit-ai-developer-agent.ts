@@ -74,6 +74,7 @@ export const AGLIT_AI_DEVELOPER_AGENT: AgentConfig = {
     '1p_browser_start_recording',
     '1p_browser_stop_recording',
     '1p_browser_snapshot',
+    '1p_browser_view_logs',
     '1p_desktop_get_displays',
     '1p_desktop_list_applications',
     '1p_desktop_open_application',

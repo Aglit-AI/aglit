@@ -26,8 +26,7 @@ const ACCESS_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 1 day
 
 // Google OAuth configuration
 const GOOGLE_CLIENT_ID = '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
-// Redirect URI for app.aglit.ai (port 6173 in dev)
-const REDIRECT_URI = `${window.location.origin}/`;
+const REDIRECT_URI = `${typeof window !== 'undefined' ? window.location.origin : ''}/`;
 
 export const readStoredAccessToken = (): string | null => {
   if (typeof window === 'undefined') {
@@ -88,29 +87,29 @@ export const persistUserEmail = (email: string | null) => {
   localStorage.setItem(USER_EMAIL_STORAGE_KEY, email);
 };
 
-/**
- * Hook for managing user authentication state in web-app
- * Uses the Cloudflare Worker public API for Google OAuth authentication
- */
 export function useAuth(): UseAuthResult {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  const clearAuth = useCallback(() => {
+    setUser(null);
+    persistAccessToken(null);
+    persistRefreshToken(null);
+    persistUserEmail(null);
+  }, []);
+
   const checkAuth = useCallback(async () => {
     try {
-      // Check if user is authenticated via Cloudflare Worker
       const token = readStoredAccessToken();
       if (!token) {
-        setUser(null);
+        clearAuth();
         setIsLoading(false);
-        persistRefreshToken(null);
-        persistUserEmail(null);
         return;
       }
 
       const response = await fetch('https://api.aglit.ai/users/me', {
         method: 'GET',
-        credentials: 'include', // Include cookies
+        credentials: 'include',
         headers: {
           Authorization: `Bearer ${token}`,
         },
@@ -120,66 +119,62 @@ export function useAuth(): UseAuthResult {
         const data = await response.json();
         if (data.user) {
           setUser(data.user);
-          persistAccessToken(token);
           persistUserEmail(data.user.email ?? null);
         } else {
-          setUser(null);
-          persistAccessToken(null);
-          persistRefreshToken(null);
-          persistUserEmail(null);
+          clearAuth();
         }
       } else {
-        setUser(null);
-        persistAccessToken(null);
-        persistRefreshToken(null);
-        persistUserEmail(null);
+        clearAuth();
       }
     } catch (error) {
       console.error('Auth check failed:', error);
-      setUser(null);
-      persistAccessToken(null);
-      persistRefreshToken(null);
-      persistUserEmail(null);
+      clearAuth();
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [clearAuth]);
 
   const signIn = useCallback(() => {
-    // Generate Google OAuth URL
     const state = Math.random().toString(36).substring(7);
-    localStorage.setItem('oauth_state', state);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('oauth_state', state);
+    }
 
     const params = new URLSearchParams({
       client_id: GOOGLE_CLIENT_ID,
       redirect_uri: REDIRECT_URI,
       response_type: 'code',
       scope: 'openid email profile',
-      state: state,
+      state,
       access_type: 'offline',
       prompt: 'consent',
     });
 
-    // Redirect to Google OAuth
     window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
   }, []);
 
   const signOut = useCallback(async () => {
     try {
-      // Clear local storage
-      persistAccessToken(null);
-      persistRefreshToken(null);
-      persistUserEmail(null);
-      localStorage.removeItem('oauth_state');
-      setUser(null);
+      const token = readStoredAccessToken();
+      if (token) {
+        await fetch('https://api.aglit.ai/users/me/logout', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+      }
     } catch (error) {
       console.error('Sign out failed:', error);
-      // Clear local state anyway
-      setUser(null);
+    } finally {
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem('oauth_state');
+      }
+      clearAuth();
     }
-  }, []);
+  }, [clearAuth]);
 
-  // Check authentication status on mount
   useEffect(() => {
     checkAuth();
   }, [checkAuth]);
