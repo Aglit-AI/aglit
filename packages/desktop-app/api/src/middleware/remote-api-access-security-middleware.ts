@@ -29,6 +29,10 @@ export interface RemoteAccessSecurityOptions {
 export interface RemoteAccessRequest extends SubdomainRequest {
   agentId?: string;
   agent?: any;
+  remoteUser?: {
+    email: string;
+    id?: string;
+  };
 }
 
 /**
@@ -49,6 +53,115 @@ const PUBLIC_CHAT_COOKIE_OPTIONS = {
   sameSite: 'strict' as const,
   path: '/',
 };
+
+interface TokenVerificationCacheEntry {
+  email: string;
+  id?: string;
+  expiresAt: number;
+}
+
+const tokenVerificationCache = new Map<string, TokenVerificationCacheEntry>();
+const TOKEN_CACHE_TTL_MS = 60 * 1000; // 1 minute cache to limit Google tokeninfo usage
+
+const REMOTE_USER_EMAIL_HEADERS = [
+  'cf-access-authenticated-user-email',
+  'x-cloudflare-oauth-email',
+  'x-aglit-user-email',
+];
+
+const REMOTE_USER_TOKEN_HEADERS = [
+  'x-aglit-user-token',
+  'x-aglit-authorization',
+  'authorization',
+];
+
+const BEARER_PREFIX = 'bearer ';
+
+function normalizeHeaderValue(value?: string | string[]): string | null {
+  if (!value) {
+    return null;
+  }
+  if (Array.isArray(value)) {
+    return value.length > 0 ? normalizeHeaderValue(value[0]) : null;
+  }
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function extractRemoteUserEmail(req: SubdomainRequest): string | null {
+  for (const header of REMOTE_USER_EMAIL_HEADERS) {
+    const raw = normalizeHeaderValue(req.headers?.[header]);
+    if (raw) {
+      return raw.toLowerCase();
+    }
+  }
+  return null;
+}
+
+function extractBearerToken(value: string | null): string | null {
+  if (!value) {
+    return null;
+  }
+  if (value.toLowerCase().startsWith(BEARER_PREFIX)) {
+    return value.slice(BEARER_PREFIX.length).trim();
+  }
+  return null;
+}
+
+function extractRemoteUserToken(req: SubdomainRequest): string | null {
+  for (const header of REMOTE_USER_TOKEN_HEADERS) {
+    const value = normalizeHeaderValue(req.headers?.[header]);
+    if (!value) {
+      continue;
+    }
+    if (header === 'authorization' || header === 'x-aglit-authorization') {
+      const bearerToken = extractBearerToken(value);
+      if (bearerToken) {
+        return bearerToken;
+      }
+    } else if (value) {
+      return value;
+    }
+  }
+  return null;
+}
+
+async function verifyGoogleAccessToken(accessToken: string): Promise<{ email: string; id?: string } | null> {
+  const cached = tokenVerificationCache.get(accessToken);
+  const now = Date.now();
+  if (cached && cached.expiresAt > now) {
+    return { email: cached.email, id: cached.id };
+  }
+
+  try {
+    const response = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+
+    if (!response.ok) {
+      console.warn('🚫 [RemoteAccessSec] Failed Google token verification:', response.status, response.statusText);
+      return null;
+    }
+
+    const data = (await response.json()) as { email?: string; sub?: string; id?: string };
+    if (!data?.email) {
+      return null;
+    }
+
+    const entry: TokenVerificationCacheEntry = {
+      email: data.email.toLowerCase(),
+      id: data.sub || data.id,
+      expiresAt: now + TOKEN_CACHE_TTL_MS,
+    };
+    tokenVerificationCache.set(accessToken, entry);
+    return { email: entry.email, id: entry.id };
+  } catch (error) {
+    console.error('❌ [RemoteAccessSec] Error verifying Google access token:', error);
+    return null;
+  }
+}
 
 /**
  * Get agent config with caching
@@ -170,6 +283,64 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
             code: 'REMOTE_ACCESS_DISABLED'
           });
         }
+      }
+
+      const remoteUserEmail = extractRemoteUserEmail(req);
+      if (remoteUserEmail) {
+        if (agent.remoteUserChatEnabled !== true) {
+          console.warn(
+            `🚫 [RemoteAccessSec] [${requestId}] Remote user header received but remote user chat disabled for agent: ${agentId}`
+          );
+          return res.status(403).json({
+            error: 'Forbidden',
+            message: 'Remote user chat access is not enabled for this agent',
+            code: 'REMOTE_USER_CHAT_DISABLED',
+          });
+        }
+
+        const token = extractRemoteUserToken(req);
+        if (!token) {
+          console.warn(
+            `🚫 [RemoteAccessSec] [${requestId}] Missing OAuth token for remote user request on agent: ${agentId}`
+          );
+          return res.status(401).json({
+            error: 'Unauthorized',
+            message: 'Google OAuth token is required for remote user access',
+            code: 'REMOTE_USER_TOKEN_REQUIRED',
+          });
+        }
+
+        const verifiedUser = await verifyGoogleAccessToken(token);
+        if (!verifiedUser) {
+          console.warn(
+            `🚫 [RemoteAccessSec] [${requestId}] Invalid Google OAuth token for remote user request on agent: ${agentId}`
+          );
+          return res.status(401).json({
+            error: 'Unauthorized',
+            message: 'Invalid or expired Google OAuth token',
+            code: 'REMOTE_USER_TOKEN_INVALID',
+          });
+        }
+
+        if (verifiedUser.email !== remoteUserEmail) {
+          console.warn(
+            `🚫 [RemoteAccessSec] [${requestId}] Token/email mismatch for remote user request. Token email: ${verifiedUser.email}, header email: ${remoteUserEmail}`
+          );
+          return res.status(403).json({
+            error: 'Forbidden',
+            message: 'Authenticated token does not match requested user',
+            code: 'REMOTE_USER_EMAIL_MISMATCH',
+          });
+        }
+
+        req.remoteUser = {
+          email: verifiedUser.email,
+          id: verifiedUser.id,
+        };
+
+        // Remove sensitive token header before downstream handlers
+        const mutableHeaders = req.headers as Record<string, unknown>;
+        delete mutableHeaders['x-aglit-user-token'];
       }
 
       // Step 4: API key authentication (if required)

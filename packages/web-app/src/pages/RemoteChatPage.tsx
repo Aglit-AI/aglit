@@ -1,7 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { AlertCircle, Loader2, LogOut, Menu, X } from 'lucide-react';
-import { readStoredAccessToken, useAuth } from '../hooks/useAuth';
+import {
+  persistAccessToken,
+  persistRefreshToken,
+  readStoredAccessToken,
+  useAuth,
+  REFRESH_TOKEN_STORAGE_KEY,
+  USER_EMAIL_STORAGE_KEY,
+} from '../hooks/useAuth';
 
 const buildQueryString = (params: Record<string, string | undefined>) => {
   const searchParams = new URLSearchParams();
@@ -75,16 +82,46 @@ const RemoteChatPage = () => {
         setLoading(true);
         setError(null);
 
-        const token = readStoredAccessToken();
-        const response = await fetch(`/chat?${query}`, {
-          method: 'GET',
-          headers: {
-            Accept: 'text/html',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          credentials: 'include',
-          signal: controller.signal,
-        });
+        const performFetch = async (accessToken: string | null): Promise<Response> => {
+          const headers = new Headers({ Accept: 'text/html' });
+          if (accessToken) {
+            const bearerValue = `Bearer ${accessToken}`;
+            headers.set('x-aglit-authorization', bearerValue);
+            headers.set('Authorization', bearerValue);
+          }
+
+          if (process.env.NODE_ENV !== 'production' && accessToken) {
+            console.debug('[RemoteChat] sending bearer token', accessToken.slice(0, 8));
+          }
+
+          return fetch(`/chat?${query}`, {
+            method: 'GET',
+            headers,
+            credentials: 'include',
+            signal: controller.signal,
+          });
+        };
+
+        let token = readStoredAccessToken();
+        if (!token) {
+          token = await tryRefreshAccessToken();
+        }
+
+        if (!token) {
+          setHtmlContent(null);
+          setError({ type: 'auth' });
+          return;
+        }
+
+        let response = await performFetch(token);
+
+        if (response.status === 401) {
+          const newToken = await tryRefreshAccessToken();
+          if (newToken) {
+            token = newToken;
+            response = await performFetch(newToken);
+          }
+        }
 
         if (!response.ok) {
           if (response.status === 401) {
@@ -174,6 +211,57 @@ const RemoteChatPage = () => {
       setIsLoggingOut(false);
     }
   };
+
+  const tryRefreshAccessToken = useCallback(async (): Promise<string | null> => {
+    try {
+      if (typeof window === 'undefined') {
+        return null;
+      }
+
+      const refreshToken = window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
+      if (!refreshToken) {
+        return null;
+      }
+
+      const userEmail = window.localStorage.getItem(USER_EMAIL_STORAGE_KEY) ?? undefined;
+
+      const response = await fetch('https://api.aglit.ai/users/refresh-token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ refreshToken, userEmail }),
+        credentials: 'include',
+      });
+
+      if (!response.ok) {
+        if (response.status === 401) {
+          persistAccessToken(null);
+          persistRefreshToken(null);
+        }
+        return null;
+      }
+
+      const data: {
+        accessToken?: string;
+        refreshToken?: string;
+      } = await response.json();
+
+      if (!data.accessToken) {
+        return null;
+      }
+
+      persistAccessToken(data.accessToken ?? null);
+      if (data.refreshToken) {
+        persistRefreshToken(data.refreshToken);
+      }
+
+      return data.accessToken;
+    } catch (error) {
+      console.error('Failed to refresh access token:', error);
+      return null;
+    }
+  }, []);
 
   return (
     <div className="flex min-h-screen flex-col bg-gradient-to-b from-slate-950 via-slate-950/95 to-slate-950 text-blue-100">

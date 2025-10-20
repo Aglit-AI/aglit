@@ -1,4 +1,4 @@
-import { Fragment, forwardRef, memo, useEffect, useRef, useState } from 'react';
+import { Fragment, forwardRef, memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { ItemProps } from 'react-virtuoso';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 
@@ -726,6 +726,51 @@ export function SessionViewerTimeline({
   const [showRawResponse, setShowRawResponse] = useState(false);
   const previousStreamingRef = useRef<boolean>(false);
 
+  const scrollToTimelineEnd = useCallback(
+    (behavior: ScrollBehavior = 'smooth') => {
+      if (!items.length) {
+        return;
+      }
+
+      const handle = virtuosoRef.current;
+      if (!handle) {
+        return;
+      }
+
+      const lastIndex = Math.max(items.length - 1, 0);
+
+      handle.scrollToIndex({
+        index: lastIndex,
+        behavior,
+        align: 'end',
+      });
+
+      if (typeof handle.autoscrollToBottom === 'function') {
+        handle.autoscrollToBottom();
+        return;
+      }
+
+      if (typeof handle.scrollIntoView === 'function') {
+        try {
+          handle.scrollIntoView({
+            index: lastIndex,
+            behavior,
+            align: 'end',
+          });
+        } catch {
+          // ignore failures from incompatible adapters
+        }
+      }
+
+      if (typeof handle.scrollTo === 'function') {
+        handle.scrollTo({ top: Number.MAX_SAFE_INTEGER, behavior });
+      } else if (typeof handle.scrollBy === 'function') {
+        handle.scrollBy({ top: Number.MAX_SAFE_INTEGER, behavior });
+      }
+    },
+    [items.length]
+  );
+
   useEffect(() => {
     if (!items.length || !virtuosoRef.current) {
       return;
@@ -740,15 +785,11 @@ export function SessionViewerTimeline({
 
     const raf = requestAnimationFrame(() => {
       setIsAtBottom(true);
-      virtuosoRef.current?.scrollToIndex({
-        index: items.length - 1,
-        behavior: 'smooth',
-        align: 'end',
-      });
+      scrollToTimelineEnd('smooth');
     });
 
     return () => cancelAnimationFrame(raf);
-  }, [items]);
+  }, [items, scrollToTimelineEnd]);
 
   useEffect(() => {
     if (!items.length || !virtuosoRef.current || !isAtBottom) {
@@ -756,19 +797,11 @@ export function SessionViewerTimeline({
     }
 
     const handle = requestAnimationFrame(() => {
-      if (!virtuosoRef.current) {
-        return;
-      }
-
-      virtuosoRef.current.scrollToIndex({
-        index: items.length - 1,
-        behavior: 'smooth',
-        align: 'end',
-      });
+      scrollToTimelineEnd('smooth');
     });
 
     return () => cancelAnimationFrame(handle);
-  }, [items.length, isStreaming, isAtBottom]);
+  }, [items.length, isStreaming, isAtBottom, scrollToTimelineEnd]);
 
   useEffect(() => {
     const wasStreaming = previousStreamingRef.current;
@@ -783,35 +816,11 @@ export function SessionViewerTimeline({
     }
 
     const raf = requestAnimationFrame(() => {
-      const handle = virtuosoRef.current;
-      if (!handle) {
-        return;
-      }
-      handle.scrollToIndex({
-        index: Math.max(items.length - 1, 0),
-        behavior: 'smooth',
-        align: 'end',
-      });
-      if (typeof handle.autoscrollToBottom === 'function') {
-        handle.autoscrollToBottom();
-      } else {
-        if (typeof handle.scrollIntoView === 'function') {
-          handle.scrollIntoView({
-            index: Math.max(items.length - 1, 0),
-            behavior: 'smooth',
-            align: 'end',
-          });
-        }
-        if (typeof handle.scrollTo === 'function') {
-          handle.scrollTo({ top: 1e9, behavior: 'smooth' });
-        } else if (typeof handle.scrollBy === 'function') {
-          handle.scrollBy({ top: 1e9, behavior: 'smooth' });
-        }
-      }
+      scrollToTimelineEnd('smooth');
     });
 
     return () => cancelAnimationFrame(raf);
-  }, [isStreaming, items.length]);
+  }, [isStreaming, scrollToTimelineEnd]);
 
   const renderSingleTool = (execution: ToolExecutionRecord, toolKey: string, forceExpanded: boolean = false, inDialog: boolean = false): JSX.Element => {
     const isToolExpanded = forceExpanded || expandedTools.has(Number(toolKey));
@@ -1918,36 +1927,6 @@ export function SessionViewerTimeline({
         initialTopMostItemIndex={Math.max(items.length - 1, 0)}
         components={{
           Item: TimelineItemContainer,
-          Footer: () =>
-            isStreaming && !pendingToolApproval ? (
-              <div className="pt-4">
-                <div className="flex justify-start px-1 sm:px-3">
-                  <div className="w-full max-w-[640px] rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-5 shadow-[0_12px_28px_rgba(15,23,42,0.45)]">
-                    <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-300">
-                      <Bot size={14} className="text-emerald-400" />
-                      <span className="text-xs font-semibold uppercase text-emerald-300">
-                        {session.agentName}
-                      </span>
-                      <span className="text-xs text-emerald-200/80">thinking…</span>
-                      <span className="flex gap-1 ml-auto">
-                        <span
-                          className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
-                          style={{ animationDelay: '0ms' }}
-                        />
-                        <span
-                          className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
-                          style={{ animationDelay: '150ms' }}
-                        />
-                        <span
-                          className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"
-                          style={{ animationDelay: '300ms' }}
-                        />
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ) : null,
         }}
         computeItemKey={(index, item) =>
           item.type === 'message'

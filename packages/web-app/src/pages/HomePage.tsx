@@ -101,6 +101,23 @@ export function HomePage() {
             persistAccessToken(data.accessToken ?? null);
             persistRefreshToken(data.refreshToken ?? null);
             persistUserEmail(data.user?.email ?? null);
+
+            if (data.sessionId && typeof window !== 'undefined') {
+              const isAppHost = window.location.hostname === 'app.aglit.ai';
+              try {
+                await fetch(isAppHost ? '/session/sync' : 'https://app.aglit.ai/session/sync', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  credentials: 'include',
+                  body: JSON.stringify({
+                    sessionId: data.sessionId,
+                    csrfToken: data.csrfToken,
+                  }),
+                });
+              } catch (syncError) {
+                console.warn('Failed to sync session cookie:', syncError);
+              }
+            }
             localStorage.removeItem('oauth_state');
 
             // Clean up URL

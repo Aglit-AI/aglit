@@ -10,3 +10,31 @@ export const API_CONFIG = {
 export const getApiUrl = (path: string = '') => {
   return `${API_CONFIG.BASE_URL}${path}`;
 };
+
+const BEARER_PREFIX = 'Bearer ';
+
+const sanitizeToken = (token: unknown): string | null => {
+  if (typeof token !== 'string') {
+    return null;
+  }
+  const trimmed = token.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+export const getRemoteUserAuthHeaders = (): Record<string, string> => {
+  if (typeof window === 'undefined') {
+    return {};
+  }
+
+  const token = sanitizeToken((window as any).__AGLIT_REMOTE_USER_TOKEN__);
+  if (!token) {
+    return {};
+  }
+
+  const bearerToken = token.startsWith(BEARER_PREFIX) ? token : `${BEARER_PREFIX}${token}`;
+
+  return {
+    Authorization: bearerToken,
+    'X-Aglit-Authorization': bearerToken,
+  };
+};

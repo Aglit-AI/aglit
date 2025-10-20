@@ -98,94 +98,114 @@ If HMR isn't working:
 - **Browser Automation**: Control web browsers remotely
 - **Terminal Access**: Execute system commands securely
 
-## 🌐 Remote MCP Server Architecture
+## 🌐 Remote Access Overview
 
-Aglit AI supports secure remote hosting of MCP servers, enabling AI platforms like Claude Desktop and ChatGPT to test your local agents through OAuth-protected subdomains.
+Aglit AI supports secure remote access for both public chat experiences and authenticated Anywhere Access sessions (remote user chat). The architecture combines the desktop app, Cloudflare Workers, and OAuth verification to ensure only authorized users reach your agents.
 
-### Architecture Overview
+### Remote Access Configuration
+
+Remote access metadata lives in per-agent configuration files that track tunneling state, domains, and feature flags.
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                           Remote MCP Server Architecture                        │
-└─────────────────────────────────────────────────────────────────────────────────┘
-
-User's Local Computer                 aglit.ai Cloud Service              AI Platforms
-┌─────────────────────┐              ┌─────────────────────────┐         ┌──────────────┐
-│  Aglit AI Desktop    │              │    OAuth Proxy Service   │         │ Claude       │
-│  ┌─────────────────┐ │              │  ┌─────────────────────┐ │         │ Desktop      │
-│  │ MCP Server      │ │◄─── tunnel ──┤  │ user123.aglit.ai    │ │◄── OAuth │              │
-│  │ :49117          │ │              │  │ /agent-456/mcp      │ │         │ - Tests      │
-│  └─────────────────┘ │              │  └─────────────────────┘ │         │   agents     │
-│  ┌─────────────────┐ │              │  ┌─────────────────────┐ │         │ - Validates  │
-│  │ Browser Tools   │ │              │  │ OAuth Server        │ │         │   with tools │
-│  │ Terminal Tools  │ │              │  │ - Token validation  │ │         └──────────────┘
-│  │ System Tools    │ │              │  │ - User consent      │ │         ┌──────────────┐
-│  └─────────────────┘ │              │  │ - Agent routing     │ │         │ ChatGPT      │
-│  ┌─────────────────┐ │              │  └─────────────────────┘ │         │ (OpenAI)     │
-│  │ Tunnel Service  │ │              │                         │         │              │
-│  │ - Cloudflare    │ │              │  Routes by agent_id:    │         │ - Custom     │
-│  │ - OAuth client  │ │              │  /agent-456 → tunnel_1  │         │   Actions    │
-│  └─────────────────┘ │              │  /agent-789 → tunnel_1  │         │ - OAuth flow │
-└─────────────────────┘              │  /other-user → tunnel_2 │         │ - API calls  │
-                                     └─────────────────────────┘         └──────────────┘
-
-Flow:
-1. User runs Aglit AI Desktop locally
-2. App creates tunnel to aglit.ai subdomain
-3. User shares: https://user123.aglit.ai/agent-456/mcp
-4. AI platform initiates OAuth flow
-5. User grants permission in browser
-6. AI platform gets OAuth token
-7. Requests routed: aglit.ai → tunnel → local MCP server
-8. Tools execute locally, results returned via same path
+remote-access/
+├── subdomain-mappings.json               # Global subdomain mapping template
+├── browser-explorer.json                 # Browser automation agent config
+├── executive-assistant-default-apple.json      # Executive assistant agent config
+├── web-development-agent-claude.json     # Web development (Claude) agent config
+└── web-development-agent-codex.json      # Web development (Codex) agent config
 ```
 
-### How It Works
+Each agent configuration follows the `RemoteAccessMapping` interface:
 
-1. **Local MCP Server**: Your Aglit AI Desktop runs MCP servers locally on port 49117
-2. **Secure Tunnel**: Creates encrypted tunnel to your personal subdomain (e.g., `user123.aglit.ai`)
-3. **OAuth Protection**: AI platforms must authenticate via OAuth to access your agents
-4. **Agent Isolation**: Each agent gets its own URL path (`/agent-456/mcp`)
-5. **Tool Execution**: Browser automation, terminal commands, and system tools execute on your local machine
-6. **Secure Results**: All data stays on your machine, only results are returned through the tunnel
-
-### Platform Integration
-
-#### Claude Desktop Configuration
-```json
+```typescript
 {
-  "mcpServers": {
-    "remote-browser-agent": {
-      "command": "node",
-      "args": ["-e", "/* OAuth bridge script */"],
-      "env": {
-        "AGLIT_OAUTH_TOKEN": "your-oauth-token",
-        "AGLIT_SUBDOMAIN": "https://user123.aglit.ai/agent-456/mcp"
-      }
-    }
-  }
+  "agentId": string,
+  "subdomainHash": string,
+  "tunnelUrl": string,
+  "tunnelPid": number | null,
+  "tunnelStatus": 'starting' | 'running' | 'stopped' | 'failed',
+  "domain": string,
+  "enabled": boolean,
+  "isActive": boolean,
+  "createdAt": string,
+  "updatedAt": string,
+  "lastUsed": string | null,
+  "userTier": 'free' | 'pro' | 'business' | 'enterprise'
 }
 ```
 
-#### OpenAI Custom Actions
-```yaml
-openapi: 3.0.1
-info:
-  title: "Remote Browser Agent"
-  version: 1.0.0
-servers:
-  - url: https://user123.aglit.ai/agent-456
-security:
-  - oauth2: ['read:agents', 'execute:tools']
-components:
-  securitySchemes:
-    oauth2:
-      type: oauth2
-      flows:
-        authorizationCode:
-          authorizationUrl: https://api.aglit.ai/oauth/authorize
-          tokenUrl: https://api.aglit.ai/oauth/token
+These files live under `{userDataPath}/remote-access-{agentId}.json` at runtime and are created automatically when remote access is enabled.
+
+### Remote Access Agent Types
+
+- **Browser Explorer** – Web automation and data extraction
+- **Executive Assistant** – Email/calendar/document tooling
+- **Web Development (Claude/Codex)** – Full-stack coding assistants
+
+### Anywhere Access (Remote User Chat)
+
+```mermaid
+sequenceDiagram
+    participant Browser as Web App (app.aglit.ai)
+    participant Worker as Cloudflare Remote Chat Worker
+    participant KV as Worker KV
+    participant Desktop as Desktop Remote Access Server
+    participant Google as Google OAuth
+    participant Agent as Agent Runtime
+
+    Browser->>Browser: Read Google access token from local storage
+    Browser->>Worker: GET /chat?agentId=…\nHeaders: Authorization & X-Aglit-Authorization
+    Worker->>Google: verifyGoogleToken(token)
+    Google-->>Worker: Validated email + subject id
+    Worker->>KV: Lookup user tunnel mapping
+    KV-->>Worker: Tunnel URL + agent metadata
+    Worker->>Desktop: Proxy GET /chat\nHeaders: cf-access-email + x-aglit-user-token
+    Desktop->>Google: GET /userinfo (token)
+    Google-->>Desktop: Verified user identity
+    Desktop->>Desktop: Enforce remoteUserChatEnabled + email match
+    Desktop-->>Worker: Rendered chat HTML
+    Worker->>Browser: HTML + bootstrap script (stores __AGLIT_REMOTE_USER_TOKEN__)
+    Browser->>Desktop: Subsequent REST/SSE calls (token headers forwarded automatically)
+    Desktop->>Agent: Execute chat session/tool calls
+    Agent-->>Desktop: Responses streamed back to browser via worker
 ```
+
+Anywhere Access relies on Google OAuth tokens stored in the web app. Tokens are validated first at the worker, then re-verified by the desktop server before any agent interaction occurs. The bootstrap script ensures subsequent requests (API, SSE) include the bearer automatically.
+
+### Public Chat Flow
+
+```mermaid
+sequenceDiagram
+    participant Visitor as Browser (hash.aglit.ai)
+    participant Desktop as Desktop Remote Access Server
+    participant ApiKeys as API Key Service
+    participant Agent as Agent Runtime
+
+    Visitor->>Desktop: GET /chat on {agent}.aglit.ai
+    Desktop->>Desktop: Verify remotePublicChatEnabled for agent
+    alt API key required
+        Visitor->>Desktop: POST /chat/session { apiKey }
+        Desktop->>ApiKeys: Validate API key
+        ApiKeys-->>Desktop: Key valid/invalid
+        Desktop-->>Visitor: Session cookie or 401 prompt
+    end
+    Desktop-->>Visitor: Chat HTML (with injected agent config)
+    Visitor->>Desktop: POST /provider-invocations/current/stream (optional)
+    Desktop->>Agent: Execute chat/tool requests
+    Agent-->>Desktop: Streaming events / responses
+    Desktop-->>Visitor: SSE + updated chat UI
+```
+
+Public chats optionally require API keys and do not rely on Google OAuth. The desktop server handles session cookies and API key validation before rendering the chat bundle.
+
+### Remote Access Security Highlights
+
+- **RSA Keys** – Each desktop instance owns an RSA keypair used for deterministic subdomain generation and verification.
+- **Cloudflare Tunnels** – The desktop app manages tunnel lifecycles and registers them with Cloudflare Workers.
+- **MCP/Public Chat Isolation** – MCP requests and chat sessions are routed through separate security middleware.
+- **Auditability** – All remote requests are logged with user context, agent ID, and purpose for monitoring.
+
+Aglit’s remote access design keeps execution on the user’s machine while exposing agents through hardened, OAuth-protected entry points.
 
 ## 🔐 Security Architecture
 
