@@ -234,13 +234,44 @@ export class TypeTool extends BaseDesktopTool {
 
     for (const part of parts) {
       if (part.isSpecial) {
-        // Handle special keys
-        const script = `
-          tell application "System Events"
-            key code ${part.keyCode}
-          end tell
-        `.trim();
-        await this.executeAppleScript(script);
+        const appleModifiers = Array.isArray(part.mods)
+          ? part.mods.map(mod => this.mapModifierToAppleScript(mod)).filter((mod): mod is string => Boolean(mod))
+          : [];
+
+        if (appleModifiers.length > 0) {
+          const modifierList = appleModifiers.map(mod => `${mod} down`).join(', ');
+          if (part.keyCode !== undefined) {
+            const script = `
+              tell application "System Events"
+                key code ${part.keyCode} using {${modifierList}}
+              end tell
+            `.trim();
+            await this.executeAppleScript(script);
+          } else {
+            const keyChar = this.escapeAppleScriptString(part.key ?? part.text ?? '');
+            const script = `
+              tell application "System Events"
+                keystroke "${keyChar}" using {${modifierList}}
+              end tell
+            `.trim();
+            await this.executeAppleScript(script);
+          }
+        } else if (part.keyCode !== undefined) {
+          const script = `
+            tell application "System Events"
+              key code ${part.keyCode}
+            end tell
+          `.trim();
+          await this.executeAppleScript(script);
+        } else {
+          const keyChar = this.escapeAppleScriptString(part.key ?? part.text ?? '');
+          const script = `
+            tell application "System Events"
+              keystroke "${keyChar}"
+            end tell
+          `.trim();
+          await this.executeAppleScript(script);
+        }
       } else {
         // Handle regular text
         const escaped = this.escapeAppleScriptString(part.text);
@@ -267,40 +298,204 @@ export class TypeTool extends BaseDesktopTool {
    */
   private splitTextWithSpecialKeys(
     text: string
-  ): Array<{ text: string; isSpecial: boolean; keyCode?: number }> {
-    const parts: Array<{ text: string; isSpecial: boolean; keyCode?: number }> = [];
+  ): Array<{
+    text: string;
+    isSpecial: boolean;
+    keyCode?: number;
+    key?: string;
+    mods?: string[];
+  }> {
+    const parts: Array<{
+      text: string;
+      isSpecial: boolean;
+      keyCode?: number;
+      key?: string;
+      mods?: string[];
+    }> = [];
     let currentText = '';
+
+    const flushText = () => {
+      if (currentText) {
+        parts.push({ text: currentText, isSpecial: false });
+        currentText = '';
+      }
+    };
+
+    const parseSequence = (startIndex: number) => {
+      if (text[startIndex] !== '<') {
+        return null;
+      }
+      const endIndex = text.indexOf('>', startIndex + 1);
+      if (endIndex === -1) {
+        return null;
+      }
+      const token = text.slice(startIndex + 1, endIndex).trim();
+      if (!token) {
+        return null;
+      }
+
+      const segments = token.split('+').map(part => part.trim()).filter(Boolean);
+      if (segments.length === 0) {
+        return null;
+      }
+
+      const keySegment = segments[segments.length - 1];
+      const modifierSegments = segments.slice(0, -1);
+
+      const mods = modifierSegments
+        .map(mod => this.normalizeModifierName(mod))
+        .filter((mod): mod is string => Boolean(mod));
+      const normalizedMods = mods.length > 0 ? mods : undefined;
+
+      const key = this.normalizeKeyName(keySegment);
+      const keyCode = this.mapSpecialKeyToKeyCode(key);
+
+      return {
+        consumed: endIndex - startIndex + 1,
+        entry: {
+          text: key,
+          isSpecial: true,
+          keyCode,
+          key,
+          mods: normalizedMods,
+        },
+      } as const;
+    };
 
     for (let i = 0; i < text.length; i++) {
       const char = text[i];
 
       if (char === '\n') {
-        // Flush current text
-        if (currentText) {
-          parts.push({ text: currentText, isSpecial: false });
-          currentText = '';
-        }
-        // Add Enter key
-        parts.push({ text: 'return', isSpecial: true, keyCode: 36 });
+        flushText();
+        parts.push({ text: 'return', isSpecial: true, keyCode: 36, key: 'return' });
       } else if (char === '\t') {
-        // Flush current text
-        if (currentText) {
-          parts.push({ text: currentText, isSpecial: false });
-          currentText = '';
+        flushText();
+        parts.push({ text: 'tab', isSpecial: true, keyCode: 48, key: 'tab' });
+      } else if (char === '<') {
+        const sequence = parseSequence(i);
+        if (sequence) {
+          flushText();
+          parts.push(sequence.entry);
+          i += sequence.consumed - 1;
+          continue;
         }
-        // Add Tab key
-        parts.push({ text: 'tab', isSpecial: true, keyCode: 48 });
+        currentText += char;
       } else {
         currentText += char;
       }
     }
 
-    // Flush remaining text
-    if (currentText) {
-      parts.push({ text: currentText, isSpecial: false });
-    }
+    flushText();
 
     return parts;
+  }
+
+  private normalizeModifierName(mod: string): string | null {
+    const normalized = mod.toLowerCase();
+    switch (normalized) {
+      case 'cmd':
+      case 'command':
+      case '⌘':
+        return 'cmd';
+      case 'ctrl':
+      case 'control':
+      case '⌃':
+        return 'ctrl';
+      case 'alt':
+      case 'option':
+      case '⌥':
+        return 'alt';
+      case 'shift':
+      case '⇧':
+        return 'shift';
+      case 'fn':
+        return 'fn';
+      default:
+        return null;
+    }
+  }
+  }
+  }
+
+  private mapModifierToAppleScript(mod: string): string | null {
+    switch (mod.toLowerCase()) {
+      case 'cmd':
+        return 'command';
+      case 'ctrl':
+        return 'control';
+      case 'alt':
+        return 'option';
+      case 'shift':
+        return 'shift';
+      case 'fn':
+        return 'fn';
+      default:
+        return null;
+    }
+  }
+
+
+  private mapSpecialKeyToKeyCode(key: string): number | undefined {
+    switch (key.toLowerCase()) {
+      case 'return':
+        return 36;
+      case 'tab':
+        return 48;
+      case 'escape':
+        return 53;
+      case 'delete':
+      case 'backspace':
+        return 51;
+      case 'space':
+        return 49;
+      case 'left':
+        return 123;
+      case 'right':
+        return 124;
+      case 'down':
+        return 125;
+      case 'up':
+        return 126;
+      default:
+        return undefined;
+    }
+  }
+
+  private normalizeKeyName(key: string): string {
+    const normalized = key.toLowerCase();
+    switch (normalized) {
+      case 'return':
+      case 'enter':
+      case '↩':
+        return 'return';
+      case 'tab':
+      case '⇥':
+        return 'tab';
+      case 'escape':
+      case 'esc':
+      case '⎋':
+        return 'escape';
+      case 'space':
+      case 'spacebar':
+        return 'space';
+      case 'backspace':
+      case 'delete':
+        return 'delete';
+      case 'left':
+      case 'arrowleft':
+        return 'left';
+      case 'right':
+      case 'arrowright':
+        return 'right';
+      case 'up':
+      case 'arrowup':
+        return 'up';
+      case 'down':
+      case 'arrowdown':
+        return 'down';
+      default:
+        return key;
+    }
   }
 
   /**
@@ -323,12 +518,28 @@ export class TypeTool extends BaseDesktopTool {
       luaLines.push(`  hs.timer.usleep(${microDelay})`);
       luaLines.push(`end`);
     }
-    luaLines.push(`local function pressKey(key) hs.eventtap.keyStroke({}, key) end`);
+    luaLines.push("local function pressKey(key)
+  if type(key) == "table" then
+    local mods = key.mods or {}
+    if type(mods) == "string" then
+      mods = { mods }
+    end
+    hs.eventtap.keyStroke(mods, key.key or key.text or "")
+  else
+    hs.eventtap.keyStroke({}, key)
+  end
+end");
 
     for (const part of parts) {
       if (part.isSpecial && part.text) {
         const escapedKey = this.escapeLuaString(part.text);
-        luaLines.push(`pressKey("${escapedKey}")`);
+        if (Array.isArray(part.mods) && part.mods.length > 0) {
+          const modsTable = `[${part.mods.map(mod => `"${mod}"`).join(', ')}]`;
+          const baseKey = this.escapeLuaString(part.key ?? part.text);
+          luaLines.push(`pressKey({ mods = ${modsTable}, key = "${baseKey}" })`);
+        } else {
+          luaLines.push(`pressKey("${escapedKey}")`);
+        }
       } else if (part.text) {
         if (microDelay > 0) {
           for (const char of part.text) {
