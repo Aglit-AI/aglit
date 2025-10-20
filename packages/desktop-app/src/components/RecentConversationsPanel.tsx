@@ -201,6 +201,8 @@ export function RecentConversationsPanel({
           (pausedAction && pausedAction.status === 'pending') ||
             activeEntry.hasPendingApproval === true
         );
+        const status = activeEntry.status ?? 'active';
+        const isSessionActive = status !== 'completed';
 
         const syntheticSummary: ConversationSummary = existing?.summary ?? {
           id: sessionId,
@@ -229,18 +231,20 @@ export function RecentConversationsPanel({
             }
           : { ...syntheticSummary, hasPendingApproval: pendingFlag, pausedAction };
 
+        const mergedMetadata = existing?.metadata ? { ...existing.metadata } : undefined;
+
         entries.set(sessionId, {
           summary: {
             ...mergedSummary,
             hasPendingApproval: pendingFlag,
             pausedAction,
           },
-          isActive: true,
+          isActive: isSessionActive,
           isSynthetic: !existing,
           activeEntry,
           source: existing?.source ?? 'active',
           customTag: existing?.customTag,
-          metadata: existing?.metadata,
+          metadata: mergedMetadata,
           disabled: existing?.disabled,
         });
       });

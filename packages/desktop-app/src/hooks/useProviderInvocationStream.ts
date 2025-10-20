@@ -1,4 +1,4 @@
-import { getApiUrl } from '../config/api';
+import { getApiUrl, getRemoteUserAuthHeaders } from '../config/api';
 
 export interface ProviderInvocationStreamOptions {
   agentId: string;
@@ -129,6 +129,8 @@ export async function streamProviderInvocation(
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
     };
+
+    Object.assign(headers, getRemoteUserAuthHeaders());
 
     if (isPublicChatMode) {
       try {

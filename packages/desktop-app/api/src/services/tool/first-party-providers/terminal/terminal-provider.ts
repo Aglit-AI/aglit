@@ -3,7 +3,15 @@
  * Session-based terminal management with PTY support and isolated history
  */
 
-import { CallToolResult, ManualSetupConfig, SetupContext, SetupResult, SetupStatus, ToolExecutionOptions } from '@aglit-ai/types';
+import {
+  CallToolResult,
+  DEFAULT_TERMINAL_PROFILE_IDS,
+  ManualSetupConfig,
+  SetupContext,
+  SetupResult,
+  SetupStatus,
+  ToolExecutionOptions,
+} from '@aglit-ai/types';
 import { container, inject, injectable } from 'tsyringe';
 import { BackgroundExecutionManager } from '../../../core/background-execution-manager';
 import { SessionManager } from '../../../core/session-manager';
@@ -125,7 +133,10 @@ export class TerminalProvider {
         // Find the active profile or use the first available profile
         const profiles = await this.terminalProfileService.listProfiles();
         const activeProfile = profiles.find(p => p.isActive);
-        profileId = activeProfile?.id || profiles[0]?.id;
+        const noSandboxProfile = profiles.find(
+          profile => profile.id === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX
+        );
+        profileId = activeProfile?.id || noSandboxProfile?.id || profiles[0]?.id;
 
         if (profileId) {
           logger.log(`🖥️ [TerminalProvider] Using fallback terminal profile ${profileId} for agent ${context?.agentId ?? 'unknown'}`);

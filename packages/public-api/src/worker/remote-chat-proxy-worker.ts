@@ -16,13 +16,16 @@ type TunnelRegistration = {
 type AuthenticatedUser = {
   id?: string;
   email: string;
-  source: 'cloudflare-access' | 'oauth-token';
+  source: 'oauth-token';
+  accessToken?: string;
 };
 
 interface Env {
   USER_REGISTRY: KVNamespace;
   ENVIRONMENT: string;
   REMOTE_CHAT_ANALYTICS?: AnalyticsEngineDataset;
+  GOOGLE_CLIENT_ID: string;
+  GOOGLE_CLIENT_SECRET: string;
 }
 
 type Variables = {
@@ -43,6 +46,13 @@ const SECURITY_HEADERS: Record<string, string> = {
 };
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
+
+const ALLOWED_SESSION_SYNC_ORIGINS = new Set([
+  'https://app.aglit.ai',
+  'https://api.aglit.ai',
+  'http://localhost:6173',
+  'http://127.0.0.1:6173',
+]);
 
 app.use('*', async (c, next) => {
   const userService = new UserInformationService(c.env.USER_REGISTRY);
@@ -68,28 +78,140 @@ app.get('/health', c =>
   })
 );
 
+app.options('/session/sync', c => {
+  const origin = c.req.header('Origin');
+  if (!origin || !ALLOWED_SESSION_SYNC_ORIGINS.has(origin)) {
+    return c.json({}, 204);
+  }
+
+  c.header('Access-Control-Allow-Origin', origin);
+  c.header('Access-Control-Allow-Credentials', 'true');
+  c.header('Access-Control-Allow-Headers', 'Content-Type');
+  c.header('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  c.header('Vary', 'Origin');
+  return c.json({}, 204);
+});
+
+app.post('/session/sync', async c => {
+  try {
+    const authService = c.get('authService') as AuthorizationService;
+    const { sessionId, csrfToken } = await c.req.json();
+    const origin = c.req.header('Origin');
+
+    if (origin && !ALLOWED_SESSION_SYNC_ORIGINS.has(origin)) {
+      return c.json({ error: 'origin_not_allowed' }, 403);
+    }
+
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+      return c.json({ error: 'session_id_required' }, 400);
+    }
+
+    const session = await authService.validateSession(sessionId.trim());
+    if (!session) {
+      return c.json({ error: 'session_invalid' }, 401);
+    }
+
+    if (
+      typeof csrfToken === 'string' &&
+      !authService.validateCsrfToken(session.csrfToken, csrfToken)
+    ) {
+      return c.json({ error: 'csrf_mismatch' }, 403);
+    }
+
+    const sessionCookie = `${authService.getSessionCookieName()}=${session.sessionId}; ${authService.getSecureCookieOptions({
+      secure: true,
+      sameSite: 'Lax',
+    })}`;
+    const csrfCookie = `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${authService.getCsrfCookieOptions({
+      secure: true,
+      sameSite: 'Lax',
+    })}`;
+
+    c.header('Set-Cookie', sessionCookie);
+    c.header('Set-Cookie', csrfCookie, { append: true });
+
+    if (origin) {
+      c.header('Access-Control-Allow-Origin', origin);
+      c.header('Access-Control-Allow-Credentials', 'true');
+      c.header('Vary', 'Origin');
+    }
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[RemoteChatProxy] session sync failed:', error);
+    return c.json({ error: 'internal_error' }, 500);
+  }
+});
+
 const resolveAuthenticatedUser = async (
   c: HonoRequestContext
 ): Promise<AuthenticatedUser | null> => {
   const authService = c.get('authService') as AuthorizationService;
-  const headerEmail =
-    c.req.header('cf-access-authenticated-user-email') ||
-    c.req.header('x-cloudflare-oauth-email');
+  const bearerHeader =
+    c.req.header('x-aglit-authorization') ?? c.req.header('Authorization') ?? c.req.header('authorization');
 
-  if (headerEmail) {
-    return { email: headerEmail.trim().toLowerCase(), source: 'cloudflare-access' };
-  }
-
-  const authHeader = c.req.header('authorization');
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const accessToken = authHeader.substring(7);
+  if (bearerHeader && bearerHeader.startsWith('Bearer ')) {
+    const accessToken = bearerHeader.substring(7).trim();
     const googleUserInfo = await authService.verifyGoogleToken(accessToken);
     if (googleUserInfo?.email) {
       return {
         email: googleUserInfo.email.toLowerCase(),
         id: `google_${googleUserInfo.id}`,
         source: 'oauth-token',
+        accessToken,
       };
+    }
+  }
+
+  const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
+  if (cookieHeader) {
+    const sessionId = authService.extractSessionFromCookie(cookieHeader);
+    if (sessionId) {
+      const session = await authService.validateSession(sessionId);
+      if (session) {
+        const tokenRecord = await authService.getSessionTokens(sessionId);
+        let accessToken = tokenRecord?.accessToken;
+        let refreshToken = tokenRecord?.refreshToken;
+
+        const expiresAt = tokenRecord?.expiresAt ? new Date(tokenRecord.expiresAt).getTime() : null;
+        const needsRefresh =
+          !accessToken || (expiresAt !== null && expiresAt - Date.now() < 60 * 1000);
+
+        if (needsRefresh) {
+          accessToken = undefined;
+
+          if (refreshToken) {
+            const refreshed = await authService.refreshAccessToken(
+              refreshToken,
+              c.env.GOOGLE_CLIENT_ID,
+              c.env.GOOGLE_CLIENT_SECRET
+            );
+
+            if (refreshed) {
+              accessToken = refreshed.accessToken;
+              refreshToken = refreshed.refreshToken ?? refreshToken;
+              await authService.storeSessionTokens(sessionId, {
+                accessToken,
+                refreshToken,
+                expiresInSeconds: refreshed.expiresIn,
+              });
+            } else {
+              console.warn('[RemoteChatProxy] Failed to refresh Google token for session', sessionId.substring(0, 8));
+            }
+          } else {
+            console.warn('[RemoteChatProxy] No refresh token stored for session', sessionId.substring(0, 8));
+          }
+        }
+
+        if (accessToken) {
+          return {
+            email: session.email.toLowerCase(),
+            id: session.userId,
+            source: 'oauth-token',
+            accessToken,
+          };
+        }
+      }
     }
   }
 
@@ -115,18 +237,29 @@ const getTunnelRegistration = async (
 const createProxiedRequest = (
   original: Request,
   targetUrl: string,
-  email: string
+  user: AuthenticatedUser
 ): Request => {
   const headers = new Headers(original.headers);
 
   // Remove sensitive headers so we never leak end-user credentials or cookies
   headers.delete('authorization');
   headers.delete('Authorization');
+  headers.delete('x-aglit-authorization');
   headers.delete('cookie');
   headers.delete('Cookie');
 
-  headers.set('cf-access-authenticated-user-email', email);
-  headers.set('x-cloudflare-oauth-email', email);
+  headers.set('cf-access-authenticated-user-email', user.email);
+  headers.set('x-cloudflare-oauth-email', user.email);
+  headers.set('x-aglit-user-email', user.email);
+  if (user.id) {
+    headers.set('x-aglit-user-id', user.id);
+  }
+  if (user.accessToken) {
+    headers.set('x-aglit-user-token', user.accessToken);
+  }
+  if (user.accessToken) {
+    headers.set('x-aglit-auth-mode', 'oauth');
+  }
   headers.set('x-forwarded-host', new URL(original.url).host);
   headers.set('x-forwarded-proto', 'https');
   headers.delete('host');
@@ -142,6 +275,29 @@ const createProxiedRequest = (
   }
 
   return new Request(targetUrl, init);
+};
+
+const escapeForScript = (value: string): string =>
+  value.replace(/\\/g, '\\\\').replace(/`/g, '\\x60').replace(/</g, '\\x3C').replace(/>/g, '\\x3E').replace(/'/g, '\\x27');
+
+const injectRemoteUserBootstrap = (html: string, user: AuthenticatedUser): string => {
+  if (!user.accessToken) {
+    return html;
+  }
+
+  const token = escapeForScript(user.accessToken);
+  const email = escapeForScript(user.email);
+  const script = `\n<script id="aglit-remote-user-bootstrap">` +
+    `window.__AGLIT_REMOTE_USER_TOKEN__ = '${token}';` +
+    `window.__AGLIT_REMOTE_USER_EMAIL__ = '${email}';` +
+    `</script>`;
+
+  const headTagRegex = /<head([^>]*)>/i;
+  if (headTagRegex.test(html)) {
+    return html.replace(headTagRegex, (_, attrs) => `<head${attrs}>${script}`);
+  }
+
+  return `${script}${html}`;
 };
 
 app.all('*', async (c) => {
@@ -175,8 +331,24 @@ app.all('*', async (c) => {
   const targetUrl = `${tunnelInfo.tunnelUrl}${url.pathname}${url.search}`;
 
   try {
-    const proxiedRequest = createProxiedRequest(c.req.raw, targetUrl, authenticatedUser.email);
+    const proxiedRequest = createProxiedRequest(c.req.raw, targetUrl, authenticatedUser);
     const response = await fetch(proxiedRequest);
+
+    if (authenticatedUser.accessToken) {
+      const contentType = response.headers.get('content-type') || '';
+      if (contentType.includes('text/html')) {
+        const html = await response.text();
+        const injectedHtml = injectRemoteUserBootstrap(html, authenticatedUser);
+        const headers = new Headers(response.headers);
+        headers.delete('content-length');
+        return new Response(injectedHtml, {
+          status: response.status,
+          statusText: response.statusText,
+          headers,
+        });
+      }
+    }
+
     return response;
   } catch (error) {
     console.error('[RemoteChatProxy] Proxy error:', error);

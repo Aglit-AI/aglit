@@ -1,4 +1,4 @@
-import { getApiUrl } from '../config/api';
+import { getApiUrl, getRemoteUserAuthHeaders } from '../config/api';
 
 // Extend Window interface for stream handling
 declare global {
@@ -110,6 +110,13 @@ class UnifiedAPIService {
       const headers: Record<string, string> = {
         ...(request.headers || {}),
       };
+
+      const remoteAuthHeaders = getRemoteUserAuthHeaders();
+      for (const [key, value] of Object.entries(remoteAuthHeaders)) {
+        if (!(key in headers) && !(key.toLowerCase() in headers)) {
+          headers[key] = value;
+        }
+      }
       let body: any;
 
       if (request.isFormData) {

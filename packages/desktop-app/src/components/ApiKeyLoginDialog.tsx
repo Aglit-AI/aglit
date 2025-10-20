@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Key } from 'lucide-react';
 
 import { Dialog } from './Dialog';
+import { getRemoteUserAuthHeaders } from '../config/api';
 
 interface ApiKeyLoginDialogProps {
   isOpen: boolean;
@@ -35,6 +36,7 @@ export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps)
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            ...getRemoteUserAuthHeaders(),
           },
           credentials: 'include',
           body: JSON.stringify({ apiKey: trimmedKey }),
