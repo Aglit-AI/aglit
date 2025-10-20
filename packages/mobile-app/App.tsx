@@ -230,7 +230,7 @@ export default function App(): JSX.Element {
       });
 
       if (!response.ok) {
-        throw new Error(\`Refresh failed with status \${response.status}\`);
+        throw new Error(`Refresh failed with status ${response.status}`);
       }
 
       const data: AuthPayload & { expiresIn?: number } = await response.json();

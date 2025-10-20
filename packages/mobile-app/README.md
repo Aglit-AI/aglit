@@ -17,6 +17,7 @@ EXPO_PUBLIC_WEB_APP_URL="https://staging.aglit.ai" npm run dev --workspace=@agli
 
 ### Notes
 
+- `npm run dev` automatically installs Expo Go into the running iOS simulator on macOS. Set `EXPO_SKIP_IOS_CLIENT=1` if you want to skip that bootstrap step.
 - Tokens and session data from the web experience are bridged into the native layer. Refresh tokens are stored securely with `expo-secure-store`, and the app transparently refreshes Google access tokens before they expire.
 - `App.tsx` keeps navigation inside the main domain and opens external links with the native browser.
 - The package is Expo-managed, so you can use `npm run ios`, `npm run android`, or `npm run web` from the same workspace.

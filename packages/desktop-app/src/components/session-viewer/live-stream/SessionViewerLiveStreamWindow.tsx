@@ -96,6 +96,7 @@ export function SessionViewerLiveStreamWindow({
     floatingSizeRef.current = floatingSize;
   }, [floatingSize]);
 
+
   const dragStateRef = useRef<{
     startX: number;
     startY: number;
@@ -495,6 +496,11 @@ export function SessionViewerLiveStreamWindow({
 
       setShowInteractionHint(false);
 
+      if (isDesktopStream) {
+        
+        ctx?.resume().catch(() => {});
+      }
+
       try {
         event.currentTarget.setPointerCapture(event.pointerId);
       } catch {
@@ -513,7 +519,7 @@ export function SessionViewerLiveStreamWindow({
       const coordinates = computeStreamCoordinates(event.clientX, event.clientY);
       convertCoordinatesToPointerInfo(coordinates);
     },
-    [canInteract, convertCoordinatesToPointerInfo, computeStreamCoordinates]
+    [canInteract, convertCoordinatesToPointerInfo, computeStreamCoordinates, ensure, isDesktopStream]
   );
 
   const handleInteractionPointerMove = useCallback(
@@ -526,6 +532,11 @@ export function SessionViewerLiveStreamWindow({
         const touchState = touchScrollRef.current;
         if (!touchState || touchState.pointerId !== event.pointerId) {
           return;
+        }
+
+        if (isDesktopStream) {
+          
+          ctx?.resume().catch(() => {});
         }
 
         const deltaX = touchState.lastX - event.clientX;
@@ -543,10 +554,15 @@ export function SessionViewerLiveStreamWindow({
         return;
       }
 
+      if (isDesktopStream) {
+        
+        ctx?.resume().catch(() => {});
+      }
+
       const coordinates = computeStreamCoordinates(event.clientX, event.clientY);
       convertCoordinatesToPointerInfo(coordinates);
     },
-    [canInteract, convertCoordinatesToPointerInfo, computeStreamCoordinates, queueScroll]
+    [canInteract, convertCoordinatesToPointerInfo, computeStreamCoordinates, ensure, isDesktopStream, queueScroll]
   );
 
   const handleInteractionPointerCancel = useCallback(
@@ -578,11 +594,16 @@ export function SessionViewerLiveStreamWindow({
       event.preventDefault();
       event.stopPropagation();
 
+      if (isDesktopStream) {
+        
+        ctx?.resume().catch(() => {});
+      }
+
       const coordinates = computeStreamCoordinates(event.clientX, event.clientY);
       const pointerInfo = convertCoordinatesToPointerInfo(coordinates);
       queueScroll(event.deltaX, event.deltaY, pointerInfo);
     },
-    [canInteract, computeStreamCoordinates, convertCoordinatesToPointerInfo, queueScroll]
+    [canInteract, computeStreamCoordinates, convertCoordinatesToPointerInfo, ensure, isDesktopStream, queueScroll]
   );
 
   const handleInteractionPointerUp = useCallback(
@@ -832,378 +853,9 @@ export function SessionViewerLiveStreamWindow({
     }
   }, [isInteractiveStream, streamMedia?.kind]);
 
-  const handleFocusBrowser = useCallback(() => {
-    if (!isBrowserStream || !streamKey) {
-      return;
-    }
-
-    if (owningSessionId) {
-      markActive(owningSessionId, {
-        streamId: streamKey,
-        lastActivity: Date.now(),
-      });
-    }
-
-    onDismiss();
-    setCurrentView('browser');
-  }, [isBrowserStream, markActive, onDismiss, owningSessionId, setCurrentView, streamKey]);
-
-  const handleClose = useCallback(() => {
-    if (!streamKey) {
-      return;
-    }
-    onClose(streamKey);
-  }, [onClose, streamKey]);
-
-  const handleMinimize = useCallback(() => {
-    if (!streamKey) {
-      return;
-    }
-    onMinimize(streamKey);
-    setIsMaximized(false);
-  }, [onMinimize, streamKey]);
-
-  const toggleMaximize = useCallback(() => {
-    if (mode !== 'floating') {
-      return;
-    }
-    setIsMaximized(prev => !prev);
-  }, [mode]);
-
   useEffect(() => {
-    if (mode !== 'floating') {
-      return;
+    if (streamMedia?.kind !== 'video' && streamMedia?.kind !== 'image') {
+      mediaElementRef.current = null;
     }
-    if (isMaximized) {
-      const viewport = getViewport();
-      const maxWidth = Math.min(viewport.width - 48, 960);
-      const maxHeight = Math.min(viewport.height - 96, 720);
-      setFloatingSize({ width: maxWidth, height: maxHeight });
-      setFloatingPosition({
-        x: Math.max(24, Math.round((viewport.width - maxWidth) / 2)),
-        y: Math.max(24, Math.round((viewport.height - maxHeight) / 2)),
-      });
-    } else {
-      setFloatingSize(prev => {
-        if (prev.width === DEFAULT_FLOATING_SIZE.width && prev.height === DEFAULT_FLOATING_SIZE.height) {
-          return prev;
-        }
-        return { ...DEFAULT_FLOATING_SIZE };
-      });
-      setFloatingPosition(position => {
-        const next = computeDefaultFloatingPosition(DEFAULT_FLOATING_SIZE);
-        return {
-          x: Math.max(16, Math.min(position.x, next.x)),
-          y: Math.max(16, Math.min(position.y, next.y)),
-        };
-      });
-    }
-  }, [isMaximized, mode]);
+  }, [streamMedia?.kind]);
 
-  const beginDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (mode !== 'floating' || event.button !== 0) {
-      return;
-    }
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    dragStateRef.current = {
-      startX: event.clientX,
-      startY: event.clientY,
-      originX: floatingPosition.x,
-      originY: floatingPosition.y,
-    };
-    setIsMaximized(false);
-
-    const handlePointerMove = (pointerEvent: PointerEvent) => {
-      const state = dragStateRef.current;
-      if (!state) {
-        return;
-      }
-      const viewport = getViewport();
-      const deltaX = pointerEvent.clientX - state.startX;
-      const deltaY = pointerEvent.clientY - state.startY;
-      const nextX = state.originX + deltaX;
-      const nextY = state.originY + deltaY;
-      const size = floatingSizeRef.current;
-      const maxX = Math.max(16, viewport.width - size.width - 16);
-      const maxY = Math.max(16, viewport.height - size.height - 16);
-      setFloatingPosition({
-        x: Math.min(Math.max(16, nextX), maxX),
-        y: Math.min(Math.max(16, nextY), maxY),
-      });
-    };
-
-    const handlePointerUp = (pointerEvent: PointerEvent) => {
-      pointerEvent.preventDefault();
-      dragStateRef.current = null;
-      event.currentTarget.releasePointerCapture(event.pointerId);
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-    };
-
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerUp, { once: true });
-  }, [floatingPosition.x, floatingPosition.y, mode]);
-
-  const beginResize = useCallback((event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (mode !== 'floating' || event.button !== 0) {
-      return;
-    }
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    resizeStateRef.current = {
-      startX: event.clientX,
-      startY: event.clientY,
-      originWidth: floatingSize.width,
-      originHeight: floatingSize.height,
-    };
-    setIsMaximized(false);
-
-    const handlePointerMove = (pointerEvent: PointerEvent) => {
-      const state = resizeStateRef.current;
-      if (!state) {
-        return;
-      }
-      const viewport = getViewport();
-      const deltaX = pointerEvent.clientX - state.startX;
-      const deltaY = pointerEvent.clientY - state.startY;
-      const nextWidth = Math.min(
-        Math.max(MIN_WINDOW_WIDTH, state.originWidth + deltaX),
-        viewport.width - 32
-      );
-      const nextHeight = Math.min(
-        Math.max(MIN_WINDOW_HEIGHT, state.originHeight + deltaY),
-        viewport.height - 48
-      );
-      setFloatingSize({ width: nextWidth, height: nextHeight });
-    };
-
-    const handlePointerUp = (pointerEvent: PointerEvent) => {
-      pointerEvent.preventDefault();
-      resizeStateRef.current = null;
-      event.currentTarget.releasePointerCapture(event.pointerId);
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-      setFloatingPosition(position => {
-        const viewport = getViewport();
-        const size = floatingSizeRef.current;
-        const maxX = Math.max(16, viewport.width - size.width - 16);
-        const maxY = Math.max(16, viewport.height - size.height - 16);
-        return {
-          x: Math.min(Math.max(16, position.x), maxX),
-          y: Math.min(Math.max(16, position.y), maxY),
-        };
-      });
-    };
-
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerUp, { once: true });
-  }, [mode]);
-
-  if (typeof document === 'undefined') {
-    return null;
-  }
-
-  const lastUpdatedKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
-  const streamLabel = stream.title ? `${stream.title} Stream` : 'Live Stream';
-
-  const baseHeaderClasses =
-    'flex items-start justify-between border-b border-slate-800/70 px-4 py-3 cursor-default select-none rounded-t-2xl';
-
-  const windowContent = (
-    <div className="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950/95 shadow-[0_40px_120px_rgba(8,15,28,0.6)] backdrop-blur-2xl">
-      <div
-        className={`${baseHeaderClasses} ${mode === 'floating' ? 'cursor-move' : ''}`}
-        onPointerDown={mode === 'floating' ? beginDrag : undefined}
-      >
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              aria-label="Hide stream"
-              onClick={handleClose}
-              className="h-3 w-3 rounded-full bg-[#ff5f56] transition-transform hover:scale-110 active:scale-95"
-              title="Hide stream"
-            />
-            <button
-              type="button"
-              aria-label="Return to mini stream"
-              onClick={handleMinimize}
-              className="h-3 w-3 rounded-full bg-[#ffbd2e] transition-transform hover:scale-110 active:scale-95"
-              title="Return to mini stream"
-            />
-            <button
-              type="button"
-              aria-label={
-                mode === 'floating' ? (isMaximized ? 'Restore size' : 'Expand stream') : 'Stream expanded'
-              }
-              onClick={mode === 'floating' ? toggleMaximize : undefined}
-              className={`h-3 w-3 rounded-full ${
-                mode === 'floating'
-                  ? 'bg-[#27c93f] transition-transform hover:scale-110 active:scale-95'
-                  : 'bg-[#27c93f] opacity-70'
-              }`}
-              title={
-                mode === 'floating' ? (isMaximized ? 'Restore size' : 'Expand stream') : 'Stream expanded'
-              }
-              disabled={mode !== 'floating'}
-            />
-          </div>
-          <div className="ml-3">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-200">
-              {streamLabel}
-            </p>
-            <p className="text-[10px] uppercase tracking-[0.14em] text-slate-400">Live preview</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          {isBrowserStream ? (
-            <button
-              type="button"
-              onClick={handleFocusBrowser}
-              disabled={!owningSessionId}
-              className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-[11px] font-semibold text-blue-100 shadow-sm transition hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <Globe size={14} className="text-blue-200" />
-              View Live Browser
-            </button>
-          ) : null}
-            {isInteractiveStream ? (
-              <button
-                type="button"
-                onClick={openTextDialog}
-                disabled={disableTextButton}
-                className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-[11px] font-semibold text-violet-100 shadow-sm transition hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-60"
-                title={textInteractionTitle}
-              >
-                <Keyboard size={14} className="text-violet-200" />
-                Type Text
-              </button>
-            ) : null}
-        </div>
-      </div>
-
-      <div className="relative flex flex-1 flex-col overflow-hidden">
-        <div
-          ref={mediaContainerRef}
-          className={`relative flex-1 overflow-hidden bg-slate-950/60 ${canInteract ? 'cursor-crosshair' : 'cursor-default'}`}
-          onPointerDown={canInteract ? handleInteractionPointerDown : undefined}
-          onPointerMove={canInteract ? handleInteractionPointerMove : undefined}
-          onPointerUp={canInteract ? handleInteractionPointerUp : undefined}
-          onPointerCancel={canInteract ? handleInteractionPointerCancel : undefined}
-          onWheel={canInteract ? handleWheel : undefined}
-          role={canInteract ? 'application' : undefined}
-          aria-label={streamLabel}
-          tabIndex={canInteract ? 0 : -1}
-        >
-          {streamMedia?.kind === 'video' ? (
-            <video
-              key={lastUpdatedKey}
-              ref={setMediaElementRef as any}
-              className="h-full w-full select-none object-contain"
-              src={streamMedia.src}
-              autoPlay
-              muted
-              loop
-              controls={!canInteract}
-              playsInline
-            >
-              <source src={streamMedia.src} type={streamMedia.mimeType} />
-              Your browser does not support video playback.
-            </video>
-          ) : streamMedia?.kind === 'image' ? (
-            <img
-              key={lastUpdatedKey}
-              ref={setMediaElementRef as any}
-              src={streamMedia.src}
-              alt={streamMedia.label ?? stream.title ?? 'Live stream preview'}
-              className="h-full w-full select-none object-contain"
-              draggable={false}
-            />
-          ) : isTerminalStream && streamMedia?.kind === 'text' ? (
-            <TerminalStreamView
-              content={streamMedia.text}
-              className="h-full"
-              variant="full"
-              title={stream.title ?? 'Terminal Stream'}
-              showHeader={false}
-            />
-          ) : streamMedia?.kind === 'text' ? (
-            <div className="h-full overflow-auto p-4">
-              <pre className="whitespace-pre-wrap text-sm leading-relaxed text-slate-100">
-                <code>{streamMedia.text}</code>
-              </pre>
-            </div>
-          ) : (
-            <div className="flex h-full items-center justify-center border border-dashed border-slate-700 bg-slate-900/70 px-4 text-center text-sm text-slate-400">
-              Stream preview is not available.
-            </div>
-          )}
-
-          {canInteract && showInteractionHint ? (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/20 backdrop-blur-sm">
-              <div className="rounded-full border border-slate-600/60 bg-slate-900/80 px-4 py-2 text-xs font-semibold uppercase tracking-[0.22em] text-slate-200 shadow-lg">
-                Tap or click to interact. Scroll or drag to move.
-              </div>
-            </div>
-          ) : null}
-
-          {canInteract && isInteracting ? (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/30">
-              <Loader2 className="h-6 w-6 animate-spin text-slate-100" />
-            </div>
-          ) : null}
-        </div>
-
-        <div className="flex items-center justify-between border-t border-slate-800/70 px-4 py-2 text-[11px] text-slate-400">
-          <span>{stream.description ?? 'Live stream preview.'}</span>
-          {stream.lastUpdatedAt ? (
-            <span>Updated {formatRelativeTime(stream.lastUpdatedAt)}</span>
-          ) : null}
-        </div>
-        {mode === 'floating' ? (
-          <button
-            type="button"
-            aria-label="Resize stream"
-            onPointerDown={beginResize}
-            className="absolute bottom-2 right-2 h-4 w-4 cursor-se-resize rounded-sm border border-slate-500/40 bg-slate-700/60 text-transparent"
-            title="Resize"
-          >
-            •
-          </button>
-        ) : null}
-      </div>
-    </div>
-  );
-
-  if (mode === 'modal') {
-    return ReactDOM.createPortal(
-      <div className="fixed inset-0 z-[100000] flex items-center justify-center p-2 sm:p-4">
-        <div
-          className="absolute inset-0 bg-slate-950/70 backdrop-blur-sm"
-          aria-hidden
-          onClick={onDismiss}
-        />
-        <div className="pointer-events-auto relative w-full h-full max-w-[min(98vw,1400px)] max-h-[96vh]">
-          <div className="h-full w-full">{windowContent}</div>
-        </div>
-      </div>,
-      document.body
-    );
-  }
-
-  const floatingStyle: CSSProperties = {
-    width: floatingSize.width,
-    height: floatingSize.height,
-    transform: `translate(${floatingPosition.x}px, ${floatingPosition.y}px)`,
-  };
-
-  return ReactDOM.createPortal(
-    <div className="fixed inset-0 z-[100000] pointer-events-none">
-      <div className="pointer-events-auto absolute" style={floatingStyle}>
-        {windowContent}
-      </div>
-    </div>,
-    document.body
-  );
-}

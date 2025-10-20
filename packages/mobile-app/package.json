@@ -2,8 +2,9 @@
   "name": "@aglit-ai/mobile-app",
   "version": "0.1.0",
   "private": true,
-  "main": "expo/AppEntry",
+  "main": "./App.js",
   "scripts": {
+    "predev": "node ./scripts/install-expo-client.js",
     "start": "expo start --clear",
     "dev": "expo start",
     "android": "expo run:android",
