@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as AuthSession from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
-import * as Linking from 'expo-linking';
+import { Linking, type EmitterSubscription } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -400,13 +400,13 @@ export default function App(): JSX.Element {
 
   const pendingAuthStateRef = useRef<string | null>(null);
   const authHandledRef = useRef(false);
-  const linkingSubscriptionRef = useRef<{ remove?: () => void } | null>(null);
+  const linkingSubscriptionRef = useRef<EmitterSubscription | null>(null);
 
   const cleanupAuthFlow = useCallback(() => {
     pendingAuthStateRef.current = null;
     authHandledRef.current = false;
     if (linkingSubscriptionRef.current) {
-      linkingSubscriptionRef.current.remove?.();
+      linkingSubscriptionRef.current.remove();
       linkingSubscriptionRef.current = null;
     }
   }, []);
@@ -480,8 +480,10 @@ export default function App(): JSX.Element {
           const payload: AuthPayload = await exchangeResponse.json();
           await applyAuthPayload(payload);
           scheduleRefresh(accessExpiryRef.current);
+          setAuthError(null);
         } finally {
           cleanupAuthFlow();
+          setIsSigningIn(false);
         }
       };
 
@@ -524,6 +526,11 @@ export default function App(): JSX.Element {
         void handleIncomingUrl(event.url)
       );
 
+      const initialDeepLink = await Linking.getInitialURL();
+      if (initialDeepLink) {
+        await handleIncomingUrl(initialDeepLink);
+      }
+
       const initialAuthUrl = await request.makeAuthUrlAsync(discovery);
       let proxiedAuthUrl: string;
       try {
@@ -551,24 +558,42 @@ export default function App(): JSX.Element {
         return;
       }
 
-      if (result.type !== 'success') {
+      let resultUrl: string | null = null;
+      if ('url' in result && typeof result.url === 'string') {
+        resultUrl = result.url;
+      }
+
+      if (result.type !== 'success' && !resultUrl) {
         console.warn('[auth] OAuth flow ended without success', result.type);
         setAuthError('Sign-in was cancelled before completion.');
         cleanupAuthFlow();
         return;
       }
 
+      let params: Record<string, string> | null = null;
+      if (result.type === 'success' && result.params) {
+        params = result.params as Record<string, string>;
+      }
+      if ((!params || Object.keys(params).length === 0) && resultUrl) {
+        try {
+          const parsedResultUrl = new URL(resultUrl);
+          params = Object.fromEntries(parsedResultUrl.searchParams.entries());
+        } catch (error) {
+          console.warn('[auth] Failed to parse result URL:', resultUrl, error);
+        }
+      }
       if (__DEV__) {
-        console.log('[auth] Received state from OAuth callback:', result.params?.state);
+        console.log('[auth] Received state from OAuth callback:', params?.state);
         console.log('[auth] Expected state:', request.state);
       }
 
-      if (result.params?.state && result.params.state !== request.state) {
+      if (params?.state && params.state !== request.state) {
         setAuthError('The login attempt expired. Please try again.');
+        cleanupAuthFlow();
         return;
       }
 
-      const code = result.params?.code;
+      const code = params?.code;
       if (!code) {
         setAuthError('No authorization code returned from Google.');
         cleanupAuthFlow();
@@ -582,6 +607,7 @@ export default function App(): JSX.Element {
       setAuthError(
         error instanceof Error ? error.message : 'Unable to sign in. Please try again later.'
       );
+      cleanupAuthFlow();
     } finally {
       setIsSigningIn(false);
     }

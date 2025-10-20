@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowRight,
   Bot,
@@ -13,6 +12,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import { AgentsSidebar } from '../components/AgentsSidebar';
 import { ChatsSidebar } from '../components/ChatsSidebar';
 import {
