@@ -4,6 +4,8 @@ import { HomePage } from './pages/HomePage';
 import SubscriptionCancelledPage from './pages/SubscriptionCancelledPage';
 import SubscriptionSuccessPage from './pages/SubscriptionSuccessPage';
 import RemoteChatPage from './pages/RemoteChatPage';
+import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
+import { TermsOfServicePage } from './pages/TermsOfServicePage';
 
 // Main application component
 // Serves both aglit.ai (landing) and app.aglit.ai (authenticated app)
@@ -18,6 +20,8 @@ function App() {
           <Route path="/subscription-success" element={<SubscriptionSuccessPage />} />
           <Route path="/subscription-cancelled" element={<SubscriptionCancelledPage />} />
           <Route path="/chat" element={<RemoteChatPage />} />
+          <Route path="/privacy" element={<PrivacyPolicyPage />} />
+          <Route path="/terms" element={<TermsOfServicePage />} />
         </Routes>
       </div>
     </Router>

@@ -145,24 +145,56 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
    * Execute AppleScript with proper error handling and timeout protection
    */
   protected async executeAppleScript(script: string, timeoutMs: number = 5000): Promise<string> {
+    const escapedScript = this.escapeForShell(script);
+    const command = `osascript -e ${escapedScript}`;
+
     try {
-      const escapedScript = this.escapeForShell(script);
-
-      // Create a promise that executes the script
-      const execPromise = execAsync(`osascript -e ${escapedScript}`);
-
-      // Create a timeout promise
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => {
-          reject(new Error(`AppleScript execution timed out after ${timeoutMs}ms. The target app may be unresponsive.`));
-        }, timeoutMs);
-      });
-
-      // Race between execution and timeout
-      const { stdout } = await Promise.race([execPromise, timeoutPromise]);
+      const { stdout } = await execAsync(command, { timeout: timeoutMs });
       return stdout.trim();
     } catch (error: any) {
-      throw new Error(this.parseAppleScriptError(error.message || error));
+      if (error?.timedOut || error?.signal === 'SIGTERM' || error?.killed) {
+        throw new Error(
+          `AppleScript execution timed out after ${timeoutMs}ms. The target app may be unresponsive.`
+        );
+      }
+
+      const message = typeof error?.message === 'string' ? error.message : String(error);
+      throw new Error(this.parseAppleScriptError(message));
+    }
+  }
+
+  /**
+   * Execute Lua via Hammerspoon CLI with timeout protection
+   */
+  protected async executeHammerspoon(lua: string, timeoutMs: number = 5000): Promise<string> {
+    const hasHammerspoon = await this.desktopService.hasHammerspoon();
+    if (!hasHammerspoon) {
+      throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
+    }
+
+    const escapedLua = this.escapeForShell(lua);
+    const cliPath = typeof this.desktopService.getHammerspoonCommand === 'function'
+      ? this.desktopService.getHammerspoonCommand() || 'hs'
+      : 'hs';
+    const quotedCli = this.escapeForShell(cliPath);
+    const command = `${quotedCli} -c ${escapedLua}`;
+
+    try {
+      const { stdout } = await execAsync(command, { timeout: timeoutMs });
+      return stdout.trim();
+    } catch (error: any) {
+      if (error?.timedOut || error?.signal === 'SIGTERM' || error?.killed) {
+        throw new Error(
+          `Hammerspoon command timed out after ${timeoutMs}ms. The target app may be unresponsive.`
+        );
+      }
+
+      if (error?.code === 'ENOENT') {
+        throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
+      }
+
+      const message = typeof error?.message === 'string' ? error.message : String(error);
+      throw new Error(`Hammerspoon error: ${message}`);
     }
   }
 
@@ -189,6 +221,18 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
    * Escape string for use in AppleScript
    */
   protected escapeAppleScriptString(value: string): string {
+    return value
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '\\"')
+      .replace(/\n/g, '\\n')
+      .replace(/\r/g, '\\r')
+      .replace(/\t/g, '\\t');
+  }
+
+  /**
+   * Escape string content for use inside Lua double-quoted strings
+   */
+  protected escapeLuaString(value: string): string {
     return value
       .replace(/\\/g, '\\\\')
       .replace(/"/g, '\\"')

@@ -108,20 +108,33 @@ export class TypeTool extends BaseDesktopTool {
 
       // Use executeWithFocusPreservation to minimize user disruption
       const method = await this.executeWithFocusPreservation(async () => {
-        // Try cliclick first for better reliability
-        const hasCliclick = await this.desktopService.hasCliclick();
         const processedText = this.processEscapeSequences(text);
+
+        // Prefer Hammerspoon for low-latency background typing
+        const hasHammerspoon = await this.desktopService.hasHammerspoon();
+        if (hasHammerspoon) {
+          try {
+            await this.performHammerspoonType(bundleId, processedText, delay);
+            console.log(`✅ [Type] Text typed using Hammerspoon`);
+            return 'hammerspoon';
+          } catch (hError: any) {
+            console.warn(`⚠️  [Type] Hammerspoon typing failed, falling back:`, hError?.message || hError);
+          }
+        }
+
+        // Try cliclick next for better reliability than AppleScript
+        const hasCliclick = await this.desktopService.hasCliclick();
 
         if (hasCliclick) {
           await this.performCliclickType(bundleId, processedText, delay);
           console.log(`✅ [Type] Text typed using cliclick`);
           return 'cliclick';
-        } else {
-          await this.performAppleScriptType(bundleId, processedText);
-          console.log(`✅ [Type] Text typed using AppleScript`);
-          console.log(`ℹ️  [Type] For more reliable typing, install cliclick: brew install cliclick`);
-          return 'applescript';
         }
+
+        await this.performAppleScriptType(bundleId, processedText);
+        console.log(`✅ [Type] Text typed using AppleScript`);
+        console.log(`ℹ️  [Type] For more reliable typing, install cliclick: brew install cliclick`);
+        return 'applescript';
       });
 
       return this.formatSuccessResult(
@@ -137,6 +150,7 @@ export class TypeTool extends BaseDesktopTool {
           appName,
           textLength: text.length,
           method,
+          hasHammerspoon: method === 'hammerspoon',
           hasCliclick: method === 'cliclick',
           delay,
           timestamp: new Date().toISOString(),
@@ -169,7 +183,8 @@ export class TypeTool extends BaseDesktopTool {
   private async performCliclickType(bundleId: string, text: string, delay: number): Promise<void> {
     // Activate the app briefly so cliclick can type in it
     const activateScript = `tell application id "${bundleId}" to activate`;
-    await this.executeAppleScript(activateScript);
+    // Some apps (e.g., CAD tools) need longer to acknowledge activation
+    await this.executeAppleScript(activateScript, 15000);
 
     // Small delay to ensure app is active
     await new Promise(resolve => setTimeout(resolve, 100));
@@ -195,7 +210,8 @@ export class TypeTool extends BaseDesktopTool {
   private async performAppleScriptType(bundleId: string, text: string): Promise<void> {
     // Activate the app first so typing goes to it
     const activateScript = `tell application id "${bundleId}" to activate`;
-    await this.executeAppleScript(activateScript);
+    // Some apps (e.g., CAD tools) need longer to acknowledge activation
+    await this.executeAppleScript(activateScript, 15000);
 
     // Small delay to ensure app is active
     await new Promise(resolve => setTimeout(resolve, 100));
@@ -272,5 +288,50 @@ export class TypeTool extends BaseDesktopTool {
     }
 
     return parts;
+  }
+
+  /**
+   * Perform typing via Hammerspoon CLI
+   */
+  private async performHammerspoonType(bundleId: string, text: string, delay: number): Promise<void> {
+    const parts = this.splitTextWithSpecialKeys(text);
+    const luaLines: string[] = [];
+
+    const escapedBundleId = this.escapeLuaString(bundleId);
+    luaLines.push(`local bundleId = "${escapedBundleId}"`);
+    luaLines.push(`hs.application.launchOrFocusByBundleID(bundleId)`);
+    luaLines.push(`local app = hs.application.get(bundleId)`);
+    luaLines.push(`if app then app:activate(true) hs.timer.usleep(200000) end`);
+    luaLines.push(`local function typeText(value) hs.eventtap.keyStrokes(value) end`);
+    const microDelay = delay > 0 ? Math.max(0, Math.floor(delay * 1000)) : 0;
+    if (microDelay > 0) {
+      luaLines.push(`local function typeWithDelay(value)`);
+      luaLines.push(`  typeText(value)`);
+      luaLines.push(`  hs.timer.usleep(${microDelay})`);
+      luaLines.push(`end`);
+    }
+    luaLines.push(`local function pressKey(key) hs.eventtap.keyStroke({}, key) end`);
+
+    for (const part of parts) {
+      if (part.isSpecial && part.text) {
+        const escapedKey = this.escapeLuaString(part.text);
+        luaLines.push(`pressKey("${escapedKey}")`);
+      } else if (part.text) {
+        if (microDelay > 0) {
+          for (const char of part.text) {
+            const escapedChar = this.escapeLuaString(char);
+            luaLines.push(`typeWithDelay("${escapedChar}")`);
+          }
+        } else {
+          const escapedText = this.escapeLuaString(part.text);
+          luaLines.push(`typeText("${escapedText}")`);
+        }
+      }
+    }
+
+    luaLines.push('return "ok"');
+
+    const luaScript = luaLines.join('\n');
+    await this.executeHammerspoon(luaScript, 15000);
   }
 }

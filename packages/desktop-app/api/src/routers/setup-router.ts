@@ -80,6 +80,14 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       required: false,
     },
     {
+      id: 'hammerspoon',
+      name: 'Hammerspoon',
+      description: 'Desktop automation helper used for reliable typing and clicking',
+      checkCommand: 'hs -c "return \"ok\""',
+      installerScript: 'install-hammerspoon.js',
+      required: false,
+    },
+    {
       id: 'whisper',
       name: 'OpenAI Whisper',
       description: 'Speech-to-text transcription',

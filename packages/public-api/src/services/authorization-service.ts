@@ -258,9 +258,9 @@ export class AuthorizationService {
         return null;
       }
 
-      let session: AuthSession;
+      let sessionRecord: AuthSession;
       try {
-        session = JSON.parse(sessionData) as AuthSession;
+        sessionRecord = JSON.parse(sessionData) as AuthSession;
       } catch (error) {
         console.error('❌ [AuthService] Failed to parse session JSON:', error);
         await this.sessions.delete(`session:${sessionId}`);
@@ -268,24 +268,24 @@ export class AuthorizationService {
       }
 
       const now = new Date();
-      const expiresAt = new Date(session.expiresAt);
+      const expiresAt = new Date(sessionRecord.expiresAt);
 
-      if (!session.csrfToken) {
-        session.csrfToken = this.generateCsrfToken();
+      if (!sessionRecord.csrfToken) {
+        sessionRecord.csrfToken = this.generateCsrfToken();
         const remainingSeconds = Math.max(
           1,
           Math.floor((expiresAt.getTime() - now.getTime()) / 1000)
         );
-        await this.sessions.put(`session:${sessionId}`, JSON.stringify(session), {
+        await this.sessions.put(`session:${sessionId}`, JSON.stringify(sessionRecord), {
           expirationTtl: remainingSeconds,
         });
       }
 
-      if (now > expiresAt || !session.isValid) {
+      if (now > expiresAt || !sessionRecord.isValid) {
         console.log('❌ [AuthService] Session expired or invalid:', {
           sessionId: sessionId.substring(0, 8) + '...',
           expired: now > expiresAt,
-          valid: session.isValid
+          valid: sessionRecord.isValid
         });
 
         // Clean up expired session
@@ -295,10 +295,10 @@ export class AuthorizationService {
 
       console.log('✅ [AuthService] Session validated:', {
         sessionId: sessionId.substring(0, 8) + '...',
-        userId: session.userId
+        userId: sessionRecord.userId
       });
 
-      return session;
+      return sessionRecord;
     } catch (error) {
       console.error('Error validating session:', error);
       return null;
