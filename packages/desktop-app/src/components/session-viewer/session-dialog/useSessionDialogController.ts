@@ -714,21 +714,32 @@ const appendToolStreamUpdate = ({
   if (!canStream) {
     const imageMedia = resolveImageMediaFromMetadata(metadata ?? null, result);
     if (imageMedia) {
-      const imageEntry: LiveStreamEntry = {
-        streamId,
-        title: imageMedia.title || toolName || 'Desktop Capture',
-        media: imageMedia.media,
-        streamType: 'desktop',
-        toolName: toolName || 'desktop_tool',
-        updatedAt: Date.now(),
-        status: phase === 'error' ? 'error' : 'completed',
-      };
-      updateLiveStream(sessionId, imageEntry);
-      markSessionActive(sessionId, {
-        streamId,
-        lastActivity: Date.now(),
-      });
-      createdImageEntry = imageEntry;
+      const shouldPersistImageStream =
+        (metadata && (metadata['persistLiveStream'] === true ||
+          metadata['persistStream'] === true ||
+          metadata['persistLivestream'] === true ||
+          metadata['keepStream'] === true)) ||
+        false;
+
+      if (shouldPersistImageStream) {
+        const imageEntry: LiveStreamEntry = {
+          streamId,
+          title: imageMedia.title || toolName || 'Desktop Capture',
+          media: imageMedia.media,
+          streamType: 'desktop',
+          toolName: toolName || 'desktop_tool',
+          updatedAt: Date.now(),
+          status: phase === 'error' ? 'error' : 'completed',
+        };
+        updateLiveStream(sessionId, imageEntry);
+        markSessionActive(sessionId, {
+          streamId,
+          lastActivity: Date.now(),
+        });
+        createdImageEntry = imageEntry;
+      } else {
+        // Skip persisting desktop captures unless explicitly requested
+      }
     }
   }
 
@@ -1236,6 +1247,15 @@ export function useSessionDialogController({
 
         const imageMedia = resolveImageMediaFromMetadata(metadata ?? null, execution.result);
         if (imageMedia) {
+          const shouldPersistImageStream =
+            (metadata && (metadata['persistLiveStream'] === true ||
+              metadata['persistStream'] === true ||
+              metadata['persistLivestream'] === true ||
+              metadata['keepStream'] === true)) ||
+            false;
+          if (!shouldPersistImageStream) {
+            return;
+          }
           const storedMedia = toStoreLiveStreamMedia(imageMedia.media);
           if (!storedMedia) {
             return;
@@ -1415,9 +1435,9 @@ export function useSessionDialogController({
     [sessionApiConfig]
   );
 
-  const resolvedAgent = useMemo<SessionAgentSummary | null>(() => {
+  const resolvedAgentConfig = useMemo<Agent | AgentConfig | null>(() => {
     if (agentConfigOverride) {
-      return toAgentSummary(agentConfigOverride);
+      return agentConfigOverride;
     }
     if (!agentId) {
       return null;
@@ -1428,8 +1448,24 @@ export function useSessionDialogController({
         const candidateSlug = (entry as { slug?: string }).slug;
         return typeof candidateSlug === 'string' && candidateSlug === agentId;
       });
-    return toAgentSummary(fromStore);
-  }, [agents, agentId, agentConfigOverride]);
+    return fromStore ?? null;
+  }, [agentConfigOverride, agents, agentId]);
+
+  const resolvedAgent = useMemo<SessionAgentSummary | null>(
+    () => toAgentSummary(resolvedAgentConfig),
+    [resolvedAgentConfig]
+  );
+
+  const agentSystemPrompt = useMemo(() => {
+    if (!resolvedAgentConfig) {
+      return '';
+    }
+    const prompt =
+      typeof resolvedAgentConfig.systemPrompt === 'string'
+        ? resolvedAgentConfig.systemPrompt
+        : '';
+    return prompt.trim();
+  }, [resolvedAgentConfig]);
 
   const examplePhrases = useMemo(() => {
     const sources: Array<AgentExamplePhrase | string | null | undefined> =
@@ -2121,6 +2157,19 @@ export function useSessionDialogController({
         return;
       }
 
+      const hasConversationHistory =
+        Boolean(currentSession?.messages && currentSession.messages.length > 0) ||
+        Boolean(currentSession?.toolExecutions && currentSession.toolExecutions.length > 0);
+
+      const shouldRepeatSystemPrompt =
+        hasConversationHistory &&
+        agentSystemPrompt &&
+        !trimmed.includes(agentSystemPrompt);
+
+      const messageWithSystemPrompt = shouldRepeatSystemPrompt
+        ? `System: ${agentSystemPrompt}\n\n${trimmed}`
+        : trimmed;
+
       const shouldRecordUser = true;
       setLoading(true);
       setErrorBanner(null);
@@ -2201,7 +2250,7 @@ export function useSessionDialogController({
                   ...(sourceSession?.messages ?? []),
                   {
                     role: 'user',
-                    content: userMessage,
+                    content: messageWithSystemPrompt,
                     timestamp: new Date(),
                   },
                 ]
@@ -2220,7 +2269,7 @@ export function useSessionDialogController({
               ? [
                   {
                     role: 'user',
-                    content: userMessage,
+                    content: messageWithSystemPrompt,
                     timestamp: new Date(),
                   },
                 ]
@@ -2270,7 +2319,7 @@ export function useSessionDialogController({
           agentId,
           body: {
             provider,
-            query: trimmed,
+            query: messageWithSystemPrompt,
             sessionId: resolvedSessionId,
             enableBrowserStream: streamPreferences.browser,
             enableDesktopStream: streamPreferences.desktop,
@@ -2329,11 +2378,12 @@ export function useSessionDialogController({
       streamPreferences.browser,
       streamPreferences.desktop,
       streamPreferences.terminal,
-      onAutoLaunchComplete,
-      resolveInitSessionPath,
-      clearLiveStream,
-    ]
-  );
+    onAutoLaunchComplete,
+    resolveInitSessionPath,
+    clearLiveStream,
+    agentSystemPrompt,
+  ]
+);
 
   const handleSendMessage = useCallback(async () => {
     const trimmed = message.trim();

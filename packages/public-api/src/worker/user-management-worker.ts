@@ -747,15 +747,30 @@ app.get('/me/agents', requireAuth, async (c) => {
     });
 
     const responseText = await response.text();
+    const contentType = response.headers.get('content-type') ?? '';
+    const isJsonContent = /json/i.test(contentType);
+
+    if (!isJsonContent) {
+      console.error(`❌ [Proxy] Unexpected content-type from ${proxyUrl}:`, {
+        status: response.status,
+        contentType,
+        snippet: responseText.substring(0, 200)
+      });
+      return c.json({
+        error: 'Service Unavailable',
+        message: 'Desktop tunnel returned unexpected content. It may be reconnecting; please retry shortly.'
+      }, 502);
+    }
+
     let data;
     try {
       data = JSON.parse(responseText);
     } catch (parseError) {
       console.error(`❌ [Proxy] Failed to parse JSON response from ${proxyUrl}:`, responseText.substring(0, 200));
       return c.json({
-        error: 'Internal Server Error',
-        message: 'Invalid JSON response from desktop app'
-      }, 500);
+        error: 'Service Unavailable',
+        message: 'Desktop tunnel returned invalid JSON. It may be restarting; please try again.'
+      }, 502);
     }
     return c.json(data, toStatusCode(response.status));
 
@@ -833,15 +848,30 @@ app.get('/me/chats', requireAuth, async (c) => {
     });
 
     const responseText = await response.text();
+    const contentType = response.headers.get('content-type') ?? '';
+    const isJsonContent = /json/i.test(contentType);
+
+    if (!isJsonContent) {
+      console.error(`❌ [Proxy] Unexpected content-type from ${proxyUrl}:`, {
+        status: response.status,
+        contentType,
+        snippet: responseText.substring(0, 200)
+      });
+      return c.json({
+        error: 'Service Unavailable',
+        message: 'Desktop tunnel returned unexpected content. It may be reconnecting; please retry shortly.'
+      }, 502);
+    }
+
     let data;
     try {
       data = JSON.parse(responseText);
     } catch (parseError) {
       console.error(`❌ [Proxy] Failed to parse JSON response from ${proxyUrl}:`, responseText.substring(0, 200));
       return c.json({
-        error: 'Internal Server Error',
-        message: 'Invalid JSON response from desktop app'
-      }, 500);
+        error: 'Service Unavailable',
+        message: 'Desktop tunnel returned invalid JSON. It may be restarting; please try again.'
+      }, 502);
     }
     return c.json(data, toStatusCode(response.status));
 
@@ -917,15 +947,30 @@ app.get('/me/chats/:sessionId', requireAuth, async (c) => {
     });
 
     const responseText = await response.text();
+    const contentType = response.headers.get('content-type') ?? '';
+    const isJsonContent = /json/i.test(contentType);
+
+    if (!isJsonContent) {
+      console.error(`❌ [Proxy] Unexpected content-type from ${proxyUrl}:`, {
+        status: response.status,
+        contentType,
+        snippet: responseText.substring(0, 200)
+      });
+      return c.json({
+        error: 'Service Unavailable',
+        message: 'Desktop tunnel returned unexpected content. It may be reconnecting; please retry shortly.'
+      }, 502);
+    }
+
     let data;
     try {
       data = JSON.parse(responseText);
     } catch (parseError) {
       console.error(`❌ [Proxy] Failed to parse JSON response from ${proxyUrl}:`, responseText.substring(0, 200));
       return c.json({
-        error: 'Internal Server Error',
-        message: 'Invalid JSON response from desktop app'
-      }, 500);
+        error: 'Service Unavailable',
+        message: 'Desktop tunnel returned invalid JSON. It may be restarting; please try again.'
+      }, 502);
     }
     return c.json(data, toStatusCode(response.status));
 

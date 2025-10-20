@@ -874,7 +874,8 @@ app.all('*', async (c) => {
         if (targetAgent) {
           agentBaseUrl =
             normalizeBaseUrl(targetAgent.remotePublicChatDomain ?? null) ??
-            normalizeBaseUrl(targetAgent.remotePublicChatUrl ?? null);
+            normalizeBaseUrl(targetAgent.remotePublicChatUrl ?? null) ??
+            normalizeBaseUrl(targetAgent.remoteUserChatUrl ?? null);
           if (agentBaseUrl) {
             agentTunnelCache.set(cacheKey, {
               baseUrl: agentBaseUrl,
@@ -889,6 +890,17 @@ app.all('*', async (c) => {
       }
     } catch (error) {
       console.warn('[RemoteChatProxy] Error retrieving agent metadata', error);
+    }
+  }
+
+  if (!agentBaseUrl) {
+    const tunnelFallback = normalizeBaseUrl(tunnelInfo.tunnelUrl);
+    if (tunnelFallback) {
+      agentBaseUrl = tunnelFallback;
+      agentTunnelCache.set(cacheKey, {
+        baseUrl: agentBaseUrl,
+        expiresAt: now + AGENT_TUNNEL_CACHE_TTL_MS,
+      });
     }
   }
 

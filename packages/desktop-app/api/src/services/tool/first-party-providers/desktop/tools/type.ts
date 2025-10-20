@@ -125,8 +125,9 @@ export class TypeTool extends BaseDesktopTool {
 
         // Try cliclick next for better reliability than AppleScript
         const hasCliclick = await this.desktopService.hasCliclick();
+        const containsChord = this.containsModifierChord(processedText);
 
-        if (hasCliclick) {
+        if (hasCliclick && !containsChord) {
           await this.performCliclickType(bundleId, processedText, delay);
           console.log(`✅ [Type] Text typed using cliclick`);
           return 'cliclick';
@@ -296,6 +297,10 @@ export class TypeTool extends BaseDesktopTool {
   /**
    * Split text into parts with special keys identified
    */
+  private containsModifierChord(text: string): boolean {
+    return /<[^>]+\+[^>]+>/.test(text);
+  }
+
   private splitTextWithSpecialKeys(
     text: string
   ): Array<{
@@ -414,8 +419,6 @@ export class TypeTool extends BaseDesktopTool {
         return null;
     }
   }
-  }
-  }
 
   private mapModifierToAppleScript(mod: string): string | null {
     switch (mod.toLowerCase()) {
@@ -518,23 +521,25 @@ export class TypeTool extends BaseDesktopTool {
       luaLines.push(`  hs.timer.usleep(${microDelay})`);
       luaLines.push(`end`);
     }
-    luaLines.push("local function pressKey(key)
-  if type(key) == "table" then
-    local mods = key.mods or {}
-    if type(mods) == "string" then
-      mods = { mods }
-    end
-    hs.eventtap.keyStroke(mods, key.key or key.text or "")
-  else
-    hs.eventtap.keyStroke({}, key)
-  end
-end");
+    luaLines.push([
+      'local function pressKey(key)',
+      '  if type(key) == "table" then',
+      '    local mods = key.mods or {}',
+      '    if type(mods) == "string" then',
+      '      mods = { mods }',
+      '    end',
+      '    hs.eventtap.keyStroke(mods, key.key or key.text or "")',
+      '  else',
+      '    hs.eventtap.keyStroke({}, key)',
+      '  end',
+      'end'
+    ].join('\n'))
 
     for (const part of parts) {
       if (part.isSpecial && part.text) {
         const escapedKey = this.escapeLuaString(part.text);
         if (Array.isArray(part.mods) && part.mods.length > 0) {
-          const modsTable = `[${part.mods.map(mod => `"${mod}"`).join(', ')}]`;
+          const modsTable = `{${part.mods.map(mod => `"${mod}"`).join(', ')}}`;
           const baseKey = this.escapeLuaString(part.key ?? part.text);
           luaLines.push(`pressKey({ mods = ${modsTable}, key = "${baseKey}" })`);
         } else {
